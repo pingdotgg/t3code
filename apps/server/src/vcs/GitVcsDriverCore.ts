@@ -2536,6 +2536,102 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     (effect) => Effect.ignore(effect),
   );
 
+  const FETCH_REFERENCE_TRANSACTION_HOOK = [
+    "#!/bin/sh",
+    'test "$1" = prepared || exit 0',
+    "cat >/dev/null",
+    'test -n "$T3CODE_FETCH_SOURCE_OBJECTS" && test -n "$T3CODE_FETCH_TARGET_OBJECTS" || exit 1',
+    'cd -- "$T3CODE_FETCH_SOURCE_OBJECTS" || exit 1',
+    // A pack's index goes last: Git reads a pack as soon as it sees the index. A link or
+    // copy, not a rename: Git for Windows may still hold the file open.
+    "for f in pack/pack-*.pack pack/pack-*.rev pack/pack-*.promisor [0-9a-f][0-9a-f]/* pack/pack-*.idx; do",
+    '  test -f "$f" || continue',
+    '  test -e "$T3CODE_FETCH_TARGET_OBJECTS/$f" && continue',
+    '  t="$T3CODE_FETCH_TARGET_OBJECTS/${f%/*}/tmp_t3code_${f##*/}"',
+    '  mkdir -p "$T3CODE_FETCH_TARGET_OBJECTS/${f%/*}" || exit 1',
+    '  ln "$f" "$T3CODE_FETCH_TARGET_OBJECTS/$f" 2>/dev/null || { cp "$f" "$t" && mv "$t" "$T3CODE_FETCH_TARGET_OBJECTS/$f"; } || exit 1',
+    "done",
+    "",
+  ].join("\n");
+
+  const sharedFetchHooksLock = yield* Semaphore.make(1);
+  let sharedFetchHooksDir: string | null | undefined = undefined;
+
+  const writeFetchHook = Effect.fnUntraced(function* (hooksDir: string) {
+    const hook = path.join(hooksDir, "reference-transaction");
+    yield* fileSystem.writeFileString(hook, FETCH_REFERENCE_TRANSACTION_HOOK);
+    yield* fileSystem.chmod(hook, 0o755);
+    return hook;
+  });
+
+  // Git skips a hook it may not execute (a noexec mount) and moves the refs all the same,
+  // so the hook has to be seen to start first.
+  const hookStarts = (hook: string, cwd: string) =>
+    commandSpawner
+      .spawn(
+        ChildProcess.make(hook, [], {
+          cwd,
+          env: {},
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+        }),
+      )
+      .pipe(
+        Effect.flatMap((child) => child.exitCode),
+        Effect.scoped,
+        Effect.timeoutOption(PUSH_HOOKS_START_TIMEOUT),
+        Effect.map((exitCode) => Option.isSome(exitCode) && exitCode.value === 0),
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          () => Effect.succeed(false),
+        ),
+      );
+
+  // Cache one probed hook script per driver instance to avoid per-fetch executable scans.
+  const resolveSharedFetchHooksDir = Effect.fnUntraced(function* () {
+    if (typeof sharedFetchHooksDir === "string") {
+      const exists = yield* fileSystem
+        .exists(path.join(sharedFetchHooksDir, "reference-transaction"))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (exists) return sharedFetchHooksDir;
+      sharedFetchHooksDir = undefined;
+    }
+    if (sharedFetchHooksDir === null) return null;
+
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const dir = yield* fileSystem
+          .makeTempDirectory({ prefix: "t3code-fetch-hooks-" })
+          .pipe(Effect.catchCause(() => Effect.succeed(null)));
+        if (dir === null) {
+          sharedFetchHooksDir = null;
+          return null;
+        }
+        const removeDir = fileSystem
+          .remove(dir, { recursive: true, force: true })
+          .pipe(Effect.ignore);
+        const ready = yield* restore(
+          writeFetchHook(dir).pipe(Effect.flatMap((hook) => hookStarts(hook, dir))),
+        ).pipe(
+          Effect.onInterrupt(() => removeDir),
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            () => Effect.succeed(false),
+          ),
+        );
+        if (ready) {
+          yield* Scope.addFinalizer(serviceScope, removeDir);
+          sharedFetchHooksDir = dir;
+          return dir;
+        }
+        yield* removeDir;
+        sharedFetchHooksDir = null;
+        return null;
+      }),
+    );
+  }, sharedFetchHooksLock.withPermits(1));
+
   const fetchRemoteForStatus = Effect.fn("GitVcsDriver.fetchRemoteForStatus.wait")(function* (
     gitCommonDir: string,
     remoteName: string,
@@ -2579,12 +2675,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "-v",
             ])
           : "";
-        const options = (writableObjects: string) => ({
+        const options = (writableObjects: string, hookEnv?: NodeJS.ProcessEnv) => ({
           ...fetchOptions,
           env: {
             ...STATUS_UPSTREAM_REFRESH_ENV,
             ...sshEnv,
             ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
+            ...hookEnv,
           },
         });
         // A repository nobody has listed refs for has no snapshot to replace, so it takes no
@@ -2598,63 +2695,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // cannot fail it. Its reference-transaction hook adopts the download once Git has locked
         // the refs and before it moves them, so no ref points at an object the repository lacks.
         // Later `-c` wins, so the repository's own hooks still do not run.
-        const hooks = path.join(privateObjects, "hooks");
-        const hook = path.join(hooks, "reference-transaction");
-        const quoted = (directory: string) => `'${directory.replaceAll("'", "'\\''")}'`;
-        const target = quoted(objectsPath);
-        const writeHook = Effect.gen(function* () {
-          yield* fileSystem.makeDirectory(hooks);
-          yield* fileSystem.writeFileString(
-            hook,
-            [
-              "#!/bin/sh",
-              'test "$1" = prepared || exit 0',
-              "cat >/dev/null",
-              `cd ${quoted(privateObjects)} || exit 1`,
-              // A pack's index goes last: Git reads a pack as soon as it sees the index. A link or
-              // copy, not a rename: Git for Windows may still hold the file open.
-              "for f in pack/pack-*.pack pack/pack-*.rev pack/pack-*.promisor [0-9a-f][0-9a-f]/* pack/pack-*.idx; do",
-              '  test -f "$f" || continue',
-              `  test -e ${target}/"$f" && continue`,
-              `  t=${target}/"\${f%/*}/tmp_t3code_\${f##*/}"`,
-              `  mkdir -p ${target}/"\${f%/*}" || exit 1`,
-              `  ln "$f" ${target}/"$f" 2>/dev/null || { cp "$f" "$t" && mv "$t" ${target}/"$f"; } || exit 1`,
-              "done",
-              "",
-            ].join("\n"),
-          );
-          yield* fileSystem.chmod(hook, 0o755);
+        const resolveFetchHooks = Effect.gen(function* () {
+          if (!(yield* gitAtLeast(fetchCwd, 28))) return null;
+          const sharedHooks = yield* resolveSharedFetchHooksDir();
+          if (sharedHooks !== null) return sharedHooks;
+          const privateHooks = path.join(privateObjects, "hooks");
+          yield* fileSystem.makeDirectory(privateHooks);
+          const hook = yield* writeFetchHook(privateHooks);
+          return (yield* hookStarts(hook, privateObjects)) ? privateHooks : null;
         });
-        // Git skips a hook it may not execute (a noexec mount) and moves the refs all the same,
-        // so the hook has to be seen to start first.
-        const hookStarts = commandSpawner
-          .spawn(
-            ChildProcess.make(hook, [], {
-              cwd: privateObjects,
-              env: {},
-              stdin: "ignore",
-              stdout: "ignore",
-              stderr: "ignore",
-            }),
-          )
-          .pipe(
-            Effect.flatMap((child) => child.exitCode),
-            Effect.scoped,
-            Effect.timeoutOption(PUSH_HOOKS_START_TIMEOUT),
-            Effect.map((exitCode) => Option.isSome(exitCode) && exitCode.value === 0),
-            Effect.catchCause(() => Effect.succeed(false)),
-          );
-        const hookReady = Effect.gen(function* () {
-          if (!(yield* gitAtLeast(fetchCwd, 28))) return false;
-          yield* writeHook;
-          return yield* hookStarts;
-        });
-        if (yield* hookReady) {
+        const hooks = yield* resolveFetchHooks;
+        if (hooks !== null) {
           yield* executeGit(
             "GitVcsDriver.fetchRemoteForStatus",
             fetchCwd,
             ["-c", `core.hooksPath=${hooks}`, ...fetchArgs("--quiet")],
-            options(privateObjects),
+            options(privateObjects, {
+              T3CODE_FETCH_SOURCE_OBJECTS: privateObjects,
+              T3CODE_FETCH_TARGET_OBJECTS: objectsPath,
+            }),
           ).pipe(
             // Keeps what a failed fetch finished downloading, so the next poll need not again.
             Effect.ensuring(

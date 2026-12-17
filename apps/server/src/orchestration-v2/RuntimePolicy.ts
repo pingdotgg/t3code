@@ -192,65 +192,107 @@ export const layerFromProjectStore: Layer.Layer<
           )
         : undefined;
 
-    const busyThreadSqlPredicate = (sql: SqlClient.SqlClient) => sql`
-      (
-        t.thread_id IN (
-          SELECT thread_id FROM orchestration_v2_projection_runs
-          WHERE status IN ('preparing', 'starting', 'running', 'waiting')
+    const busyThreadIdsSql = (sql: SqlClient.SqlClient) => sql`
+      SELECT thread_id
+      FROM orchestration_v2_projection_runs
+        INDEXED BY orchestration_v2_projection_runs_recovery_idx
+      WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+        AND status <> 'queued'
+      UNION
+      SELECT thread_id
+      FROM orchestration_v2_projection_provider_threads
+      WHERE thread_id IS NOT NULL
+        AND CASE WHEN json_valid(payload_json)
+          THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
+          ELSE 0 END
+      UNION
+      SELECT i.thread_id
+      FROM orchestration_v2_projection_turn_items i
+      LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = i.run_id
+      WHERE i.type IN ('command_execution', 'dynamic_tool', 'subagent')
+        AND i.status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')
+        AND (i.run_id IS NULL OR r.status <> 'rolled_back')
+      UNION
+      -- Pinned: without SQLite stats the planner scans every turn item instead of owed subagents.
+      SELECT task.thread_id
+      FROM orchestration_v2_projection_subagents task
+        INDEXED BY orchestration_v2_projection_subagents_owed_delivery_idx
+      CROSS JOIN orchestration_v2_projection_runs r ON r.run_id = task.run_id
+      CROSS JOIN orchestration_v2_projection_turn_items i
+        INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx
+        ON i.node_id = task.subagent_id
+        AND i.thread_id = task.thread_id
+        AND i.type = 'subagent'
+      WHERE task.status IN ('completed', 'interrupted', 'failed', 'cancelled')
+        AND r.status <> 'rolled_back'
+        AND task.completion_delivery_state IN ('claimed', 'pending')
+        AND task.origin = 'app_owned'
+        AND i.status IN ('completed', 'interrupted', 'failed', 'cancelled')
+        AND CASE WHEN json_valid(r.payload_json)
+          THEN json_extract(r.payload_json, '$.delegatedCompletion.disposition') END = 'open'
+        AND CASE WHEN json_valid(r.payload_json)
+          THEN json_extract(r.payload_json, '$.delegatedCompletion.delivery.messageId') END IS NOT NULL
+      UNION
+      SELECT pt.thread_id
+      FROM orchestration_v2_projection_threads pt
+        INDEXED BY orchestration_v2_projection_threads_pull_requests_idx
+      WHERE pt.deleted_at IS NULL
+        AND (CASE WHEN json_valid(pt.payload_json) THEN json_type(pt.payload_json, '$.pullRequests[0]') END) IS NOT NULL
+        AND json_type(pt.payload_json, '$.pullRequests') = 'array'
+        AND EXISTS (
+          SELECT 1 FROM json_each(pt.payload_json, '$.pullRequests') pr
+          WHERE json_extract(pr.value, '$.watch') IS NOT NULL
+            AND COALESCE(json_extract(pr.value, '$.source'), '') != 'stack-dismissed'
         )
-        OR t.thread_id IN (
-          SELECT thread_id FROM orchestration_v2_projection_provider_threads
-          WHERE thread_id IS NOT NULL
-            AND CASE WHEN json_valid(payload_json)
-              THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
-              ELSE 0 END
-        )
-        OR t.thread_id IN (
-          SELECT i.thread_id
-          FROM orchestration_v2_projection_turn_items i
-          LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = i.run_id
-          WHERE i.type IN ('command_execution', 'dynamic_tool', 'subagent')
-            AND i.status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')
-            AND (i.run_id IS NULL OR r.status <> 'rolled_back')
-        )
-        OR t.thread_id IN (
-          -- Pinned: without SQLite stats the planner scans every turn item instead of owed subagents.
-          SELECT task.thread_id
-          FROM orchestration_v2_projection_subagents task
-            INDEXED BY orchestration_v2_projection_subagents_owed_delivery_idx
-          CROSS JOIN orchestration_v2_projection_runs r ON r.run_id = task.run_id
-          CROSS JOIN orchestration_v2_projection_turn_items i
-            INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx
-            ON i.node_id = task.subagent_id
-            AND i.thread_id = task.thread_id
-            AND i.type = 'subagent'
-          WHERE task.status IN ('completed', 'interrupted', 'failed', 'cancelled')
-            AND r.status <> 'rolled_back'
-            AND task.completion_delivery_state IN ('claimed', 'pending')
-            AND task.origin = 'app_owned'
-            AND i.status IN ('completed', 'interrupted', 'failed', 'cancelled')
-            AND CASE WHEN json_valid(r.payload_json)
-              THEN json_extract(r.payload_json, '$.delegatedCompletion.disposition') END = 'open'
-            AND CASE WHEN json_valid(r.payload_json)
-              THEN json_extract(r.payload_json, '$.delegatedCompletion.delivery.messageId') END IS NOT NULL
-        )
-        OR (
-          json_type(t.payload_json, '$.pullRequests') = 'array'
-          AND EXISTS (
-            SELECT 1 FROM json_each(t.payload_json, '$.pullRequests') pr
-            WHERE json_extract(pr.value, '$.watch') IS NOT NULL
-              AND COALESCE(json_extract(pr.value, '$.source'), '') != 'stack-dismissed'
-          )
-        )
-      )
     `;
 
-    const selectBusyCandidateThreadIds = (sql: SqlClient.SqlClient, excludedThreadId: ThreadId) =>
+    const selectCandidateThreadIds = (
+      sql: SqlClient.SqlClient,
+      excludedThreadId: ThreadId,
+      options: { readonly requireWorkspace: boolean; readonly includePendingRestores: boolean },
+    ) =>
       sql<{ readonly thread_id: string }>`
-        SELECT DISTINCT t.thread_id
-        FROM orchestration_v2_projection_threads t
+        WITH candidate_thread_ids(thread_id) AS MATERIALIZED (
+          ${busyThreadIdsSql(sql)}
+          ${
+            options.includePendingRestores
+              ? sql`
+                  UNION
+                  SELECT thread_id FROM workspace_restores WHERE stage != 'complete'
+                  UNION
+                  SELECT wt.thread_id
+                  FROM workspace_restores j
+                  CROSS JOIN json_each(
+                    CASE WHEN json_valid(j.payload_json) THEN j.payload_json END,
+                    '$.workspace.resources'
+                  ) jr
+                  CROSS JOIN orchestration_v2_projection_threads wt
+                  CROSS JOIN json_each(
+                    CASE WHEN json_valid(wt.payload_json) THEN wt.payload_json END,
+                    '$.workspace.resources'
+                  ) tr
+                  WHERE j.stage != 'complete'
+                    AND wt.deleted_at IS NULL
+                    AND CASE WHEN json_valid(wt.payload_json)
+                      THEN json_extract(wt.payload_json, '$.workspace') END IS NOT NULL
+                    AND json_extract(tr.value, '$.id') = json_extract(jr.value, '$.id')
+                `
+              : sql``
+          }
+        )
+        SELECT t.thread_id
+        FROM candidate_thread_ids b
+        CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = b.thread_id
         WHERE t.deleted_at IS NULL
           AND t.thread_id != ${excludedThreadId}
+          ${
+            options.requireWorkspace
+              ? sql`
+                  AND CASE WHEN json_valid(t.payload_json)
+                    THEN json_extract(t.payload_json, '$.workspace') END IS NOT NULL
+                `
+              : sql``
+          }
           AND COALESCE(
             CASE WHEN json_valid(t.payload_json)
               THEN json_extract(t.payload_json, '$.lineage.sideChat') END,
@@ -261,58 +303,23 @@ export const layerFromProjectStore: Layer.Layer<
               THEN json_extract(t.payload_json, '$.lineage.readOnlyWorkspace') END,
             0
           ) != 1
-          AND ${busyThreadSqlPredicate(sql)}
       `;
+
+    const selectBusyCandidateThreadIds = (sql: SqlClient.SqlClient, excludedThreadId: ThreadId) =>
+      selectCandidateThreadIds(sql, excludedThreadId, {
+        requireWorkspace: false,
+        includePendingRestores: false,
+      });
 
     const selectWorkspaceCandidateThreadIds = (
       sql: SqlClient.SqlClient,
       excludedThreadId: ThreadId,
       includePendingRestores: boolean,
     ) =>
-      sql<{ readonly thread_id: string }>`
-        SELECT t.thread_id
-        FROM orchestration_v2_projection_threads t
-        WHERE t.deleted_at IS NULL
-          AND t.thread_id != ${excludedThreadId}
-          AND CASE WHEN json_valid(t.payload_json)
-            THEN json_extract(t.payload_json, '$.workspace') END IS NOT NULL
-          AND COALESCE(
-            CASE WHEN json_valid(t.payload_json)
-              THEN json_extract(t.payload_json, '$.lineage.sideChat') END,
-            0
-          ) != 1
-          AND COALESCE(
-            CASE WHEN json_valid(t.payload_json)
-              THEN json_extract(t.payload_json, '$.lineage.readOnlyWorkspace') END,
-            0
-          ) != 1
-          AND (
-            ${busyThreadSqlPredicate(sql)}
-            ${
-              includePendingRestores
-                ? sql`
-                    OR t.thread_id IN (
-                      SELECT thread_id FROM workspace_restores WHERE stage != 'complete'
-                    )
-                    OR EXISTS (
-                      SELECT 1
-                      FROM workspace_restores j,
-                           json_each(
-                             CASE WHEN json_valid(t.payload_json) THEN t.payload_json END,
-                             '$.workspace.resources'
-                           ) tr,
-                           json_each(
-                             CASE WHEN json_valid(j.payload_json) THEN j.payload_json END,
-                             '$.workspace.resources'
-                           ) jr
-                      WHERE j.stage != 'complete'
-                        AND json_extract(tr.value, '$.id') = json_extract(jr.value, '$.id')
-                    )
-                  `
-                : sql``
-            }
-          )
-      `;
+      selectCandidateThreadIds(sql, excludedThreadId, {
+        requireWorkspace: true,
+        includePendingRestores,
+      });
 
     // A directory that exists but has no Git directory cannot be another task's checkout, so it
     // is skipped without SQL queries, snapshot hydration, or a git subprocess.

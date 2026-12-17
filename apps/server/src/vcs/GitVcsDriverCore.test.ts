@@ -1381,6 +1381,84 @@ describe("pullCurrentBranch", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "reuses the probed reference-transaction hook across background status fetches and recreates it if removed",
+    () =>
+      Effect.gen(function* () {
+        const first = yield* cloneBehindRemote;
+        const second = yield* cloneBehindRemote;
+        const third = yield* cloneBehindRemote;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const probedHooks: string[] = [];
+        const fetchHooksPaths: string[] = [];
+
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (ChildProcess.isStandardCommand(command)) {
+              if (command.command.endsWith("reference-transaction")) {
+                probedHooks.push(command.command);
+              }
+              if (command.args.includes("--no-write-fetch-head")) {
+                const hooksPathArg = command.args
+                  .map(String)
+                  .find(
+                    (arg) =>
+                      arg.startsWith("core.hooksPath=") && arg !== "core.hooksPath=/dev/null",
+                  );
+                if (hooksPathArg !== undefined) {
+                  fetchHooksPaths.push(hooksPathArg.slice("core.hooksPath=".length));
+                }
+              }
+            }
+            return yield* delegate.spawn(command);
+          }),
+        );
+
+        const lastHooksDir = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const driver = yield* makeGitVcsDriverCore().pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            );
+
+            const firstStatus = yield* driver.statusDetailsRemote(first.cwd);
+            assert.equal(firstStatus.behindCount, 1);
+            assert.equal(
+              yield* git(first.cwd, ["rev-parse", `refs/remotes/origin/${first.initialBranch}`]),
+              first.remoteHead,
+            );
+            assert.lengthOf(probedHooks, 1);
+            assert.lengthOf(fetchHooksPaths, 1);
+
+            const secondStatus = yield* driver.statusDetailsRemote(second.cwd);
+            assert.equal(secondStatus.behindCount, 1);
+            assert.equal(
+              yield* git(second.cwd, ["rev-parse", `refs/remotes/origin/${second.initialBranch}`]),
+              second.remoteHead,
+            );
+            assert.lengthOf(probedHooks, 1);
+            assert.lengthOf(fetchHooksPaths, 2);
+            assert.equal(fetchHooksPaths[1], fetchHooksPaths[0]);
+
+            yield* fileSystem.remove(fetchHooksPaths[0]!, { recursive: true, force: true });
+
+            const thirdStatus = yield* driver.statusDetailsRemote(third.cwd);
+            assert.equal(thirdStatus.behindCount, 1);
+            assert.equal(
+              yield* git(third.cwd, ["rev-parse", `refs/remotes/origin/${third.initialBranch}`]),
+              third.remoteHead,
+            );
+            assert.lengthOf(probedHooks, 2);
+            assert.lengthOf(fetchHooksPaths, 3);
+            assert.notEqual(fetchHooksPaths[2], fetchHooksPaths[0]);
+            return fetchHooksPaths[2]!;
+          }),
+        );
+
+        assert.isFalse(yield* fileSystem.exists(lastHooksDir));
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not scan the working tree to pull", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;

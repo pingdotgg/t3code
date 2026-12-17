@@ -190,6 +190,7 @@ const makeService = (input: {
   readonly locator?: RepositoryIdentity["locator"];
   readonly worktreesDirectory?: string;
   readonly gitDriver?: GitVcsDriver.GitVcsDriver["Service"];
+  readonly onGetChangeRequest?: () => void;
   readonly extraProjects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly extraProviders?: ReadonlyArray<
     Parameters<typeof makePullRequestServiceHarness>[0]["providers"][number]
@@ -215,7 +216,11 @@ const makeService = (input: {
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () => Effect.succeed(changeRequestDetail(input.headSha)),
+          getChangeRequest: () =>
+            Effect.sync(() => {
+              input.onGetChangeRequest?.();
+              return changeRequestDetail(input.headSha);
+            }),
           getChangeRequestActivity: () => Effect.succeed(activity),
           getChangeRequestStack: () => Effect.succeed(stack(input)),
         }),
@@ -581,5 +586,82 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
       assert.strictEqual(result.guide?.headSha, repositories.headSha);
     }),
+  );
+
+  it.effect(
+    "skips remote pull request detail lookup unless a guide exists, a run failed, or headSha is requested",
+    () =>
+      Effect.gen(function* () {
+        const repositories = yield* makeRepositories;
+        const stored = yield* Deferred.make<void>();
+        let getChangeRequestCalls = 0;
+        const service = yield* makeService({
+          ...repositories,
+          stored,
+          onGetChangeRequest: () => {
+            getChangeRequestCalls += 1;
+          },
+          generate: () =>
+            Effect.fail(
+              new TextGenerationError({
+                operation: "generateReviewGuide",
+                detail: "boom",
+              }),
+            ),
+        });
+
+        const freshRef = { ...reference, number: 71 };
+        assert.deepStrictEqual(yield* service.get(freshRef), {
+          guide: null,
+          run: null,
+          currentHeadSha: null,
+        });
+        assert.strictEqual(getChangeRequestCalls, 0);
+
+        assert.deepStrictEqual(yield* service.get(freshRef, { includeHeadShaWithoutGuide: true }), {
+          guide: null,
+          run: null,
+          currentHeadSha: repositories.headSha,
+        });
+        assert.strictEqual(getChangeRequestCalls, 1);
+
+        const storedRef = { ...reference, number: 72 };
+        const savedGuide = {
+          headSha: repositories.headSha,
+          generatedAt: "2026-08-29T00:00:00Z",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+          stops: [],
+        };
+        const repository = yield* PullRequestReviewGuides.PullRequestReviewGuideRepository.pipe(
+          Effect.provide(PullRequestReviewGuides.layer),
+        );
+        yield* repository.put(
+          {
+            host: "github.com",
+            repository: storedRef.repository,
+            number: storedRef.number,
+            target: {
+              provider: SourceControlProviderKind.make("github"),
+              origin: "https://github.com",
+            },
+          },
+          savedGuide,
+        );
+        assert.deepStrictEqual(yield* service.get(storedRef), {
+          guide: savedGuide,
+          run: null,
+          currentHeadSha: repositories.headSha,
+        });
+        assert.strictEqual(getChangeRequestCalls, 2);
+
+        const failedRef = { ...reference, number: 73 };
+        const runs = yield* watchRuns;
+        yield* runs.generate(service, failedRef);
+        const failedResult = yield* runs.settled(service, failedRef);
+        assert.isNull(failedResult.guide);
+        assert.strictEqual(failedResult.run?._tag, "Failed");
+        assert.strictEqual(failedResult.currentHeadSha, repositories.headSha);
+        assert.isAtLeast(getChangeRequestCalls, 3);
+      }),
   );
 });

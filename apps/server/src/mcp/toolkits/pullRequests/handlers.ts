@@ -1178,19 +1178,21 @@ const make = Effect.gen(function* () {
           });
         }
         const target = entry.target;
-        const result = yield* reviewGuides.get(guideReference(project, target)).pipe(
-          Effect.mapError((error) =>
-            entry.project === undefined &&
-            error._tag === "PullRequestUnavailableError" &&
-            (error.reason === "provider-unsupported" ||
-              error.reason === "repository-without-project")
-              ? new PullRequestProjectNotFoundError({ repository: target.repository })
-              : new PullRequestGuideFailedError({
-                  detail: guideFailureDetail(error),
-                  cause: error,
-                }),
-          ),
-        );
+        const result = yield* reviewGuides
+          .get(guideReference(project, target), { includeHeadShaWithoutGuide: true })
+          .pipe(
+            Effect.mapError((error) =>
+              entry.project === undefined &&
+              error._tag === "PullRequestUnavailableError" &&
+              (error.reason === "provider-unsupported" ||
+                error.reason === "repository-without-project")
+                ? new PullRequestProjectNotFoundError({ repository: target.repository })
+                : new PullRequestGuideFailedError({
+                    detail: guideFailureDetail(error),
+                    cause: error,
+                  }),
+            ),
+          );
         return {
           host: entry.target.host,
           repository: entry.target.repository,
