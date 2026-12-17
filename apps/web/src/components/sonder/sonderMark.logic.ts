@@ -38,7 +38,6 @@ const squaresFor = (cut: SonderCut): readonly SonderSquare[] => {
 
 const SQUARES = { master: squaresFor("master"), small: squaresFor("small") };
 
-export const SONDER_SMALL_SQUARES = SQUARES.small;
 export const sonderSquares = (cut: SonderCut): readonly SonderSquare[] => SQUARES[cut];
 
 const litSquares = (done: number, total: number) =>
