@@ -411,6 +411,23 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["bad.cc:1:  Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
+    ["bad.cc:1: warning: Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
+  ])("opens the file of the cpplint error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toContainEqual({
+      kind: "path",
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it("links no file for a cpplint error on standard input", () => {
+    const line = "-:1:  Missing space after ,  [whitespace/comma] [3]";
+    expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
