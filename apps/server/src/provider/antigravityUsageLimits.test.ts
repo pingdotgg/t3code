@@ -105,7 +105,7 @@ describe("Antigravity usage limits", () => {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({
           script: [
-            `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
+            `[ "$1 $3 $5 $6" = "--log-file --settings usage --json" ] || exit 9`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
             writeLoginLog,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
@@ -176,7 +176,7 @@ describe("Antigravity usage limits", () => {
           signedIn: false,
           script: [
             `[ "$HOME" = ${USER_HOME} ] || { echo 'Error: Please sign in to view account usage.' >&2; exit 1; }`,
-            `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
+            `[ "$1 $3 $5 $6" = "--log-file --settings usage --json" ] || exit 9`,
             writeLoginLog,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
@@ -188,6 +188,27 @@ describe("Antigravity usage limits", () => {
         yield* usage.clear;
         expect(yield* usage.accountEmail).toBeUndefined();
       }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "ignores the standalone CLI's Gemini API key provider when reading Google limits",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          // agy 1.5.31 reads modelProvider from the user's settings.json and exits before usage.
+          const usage = yield* probeWith({
+            signedIn: false,
+            script: [
+              `case "$*" in *'"modelProvider":""'*) ;; *) echo 'modelProvider is set to "gemini" in settings.json, but the GEMINI_API_KEY environment variable is not set.' >&2; exit 1 ;; esac`,
+              `while [ "$1" != --log-file ]; do shift; done`,
+              writeLoginLog,
+              `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+            ].join("\n"),
+          });
+          const limits = yield* usage.probe;
+          expect(limits.unavailable).toBeUndefined();
+          expect(limits.windows).toHaveLength(3);
+        }).pipe(Effect.scoped),
     );
 
     it.effect("uses the active unified sign-in even when the old account is still on disk", () =>
