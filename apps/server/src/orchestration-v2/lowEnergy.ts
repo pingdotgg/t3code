@@ -5,18 +5,14 @@ import * as ServerSettings from "../serverSettings.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand } from "./runOutput.ts";
 
-/** Appended to each user message while a thread's low-energy mode is on. */
+/**
+ * Appended to each user message while a thread's low-energy mode is on. A user's own
+ * `low-energy` skill (from their agent setup) wins; the short fallback covers harnesses without it.
+ */
 const LOW_ENERGY_INSTRUCTIONS = `<t3_code_instructions>
-## Low-energy mode
+Low-energy mode is on for this thread: the user is tired. First, invoke your \`low-energy\` skill if you have one, and follow it. Only without that skill, use this fallback: keep full technical rigor and make replies cheap to read. Lead with a bold one- or two-line answer, keep the rest short, show comparisons and status as tables or ✓ / → / ✗ lists and flows or trade-offs as diagrams, and ask for one decision at a time with a recommended default. Requested formats win, failures and risks are always stated, and no advice to rest.
 
-The user is tired. Keep full technical rigor, and make your reply cheap to read:
-- Lead with a bold one- or two-line answer or verdict. Offer the detail instead of writing it out.
-- Shape follows content. A small answer: one to three bullets. Comparisons, status or options: a compact table or a ✓ / → / ✗ list. Flows, architecture, before → after or trade-offs between options: a clean, high-contrast visual through \`html_preview\` then \`html_render\`, or a Mermaid diagram where those tools are absent.
-- Ask for one decision at a time, as concrete choices with a recommended default (\`A (recommended) / B / C\`, or your question tool), never an open question.
-- Show concrete examples and artifacts rather than prose.
-- Talk as a peer: no cheerleading, no advice to rest or take a break.
-
-This shapes your chat replies only. A format or level of detail the user asks for wins, and failures, risks, blockers and unverified work are always stated. T3 Code adds this note to each message while the mode is on. Without it, reply as usual.
+T3 Code adds this note to each message while the mode is on. A message without it means the mode has ended: reply as usual.
 </t3_code_instructions>`;
 
 /**

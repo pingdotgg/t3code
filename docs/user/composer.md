@@ -117,7 +117,7 @@ After a turn completes, the empty composer shows a predicted next message (tab c
 
 ## Low-energy replies
 
-When you are tired, low-energy replies make agents lead with a bold answer, keep the rest short, and show comparisons, flows and trade-offs as tables or diagrams. They ask for one decision at a time and offer concrete choices with a recommended default. The rigor stays the same.
+When you are tired, low-energy replies make agents lead with a bold answer, keep the rest short, and show comparisons, flows and trade-offs as tables or diagrams. They ask for one decision at a time and offer concrete choices with a recommended default. The rigor stays the same. An agent that has a `low-energy` skill installed follows that skill instead, so you can tune the style in one place.
 
 - **Every thread**: Turn on **Settings → Threads → Low-energy replies** (web and desktop). Each environment keeps its own setting. Subagents and workflow steps answer other agents, so the setting skips them.
 - **One thread**: On web and desktop, click the thread's title above the chat → **Low-energy replies**, then pick **On**, **Off**, or **Follow settings**. A thread's own choice wins over the setting.

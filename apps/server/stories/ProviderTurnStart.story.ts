@@ -388,7 +388,7 @@ describe("Regressions: Provider turn startup", () => {
 describe("Spec: Low-energy replies", () => {
   const lowEnergyNote = (request: string) =>
     new RegExp(
-      `^${request}\\n\\n<t3_code_instructions>\\n## Low-energy mode[\\s\\S]*</t3_code_instructions>$`,
+      `^${request}\\n\\n<t3_code_instructions>\\nLow-energy mode is on[\\s\\S]*</t3_code_instructions>$`,
     );
 
   it.effect("follows the setting until the thread picks its own, from the next turn", () => {

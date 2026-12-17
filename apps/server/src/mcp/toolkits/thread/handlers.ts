@@ -307,7 +307,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   t3_thread_configure: McpToolAccess.either(
-    (input) => input.modelSelection === undefined,
+    (input) => input.modelSelection === undefined && input.lowEnergy === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {
@@ -318,16 +318,34 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           modelSelection: thread.modelSelection,
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
+          lowEnergy: thread.lowEnergy ?? null,
         };
       }),
     ),
     writesThread((input) =>
       Effect.gen(function* () {
-        const modelSelection = yield* required(input.modelSelection, "modelSelection");
         const {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
+        if (input.modelSelection === undefined) {
+          const result = yield* threads
+            .dispatch({
+              type: "thread.low-energy.set",
+              threadId: thread.id,
+              commandId: yield* newCommandId(),
+              lowEnergy: yield* required(input.lowEnergy, "lowEnergy"),
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        }
+        if (input.lowEnergy !== undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Set `modelSelection` or `lowEnergy`, not both, in one call.",
+          });
+        }
+        const modelSelection = input.modelSelection;
         const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
         yield* refuseAgentModePick({
           callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
