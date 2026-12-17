@@ -1326,6 +1326,7 @@ function* text(node: XmlNode): Generator<TextPart, void> {
   if (node.name === "txbxContent" || node.odfFloating) yield* paragraphs(node);
   else if (node.odtTable) yield* table(node);
   else if (node.odfInlineParagraphs) {
+    // ODF boxes and notes can sit inline, so only add breaks between their own paragraphs.
     let seenParagraph = false;
     for (const child of node.children) {
       if (typeof child === "string") {
@@ -1333,10 +1334,8 @@ function* text(node: XmlNode): Generator<TextPart, void> {
         continue;
       }
       if (child.odtTable) {
-        for (const part of table(child)) {
-          seenParagraph = false;
-          yield part;
-        }
+        yield* table(child);
+        seenParagraph = false;
         continue;
       }
       if (child.name === "p" || child.name === "h") {
