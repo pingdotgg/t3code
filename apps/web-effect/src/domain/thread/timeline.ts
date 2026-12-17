@@ -2836,6 +2836,7 @@ function liveAnswerPreview(entries: ReadonlyArray<Entry>): string | null {
         : entry.kind === "work" && entry.entry.itemType === "reasoning"
           ? (entry.presentation.detail ?? "")
           : "";
+    if (!text) continue;
     const line = liveThoughtLine(text);
     if (line !== "") return line;
   }
