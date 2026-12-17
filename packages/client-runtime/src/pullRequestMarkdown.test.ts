@@ -257,7 +257,7 @@ describe("pull request body segmentation", () => {
   it("keeps media inside a multiline comment that starts after prose", () => {
     const old = "https://example.org/old.mp4";
     const live = "https://example.org/new.mp4";
-    for (const hidden of [old, `<video src="${old}"></video>`]) {
+    for (const hidden of [old, `<video src="${old}"></video>`, `TODO\n${old}`]) {
       const comment = `Release preview <!--\n${hidden}\n-->`;
       expect(split(`${comment}\n\n${live}`)).toEqual([
         { id: "markdown:0", kind: "markdown", text: comment, sourceOffset: 0 },
@@ -278,16 +278,6 @@ describe("pull request body segmentation", () => {
     const live = "https://example.org/new.mp4";
     const comment = "Release preview <!-- note -->";
     expect(split(`${comment}\n${live}`)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: comment, sourceOffset: 0 },
-      { id: "attachment:1", kind: "attachment", url: live, media: "video" },
-    ]);
-  });
-
-  it("keeps a video hidden after another line in a multiline comment", () => {
-    const old = "https://example.org/old.mp4";
-    const live = "https://example.org/new.mp4";
-    const comment = `Release preview <!--\nTODO\n${old}\n-->`;
-    expect(split(`${comment}\n\n${live}`)).toEqual([
       { id: "markdown:0", kind: "markdown", text: comment, sourceOffset: 0 },
       { id: "attachment:1", kind: "attachment", url: live, media: "video" },
     ]);
