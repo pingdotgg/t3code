@@ -12494,7 +12494,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_provider_sessions AS session
         JOIN orchestration_v2_projection_provider_session_bindings AS binding
           ON binding.provider_session_id = session.provider_session_id
-        WHERE session.status <> 'stopped' AND json_extract(session.payload_json,
+        WHERE session.rowid IN (
+          SELECT rowid FROM orchestration_v2_projection_provider_sessions
+            INDEXED BY orchestration_v2_projection_provider_sessions_instance_status_idx
+          WHERE status <> 'stopped'
+        ) AND json_extract(session.payload_json,
           '$.capabilities.sessions.supportsMultipleProviderThreadsPerSession') = 0
       `.pipe(
         Effect.map((rows) => Map.groupBy(rows, (row) => row.thread_id)),
