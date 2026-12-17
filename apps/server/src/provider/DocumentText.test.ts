@@ -440,9 +440,10 @@ describe("DocumentText", () => {
         `<eq:f>${properties}<eq:num>${numerator}</eq:num><eq:den>${denominator}</eq:den></eq:f>`;
       const power = (base: string, exponent: string) =>
         `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${exponent}</eq:sup></eq:sSup>`;
-      const series = (symbol: string) =>
+      const series = (symbol: string, operand = mathRun("i")) =>
         `<eq:nary><eq:naryPr><eq:chr eq:val="${symbol}"/></eq:naryPr><eq:sub>${mathRun("i=1")}</eq:sub>` +
-        `<eq:sup>${mathRun("4")}</eq:sup><eq:e>${mathRun("i")}</eq:e></eq:nary>`;
+        `<eq:sup>${mathRun("4")}</eq:sup><eq:e>${operand}</eq:e></eq:nary>`;
+      const boxed = `<eq:box><eq:e>${mathRun("i+1")}</eq:e></eq:box>`;
       const half = fraction(mathRun("1"), mathRun("2"));
       const compound = fraction(mathRun("a+b"), mathRun("2c"));
       const matrix = (first: string, second: string) =>
@@ -494,6 +495,7 @@ describe("DocumentText", () => {
               `<w:p><eq:oMath>${power(mathRun("10"), mathRun("3"))}${mathRun(" vs 103")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath><eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t+1")}</eq:sub></eq:sSub>${mathRun("=")}<eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t")}</eq:sub></eq:sSub>${mathRun("+1")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${series("∑")}${mathRun(" vs ")}${series("∏")}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${series("∑", boxed)}${mathRun(" vs ")}${series("∑")}${mathRun("+1")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${matrix("1", "23")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${mathRun("2")}<eq:d><eq:e>${mathRun("3+4")}</eq:e></eq:d>${mathRun(" vs 23+4")}</eq:oMath></w:p>` +
               '<w:p><w:r><w:t>log</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>' +
@@ -514,6 +516,7 @@ describe("DocumentText", () => {
             "10^3 vs 103",
             "y_(t+1)=y_t+1",
             "∑_(i=1)^4 i vs ∏_(i=1)^4 i",
+            "∑_(i=1)^4 (i+1) vs ∑_(i=1)^4 i+1",
             "[[1, 23], [4, 5]]",
             "2(3+4) vs 23+4",
             "log₂16 = 4; 10⁻³",

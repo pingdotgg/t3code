@@ -317,11 +317,13 @@ function groupOfficeMathOperand(operand: XmlNode, role?: "naryBase") {
   const [token, otherToken] = children(run).filter((child) => child.hasText);
   const simpleToken = !otherRun && !otherToken && run?.name === "r" && token?.name === "t";
   if (role === "naryBase" && !otherRun) {
-    // A single expression is already grouped. Pandoc may also put just the opening "(" in the base.
+    // Wrappers such as m:box flatten to plain text. Only formatted expressions keep their scope.
+    if (run?.mathExpression || run?.officeMath === "wrapped") return [operand];
+    // Pandoc may put just the opening "(" in the base.
     const [value] = token?.children ?? [];
     const singleChar =
       token?.children.length === 1 && typeof value === "string" && /^.$/u.test(value);
-    if (run?.name !== "r" || (simpleToken && singleChar)) return [operand];
+    if (simpleToken && singleChar) return [operand];
   }
   return groupMathOperand(operand, simpleToken ? token : undefined);
 }
