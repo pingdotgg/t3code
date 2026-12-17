@@ -311,7 +311,7 @@ interface ActivePiTurn {
   readonly streamItems: Map<string, PiStreamItemState>;
   readonly toolArgs: Map<string, unknown>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
-  readonly streamedToolCalls: Map<string, { readonly toolName: string; hasTarget: boolean }>;
+  readonly streamedToolCalls: Map<string, { readonly toolName: string; target: string }>;
   readonly commandOutputBytes: Map<string, number>;
   interrupted: boolean;
   nativeAborted: boolean;
@@ -2625,14 +2625,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               const block = piStreamedToolCallBlock(event, delta, contentIndex);
               if (block === null || block.toolName === "subagent") return;
               const existing = turn.streamedToolCalls.get(block.toolCallId);
-              if (existing?.hasTarget) return;
-              const hasTarget = PI_STREAMED_TOOL_TARGET_KEYS.some((key) =>
-                Boolean(recordString(block.args, key)?.trim()),
-              );
-              if (existing !== undefined && !hasTarget) return;
+              const target =
+                PI_STREAMED_TOOL_TARGET_KEYS.map((key) =>
+                  recordString(block.args, key)?.trim(),
+                ).find((value) => Boolean(value)) ?? "";
+              if (existing !== undefined && existing.target === target) return;
               turn.streamedToolCalls.set(block.toolCallId, {
                 toolName: block.toolName,
-                hasTarget,
+                target,
               });
               yield* emitToolItem(
                 turn,
