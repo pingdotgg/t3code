@@ -719,3 +719,12 @@ it("does not type an IME processing key into the composer before composition sta
   expect(key.defaultPrevented).toBe(false);
   expect(composerKeys).toEqual([]);
 });
+
+it("redirects a single supplementary character, but not a named key, to the composer", async () => {
+  const composerKeys: string[] = [];
+  await using _screen = await render(<Chat composerKeys={composerKeys} />, options);
+  for (const key of ["𐐀", "Dead", "Tab"]) {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  }
+  expect(composerKeys).toEqual(["𐐀"]);
+});
