@@ -1052,7 +1052,7 @@ export interface AcpMcpToolCallIdentity {
 }
 
 const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)/gu;
-const SHELL_HEREDOC_START = /(?<!<)<<-?\s*['"]?(\w+)/u;
+const SHELL_HEREDOC_START = /(?<![<'"])<<-?\s*['"]?([^\s'"<>;&|()]+)/u;
 
 function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;

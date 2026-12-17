@@ -1422,6 +1422,14 @@ describe("extractMcpToolCallIdentity", () => {
         `${call} orchestrator_capabilities '{}'\n${call} html_render '{}'`,
         { server: "t3-code", tool: "orchestrator_capabilities", input: {} },
       ],
+      [
+        `cat > p.html <<'END-HTML'\n<p>hi</p>\nEND-HTML\n${call} html_render '{"path":"p.html"}'`,
+        { ...render, input: { path: "p.html" } },
+      ],
+      [
+        `grep -n '<<EOF' run.sh\n${call} html_render '{"path":"/tmp/p.html"}'`,
+        { ...render, input: page },
+      ],
       ['grep -c "acp-mcp-call" notes.txt', undefined],
       ["cat <<'EOF' > run.sh\nacp-mcp-call html_render\nEOF", undefined],
       ["# acp-mcp-call html_render later\nls", undefined],
