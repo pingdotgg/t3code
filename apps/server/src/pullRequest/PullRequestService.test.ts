@@ -1727,36 +1727,6 @@ it.effect("keeps a read made while a token change is clearing caches out of the 
   }),
 );
 
-it.effect("reads a stored summary again after a saved token changes", () =>
-  Effect.gen(function* () {
-    const feed = yield* settingsFeed;
-    let reads = 0;
-    const service = yield* makeService({
-      settingsChanges: feed.stream,
-      projects: [project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" })],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () =>
-            Effect.sync(() => {
-              reads += 1;
-              return hostedChangeRequest(`read ${reads}`);
-            }),
-        }),
-      ],
-    });
-    yield* feed.ready;
-    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-
-    yield* service.summary({ ...ref, allowStale: false });
-    yield* service.summary({ ...ref, allowStale: false });
-    assert.strictEqual(reads, 1);
-    yield* feed.offer(withToken("new-token"));
-    yield* awaitCredentialRefresh(service);
-    yield* service.summary({ ...ref, allowStale: false });
-    assert.strictEqual(reads, 2);
-  }),
-);
-
 it.effect("clears stored reads after a token change without listing projects", () =>
   Effect.gen(function* () {
     const feed = yield* settingsFeed;
@@ -1769,22 +1739,23 @@ it.effect("clears stored reads after a token change without listing projects", (
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
           getChangeRequest: () =>
-            Effect.sync(() => {
-              reads += 1;
-              return hostedChangeRequest(`read ${reads}`);
-            }),
+            Effect.sync(() => ({ ...hostedChangeRequest(""), title: `read ${++reads}` })),
         }),
       ],
     });
     yield* feed.ready;
     const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const strictRef = { ...ref, allowStale: false };
 
-    yield* service.summary({ ...ref, allowStale: false });
+    assert.strictEqual((yield* service.summary(strictRef)).title, "read 1");
+    assert.strictEqual((yield* service.summary(strictRef)).title, "read 1");
+    assert.strictEqual(reads, 1);
     const readsBeforeChange = projectListReads;
     yield* feed.offer(withToken("new-token"));
     yield* awaitCredentialRefresh(service);
     assert.strictEqual(projectListReads, readsBeforeChange);
-    yield* service.summary(ref);
+    assert.strictEqual((yield* service.summary(ref)).title, "read 2");
+    assert.strictEqual((yield* service.summary(strictRef)).title, "read 2");
     assert.strictEqual(reads, 2);
   }),
 );
