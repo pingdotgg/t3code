@@ -1,4 +1,4 @@
-import { parsePatchFiles } from "@pierre/diffs";
+import { hydratePartialDiff, parsePatchFiles } from "@pierre/diffs";
 import { assert, it } from "@effect/vitest";
 
 import {
@@ -18,6 +18,42 @@ const patch = (key: string, hunk: ReadonlyArray<string>) => {
   if (file === undefined) throw new Error("patch did not parse");
   return file;
 };
+
+it("a diff comment follows its lines in a file with Windows line endings, as apps/web (#58039)", () => {
+  const patchAt = (key: string, start: number) =>
+    patch(key, [
+      `@@ -${start - 1},3 +${start - 1},3 @@`,
+      " line 4",
+      "-line 5",
+      "+LINE 5",
+      " line 6",
+    ]);
+  const comment = buildDiffReviewComment({
+    id: "comment-crlf",
+    sectionId: "diff",
+    sectionTitle: "Diff",
+    filePath: "src/app.ts",
+    fileDiff: patchAt("crlf-partial", 5),
+    range: { start: 5, side: "additions", end: 5 },
+    text: "fix",
+  });
+  if (comment === null) throw new Error("no comment");
+  const refreshed = patchAt("crlf-hydrated", 7);
+  const file = (line5: string) =>
+    ["new a", "new b", "line 1", "line 2", "line 3", "line 4", line5, "line 6", ""].join("\r\n");
+  hydratePartialDiff("merge", refreshed, {
+    oldFile: { name: "src/app.ts", contents: file("line 5") },
+    newFile: { name: "src/app.ts", contents: file("LINE 5") },
+  });
+  const relocated = relocateDiffReviewComment(refreshed, comment);
+  assert.deepStrictEqual(relocated?.selection, {
+    start: 7,
+    side: "additions",
+    end: 7,
+    endSide: "additions",
+  });
+  assert.notInclude(relocated?.diff ?? "", "\r");
+});
 
 it("a diff comment follows the lines it quotes after a refresh, as apps/web", () => {
   const before = patch("before", ["@@ -0,0 +1,3 @@", "+dup", "+keep", "+dup"]);

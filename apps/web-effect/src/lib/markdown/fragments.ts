@@ -66,6 +66,18 @@ export function headingIds(
 
 const HEADING = "h1, h2, h3, h4, h5, h6";
 
+/** A heading's text for its slug: math counts as its TeX source, as on GitHub, not its glyphs. */
+export function headingSlugText(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return node.nodeValue ?? "";
+  if (node instanceof Element && node.hasAttribute("data-markdown-math")) {
+    return node.querySelector("svg")?.getAttribute("aria-label") ?? "";
+  }
+  let text = "";
+  for (let child = node.firstChild; child; child = child.nextSibling)
+    text += headingSlugText(child);
+  return text;
+}
+
 /** Gives each heading under `root` without an id its `headingIds` id, returning those it named. */
 export function assignHeadingIds(root: ParentNode): ReadonlySet<Element> {
   // A heading inside another's content, as raw HTML can write, keeps no id of its own.
@@ -73,10 +85,7 @@ export function assignHeadingIds(root: ParentNode): ReadonlySet<Element> {
     (heading) => !heading.hasAttribute("id") && !heading.parentElement?.closest(HEADING),
   );
   const taken = new Set(Array.from(root.querySelectorAll("[id]"), (element) => element.id));
-  const ids = headingIds(
-    headings.map((heading) => heading.textContent ?? ""),
-    taken,
-  );
+  const ids = headingIds(headings.map(headingSlugText), taken);
   const named = new Set<Element>();
   headings.forEach((heading, index) => {
     const id = ids[index];

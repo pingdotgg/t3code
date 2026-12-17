@@ -8,6 +8,7 @@ import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   keybindingsOf,
   resolveHandledCommand,
+  shortcutContextForCommand,
   shortcutLabelForCommand,
 } from "./keybindings.ts";
 
@@ -145,4 +146,31 @@ it("steps a find bar on Mod+G and back on Mod+Shift+G, as apps/web", () => {
   assert.strictEqual(findStepFromShortcut(press("g", { ctrl: true }), "MacIntel"), null);
   assert.strictEqual(findStepFromShortcut(press("g", { ctrl: true }), "Linux x86_64"), 1);
   assert.strictEqual(findStepFromShortcut(press("g", {}), "Linux x86_64"), null);
+});
+
+it("labels a context-only binding in the context its own rule requires, as apps/web (#57933)", () => {
+  const keybindings = DEFAULT_RESOLVED_KEYBINDINGS;
+  const label = (
+    command: Parameters<typeof shortcutLabelForCommand>[0],
+    platform: string,
+    composerRequiresModifier = false,
+  ) =>
+    shortcutLabelForCommand(command, {
+      keybindings,
+      platform,
+      context: shortcutContextForCommand(command, {
+        keybindings,
+        platform,
+        context: { composerRequiresModifier },
+      }),
+    });
+  assert.isNull(shortcutLabelForCommand("terminal.split", { keybindings, platform: "Linux" }));
+  assert.strictEqual(label("terminal.split", "Linux"), "Ctrl+D");
+  assert.strictEqual(label("diff.toggle", "Linux"), "Ctrl+D");
+  assert.strictEqual(label("terminal.previous", "Linux"), "Ctrl+Alt+[");
+  assert.strictEqual(label("terminal.previous", "MacIntel"), "\u21e7\u2318[");
+  assert.strictEqual(label("usage.period.month", "MacIntel"), "\u2325\u23183");
+  assert.strictEqual(label("composer.sendAlternate", "Linux", true), "Ctrl+Shift+↵");
+  // Platform identifiers keep their real values: web never gets the desktop-only jumps.
+  assert.isNull(label("thread.jump.1", "Linux"));
 });

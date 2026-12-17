@@ -21,6 +21,15 @@ it("finds a phrase across a CRLF and highlights the node's own text (#49190)", (
   element.remove();
 });
 
+it("walks nested token siblings across comments but stops at ignored content, as apps/web (#58042)", () => {
+  const element = scope(
+    "<pre><code><span>con<!--gap--><i>st</i></span> <span>n</span> = 1; " +
+      "<span>con</span><span data-thread-find-ignore>skip</span>st n</code></pre>",
+  );
+  expect(findRangesIn(element, "const n").map(String)).toEqual(["const n"]);
+  element.remove();
+});
+
 it("skips text only screen readers get, such as the footnotes label, as apps/web (#52381)", () => {
   const element = scope(
     '<p>Release notes</p><section class="footnotes"><h2 class="sr-only">Footnotes</h2><ol><li><p>More notes</p></li></ol></section>',

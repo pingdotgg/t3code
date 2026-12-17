@@ -19,6 +19,7 @@ import type { M } from "gt-i18n";
 import { THEME_PALETTE_OPTIONS, type ThemeMode, type ThemePaletteId } from "../../lib/theme.ts";
 import {
   type KeybindingCommand,
+  shortcutContextForCommand,
   shortcutLabelForCommand,
   threadJumpCommandForIndex,
 } from "../../lib/keybindings.ts";
@@ -537,8 +538,14 @@ const CUSTOM_FRONTEND_SUBMENU = "custom-frontend";
 interface PaletteContext extends PaletteInput {
   readonly m: M;
   readonly caps: PaletteCapabilities;
-  /** A row's `command` and the label of its shortcut. */
-  readonly keyed: (command: KeybindingCommand) => {
+  /**
+   * A row's `command` and the label of its shortcut; `focus` names the focused panel a command
+   * bound only there has its shortcut in.
+   */
+  readonly keyed: (
+    command: KeybindingCommand,
+    focus?: "previewFocus",
+  ) => {
     readonly command: KeybindingCommand;
     readonly shortcut: string | undefined;
   };
@@ -569,16 +576,25 @@ const perResolver = <A>(build: (m: M) => A) => {
   };
 };
 
-/** Rows by language and availability, so a keystroke reuses them. */
+/** Rows by language, keymap and availability, so a keystroke reuses them. */
 const settingsItemsByAvailability = perResolver(
-  (): Map<string, ReadonlyArray<PaletteItem>> => new Map(),
+  () => new WeakMap<ResolvedKeybindingsConfig, Map<string, ReadonlyArray<PaletteItem>>>(),
 );
-function settingsItems(m: M, availability: SettingsAvailability): ReadonlyArray<PaletteItem> {
-  const cache = settingsItemsByAvailability(m);
+function settingsItems(
+  m: M,
+  availability: SettingsAvailability,
+  keybindings: ResolvedKeybindingsConfig,
+): ReadonlyArray<PaletteItem> {
+  const byKeymap = settingsItemsByAvailability(m);
+  let cache = byKeymap.get(keybindings);
+  if (cache === undefined) byKeymap.set(keybindings, (cache = new Map()));
   const key = JSON.stringify(availability);
   let items = cache.get(key);
   if (items === undefined) {
-    items = [...settingsSectionItems(m, availability), ...settingSearchItems(m, availability)];
+    items = [
+      ...settingsSectionItems(m, availability),
+      ...settingSearchItems(m, availability, keybindings),
+    ];
     cache.set(key, items);
   }
   return items;
@@ -616,11 +632,26 @@ function settingsSectionItems(
 const PALETTE_SETTINGS_AVAILABILITY = { ...NO_ENVIRONMENT_AVAILABILITY, hasEnvironment: true };
 
 /** apps/web's useCommandPaletteSettingsItems: every available setting as a row, listed only while searching. */
-function settingSearchItems(m: M, availability: SettingsAvailability): ReadonlyArray<PaletteItem> {
+function settingSearchItems(
+  m: M,
+  availability: SettingsAvailability,
+  keybindings: ResolvedKeybindingsConfig,
+): ReadonlyArray<PaletteItem> {
   return availableSettingsSearchItems(availability).map((item) => {
     const sectionLabel = SETTINGS_SECTION_LABELS[item.to] ?? item.to;
     const section = m(sectionLabel);
+    // A setting row only shows its keybinding, in the context its own rule needs; pressing those
+    // keys never opens the setting, so the row takes no `command`.
+    const command = item.keybindingCommand;
+    const shortcut =
+      command === undefined
+        ? null
+        : shortcutLabelForCommand(command, {
+            keybindings,
+            context: shortcutContextForCommand(command, { keybindings }),
+          });
     return {
+      ...(shortcut === null ? {} : { shortcut }),
       id: `setting:${item.id}`,
       label: m(item.title),
       // The group is already headed "Settings"; the row names only its section.
@@ -1084,7 +1115,8 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
       input.previewInFront === true && {
         id: "action:find-in-browser-page",
         label: m(msg("Find on page in browser")),
-        ...input.keyed("preview.find"),
+        // Its binding applies only while the browser has focus, which the palette takes.
+        ...input.keyed("preview.find", "previewFocus"),
         keywords: ["find", "search", "browser", "preview", "page"],
         action: { _tag: "FindInPreview" },
       },
@@ -1843,19 +1875,23 @@ function scoreItem(
 }
 
 function contextOf(palette: PaletteInput, resolve: M): PaletteContext {
-  const shortcuts = new Map<KeybindingCommand, string | undefined>();
+  const shortcuts = new Map<string, string | undefined>();
   return {
     ...palette,
     m: resolve,
     caps: palette.capabilities ?? NO_CAPABILITIES,
-    keyed: (command) => {
-      if (!shortcuts.has(command)) {
+    keyed: (command, focus) => {
+      const key = focus === undefined ? command : `${command}\n${focus}`;
+      if (!shortcuts.has(key)) {
         shortcuts.set(
-          command,
-          shortcutLabelForCommand(command, { keybindings: palette.keybindings }) ?? undefined,
+          key,
+          shortcutLabelForCommand(command, {
+            keybindings: palette.keybindings,
+            ...(focus === undefined ? {} : { context: { [focus]: true } }),
+          }) ?? undefined,
         );
       }
-      return { command, shortcut: shortcuts.get(command) };
+      return { command, shortcut: shortcuts.get(key) };
     },
   };
 }
@@ -1931,7 +1967,11 @@ function searchGroups(
       {
         id: "settings",
         label: m(msg("Settings")),
-        items: settingsItems(m, input.settingsAvailability ?? PALETTE_SETTINGS_AVAILABILITY),
+        items: settingsItems(
+          m,
+          input.settingsAvailability ?? PALETTE_SETTINGS_AVAILABILITY,
+          input.keybindings,
+        ),
       },
     );
   }

@@ -1065,10 +1065,11 @@ function searchModeGroups(
   const items: ReadonlyArray<PaletteItem> = model.searchResults.map((result, index) => {
     const slash = result.path.lastIndexOf("/");
     const name = slash === -1 ? result.path : result.path.slice(slash + 1);
+    const matched = ranges?.(result.path);
     return {
-      ...(ranges === null
+      ...(matched === undefined
         ? {}
-        : { fuzzy: { label: ranges(name), description: ranges(result.path) } }),
+        : { fuzzy: { label: matched.name, description: matched.path } }),
       id:
         mode === "files"
           ? `files:${result.path}:${result.line}`

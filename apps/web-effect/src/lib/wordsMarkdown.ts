@@ -100,6 +100,7 @@ import { splitMarkdownBlocks } from "./markdown/streamBlocks.ts";
 import {
   assignHeadingIds,
   githubHeadingSlug,
+  headingSlugText,
   listenForFragmentLinks,
   renderedMarkdownFragmentId,
 } from "./markdown/fragments.ts";
@@ -691,7 +692,7 @@ export function markdownFragments(
   const named = assignHeadingIds(template.content);
   return Array.from(template.content.querySelectorAll("[id]"), (element) => ({
     id: renderedMarkdownFragmentId(element.id),
-    slug: named.has(element) ? githubHeadingSlug(element.textContent ?? "") : null,
+    slug: named.has(element) ? githubHeadingSlug(headingSlugText(element)) : null,
   }));
 }
 

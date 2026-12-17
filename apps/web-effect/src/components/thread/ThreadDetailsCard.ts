@@ -4,6 +4,8 @@ import { bidiTitle, withIsolatedName } from "../../lib/bidi.ts";
 import { StoredLastInvokedScripts } from "./lastInvokedScripts.ts";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { branchChangesStatusRevision } from "@t3tools/client-runtime/state/revisionedQuery";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   EDITORS,
   EditorId,
@@ -2319,7 +2321,14 @@ function pullRequestRows(
   inThisThread: boolean,
 ) {
   const relations = model.relations;
-  const branchPr = model.status?.pr ?? null;
+  const statusPr = model.status?.pr ?? null;
+  const statusPrKey =
+    statusPr === null ? null : sourceControlClients.parseChangeRequestUrl(statusPr.url)?.link;
+  const branchPr =
+    statusPrKey != null &&
+    relations?.linkedElsewhere?.includes(threadPullRequestKeyOf(statusPrKey)) === true
+      ? null
+      : statusPr;
   const current = relations?.current ?? null;
   const projectId = relations?.projectId ?? null;
   const row = (

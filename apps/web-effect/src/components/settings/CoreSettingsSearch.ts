@@ -3,7 +3,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 
 import { isElectron } from "../../lib/desktop.ts";
 import { hostedAppChannel } from "../../lib/hostedApp.ts";
-import { STATIC_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { type KeybindingCommand, STATIC_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import { mSource, msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M as Messages } from "gt-i18n";
@@ -29,6 +29,8 @@ export interface CoreSettingsSearchEntry {
   readonly requires?: ReadonlyArray<SettingsRequirement>;
   /** The scope that owns the setting, when it differs from its page's. */
   readonly scope?: SettingsSearchScope;
+  /** A keybinding row's command, whose shortcut the command palette shows beside it. */
+  readonly keybindingCommand?: KeybindingCommand;
 }
 
 /** apps/web's SettingsSearchScope: which "Applying settings for" targets can show a setting. */
@@ -335,6 +337,7 @@ const KEYBINDING_SEARCH_ITEMS: ReadonlyArray<CoreSettingsSearchEntry> =
       to: "keybindings",
       searchTerms: [command, ...defaultKeys],
       secondary: true,
+      keybindingCommand: command,
     };
   });
 

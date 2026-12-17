@@ -36,6 +36,7 @@ import {
   NO_HIDDEN_THREADS,
 } from "@t3tools/client-runtime/state/thread-tag-filter";
 import { pendingSubagentRequestsByThread } from "@t3tools/client-runtime/state/threads";
+import { isBranchPullRequestLinkedElsewhere } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
@@ -862,7 +863,21 @@ export function makeShellProjector(
     if (row === undefined) projects.set(source, (row = projectShellProject(environmentId, source)));
     return row;
   };
-  const thread = (source: ShellThread) => {
+  // client-runtime's optimistic thread lifecycle: a branch pull request another thread on the
+  // same shared checkout linked is left to that thread.
+  const released = new WeakMap<ShellThread, ThreadItem>();
+  const thread = (source: ShellThread, live: ReadonlyArray<ShellThread> | null) => {
+    const branch = source.branchPullRequest;
+    if (live !== null && branch && isBranchPullRequestLinkedElsewhere(live, source, branch)) {
+      let row = released.get(source);
+      if (row === undefined) {
+        released.set(
+          source,
+          (row = projectShellThread(environmentId, { ...source, branchPullRequest: null })),
+        );
+      }
+      return row;
+    }
     let row = threads.get(source);
     if (row === undefined) threads.set(source, (row = projectShellThread(environmentId, source)));
     return row;
@@ -880,6 +895,7 @@ export function makeShellProjector(
   };
   const mapThreads = (
     list: ReadonlyArray<ShellThread>,
+    live: ReadonlyArray<ShellThread> | null,
     listed = true,
     requests: ReturnType<typeof pendingSubagentRequestsByThread> = new Map(),
   ) =>
@@ -887,7 +903,10 @@ export function makeShellProjector(
       .filter((source) => isListedThreadLineage(source.lineage) === listed)
       .map((source) => {
         const request = requests.get(source.id);
-        return withRequest(thread(source), request === "user_only_input" ? "user_input" : request);
+        return withRequest(
+          thread(source, live),
+          request === "user_only_input" ? "user_input" : request,
+        );
       })
       .toSorted(byNewest);
   return (snapshot, hiddenTags = null) => {
@@ -899,9 +918,9 @@ export function makeShellProjector(
     const requests = pendingSubagentRequestsByThread(live);
     return {
       projects: snapshot.projects.map(project),
-      threads: mapThreads(live, true, requests),
-      archivedThreads: mapThreads(shown(snapshot.archivedThreads)),
-      unlistedThreads: mapThreads(live, false, requests),
+      threads: mapThreads(live, snapshot.threads, true, requests),
+      archivedThreads: mapThreads(shown(snapshot.archivedThreads), null),
+      unlistedThreads: mapThreads(live, snapshot.threads, false, requests),
       ...(hidden === null ? {} : { hiddenThreadIds: hidden }),
       snapshotSequence: snapshot.snapshotSequence,
       olderSettled:

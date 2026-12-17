@@ -313,6 +313,8 @@ import {
   Tooltip,
 } from "../ui/index.ts";
 import {
+  findStepFromShortcut,
+  isUseSelectionForFindShortcut,
   keybindingsOf,
   resolveShortcutCommand,
   shortcutForCommand,
@@ -324,7 +326,12 @@ import {
   queryOnScreen,
 } from "./composer/promptEditor/typeToFocus.ts";
 import { writeTerminalInput } from "./terminal/terminalInput.ts";
-import { focusedActiveElement } from "../lib/ownerWindow.ts";
+import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
+import {
+  focusedActiveElement,
+  focusedSelection,
+  isElementOfAnyWindow,
+} from "../lib/ownerWindow.ts";
 
 export { ThreadViewMessage };
 
@@ -527,6 +534,8 @@ export const ThreadViewModel = Schema.Struct({
    */
   findAnnouncement: Schema.String,
   findQuery: Schema.String,
+  /** Text Cmd+E picked while Find was closed, which Find opens on. */
+  findSeed: Schema.NullOr(Schema.String),
   findIndex: Schema.Number,
   /** Bumped by each find search or step, so the same match can be revealed again. */
   findNavigation: Schema.Number,
@@ -2367,6 +2376,7 @@ const ThreadViewBase = Html.component({
         findOpen: false,
         findAnnouncement: "",
         findQuery: "",
+        findSeed: null,
         findIndex: 0,
         findNavigation: 0,
         findServer: null,
@@ -2583,6 +2593,15 @@ const ThreadViewBase = Html.component({
       ReceivedRequest: ($, { seq, ask }) =>
         ThreadAsk.match(ask, {
           Find: () =>
+            openSeededFind(
+              $,
+              threadFindEnabled($.queries.config),
+              snapshotOf($.queries.thread),
+              $.props.threadId,
+              findScope($),
+              messagesFor($.reads.i18n.locale),
+              findServer($),
+            ) ??
             restartFind(
               openFind($, threadFindEnabled($.queries.config)),
               $.model.findOpen,
@@ -2773,14 +2792,25 @@ const ThreadViewBase = Html.component({
         }
         switch (value) {
           case "find":
-            return restartFind(
-              openFind(closed, threadFindEnabled($.queries.config)),
-              $.model.findOpen,
-              snapshot,
-              threadId,
-              findScope($),
-              messagesFor($.reads.i18n.locale),
-              findServer($),
+            return (
+              openSeededFind(
+                closed,
+                threadFindEnabled($.queries.config),
+                snapshot,
+                threadId,
+                findScope($),
+                messagesFor($.reads.i18n.locale),
+                findServer($),
+              ) ??
+              restartFind(
+                openFind(closed, threadFindEnabled($.queries.config)),
+                $.model.findOpen,
+                snapshot,
+                threadId,
+                findScope($),
+                messagesFor($.reads.i18n.locale),
+                findServer($),
+              )
             );
           case "rename":
             return startRename(closed, snapshot?.detail.title ?? thread?.title ?? "");
@@ -2893,8 +2923,32 @@ const ThreadViewBase = Html.component({
       ToggledFind: ($) =>
         $.model.findOpen
           ? askComposer(closeFind($), ComposerAsk.Focus())
-          : openFind($, threadFindEnabled($.queries.config)),
+          : (openSeededFind(
+              $,
+              threadFindEnabled($.queries.config),
+              snapshotOf($.queries.thread),
+              $.props.threadId,
+              findScope($),
+              messagesFor($.reads.i18n.locale),
+              findServer($),
+            ) ?? openFind($, threadFindEnabled($.queries.config))),
       PressedCloseFind: ($) => closeFind($),
+      SelectedFindText: ($, { value }) =>
+        $.model.findOpen
+          ? announceFind(
+              searchFind(
+                $,
+                snapshotOf($.queries.thread),
+                findScope($),
+                $.props.threadId,
+                value,
+                findServer($),
+              ),
+              snapshotOf($.queries.thread),
+              findScope($),
+              messagesFor($.reads.i18n.locale),
+            )
+          : $.evolve({ findSeed: value }),
       UpdatedFindQuery: ($, { value }) =>
         announceFind(
           searchFind(
@@ -3940,6 +3994,48 @@ const ThreadViewBase = Html.component({
               ? popoutCitationLocations(threadPath(props.environmentId, props.threadId))
               : citationLocations
             ).pipe(Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location))),
+          ),
+        // apps/web useChatShortcuts: Mod+(Shift+)G steps an open Find wherever focus moved in the
+        // chat, and macOS's Cmd+E puts text selected in this thread's timeline in Find.
+        onScreen &&
+          HtmlSubscription.onDocument(
+            "keydown",
+            (press) => {
+              if ((!press.meta && !press.ctrl) || press.composing) return undefined;
+              const step = model.findOpen ? findStepFromShortcut(press) : null;
+              if (step === null && !isUseSelectionForFindShortcut(press)) return undefined;
+              const active = focusedActiveElement();
+              const inBar = active?.closest("[data-thread-find-bar]") != null;
+              const context = chatShortcutContext(
+                model.shortcutContext,
+                null,
+                threadShortcutValues(props, snapshot),
+              );
+              if (
+                // The bar's own field steps its matches.
+                (step !== null && inBar) ||
+                active?.closest(
+                  "[data-side-chat-pane], [data-terminal-owner], [data-preview-tab]",
+                ) != null ||
+                context.modelPickerOpen === true ||
+                openFloatingLayer() !== null ||
+                (!inBar &&
+                  active?.closest('[role="search"], [role="searchbox"], input[type="search"]') !=
+                    null) ||
+                (press.editable && (step === null || context.composerFocus !== true))
+              ) {
+                return undefined;
+              }
+              if (step !== null) {
+                return step === 1
+                  ? ThreadViewMessage.PressedFindNext()
+                  : ThreadViewMessage.PressedFindPrevious();
+              }
+              const value = selectedTimelineText(props.threadId);
+              return value === "" ? undefined : ThreadViewMessage.SelectedFindText({ value });
+            },
+            // Captured, as the thread's other keys have the bubbling listener.
+            { preventDefault: true, capture: true },
           ),
         // Kept thread views stay bound while another is shown; only the one on screen takes the keys.
         onScreen &&
@@ -5889,6 +5985,44 @@ function openFind<R, L>(step: ThreadViewStep<R, L>, enabled: boolean) {
         HtmlCommand.select(FindInput, () => Component.noop),
       )
     : step;
+}
+
+/** Text selected within this thread's timeline, as one line, for Find; empty for anything else. */
+function selectedTimelineText(threadId: ThreadId): string {
+  const selection = focusedSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return "";
+  const node = selection.getRangeAt(0).commonAncestorContainer;
+  const element = isElementOfAnyWindow(node) ? node : node.parentElement;
+  const timeline = element?.closest("[data-thread-timeline]");
+  if (timeline?.getAttribute("data-thread-timeline") !== threadId) return "";
+  return normalizeThreadSearchQuery(selection.toString().replace(/[\r\n]+/g, " "));
+}
+
+/** apps/web openThreadFind: Find opens on the text Cmd+E picked while it was closed. */
+function openSeededFind<R, L>(
+  step: ThreadViewStep<R, L>,
+  enabled: boolean,
+  snapshot: ThreadSnapshot | null,
+  threadId: ThreadId,
+  scope: FindScope,
+  m: M,
+  server: FindServer,
+) {
+  const seed = step.model.findSeed;
+  if (seed === null || step.model.findOpen || !enabled) return null;
+  return announceFind(
+    searchFind(
+      openFind(step.evolve({ findSeed: null }), true),
+      snapshot,
+      scope,
+      threadId,
+      seed,
+      server,
+    ),
+    snapshot,
+    scope,
+    m,
+  );
 }
 
 /**

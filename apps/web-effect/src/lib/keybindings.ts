@@ -78,6 +78,18 @@ export const isCommentSendKey = (press: {
   readonly alt: boolean;
 }) => press.key === "Enter" && (press.meta || press.ctrl) && !press.shift && !press.alt;
 
+/** apps/web's isUseSelectionForFindShortcut: macOS's Cmd+E puts the selection in Find. */
+export const isUseSelectionForFindShortcut = (
+  press: Pick<KeyPressLike, "key" | "meta" | "ctrl" | "alt" | "shift"> & { readonly code?: string },
+  platform = currentPlatform(),
+) =>
+  press.meta &&
+  !press.ctrl &&
+  !press.alt &&
+  !press.shift &&
+  isMacPlatform(platform) &&
+  (press.key.toLowerCase() === "e" || press.code === "KeyE");
+
 /** apps/web's findStepFromShortcut: Mod+G steps an open find bar forward, Mod+Shift+G back. */
 export const findStepFromShortcut = (
   press: {
@@ -327,6 +339,39 @@ export function shortcutLabelForCommand(
 ): string | null {
   const shortcut = shortcutForCommand(command, options);
   return shortcut ? formatShortcutLabel(shortcut, options.platform) : null;
+}
+
+const PLATFORM_WHEN_IDENTIFIERS = new Set(["isMac", "isDesktop", "isWeb"]);
+
+/**
+ * apps/web's shortcutContextForCommand: the focus or panel state the latest rule for `command`
+ * that can apply here requires, so a label can name a binding that only applies there.
+ * Platform identifiers keep their real values.
+ */
+export function shortcutContextForCommand(
+  command: KeybindingCommand,
+  options: ShortcutOptions,
+): ShortcutContext {
+  const { keybindings } = options;
+  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
+    const rule = keybindings[index];
+    if (rule?.command !== command) continue;
+    const context: Record<string, boolean | undefined> = { ...options.context };
+    const collect = (node: KeybindingWhenNode | undefined): void => {
+      if (node?.type === "and") {
+        collect(node.left);
+        collect(node.right);
+      } else if (node?.type === "or") {
+        collect(node.left);
+      } else if (node?.type === "identifier" && !PLATFORM_WHEN_IDENTIFIERS.has(node.name)) {
+        context[node.name] ??= true;
+      }
+    };
+    collect(rule.whenAst);
+    // Skips rules disabled with `false`, written for another platform, or shadowed there.
+    if (shortcutsForCommand(command, { ...options, context }).length > 0) return context;
+  }
+  return options.context ?? {};
 }
 
 export function threadJumpIndexFromCommand(command: string): number | null {

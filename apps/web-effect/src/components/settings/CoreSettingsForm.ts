@@ -1,5 +1,5 @@
 import { Command, Component, Subscription, UiSchema, Validation, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
@@ -198,6 +198,9 @@ export const CoreFormModel = Schema.Struct({
 });
 export type CoreFormModel = typeof CoreFormModel.Type;
 
+/** A draft's text field, by draft id, which `CommittedDrafts` can focus. */
+export const DraftField = Html.ref("CoreFormDraftField", "textarea");
+
 export const CoreFormMessage = UiSchema.TaggedEnum({
   PressedCloudSignIn: {},
   ReceivedServerState: { state: CoreServerState },
@@ -214,6 +217,8 @@ export const CoreFormMessage = UiSchema.TaggedEnum({
   /** A settings write that also empties the drafts it came from, as a dictionary add does. */
   CommittedDrafts: {
     clear: Schema.Array(Schema.String),
+    /** The draft whose `DraftField` takes focus again, as a disabled Add button drops it. */
+    focus: Schema.optional(Schema.String),
     client: Schema.optional(ClientSettingsPatch),
     server: Schema.optional(ClientServerSettingsPatch),
   },
@@ -967,11 +972,15 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           }),
         UpdatedDraft: ($, { id, value }) =>
           $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: value }) }),
-        CommittedDrafts: ($, { clear, client, server }) => {
-          const cleared = $.evolve({
+        CommittedDrafts: ($, { clear, focus, client, server }) => {
+          const emptied = $.evolve({
             drafts: (drafts) =>
               Object.fromEntries(Object.entries(drafts).filter(([id]) => !clear.includes(id))),
           });
+          const cleared =
+            focus === undefined
+              ? emptied
+              : emptied.run(HtmlCommand.focus(DraftField.at(focus), () => Component.noop));
           const withClient =
             client === undefined || loaded($.queries.client) === null
               ? cleared

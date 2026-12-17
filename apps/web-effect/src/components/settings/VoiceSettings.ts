@@ -56,6 +56,7 @@ import { scopeProjectLabel } from "./CoreScopeSentence.ts";
 import { projectScopeMembers } from "./DataProjectScope.ts";
 import {
   CoreFormMessage,
+  DraftField,
   makeCoreSettingsForm,
   setClient,
   setDevice,
@@ -1394,6 +1395,7 @@ function DictionaryEditor(
   const addTerm = canAddTerm
     ? CoreFormMessage.CommittedDrafts({
         clear: [draftId],
+        focus: draftId,
         ...options.change([...words, ...newTerms.map((term) => ({ term, aliases: [] }))]),
       })
     : undefined;
@@ -1423,6 +1425,7 @@ function DictionaryEditor(
           .attr("placeholder", m(msg("Add words, separated by commas")))
           .attr("dir", "auto")
           .attr("aria-label", m(msg`Add a word or phrase to the ${{ label }}`))
+          .ref(DraftField.at(draftId))
           .value(termDraft)
           .on("input", ({ value }) => CoreFormMessage.UpdatedDraft({ id: draftId, value }))
           .on(

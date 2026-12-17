@@ -194,7 +194,7 @@ export const Popup = <M>(
             options.width === "content"
               ? "w-max min-w-0"
               : options.width === "context"
-                ? "min-w-32 max-w-sm"
+                ? "min-w-32 max-w-[min(24rem,calc(100vw-0.5rem))]"
                 : options.width === "96"
                   ? "w-96"
                   : "min-w-[min(10rem,calc(100vw-2rem))]",

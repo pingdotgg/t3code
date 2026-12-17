@@ -1646,7 +1646,9 @@ const TrackerSecretInput = (
     .class("min-w-0 flex-1");
 
 const failureText = (h: H, text: string | null) =>
-  text === null ? null : h.span.class("block text-destructive").children(text);
+  text === null
+    ? null
+    : h.span.attr("role", "alert").class("block text-destructive").children(text);
 
 const TrackerRow = (
   h: H,

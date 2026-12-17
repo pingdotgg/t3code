@@ -32,6 +32,7 @@ import {
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
+  threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
@@ -131,8 +132,33 @@ export const ThreadRelations = Schema.Struct({
   lineage: Schema.Array(LineageRow),
   runningCount: Schema.Number,
   issues: Schema.Array(ThreadIssueLink),
+  /**
+   * Pull request keys another thread on this thread's shared checkout linked, which its branch
+   * pull request leaves to that thread (client-runtime isBranchPullRequestLinkedElsewhere).
+   */
+  linkedElsewhere: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ThreadRelations = typeof ThreadRelations.Type;
+
+/** The pull request keys other threads in this thread's project checkout linked, as above. */
+export function pullRequestKeysLinkedElsewhere(
+  thread: Parameters<typeof threadPullRequestsOf>[0] &
+    Pick<OrchestrationV2ThreadShell, "id" | "projectId" | "worktreePath">,
+  shells: ReadonlyArray<OrchestrationV2ThreadShell>,
+): ReadonlyArray<string> {
+  if (thread.worktreePath !== null) return [];
+  const own = new Set(threadPullRequestsOf(thread).map(threadPullRequestKeyOf));
+  const keys = new Set<string>();
+  for (const other of shells) {
+    if (other.id === thread.id || other.projectId !== thread.projectId) continue;
+    for (const link of threadPullRequestsOf(other)) {
+      if (link.source === "stack" || link.source === "stack-dismissed") continue;
+      const key = threadPullRequestKeyOf(link);
+      if (!own.has(key)) keys.add(key);
+    }
+  }
+  return [...keys];
+}
 
 /** apps/web ThreadRelationshipsControl's stop rule for a subagent row. */
 const ACTIVE_AGENT = new Set(["pending", "running", "waiting"]);
@@ -377,6 +403,7 @@ export function deriveThreadRelations(
     lineage: [...lineage, ...remote.map((row) => row.lineage)],
     runningCount,
     issues: projection.thread.issues ?? [],
+    linkedElsewhere: pullRequestKeysLinkedElsewhere(projection.thread, shells),
   };
 }
 
