@@ -113,9 +113,12 @@ it("requires Shift on the delete button and deletes only that thread in a select
   const path = `/${ENVIRONMENT_ID}/${first.id}`;
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();
-  await using app = await render(<AppRoot router={router} />, { router: false });
+  await using app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
   const row = app.getByText(second.title, { exact: true });
-  const button = app.getByRole("button", { name: `Delete ${second.title}` });
+  const button = app.getByRole("button", { name: `Delete ${second.title}`, includeHidden: true });
   const deletes = () => dispatchedCommands().filter((command) => command.type === "thread.delete");
   const selection = () => useThreadSelectionStore.getState().selectedThreadKeys;
   using _selection = {
@@ -139,7 +142,10 @@ it("requires Shift on the delete button and deletes only that thread in a select
   await userEvent.click(row, { modifiers: ["Shift"] });
   expect(selection().size).toBe(2);
   expect(deletes()).toEqual([]);
+  await userEvent.hover(page.getByTestId("composer-editor"));
   await userEvent.keyboard("{Shift>}");
+  await expect.element(button).not.toBeInTheDocument();
+  await userEvent.hover(row);
   await userEvent.click(button);
   await userEvent.keyboard("{/Shift}");
   const firstKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, first.id));

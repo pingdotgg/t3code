@@ -80,6 +80,7 @@ import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
+import { shortcutModifierStore } from "../../shortcutModifierState";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useUiStateStore } from "../../uiStateStore";
@@ -1022,6 +1023,45 @@ const NO_INTENT_PREFETCH = {
   onPointerDown: undefined,
 } as const;
 
+// Watch Shift only while the pointer is over this row. Keep updates local to the button.
+function createQuickDeleteHover() {
+  let hovered = false;
+  let notify: (() => void) | undefined;
+  let stop: (() => void) | undefined;
+  const syncSubscription = () => {
+    stop?.();
+    stop = hovered && notify ? shortcutModifierStore.subscribe(notify) : undefined;
+  };
+  return {
+    subscribe(listener: () => void) {
+      notify = listener;
+      syncSubscription();
+      return () => {
+        notify = undefined;
+        syncSubscription();
+      };
+    },
+    setHovered(next: boolean) {
+      if (hovered === next) return;
+      hovered = next;
+      syncSubscription();
+      notify?.();
+    },
+    getSnapshot: () => hovered && isQuickDeleteModifier(shortcutModifierStore.getSnapshot()),
+  };
+}
+
+function QuickDeleteSlot({
+  hover,
+  render,
+}: {
+  hover: ReturnType<typeof createQuickDeleteHover>;
+  render: () => ReactNode;
+}) {
+  const visible = useSyncExternalStore(hover.subscribe, hover.getSnapshot);
+  return visible ? render() : null;
+}
+
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -1185,6 +1225,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const threadPrefetch = useThreadIntentPrefetch(threadRef);
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
   const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
+  const [quickDelete] = useState(createQuickDeleteHover);
+  const handlePointerEnter = (event: ReactPointerEvent) => {
+    intentPrefetch.onPointerEnter?.(event);
+    if (event.pointerType !== "touch") quickDelete.setHovered(true);
+  };
+  const handlePointerLeave = () => {
+    intentPrefetch.onPointerLeave?.();
+    quickDelete.setHovered(false);
+  };
   const handleClick = (event: ReactMouseEvent) => {
     onThreadClick(event, threadRef);
   };
@@ -1854,30 +1903,34 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
   const deleteButton =
     onDelete && canOperateThread && !isRenaming && !snoozeMenuOpen && !sortable?.isDragging ? (
-      <SharedTooltipTrigger
-        side="right"
-        label={gt`This permanently clears conversation history for this thread.`}
-        render={
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={gt`Delete ${{ title: thread.title }}`}
-            onPointerDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              if (isQuickDeleteModifier(event)) onDelete(threadRef);
-            }}
-            // Keep the press on this button if Shift is released before the pointer.
-            className="-mr-1 hidden h-5 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-destructive hover:bg-destructive/15 active:inline-flex group-data-quick-delete/thread-list:group-any-hover/sidebar-row:inline-flex"
-          />
-        }
-      >
-        <Trash2Icon aria-hidden className="size-3.5" />
-      </SharedTooltipTrigger>
+      <QuickDeleteSlot
+        hover={quickDelete}
+        render={() => (
+          <SharedTooltipTrigger
+            side="right"
+            label={gt`This permanently clears conversation history for this thread.`}
+            render={
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={gt`Delete ${{ title: thread.title }}`}
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (isQuickDeleteModifier(event)) onDelete(threadRef);
+                }}
+                className="-mr-1 inline-flex h-5 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-destructive hover:bg-destructive/15"
+              />
+            }
+          >
+            <Trash2Icon aria-hidden className="size-3.5" />
+          </SharedTooltipTrigger>
+        )}
+      />
     ) : null;
 
   if (variant !== "card") {
@@ -1978,8 +2031,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 outline ? "ps-3" : inFolder && "ps-9",
               )}
               onClick={handleClick}
-              onPointerEnter={intentPrefetch.onPointerEnter}
-              onPointerLeave={intentPrefetch.onPointerLeave}
+              onPointerEnter={handlePointerEnter}
+              onPointerLeave={handlePointerLeave}
               onPointerDown={intentPrefetch.onPointerDown}
               onDoubleClick={handleDoubleClick}
               onKeyDown={handleKeyDown}
@@ -2205,8 +2258,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             aria-busy={isRegeneratingTitle || undefined}
             className={rowSurfaceClassName}
             onClick={handleClick}
-            onPointerEnter={intentPrefetch.onPointerEnter}
-            onPointerLeave={intentPrefetch.onPointerLeave}
+            onPointerEnter={handlePointerEnter}
+            onPointerLeave={handlePointerLeave}
             onPointerDown={intentPrefetch.onPointerDown}
             onDoubleClick={handleDoubleClick}
             onKeyDown={handleKeyDown}
