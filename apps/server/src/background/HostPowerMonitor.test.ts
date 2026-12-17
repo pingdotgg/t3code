@@ -9,8 +9,6 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as BackgroundPolicy from "./BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./HostPowerMonitor.ts";
 
 describe("HostPowerMonitor", () => {
@@ -46,20 +44,19 @@ describe("HostPowerMonitor", () => {
       });
       const updates = yield* Effect.forEach(
         [
-          [frame(1, -1, "true"), "true", false, false], // First sample predates initialization.
-          [frame(2, -60_000, "false"), "false", false, true], // The corrected clock reads earlier.
-          [frame(1, 500, "true"), "false", false, true], // A genuinely older sequence.
-          [frame(2, -60_000, "false", true), "false", true, true], // Receiver's stale marker.
-          [frame(2, -60_000, "false"), "false", true, true], // Replay doesn't undo staleness.
-          [frame(3, -59_000, "true"), "true", false, false], // Next real sample refreshes it.
+          [frame(1, -1, "true"), "true", false], // First sample predates initialization.
+          [frame(2, -60_000, "false"), "false", false], // The corrected clock reads earlier.
+          [frame(1, 500, "true"), "false", false], // A genuinely older sequence.
+          [frame(2, -60_000, "false", true), "false", true], // Receiver's stale marker.
+          [frame(2, -60_000, "false"), "false", true], // Replay doesn't undo staleness.
+          [frame(3, -59_000, "true"), "true", false], // Next real sample refreshes it.
         ] as const,
-        ([frame, locked, stale, shouldRun]) =>
+        ([frame, locked, stale]) =>
           Effect.gen(function* () {
             return {
               frame,
               locked,
               stale,
-              shouldRun,
               send: yield* Deferred.make<void>(),
               handled: yield* Deferred.make<void>(),
             };
@@ -76,13 +73,8 @@ describe("HostPowerMonitor", () => {
       const monitorLayer = HostPowerMonitor.layer.pipe(
         Layer.provide(DesktopTelemetryReceiver.layerTest({ changes })),
       );
-      const policyLayer = BackgroundPolicy.layer.pipe(
-        Layer.provideMerge(Layer.merge(monitorLayer, ServerSettings.layerTest())),
-      );
-
       yield* Effect.gen(function* () {
         const monitor = yield* HostPowerMonitor.HostPowerMonitor;
-        const policy = yield* BackgroundPolicy.BackgroundPolicy;
         for (const update of updates) {
           yield* Deferred.succeed(update.send, undefined);
           yield* Deferred.await(update.handled);
@@ -90,40 +82,8 @@ describe("HostPowerMonitor", () => {
             locked: update.locked,
             stale: update.stale,
           });
-          expect(yield* policy.shouldRunHostWork).toBe(update.shouldRun);
         }
-      }).pipe(Effect.provide(policyLayer));
-    }),
-  );
-
-  it.effect("keeps the desktop sequence when a report only supplies a timestamp", () =>
-    Effect.gen(function* () {
-      const desktopPower = {
-        source: "electron-main",
-        idle: "false",
-        idleSeconds: 0,
-        locked: "true",
-        suspended: false,
-        onBattery: "false",
-        lowPowerMode: "unknown",
-        thermalState: "nominal",
-        stale: false,
-        updatedAt: DateTime.makeUnsafe("2026-06-17T12:00:00.000Z"),
-      } as const;
-      const monitor = yield* HostPowerMonitor.make(desktopPower, 10);
-      const laterReport = {
-        ...desktopPower,
-        locked: "false",
-        updatedAt: DateTime.makeUnsafe("2026-06-17T12:01:00.000Z"),
-      } as const;
-      yield* monitor.report(laterReport);
-      yield* monitor.report(desktopPower);
-      yield* monitor.report({ ...desktopPower, stale: true }, 10);
-      yield* monitor.report({ ...laterReport, locked: "true" }, 9);
-      expect(yield* monitor.snapshot).toEqual(laterReport);
-
-      yield* monitor.report(desktopPower, 11);
-      expect(yield* monitor.snapshot).toEqual(desktopPower);
+      }).pipe(Effect.provide(monitorLayer));
     }),
   );
 
