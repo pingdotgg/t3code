@@ -1,55 +1,81 @@
-import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId, type RuntimeMode, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { resumeThread, withThreadRuntimeMode } from "./resumeThread.ts";
+import { createThreadRuntimeModeSync, resumeThread } from "./resumeThread.ts";
 
 const runId = RunId.make("run-limited");
 const failure = AsyncResult.failure(Cause.fail(new Error("not connected")));
 
-describe("withThreadRuntimeMode", () => {
-  it("saves the selected permissions before sending on an existing thread", async () => {
-    const { calls, base } = setup();
-    await withThreadRuntimeMode({
-      thread: base.thread,
-      runtimeMode: "approval-required",
-      createdAt: base.createdAt,
-      setRuntimeMode: base.setRuntimeMode,
-      run: async () => {
-        calls.push({ command: "send", input: undefined });
-        return AsyncResult.success(undefined);
-      },
-    });
-
-    expect(calls).toEqual([
-      {
-        command: "setRuntimeMode",
-        input: {
-          threadId: base.thread.id,
-          runtimeMode: "approval-required",
-          createdAt: base.createdAt,
+describe("createThreadRuntimeModeSync", () => {
+  function harness() {
+    const log: Array<string> = [];
+    // What the client's snapshot shows; the server's acknowledgements can run ahead of it.
+    const snapshot = { runtimeMode: "approval-required" as RuntimeMode, sequence: 1 };
+    const saveReplies: Array<() => void> = [];
+    let serverSequence = snapshot.sequence;
+    const sendWith = createThreadRuntimeModeSync();
+    const send = (name: string, runtimeMode: RuntimeMode | undefined, saveFails = false) =>
+      sendWith({
+        thread: { environmentId: EnvironmentId.make("env"), id: ThreadId.make("thread") },
+        runtimeMode,
+        current: () => snapshot,
+        setRuntimeMode: async (mode) => {
+          log.push(`save ${mode}`);
+          if (saveFails) return AsyncResult.failure(Cause.fail(new Error("not connected")));
+          await new Promise<void>((resolve) => saveReplies.push(resolve));
+          return AsyncResult.success({ sequence: ++serverSequence });
         },
-      },
-      { command: "send", input: undefined },
+        run: async (mode) => {
+          log.push(`${name} ${mode}`);
+          return AsyncResult.success(undefined);
+        },
+      });
+    return { log, snapshot, saveReplies, send };
+  }
+
+  it("does not send when the server rejects the permission change", async () => {
+    const { log, send } = harness();
+    const result = await send("a", "full-access", true);
+
+    expect(result).toEqual(failure);
+    expect(log).toEqual(["save full-access"]);
+  });
+
+  it("saves an overlapping send's pick against the mode the earlier send saved", async () => {
+    const { log, saveReplies, send } = harness();
+    const first = send("a", "full-access");
+    const second = send("b", "approval-required");
+    await Promise.resolve();
+    expect(log).toEqual(["save full-access"]);
+
+    saveReplies.shift()?.();
+    await first;
+    await vi.waitFor(() => expect(saveReplies).toHaveLength(1));
+    saveReplies.shift()?.();
+    await second;
+
+    expect(log).toEqual([
+      "save full-access",
+      "a full-access",
+      "save approval-required",
+      "b approval-required",
     ]);
   });
 
-  it("does not send when the server rejects the permission change", async () => {
-    const { calls, base } = setup();
-    const result = await withThreadRuntimeMode({
-      thread: base.thread,
-      runtimeMode: "approval-required",
-      createdAt: base.createdAt,
-      setRuntimeMode: async () => failure,
-      run: async () => {
-        calls.push({ command: "send", input: undefined });
-        return AsyncResult.success(undefined);
-      },
-    });
+  it("keeps a newer mode from another client when a send has no pick", async () => {
+    const { log, snapshot, saveReplies, send } = harness();
+    const first = send("a", "full-access");
+    await vi.waitFor(() => expect(saveReplies).toHaveLength(1));
+    saveReplies.shift()?.();
+    await first;
+    // Another client downgraded the thread after the save, and the snapshot caught up.
+    snapshot.sequence = 5;
+    snapshot.runtimeMode = "approval-required";
+    await send("b", undefined);
 
-    expect(result).toEqual(failure);
-    expect(calls).toEqual([]);
+    expect(log).toEqual(["save full-access", "a full-access", "b approval-required"]);
   });
 });
 

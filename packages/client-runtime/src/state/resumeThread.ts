@@ -21,30 +21,54 @@ type Command<Input, E> = (request: {
   readonly input: Input;
 }) => Promise<AtomCommandResult<unknown, E>>;
 
-/** Saves `runtimeMode` on the thread before `run`: a turn on an existing thread runs with the saved mode. */
-export async function withThreadRuntimeMode<A, E>(input: {
-  readonly thread: {
-    readonly environmentId: EnvironmentId;
-    readonly id: ThreadId;
-    readonly runtimeMode: RuntimeMode;
-  };
-  readonly runtimeMode: RuntimeMode;
-  readonly createdAt: string;
-  readonly setRuntimeMode: Command<SetThreadRuntimeModeInput, E>;
-  readonly run: () => Promise<AtomCommandResult<A, E>>;
-}): Promise<AtomCommandResult<A, E>> {
-  if (input.runtimeMode !== input.thread.runtimeMode) {
-    const saved = await input.setRuntimeMode({
-      environmentId: input.thread.environmentId,
-      input: {
-        threadId: input.thread.id,
-        runtimeMode: input.runtimeMode,
-        createdAt: input.createdAt,
-      },
+/**
+ * Runs sends on a thread one at a time, saving a send's permission pick first when it differs from
+ * the thread's mode: a turn on an existing thread runs with the saved mode. An acknowledged save
+ * stands for the thread's mode until the client's snapshot reaches its sequence.
+ */
+export function createThreadRuntimeModeSync() {
+  const tails = new Map<string, Promise<unknown>>();
+  const saved = new Map<string, { readonly runtimeMode: RuntimeMode; readonly sequence: number }>();
+  return <A, E>(input: {
+    readonly thread: { readonly environmentId: EnvironmentId; readonly id: ThreadId };
+    /** The composer's pick; without one the send keeps the thread's mode. */
+    readonly runtimeMode: RuntimeMode | undefined;
+    /** The thread's mode and the snapshot sequence it was read at. */
+    readonly current: () => { readonly runtimeMode: RuntimeMode; readonly sequence: number };
+    readonly setRuntimeMode: (
+      runtimeMode: RuntimeMode,
+    ) => Promise<AtomCommandResult<{ readonly sequence: number }, E>>;
+    readonly run: (runtimeMode: RuntimeMode) => Promise<AtomCommandResult<A, E>>;
+  }): Promise<AtomCommandResult<A, E>> => {
+    const key = `${input.thread.environmentId}:${input.thread.id}`;
+    const step = async (): Promise<AtomCommandResult<A, E>> => {
+      const current = input.current();
+      const pending = saved.get(key);
+      let threadMode = current.runtimeMode;
+      if (pending !== undefined && current.sequence < pending.sequence) {
+        threadMode = pending.runtimeMode;
+      } else {
+        saved.delete(key);
+      }
+      if (input.runtimeMode === undefined || input.runtimeMode === threadMode) {
+        return input.run(threadMode);
+      }
+      const result = await input.setRuntimeMode(input.runtimeMode);
+      if (result._tag === "Failure") return AsyncResult.failure(result.cause);
+      saved.set(key, { runtimeMode: input.runtimeMode, sequence: result.value.sequence });
+      return input.run(input.runtimeMode);
+    };
+    const sent = (tails.get(key) ?? Promise.resolve()).then(step, step);
+    const tail = sent.then(
+      () => {},
+      () => {},
+    );
+    tails.set(key, tail);
+    void tail.then(() => {
+      if (tails.get(key) === tail) tails.delete(key);
     });
-    if (saved._tag === "Failure") return AsyncResult.failure(saved.cause);
-  }
-  return input.run();
+    return sent;
+  };
 }
 
 /** Resolves to the first failed command's result, or the last successful one. */
