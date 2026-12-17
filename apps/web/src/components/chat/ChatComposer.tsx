@@ -3949,7 +3949,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     return true;
   };
-  const offerToStorePastedSecretStable = useStableCallback(offerToStorePastedSecret);
   const removeKey = useStableCallback((id: number) =>
     setPendingKeys((current) => current.filter((key) => key.id !== id)),
   );
@@ -4027,8 +4026,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const secureKeysStable = useStableCallback(secureKeys);
 
-  /** Attaches what a paste carries as files; `handled` means nothing is left to insert as text. */
-  const routeClipboardFiles = (
+  /** Handles files and keys for focused and unfocused pastes; `handled` means nothing is left to insert as text. */
+  const routeComposerPaste = (
     clipboardData: DataTransfer,
     bypassAutoAttachment: boolean,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
@@ -4082,6 +4081,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return { handled: true };
     }
+    const handledKeys =
+      !bypassAutoAttachment &&
+      offerToStorePastedSecret(
+        paste,
+        clipboardData,
+        appendAtEnd ? null : readLiveComposerSelection(),
+      );
     if (!pastedContextHasFiles) {
       const imagesBesideText = imagesToAttachBesidePastedText({
         files,
@@ -4097,9 +4103,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         void addComposerAttachments(imagesBesideText);
       }
     }
-    return { handled: false, paste };
+    return handledKeys ? { handled: true } : { handled: false, paste };
   };
-  const routeClipboardFilesStable = useStableCallback(routeClipboardFiles);
+  const routeComposerPasteStable = useStableCallback(routeComposerPaste);
 
   const onComposerPaste = (
     event: React.ClipboardEvent<HTMLElement>,
@@ -4110,8 +4116,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
-    const routed = routeClipboardFiles(event.clipboardData, bypassAutoAttachment, readClipboard);
-    if (routed.handled || (!bypassAutoAttachment && offerToStorePastedSecret(routed.paste, event.clipboardData, readLiveComposerSelection()))) {
+    const routed = routeComposerPaste(event.clipboardData, bypassAutoAttachment, readClipboard);
+    if (routed.handled) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -4428,7 +4434,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!canInsertComposerText) return false;
         const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
         const bypassAutoAttachment = options.bypassAutoAttachment || shortcutArmed;
-        const routed = routeClipboardFilesStable(
+        const routed = routeComposerPasteStable(
           clipboardData,
           bypassAutoAttachment,
           (plainTextOnly) =>
@@ -4437,7 +4443,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         if (routed.handled) return true;
         const paste = routed.paste;
-        if (!bypassAutoAttachment && offerToStorePastedSecretStable(paste, clipboardData, null)) return true;
         if (composerEditorRef.current?.pasteAtCodeBlockEnd(readPastedPlainText(clipboardData)))
           return true;
         if (paste.context?.records.length) {
@@ -4730,7 +4735,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedProviderModels,
       compactThreadContextStable,
       isComposerCollapsedMobile,
-      routeClipboardFilesStable,
+      routeComposerPasteStable,
     ],
   );
 
