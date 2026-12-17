@@ -13196,7 +13196,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   driver: CLAUDE_PROVIDER,
                   threadId: context.input.threadId,
                   instanceId: selection.instanceId,
-                  modelChange: { from, to },
+                  // The ingestor matches `from` against the thread's stored model, which may be a dated ID or alias.
+                  modelChange: {
+                    from: slug(selection.model) === from ? selection.model : from,
+                    to,
+                  },
                   changes: [],
                 });
               }
