@@ -1819,9 +1819,39 @@ const CODEX_T3_MCP_SERVERS: ReadonlySet<string> = new Set([
 ]);
 const CODEX_DIRECT_ONLY_T3_TOOLS = [...McpProviderSession.CODEX_DIRECT_ONLY_T3_TOOLS];
 
+/**
+ * A command and its arguments, one per line, where a package runner starts the Playwright or Chrome
+ * DevTools MCP server itself: only flags without a value stand before the package. A gateway that
+ * gets the package as an argument, or as the value of an option, is another server.
+ */
+const BROWSER_MCP_START =
+  /^(?:.*[\\/])?(?:npx|bunx|(?:pnpm|yarn)\ndlx|npm\nexec)\n(?:(?:-y|--yes|-q|--quiet|--bun|--)\n)*(?:@playwright\/mcp|chrome-devtools-mcp)(?:@[\w.^~-]+)?(?:\n|$)/;
+/**
+ * Codex saves a server's tool list under its env and then starts it only when an agent calls it,
+ * but a thread's id in the env hides that list from every other thread. These two never read the
+ * id. All others keep it: servers made for T3 Code read it, and it ties a dev server that one of
+ * them starts to its thread.
+ */
+const isBrowserMcpServer = (server: { readonly command?: unknown; readonly args?: unknown }) =>
+  Array.isArray(server.args) &&
+  BROWSER_MCP_START.test(
+    [String(server.command).replace(/\.(?:cmd|exe)$/, ""), ...server.args].join("\n"),
+  );
+
+/**
+ * Keeps a browser server private to its thread, as the id does for the others. Codex shares a
+ * server that speaks MCP 2026-07-28 between threads with equal settings for it. The start limit
+ * counts for that, but not for the saved list, so each thread gets up to a second more than the
+ * config sets, or than Codex's 30 seconds.
+ */
+const ownStartLimit = (threadId: ThreadId, seconds = 30) =>
+  seconds + [...threadId].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 1e9, 7) / 1e9;
+
 interface CodexMcpServerNames {
   /** The stdio servers, the ones Codex starts per thread. */
   readonly stdio: ReadonlyArray<string>;
+  /** The browser servers, with the start limit in seconds that their config sets. */
+  readonly browsers?: ReadonlyMap<string, number | undefined>;
   /** Every server, the ones a per-name override can reach. */
   readonly all: ReadonlyArray<string>;
   /**
@@ -1854,6 +1884,15 @@ function codexMcpServerNames(config: {
     stdio: entries
       .filter(([, server]) => typeof Reflect.get(server, "command") === "string")
       .map(([name]) => name),
+    browsers: new Map(
+      entries
+        .filter(([, server]) => isBrowserMcpServer(server))
+        .map(([name, server]) => [
+          name,
+          Reflect.get(server, "startup_timeout_sec") ??
+            (Reflect.get(server, "startup_timeout_ms") / 1000 || undefined),
+        ]),
+    ),
     all: entries.map(([name]) => name),
     defaultCompactLimit,
   };
@@ -1937,7 +1976,12 @@ function codexThreadRuntimeParams(input: {
                 // Codex can apply overlapping parent and child overrides in either order.
                 .filter((name) => !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`))
                 .flatMap((name) => [
-                  [`mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`, input.threadId],
+                  input.mcpServerNames?.browsers?.has(name)
+                    ? [
+                        `mcp_servers.${name}.startup_timeout_sec`,
+                        ownStartLimit(input.threadId!, input.mcpServerNames.browsers.get(name)),
+                      ]
+                    : [`mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`, input.threadId],
                   // Codex gives each one a process group of its own; this tells its ports apart.
                   [`mcp_servers.${name}.env.${PortScanner.AGENT_MCP_SERVER_ENV}`, "1"],
                 ]),
@@ -1985,10 +2029,15 @@ function codexUserMcpServers(
               ...(threadId === null
                 ? {}
                 : {
-                    [PortScanner.AGENT_THREAD_ENV]: threadId,
+                    ...(isBrowserMcpServer(server.transport)
+                      ? {}
+                      : { [PortScanner.AGENT_THREAD_ENV]: threadId }),
                     [PortScanner.AGENT_MCP_SERVER_ENV]: "1",
                   }),
             },
+            ...(threadId !== null && isBrowserMcpServer(server.transport)
+              ? { startup_timeout_sec: ownStartLimit(threadId) }
+              : {}),
           }
         : {
             url: server.transport.url,
