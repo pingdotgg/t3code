@@ -15,8 +15,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { part, plural, T, useGT, Var } from "gt-react";
+import { BotIcon, ChevronDownIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -32,7 +32,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
-import { useProjects } from "../../state/entities";
+import { useProjects, useQuietThreadShellSelector } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -112,6 +112,10 @@ export const ChatHeader = memo(function ChatHeader({
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
+  );
+  const runningSubagents = useQuietThreadShellSelector(
+    activeThreadRef,
+    (shell) => shell?.runningSubagentCount ?? 0,
   );
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -450,6 +454,21 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {runningSubagents > 0 ? (
+        <SharedTooltipTrigger
+          render={<Badge variant="info" size="sm" />}
+          label={gt`${plural(
+            { count: runningSubagents },
+            {
+              one: part`${{ count: runningSubagents }} subagent running`,
+              other: part`${{ count: runningSubagents }} subagents running`,
+            },
+          )}`}
+        >
+          <BotIcon aria-hidden className="size-3" />
+          <span className="tabular-nums">{runningSubagents}</span>
+        </SharedTooltipTrigger>
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
       <SplitPaneDragHandle />
       <SplitPaneCloseButton />
