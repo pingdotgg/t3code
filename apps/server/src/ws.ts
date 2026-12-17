@@ -2229,18 +2229,10 @@ export const runGitStackedActionStream = (
         beforeCheckout: deps.beforeCheckout,
       })
       .pipe(
-        Effect.matchCauseEffect({
-          // Earlier steps (branch, commit) may have landed before the failing one.
-          onFailure: (cause) =>
-            deps.refreshStatus(input.cwd).pipe(Effect.andThen(Queue.failCause(queue, cause))),
-          onSuccess: (result) =>
-            deps
-              .onSuccess(result)
-              .pipe(
-                Effect.andThen(deps.refreshStatus(input.cwd)),
-                Effect.andThen(Queue.end(queue).pipe(Effect.asVoid)),
-              ),
-        }),
+        Effect.tap(deps.onSuccess),
+        // A branch or commit can land before a later step fails or the client stops the stream.
+        Effect.ensuring(deps.refreshStatus(input.cwd)),
+        Effect.andThen(Queue.end(queue)),
       ),
   );
 
