@@ -104,7 +104,7 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
   return segments.join("/");
 }
 
-const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*["']([^"']+)["']/g;
+const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*(?:"([^"]+)"|'([^']+)')/g;
 
 function importedPaths(
   path: string,
@@ -118,7 +118,7 @@ function importedPaths(
     if (!line.includes('"') && !line.includes("'")) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
-      const specifier = (match[1] ?? "").replace(/\?.*$/, "");
+      const specifier = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = specifier.startsWith(".");
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       if (specifier === "" || resolvedPath === null) continue;
