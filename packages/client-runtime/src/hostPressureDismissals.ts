@@ -71,14 +71,14 @@ export function canHideHostPressureUntilClear(targets: ReadonlyArray<HostPressur
   return targets.every((target) => target.pressure.severeSince !== undefined);
 }
 
+/* oxlint-disable effecttsgo/global-date -- the device's local calendar, outside any Effect. */
 /** 9:00 the next local day, the default "Tomorrow" snooze. */
 function tomorrowMorning(now: number): number {
-  // oxlint-disable-next-line effecttsgo/global-date -- the device's local calendar, outside any Effect.
   const date = new Date(now);
-  date.setDate(date.getDate() + 1);
-  date.setHours(9, 0, 0, 0);
-  return date.getTime();
+  // One constructor call: setDate, then setHours, can carry a DST gap into the day after.
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1, 9).getTime();
 }
+/* oxlint-enable effecttsgo/global-date */
 
 /** A target with the kinds its notice displayed. */
 export interface ShownHostPressure extends HostPressureTarget {
