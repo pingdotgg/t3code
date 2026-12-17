@@ -1277,6 +1277,8 @@ if (context.update?.status === "pending") {
     "wal-idle-connection",
   ] as const)("backs up a %s database and restores its final state", (scenario) =>
     Effect.gen(function* () {
+      // macOS `cp -c` replaces the file, so a connection that predates the restore cannot write.
+      if (scenario === "wal-idle-connection" && (yield* HostProcess.Platform) === "darwin") return;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const journalMode = scenario === "delete" ? "delete" : "wal";
@@ -1344,9 +1346,14 @@ if (context.update?.status === "pending") {
       // A blocked pipe open keeps process.exit from finishing; a signal ends the process.
       setTimeout(() => process.kill(process.pid, "SIGKILL"), 60_000);
       await readFile(\${JSON.stringify(paths.root)} + "/close-bystander");
-      if (idle) db.exec("INSERT INTO orchestration_events (payload) VALUES ('from bystander')");
-      db.close();
-      await writeFile(\${JSON.stringify(paths.root)} + "/bystander-closed", "closed");
+      let result = "closed";
+      try {
+        if (idle) db.exec("INSERT INTO orchestration_events (payload) VALUES ('from bystander')");
+        db.close();
+      } catch {
+        result = "failed";
+      }
+      await writeFile(\${JSON.stringify(paths.root)} + "/bystander-closed", result);
       process.exit(0);
     \`], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
     await new Promise((resolve, reject) => {
@@ -1396,7 +1403,7 @@ if (context.update?.status === "pending") {
     // process.exit from finishing, so fail with a signal instead of hanging.
     setTimeout(() => process.kill(process.pid, "SIGKILL"), 30_000);
     await writeFile(paths.root + "/close-bystander", "close");
-    await readFile(paths.root + "/bystander-closed");
+    if ((await readFile(paths.root + "/bystander-closed", "utf8")) !== "closed") process.exit(1);
     const db = new DatabaseSync(paths.databasePath);
     db.exec("INSERT INTO orchestration_events (payload) VALUES ('after rollback')");
     db.close();
