@@ -71,13 +71,13 @@ function AttachPreviewFileButton(props: {
             setAttaching(true);
             void props.onAttach(readAttachmentFile).finally(() => setAttaching(false));
           }}
-          size="icon-micro"
-          variant="overlay"
+          size="icon"
+          variant="media-close"
         />
       }
       label={label}
     >
-      <MessageSquarePlusIcon className="size-3" aria-hidden="true" />
+      <MessageSquarePlusIcon aria-hidden="true" />
     </SharedTooltipTrigger>
   );
 }
@@ -371,6 +371,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               ) : item.source ? (
                 <SnapShotContentsButton source={item.source} side="top" />
               ) : null}
+              {item.onCopySnapshot && (
+                <div className="-my-1.5">
+                  <SnapShotCopyButton onCopy={item.onCopySnapshot} />
+                </div>
+              )}
               {onAttachFile ? (
                 <AttachPreviewFileButton
                   source={actionsSource}
@@ -381,11 +386,6 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   onAttach={onAttachFile}
                 />
               ) : null}
-              {item.onCopySnapshot && (
-                <div className="-my-1.5">
-                  <SnapShotCopyButton onCopy={item.onCopySnapshot} />
-                </div>
-              )}
               {item.edit && !isVideo ? (
                 <SharedTooltipTrigger
                   render={
