@@ -28,7 +28,7 @@ const SENTENCE_END = /[.!?؟۔।॥…:;。！？：；]["'”’)\]）」』]*
 const SPACE = /\s/;
 // Words split at spaces and after a Chinese, Japanese or Arabic sentence end, which no space may follow.
 // One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.
-const WORD = /[^\s。！？؟]*[。！？؟]+["'”’）」』]?[”’）」』]*|[^\s。！？؟]+/gu;
+const WORD = /[^\s。！？؟]*[。！？؟]+["'”’)\]）」』]?[”’)\]）」』]*|[^\s。！？؟]+/gu;
 const PAUSE = /[,.;:!?…]/;
 
 /** Marks a spoken character that the markdown does not contain, such as an added full stop. */
@@ -484,7 +484,8 @@ const MAX_LEAD_IN = 400;
 export function readAloudSentenceStart(text: string, at: number) {
   const prefix = text.slice(0, at);
   let start = 0;
-  const ends = /[.!?]["'”’)\]]*\s+|[؟۔।॥]\s+|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu;
+  const ends =
+    /[.!?]["'”’)\]]*\s+|[۔।॥]\s+|؟["'”’)\]]?[”’)\]]*\s*|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu;
   while (ends.test(prefix)) start = ends.lastIndex;
   return at - start > MAX_LEAD_IN ? at : start;
 }
