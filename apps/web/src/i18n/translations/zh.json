@@ -20292,7 +20292,10 @@
   "9e36a44713042d0f": "迷你窗口",
   "d336cb55e97b72dc": "Nothing needs your attention",
   "bfbdbaaf30b829d8": "Threads that wait on you, run, finish or fail show up here.",
+  "1247240cc241de8a": ["上下文 ", ["percent"], "%"],
   "a64f5a4f9ebd5d66": "没有正在运行的智能体",
+  "2809aeaf6482b9b8": "你的回答",
+  "3c1b66a2c683daa3": "发送",
   "915c92ecde05b381": "待同步",
   "231c9f85d96ddef0": ["议题 ", ["key"], "：", ["title"], "，", ["state"]],
   "aa39617918698ec0": [
