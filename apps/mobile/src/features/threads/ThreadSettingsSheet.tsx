@@ -61,7 +61,6 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
-import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { withUniwind } from "uniwind";
 import { cn } from "../../lib/cn";
@@ -269,22 +268,44 @@ function OptionMenu(props: {
   );
 }
 
-function SwitchRow(props: {
-  readonly label: string;
-  readonly value: boolean;
-  readonly onValueChange: (value: boolean) => void;
+function OptionToggle(props: {
+  readonly descriptor: Extract<ProviderOptionDescriptor, { type: "boolean" }>;
+  readonly onChange: (value: boolean) => void;
 }) {
+  const value = props.descriptor.currentValue ?? false;
   return (
-    <View className="min-h-[56px] flex-row items-center justify-between gap-2 px-3 py-2">
-      <Text className="shrink text-base text-foreground" numberOfLines={1}>
-        {props.label}
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={props.descriptor.label}
+      accessibilityState={{ checked: value }}
+      hitSlop={6}
+      className={cn(
+        "flex-row items-center gap-[7px] rounded-full px-[15px] py-[7px] active:opacity-60",
+        value ? "bg-primary/15" : "bg-grouped-card",
+      )}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        props.onChange(!value);
+      }}
+    >
+      {props.descriptor.id === "ultracode" ? (
+        <SymbolView
+          name="flowchart"
+          size={16}
+          tintColorClassName={value ? "accent-primary-text" : "accent-icon-muted"}
+          type="monochrome"
+        />
+      ) : null}
+      <Text
+        className={cn(
+          "text-[16px] leading-[21px] font-t3-medium",
+          value ? "text-primary-text" : "text-foreground-muted",
+        )}
+        numberOfLines={1}
+      >
+        {props.descriptor.label}
       </Text>
-      <ThemedSwitch
-        accessibilityLabel={props.label}
-        onValueChange={props.onValueChange}
-        value={props.value}
-      />
-    </View>
+    </Pressable>
   );
 }
 
@@ -905,11 +926,27 @@ function ThreadSettingsOptionsItem(props: {
     choices.length <= 5 &&
     typeof effort === "string" &&
     choices.some((choice) => choice.id === effort);
+  const toggles = descriptors.filter(
+    (descriptor): descriptor is Extract<ProviderOptionDescriptor, { type: "boolean" }> =>
+      descriptor.type === "boolean",
+  );
+  const toggleControls =
+    toggles.length > 0 ? (
+      <View className="shrink flex-row flex-wrap justify-end gap-1.5">
+        {toggles.map((descriptor) => (
+          <OptionToggle
+            key={descriptor.id}
+            descriptor={descriptor}
+            onChange={(value) => session.applyOptionChange(descriptor.id, value)}
+          />
+        ))}
+      </View>
+    ) : null;
 
   return (
     <View className="px-[10px] pt-[10px] pb-[12px]">
       <ChatGptSharingStatus provider={selectedProvider} />
-      {!showSegments || descriptors.length > 1 || props.showModel ? (
+      {!showSegments || descriptors.length - toggles.length > 1 || props.showModel ? (
         <View className="mb-1.5 flex-row items-center gap-1.5 pl-1.5">
           <Text className="text-xs font-t3-semibold text-foreground-muted">
             <T>Options</T>
@@ -919,6 +956,9 @@ function ThreadSettingsOptionsItem(props: {
               {`· ${session.currentModelLabel}`}
             </Text>
           ) : null}
+          {toggleControls && !showSegments ? (
+            <View className="ml-auto">{toggleControls}</View>
+          ) : null}
         </View>
       ) : null}
       <Animated.View
@@ -926,7 +966,9 @@ function ThreadSettingsOptionsItem(props: {
         layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
       >
         {descriptors.map((descriptor) => {
-          if (showSegments && descriptor === reasoning) return null;
+          if (descriptor.type === "boolean" || (showSegments && descriptor === reasoning)) {
+            return null;
+          }
           if (descriptor.type === "select") {
             const primary = descriptor.id === session.promptTraits.primarySelectDescriptor?.id;
             const controlled = primary && session.promptTraits.ultrathinkPromptControlled;
@@ -978,27 +1020,16 @@ function ThreadSettingsOptionsItem(props: {
               </Animated.View>
             );
           }
-          return (
-            <Animated.View
-              className="grow basis-[156px] overflow-hidden rounded-2xl bg-grouped-card"
-              key={descriptor.id}
-              entering={props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined}
-              exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
-              layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-            >
-              <SwitchRow
-                label={descriptor.label}
-                value={descriptor.currentValue ?? false}
-                onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
-              />
-            </Animated.View>
-          );
+          return null;
         })}
         {showSegments ? (
           <View className="basis-full gap-1.5">
-            <Text className="pl-1.5 text-xs font-t3-semibold text-foreground-muted">
-              {reasoning.label}
-            </Text>
+            <View className="min-h-[35px] flex-row items-center justify-between gap-2">
+              <Text className="pl-1.5 text-xs font-t3-semibold text-foreground-muted">
+                {reasoning.label}
+              </Text>
+              {toggleControls}
+            </View>
             <SegmentedControl
               size="large"
               variant="card"
