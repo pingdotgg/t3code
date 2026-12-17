@@ -6,13 +6,13 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.view.HapticFeedbackConstants
-import android.view.Menu
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
-import android.widget.PopupMenu
 import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
@@ -110,6 +110,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     textAlign = Paint.Align.CENTER
     typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
   }
+  private val icons = HashMap<String, Drawable?>()
   private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     textAlign = Paint.Align.CENTER
     textSize = 11f * density
@@ -269,11 +270,21 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       circlePaint.color = parseSwipeCssColor(action.fill) ?: 0xFF3F3F46.toInt()
       canvas.drawCircle(cx, cy, radius, circlePaint)
 
-      glyphPaint.color = parseSwipeCssColor(action.iconColor) ?: Color.WHITE
-      glyphPaint.textSize = (if (compact) 13f else 15f) * density
-      val glyph = symbolGlyph(action.systemImage, action.title)
-      val glyphBaseline = cy - (glyphPaint.descent() + glyphPaint.ascent()) / 2f
-      canvas.drawText(glyph, cx, glyphBaseline, glyphPaint)
+      val iconColor = parseSwipeCssColor(action.iconColor) ?: Color.WHITE
+      val icon = pierreIcon(action.systemImage)
+      if (icon != null) {
+        // Pierre drawables keep a 3-unit margin around their 24 grid (see T3Menu.iconParams).
+        val glyph = (if (compact) 16f else 20f) * density
+        val half = (glyph + 2 * glyph * 3f / 24f) / 2f
+        icon.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
+        icon.setTint(iconColor)
+        icon.draw(canvas)
+      } else if (action.title.isNotEmpty()) {
+        glyphPaint.color = iconColor
+        glyphPaint.textSize = (if (compact) 13f else 15f) * density
+        val glyphBaseline = cy - (glyphPaint.descent() + glyphPaint.ascent()) / 2f
+        canvas.drawText(action.title.take(1).uppercase(), cx, glyphBaseline, glyphPaint)
+      }
 
       if (showLabel && action.title.isNotEmpty()) {
         labelPaint.color = labelTextColor
@@ -422,22 +433,10 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   private fun handleActionTap(action: SwipeAction) {
     performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     if (action.menu.isNotEmpty()) {
-      val anchor = this
-      val popup = PopupMenu(context, anchor)
-      if (action.menuTitle.isNotEmpty()) {
-        popup.menu.add(Menu.NONE, -1, 0, action.menuTitle).isEnabled = false
-      }
-      action.menu.forEachIndexed { idx, item ->
-        val mi = popup.menu.add(Menu.NONE, idx, idx + 1, item.title)
-        mi.isEnabled = !item.disabled
-      }
-      popup.setOnMenuItemClickListener { item ->
-        val chosen = action.menu.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
+      T3Menu.show(this, contextMenuSections(action.menu.toList()), title = action.menuTitle, gravity = Gravity.END) { id ->
         closeAnimated()
-        onAction?.callAndForget(chosen.id)
-        true
+        onAction?.callAndForget(id)
       }
-      popup.show()
     } else {
       closeAnimated()
       onAction?.callAndForget(action.id)
@@ -451,17 +450,12 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     }
   }
 
-  private fun symbolGlyph(systemImage: String, title: String): String = when {
-    systemImage.contains("trash") -> "✕"
-    systemImage.contains("archivebox") -> "⬇"
-    systemImage.contains("pin.slash") -> "⊘"
-    systemImage.contains("pin") -> "★"
-    systemImage.contains("bell") || systemImage.contains("clock") || systemImage.contains("moon") -> "⏰"
-    systemImage.contains("checkmark") -> "✓"
-    systemImage.contains("envelope") -> "✉"
-    systemImage.contains("ellipsis") -> "•••"
-    title.isNotEmpty() -> title.take(1).uppercase()
-    else -> "•"
+  private fun pierreIcon(systemImage: String): Drawable? {
+    val name = T3Menu.menuIcon(systemImage) ?: return null
+    return icons.getOrPut(name) {
+      val id = resources.getIdentifier(name, "drawable", context.packageName)
+      if (id == 0) null else resources.getDrawable(id, context.theme)?.mutate()
+    }
   }
 
   companion object {

@@ -103,6 +103,11 @@ export function shortcutKeyFromEvent(
   // An unshifted "+" is a dedicated zoom key (German, Spanish, Nordic); Czech types it on Digit1.
   const isZoomPlus = layoutKey === "+" && !event.shiftKey && !event.altKey;
   if (isZoomPlus && !event.code?.startsWith("Digit")) return layoutKey;
+  // XKB's Control transform maps Ctrl+KP_2 to NUL on Wayland, so Electron reports "Unidentified".
+  // NumLock-off numpad keys report End, ArrowDown, etc. and keep those names.
+  const numpadDigit =
+    event.key === "Unidentified" ? event.code?.match(/^Numpad([0-9])$/)?.[1] : undefined;
+  if (numpadDigit) return numpadDigit;
   const physicalKey = event.code ? EVENT_CODE_SHORTCUT_KEYS[event.code] : undefined;
   return physicalKey ?? layoutKey;
 }

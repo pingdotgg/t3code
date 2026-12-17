@@ -78,7 +78,7 @@ const fastForwardOnlySettings = {
 const fastForwardOnlyProvider = (
   writes: Array<{ path: string; body: unknown; method?: string }>,
   mergeSettings: object = fastForwardOnlySettings,
-  timeline: ReadonlyArray<{ type: string }> = [],
+  timeline: ReadonlyArray<{ type: string } | null> = [],
 ) =>
   ForgejoPullRequestProvider.make.pipe(
     Effect.provide(
@@ -181,6 +181,18 @@ it.effect("reads auto-merge state from the latest timeline schedule event", () =
       yield* autoMerge([{ type: "pull_scheduled_merge" }, { type: "pull_cancel_scheduled_merge" }]),
       false,
     );
+  }),
+);
+
+// Forgejo answers `null` for a timeline event whose referenced issue or comment is gone.
+it.effect("reads auto-merge state past a null timeline entry", () =>
+  Effect.gen(function* () {
+    const detail = yield* fastForwardOnlyProvider([], {}, [
+      { type: "comment" },
+      null,
+      { type: "pull_scheduled_merge" },
+    ]).pipe(Effect.flatMap((provider) => provider.getChangeRequest(fastForwardOnly)));
+    assert.strictEqual(detail.autoMergeEnabled, true);
   }),
 );
 

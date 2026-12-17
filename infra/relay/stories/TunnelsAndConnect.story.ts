@@ -517,34 +517,88 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         timestamp: "2026-08-25T10:00:00.000Z",
         recoveryEnabled: true,
       }),
-      Story.reap({ mode: "dry-run", scanned: 1, attempted: 0, deleted: 0, wouldDelete: 1 }),
+      Story.reap({ mode: "dry-run", scanned: 1, enqueued: 0, deleted: 0, wouldDelete: 1 }),
       Story.expect("tunnel untouched in dry-run", ({ ctx }) => {
         expect(ctx.cloudflare.tunnels.get("dry-expired")?.deletedAt).toBeNull();
       }),
     );
   });
 
-  it.effect("truncates reaper sweeps on Cloudflare 429 before attempting every wave", () =>
+  it.effect("drops queued tunnel releases once cleanup is turned off", () =>
     story(
-      Story.Cloudflare.seedManagedTunnels(
-        Array.from({ length: 12 }, (_, idx) => ({
-          id: `rl-${idx + 1}`,
-          suffix: `44444444444444${String(idx + 1).padStart(2, "0")}`,
-          status: "down",
-          timestamp: "2026-08-25T10:00:00.000Z",
-          recoveryEnabled: true,
-        })),
+      Story.Cloudflare.seedManagedTunnel({
+        id: "queued-expired",
+        suffix: "5555555555555555",
+        status: "down",
+        timestamp: "2026-08-25T10:00:00.000Z",
+        recoveryEnabled: true,
+      }),
+      Story.do("sweep queues the expired tunnel", ({ ctx }) =>
+        ctx
+          .run(
+            Effect.flatMap(ManagedEndpointReaper.ManagedEndpointReaper, (reaper) => reaper.sweep),
+          )
+          .pipe(Effect.map((result) => expect(result.enqueued).toBe(1))),
       ),
-      Story.Cloudflare.failTunnelOp("tunnel.delete", {
-        cause: { _tag: "TooManyRequests", status: 429 },
+      Story.do("an incident turns cleanup off", ({ ctx }) => {
+        Object.assign(ctx.config, { managedEndpointCleanupMode: "off" });
       }),
-      Story.reap({ truncated: true, deleted: 0 }),
-      Story.expect("stopped before attempting all 12", (state) => {
-        expect(state.lastSweep!.failed).toBeGreaterThanOrEqual(1);
-        expect(state.lastSweep!.attempted).toBeLessThan(12);
-      }),
+      Story.do("the consumer drops the queued job", ({ ctx }) =>
+        ctx.drainTunnelReleaseQueue().pipe(
+          Effect.map((result) => {
+            expect(result).toMatchObject({ disabled: 1, deleted: 0, retried: 0 });
+            expect(ctx.cloudflare.tunnels.get("queued-expired")?.deletedAt).toBeNull();
+          }),
+        ),
+      ),
     ),
   );
+
+  it.effect(
+    "backs off queued tunnel releases on a Cloudflare 429 instead of trying every job",
+    () =>
+      story(
+        Story.Cloudflare.seedManagedTunnels(
+          Array.from({ length: 12 }, (_, idx) => ({
+            id: `rl-${idx + 1}`,
+            suffix: `44444444444444${String(idx + 1).padStart(2, "0")}`,
+            status: "down",
+            timestamp: "2026-08-25T10:00:00.000Z",
+            recoveryEnabled: true,
+          })),
+        ),
+        Story.Cloudflare.failTunnelOp("tunnel.delete", {
+          cause: { _tag: "TooManyRequests", status: 429 },
+        }),
+        Story.reap({ enqueued: 12, deleted: 0, rateLimited: true, retried: 12 }),
+        Story.expect("stopped before trying all 12, and kept every job queued", (state) => {
+          expect(state.lastSweep!.failed).toBeGreaterThanOrEqual(1);
+          expect(state.lastSweep!.failed).toBeLessThan(12);
+          expect(state.ctx.queues.tunnelReleaseJobs).toHaveLength(12);
+        }),
+      ),
+  );
+
+  it.effect("deletes expired tunnels when Cloudflare lists slowly over a large backlog", () => {
+    const limit = ManagedEndpointReaper.MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT;
+    // Prod listed 10 pages one at a time at 10-17 s each, used up the 90 s delete budget, and
+    // deleted nothing while 120k down tunnels piled up.
+    return story(
+      Story.Cloudflare.seedManagedTunnels(
+        (["down", "inactive"] as const).flatMap((status) =>
+          Array.from({ length: limit }, (_, idx) => ({
+            id: `${status}-${idx}`,
+            suffix: `${status === "down" ? "c" : "d"}${idx.toString(16).padStart(15, "0")}`,
+            status,
+            timestamp: "2026-08-25T10:00:00.000Z",
+            recoveryEnabled: true,
+          })),
+        ),
+      ),
+      Story.Cloudflare.slowTunnelOp("tunnel.list", "15 seconds"),
+      Story.reap({ listRequests: 10, enqueued: limit, deleted: limit }, { within: "45 seconds" }),
+    );
+  });
 
   it.effect("rotates reaper attempt budgets across down and inactive statuses over sweeps", () => {
     const limit = ManagedEndpointReaper.MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT;

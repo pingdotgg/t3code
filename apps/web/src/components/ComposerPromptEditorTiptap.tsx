@@ -1697,11 +1697,18 @@ function ComposerPromptEditorTiptapInner(
           },
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
           // preventDefault, so a bound app command still runs.
-          keydown: (_view, event) => {
+          keydown: (view, event) => {
             lastKeydownRef.current = {
               code: event.code,
               shiftKey: event.key === "Enter" && event.shiftKey,
             };
+            // ProseMirror claims every Escape, which hid it from app commands such as stopping a turn.
+            if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
+              if (view.someProp("handleKeyDown", (handler) => handler(view, event))) {
+                event.preventDefault();
+              }
+              return true;
+            }
             if (!isRichTextFormattingShortcut(event)) return false;
             if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
               event.preventDefault();
@@ -1775,11 +1782,26 @@ function ComposerPromptEditorTiptapInner(
               event.stopPropagation();
               const backward =
                 event.key === "Home" || event.key === "ArrowUp" || event.key === backArrow;
-              selection.modify(
-                event.shiftKey ? "extend" : "move",
-                backward ? "backward" : "forward",
-                boundary,
-              );
+              const alter = event.shiftKey ? "extend" : "move";
+              for (;;) {
+                const { focusNode, focusOffset } = selection;
+                selection.modify(alter, backward ? "backward" : "forward", boundary);
+                // Chromium does not move forward from just before a chip that starts a
+                // line, so step over the chip and retry.
+                const chip = focusNode?.childNodes[focusOffset];
+                if (
+                  backward ||
+                  !focusNode ||
+                  selection.focusNode !== focusNode ||
+                  selection.focusOffset !== focusOffset ||
+                  !(chip instanceof HTMLElement) ||
+                  chip.isContentEditable
+                ) {
+                  break;
+                }
+                if (event.shiftKey) selection.extend(focusNode, focusOffset + 1);
+                else selection.collapse(focusNode, focusOffset + 1);
+              }
               if (selection.anchorNode && selection.focusNode) {
                 const tr = view.state.tr.setSelection(
                   TextSelection.create(
@@ -2238,7 +2260,7 @@ function ComposerPromptEditorTiptapInner(
     selectionRangeRef.current = { start, end };
     setIsEmpty(value.length === 0);
     const rootElement = editor.view.dom;
-    const isFocused = Boolean(rootElement && document.activeElement === rootElement);
+    const isFocused = rootElement.ownerDocument.activeElement === rootElement;
     if (!initialSelection && previousSnapshot.value === value && !isFocused) return;
 
     const restoreSavedDraftState = (localSetAside: { key: string; state: EditorState } | null) => {

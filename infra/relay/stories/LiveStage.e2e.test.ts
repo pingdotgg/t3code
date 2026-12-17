@@ -39,6 +39,8 @@ import * as Crypto from "../testkit/story/Crypto.ts";
 const decodeLinkResponse = Schema.decodeUnknownEffect(RelayEnvironmentLinkResponse);
 const encodeBody = (body: unknown) => JSON.stringify(body);
 const decodeJson = (text: string): unknown => (text.length === 0 ? "" : JSON.parse(text));
+// A brand-new custom domain answers with an HTML page until Cloudflare finishes provisioning it.
+const isJson = (text: string) => Option.isSome(Option.liftThrowable(JSON.parse)(text));
 
 class RelayHealthNotReadyError extends Schema.TaggedError<RelayHealthNotReadyError>()(
   "RelayHealthNotReadyError",
@@ -197,7 +199,7 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
   return { token: tokenResult.jwt, cleanup } satisfies LiveClerkSession;
 });
 
-const sendJson = Effect.fn("LiveStage.sendJson")(function* (
+const send = Effect.fn("LiveStage.send")(function* (
   url: string,
   options?: {
     readonly method?: "GET" | "POST" | "DELETE";
@@ -220,12 +222,15 @@ const sendJson = Effect.fn("LiveStage.sendJson")(function* (
   }
   const response = yield* client.execute(request);
   const text = yield* response.text;
-  return {
-    status: response.status,
-    headers: response.headers,
-    body: decodeJson(text),
-    text,
-  };
+  return { status: response.status, headers: response.headers, text };
+});
+
+const sendJson = Effect.fn("LiveStage.sendJson")(function* (
+  url: string,
+  options?: Parameters<typeof send>[1],
+) {
+  const res = yield* send(url, options);
+  return { ...res, body: decodeJson(res.text) };
 });
 
 const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBaseUrl: string) {
@@ -234,9 +239,9 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
 
   // 1. Health & OAuth discovery prove Worker + Hyperdrive + PlanetScale are live.
   // Retry briefly so brand-new preview/staging custom domains finish DNS + TLS propagation.
-  const health = yield* sendJson(`${baseUrl}/health`).pipe(
+  const health = yield* send(`${baseUrl}/health`).pipe(
     Effect.filterOrFail(
-      (res) => res.status === 200,
+      (res) => res.status === 200 && isJson(res.text),
       (res) => new RelayHealthNotReadyError({ status: res.status, body: res.text }),
     ),
     Effect.retry({
@@ -246,7 +251,7 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
     }),
   );
   expect(health.status).toBe(200);
-  expect(health.body).toEqual({ ok: true, service: "relay" });
+  expect(decodeJson(health.text)).toEqual({ ok: true, service: "relay" });
 
   const discovery = yield* sendJson(`${baseUrl}/.well-known/oauth-authorization-server`);
   expect(discovery.status).toBe(200);

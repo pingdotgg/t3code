@@ -127,6 +127,40 @@ describe("uiStateStore persistence", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps another tab's preferences and visits when flushing local changes", async () => {
+    const tab = Object.assign(new EventTarget(), { localStorage: localStorageStub });
+    vi.stubGlobal("window", tab);
+    vi.resetModules();
+    const { useUiStateStore } = await import("./uiStateStore");
+    const local = useUiStateStore.getState();
+    const earlier = "2026-02-25T12:30:00.000Z";
+    const later = "2026-02-25T12:35:00.000Z";
+    local.setProjectExpanded("local", false);
+    local.markThreadVisited("local", earlier);
+    local.markThreadVisited("shared", earlier);
+    local.markThreadUnread("unread", earlier);
+
+    persistState(
+      makeUiState({
+        pullRequestMergeMethod: "squash",
+        projectExpandedById: { other: false },
+        threadLastVisitedAtById: { other: later, shared: later, unread: later },
+      }),
+    );
+    tab.dispatchEvent(new Event("beforeunload"));
+
+    expect(JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY)!)).toMatchObject({
+      pullRequestMergeMethod: "squash",
+      projectExpandedById: { local: false, other: false },
+      threadLastVisitedAtById: {
+        local: earlier,
+        other: later,
+        shared: later,
+        unread: "2026-02-25T12:29:59.999Z",
+      },
+    });
+  });
+
   it("persists raw UI preferences including thread visit markers", () => {
     const state = makeUiState({
       projectExpandedById: {
