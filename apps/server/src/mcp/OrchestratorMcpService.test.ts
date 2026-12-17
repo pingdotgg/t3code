@@ -4655,7 +4655,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         cursor = page.nextCursor;
       }
       assert.isAbove(pages, 1);
-      assert.deepStrictEqual(listed, withShells.map((thread) => thread.id));
+      assert.deepStrictEqual(
+        listed,
+        withShells.map((thread) => thread.id),
+      );
     }).pipe(Effect.provide(paged));
   });
 });
