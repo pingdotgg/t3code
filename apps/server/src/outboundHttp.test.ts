@@ -108,12 +108,15 @@ describe("installHttp1FetchDispatcher", () => {
   );
 
   it.effect.runIf(builtinFetchUsesHttp2(process.versions.undici))(
-    "keepOutboundFetchOnHttp1 leaves plain http alone until it redirects",
+    "keepOutboundFetchOnHttp1 skips the dispatcher only for plain http that follows no redirect",
     () =>
       Effect.gen(function* () {
+        const requests: Array<string> = [];
         const plain = yield* Effect.acquireRelease(
           Effect.callback<NodeHttp.Server>((resume) => {
             const httpServer = NodeHttp.createServer((request, response) => {
+              requests.push(`${request.method} ${request.url}`);
+              if (request.url === "/renew") response.writeHead(303, { Location: "/receipt" });
               if (request.url === "/redirect") response.writeHead(307, { Location: origin });
               response.end("plain");
             });
@@ -131,15 +134,21 @@ describe("installHttp1FetchDispatcher", () => {
             Effect.flatMap((response) => response.text),
             Effect.provide(FetchHttpClient.layer),
           );
+        const post = (path: string) =>
+          HttpClientRequest.post(`${plainOrigin}${path}`).pipe(HttpClientRequest.bodyText("{}"));
         keepOutboundFetchOnHttp1();
 
         expect(
-          yield* text(HttpClientRequest.post(plainOrigin).pipe(HttpClientRequest.bodyText("{}"))),
+          yield* text(post("/")).pipe(
+            Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+          ),
         ).toBe("plain");
         expect(Undici.getGlobalDispatcher()).toBe(defaultDispatcher);
 
-        expect(yield* text(HttpClientRequest.get(`${plainOrigin}/redirect`))).toBe("1.1");
+        expect(yield* text(post("/renew"))).toBe("plain");
+        expect(requests).toEqual(["POST /", "POST /renew", "GET /receipt"]);
         expect(globalThis.fetch).toBe(builtinFetch);
+        expect(yield* text(HttpClientRequest.get(`${plainOrigin}/redirect`))).toBe("1.1");
       }).pipe(Effect.scoped),
   );
 });
