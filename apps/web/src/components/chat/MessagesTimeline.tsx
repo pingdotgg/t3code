@@ -1,3 +1,4 @@
+import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -33,7 +34,6 @@ import {
   type MessageId,
   type OrchestrationV2TurnItem,
   type RunAttemptId,
-  type ServerProviderSkill,
   type RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -61,10 +61,12 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
   type ComponentRef,
   type ReactNode,
+  type Ref,
   type SyntheticEvent,
 } from "react";
 import {
@@ -103,9 +105,11 @@ import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setu
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
   resolveTimelineIsAtEnd,
+  resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapCurrentIndex,
   isTimelineMinimapTurnVisible,
   resolveTimelineMinimapVisibleRange,
+  resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
@@ -233,7 +237,7 @@ function TimelineListFooter({
   );
 }
 
-const EMPTY_TIMELINE_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
+const EMPTY_TIMELINE_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
 const TIMELINE_MAINTAIN_SCROLL_AT_END = {
   animated: false,
   on: {
@@ -357,7 +361,7 @@ interface MessagesTimelineProps {
   resolvedTheme: "light" | "dark";
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
-  skills?: ReadonlyArray<ServerProviderSkill>;
+  skills?: ReadonlyArray<ProviderMentionSkill>;
   runs: ReadonlyArray<HandoffTimelineRun>;
   anchorMessageId: MessageId | null;
   onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
@@ -380,6 +384,12 @@ interface MessagesTimelineProps {
   findQuery?: string;
   activeFindMatch?: ThreadFindMatch | null;
   findNavigationId?: number;
+  turnNavigationRef?: Ref<TimelineTurnNavigation>;
+}
+
+export interface TimelineTurnNavigation {
+  /** Jumps like the minimap arrows; false when there is no turn that way. */
+  step(direction: "previous" | "next"): boolean;
 }
 
 export function MessagesTimeline(props: MessagesTimelineProps) {
@@ -441,6 +451,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   findQuery = "",
   activeFindMatch = null,
   findNavigationId = 0,
+  turnNavigationRef,
   latestRun,
   announcedRun = null,
   detailBehindShell = false,
@@ -489,9 +500,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   historyControls,
 }: MessagesTimelineProps) {
   const m = useMessages();
-  const windowsHost =
-    useAtomValue(serverEnvironment.configValueAtom(activeThreadEnvironmentId))?.environment.platform
-      .os === "windows";
+  const windowsHost = useAtomValue(
+    serverEnvironment.configValueAtom(activeThreadEnvironmentId),
+    (config) => config?.environment.platform.os === "windows",
+  );
   const gt = useGT();
   const canvas = use(ChatCanvasTimelineContext);
   const previewEndInset = canvas?.previewEndInset;
@@ -565,6 +577,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
   const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
+  const visibleMinimapStrips = useRef(new Set<HTMLSpanElement>());
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
 
@@ -983,6 +996,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onCitationListLoad();
     setFindListReady(true);
   };
+  const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
   // Every full-screen viewer reports false when it unmounts, so a row that leaves the list
   // while full screen releases its pin too.
   const onAppFullscreenChange = (rowId: string, fullscreen: boolean) => {
@@ -1013,8 +1027,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           ...(alwaysRenderIndices.length === 0 ? {} : { indices: alwaysRenderIndices }),
           ...(alwaysRenderKeys.length === 0 ? {} : { keys: alwaysRenderKeys }),
         };
-  const [minimapGutter, setMinimapGutter] = useState(0);
+  const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
   const minimapRef = useRef<ComponentRef<typeof TimelineMinimap>>(null);
+  useImperativeHandle(turnNavigationRef, () => ({
+    step: (direction) => minimapRef.current?.step(direction) ?? false,
+  }));
   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
       onAnchorReady(anchorMessageId, info.anchorIndex);
@@ -1065,25 +1082,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
         : state.scroll;
     const visibleRange = resolveTimelineMinimapVisibleRange({ ...state, scroll });
     // Long threads share a strip between items; it is in view if any of them is.
-    const stripsInView = new Map<HTMLSpanElement, boolean>();
+    const stripsInView = new Set<HTMLSpanElement>();
     for (const [index, item] of minimapItems.entries()) {
-      const strip = minimapStripMap.get(item.id);
-      if (!strip) continue;
       const inView = isTimelineMinimapTurnVisible(
         item.rowIndex,
         minimapItems[index + 1]?.rowIndex,
         visibleRange.start,
         visibleRange.end,
       );
-      stripsInView.set(strip, inView || stripsInView.get(strip) === true);
+      if (!inView) continue;
+      const strip = minimapStripMap.get(item.id);
+      if (strip) stripsInView.add(strip);
     }
-    for (const [strip, inView] of stripsInView) {
-      const next = inView ? "true" : "false";
-      // Avoid dirtying style state on every scroll tick for unchanged strips.
-      if (strip.dataset.inView !== next) {
-        strip.dataset.inView = next;
-      }
+    for (const strip of visibleMinimapStrips.current) {
+      if (!stripsInView.has(strip)) strip.dataset.inView = "false";
     }
+    for (const strip of stripsInView) {
+      if (strip.dataset.inView !== "true") strip.dataset.inView = "true";
+    }
+    visibleMinimapStrips.current = stripsInView;
     // Ignore rows ending within the offset minimap navigation leaves above its target, or
     // Next turn keeps retargeting the same row. 1px absorbs device-pixel scroll rounding.
     const currentInset = TIMELINE_MINIMAP_TARGET_OFFSET + 1;
@@ -1347,7 +1364,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const sideGutter = lane
       ? lane.getBoundingClientRect().left - viewportElement.getBoundingClientRect().left
       : 0;
-    setMinimapGutter(Math.max(0, sideGutter));
+    const nextHasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(sideGutter);
+    setMinimapHasPersistentGutter((current) =>
+      current === nextHasPersistentGutter ? current : nextHasPersistentGutter,
+    );
+    const nextHitStrip = resolveTimelineMinimapHitStrip(sideGutter);
+    setMinimapHitStrip((current) =>
+      current.left === nextHitStrip.left && current.width === nextHitStrip.width
+        ? current
+        : nextHitStrip,
+    );
   };
   // Rows added, removed or rewrapped (chat width) change the content size,
   // which moves the scroll position, the overflow, and the content lane width.
@@ -1884,6 +1910,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             ref={attachTimelineViewportElement}
             className="relative h-full min-h-0"
             data-assistant-citation-viewport="true"
+            data-thread-find-key={listIdentityKey}
             data-timeline-loading={loading ? "true" : undefined}
             // Scopes the find ::highlight rules in index.css to a timeline that is searching.
             data-thread-find-highlights={findActive ? "" : undefined}
@@ -1951,7 +1978,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <TimelineMinimap
               ref={minimapRef}
               items={minimapItems}
-              gutter={minimapGutter}
+              hasPersistentGutter={minimapHasPersistentGutter}
+              hitStrip={minimapHitStrip}
               stripMap={minimapStripMap}
               onWheel={forwardMinimapWheel}
               onSelect={(item) => {

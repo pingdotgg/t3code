@@ -25,6 +25,7 @@
       "types": "./src/pullRequestAnchor.ts",
       "import": "./src/pullRequestAnchor.ts"
     },
+    "./pullRequestArtifact": "./src/pullRequestArtifact.ts",
     "./changedFileKind": {
       "types": "./src/changedFileKind.ts",
       "import": "./src/changedFileKind.ts"
@@ -180,6 +181,10 @@
     "./schemaJson": {
       "types": "./src/schemaJson.ts",
       "import": "./src/schemaJson.ts"
+    },
+    "./clientSettingsFile": {
+      "types": "./src/clientSettingsFile.ts",
+      "import": "./src/clientSettingsFile.ts"
     },
     "./schemaYaml": {
       "types": "./src/schemaYaml.ts",

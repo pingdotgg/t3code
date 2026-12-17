@@ -4,7 +4,6 @@ import {
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
   getMobileThemeVariables,
-  isDarkThemeColor,
   type MobileThemeAppearance,
   type MobileThemeVariables,
   themeColorWithAlpha,
@@ -349,17 +348,6 @@ export function projectChipColors(
   return { background: `${foreground}26`, foreground };
 }
 
-function floatingNavigationContainerColor(colors: MobileThemeVariables): string {
-  const screen = colors["--color-screen"];
-  const fill = flattenThemeColor(colors["--color-secondary"], screen);
-  if (!isDarkThemeColor(screen)) return fill;
-  return themeColorWithContrast(
-    fill,
-    [screen, flattenThemeColor(colors["--color-grouped-card"], screen)],
-    1.25,
-  );
-}
-
 /** Short icon-only bar on the screen surface: a quiet tonal pill, muted icons, full-contrast selection. */
 function androidDockedNavColors(colors: MobileThemeVariables) {
   const containerColor = colors["--color-screen"];
@@ -377,33 +365,6 @@ function androidDockedNavColors(colors: MobileThemeVariables) {
       containerColor,
       3,
     ),
-  };
-}
-
-function androidNavColors(colors: MobileThemeVariables, rail: boolean, floating: boolean) {
-  const screen = colors["--color-screen"];
-  const header = flattenThemeColor(colors["--color-header"], screen);
-  const containerColor = rail ? header : floatingNavigationContainerColor(colors);
-  const indicatorColor = themeColorWithContrast(
-    floating && isDarkThemeColor(screen)
-      ? containerColor
-      : flattenThemeColor(colors["--color-secondary"], containerColor),
-    containerColor,
-    1.5,
-  );
-  return {
-    containerColor,
-    indicatorColor,
-    selectedColor: themeColorWithContrast(
-      flattenThemeColor(colors["--color-secondary-foreground"], indicatorColor),
-      [indicatorColor, containerColor],
-    ),
-    unselectedColor: floating
-      ? themeColorWithContrast(
-          flattenThemeColor(colors["--color-secondary-foreground"], containerColor),
-          containerColor,
-        )
-      : flattenThemeColor(colors["--color-header-foreground"], containerColor),
   };
 }
 
@@ -426,13 +387,12 @@ function androidMenuColors(v: MobileThemeVariables) {
 /** Encodes Android native chrome & navigation colors matching apps/mobile's exact contrast math. */
 export function buildAndroidChromeConfigJson(input: {
   readonly theme: Theme;
-  readonly style: "one-ui" | "material";
   readonly hasConnections: boolean;
   /** The app font's bundled assets, for native text such as menus; the system face when omitted. */
   readonly uiFont?: string | undefined;
   readonly uiFontMedium?: string | undefined;
 }): string {
-  const { theme, style, hasConnections } = input;
+  const { theme, hasConnections } = input;
   const v = theme.variables;
   const screen = v["--color-screen"];
   const headerBg = flattenThemeColor(v["--color-header"], screen);
@@ -440,11 +400,8 @@ export function buildAndroidChromeConfigJson(input: {
   const headerMuted = flattenThemeColor(v["--color-foreground-muted"], headerBg);
   const subtleBg = flattenThemeColor(v["--color-subtle"], headerBg);
   const borderColor = flattenThemeColor(v["--color-border"], headerBg);
-  const floating = androidNavColors(v, false, true);
   const docked = androidDockedNavColors(v);
-  const rail = androidNavColors(v, true, false);
   return JSON.stringify({
-    style,
     dark: theme.appearance === "dark",
     headerBg,
     headerFg,
@@ -452,18 +409,10 @@ export function buildAndroidChromeConfigJson(input: {
     screenBg: screen,
     subtleBg,
     borderColor,
-    floatingContainer: floating.containerColor,
-    floatingIndicator: floating.indicatorColor,
-    floatingSelected: floating.selectedColor,
-    floatingUnselected: floating.unselectedColor,
     dockedContainer: docked.containerColor,
     dockedIndicator: docked.indicatorColor,
     dockedSelected: docked.selectedColor,
     dockedUnselected: docked.unselectedColor,
-    railContainer: rail.containerColor,
-    railIndicator: rail.indicatorColor,
-    railSelected: rail.selectedColor,
-    railUnselected: rail.unselectedColor,
     actionBg: v["--color-primary"],
     actionFg: v["--color-primary-foreground"],
     inputText: flattenThemeColor(v["--color-foreground"], screen),
