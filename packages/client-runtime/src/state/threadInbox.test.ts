@@ -202,6 +202,33 @@ describe("sortInboxThreadsByReturn", () => {
     const idle = { ...origin, id: ThreadId.make("idle"), latestRun: null, activeOrderKey: null };
     expect(order([idle, other, child])).toEqual(["other", "idle", "child"]);
   });
+
+  it("holds a one-thread group in place when its thread runs and a child joins", () => {
+    const solo = { id: "solo", name: "Solo" };
+    const lone = {
+      ...thread("lone", false),
+      createdAt: at(9),
+      activeOrderKey: "m",
+      activeOrderAt: at(10),
+      group: solo,
+    };
+    const above = { ...thread("above", false), createdAt: at(8) };
+    const order = (threads: Parameters<typeof sortInboxThreadsByReturn>[0]) =>
+      sortInboxThreadsByReturn(threads).map((entry) => entry.id);
+    expect(order([lone, above])).toEqual(["above", "lone"]);
+    const ranLater = { ...lone, latestRun: ran(11) };
+    expect(order([ranLater, above])).toEqual(["above", "lone"]);
+    const child = { ...thread("lone-child", false), createdAt: at(12), group: solo };
+    expect(order([ranLater, above, child])).toEqual(["above", "lone", "lone-child"]);
+
+    // A move from before the thread's last run, made before it had a group, stays superseded.
+    const stale = {
+      ...ranLater,
+      id: ThreadId.make("stale"),
+      group: { id: "stale", name: "Stale" },
+    };
+    expect(order([stale, above])).toEqual(["stale", "above"]);
+  });
 });
 
 describe("resolveThreadListStatus", () => {

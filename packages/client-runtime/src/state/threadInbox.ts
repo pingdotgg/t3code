@@ -113,21 +113,24 @@ export function inboxActiveOrder<T extends InboxThreadInput>(
   };
 }
 
-// The run a group's first thread last returned from before the group formed, by thread and
-// formation time. One entry per group seen, so it stays small.
+// The last return a group's first thread had when this client first listed it in the group, by
+// thread and group. One entry per group seen, so it stays small.
 const originReturns = new Map<string, number>();
 
-// The shell keeps only the latest run, so a run after the group formed hides the earlier return.
-// This client then uses the return it saw before. A client that never saw it uses the formation
-// time: the latest place the thread could have had, and exact when it opened the child mid-run.
+// The shell keeps only the latest run, so a later run hides the return the group was placed by.
+// This client keeps the return it saw first, which is all that holds a group of one thread. A
+// client that never saw it uses the formation time: the latest place the thread could have had.
 function inboxOriginAt(thread: InboxThreadInput, formedAt: number): number {
-  const requestedAt = toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0;
-  const completedAt = toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0;
-  const key = `${thread.environmentId}:${thread.id}:${formedAt}`;
-  if (requestedAt > formedAt || completedAt > formedAt) return originReturns.get(key) ?? formedAt;
-  const returnedAt = requestedAt > completedAt ? requestedAt : completedAt;
-  if (formedAt !== Number.POSITIVE_INFINITY) originReturns.set(key, returnedAt);
-  return returnedAt;
+  const key = `${thread.environmentId}:${thread.id}:${thread.group?.id}`;
+  let returnedAt = originReturns.get(key);
+  if (returnedAt === undefined) {
+    returnedAt = Math.max(
+      toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0,
+      toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0,
+    );
+    originReturns.set(key, returnedAt);
+  }
+  return returnedAt < formedAt ? returnedAt : formedAt;
 }
 
 export function sortInboxThreadsByReturn<T extends InboxThreadInput>(

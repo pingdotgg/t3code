@@ -504,7 +504,7 @@ export interface ActiveOrder<T> {
   readonly key: (thread: T) => string;
   /** The place a user gave this thread, or null when none still holds at `since`. */
   readonly arrangedKey: (thread: T, since: number) => string | null;
-  /** When a group's first thread last returned, as seen when its group formed at `formedAt`. */
+  /** The return that places a group's first thread, no later than `formedAt`. */
   readonly originAt?: (thread: T, formedAt: number) => number;
 }
 
