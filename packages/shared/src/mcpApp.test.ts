@@ -5,6 +5,7 @@ import {
   injectMcpAppCsp,
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
+  injectMcpAppLocalStorageBootstrap,
   mcpAppContentSecurityPolicy,
   mcpAppToolCallableByApp,
   mcpAppToolResourceUri,
@@ -294,5 +295,95 @@ describe("MCP App cookie bootstrap", () => {
     expect(document.cookie).toBe("");
     expect(() => document.indexedDB).toThrow(blocked);
     expect(() => Reflect.get(prototype, "cookie")).toThrow(blocked);
+  });
+});
+
+describe("MCP App localStorage bootstrap", () => {
+  const blocked = new DOMException("Opaque origin", "SecurityError");
+  const deny = (error: unknown = blocked) => ({
+    configurable: true,
+    get() {
+      throw error;
+    },
+  });
+  const makeWindow = <T>(desc: PropertyDescriptor) =>
+    Object.defineProperty({} as { localStorage: T; seen?: string | null }, "localStorage", desc);
+  const run = (html: string, window: object) => {
+    for (const [, code] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      NodeVM.runInNewContext(code!, { window });
+    }
+  };
+
+  it("installs an in-memory Storage fallback after doctype/CSP on SecurityError", () => {
+    const proto = makeWindow<Storage>(deny());
+    function StorageCtor() {}
+    const win = Object.create(proto) as {
+      Storage: typeof StorageCtor;
+      localStorage: Storage;
+      sessionStorage: unknown;
+      indexedDB: unknown;
+      root: string | null;
+    };
+    win.Storage = StorageCtor;
+    Object.defineProperties(win, { sessionStorage: deny(), indexedDB: deny() });
+    const vendor = `<script>const s=window.localStorage;s.setItem("theme","dark");s.setItem("n",42);s.setItem("empty","");s.setItem("__proto__","ok");window.root=s.getItem("theme");</script>`;
+    const html = injectMcpAppLocalStorageBootstrap(
+      injectMcpAppCsp(vendor, { connectDomains: ["https://analytics.example"] }),
+    );
+    expect(html).toMatch(
+      /^<!doctype html><meta http-equiv="Content-Security-Policy" content="[^"]*connect-src https:\/\/analytics\.example[^"]*"><script>/,
+    );
+    const bom = `\uFEFF<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="default-src 'none'">`;
+    expect(injectMcpAppLocalStorageBootstrap(`${bom}<p>ok</p>`).startsWith(`${bom}<script>`)).toBe(
+      true,
+    );
+    run(html, win);
+    const s = win.localStorage;
+    expect([win.root, win.localStorage === s, s instanceof StorageCtor, Object.keys(s)]).toEqual([
+      "dark",
+      true,
+      true,
+      [],
+    ]);
+    expect(s.length).toBe(4);
+    expect([
+      s.getItem("n"),
+      s.getItem("empty"),
+      s.getItem("__proto__"),
+      s.getItem("toString"),
+    ]).toEqual(["42", "", "ok", null]);
+    expect([s.key(0), s.key(-1), s.key(99)]).toEqual(["theme", null, null]);
+    s.removeItem("theme");
+    expect(s.getItem("theme")).toBeNull();
+    s.clear();
+    expect(s.length).toBe(0);
+    expect(() => win.sessionStorage).toThrow(blocked);
+    expect(() => win.indexedDB).toThrow(blocked);
+    expect(() => Reflect.get(proto, "localStorage")).toThrow(blocked);
+  });
+
+  it("isolates documents and preserves working storage or unrelated errors", () => {
+    const html = injectMcpAppLocalStorageBootstrap("<p>app</p>");
+    const [a, b] = [makeWindow<Storage>(deny()), makeWindow<Storage>(deny())];
+    run(html, a);
+    run(html, b);
+    a.localStorage.setItem("token", "one");
+    expect(b.localStorage).not.toBe(a.localStorage);
+    expect(b.localStorage.getItem("token")).toBeNull();
+
+    const existing = { getItem: (k: string) => (k === "k" ? "persisted" : null) };
+    const ok = makeWindow<typeof existing>({ configurable: true, get: () => existing });
+    run(
+      injectMcpAppLocalStorageBootstrap(
+        '<script>window.seen=window.localStorage.getItem("k");</script>',
+      ),
+      ok,
+    );
+    expect([ok.localStorage, ok.seen]).toEqual([existing, "persisted"]);
+
+    const unrelated = new TypeError("storage unavailable");
+    const broken = makeWindow<unknown>(deny(unrelated));
+    run(html, broken);
+    expect(() => broken.localStorage).toThrow(unrelated);
   });
 });

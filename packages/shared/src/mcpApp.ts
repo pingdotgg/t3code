@@ -240,15 +240,40 @@ export function injectMcpAppThemeBootstrap(html: string): string {
     : `<!doctype html>${script}${html}`;
 }
 
-/** Opaque documents throw on cookie reads; analytics startup often expects an empty string instead. */
-export function injectMcpAppCookieBootstrap(html: string): string {
-  const bootstrap = `<script>(function(){try{void document.cookie;}catch(error){if(error&&error.name==="SecurityError"){Object.defineProperty(document,"cookie",{configurable:true,get:function(){return "";},set:function(){}});}}})();</script>`;
+function insertAfterMcpAppPrefix(html: string, bootstrap: string): string {
   // Preserve captured CSP ahead of executable code, including this bootstrap.
   const prefix =
     /^(?:\uFEFF?\s*<!doctype[^>]*>\s*)?(?:<meta http-equiv="Content-Security-Policy" content="[^"]*">)?/i.exec(
       html,
     )![0];
   return `${prefix}${bootstrap}${html.slice(prefix.length)}`;
+}
+
+/** Opaque documents throw on cookie reads; analytics startup often expects an empty string instead. */
+export function injectMcpAppCookieBootstrap(html: string): string {
+  const bootstrap = `<script>(function(){try{void document.cookie;}catch(error){if(error&&error.name==="SecurityError"){Object.defineProperty(document,"cookie",{configurable:true,get:function(){return "";},set:function(){}});}}})();</script>`;
+  return insertAfterMcpAppPrefix(html, bootstrap);
+}
+
+/** Opaque documents throw on localStorage reads; provide a per-document in-memory fallback instead. */
+export function injectMcpAppLocalStorageBootstrap(html: string): string {
+  const bootstrap = `<script>(function(){
+try{void window.localStorage;}catch(error){
+if(!error||error.name!=="SecurityError")return;
+var entries=new Map();
+var storage=Object.create(typeof window.Storage==="function"&&window.Storage.prototype?window.Storage.prototype:Object.prototype);
+Object.defineProperties(storage,{
+length:{configurable:true,get:function(){return entries.size;}},
+clear:{configurable:true,writable:true,value:function(){entries.clear();}},
+getItem:{configurable:true,writable:true,value:function(key){var name=String(key);return entries.has(name)?entries.get(name):null;}},
+key:{configurable:true,writable:true,value:function(index){var position=index>>>0;return position<entries.size?Array.from(entries.keys())[position]:null;}},
+removeItem:{configurable:true,writable:true,value:function(key){entries.delete(String(key));}},
+setItem:{configurable:true,writable:true,value:function(key,value){entries.set(String(key),String(value));}}
+});
+Object.defineProperty(window,"localStorage",{configurable:true,enumerable:true,get:function(){return storage;}});
+}
+})();</script>`;
+  return insertAfterMcpAppPrefix(html, bootstrap);
 }
 
 export const MCP_APP_DOCUMENT_MESSAGE = "t3-mcp-app-document";
