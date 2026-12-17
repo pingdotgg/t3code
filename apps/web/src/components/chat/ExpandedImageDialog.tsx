@@ -72,7 +72,7 @@ function AttachPreviewFileButton(props: {
             void props.onAttach(readAttachmentFile).finally(() => setAttaching(false));
           }}
           size="icon"
-          variant="media-close"
+          variant="media-action"
         />
       }
       label={label}
@@ -357,7 +357,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                         setAccessibilityDetailsSrc(showingAccessibilityDetails ? null : item.src)
                       }
                       size="icon"
-                      variant="media-close"
+                      variant="media-action"
                     />
                   }
                   label={contentsLabel}
@@ -391,7 +391,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       disabled={showingAccessibilityDetails || imageUnavailable}
                       onClick={() => setEditing(true)}
                       size="icon"
-                      variant="media-close"
+                      variant="media-action"
                     />
                   }
                   label={gt`Draw on image`}

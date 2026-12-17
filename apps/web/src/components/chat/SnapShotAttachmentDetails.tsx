@@ -114,7 +114,7 @@ export function SnapShotCopyButton({
               );
             }}
             size={expanded ? "icon" : "xs"}
-            variant={expanded ? "media-close" : "ghost-muted"}
+            variant={expanded ? "media-action" : "ghost-muted"}
           />
         }
       >
@@ -164,7 +164,7 @@ export function SnapShotContentsButton({
                   className={className}
                   onClick={(event) => event.stopPropagation()}
                   size={expanded ? "icon" : "icon-micro"}
-                  variant={expanded ? "media-close" : "overlay"}
+                  variant={expanded ? "media-action" : "overlay"}
                 />
               }
             />
