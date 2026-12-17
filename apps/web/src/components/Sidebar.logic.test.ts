@@ -740,31 +740,39 @@ describe("Working shelf (beta)", () => {
         // Nobody arranged these threads. The sorter derives a group's keys from its oldest
         // member, so a thread older than every member must not take that role with its new key.
         const G = { id: "G" };
-        const shell = (id: string, day: number, group: typeof G | null) => ({
+        const shell = (id: string, day: number, group: typeof G | null, key?: string) => ({
           id,
           createdAt: `2026-03-0${day}T09:00:00.000Z`,
           group,
-          activeOrderKey: null as string | null,
-          activeOrderAt: null as string | null,
+          activeOrderKey: key ?? null,
+          activeOrderAt: key === undefined ? null : "2026-03-05T09:00:00.000Z",
         });
-        const join = (day: number) => {
+        /** Drops `a`, created on `day`, on `target`. `stored` holds the keys g1 and g2 have saved. */
+        const join = (
+          day: number,
+          target = under,
+          stored: readonly string[] = [],
+          offline = "",
+        ) => {
           const dragged = shell("a", day, null);
           const listed = sortActiveThreadsByOrderKey([
             dragged,
-            shell("g1", 2, G),
-            shell("g2", 3, G),
+            shell("g1", 2, G, stored[0]),
+            shell("g2", 3, G, stored[1]),
           ]);
           const keys = activeSortKeys(listed);
           const drop = planSidebarThreadDrop({
             activeKey: "a",
             activeSection: "active",
-            target: under,
+            target,
             pinnedOrder: [],
             activeOrder: ["g1", "g2", "a"],
             pinnedKeysById: new Map(),
             activeKeysById: new Map(listed.map((thread) => [thread.id, keys.get(thread)!])),
-            reorderableKeys: writable,
-            held: membersHeldByJoin(dragged, "G", listed).map((thread) => thread.id),
+            reorderableKeys: new Set([...writable].filter((id) => id !== offline)),
+            held: membersHeldByJoin(dragged, "G", listed, (thread) => keys.get(thread)).map(
+              (thread) => thread.id,
+            ),
           });
           const writes = new Map(
             (drop.kind === "move-active" ? drop.assignments : []).map((a) => [a.id, a.orderKey]),
@@ -772,8 +780,10 @@ describe("Working shelf (beta)", () => {
           const saved = listed.map((thread) => ({
             ...thread,
             group: G,
-            activeOrderKey: writes.get(thread.id) ?? null,
-            activeOrderAt: writes.has(thread.id) ? "2026-03-10T09:00:00.000Z" : null,
+            activeOrderKey: writes.get(thread.id) ?? thread.activeOrderKey,
+            activeOrderAt: writes.has(thread.id)
+              ? "2026-03-10T09:00:00.000Z"
+              : thread.activeOrderAt,
           }));
           return {
             after: sortActiveThreadsByOrderKey(saved)
@@ -785,6 +795,12 @@ describe("Working shelf (beta)", () => {
         expect(join(1)).toEqual({ after: "g1 g2 a", wrote: "a g1 g2" });
         // Newer than a member, the thread is not the oldest: it alone takes a key.
         expect(join(4)).toEqual({ after: "g1 g2 a", wrote: "a" });
+        // Members stored at their keys need no write, so one on an offline machine refuses nothing.
+        const between = resolveSidebarDropTarget(first, "a", "g2")!;
+        expect(join(1, between, ["m", "t"], "g1")).toEqual({ after: "g1 a g2", wrote: "a" });
+        // A member with a derived place still takes its key, and cannot when its machine is offline.
+        expect(join(1, under, ["m"], "g1")).toEqual({ after: "g1 g2 a", wrote: "a g2" });
+        expect(join(1, under, [], "g1").wrote).toBe("");
         // From above, in Pinned, the thread passes the slot on its way out under the group.
         const pinned = [
           marker("pinned-header"),

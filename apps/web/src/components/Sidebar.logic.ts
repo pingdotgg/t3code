@@ -585,19 +585,27 @@ export function planSidebarGroupMove(input: {
 /**
  * The members that take their sort keys when `thread` joins their group in Active. The sorter
  * lists a group's unarranged members after its oldest member's key, and a thread older than
- * every member takes that role with the key its drop writes.
+ * every member takes that role with the key its drop writes. A member stored at its key stays.
  */
 export function membersHeldByJoin<
   T extends {
     readonly createdAt: string;
+    readonly activeOrderKey?: string | null | undefined;
     readonly group?: { readonly id: string } | null | undefined;
   },
->(thread: T, group: string | null, activeThreads: readonly T[]): readonly T[] {
+>(
+  thread: T,
+  group: string | null,
+  activeThreads: readonly T[],
+  sortKey: (member: T) => string | null | undefined,
+): readonly T[] {
   if (group === null || thread.group?.id === group) return [];
   const at = toSortableTimestamp(thread.createdAt) ?? 0;
   const members = activeThreads.filter((member) => member.group?.id === group);
   return members.every((member) => (toSortableTimestamp(member.createdAt) ?? 0) >= at)
-    ? members
+    ? members.filter(
+        (member) => member.activeOrderKey == null || member.activeOrderKey !== sortKey(member),
+      )
     : [];
 }
 

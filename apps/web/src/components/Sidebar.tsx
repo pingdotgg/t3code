@@ -2665,7 +2665,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeKeysById,
       held:
         target.section === "active"
-          ? membersHeldByJoin(thread, target.group, activeThreads).map(threadShellKey)
+          ? membersHeldByJoin(thread, target.group, activeThreads, (member) =>
+              activeKeysById.get(threadShellKey(member)),
+            ).map(threadShellKey)
           : [],
     });
     // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
