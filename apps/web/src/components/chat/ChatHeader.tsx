@@ -117,6 +117,13 @@ export const ChatHeader = memo(function ChatHeader({
     activeThreadRef,
     (shell) => shell?.runningSubagentCount ?? 0,
   );
+  const runningSubagentsLabel = gt`${plural(
+    { count: runningSubagents },
+    {
+      one: part`${{ count: runningSubagents }} subagent running`,
+      other: part`${{ count: runningSubagents }} subagents running`,
+    },
+  )}`;
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
@@ -456,17 +463,15 @@ export const ChatHeader = memo(function ChatHeader({
       </WorkspaceBreadcrumb>
       {runningSubagents > 0 ? (
         <SharedTooltipTrigger
-          render={<Badge variant="info" size="sm" />}
-          label={gt`${plural(
-            { count: runningSubagents },
-            {
-              one: part`${{ count: runningSubagents }} subagent running`,
-              other: part`${{ count: runningSubagents }} subagents running`,
-            },
-          )}`}
+          render={
+            <Badge variant="outline" size="sm" role="img" aria-label={runningSubagentsLabel} />
+          }
+          label={runningSubagentsLabel}
         >
           <BotIcon aria-hidden className="size-3" />
-          <span className="tabular-nums">{runningSubagents}</span>
+          <span aria-hidden className="tabular-nums">
+            {runningSubagents}
+          </span>
         </SharedTooltipTrigger>
       ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
