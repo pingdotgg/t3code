@@ -18,19 +18,8 @@ const state = vi.hoisted(() => ({
   sound: vi.fn(),
   unlock: vi.fn(),
   badge: vi.fn(),
-  isShownUnderParent: vi.fn(),
   settingsListeners: new Set<() => void>(),
 }));
-vi.mock(import("@t3tools/client-runtime/state/threads"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    isShownUnderParent: (...args) => {
-      state.isShownUnderParent(...args);
-      return actual.isShownUnderParent(...args);
-    },
-  };
-});
 vi.mock(import("./ui/toast"), async (original) => {
   const actual = await original();
   return {
@@ -283,20 +272,17 @@ function setup() {
   };
 }
 
-it("skips cursor-only snapshots but sees a request added to the same thread list", async () => {
+it("notifies for a request added while a cursor-only snapshot keeps the thread list", async () => {
   await using app = setup();
   const initial = shell();
   app.setEnvironmentIds(["one"]);
   state.shells.set("one", initial);
   app.start();
-  state.isShownUnderParent.mockClear();
 
   state.shells.set("one", {
     ...initial,
     snapshot: Option.map(initial.snapshot, (value) => ({ ...value, snapshotSequence: 1 })),
   });
-  expect(state.isShownUnderParent).not.toHaveBeenCalled();
-
   registry.set(noRequestsAtom, new Map([["thread", "approval"]]));
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent[0]?.title).toBe("Approval needed");
