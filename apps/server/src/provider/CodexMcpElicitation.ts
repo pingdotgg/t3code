@@ -36,6 +36,13 @@ const CodexMcpToolApprovalMetadata = Schema.Struct({
   persist: Schema.Array(Schema.String),
 });
 const isCodexMcpToolApprovalMetadata = Schema.is(CodexMcpToolApprovalMetadata);
+const isComputerUseAppApproval = Schema.is(
+  Schema.Struct({
+    ...CodexMcpToolApprovalMetadata.fields,
+    connector_id: Schema.Literal("computer-use"),
+    tool_params: Schema.Struct({ app: Schema.NonEmptyString }),
+  }),
+);
 const McpElicitationFormField = Schema.Struct({
   type: Schema.optionalKey(NullableMcpElicitationString),
   title: Schema.optionalKey(NullableMcpElicitationString),
@@ -183,17 +190,34 @@ export function describeMcpElicitation(
   };
 }
 
+function isEmptyApprovalForm(payload: McpElicitationResponseInput): boolean {
+  const form = mcpElicitationFormFields(payload);
+  return (
+    form !== undefined &&
+    Object.keys(form.properties ?? {}).length === 0 &&
+    (form.required?.length ?? 0) === 0
+  );
+}
+
+export function offersComputerUseSessionAccess(
+  payload: EffectCodexSchema.McpServerElicitationRequestParams,
+): boolean {
+  return (
+    payload.serverName === "cua_repl" &&
+    isComputerUseAppApproval(payload._meta) &&
+    payload._meta.persist.includes("session") &&
+    isEmptyApprovalForm(payload)
+  );
+}
+
 export function persistableCodexMcpTool(
   payload: EffectCodexSchema.McpServerElicitationRequestParams,
 ): string | undefined {
   const metadata = payload._meta;
-  const form = mcpElicitationFormFields(payload);
   if (
     !isCodexMcpToolApprovalMetadata(metadata) ||
     !metadata.persist.includes("always") ||
-    form === undefined ||
-    Object.keys(form.properties ?? {}).length !== 0 ||
-    (form.required?.length ?? 0) !== 0
+    !isEmptyApprovalForm(payload)
   ) {
     return undefined;
   }

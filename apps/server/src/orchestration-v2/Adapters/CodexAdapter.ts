@@ -151,6 +151,7 @@ import { codexAudioExtensions, isCodexAudio } from "../../provider/CodexAudio.ts
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
+  offersComputerUseSessionAccess,
   persistableCodexMcpTool,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
@@ -7269,11 +7270,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const ownRequest = CODEX_T3_MCP_SERVERS.has(payload.serverName)
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, payload.message)
               : undefined;
-            // T3 Code asks only when a person has to answer, so its own request is never
-            // answered here: a turn's runtime mode alone does not say the thread is in Full access.
+            // T3's own requests always need a person. Computer Use needs a choice too:
+            // approving each click can exhaust Codex's MCP round trips mid-batch, and a
+            // session grant survives switching out of Full access.
             if (
               ownRequest === undefined &&
-              context.input.runtimePolicy.runtimeMode === "full-access"
+              context.input.runtimePolicy.runtimeMode === "full-access" &&
+              !offersComputerUseSessionAccess(payload)
             ) {
               return acceptance;
             }
