@@ -7188,19 +7188,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
-    // Each turn start on a long thread decodes the same run rows again. The last read's rows stay
+    // Each turn start on a long thread decodes the same run rows again. Recent reads' rows stay
     // decoded by their exact JSON, so only new or changed rows decode; bounded to cap memory.
+    // Each read refreshes only its first 1024 rows, so a longer thread cannot evict its own hits.
     const reuseTurnStartRows = <A, E>(decode: (json: string) => Effect.Effect<A, E>) => {
-      let previous = new Map<string, A>();
+      const cached = new Map<string, A>();
       const read = (json: string): Effect.Effect<A, E> => {
-        const decoded = previous.get(json);
+        const decoded = cached.get(json);
         return decoded === undefined ? decode(json) : Effect.succeed(decoded);
       };
       return (threadId: ThreadId) => (rows: ReadonlyArray<PayloadRow>) =>
         Effect.map(decodeRows(read, threadId)(rows), (values) => {
-          previous = new Map();
           for (const [index, row] of rows.slice(0, 1024).entries()) {
-            if (row.payload_json.length <= 2048) previous.set(row.payload_json, values[index]!);
+            if (row.payload_json.length > 2048) continue;
+            cached.delete(row.payload_json);
+            cached.set(row.payload_json, values[index]!);
+          }
+          for (const json of cached.keys()) {
+            if (cached.size <= 1024) break;
+            cached.delete(json);
           }
           return values;
         });
@@ -12044,7 +12050,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
               AND t.archived_at IS NULL
-              AND ${indexedField("$.settledOverride")} IS NULL
+              AND (
+                ${indexedField("$.settledOverride")} IS NULL
+                OR (
+                  ${indexedField("$.settledOverride")} = 'active'
+                  AND ${indexedField("$.snoozedUntil")} IS NOT NULL
+                )
+              )
               AND ${indexedField("$.pinnedAt")} IS NULL
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
               AND (
@@ -13156,15 +13168,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
     )(function* ({ before, projectIds, limit }) {
-      // GROUP BY favors the project index. Use it for project lookups, but keep global reads
-      // inside the active shell index without seeking thread payloads.
+      // Both indexes cover every field read here, so neither path seeks thread payloads.
       const index =
         projectIds === undefined
           ? sql`INDEXED BY orchestration_v2_projection_threads_active_shell_idx`
-          : sql``;
+          : sql`INDEXED BY orchestration_v2_projection_threads_project_settled_idx`;
       const field = (path: string) => {
         const raw = sql.literal(`json_extract(t.payload_json, '${path}')`);
-        if (projectIds !== undefined) return raw;
         // An indexed root id proves json_valid. Otherwise let json_extract handle legacy
         // payloads and raise the same error for malformed JSON.
         return sql`CASE WHEN ${indexedField("$.lineage.rootThreadId")} IS NULL
