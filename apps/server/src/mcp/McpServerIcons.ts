@@ -52,13 +52,11 @@ const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
  * (for `example.com:8443` too): `mcp.axiom.co` falls back to `axiom.co`, never a suffix such as
  * `co.uk` or `vercel.app`, and a name under no listed suffix, like `app.localhost`, has none.
  */
-export function faviconCandidates(url: URL): ReadonlyArray<string> {
-  const own = `${url.protocol}//${url.host}/favicon.ico`;
+export function faviconOrigins(url: URL): ReadonlyArray<string> {
+  const own = url.origin;
   const { domain, isIcann, isPrivate } = parse(url.hostname, { allowPrivateDomains: true });
   const fallback =
-    domain === null || !(isIcann || isPrivate)
-      ? undefined
-      : `${url.protocol}//${domain}/favicon.ico`;
+    domain === null || !(isIcann || isPrivate) ? undefined : `${url.protocol}//${domain}`;
   return fallback === undefined || fallback === own ? [own] : [own, fallback];
 }
 
@@ -178,9 +176,11 @@ const make = Effect.gen(function* () {
           source === undefined ? undefined : yield* advertisedImage(destination, source, headers);
         if (icon !== undefined) return icon;
       }
-      for (const candidate of faviconCandidates(destination)) {
-        const icon = yield* image(candidate).pipe(Effect.orElseSucceed(() => undefined));
-        if (icon !== undefined) return icon;
+      for (const origin of faviconOrigins(destination)) {
+        for (const path of ["/favicon.ico", "/favicon.png", "/apple-touch-icon.png"]) {
+          const icon = yield* image(origin + path).pipe(Effect.orElseSucceed(() => undefined));
+          if (icon !== undefined) return icon;
+        }
       }
       return undefined;
     },
