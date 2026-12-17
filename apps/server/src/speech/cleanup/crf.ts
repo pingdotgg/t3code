@@ -194,13 +194,17 @@ export function actionCrf(weights: Crf, keepBias: number): Crf {
   };
 }
 
+const SPAN_STATES = range(11);
+const isInsideSpan = (j: number) => j >= 2 && j % 2 === 0;
+const STATIC_SPAN_CRF: Crf = {
+  start: SPAN_STATES.map((j) => (isInsideSpan(j) ? NEG : 0)),
+  end: SPAN_STATES.map(() => 0),
+  trans: SPAN_STATES.map((i) =>
+    SPAN_STATES.map((j) => (isInsideSpan(j) && i !== j && i !== j - 1 ? NEG : 0)),
+  ),
+};
+
 /** Zero-weight BIO CRF: an inside tag only follows its own begin or inside tag. */
 export function spanCrf(): Crf {
-  const states = range(11);
-  const inside = (j: number) => j >= 2 && j % 2 === 0;
-  return {
-    start: states.map((j) => (inside(j) ? NEG : 0)),
-    end: states.map(() => 0),
-    trans: states.map((i) => states.map((j) => (inside(j) && i !== j && i !== j - 1 ? NEG : 0))),
-  };
+  return STATIC_SPAN_CRF;
 }

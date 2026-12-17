@@ -1,3 +1,4 @@
+import { useMessages } from "gt-react";
 import {
   cloneFileDiffMetadata,
   type DiffLineAnnotation,
@@ -43,6 +44,7 @@ export function GuideFileDiff({
   commenting: ExcerptCommenting | null;
   loadDiffFiles: FileDiffContentsLoader;
 }) {
+  const m = useMessages();
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const [draft, setDraft] = useState<CommentDraft | null>(null);
@@ -83,7 +85,7 @@ export function GuideFileDiff({
   const beginComment = (range: SelectedLineRange | null, explainInvalidSelection = false) => {
     const next = commentDraftFor(file, range, commenting);
     if (next !== null) setDraft(next);
-    else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection();
+    else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection(m);
   };
   const interactive = commenting !== null && draft === null;
 
