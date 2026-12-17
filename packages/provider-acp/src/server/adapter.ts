@@ -7726,7 +7726,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     }
                   });
                   if (yield* continuationBlocked) {
-                    yield* clearIfOwner;
+                    if ((yield* Ref.get(continuationGeneration)) === generation) {
+                      yield* Ref.set(continuationRequested, false);
+                      yield* Ref.set(wakeBuffer, []);
+                      yield* Ref.set(wakeReports, noWakeReports);
+                    }
                     return Option.none();
                   }
                   if ((yield* Ref.get(continuationGeneration)) !== generation) {
