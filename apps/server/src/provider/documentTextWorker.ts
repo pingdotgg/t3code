@@ -832,15 +832,29 @@ function xml(
       }
     }
     if (extension === ".pptx" && node.name === "cNvPr") {
-      const hidden = tag.attributes.hidden?.trim();
       const drawing = stack.at(-2);
       if (
         drawing &&
-        (hidden === "true" || hidden === "1") &&
         PPTX_DRAWING_PROPERTIES.get(drawing.name) === parent.name &&
         PRESENTATIONML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
-        drawing.pptxHidden = true;
+        if (XML_SCHEMA_TRUE.test(tag.attributes.hidden ?? "")) drawing.pptxHidden = true;
+        const description = tag.attributes.descr?.trim();
+        // Picture names and source filenames are not slide content.
+        if (
+          drawing.name === "pic" &&
+          !drawing.pptxHidden &&
+          description &&
+          !IMAGE_PATH.test(description) &&
+          !isDecorativePicture(node) &&
+          PRESENTATIONML_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "") &&
+          PRESENTATIONML_NAMESPACES.has(
+            namespaceOf(openTags.at(-2)!.name, stack.slice(0, -1)) ?? "",
+          )
+        ) {
+          drawing.children.unshift({ name: "p", attrs: {}, children: [description] });
+          drawing.hasText = true;
+        }
       }
     }
     if (
