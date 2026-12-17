@@ -35,6 +35,7 @@ import {
   checkCodexProviderStatus,
   makePendingCodexProvider,
   probeCodexSkillsForCwd,
+  shouldRefreshCodexProviderOnInterval,
 } from "../CodexProvider.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -312,6 +313,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     getSettings: host.settings.get,
     streamSettings: host.settings.changes,
     haveSettingsChanged: () => false,
+    refreshOnInterval: shouldRefreshCodexProviderOnInterval,
     initialSnapshot: () => pending,
     checkProvider: check,
   }).pipe(
