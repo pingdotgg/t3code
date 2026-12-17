@@ -18,9 +18,12 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * replace it, dropping saved usage for deleted transcripts. Separate files keep
  * the newer one; older files are removed once it is saved.
  */
-export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v21.json";
+export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v22.json";
 /** Older versions that saved a `.changes` file next to their snapshot. */
-export const LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES = ["usage-scan-cache-v20.json"] as const;
+export const LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES = [
+  "usage-scan-cache-v21.json",
+  "usage-scan-cache-v20.json",
+] as const;
 export const LEGACY_SCAN_CACHE_FILE_NAMES = [
   ...LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES,
   "usage-scan-cache-v19.json",
