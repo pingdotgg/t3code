@@ -109,7 +109,7 @@ import {
   providerCatalogRefreshError,
 } from "./provider-catalog-refresh";
 import { useBarOverlap, useSearchToolbarInset } from "../../components/ui/useBarInset";
-import type { AppBarMenu, AppBarMenuItem, AppBarSearch } from "../../components/ui/AppBar";
+import type { AppBarMenu, AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow } from "./ThreadSettingsRows";
 import {
   compatibleRuntimeModeForChoices,
@@ -821,44 +821,13 @@ function isSpeedOption(descriptor: ProviderOptionDescriptor) {
   );
 }
 
-function useModelSettingsMenu(): AppBarMenu {
+function useModelSettingsMenus(): AppBarMenu[] {
   const gt = useGT();
   const m = useMessages();
   const session = useThreadSettingsSession();
-  const items: AppBarMenuItem[] = [];
-  for (const descriptor of session.displayedDescriptors) {
-    if (!isSpeedOption(descriptor)) continue;
-    if (descriptor.type === "boolean") {
-      items.push({
-        id: descriptor.id,
-        title: descriptor.label,
-        selected: descriptor.currentValue ?? false,
-        onPress: () => session.applyOptionChange(descriptor.id, !descriptor.currentValue),
-      });
-      continue;
-    }
-    const current = getProviderOptionCurrentValue(
-      descriptor,
-      session.displayedModelSelection,
-      session.reportedModelSelection,
-    );
-    items.push({
-      id: descriptor.id,
-      title: gt`Speed`,
-      inline: true,
-      items: selectableChoices(descriptor).map((choice) => ({
-        id: `${descriptor.id}:${choice.id}`,
-        title: choice.label,
-        ...(choice.description ? { subtitle: choice.description } : {}),
-        selected: current === choice.id,
-        onPress: () => session.applyOptionChange(descriptor.id, choice.id),
-      })),
-    });
-  }
-  items.push({
-    id: "runtime",
+  const runtime: AppBarMenu = {
     title: gt({ context: "agent permission mode setting" })`Runtime`,
-    inline: true,
+    icon: { ios: "shield", android: "lock" },
     items: session.runtimeModeChoices.map((choice) => ({
       id: choice.mode,
       title: m(choice.label),
@@ -867,8 +836,38 @@ function useModelSettingsMenu(): AppBarMenu {
       selected: choice.mode === session.runtimeMode,
       onPress: () => session.onUpdateRuntimeMode(choice.mode),
     })),
-  });
-  return { title: gt`Settings`, icon: "slider.horizontal.3", items };
+  };
+  const speed = session.displayedDescriptors.find(isSpeedOption);
+  if (!speed) return [runtime];
+  const current = getProviderOptionCurrentValue(
+    speed,
+    session.displayedModelSelection,
+    session.reportedModelSelection,
+  );
+  return [
+    runtime,
+    {
+      title: gt`Speed`,
+      icon: { ios: "bolt", android: "bolt" },
+      items:
+        speed.type === "boolean"
+          ? [
+              {
+                id: speed.id,
+                title: speed.label,
+                selected: speed.currentValue ?? false,
+                onPress: () => session.applyOptionChange(speed.id, !speed.currentValue),
+              },
+            ]
+          : selectableChoices(speed).map((choice) => ({
+              id: choice.id,
+              title: choice.label,
+              ...(choice.description ? { subtitle: choice.description } : {}),
+              selected: current === choice.id,
+              onPress: () => session.applyOptionChange(speed.id, choice.id),
+            })),
+    },
+  ];
 }
 
 function ThreadSettingsOptionsItem(props: {
@@ -910,16 +909,18 @@ function ThreadSettingsOptionsItem(props: {
   return (
     <View className="px-[10px] pt-[10px] pb-[12px]">
       <ChatGptSharingStatus provider={selectedProvider} />
-      <View className="mb-1.5 flex-row items-center gap-1.5 pl-1.5">
-        <Text className="text-xs font-t3-semibold text-foreground-muted">
-          <T>Options</T>
-        </Text>
-        {props.showModel && session.currentModelLabel ? (
-          <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
-            {`· ${session.currentModelLabel}`}
+      {!showSegments || descriptors.length > 1 || props.showModel ? (
+        <View className="mb-1.5 flex-row items-center gap-1.5 pl-1.5">
+          <Text className="text-xs font-t3-semibold text-foreground-muted">
+            <T>Options</T>
           </Text>
-        ) : null}
-      </View>
+          {props.showModel && session.currentModelLabel ? (
+            <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
+              {`· ${session.currentModelLabel}`}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       <Animated.View
         className="flex-row flex-wrap gap-2"
         layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
@@ -1272,7 +1273,6 @@ function ThreadSettingsMainContent(props: {
       ]}
     >
       <View className="flex-1" onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
-        {pinsOptions ? options : null}
         <View className="flex-1 flex-row">
           <ModelRail />
           <View className="my-2 w-px bg-foreground/[0.08]" />
@@ -1316,6 +1316,7 @@ function ThreadSettingsMainContent(props: {
             {pinsOptions ? <PickerFade edge="bottom" colorClassName="accent-screen" /> : null}
           </View>
         </View>
+        {pinsOptions ? options : null}
       </View>
     </View>
   );
@@ -1329,7 +1330,7 @@ function ThreadSettingsModelsScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const overlap = useBarOverlap();
-  const settingsMenu = useModelSettingsMenu();
+  const settingsMenus = useModelSettingsMenus();
   const search: AppBarSearch = {
     value: session.searchQuery,
     onChangeText: session.setSearchQuery,
@@ -1345,7 +1346,7 @@ function ThreadSettingsModelsScreen() {
         title=""
         onBack={() => navigation.goBack()}
         search={search}
-        menus={[settingsMenu]}
+        menus={settingsMenus}
         hideBarWithBottomSearch
         hideBottomBorder
       />

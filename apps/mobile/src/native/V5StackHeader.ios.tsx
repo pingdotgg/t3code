@@ -216,15 +216,19 @@ export function V5StackHeader(props: {
         searchBarPlacement: true,
         ...(props.searchIdentifier ? { identifier: props.searchIdentifier } : {}),
       });
-      if (spacesSearch && mailSearch.onComposePress)
+      if (spacesSearch && (mailSearch.onComposePress || mailSearch.composeMenu))
         bottom.push({ type: "spacer", id: "after-search", sizing: "fixed", width: 8 });
     }
-    if (mailSearch.onComposePress)
+    if (mailSearch.onComposePress || mailSearch.composeMenu)
       bottom.push({
         type: "item",
         id: mailSearch.composeButtonId ?? "compose",
         identifier: "workspace-trailing-action",
         icon: { type: "sfSymbol", name: mailSearch.composeSystemImageName ?? "square.and.pencil" },
+        title: mailSearch.composeMenu?.title,
+        menu: mailSearch.composeMenu
+          ? convertMenu(mailSearch.composeMenu, "compose-menu")
+          : undefined,
         onPress: mailSearch.onComposePress,
       });
   }

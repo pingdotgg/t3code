@@ -136,7 +136,8 @@ export function AppBar(props: AppBarProps) {
     search !== undefined &&
     (search.compactToolbar ?? !layout.usesSplitView) &&
     usesNativeMailSearchToolbar;
-  const trailingMenus = compactSearch ? (menus?.slice(1) ?? []) : (menus ?? []);
+  const searchEndMenu = compactSearch && props.hideBarWithBottomSearch ? menus?.[1] : undefined;
+  const trailingMenus = compactSearch ? (menus?.slice(searchEndMenu ? 2 : 1) ?? []) : (menus ?? []);
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
   // and a Live Activity pushes them down further. More than one tool shares one menu there.
   const groupTrailing =
@@ -191,7 +192,12 @@ export function AppBar(props: AppBarProps) {
   return (
     <>
       <NativeStackScreenOptions
-        optionsVersion={[props.optionsVersion, compactSearch ? menu : undefined, locale]}
+        optionsVersion={[
+          props.optionsVersion,
+          compactSearch ? menu : undefined,
+          searchEndMenu,
+          locale,
+        ]}
         options={{
           // The Duo needs its bar to dismiss the keyboard, and iPad may place search there.
           headerShown: !(props.hideBarWithBottomSearch && compactSearch && deviceType === "phone"),
@@ -224,6 +230,16 @@ export function AppBar(props: AppBarProps) {
                           placeholder: search.compactPlaceholder ?? search.placeholder,
                           onSearchTextChange: search.onChangeText,
                           searchTextChangeId: `${headerId}-search-text`,
+                          ...(searchEndMenu
+                            ? {
+                                composeButtonId: `${headerId}-search-end`,
+                                composeSystemImageName: iosIcon(searchEndMenu.icon),
+                                composeMenu: {
+                                  title: searchEndMenu.title,
+                                  items: mailMenuItems(searchEndMenu.items),
+                                },
+                              }
+                            : undefined),
                           ...(menu
                             ? {
                                 filterButtonId: `${headerId}-filter`,
