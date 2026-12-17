@@ -592,7 +592,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             escaped,
             "heron-prose",
             "assistant",
-            "Edit \\_\\_prose\\_\\_.py and foo\\_bar\\_baz from C:\\Users\\me per \\d+\\.\\d+ or `raw\\_span`\n\n```\nfenced\\_kept\n```",
+            "Edit \\_\\_prose\\_\\_.py and foo\\_bar\\_baz from C:\\Users\\me\\.t3\\shot.png per \\d+\\.\\d+ or `raw\\_span`\n\n```\nfenced\\_kept\n```",
           ),
         ],
         projections.apply,
@@ -632,7 +632,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ["multi-kept", "[c](https://x.dev/multi-kept )"],
         [
           "__prose__.py",
-          String.raw`Edit __prose__.py and foo_bar_baz from C:\Users\me per \d+.\d+`,
+          String.raw`Edit __prose__.py and foo_bar_baz from C:\Users\me\.t3\shot.png per \d+.\d+`,
         ],
         [String.raw`raw\_span`, String.raw`raw\_span fenced\_kept`],
         [String.raw`fenced\_kept`, String.raw`fenced\_kept`],

@@ -1,6 +1,9 @@
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import {
+  markdownLinkDestinationScanner,
+  UNFINISHED_DRIVE_PATH,
+} from "@t3tools/shared/markdownLinks";
 import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -91,7 +94,13 @@ const readableText = (row: string) =>
 const decodeLinkLabel = (label: string) =>
   label.replace(
     /\\([!-/:-@[-`{-~])|&#9(1|3);/g,
-    (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
+    (match, escaped: string | undefined, code: string | undefined, offset: number) => {
+      if (escaped === undefined) return code === "1" ? "[" : "]";
+      // As the thread shows it (remarkKeepWindowsPaths), escapes in a drive path like `C:\me\.t3` stay.
+      let wordStart = offset;
+      while (wordStart > 0 && !/\s/.test(label[wordStart - 1]!)) wordStart -= 1;
+      return UNFINISHED_DRIVE_PATH.test(label.slice(wordStart, offset)) ? match : escaped;
+    },
   );
 
 const indexLineBackticks = (text: string, start: number, limit: number) => {
