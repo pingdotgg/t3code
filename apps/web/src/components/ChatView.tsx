@@ -4071,6 +4071,14 @@ export default function ChatView(props: ChatViewProps) {
     setDragActive: setIsWorkspaceFileDragActive,
     addFiles: addDroppedFilesToComposer,
     addFolders: addDroppedFoldersToComposer,
+    onUnreadyImages: () => {
+      if (activeThreadId) {
+        setThreadError(
+          activeThreadId,
+          messages(msg("The pasted image has not finished copying. Paste again in a moment.")),
+        );
+      }
+    },
   });
 
   // The details fragment's compiler cache depends on these values instead of the whole thread.
