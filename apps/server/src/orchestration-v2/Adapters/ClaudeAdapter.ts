@@ -6594,15 +6594,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           : yield* claudeLocalSettingsDirectory(cwd).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
+              Effect.orElseSucceed(() => undefined),
             );
-      const { readable: settingSources } = yield* readableClaudeSettingSources({
-        cwd,
-        localDirectory,
-        settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-      );
+      const { readable: settingSources } =
+        localDirectory === undefined
+          ? { readable: [] }
+          : yield* readableClaudeSettingSources({
+              cwd,
+              localDirectory,
+              settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
       const resolved =
         settingSources.length === 0
           ? undefined
@@ -6638,6 +6642,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         : yield* claudeLocalSettingsDirectory(cwd).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.provideService(Path.Path, path),
+            // The env snapshot must not fail a turn; an unknown root reads only cwd's files.
+            Effect.orElseSucceed(() => cwd),
           );
     return [
       ...(cwd === null || localDirectory === null

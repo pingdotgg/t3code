@@ -144,21 +144,21 @@ export const readableClaudeSettingSources = Effect.fnUntraced(function* (input: 
   const home = yield* HostProcess.HomeDirectory;
   const environment = yield* HostProcess.Environment;
   const userConfigDir = environment.CLAUDE_CONFIG_DIR?.trim() || path.join(home, ".claude");
+  // The SDK resolves an omitted cwd to the process's own working directory.
+  const cwd = input.cwd ?? path.resolve(".");
   const candidatePaths = (source: SettingSource): ReadonlyArray<string> => {
     switch (source) {
       case "user":
         return [path.join(userConfigDir, "settings.json")];
       case "project":
-        return input.cwd === null ? [] : [path.join(input.cwd, ".claude", "settings.json")];
+        return [path.join(cwd, ".claude", "settings.json")];
       case "local":
-        return input.cwd === null
-          ? []
-          : [
-              path.join(input.cwd, ".claude", "settings.local.json"),
-              ...(input.localDirectory && input.localDirectory !== input.cwd
-                ? [path.join(input.localDirectory, ".claude", "settings.local.json")]
-                : []),
-            ];
+        return [
+          path.join(cwd, ".claude", "settings.local.json"),
+          ...(input.localDirectory && input.localDirectory !== cwd
+            ? [path.join(input.localDirectory, ".claude", "settings.local.json")]
+            : []),
+        ];
     }
   };
   const readable: Array<SettingSource> = [];

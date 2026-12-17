@@ -12,7 +12,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
-import { readOptionalClaudeFileString } from "./claudeSettingsFile.ts";
+import { readClaudeFileString } from "./claudeSettingsFile.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
@@ -109,17 +109,28 @@ export const hasClaudeManagedMcpConfig = Effect.fn("hasClaudeManagedMcpConfig")(
   return yield* fileSystem.exists(managedMcpConfigPath).pipe(Effect.orElseSucceed(() => false));
 });
 
+// Only a missing or non-file pointer means no linked worktree. A cloud placeholder or timed-out
+// read leaves the root unknown, and guessing the checkout would apply the wrong local settings.
+const readGitMetadata = (filePath: string) =>
+  readClaudeFileString(filePath).pipe(
+    Effect.catchIf(
+      (error) =>
+        error._tag !== "ClaudeSettingsFileUnreadableError" || error.reason === "not-regular-file",
+      () => Effect.undefined,
+    ),
+  );
+
 // A worktree's .git file points at <main>/.git/worktrees/<name>, whose commondir leads back to
 // <main>/.git. A bare repository has no main checkout, so its worktree keeps its own file.
 // Untraced because claudeLocalSettingsDirectory already owns the span.
 const mainCheckoutRoot = Effect.fnUntraced(function* (checkout: string) {
   const path = yield* Path.Path;
-  const pointer = yield* readOptionalClaudeFileString(path.join(checkout, ".git"));
+  const pointer = yield* readGitMetadata(path.join(checkout, ".git"));
   if (pointer === undefined) return checkout;
   const gitDir = parseGitfileTarget(pointer);
   if (gitDir === undefined) return checkout;
   const worktreeGitDir = path.resolve(checkout, gitDir);
-  const commonDir = yield* readOptionalClaudeFileString(path.join(worktreeGitDir, "commondir"));
+  const commonDir = yield* readGitMetadata(path.join(worktreeGitDir, "commondir"));
   if (commonDir === undefined) return checkout;
   const common = path.resolve(worktreeGitDir, commonDir.trim());
   return path.basename(common) === ".git" ? path.dirname(common) : checkout;

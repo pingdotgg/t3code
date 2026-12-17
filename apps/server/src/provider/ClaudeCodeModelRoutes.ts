@@ -48,7 +48,11 @@ export const resolveClaudeModelSettingsKey = Effect.fn("resolveClaudeModelSettin
 ) {
   // The SDK reads the local file from cwd, Claude Code from the main checkout's root. No key, so
   // no routes, when that root file touches model settings.
-  const localDirectory = cwd === null ? null : yield* claudeLocalSettingsDirectory(cwd);
+  const localDirectory =
+    cwd === null
+      ? null
+      : yield* claudeLocalSettingsDirectory(cwd).pipe(Effect.orElseSucceed(() => undefined));
+  if (localDirectory === undefined) return undefined;
   const sdk = yield* loadProviderModule(() => import("@anthropic-ai/claude-agent-sdk")).pipe(
     Effect.orElseSucceed(() => undefined),
   );
