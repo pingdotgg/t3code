@@ -101,6 +101,8 @@ import {
 } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
+  LONE_IMAGE_MIN_SIDE_PX,
+  loneImageFrameSize,
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
@@ -109,6 +111,52 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
   "relative after:pointer-events-none after:absolute after:inset-0 after:z-10 after:rounded-[inherit] after:ring-1 after:ring-inset after:ring-black/9 dark:after:ring-white/12";
+
+// Attachments carry no dimensions, so the frame keeps its 192px reservation until the image
+// loads. Most screenshots fill that height; only a short image that loads on screen shrinks it.
+function LoneMessageImage({
+  name,
+  mimeType,
+  src,
+}: {
+  readonly name: string;
+  readonly mimeType: string;
+  readonly src: string;
+}) {
+  const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
+  const measure = (image: HTMLImageElement | null) => {
+    if (natural !== null || !image?.complete) return;
+    if (image.naturalWidth <= 0 || image.naturalHeight <= 0) return;
+    setNatural({ width: image.naturalWidth, height: image.naturalHeight });
+  };
+  const frame = natural ? loneImageFrameSize(natural) : null;
+  return (
+    <AttachmentImage
+      ref={measure}
+      name={name}
+      mimeType={mimeType}
+      src={src}
+      alt={name}
+      decoding="async"
+      loading="lazy"
+      onLoad={(event) => measure(event.currentTarget)}
+      className={cn(
+        "block max-w-full transform-gpu object-contain",
+        frame ? "h-auto" : "h-48 w-auto min-w-24",
+      )}
+      style={
+        frame
+          ? {
+              width: frame.width,
+              // A narrower column shrinks the frame through its aspect ratio.
+              aspectRatio: `${frame.width} / ${frame.height}`,
+              minHeight: Math.min(LONE_IMAGE_MIN_SIDE_PX, frame.height),
+            }
+          : undefined
+      }
+    />
+  );
+}
 
 // A scroller's own border-radius does not clip its classic scrollbar; an ancestor's clip does.
 const FOLDED_BODY_CLIP_CLASS_NAME = "overflow-hidden rounded-b-2xl";
@@ -950,22 +998,28 @@ function UserTimelineRow({
                 }}
               >
                 {/* Isolate the thumbnail raster from nearby activity repaints in Chromium. */}
-                <AttachmentImage
-                  name={image.name}
-                  mimeType={image.mimeType}
-                  src={image.previewUrl}
-                  alt={image.name}
-                  decoding="async"
-                  loading="lazy"
-                  className={cn(
-                    "block transform-gpu",
-                    standaloneMedia && image.source?.kind === "snap-shot"
-                      ? "h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
-                      : loneImage
-                        ? "h-48 w-auto min-w-24 max-w-full object-contain"
+                {loneImage && image.source?.kind !== "snap-shot" ? (
+                  <LoneMessageImage
+                    name={image.name}
+                    mimeType={image.mimeType}
+                    src={image.previewUrl}
+                  />
+                ) : (
+                  <AttachmentImage
+                    name={image.name}
+                    mimeType={image.mimeType}
+                    src={image.previewUrl}
+                    alt={image.name}
+                    decoding="async"
+                    loading="lazy"
+                    className={cn(
+                      "block transform-gpu",
+                      standaloneMedia && image.source?.kind === "snap-shot"
+                        ? "h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
                         : "size-full object-cover",
-                  )}
-                />
+                    )}
+                  />
+                )}
               </button>
             ) : (
               <div

@@ -187,6 +187,35 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.encodeKey({ ...option, code: "KeyA", key: "Å", shiftKey: true })).toBe("Å");
   });
 
+  it("formats wrapped Unicode selections without a sizing pass", async () => {
+    const core = await createCore();
+    core.write("abcdefghijkl日本\r\nlast");
+    core.selectAll();
+    const runtime = await loadGhosttyRuntime();
+    using call = vi.spyOn(runtime, "call");
+    expect(core.selectionText()).toBe("abcdefghijkl日本\nlast");
+    expect(core.selectionText({ unwrap: false })).toBe("abcdefghijkl\n日本\nlast");
+    expect(
+      call.mock.calls.filter(([name]) => name.startsWith("ghostty_formatter_format")),
+    ).toHaveLength(2);
+    core.clearSelection();
+    expect(core.selectionText()).toBe("");
+  });
+
+  it("formats scrollback across buffer growth and release", async () => {
+    const core = await createCore();
+    const log = "日本 👋\r\n".repeat(1_200) + "end";
+    core.write(log);
+    const runtime = await loadGhosttyRuntime();
+    core.selectAll();
+    expect(core.selectionText()).toBe(log.replaceAll("\r\n", "\n"));
+    runtime.memory.grow(1);
+    expect(core.selectionText()).toBe(log.replaceAll("\r\n", "\n"));
+    core.clearSelection();
+    core.setSelection({ x: 0, y: 2 }, { x: 2, y: 2 });
+    expect(core.selectionText()).toBe("end");
+  });
+
   it("encodes Kitty keys with the keyboard layout active at keypress time", async () => {
     let layout = new Map([["KeyQ", "q"]]);
     const keyboard = Object.assign(new EventTarget(), {
