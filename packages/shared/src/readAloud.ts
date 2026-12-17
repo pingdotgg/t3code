@@ -28,7 +28,7 @@ const SENTENCE_END = /[.!?؟۔।॥…:;。！？：；]["'”’)\]）」』]*
 const SPACE = /\s/;
 // Words split at spaces and after a Chinese, Japanese or Arabic sentence end, which no space may follow.
 // One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.
-const WORD = /[^\s。！？؟]*[。！？؟]+["'”’）」』]?[”’）」』]*|[^\s。！？؟]+/gu;
+const WORD = /[^\s。！？؟]*[。！？؟]+["'”’)\]）」』]?[”’)\]）」』]*|[^\s。！？؟]+/gu;
 const PAUSE = /[,.;:!?…]/;
 
 /** Marks a spoken character that the markdown does not contain, such as an added full stop. */

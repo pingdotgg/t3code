@@ -205,6 +205,11 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
     start: speech.text.indexOf("saw"),
     end: speech.text.indexOf("saw") + 3,
   });
+  const ar = "قال (هل فشل؟)نعم، كان مشغولا.";
+  expect(spokenWordAt(ar, ar.indexOf("نعم"))).toEqual({
+    start: ar.indexOf("نعم"),
+    end: ar.indexOf(" كان"),
+  });
 });
 
 it("cues a file's name and lines where its path holds them, and leaves out the words only said", () => {
