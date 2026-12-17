@@ -191,6 +191,7 @@ interface XmlNode {
   hasSelectedChoice?: boolean;
   epubTable?: boolean;
   mathmlFirstChildSeen?: boolean;
+  mathmlTablePart?: "mtable" | "mtr" | "mtd";
   epubBlock?: boolean;
   epubScript?: "superscript" | "subscript" | undefined;
   odfInlineParagraphs?: boolean;
@@ -393,6 +394,25 @@ function formatOfficeMathScript(node: XmlNode) {
   if (sub) node.children.push("_", ...groupOfficeMathOperand(sub));
   if (prime) node.children.push(sup);
   else if (sup) node.children.push("^", ...groupOfficeMathOperand(sup));
+}
+
+// MathML tables also align equations and cases. Keep their original fences and stay inline.
+function formatMathmlTable(node: XmlNode, ancestors: readonly XmlNode[]) {
+  const isText = (child: XmlNode | string) => typeof child === "string" && child.trim() !== "";
+  if (!node.hasText || node.children.some(isText)) return;
+  const parts: XmlNode["children"] = [];
+  for (const [i, row] of children(node).entries()) {
+    if (row.mathmlTablePart !== "mtr" || row.children.some(isText)) return;
+    if (i) parts.push("; ");
+    for (const [j, cell] of children(row).entries()) {
+      if (cell.mathmlTablePart !== "mtd") return;
+      if (j) parts.push("\t");
+      parts.push(cell);
+    }
+  }
+  const nested = ancestors.some((ancestor) => ancestor.mathmlTablePart === "mtd");
+  node.mathExpression = true;
+  node.children = nested ? ["(", ...parts, ")"] : parts;
 }
 
 function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
@@ -767,10 +787,15 @@ function xml(
     }
     if (
       extension === ".epub" &&
-      node.name === "semantics" &&
+      (node.name === "semantics" ||
+        node.name === "mtable" ||
+        node.name === "mtr" ||
+        node.name === "mtd") &&
       namespaceOf(tag.name, stack) === MATHML_NS
-    )
-      node.mathmlFirstChildSeen = false;
+    ) {
+      if (node.name === "semantics") node.mathmlFirstChildSeen = false;
+      else node.mathmlTablePart = node.name;
+    }
     if (
       extension === ".epub" &&
       ["nav", "main", "details", "summary", "center"].includes(node.name) &&
@@ -1158,6 +1183,7 @@ function xml(
       namespaceOf(tag.name, [...stack, node]) === MATHML_NS
     )
       formatMathmlExpression(node, tag.attributes.linethickness);
+    if (node.mathmlTablePart === "mtable") formatMathmlTable(node, stack);
     if (office && OFFICE_MATH_ELEMENTS.has(node.name)) {
       const scope = [...stack, node];
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {

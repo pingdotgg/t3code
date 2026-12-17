@@ -645,6 +645,9 @@ describe("DocumentText", () => {
               '<p>Add <m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mn>2</m:mn><m:mfrac><m:mrow><m:mn>1</m:mn></m:mrow><m:mrow><m:mi>x</m:mi><m:mo>+</m:mo><m:mn>4</m:mn></m:mrow></m:mfrac><m:mtext>kg</m:mtext></m:math>.</p>' +
               '<p>Choose <math xmlns="http://www.w3.org/1998/Math/MathML"><mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></math> ways.</p>' +
               "<p>10<sup>6</sup> vs 106, 10<sup>−<em>3</em></sup>, log<sub>2</sub>16 = 4, Ca<sup>2+</sup></p>" +
+              '<p>A = <math xmlns="http://www.w3.org/1998/Math/MathML"><mo>(</mo><mtable>' +
+              "<mtr><mtd><mn>1</mn></mtd><mtd><mn>23</mn></mtd></mtr>" +
+              "<mtr><mtd/><mtd><mn>5</mn></mtd></mtr></mtable><mo>)</mo></math></p>" +
               '<p>Capacity: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mn>10</mn></msup></math> values.</p>' +
               '<p>Scale: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></msup><mi>x</mi></math>.</p>' +
               '<p>Slope: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>f</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>+</mo><mn>1</mn><msup><mo>)</mo><mn>2</mn></msup></math>.</p>' +
@@ -666,6 +669,7 @@ describe("DocumentText", () => {
             "Add 2 1/(x+4) kg.",
             "Choose (n, k) ways.",
             "10⁶ vs 106, 10⁻³, log₂16 = 4, Ca²⁺",
+            "A = (1\t23; \t5)",
             "Capacity: 2^10 values.",
             "Scale: 2^(1/2) x.",
             "Slope: f′(x+1)^2.",
@@ -744,10 +748,11 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v4.txt", "Side: 1253.");
             NodeFS.writeFileSync(path + "-v5.txt", "Sequence: ai+1=ai+1.");
             NodeFS.writeFileSync(path + "-v6.txt", "106 vs 106, 10−3, log216 = 4, Ca2+");
+            NodeFS.writeFileSync(path + "-v7.txt", "A = (1235)");
           }
           const sidecar =
             item.ext === "epub"
-              ? path + "-v7.txt"
+              ? path + "-v8.txt"
               : item.ext === "odt"
                 ? path + "-v4.txt"
                 : item.ext === "docx" || item.ext === "pptx"
