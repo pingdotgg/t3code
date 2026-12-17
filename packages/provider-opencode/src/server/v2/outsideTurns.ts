@@ -5,6 +5,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as Effect from "effect/Effect";
 
 import { OPENCODE_PROVIDER } from "../adapter.ts";
+import { outsideToolWork } from "../outsideTurns.ts";
 
 type SessionMessage = Effect.Success<ReturnType<OpenCodeClient["message"]["list"]>>["data"][number];
 
@@ -53,7 +54,9 @@ export const readMessagesAfterPrompt = Effect.fn("OpenCode2.readMessagesAfterPro
   if (!found) return [];
   newer.reverse();
 
-  const outside: Array<ProviderAdapter.ProviderAdapterOutsideMessage> = [];
+  const outside: Array<
+    ProviderAdapter.ProviderAdapterOutsideMessage | ProviderAdapter.ProviderAdapterOutsideWork
+  > = [];
   for (let start = 0; start < newer.length; start++) {
     const prompt = newer[start]!;
     if (prompt.type !== "user" || isT3Prompt(prompt.id)) continue;
@@ -62,16 +65,11 @@ export const readMessagesAfterPrompt = Effect.fn("OpenCode2.readMessagesAfterPro
     // A steer sent mid-exchange opens its own group, so the exchange ends at the next idle.
     const idle = newer.slice(start).find((message) => message.type === "idle");
     if (idle?.type !== "idle" || idle.outcome !== "succeeded") continue;
-    const exchange = newer.slice(start, end).flatMap((message) => {
-      const text =
-        message.type === "user"
-          ? message.text.trim()
-          : message.type === "assistant"
-            ? textOf(message.content).trim()
-            : "";
-      if (text === "" || (message.type !== "user" && message.type !== "assistant")) return [];
-      return [
-        {
+    for (const message of newer.slice(start, end)) {
+      if (message.type !== "user" && message.type !== "assistant") continue;
+      const text = message.type === "user" ? message.text.trim() : textOf(message.content).trim();
+      if (text !== "")
+        outside.push({
           // A fork can copy its source's messages, so the T3 thread is part of the id.
           id: IdAllocator.derive.messageFromProviderItem({
             driver: OPENCODE_PROVIDER,
@@ -83,10 +81,32 @@ export const readMessagesAfterPrompt = Effect.fn("OpenCode2.readMessagesAfterPro
           role: message.type,
           text,
           createdAt: message.time.created,
-        } satisfies ProviderAdapter.ProviderAdapterOutsideMessage,
-      ];
-    });
-    outside.push(...exchange);
+        });
+      if (message.type !== "assistant") continue;
+      for (const part of message.content) {
+        if (part.type !== "tool") continue;
+        if (part.state.status !== "completed" && part.state.status !== "error") continue;
+        const failed = part.state.status === "error";
+        outside.push(
+          outsideToolWork({
+            appThreadId: input.appThreadId,
+            sessionId: input.sessionId,
+            nativeTurnId: prompt.id,
+            partId: part.id,
+            name: part.name,
+            toolInput: part.state.input,
+            output:
+              part.state.status === "error"
+                ? part.state.error.message
+                : textOf(part.state.content) || undefined,
+            metadata: part.state.metadata,
+            failed,
+            title: null,
+            at: message.time.completed ?? message.time.created,
+          }),
+        );
+      }
+    }
   }
   return outside;
 });

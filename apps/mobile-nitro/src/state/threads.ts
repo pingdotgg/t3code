@@ -471,6 +471,31 @@ export function visitThread(input: {
 }
 
 /**
+ * While the thread is on screen, each return of the app to the foreground tells the server, which
+ * reads turns the provider ran outside T3 meanwhile. The visit keeps the watermark and counts no
+ * open. Returns the unsubscribe.
+ */
+export function followThreadForegroundReturns(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}): () => void {
+  const returned = createForegroundReturnTracker(currentAppState());
+  return onAppStateChange((state) => {
+    if (!returned(state)) return;
+    const visitedAt = appAtomRegistry.get(
+      environmentThreadShells.threadShellAtom(input),
+    )?.lastVisitedAt;
+    if (!visitedAt) return;
+    void runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.visit,
+      { environmentId: input.environmentId, input: { threadId: input.threadId, visitedAt } },
+      { reportFailure: false },
+    );
+  });
+}
+
+/**
  * Starts a thread's subscription before its screen mounts, so the first page is on its way while
  * the push animates. Returns the release; the screen's own readers keep it alive once mounted.
  */

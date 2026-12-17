@@ -708,6 +708,14 @@ export interface ProviderAdapterOutsideMessage {
   readonly createdAt: OrchestrationV2ConversationMessage["createdAt"];
 }
 
+/** A tool call of a turn the provider ran for a thread outside T3, ready for the work log. */
+export interface ProviderAdapterOutsideWork {
+  /** The same on every read; run-less and node-less. */
+  readonly item: OrchestrationV2TurnItem;
+  /** The turn it belongs to, as on `ProviderAdapterOutsideMessage`. */
+  readonly nativeTurnId: string;
+}
+
 export type ProviderAdapterRollbackTarget =
   | {
       readonly type: "thread_start";
@@ -1089,13 +1097,16 @@ export class ProviderAdapter extends Context.Service<
       input: ProviderAdapterOpenSessionInput,
     ) => Effect.Effect<ProviderAdapterSessionRuntime, ProviderAdapterError, Scope.Scope>;
     /**
-     * The messages of turns completed after `afterNativeTurnId`, oldest first; none when that turn
+     * The messages and tool calls of turns completed after `afterNativeTurnId`, oldest first; none when that turn
      * is no longer in the thread. Runs when a thread is opened and before each send, so it must
      * not open a session. Absent when the provider has no read that cheap.
      */
     readonly readMessagesAfterTurn?: (input: {
       readonly providerThread: OrchestrationV2ProviderThread;
       readonly afterNativeTurnId: string;
-    }) => Effect.Effect<ReadonlyArray<ProviderAdapterOutsideMessage>, ProviderAdapterError>;
+    }) => Effect.Effect<
+      ReadonlyArray<ProviderAdapterOutsideMessage | ProviderAdapterOutsideWork>,
+      ProviderAdapterError
+    >;
   }
 >()("@t3tools/provider-core/server/ProviderAdapter") {}

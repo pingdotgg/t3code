@@ -1,4 +1,9 @@
-import type { OrchestrationV2Run, ThreadId } from "@t3tools/contracts";
+import {
+  EventId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -120,30 +125,47 @@ const make = Effect.gen(function* () {
             runs.some((run) => run.ordinal > anchor.lastRunOrdinal)
           )
             return 0;
+          const messages = outside.flatMap((entry) => ("item" in entry ? [] : [entry]));
           const existing = yield* projections.getMessagesById(
             threadId,
-            outside.map((message) => message.id),
+            messages.map((message) => message.id),
+          );
+          // A tool call has no message to look up, so it follows its exchange's messages.
+          const importedTurns = new Set(
+            messages.flatMap((message) => (existing.has(message.id) ? [message.nativeTurnId] : [])),
           );
           // The read can also return the turn of a run that finished meanwhile.
           const added = outside.filter(
-            (message) => !existing.has(message.id) && !turns.has(message.nativeTurnId),
+            (entry) =>
+              !turns.has(entry.nativeTurnId) &&
+              ("item" in entry ? !importedTurns.has(entry.nativeTurnId) : !existing.has(entry.id)),
           );
           if (added.length === 0) return 0;
           yield* eventSink.write({
             // Run-less items otherwise sort ahead of every run.
             runlessTurnItemsAfterRun: anchor.lastRunOrdinal,
-            events: added.flatMap((message, index) =>
-              ImportedHistory.importedMessageEvents({
-                prefix: EVENT_PREFIX,
-                threadId,
-                index,
-                messageId: message.id,
-                message: {
-                  role: message.role,
-                  text: message.text,
-                  createdAt: DateTime.formatIso(message.createdAt),
-                },
-              }),
+            events: added.flatMap((entry, index): ReadonlyArray<OrchestrationV2DomainEvent> =>
+              "item" in entry
+                ? [
+                    {
+                      id: EventId.make(`${EVENT_PREFIX}:turn-item:${entry.item.id}`),
+                      type: "turn-item.updated",
+                      threadId,
+                      occurredAt: entry.item.updatedAt,
+                      payload: { ...entry.item, threadId, runId: null, nodeId: null },
+                    },
+                  ]
+                : ImportedHistory.importedMessageEvents({
+                    prefix: EVENT_PREFIX,
+                    threadId,
+                    index,
+                    messageId: entry.id,
+                    message: {
+                      role: entry.role,
+                      text: entry.text,
+                      createdAt: DateTime.formatIso(entry.createdAt),
+                    },
+                  }),
             ),
           });
           return added.length;

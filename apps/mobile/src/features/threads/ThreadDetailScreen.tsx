@@ -450,6 +450,14 @@ const threadVisitTracker = createThreadVisitTracker({
   threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
   sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
   visit: threadEnvironment.visit,
+  // A return to the foreground tells the server, which reads turns run outside T3 meanwhile.
+  viewingAtom: Atom.make((get) => {
+    const subscription = AppState.addEventListener("change", (state) =>
+      get.setSelf(state === "active"),
+    );
+    get.addFinalizer(() => subscription.remove());
+    return AppState.currentState === "active";
+  }).pipe(Atom.withLabel("mobile-app-active")),
 });
 
 // Past the composer's 180 ms height animation.

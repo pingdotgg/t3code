@@ -437,7 +437,7 @@ export const OpenCodeDriver: ProviderDriver<
       resolve: resolveRuntime,
       v1: openCodeV1Adapter,
       v2: openCodeV2Adapter,
-      // Reads on the shared server, so no session opens. OpenCode 1.x is not supported here.
+      // Reads on the shared server, so no session opens.
       ...(effectiveConfig.enabled && {
         readMessagesAfterTurn: Effect.fn("OpenCodeDriver.readMessagesAfterTurn")(
           function* ({ providerThread, afterNativeTurnId }) {
@@ -447,10 +447,23 @@ export const OpenCodeDriver: ProviderDriver<
             if (
               appThreadId === null ||
               sessionId == null ||
-              probed?.generation !== "v2" ||
+              probed === undefined ||
               !afterNativeTurnId.startsWith("msg_")
             )
               return [];
+            if (probed.generation === "v1") {
+              const { readMessagesAfterUserMessage } = yield* loadProviderModule(
+                () => import("./outsideTurns.ts"),
+              );
+              // OpenCode 1.x finds a session by its id whatever directory the client names.
+              return yield* withV1Client(host.paths.cwd, (client) =>
+                readMessagesAfterUserMessage(client, {
+                  appThreadId,
+                  sessionId,
+                  afterUserMessageId: afterNativeTurnId,
+                }),
+              );
+            }
             const { readMessagesAfterPrompt } = yield* loadProviderModule(
               () => import("./v2/outsideTurns.ts"),
             );
@@ -768,7 +781,12 @@ export const OpenCodeDriver: ProviderDriver<
           ...commandInventory,
         })),
       );
-    const loadWorkspaceForCwd = (cwd: string) =>
+    const withV1Client = <A, E>(
+      cwd: string,
+      use: (
+        client: Effect.Success<ReturnType<typeof openCodeRuntime.createOpenCodeSdkClient>>,
+      ) => Effect.Effect<A, E>,
+    ) =>
       effectiveConfig.serverUrl.trim().length > 0
         ? Effect.scoped(
             Effect.gen(function* () {
@@ -788,7 +806,7 @@ export const OpenCodeDriver: ProviderDriver<
                   ? { serverPassword: effectiveConfig.serverPassword }
                   : {}),
               });
-              return yield* loadWorkspaceInventory(client);
+              return yield* use(client);
             }),
           )
         : serverOwner.withServer((server) =>
@@ -800,8 +818,9 @@ export const OpenCodeDriver: ProviderDriver<
                   ? { serverPassword: server.serverPassword }
                   : {}),
               })
-              .pipe(Effect.flatMap(loadWorkspaceInventory)),
+              .pipe(Effect.flatMap(use)),
           );
+    const loadWorkspaceForCwd = (cwd: string) => withV1Client(cwd, loadWorkspaceInventory);
 
     const serverUrl = effectiveConfig.serverUrl.trim();
     const afterUpdate =

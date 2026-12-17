@@ -29,7 +29,23 @@ const session = [
   user("msg_failed", "broken model"),
   idle("msg_i2", "failed"),
   user("msg_outside", "BRAVO"),
-  reply("msg_b1", "thinking"),
+  {
+    ...reply("msg_b1", "thinking"),
+    content: [
+      { type: "text", text: "thinking" },
+      {
+        type: "tool",
+        id: "prt_bash",
+        name: "bash",
+        state: {
+          status: "completed",
+          input: { command: "ls" },
+          content: [{ type: "text", text: "README.md" }],
+          metadata: { exit: 0 },
+        },
+      },
+    ],
+  },
   reply("msg_b2", "BANANA"),
   idle("msg_i3"),
   user("msg_t3_steer_ses:x", "steer from T3"),
@@ -61,14 +77,26 @@ it.effect("reads exchanges that completed outside T3 after its prompt, across pa
   Effect.gen(function* () {
     const messages = yield* read("msg_t3_turn_ses:1");
     assert.deepEqual(
-      messages.map(({ role, text, nativeTurnId }) => [role, text, nativeTurnId]),
+      messages.map((entry) =>
+        "item" in entry
+          ? [
+              entry.item.type,
+              entry.item.type === "command_execution" ? entry.item.output : "",
+              entry.nativeTurnId,
+            ]
+          : [entry.role, entry.text, entry.nativeTurnId],
+      ),
       [
         ["user", "BRAVO", "msg_outside"],
         ["assistant", "thinking", "msg_outside"],
+        ["command_execution", "README.md", "msg_outside"],
         ["assistant", "BANANA", "msg_outside"],
       ],
     );
-    assert.equal(new Set(messages.map((message) => message.id)).size, 3);
+    assert.equal(
+      new Set(messages.map((entry) => ("item" in entry ? entry.item.id : entry.id))).size,
+      4,
+    );
     assert.deepEqual(yield* read("msg_t3_turn_ses:rewound"), []);
   }),
 );

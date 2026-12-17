@@ -107,6 +107,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  followThreadForegroundReturns,
   projectAtomOrNone,
   threadEnvironment,
   threadStateAtom,
@@ -517,6 +518,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   useEffect(() => {
     void visitThread(threadRef);
+    return followThreadForegroundReturns(threadRef);
   }, [threadRef]);
 
   useEffect(() => {
