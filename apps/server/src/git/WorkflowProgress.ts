@@ -29,6 +29,20 @@ export function reportSteps(
 
 export const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
+  const scope = yield* Effect.scope;
+  const expireSettled = Effect.fn("WorkflowProgress.expireSettled")(function* (
+    ref: SubscriptionRef.SubscriptionRef<GitWorkflowProgress | null>,
+  ) {
+    const settled = yield* SubscriptionRef.get(ref);
+    if (settled?.state !== "completed" && settled?.state !== "cancelled") return;
+    yield* Effect.sleep("10 seconds").pipe(
+      Effect.andThen(
+        SubscriptionRef.update(ref, (current) => (current === settled ? null : current)),
+      ),
+      Effect.interruptible,
+      Effect.forkIn(scope),
+    );
+  });
   const entries = new Map<
     string,
     {
@@ -121,7 +135,7 @@ export const make = Effect.gen(function* () {
                   ),
                 }
               : null,
-          );
+          ).pipe(Effect.andThen(expireSettled(owner.ref)));
         return yield* restore(action(report)).pipe(
           Effect.tap(() => finish("completed")),
           Effect.onError((cause) =>
@@ -187,7 +201,7 @@ export const make = Effect.gen(function* () {
                       ? "Git action cancelled"
                       : "Git action failed",
               };
-            });
+            }).pipe(Effect.andThen(expireSettled(owner.ref)));
           });
         return yield* restore(Effect.suspend(() => action(report))).pipe(
           Effect.tap(() => finish("completed")),

@@ -5,6 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { GitManagerError, type GitWorkflowProgress } from "@t3tools/contracts";
 import { make } from "./WorkflowProgress.ts";
 
@@ -57,6 +58,10 @@ it.layer(NodeServices.layer)("workflow progress", (it) => {
         expect(
           yield* progress.subscribe("/repo/one").pipe(Stream.take(1), Stream.runCollect),
         ).toEqual([final]);
+        yield* TestClock.adjust("10 seconds");
+        expect(
+          yield* progress.subscribe("/repo/one").pipe(Stream.take(1), Stream.runCollect),
+        ).toEqual([outcome === "failed" ? final : null]);
       }).pipe(Effect.scoped),
   );
   it.effect("keeps an agent action running across nested workflow completion and clearing", () =>
@@ -105,6 +110,28 @@ it.layer(NodeServices.layer)("workflow progress", (it) => {
         .pipe(Stream.take(1), Stream.runCollect))[0];
       expect(completed?.state).toBe("completed");
       expect(completed?.activity).toBeUndefined();
+      yield* TestClock.adjust("5 seconds");
+      const nextStarted = yield* Deferred.make<void>();
+      const nextDone = yield* Deferred.make<void>();
+      const next = yield* progress
+        .withActivity("/repo", "Pushing again", () =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(nextStarted, undefined);
+            yield* Deferred.await(nextDone);
+          }),
+        )
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(nextStarted);
+      yield* TestClock.adjust("5 seconds");
+      expect(
+        (yield* progress.subscribe("/repo").pipe(Stream.take(1), Stream.runCollect))[0],
+      ).toMatchObject({ state: "running", label: "Pushing again" });
+      yield* Deferred.succeed(nextDone, undefined);
+      yield* Fiber.join(next);
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* progress.subscribe("/repo").pipe(Stream.take(1), Stream.runCollect)).toEqual([
+        null,
+      ]);
     }).pipe(Effect.scoped),
   );
 });

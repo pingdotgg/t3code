@@ -1,11 +1,22 @@
 import { InfoIcon } from "lucide-react";
 import { useNowSecond } from "../hooks/useNowSecond";
-import { formatGitActionElapsed, type GitQuickAction, type GitActionProgressPresentation } from "./GitActionsControl.logic";
+import {
+  formatGitActionElapsed,
+  type GitQuickAction,
+  type GitActionProgressPresentation,
+} from "./GitActionsControl.logic";
 import { useSourceControlActionRunning } from "../state/sourceControlActions";
 import { Checkbox } from "./ui/checkbox";
 import { ScrollArea } from "./ui/scroll-area";
 import { StartTruncatedPath } from "./StartTruncatedPath";
-const RUNNING_SOURCE_CONTROL_ACTIONS = ["init", "pull", "publishRepository", "runStackedAction", "preparePullRequestThread", "splitCommits"] as const;
+const RUNNING_SOURCE_CONTROL_ACTIONS = [
+  "init",
+  "pull",
+  "publishRepository",
+  "runStackedAction",
+  "preparePullRequestThread",
+  "splitCommits",
+] as const;
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import { mSource, msg, T, useGT, useMessages, Var, select } from "gt-react";
@@ -1110,6 +1121,25 @@ function CheckoutGitActionsControl({
   const inlineSuccessExpired = useDeadlinePassed(inlineSuccess?.expiresAtMs ?? null);
   const visibleInlineSuccess = inlineSuccessExpired ? null : inlineSuccess;
 
+  const workflowQuery = useEnvironmentQuery(
+    activeEnvironmentId && gitCwd
+      ? gitEnvironment.workflowProgress({
+          environmentId: activeEnvironmentId,
+          input: { cwd: gitCwd },
+        })
+      : null,
+  );
+  const workflow = workflowQuery.data;
+  const isSourceControlActionRunning = useSourceControlActionRunning(
+    sourceControlScope,
+    RUNNING_SOURCE_CONTROL_ACTIONS,
+  );
+  const isGitActionRunning =
+    isSourceControlActionRunning ||
+    vcsActionState.isRunning ||
+    isRegeneratingDescription ||
+    workflow?.state === "running";
+
   const gitStatusQuery = useEnvironmentQuery(
     activeEnvironmentId !== null && gitCwd !== null
       ? vcsEnvironment.status({
@@ -1121,8 +1151,16 @@ function CheckoutGitActionsControl({
   const refreshVcsStatus = useAtomCommand(vcsEnvironment.refreshStatus, {
     reportFailure: false,
   });
-  const { data: gitStatus, error: gitStatusQueryError } = gitStatusQuery;
-  const gitStatusError = gitStatusQueryError ?? gitStatus?.localStatusError;
+  const { data: liveGitStatus, error: liveGitStatusError } = gitStatusQuery;
+  const [idleGitStatus, setIdleGitStatus] = useState(liveGitStatus);
+  if (!isGitActionRunning && idleGitStatus !== liveGitStatus) {
+    setIdleGitStatus(liveGitStatus);
+  }
+  // Git workflows temporarily change the index and refs; keep the checkout steady until they finish.
+  const gitStatus = isGitActionRunning ? idleGitStatus : liveGitStatus;
+  const gitStatusError = isGitActionRunning
+    ? null
+    : (liveGitStatusError ?? gitStatus?.localStatusError);
   const sourceControlPresentation = getSourceControlPresentation(gitStatus?.sourceControlProvider);
   const changeRequestTerminology = sourceControlPresentation.terminology;
   const SourceControlIcon = sourceControlPresentation.Icon;
@@ -1230,24 +1268,6 @@ function CheckoutGitActionsControl({
   const initAction = useVcsInitAction(sourceControlScope);
   const runImmediateGitAction = useGitStackedAction(sourceControlScope);
   const pullAction = useVcsPullAction(sourceControlScope);
-  const workflowQuery = useEnvironmentQuery(
-    activeEnvironmentId && gitCwd
-      ? gitEnvironment.workflowProgress({
-          environmentId: activeEnvironmentId,
-          input: { cwd: gitCwd },
-        })
-      : null,
-  );
-  const workflow = workflowQuery.data;
-  const isSourceControlActionRunning = useSourceControlActionRunning(
-    sourceControlScope,
-    RUNNING_SOURCE_CONTROL_ACTIONS,
-  );
-  const isGitActionRunning =
-    isSourceControlActionRunning ||
-    vcsActionState.isRunning ||
-    isRegeneratingDescription ||
-    workflow?.state === "running";
   const regenerationThread = useQuietThreadShell(activeThreadRef);
   const availableRegenerateCandidates = resolveRegeneratePullRequestCandidates(regenerationThread);
   const runRegenerateDescriptions = async (
