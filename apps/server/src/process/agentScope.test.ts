@@ -9,7 +9,10 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
@@ -36,6 +39,8 @@ const withFakeSystemd = <A, E>(
     readonly stateDir: string;
     readonly cgroupRoot: string;
     readonly memory: { total: number; swapKb: number };
+    /** One entry per read of a scope's process list. */
+    readonly memberReads: Queue.Queue<void>;
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
@@ -50,7 +55,7 @@ const withFakeSystemd = <A, E>(
 ) =>
   Effect.gen(function* () {
     const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-scope-"));
-    for (const name of ["systemd-run", "systemctl", "agent"]) {
+    for (const name of ["systemd-run", "systemctl", "busctl", "agent"]) {
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
@@ -58,6 +63,7 @@ const withFakeSystemd = <A, E>(
     const calls: Array<ReadonlyArray<string>> = [];
     const failingVerbs = new Set<string>();
     const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
+    const memberReads = yield* Queue.unbounded<void>();
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -107,14 +113,36 @@ const withFakeSystemd = <A, E>(
         readFileString: (path, encoding) =>
           path === "/proc/meminfo"
             ? Effect.sync(() => `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`)
-            : fileSystem.readFileString(path.replace("/sys/fs/cgroup", cgroupRoot), encoding),
+            : fileSystem
+                .readFileString(
+                  path
+                    .replace("/sys/fs/cgroup", cgroupRoot)
+                    .replace(/^\/proc\//, `${cgroupRoot}/proc/`),
+                  encoding,
+                )
+                .pipe(
+                  Effect.ensuring(
+                    path.endsWith("/cgroup.procs")
+                      ? Queue.offer(memberReads, undefined)
+                      : Effect.void,
+                  ),
+                ),
         readDirectory: (path, options) =>
           fileSystem.readDirectory(path.replace("/sys/fs/cgroup", cgroupRoot), options),
         writeFileString: (path, data, options) =>
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
     );
-    return yield* body({ scope, units, calls, failingVerbs, stateDir, cgroupRoot, memory }).pipe(
+    return yield* body({
+      scope,
+      units,
+      calls,
+      failingVerbs,
+      stateDir,
+      cgroupRoot,
+      memory,
+      memberReads,
+    }).pipe(
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
     );
   }).pipe(
@@ -354,6 +382,42 @@ describe("AgentScope service", () => {
         yield* scope.stop(unit);
         expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", unit]]);
         expect(yield* scope.oomKilled("a")).toBe(false);
+      }),
+    ),
+  );
+
+  // systemd answers the move before it has made it, and a stop sent meanwhile can run first.
+  it.effect("moves GnuPG daemons out of a scope and stops it once they have left", () =>
+    withFakeSystemd(({ scope, units, calls, cgroupRoot, memberReads }) =>
+      Effect.gen(function* () {
+        const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+        const unit = unitOf(agent);
+        exitedAgent(units, cgroupRoot, unit, { populated: true, oomKills: 0 });
+        const members = NodePath.join(cgroupRoot, unit, "cgroup.procs");
+        for (const [pid, comm] of Object.entries({ 10: "gpg-agent", 11: "node", 12: "scdaemon" })) {
+          NodeFS.mkdirSync(NodePath.join(cgroupRoot, "proc", pid), { recursive: true });
+          NodeFS.writeFileSync(NodePath.join(cgroupRoot, "proc", pid, "comm"), `${comm}\n`);
+        }
+        NodeFS.writeFileSync(members, "10\n11\n12\n");
+
+        const stopping = yield* scope.stop(unit).pipe(Effect.forkChild);
+        // The listing, then the first check after the move was sent: both daemons are still in.
+        yield* Queue.take(memberReads);
+        yield* Queue.take(memberReads);
+        const move = calls.find((args) => args.includes("StartTransientUnit"))!;
+        expect(move.slice(move.indexOf("PIDs"), move.indexOf("PIDs") + 5)).toEqual([
+          "PIDs",
+          "au",
+          "2",
+          "10",
+          "12",
+        ]);
+        expect(stopsOf(calls)).toEqual([]);
+
+        NodeFS.writeFileSync(members, "11\n");
+        yield* TestClock.adjust("100 millis");
+        yield* Fiber.join(stopping);
+        expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", unit]]);
       }),
     ),
   );

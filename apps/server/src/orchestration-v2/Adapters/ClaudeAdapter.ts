@@ -104,6 +104,7 @@ import {
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { GNUPG_USER_DAEMON } from "../../process/agentScope.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
@@ -643,10 +644,6 @@ function parsePsExecutablePaths(psCommOutput: string): ReadonlyMap<number, strin
   }
   return executables;
 }
-
-// GnuPG starts these per-user daemons under whichever job first runs gpg. They serve every app and
-// hold the passphrase cache, so they are not the CLI's to stop.
-const GNUPG_USER_DAEMON = /(?:^|\/)(?:gpg-agent|dirmngr|keyboxd|scdaemon)$/;
 
 /** Drops GnuPG's daemons from `rows` by `ps` executable. An unknown executable stays in. */
 function withoutGnuPgDaemons(

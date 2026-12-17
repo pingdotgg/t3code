@@ -9,6 +9,9 @@ const PROCESS_TERMINATE = 0x0001;
 const PROCESS_SET_QUOTA = 0x0100;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 const TH32CS_SNAPPROCESS = 0x2;
+const JOB_OBJECT_BASIC_LIMIT_INFORMATION = 2;
+const JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x8;
+const IMAGE_PATH_CHARS = 32_768;
 // PROCESSENTRY32W on 64-bit Windows: th32ProcessID at 8, th32ParentProcessID at 32.
 const PROCESS_ENTRY_SIZE = 568;
 
@@ -120,6 +123,93 @@ const jobPids = (job: bigint) => {
   return [];
 };
 
+/** Calls `funcName(...params, out)` with `out` as the last parameter, written in place. */
+const callWithOut = (funcName: string, params: ReadonlyArray<bigint | number>, out: Buffer) => {
+  const { DataType, load } = loadFfi();
+  return (
+    load({
+      library: KERNEL32,
+      funcName,
+      retType: DataType.I32,
+      paramsType: [
+        ...params.map((value) => (typeof value === "bigint" ? DataType.BigInt : DataType.U32)),
+        DataType.U8Array,
+      ],
+      paramsValue: [...params, out],
+    }) !== 0
+  );
+};
+
+const isInJob = (process: bigint, job: bigint) => {
+  const result = Buffer.alloc(4);
+  return callWithOut("IsProcessInJob", [process, job], result) && result.readUInt32LE(0) !== 0;
+};
+
+const imagePath = (process: bigint) => {
+  const { DataType, load } = loadFfi();
+  const image = Buffer.alloc(IMAGE_PATH_CHARS * 2);
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(IMAGE_PATH_CHARS, 0);
+  const ok = load({
+    library: KERNEL32,
+    funcName: "QueryFullProcessImageNameW",
+    retType: DataType.I32,
+    paramsType: [DataType.BigInt, DataType.U32, DataType.U8Array, DataType.U8Array],
+    paramsValue: [process, 0, image, size],
+  });
+  return ok === 0 ? undefined : image.toString("utf16le", 0, size.readUInt32LE(0) * 2);
+};
+
+// JOBOBJECT_BASIC_LIMIT_INFORMATION on 64-bit Windows: LimitFlags at 16, ActiveProcessLimit at 40.
+const limitActiveProcesses = (job: bigint, limit: number | undefined) => {
+  const info = Buffer.alloc(64);
+  if (limit !== undefined) {
+    info.writeUInt32LE(JOB_OBJECT_LIMIT_ACTIVE_PROCESS, 16);
+    info.writeUInt32LE(limit, 40);
+  }
+  const { DataType, load } = loadFfi();
+  load({
+    library: KERNEL32,
+    funcName: "SetInformationJobObject",
+    retType: DataType.I32,
+    paramsType: [DataType.BigInt, DataType.U32, DataType.U8Array, DataType.U32],
+    paramsValue: [job, JOB_OBJECT_BASIC_LIMIT_INFORMATION, info, info.length],
+  });
+};
+
+/**
+ * Ends the job's processes except those whose executable `spare` accepts. A process cannot leave
+ * its job, so when one is spared the others are ended one by one, each through a handle checked
+ * to be a member of this job: a pid the job listed can already belong to a process outside it.
+ * Meanwhile the job admits no new process, so the ones listed are all there is to end.
+ */
+const terminateJob = (job: bigint, spare: (executable: string) => boolean) => {
+  const members: Array<bigint> = [];
+  try {
+    limitActiveProcesses(job, 1);
+    let spared = false;
+    for (const pid of jobPids(job)) {
+      const member = openProcess(pid);
+      if (member === 0n) continue;
+      const executable = isInJob(member, job) ? imagePath(member) : "";
+      if (executable === "") call("CloseHandle", [member], false);
+      else if (executable !== undefined && spare(executable)) {
+        spared = true;
+        call("CloseHandle", [member], false);
+      } else members.push(member);
+    }
+    if (!spared) {
+      call("TerminateJobObject", [job, 1], false);
+      return;
+    }
+    for (const member of members) call("TerminateProcess", [member, 1], false);
+  } finally {
+    // The spared processes keep running in the job and must be able to start their helpers.
+    limitActiveProcesses(job, undefined);
+    for (const member of members) call("CloseHandle", [member], false);
+  }
+};
+
 /**
  * A launcher such as cmd.exe for a `.cmd` shim can start the real agent before it joins the job,
  * so its descendants that already run join too. Only processes created after the root count: a
@@ -153,7 +243,8 @@ const assignDescendants = (job: bigint, rootPid: number, rootCreated: bigint) =>
  * ends background work no tree kill reaches. Undefined when the process could not be put in a job.
  */
 export interface WindowsKillJob {
-  readonly stop: () => void;
+  /** Ends the job's processes, except those whose executable path `spare` accepts. */
+  readonly stop: (spare: (executable: string) => boolean) => void;
   /** Processes in the job now, or none once it has been stopped. */
   readonly pids: () => ReadonlyArray<number>;
 }
@@ -176,11 +267,13 @@ export function windowsKillJob(pid: number): WindowsKillJob | undefined {
       } catch {}
     }
     let ended = false;
-    const stop = () => {
+    const stop = (spare: (executable: string) => boolean) => {
       if (ended) return;
       ended = true;
       try {
-        call("TerminateJobObject", [job, 1], false);
+        terminateJob(job, spare);
+      } catch {}
+      try {
         call("CloseHandle", [job], false);
       } catch {}
     };
