@@ -734,7 +734,10 @@ const launchesThread = McpToolAccess.startsThreads(
               context.threads,
               caller,
               launchWithGroup,
-              (launched, group) => launched.projection.thread.group?.id === group.id,
+              (launched, group) =>
+                !launched.resumed && launched.projection.thread.group?.id === group.id
+                  ? launched.projection.thread.id
+                  : undefined,
             );
       const thread = result.projection.thread;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
