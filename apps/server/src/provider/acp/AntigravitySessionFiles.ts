@@ -114,13 +114,14 @@ const pathKey = Effect.fnUntraced(function* (
 });
 
 /**
- * Whether the runtime recorded `cwd` as the native session's workspace; `undefined` when it
- * recorded none we can read.
+ * Whether `cwd` is every (or, with `some`, one) workspace the runtime recorded for the native
+ * session; `undefined` when it recorded none we can read.
  */
 const sessionWorkspaceMatches = Effect.fnUntraced(function* (input: {
   readonly profileDirectory: string;
   readonly sessionId: string;
   readonly cwd: string;
+  readonly some?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -143,9 +144,10 @@ const sessionWorkspaceMatches = Effect.fnUntraced(function* (input: {
   if (workspacePaths === undefined || workspacePaths.length === 0) return undefined;
   const cwdKey = yield* pathKey(fs, path, input.cwd);
   for (const workspacePath of workspacePaths) {
-    if ((yield* pathKey(fs, path, workspacePath)) !== cwdKey) return false;
+    const matches = (yield* pathKey(fs, path, workspacePath)) === cwdKey;
+    if (matches === (input.some === true)) return matches;
   }
-  return true;
+  return input.some !== true;
 });
 
 /**
@@ -158,7 +160,7 @@ export const antigravitySessionBelongsToOtherWorkspace = (input: {
   readonly cwd: string;
 }) =>
   isNativeSessionId(input.sessionId)
-    ? sessionWorkspaceMatches(input).pipe(
+    ? sessionWorkspaceMatches({ ...input, some: true }).pipe(
         Effect.map((matches) => matches === false),
         Effect.orElseSucceed(() => false),
       )
