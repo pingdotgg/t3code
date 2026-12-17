@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  INDEFINITE_SNOOZE_UNTIL,
   IssueTrackerKind,
   MessageId,
   type ModelSelection,
@@ -505,6 +506,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             source: "created",
           });
         } else {
+          if (terminal === "snooze") {
+            yield* orchestrator.dispatch({
+              type: "thread.snooze",
+              commandId: CommandId.make("timed-before-pr"),
+              threadId,
+              snoozedUntil: "2099-07-25T09:00:00.000Z",
+            });
+          }
           yield* change(true, "start");
         }
         const projection = orchestrator.getThreadProjection(threadId);
@@ -541,7 +550,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           };
           yield* first.sweep;
           const sleeping = (yield* projection).thread;
-          assert.isNotNull(sleeping.snoozedUntil);
+          assert.equal(DateTime.formatIso(sleeping.snoozedUntil!), INDEFINITE_SNOOZE_UNTIL);
           assert.isUndefined(sleeping.pullRequests?.[0]?.watch?.inbox?.followUpAt);
           detail = {
             ...detail,

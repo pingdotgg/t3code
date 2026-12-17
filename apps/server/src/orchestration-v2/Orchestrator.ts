@@ -6421,9 +6421,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.type === "thread.pull-request-watch.sync" && watch === undefined
               ? command.endedWatch
               : undefined;
+          const replaceSnooze =
+            command.type === "thread.pull-request.watch" &&
+            command.delivery === "snooze" &&
+            thread.snoozedUntil != null;
           const changed = withPullRequestWatch(
             final ? { ...existing, watch: final } : existing,
-            watch,
+            replaceSnooze && watch?.inbox
+              ? { ...watch, inbox: { ...watch.inbox, snoozedAt: DateTime.formatIso(now) } }
+              : watch,
           );
           const sync = command.type === "thread.pull-request-watch.sync" ? command : undefined;
           const notice = sync?.inboxNotice;
@@ -6443,6 +6449,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (notice && links.some((link) => ownsInboxSnooze(thread, link)));
           return {
             ...(wake ? releaseInboxSnooze(thread, now) : thread),
+            ...(replaceSnooze &&
+              watch?.inbox && {
+                snoozedAt: now,
+                snoozedUntil: DateTime.makeUnsafe(INDEFINITE_SNOOZE_UNTIL),
+              }),
             ...(notice ? { unsettledAt: now } : {}),
             pullRequests: links.map((link) => (link === existing ? updated : link)),
             updatedAt:
