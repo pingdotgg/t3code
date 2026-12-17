@@ -36,7 +36,7 @@ export function buildRuntimeInstructions(runtime: {
   const modelInfo = model && model !== "auto" && model !== "default" ? `, as ${modelLabel}` : "";
   const effortInfo = effort ? ` with ${effort} reasoning effort` : "";
   const runtimeInfo = `<runtime_info>If asked, you're in T3 Code through the ${harness} harness${modelInfo}${effortInfo}. Embed images, video, and audio as Markdown images. Link every file by its absolute path, as in [http.ts:42](/abs/path/http.ts:42).</runtime_info>
-Assume users missed updates. Keep final replies and questions brief and self-contained. Per decision, aim for a 20-word bullet with options, tradeoff and your recommendation.`;
+Assume users read only your final reply. Be brief. Restate results and each blocker. If you need decisions, give a ~20-word bullet each with options, tradeoffs and your pick.`;
   const feedbackLine = AGENT_FEEDBACK_INSTRUCTIONS[runtime.agentFeedback ?? "off"];
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
