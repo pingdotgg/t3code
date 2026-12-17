@@ -875,6 +875,8 @@ const make = Effect.gen(function* () {
       headBranch: detail.headBranch,
       baseBranch: detail.baseBranch,
       headSha: detail.headSha ?? null,
+      reviewDecision: detail.reviewDecision ?? null,
+      reviewers: detail.reviewers.map((reviewer) => reviewer.login),
       mergeability: detail.mergeability,
       behindBy: detail.behindBy ?? null,
       autoMergeEnabled: detail.autoMergeEnabled ?? null,

@@ -425,8 +425,9 @@ export const make = Effect.gen(function* () {
         const mayMerge = mergeChecks?.mayMerge !== false;
         const checksState = Json.checksStateOf(checks);
         const index = stack?.members.findIndex((member) => member.number === pull.number) ?? -1;
+        const summary = toSummary(pull, input);
         const detail: ProviderChangeRequestDetail = {
-          ...toSummary(pull, input),
+          ...summary,
           ...(stack !== null && stack.members.length > 1 && index >= 0
             ? {
                 stack: {
@@ -439,7 +440,6 @@ export const make = Effect.gen(function* () {
             : {}),
           baseBranch: pull.base,
           headRepositoryNameWithOwner: pull.headRepo,
-          reviewRequestLogins: pull.reviewRequests ?? [],
           body: pull.body ?? "",
           additions: counted?.reduce((total, file) => total + (file.additions ?? 0), 0) ?? 0,
           deletions: counted?.reduce((total, file) => total + (file.deletions ?? 0), 0) ?? 0,
@@ -448,7 +448,9 @@ export const make = Effect.gen(function* () {
           mergeCommitSha: pull.mergeCommitSha,
           mergedBy: Json.toActor(pull.mergedBy, input.host),
           closedAt: null,
-          reviewers: [],
+          reviewers: summary.reviewRequestLogins.flatMap(
+            (login) => Json.toActor(login, input.host) ?? [],
+          ),
           checks,
           ...(checksState === null ? {} : { checksState }),
           mergeCapabilities: { merge: mayMerge, squash: mayMerge, rebase: false },
