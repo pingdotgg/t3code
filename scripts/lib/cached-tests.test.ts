@@ -6,7 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { readRunSummary } from "./cached-tests.ts";
+import { readRunSummary, writeCachedTestRequest } from "./cached-tests.ts";
 
 describe("cachedTestTasks", () => {
   it("reuses individual results across unrelated directories, invalidates filesystem inputs, and never caches failures", async () => {
@@ -25,7 +25,7 @@ describe("cachedTestTasks", () => {
               ...process.env,
               NODE_OPTIONS: "",
               VP_REMOTE_CACHE: "off",
-              T3_CACHED_TESTS: JSON.stringify({
+              ...writeCachedTestRequest(directory, {
                 run: String(runId),
                 files,
                 groupSize: 1,
@@ -54,7 +54,7 @@ describe("cachedTestTasks", () => {
       await NodeFSP.writeFile(NodePath.join(directory, "package.json"), '{"type":"module"}');
       await NodeFSP.writeFile(
         NodePath.join(directory, "vite.config.ts"),
-        `import {cachedTestInclude, cachedTestTasks} from ${JSON.stringify(NodeURL.pathToFileURL(NodePath.join(root, "scripts/lib/cached-tests.ts")).href)}; export default {run:{tasks:cachedTestTasks(process.env.T3_CACHED_TESTS, import.meta.dirname)},test:{include:(await cachedTestInclude()) ?? ["**/*.test.ts"]}};`,
+        `import {cachedTestInclude, cachedTestTasks} from ${JSON.stringify(NodeURL.pathToFileURL(NodePath.join(root, "scripts/lib/cached-tests.ts")).href)}; export default {run:{tasks:cachedTestTasks(process.env, import.meta.dirname)},test:{include:(await cachedTestInclude()) ?? ["**/*.test.ts"]}};`,
       );
       await NodeFSP.writeFile(
         NodePath.join(directory, "a.test.ts"),
@@ -92,6 +92,11 @@ describe("cachedTestTasks", () => {
       await NodeFSP.unlink(NodePath.join(directory, "report.json"));
       expect(await run(undefined, ["b.test.ts"])).toBe(0);
       expect(await NodeFSP.readFile(NodePath.join(directory, "report.json"), "utf8")).toBe("{}");
+      const pastEnvironmentLimit = Array.from(
+        { length: 2_000 },
+        (_, index) => `${"long/".repeat(16)}${index}.test.ts`,
+      );
+      expect(await run(undefined, pastEnvironmentLimit)).toBe(0);
     } finally {
       await NodeFSP.rm(directory, { recursive: true, force: true });
     }

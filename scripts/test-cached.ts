@@ -2,10 +2,11 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-import { matchesTestPath, readRunSummary } from "./lib/cached-tests.ts";
+import { matchesTestPath, readRunSummary, writeCachedTestRequest } from "./lib/cached-tests.ts";
 import { shardedTestFiles } from "./lib/sharded-tests.ts";
 
 const root = NodePath.resolve(import.meta.dirname, "..");
@@ -67,9 +68,11 @@ console.log(
   `Cached tests: ${files.length} files, ${groupSize} per task, concurrency ${concurrency}`,
 );
 const run = NodeCrypto.randomBytes(16).toString("hex");
+const requestDirectory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cached-tests-"));
+process.on("exit", () => NodeFS.rmSync(requestDirectory, { recursive: true, force: true }));
 const env = {
   ...process.env,
-  T3_CACHED_TESTS: JSON.stringify({
+  ...writeCachedTestRequest(requestDirectory, {
     run,
     files,
     groupSize,

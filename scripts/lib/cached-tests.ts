@@ -76,12 +76,28 @@ export function matchesTestPath(file: string, filters: Array<string>) {
   );
 }
 
+const requestFileVariable = "T3_CACHED_TESTS_FILE";
+
+/**
+ * Linux caps a single environment variable at 128 KiB, which the checkout's full test list nearly
+ * fills, so the request reaches vite.config.ts as a file.
+ */
+export function writeCachedTestRequest(
+  directory: string,
+  request: { run: string; files: Array<string>; groupSize: number; uncached: Array<string> },
+) {
+  const file = NodePath.join(directory, "cached-tests.json");
+  NodeFS.writeFileSync(file, JSON.stringify(request));
+  return { [requestFileVariable]: file };
+}
+
 export function cachedTestTasks(
-  raw: string | undefined,
+  env: Record<string, string | undefined> = process.env,
   root = NodePath.resolve(import.meta.dirname, "../.."),
 ): Record<string, CachedTestTask> {
-  if (!raw) return {};
-  const request: unknown = JSON.parse(raw);
+  const requestFile = env[requestFileVariable];
+  if (!requestFile) return {};
+  const request: unknown = JSON.parse(NodeFS.readFileSync(requestFile, "utf8"));
   if (
     typeof request !== "object" ||
     request === null ||
