@@ -66,7 +66,27 @@ class GeneratorError extends Schema.TaggedError<GeneratorError>()("GeneratorErro
   }
 }
 
+// Codex leaves experimental requests out of its published schema.
+const ManualClientRequests: ReadonlyArray<MethodEntry> = [
+  { method: "thread/settings/update", paramsType: "ThreadSettingsUpdateParams" },
+];
+
 const ManualSchemas: Record<string, Schema.Json> = {
+  ThreadSettingsUpdateParams: {
+    type: "object",
+    title: "ThreadSettingsUpdateParams",
+    properties: {
+      threadId: { type: "string" },
+      serviceTier: {
+        anyOf: [{ type: "string" }, { type: "null" }],
+      },
+    },
+    required: ["threadId"],
+  },
+  ThreadSettingsUpdateResponse: {
+    type: "object",
+    title: "ThreadSettingsUpdateResponse",
+  },
   GetAuthStatusParams: {
     type: "object",
     title: "GetAuthStatusParams",
@@ -145,6 +165,8 @@ const ManualSchemas: Record<string, Schema.Json> = {
 // `account/read` decode and take the provider down with it.
 const DefinitionOverrides: Record<string, Schema.Json> = {
   PlanType: { type: "string" },
+  // Newer Codex releases add hook events (e.g. `preModelRequest`); a closed enum drops their notifications.
+  HookEventName: { type: "string" },
   // Newer custom Codex binaries emit partial answers before additional tools or text.
   MessagePhase: {
     description:
@@ -183,6 +205,50 @@ function openStringEnum(schema: Schema.Json): Schema.Json {
         ? { type: "string" }
         : variant,
     ),
+  };
+}
+
+// Newer Codex identifies a generated image by `fileId` and omits the inline `result`.
+// Requiring `result` fails the whole notification decode and drops the finished image.
+function acceptImageFileIds(schema: Schema.Json): Schema.Json {
+  if (!isJsonSchemaNode(schema) || !Array.isArray(schema.oneOf)) return schema;
+  return {
+    ...schema,
+    oneOf: schema.oneOf.map((variant: Schema.Json) => {
+      if (
+        !isJsonSchemaNode(variant) ||
+        !isJsonSchemaNode(variant.properties) ||
+        !isJsonSchemaNode(variant.properties.type) ||
+        !Array.isArray(variant.properties.type.enum) ||
+        !variant.properties.type.enum.includes("imageGeneration") ||
+        !Array.isArray(variant.required)
+      ) {
+        return variant;
+      }
+      return {
+        ...variant,
+        properties: { ...variant.properties, fileId: { type: "string" } },
+        required: variant.required.filter((key: Schema.Json) => key !== "result"),
+      };
+    }),
+  };
+}
+
+// Newer Codex reports a Vertex AI login as `gcp`. A closed account union fails the whole
+// `account/read` decode, which hides the provider's models and skills.
+function acceptGcpAccount(schema: Schema.Json): Schema.Json {
+  if (!isJsonSchemaNode(schema) || !Array.isArray(schema.oneOf)) return schema;
+  return {
+    ...schema,
+    oneOf: [
+      ...schema.oneOf,
+      {
+        type: "object",
+        title: "GcpAccount",
+        properties: { type: { type: "string", enum: ["gcp"], title: "GcpAccountType" } },
+        required: ["type"],
+      },
+    ],
   };
 }
 
@@ -229,6 +295,9 @@ const fetchDirectoryEntries = Effect.fn("fetchDirectoryEntries")(function* (path
   return yield* decodeGithubContentEntries(raw);
 });
 
+// Protocol composition reads `.fields` synchronously; suspend hides them.
+const EAGER_STRUCT_SCHEMAS = new Set(["V2TurnStartParams"]);
+
 function collectSchemaEntries(
   chunk: string,
 ): ReadonlyArray<{ readonly name: string; readonly code: string }> {
@@ -256,12 +325,23 @@ function collectSchemaEntries(
 
     entries.push({
       name: match[1],
-      code: `${typeLine}\n${constLine}`,
+      code: schemaEntryCode(typeLine, constLine, match[1]),
     });
     index += 1;
   }
 
   return entries;
+}
+
+function schemaEntryCode(typeLine: string, constLine: string, name: string): string {
+  const prefix = `export const ${name} = `;
+  if (!constLine.startsWith(prefix)) {
+    throw new Error(`Malformed generated schema constant for ${name}: ${constLine.slice(0, 160)}`);
+  }
+  if (EAGER_STRUCT_SCHEMAS.has(name)) {
+    return `${typeLine}\n${constLine}`;
+  }
+  return `${typeLine}\n${prefix}Schema.suspend(() => ${constLine.slice(prefix.length)});`;
 }
 
 function normalizeNullableTypes(value: Schema.Json): Schema.Json {
@@ -682,7 +762,11 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
           DefinitionOverrides[definitionName] ??
             (OpenStringEnumDefinitions.has(definitionName)
               ? openStringEnum(definitionSchema)
-              : definitionSchema),
+              : definitionName === "ThreadItem"
+                ? acceptImageFileIds(definitionSchema)
+                : definitionName === "Account"
+                  ? acceptGcpAccount(definitionSchema)
+                  : definitionSchema),
           localDefinitionNames,
           file.namespace,
           exportNameByQualifiedName,
@@ -749,7 +833,7 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
     `https://raw.githubusercontent.com/openai/codex/${UPSTREAM_REF}/codex-rs/app-server-protocol/schema/typescript/ServerNotification.ts`,
   );
 
-  const clientRequestEntries = parseRequestEntries(clientRequestRaw);
+  const clientRequestEntries = [...parseRequestEntries(clientRequestRaw), ...ManualClientRequests];
   const clientNotificationEntries = parseNotificationEntries(clientNotificationRaw);
   const serverRequestEntries = parseRequestEntries(serverRequestRaw);
   const serverNotificationEntries = parseNotificationEntries(serverNotificationRaw);

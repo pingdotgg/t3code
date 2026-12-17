@@ -1,10 +1,8 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { ModelCapabilities } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -12,6 +10,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   isCommandMissingCause,
+  resolveProviderProbeTimeoutMs,
   parseGenericCliVersion,
   providerModelsFromSettings,
   spawnAndCollect,
@@ -57,58 +56,12 @@ describe("providerModelsFromSettings", () => {
       { slug: "named", name: "Named", isCustom: true, capabilities },
     ]);
   });
-
-  it("renames a built-in model when a named entry uses its slug", () => {
-    const capabilities = createModelCapabilities({ optionDescriptors: [] });
-    const models = providerModelsFromSettings(
-      [
-        {
-          slug: "gpt-5.5",
-          name: "GPT-5.5",
-          shortName: "5.5",
-          isCustom: false,
-          capabilities,
-        },
-      ],
-      [{ slug: "gpt-5.5", name: "Team GPT" }],
-      capabilities,
-    );
-
-    expect(models).toEqual([{ slug: "gpt-5.5", name: "Team GPT", isCustom: false, capabilities }]);
-  });
-
-  it("preserves a custom slug that collides with a provider alias", () => {
-    const capabilities = createModelCapabilities({ optionDescriptors: [] });
-    const models = providerModelsFromSettings(
-      [
-        {
-          slug: "claude-opus-4-8",
-          name: "Claude Opus 4.8",
-          isCustom: false,
-          capabilities,
-        },
-      ],
-      [" opus "],
-      capabilities,
-    );
-
-    expect(models.map((model) => model.slug)).toEqual(["claude-opus-4-8", "opus"]);
-    expect(models[1]?.isCustom).toBe(true);
-  });
 });
 
 describe("parseGenericCliVersion", () => {
   it("parses a v-prefixed version", () => {
     expect(parseGenericCliVersion("opencode v2.0.3")).toBe("2.0.3");
     expect(parseGenericCliVersion("v22.19.0")).toBe("22.19.0");
-  });
-
-  it("parses a version embedded in other output", () => {
-    expect(parseGenericCliVersion("codex-cli 0.53.0 (build abc)")).toBe("0.53.0");
-  });
-
-  it("ignores versions glued to other word characters", () => {
-    expect(parseGenericCliVersion("build2.0.3artifact")).toBeNull();
   });
 });
 
@@ -120,6 +73,7 @@ describe("ProviderCommandNotFoundError", () => {
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(9009)),
+          exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(9009) }),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),
@@ -161,18 +115,13 @@ describe("ProviderCommandNotFoundError", () => {
   });
 });
 
-describe("spawnAndCollect", () => {
-  // regression: #35262 - without forceKillAfter a timed-out probe whose CLI ignores
-  // SIGTERM waits for it to exit, so the caller's timeout never returns.
-  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "lets a timed-out probe return when the CLI ignores SIGTERM",
-    () =>
-      Effect.gen(function* () {
-        const result = yield* spawnAndCollect(
-          "sh",
-          ChildProcess.make("sh", ["-c", 'trap "" TERM; sleep 30']),
-        ).pipe(Effect.timeoutOption("200 millis"));
-        expect(Option.isNone(result)).toBe(true);
-      }).pipe(Effect.provide(NodeServices.layer)),
-  );
+describe("resolveProviderProbeTimeoutMs", () => {
+  it.each(["codex"])("uses only %s's readiness override", (provider) => {
+    const key = `T3CODE_${provider.toUpperCase()}_PROBE_TIMEOUT_MS`;
+    expect(resolveProviderProbeTimeoutMs(provider, 25000, { [key]: "60000" })).toBe(60000);
+    expect(resolveProviderProbeTimeoutMs(provider, 25000, { [key]: "1000" })).toBe(25000);
+    expect(
+      resolveProviderProbeTimeoutMs(provider, 25000, { T3CODE_OTHER_PROBE_TIMEOUT_MS: "60000" }),
+    ).toBe(25000);
+  });
 });

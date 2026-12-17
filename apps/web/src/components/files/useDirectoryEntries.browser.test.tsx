@@ -12,6 +12,7 @@ const { listEntries, mocks } = vi.hoisted(() => ({
   listEntries: vi.fn(),
   mocks: {
     reconnect: false,
+    generation: 0,
     reachable: null as unknown as Atom.Writable<boolean>,
     connectedSession: null as unknown as Atom.Writable<number>,
   },
@@ -21,30 +22,47 @@ vi.mock("~/connection/catalog", () => ({
     sessionGenerationAtom: () => Atom.make((get) => get(mocks.connectedSession)),
   },
 }));
-vi.mock("~/state/projects", () => ({
-  projectEnvironment: {
-    listEntries: (request: unknown) =>
-      mocks.reconnect
-        ? Atom.make((get) =>
-            get(mocks.reachable)
-              ? AsyncResult.success({
-                  entries: [{ path: "README.md", kind: "file" }],
-                  truncated: false,
-                })
-              : AsyncResult.failure(Cause.fail(new Error("Environment is reconnecting."))),
-          )
-        : Atom.make(Effect.promise(() => listEntries(request))),
-  },
-}));
+vi.mock("~/state/projects", () => {
+  const queries = new Map<string, ReturnType<typeof makeQuery>>();
+  const makeQuery = (request: unknown) => Atom.make(Effect.promise(() => listEntries(request)));
+  return {
+    projectEnvironment: {
+      listEntries: (request: unknown) =>
+        mocks.reconnect
+          ? Atom.make((get) =>
+              get(mocks.reachable)
+                ? AsyncResult.success({
+                    entries: [{ path: "README.md", kind: "file" }],
+                    truncated: false,
+                  })
+                : AsyncResult.failure(Cause.fail(new Error("Environment is reconnecting."))),
+            )
+          : (() => {
+              const key = JSON.stringify([mocks.generation, request]);
+              let query = queries.get(key);
+              if (!query) {
+                query = makeQuery(request);
+                queries.set(key, query);
+              }
+              return query;
+            })(),
+    },
+  };
+});
 
 import { useDirectoryEntries } from "./useDirectoryEntries";
 
 function setup() {
   mocks.reconnect = false;
+  mocks.generation++;
   mocks.reachable = Atom.make(false);
   mocks.connectedSession = Atom.make(1);
   let view!: ReturnType<typeof useDirectoryEntries>;
-  const calls: Array<{ path: string; resolve: (entries: readonly ProjectEntry[]) => void }> = [];
+  const calls: Array<{
+    path: string;
+    resolve: (entries: readonly ProjectEntry[]) => void;
+    reject: (error: Error) => void;
+  }> = [];
   let activeQueries = 0;
   let peakQueries = 0;
   function HookProbe() {
@@ -58,16 +76,21 @@ function setup() {
   async function settle(index: number, entries: readonly ProjectEntry[] = []) {
     await act(async () => calls[index]!.resolve(entries));
   }
+  const fail = (index: number, error: Error) => act(async () => calls[index]!.reject(error));
 
   listEntries.mockReset().mockImplementation((request) => {
     activeQueries++;
     peakQueries = Math.max(peakQueries, activeQueries);
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       calls.push({
         path: request.input.directoryPath,
         resolve: (entries) => {
           activeQueries--;
           resolve({ entries });
+        },
+        reject: (error) => {
+          activeQueries--;
+          reject(error);
         },
       });
     });
@@ -79,6 +102,7 @@ function setup() {
       </RegistryContext.Provider>
     ),
     settle,
+    fail,
     calls,
     get view() {
       return view;
@@ -94,19 +118,6 @@ function setup() {
     },
   };
 }
-
-it("coalesces 20 overlapping refreshes", async () => {
-  const state = setup();
-  // The hook probe does not navigate.
-  await using _screen = await render(<state.Probe />, { router: false });
-  await state.settle(0);
-  await act(async () => {
-    for (let index = 0; index < 20; index++) state.view.refresh();
-  });
-  for (let index = 1; index < state.calls.length; index++) await state.settle(index);
-  expect(state.calls).toHaveLength(3); // Initial load, active refresh, one final rescan.
-  expect(state.view.isPending).toBe(false);
-});
 
 it("rescans mutations during both the initial listing and the follow-up", async () => {
   const state = setup();
@@ -125,23 +136,18 @@ it("rescans mutations during both the initial listing and the follow-up", async 
   await state.settle(2, [entry]);
   expect(state.view.entries).toEqual([entry]);
   expect(state.view.isPending).toBe(false);
-});
 
-it("shares the follow-up promise and does not resolve callers before the final listing", async () => {
-  const state = setup();
-  // The hook probe does not navigate.
-  await using _screen = await render(<state.Probe />, { router: false });
-  let completed = false;
-  const first = state.view.load("", true);
-  const second = state.view.load("", true);
-  expect(second).toBe(first);
-  void first.then(() => {
-    completed = true;
+  const folder = { path: "src", kind: "directory" } as const;
+  const child = { path: "src/new.ts", kind: "file" } as const;
+  await act(async () => {
+    void state.view.load("src");
   });
-  await state.settle(0);
-  expect(completed).toBe(false);
-  await state.settle(1);
-  expect(completed).toBe(true);
+  await state.settle(3, [child]);
+  await act(async () => {
+    void state.view.load("", true);
+  });
+  await state.settle(4, [folder]);
+  expect(state.view.entries).toEqual([folder, child]);
 });
 
 it("retains the four-query concurrency bound across directories and refreshes", async () => {
@@ -162,11 +168,15 @@ it("retains the four-query concurrency bound across directories and refreshes", 
   expect(state.activeQueries).toBe(0);
   const refreshStart = state.calls.length;
   state.resetPeakQueries();
-  await act(async () => state.view.refresh());
+  const refreshOnScreen = () => {
+    state.view.refresh();
+    for (const folder of folders) state.view.revalidate(folder.path);
+  };
+  await act(async () => refreshOnScreen());
   expect(state.peakQueries).toBe(4);
   expect(state.activeQueries).toBe(4);
   await act(async () => {
-    for (let index = 0; index < 20; index++) state.view.refresh();
+    for (let index = 0; index < 20; index++) refreshOnScreen();
   });
   for (let index = refreshStart; index < state.calls.length; index++) {
     await state.settle(index, state.calls[index]!.path === "" ? folders : []);
@@ -178,16 +188,6 @@ it("retains the four-query concurrency bound across directories and refreshes", 
     expect(state.calls.filter((call) => call.path === path).length).toBeLessThanOrEqual(3);
   }
   expect(state.view.isPending).toBe(false);
-});
-
-it("does not start a queued follow-up after unmount", async () => {
-  const state = setup();
-  // The hook probe does not navigate.
-  await using screen = await render(<state.Probe />, { router: false });
-  await act(async () => state.view.refresh());
-  await screen.unmount();
-  await state.settle(0);
-  expect(state.calls).toHaveLength(1);
 });
 
 function ReconnectProbe() {

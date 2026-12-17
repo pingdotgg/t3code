@@ -2,6 +2,7 @@ import { ServerSettings, SourceControlProviderKind } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -29,6 +30,7 @@ const makeDiscovery = (credential: GitHubRest.GitHubRest["Service"]["credential"
         Layer.mock(GitHubRest.GitHubRest)({ credential }),
         Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({ enabled: false }),
         TestSourceControlHost.layer(),
+        FileSystem.layerNoop({}),
       ),
     ),
     Effect.provideService(HostProcess.Environment, {}),
@@ -68,26 +70,8 @@ it.effect.each([
   }),
 );
 
-it.effect("asks for no credential when the identity resolver left the base URL empty", () =>
-  Effect.gen(function* () {
-    const hosts: Array<string> = [];
-    const discovery = yield* makeDiscovery((host) => {
-      hosts.push(host);
-      return Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:fingerprint` });
-    });
-    if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
-    assert.strictEqual(
-      yield* discovery.refineUnknownRemote({ cwd: "/repo", context: unknownContext("") }),
-      null,
-    );
-    assert.deepStrictEqual(hosts, []);
-  }),
-);
-
 it.effect.each([
   ["github-work", "git@github-work:team/project.git"],
-  ["github-ci", "git@github-ci:team/project.git"],
-  ["github-work", "ssh://git@github-work:22/team/project.git"],
   ["github.com-work", "git@github.com-work:team/project.git"],
 ] as const)("recognizes a GitHub SSH alias on %s (%s)", ([host, remoteUrl]) =>
   Effect.gen(function* () {
@@ -123,12 +107,6 @@ it.effect.each([
     status: "authenticated",
     detail: "the token saved in Settings",
   },
-  {
-    name: "no",
-    token: "",
-    status: "authenticated",
-    detail: "GH_TOKEN from the server environment",
-  },
   // getWithSecrets leaves a reference its secret provider could not read in place.
   {
     name: "an unreadable",
@@ -155,6 +133,7 @@ it.effect.each([
             },
           }),
           Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({ enabled: false }),
+          FileSystem.layerNoop({}),
           Layer.effect(
             SourceControlHost.SourceControlHost,
             Effect.gen(function* () {

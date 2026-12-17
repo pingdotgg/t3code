@@ -35,7 +35,11 @@ export function useAddProjectTargets(
     .map((environment) => ({
       environmentId: environment.environmentId,
       label: environment.label,
+      pinned: environment.pinned,
       machine: resolveEnvironmentMachineKind(environment.serverConfig),
     }))
-    .toSorted((a, b) => a.label.localeCompare(b.label));
+    .toSorted((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
+    });
 }

@@ -1,4 +1,5 @@
 import type { DesktopDiscoveredSshHost } from "@t3tools/contracts";
+import { resolveEntryType } from "@t3tools/shared/directoryEntries";
 
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -8,8 +9,6 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 
 import { SshHostDiscoveryError } from "./errors.ts";
-
-const NO_HOSTS: ReadonlyArray<string> = [] as const;
 
 // Mirrors OpenSSH readconf: the keyword may be followed by one optional "=",
 // then the arguments are split like misc.c argv_split() with quotes, the
@@ -67,7 +66,7 @@ function parseSshConfigLine(line: string) {
 }
 
 function expandHomePath(input: string, homeDir: string): string {
-  return input.replace(/^~(?=$|\/|\\)/u, homeDir);
+  return input.replace(/^~(?=$|\/|\\)/u, () => homeDir);
 }
 
 const resolveSshConfigIncludePattern = Effect.fnUntraced(function* (
@@ -90,47 +89,80 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-function globToRegExp(pattern: string): RegExp {
-  return new RegExp(
-    `^${escapeRegex(pattern).replace(/\\\*/gu, ".*").replace(/\\\?/gu, ".")}$`,
-    "u",
-  );
+const utf8 = new TextEncoder();
+
+function globBytes(value: string): string {
+  return Array.from(utf8.encode(value), (byte) => String.fromCharCode(byte)).join("");
 }
 
-const expandGlob = Effect.fnUntraced(function* (pattern: string) {
+// OpenSSH matches Include globs and Host patterns on UTF-8 bytes, so `?` consumes one byte.
+function globMatcher(pattern: string): (value: string) => boolean {
+  const regex = new RegExp(
+    `^${escapeRegex(globBytes(pattern)).replace(/\\\*/gu, "[^]*").replace(/\\\?/gu, ".")}$`,
+    "u",
+  );
+  return (value) => regex.test(globBytes(value));
+}
+
+function hasGlobWildcard(value: string): boolean {
+  return value.includes("*") || value.includes("?");
+}
+
+interface IncludePath {
+  readonly path: string;
+  readonly type: FileSystem.File.Type;
+}
+
+const expandGlob = Effect.fnUntraced(function* (
+  pattern: string,
+): Effect.fn.Return<
+  ReadonlyArray<IncludePath>,
+  PlatformError.PlatformError,
+  FileSystem.FileSystem | Path.Path
+> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  if (!pattern.includes("*") && !pattern.includes("?")) {
-    return (yield* fs.exists(pattern)) ? [pattern] : NO_HOSTS;
+  if (!hasGlobWildcard(pattern)) {
+    return [{ path: pattern, type: "Unknown" }];
   }
 
-  const directory = path.dirname(pattern);
+  const directoryPattern = path.dirname(pattern);
   const basePattern = path.basename(pattern);
-  if (!(yield* fs.exists(directory))) {
-    return NO_HOSTS;
-  }
+  const directoryIsGlob = hasGlobWildcard(directoryPattern);
+  const directories = yield* expandGlob(directoryPattern);
 
-  const matcher = globToRegExp(basePattern);
-  const entries = yield* fs.readDirectory(directory);
-  const matchedPaths: string[] = [];
-  for (const entry of entries) {
-    if (entry.startsWith(".") && !basePattern.startsWith(".")) continue;
-    if (!matcher.test(entry)) {
-      continue;
-    }
-    const entryPath = path.join(directory, entry);
-    if (yield* fs.exists(entryPath)) {
-      matchedPaths.push(entryPath);
+  const matches = globMatcher(basePattern);
+  const matchedPaths: IncludePath[] = [];
+  for (const { path: directory, type } of directories) {
+    const kind = yield* resolveEntryType(fs, directory, type).pipe(
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+    );
+    if (kind !== "Directory") continue;
+    // Like OpenSSH's glob, a wildcard-matched directory we cannot read matches nothing.
+    const entries = directoryIsGlob
+      ? yield* fs.readDirectoryEntries(directory).pipe(Effect.orElseSucceed(() => []))
+      : yield* fs.readDirectoryEntries(directory);
+    for (const { name, type } of entries) {
+      if (name.startsWith(".") && !basePattern.startsWith(".")) continue;
+      if (!matches(name)) continue;
+      matchedPaths.push({ path: path.join(directory, name), type });
     }
   }
-  return matchedPaths.toSorted();
+  // OpenSSH's glob sorts matches by UTF-8 bytes, not UTF-16 code units.
+  return matchedPaths.toSorted((left, right) => {
+    const leftBytes = globBytes(left.path);
+    const rightBytes = globBytes(right.path);
+    return leftBytes < rightBytes ? -1 : leftBytes > rightBytes ? 1 : 0;
+  });
 });
 
 type HostCondition = ReadonlyArray<string> | null;
 
-interface HostNameRule {
+interface HostRule {
   readonly conditions: ReadonlyArray<HostCondition>;
-  readonly hostname: string | null;
+  // null: an unreadable Include that may set any directive.
+  readonly directive: "hostname" | "port" | null;
+  readonly value: string | null;
 }
 
 function matchesHostPatterns(alias: string, patterns: ReadonlyArray<string>): boolean {
@@ -140,7 +172,7 @@ function matchesHostPatterns(alias: string, patterns: ReadonlyArray<string>): bo
     const hostPattern = negated ? pattern.slice(1) : pattern;
     const matches =
       hostPattern === "*" ||
-      (hasSshPattern(hostPattern) ? globToRegExp(hostPattern).test(alias) : hostPattern === alias);
+      (hasSshPattern(hostPattern) ? globMatcher(hostPattern)(alias) : hostPattern === alias);
     if (!matches) continue;
     if (negated) return false;
     matched = true;
@@ -148,39 +180,59 @@ function matchesHostPatterns(alias: string, patterns: ReadonlyArray<string>): bo
   return matched;
 }
 
-function resolveConfiguredHostname(alias: string, rules: ReadonlyArray<HostNameRule>) {
-  for (const { conditions, hostname } of rules) {
+function resolveConfiguredValue(
+  alias: string,
+  directive: "hostname" | "port",
+  rules: ReadonlyArray<HostRule>,
+) {
+  for (const rule of rules) {
     if (
-      conditions.some((condition) => condition !== null && !matchesHostPatterns(alias, condition))
+      (rule.directive !== null && rule.directive !== directive) ||
+      rule.conditions.some(
+        (condition) => condition !== null && !matchesHostPatterns(alias, condition),
+      )
     ) {
       continue;
     }
     // SSH takes the first value; an uncertain earlier value blocks later fallbacks.
-    if (conditions.includes(null) || hostname === null) return null;
-    if (/%(?!h)/u.test(hostname) || hostname.includes("$")) return null;
-    return hostname.replaceAll("%h", alias);
+    if (rule.conditions.includes(null) || rule.value === null) return null;
+    return rule.value;
   }
-  return null;
+  return undefined;
+}
+
+function resolveConfiguredHostname(alias: string, rules: ReadonlyArray<HostRule>) {
+  const hostname = resolveConfiguredValue(alias, "hostname", rules) ?? null;
+  if (hostname === null || /%(?!h)/u.test(hostname) || hostname.includes("$")) return null;
+  return hostname.replaceAll("%h", alias);
+}
+
+// "*" when the port is uncertain, so the alias still covers every known_hosts port.
+function resolveConfiguredPort(alias: string, rules: ReadonlyArray<HostRule>) {
+  const port = resolveConfiguredValue(alias, "port", rules);
+  return port === undefined ? "22" : (port ?? "*");
 }
 
 const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
-  filePath: string,
+  file: IncludePath,
   visited: Set<string>,
   homeDir: string,
   aliases: Set<string>,
-  hostNameRules: Array<HostNameRule>,
+  hostNameRules: Array<HostRule>,
   inheritedConditions: ReadonlyArray<HostCondition>,
 ): Effect.fn.Return<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const resolvedPath = path.resolve(filePath);
+  const resolvedPath = path.resolve(file.path);
   if (visited.has(resolvedPath)) {
     // Read each file once, but never reuse its rules under a different Include context.
-    hostNameRules.push({ conditions: inheritedConditions, hostname: null });
+    hostNameRules.push({ conditions: inheritedConditions, directive: null, value: null });
     return;
   }
-  if (!(yield* fs.exists(resolvedPath))) return;
-  if ((yield* fs.stat(resolvedPath)).type === "Directory") return;
+  const kind = yield* resolveEntryType(fs, resolvedPath, file.type).pipe(
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+  );
+  if (kind === undefined || kind === "Directory") return;
   visited.add(resolvedPath);
 
   const directory = path.dirname(resolvedPath);
@@ -201,10 +253,21 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
     } else if (directive === "match") {
       condition = null;
     } else if (directive === "hostname") {
-      hostNameRules.push({ conditions, hostname: args?.length === 1 ? args[0]! : null });
+      hostNameRules.push({
+        conditions,
+        directive: "hostname",
+        value: args?.length === 1 ? args[0]! : null,
+      });
+    } else if (directive === "port") {
+      const port = args?.length === 1 ? Number(args[0]) : Number.NaN;
+      hostNameRules.push({
+        conditions,
+        directive: "port",
+        value: Number.isInteger(port) && port >= 1 && port <= 65535 ? String(port) : null,
+      });
     } else if (directive === "include") {
       if (args === null) {
-        hostNameRules.push({ conditions, hostname: null });
+        hostNameRules.push({ conditions, directive: null, value: null });
         continue;
       }
       for (const includePattern of args) {
@@ -215,10 +278,9 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
         );
         if (
           /%|\$\{|\[/u.test(includePattern) ||
-          (includePattern.startsWith("~") && !/^~(?=$|\/|\\)/u.test(includePattern)) ||
-          hasSshPattern(path.dirname(resolvedPattern))
+          (includePattern.startsWith("~") && !/^~(?=$|\/|\\)/u.test(includePattern))
         ) {
-          hostNameRules.push({ conditions, hostname: null });
+          hostNameRules.push({ conditions, directive: null, value: null });
           continue;
         }
         const includedPaths = yield* expandGlob(resolvedPattern);
@@ -270,11 +332,9 @@ export function parseKnownHosts(raw: string): ReadonlyArray<KnownHost> {
       continue;
     }
 
-    const withoutMarker = trimmed.startsWith("@")
-      ? trimmed.split(/\s+/u).slice(1).join(" ")
-      : trimmed;
+    const withoutMarker = trimmed.replace(/^@cert-authority\s+/u, "");
     const [hostField = ""] = withoutMarker.split(/\s+/u);
-    if (hostField.length === 0 || hostField.startsWith("|")) {
+    if (hostField.length === 0 || hostField.startsWith("|") || hostField.startsWith("@")) {
       continue;
     }
 
@@ -321,9 +381,9 @@ export const discoverSshHosts = Effect.fnUntraced(
 
     const sshDirectory = path.join(homeDir, ".ssh");
     const configAliases = new Set<string>();
-    const hostNameRules: Array<HostNameRule> = [];
+    const hostNameRules: Array<HostRule> = [];
     yield* collectSshConfigAliasesFromFile(
-      path.join(sshDirectory, "config"),
+      { path: path.join(sshDirectory, "config"), type: "Unknown" },
       new Set<string>(),
       homeDir,
       configAliases,
@@ -333,10 +393,15 @@ export const discoverSshHosts = Effect.fnUntraced(
     const knownHosts = yield* readKnownHosts(path.join(sshDirectory, "known_hosts"));
     const discovered = new Map<string, DesktopDiscoveredSshHost>();
 
-    const configuredHostnames = new Set<string>();
+    const configuredNames = new Set<string>();
+    const configuredDestinations = new Set<string>();
     for (const alias of configAliases) {
       const hostname = resolveConfiguredHostname(alias, hostNameRules);
-      if (hostname !== null) configuredHostnames.add(hostname.toLowerCase());
+      const port = resolveConfiguredPort(alias, hostNameRules);
+      for (const name of hostname === null ? [alias] : [alias, hostname]) {
+        configuredNames.add(name.toLowerCase());
+        configuredDestinations.add(`${name.toLowerCase()}\u0000${port}`);
+      }
       discovered.set(alias, {
         alias,
         hostname: hostname ?? alias,
@@ -347,7 +412,14 @@ export const discoverSshHosts = Effect.fnUntraced(
     }
 
     for (const { hostname, port } of knownHosts) {
-      if (discovered.has(hostname) || configuredHostnames.has(hostname.toLowerCase())) {
+      const name = hostname.toLowerCase();
+      // A port-less entry connects as `ssh <host>`, so a matching alias's Port applies to it.
+      if (
+        port === null
+          ? configuredNames.has(name)
+          : configuredDestinations.has(`${name}\u0000${port}`) ||
+            configuredDestinations.has(`${name}\u0000*`)
+      ) {
         continue;
       }
       discovered.set(`${hostname}\u0000${port ?? ""}`, {

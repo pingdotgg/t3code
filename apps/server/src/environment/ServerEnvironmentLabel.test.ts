@@ -17,6 +17,7 @@ const neverExits = ChildProcessSpawner.make(() =>
     ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(1),
       exitCode: Effect.never,
+      exitStatus: Effect.never,
       isRunning: Effect.succeed(true),
       kill: () => Effect.void,
       unref: Effect.succeed(Effect.void),
@@ -48,5 +49,27 @@ it.effect("falls back to the hostname when hostnamectl never answers", () =>
     );
     yield* TestClock.adjust("5 seconds");
     assert.equal(yield* Fiber.join(label), "devbox");
+  }),
+);
+
+it.effect("decodes systemd escapes in a double-quoted PRETTY_HOSTNAME", () =>
+  Effect.gen(function* () {
+    const label = yield* resolveServerEnvironmentLabel({ cwdBaseName: "project" }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Hostname, "devbox"),
+      Effect.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({
+            exists: () => Effect.succeed(true),
+            readFileString: () =>
+              Effect.succeed('PRETTY_HOSTNAME="Bob\\"s \\\\ \\`box\\` \\$HOME"\n'),
+          }),
+          ProcessRunner.layer.pipe(
+            Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, neverExits)),
+          ),
+        ),
+      ),
+    );
+    assert.equal(label, 'Bob"s \\ `box` $HOME');
   }),
 );

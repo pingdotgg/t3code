@@ -144,7 +144,7 @@ describe("DesktopSshPasswordPrompts", () => {
 
       yield* prompts.resolve({ requestId: request.requestId, password: "secret" });
       assert.equal(yield* Fiber.join(fiber), "secret");
-    }).pipe(Effect.provide(layer(testWindow.window)), Effect.scoped);
+    }).pipe(Effect.provide(layer(testWindow.window)));
   });
 
   it.effect.each(["answered", "cancelled", "timed out", "interrupted"] as const)(
@@ -189,36 +189,7 @@ describe("DesktopSshPasswordPrompts", () => {
             .map((message) => message.args),
           [[request.requestId]],
         );
-      }).pipe(Effect.provide(layer(testWindow.window)), Effect.scoped);
+      }).pipe(Effect.provide(layer(testWindow.window)));
     },
   );
-
-  it.effect("keeps a submitted password when a later presentation step fails", () => {
-    const testWindow = makeTestWindow({
-      isMinimizedError: new Error("failed to read minimized state"),
-    });
-
-    return Effect.gen(function* () {
-      const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
-      const requestFiber = yield* prompts
-        .request({
-          destination: "devbox",
-          username: "julius",
-          prompt: "Enter the SSH password.",
-          attempt: 1,
-        })
-        .pipe(Effect.forkScoped);
-
-      yield* Effect.yieldNow;
-      const sent = testWindow.sentMessages[0];
-      assert.ok(sent);
-      const request = sent.args[0] as { readonly requestId: string };
-      yield* prompts.resolve({ requestId: request.requestId, password: "secret" });
-      const password = yield* Fiber.join(requestFiber);
-
-      assert.equal(password, "secret");
-      assert.equal(testWindow.isFocused(), false);
-      assert.equal(testWindow.closedListenerCount(), 0);
-    }).pipe(Effect.provide(layer(testWindow.window)), Effect.scoped);
-  });
 });

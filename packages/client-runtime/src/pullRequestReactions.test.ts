@@ -1,7 +1,10 @@
-import type { PullRequestReaction, PullRequestReactionContent } from "@t3tools/contracts";
+import { type PullRequestReaction, type PullRequestReactionContent } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyPendingPullRequestReactions } from "./pullRequestReactions.ts";
+import {
+  applyPendingPullRequestReactions,
+  retainPendingPullRequestReactions,
+} from "./pullRequestReactions.ts";
 
 function reaction(overrides: Partial<PullRequestReaction> = {}): PullRequestReaction {
   return {
@@ -14,9 +17,8 @@ function reaction(overrides: Partial<PullRequestReaction> = {}): PullRequestReac
 }
 
 describe("pending reactions", () => {
-  const pending = (
-    entries: ReadonlyArray<readonly [PullRequestReactionContent, boolean]>,
-  ): ReadonlyMap<PullRequestReactionContent, boolean> => new Map(entries);
+  const pending = (entries: ReadonlyArray<readonly [PullRequestReactionContent, boolean]>) =>
+    new Map(entries.map(([content, reacted]) => [content, { reacted }] as const));
 
   it("adds a reaction nobody had yet, in picker order", () => {
     const applied = applyPendingPullRequestReactions(
@@ -50,11 +52,16 @@ describe("pending reactions", () => {
     ).toEqual([]);
   });
 
-  it("ignores a pending state the host has already caught up with", () => {
-    const reactions = [reaction({ count: 3, viewerHasReacted: true })];
-    expect(applyPendingPullRequestReactions(reactions, pending([["heart", true]]))).toEqual(
-      reactions,
+  it("keeps only unsaved toggles the host has not reported yet", () => {
+    const retained = retainPendingPullRequestReactions(
+      [reaction({ viewerHasReacted: true }), reaction({ content: "rocket" })],
+      new Map([
+        ["heart", { reacted: true }],
+        ["rocket", { reacted: true }],
+        ["eyes", { reacted: true, saved: true }],
+        ["laugh", { reacted: false }],
+      ]),
     );
-    expect(applyPendingPullRequestReactions([], pending([["heart", false]]))).toEqual([]);
+    expect([...retained]).toEqual([["rocket", { reacted: true }]]);
   });
 });

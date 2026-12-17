@@ -9,17 +9,32 @@ interface SourceFileWithParseDiagnostics extends ts.SourceFile {
   readonly parseDiagnostics: ReadonlyArray<ts.Diagnostic>
 }
 
+const writeTsconfig = (
+  cwd: string,
+  { file = "tsconfig.json", include = ["src/**/*.ts"], lib = false }: {
+    readonly file?: string
+    readonly include?: ReadonlyArray<string>
+    readonly lib?: boolean
+  } = {}
+) =>
+  fs.writeFileSync(
+    path.join(cwd, file),
+    JSON.stringify({
+      compilerOptions: {
+        module: "NodeNext",
+        moduleResolution: "NodeNext",
+        target: "ES2022",
+        ...(lib ? { lib: ["ES2022"] } : { noLib: true })
+      },
+      include
+    })
+  )
+
 const stabilityResult = (tag: string) => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-stability-"))
   try {
     fs.mkdirSync(path.join(cwd, "src"))
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd)
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({
@@ -67,13 +82,7 @@ const missingStabilityDiagnostics = (files: Record<string, string>, moduleStabil
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-require-stability-"))
   try {
     fs.mkdirSync(path.join(cwd, "src"))
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd)
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({ name: "@effect/sample", type: "module", exports: { "./*": "./src/*.ts" } })
@@ -115,7 +124,7 @@ const signatureParseDiagnostics = (signature: string): ReadonlyArray<string> =>
   ) as SourceFileWithParseDiagnostics)
     .parseDiagnostics.map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"))
 
-describe("jsdocs", () => {
+describe("jsdocs", { concurrent: false }, () => {
   it("parses a raw JSDoc block", () => {
     const result = parseJSDoc(`/**
  * Creates a value.
@@ -271,13 +280,7 @@ export const value = 1
     try {
       const packageRoot = path.join(cwd, "packages/atom/vue")
       fs.mkdirSync(path.join(packageRoot, "src"), { recursive: true })
-      fs.writeFileSync(
-        path.join(cwd, config.tsconfig),
-        JSON.stringify({
-          compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-          include: ["packages/**/src/**/*.ts"]
-        })
-      )
+      writeTsconfig(cwd, { file: config.tsconfig, include: ["packages/**/src/**/*.ts"] })
       fs.writeFileSync(
         path.join(packageRoot, "package.json"),
         JSON.stringify({ name: "@effect/atom-vue", type: "module", exports: { ".": "./src/index.ts" } })
@@ -382,13 +385,7 @@ export const value = 1
   it("refreshes extracted docs after a source change", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-"))
     fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd)
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({
@@ -447,13 +444,7 @@ export const makeValue = () => 1
   it("stores a stable input hash for cache checks", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-"))
     fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd)
     fs.writeFileSync(
       path.join(cwd, "jsdocs.config.json"),
       JSON.stringify({
@@ -508,13 +499,7 @@ export const makeValue = () => 1
   it("extracts typechecker signatures for top-level functions", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-"))
     fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd, { lib: true })
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({
@@ -844,13 +829,7 @@ export { _try as try }`
   it("stores valid top-of-file module JSDoc", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-"))
     fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd)
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({
@@ -910,13 +889,7 @@ export const makeValue = () => 1
   it("does not treat the first exported declaration JSDoc as module JSDoc", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-"))
     fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd)
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({
@@ -958,13 +931,7 @@ export const makeValue = () => 1
   it("flags inline links that TypeScript does not bind", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-"))
     fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd)
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({
@@ -1013,13 +980,7 @@ export const makeValue = () => 1
   it("flags module JSDoc tag, example, and public @see diagnostics", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-"))
     fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd)
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({
@@ -1078,13 +1039,7 @@ export const makeValue = () => 1
   it("flags @see links to targets without public JSDoc", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-"))
     fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd)
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({
@@ -1146,13 +1101,7 @@ export const useHidden = () => undefined
   it("resolves @see links through TypeScript symbols before local-name lookup", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-"))
     fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd)
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({
@@ -1240,13 +1189,7 @@ export const makeReducer = () => Reducer
   it("flags @see links to targets outside the public JSDoc API model", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-"))
     fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd)
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({
@@ -1306,13 +1249,7 @@ export const useHidden = () => Hidden
   it("keeps valid APIs from files with diagnostics for @see resolution", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-"))
     fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd)
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({
@@ -1397,13 +1334,7 @@ export const useTarget = () => Foo.Target
   it("resolves @see links to aliased export specifiers", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-"))
     fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd, { lib: true })
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({
@@ -1474,13 +1405,7 @@ export const Tuple = Array
   it("accepts @stability unstable on module, member, and namespace docs", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jsdocs-"))
     fs.mkdirSync(path.join(cwd, "src"), { recursive: true })
-    fs.writeFileSync(
-      path.join(cwd, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
-        include: ["src/**/*.ts"]
-      })
-    )
+    writeTsconfig(cwd)
     fs.writeFileSync(
       path.join(cwd, "package.json"),
       JSON.stringify({

@@ -1,0 +1,92 @@
+import { EnvironmentId, ThreadId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { expect, it, vi } from "vite-plus/test";
+
+import { render, type Screen } from "../../../test/render";
+
+const { read, toast } = vi.hoisted(() => ({
+  read: vi.fn<(input: unknown) => Promise<unknown>>(),
+  toast: vi.fn(),
+}));
+
+const childEnvironmentId = EnvironmentId.make("child-environment");
+const childThreadId = ThreadId.make("child-thread");
+const parentEnvironmentId = EnvironmentId.make("parent-environment");
+// The panel reads only identity, lineage and delegation from the current thread.
+const child = {
+  id: childThreadId,
+  title: "Child",
+  lineage: { rootThreadId: childThreadId, parentThreadId: null, relationshipToParent: null },
+  forkedFrom: null,
+  delegatedFrom: {
+    environmentId: parentEnvironmentId,
+    threadId: ThreadId.make("parent-thread"),
+    title: "Parent",
+  },
+} as Partial<OrchestrationV2ThreadShell> as OrchestrationV2ThreadShell;
+
+vi.mock(import("../../state/orchestration"), async (original) => {
+  const Effect = await import("effect/Effect");
+  type Reply =
+    | { readonly _tag: "Success"; readonly value: unknown }
+    | { readonly _tag: "Failure"; readonly cause: Cause.Cause<Error> };
+  return {
+    ...(await original()),
+    threadTitlesRead: {
+      label: "thread-titles-read",
+      run: (_registry: unknown, input: unknown) =>
+        Effect.promise(() => read(input) as Promise<Reply>).pipe(
+          Effect.flatMap((reply) =>
+            reply._tag === "Success" ? Effect.succeed(reply.value) : Effect.failCause(reply.cause),
+          ),
+        ),
+    } as never,
+  };
+});
+vi.mock(import("../../state/entities"), async (original) => ({
+  ...(await original()),
+  useThreadProjection: () => null,
+  useThreadRelationshipShells: () => [child],
+  // The parent is absent from this client's shell, as for a parent never loaded here.
+  useQuietThreadShell: () => null,
+}));
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  useEnvironment: (() => ({ label: "Linked" })) as never,
+}));
+vi.mock(import("../ui/toast"), async (original) => {
+  const actual = await original();
+  return { ...actual, toastManager: { ...actual.toastManager, add: toast } };
+});
+
+import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
+
+const childPath = `/${childEnvironmentId}/${childThreadId}`;
+const parentPath = `/${parentEnvironmentId}/parent-thread`;
+
+const live = { _tag: "Success", value: { "parent-thread": "Parent" } };
+
+// Renders the child's panel; each read of its parent answers with the next of `replies`.
+function renderChild(...replies: ReadonlyArray<unknown>) {
+  read.mockReset();
+  for (const reply of replies) read.mockImplementationOnce(async () => reply);
+  toast.mockReset();
+  return render(
+    <ThreadRelationshipsPanel
+      environmentId={childEnvironmentId}
+      threadId={childThreadId}
+      showLineage
+      showSideChats={false}
+    />,
+    { router: childPath },
+  );
+}
+
+const parentRow = (screen: Screen) => screen.getByRole("button", { name: /Parent/ });
+
+it("opens a remote parent this client has not loaded", async () => {
+  await using screen = await renderChild(live);
+  await parentRow(screen).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(parentPath));
+  expect(toast).not.toHaveBeenCalled();
+});
