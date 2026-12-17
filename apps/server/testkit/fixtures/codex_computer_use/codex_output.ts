@@ -10,13 +10,11 @@ export function assertCodexComputerUseOutput(
 ) {
   assertBaseProjection({ result, transcript, runCount: 1, runStatuses: ["completed"] });
   const projection = projectionFor(result, transcript.scenario);
-  const approvals = projection.turnItems.filter((item) => item.type === "approval_request");
-  assert.lengthOf(approvals, 1);
-  assert.isTrue(approvals[0]?.options?.some((option) => option.decision === "acceptForSession"));
-  assert.lengthOf(projection.runtimeRequests, 1);
-  assert.deepInclude(projection.runtimeRequests[0], {
-    kind: "mcp-elicitation",
-    status: "resolved",
-    decision: "acceptForSession",
-  });
+  assert.isEmpty(projection.runtimeRequests);
+  assert.isFalse(projection.turnItems.some((item) => item.type === "approval_request"));
+  const calls = projection.nodes.filter((node) => node.kind === "tool_call");
+  assert.deepEqual(
+    calls.map((node) => node.status),
+    ["completed", "completed", "completed"],
+  );
 }
