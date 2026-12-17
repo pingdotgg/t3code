@@ -775,10 +775,13 @@ async function restoreDatabaseBackup(
   }
   const staged = `${mainTarget}.restore`;
   for (const suffix of DB_FILE_SUFFIXES) await NodeFSP.rm(`${staged}${suffix}`, { force: true });
-  // Match the live file's mode and btrfs No_COW flag, which an in-place copy used to keep.
+  // Match the live file's mode and btrfs No_COW flag, which an in-place copy used to keep. A retry
+  // finds the live file gone; the backup was copied from it into a folder that keeps the flag.
   const live = await NodeFSP.stat(mainTarget).catch(() => undefined);
-  await NodeFSP.writeFile(staged, "", { flag: "wx", mode: (live?.mode ?? 0o644) & 0o777 });
-  if (live !== undefined) await setNoCopyOnWrite(staged, await isNoCopyOnWrite(mainTarget));
+  const metadataSource = live === undefined ? mainBackup : mainTarget;
+  const { mode } = live ?? (await NodeFSP.stat(mainBackup));
+  await NodeFSP.writeFile(staged, "", { flag: "wx", mode: mode & 0o777 });
+  await setNoCopyOnWrite(staged, await isNoCopyOnWrite(metadataSource));
   // Free the trial's files before copying, so the restore needs no more space than a copy over
   // them did. The marker and the kept backup let a crash here restore again.
   const directories = new Set([NodePath.dirname(pending.dbPath), NodePath.dirname(mainTarget)]);
