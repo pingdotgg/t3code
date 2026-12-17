@@ -399,9 +399,14 @@ it("preserves MathML fractions in EPUB attachments", async () => {
           "<mtr><mtd><mn>1</mn></mtd><mtd><mn>2</mn></mtd></mtr>" +
           "<mtr><mtd/><mtd><mn>3</mn></mtd></mtr></mtable><mo>)</mo></math></th>" +
           '<td><math xmlns="http://www.w3.org/1998/Math/MathML"><mtable>' +
-          "<mtr><mtd><mtext>1 2</mtext></mtd></mtr></mtable></math></td></tr></table>" +
+          "<mtr><mtd><mtext>1 2</mtext></mtd><mtd><mtext>1, 2</mtext></mtd></mtr>" +
+          "<mtr><mtd><mtext>&quot;1, 2&quot;</mtext></mtd>" +
+          "<mtd><mtext>A, </mtext><mtable><mtr><mtd><mtext>1, 2</mtext></mtd>" +
+          "<mtd><mn>3</mn></mtd></mtr></mtable></mtd></mtr></mtable></math></td></tr></table>" +
           '<p><math xmlns="http://www.w3.org/1998/Math/MathML"><mtable><mtr>' +
-          "<mtd><mn>1</mn></mtd><mtd><mn>23</mn></mtd></mtr>" +
+          "<mtd><mtext>1; 2</mtext></mtd><mtd><mo>[</mo><mi>empty</mi><mo>]</mo>" +
+          '<mtext><script xmlns="http://www.w3.org/1999/xhtml">x</script></mtext></mtd></mtr>' +
+          "<mtr><mtd><mn>1</mn></mtd><mtd><mn>23</mn></mtd></mtr>" +
           "<mtr><mtd><mn>4</mn></mtd><mtd/></mtr></mtable></math></p>" +
           '<p>Capacity: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mn>10</mn></msup></math> values.</p>' +
           '<p>Scale: <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac></msup><mi>x</mi></math>.</p>' +
@@ -418,8 +423,10 @@ it("preserves MathML fractions in EPUB attachments", async () => {
     expect(extracted).toContain("Add 2 1/(x+4) kg.");
     expect(extracted).toContain("Choose (n, k) ways.");
     expect(extracted).toContain("10⁶ vs 106, 10⁻³, log₂16 = 4, Ca²⁺");
-    expect(extracted).toContain("A = (1, 2; [empty], 3)\t1 2");
-    expect(extracted).toContain("1\t23; 4\t[empty]");
+    expect(extracted).toContain(
+      'A = (1, 2; [empty], 3)\t1 2, "1, 2"; """1, 2""", "A, (""1, 2"", 3)"',
+    );
+    expect(extracted).toContain('"1; 2"\t"[empty]"; 1\t23; 4\t[empty]');
     expect(extracted).toContain("Capacity: 2^10 values.");
     expect(extracted).toContain("Scale: 2^(1/2) x.");
     expect(extracted).toContain("Slope: f′(x+1)^2.");
