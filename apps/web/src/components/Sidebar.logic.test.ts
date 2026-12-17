@@ -706,6 +706,22 @@ describe("Working shelf (beta)", () => {
         });
       });
 
+      it("joins a group as its last thread when dropped under its last member", () => {
+        const open: readonly SidebarListItem[] = [
+          marker("pinned-divider"),
+          heading("G"),
+          member("g1", "G"),
+          member("g2", "G"),
+          row("a", "active"),
+          row("b", "active"),
+        ];
+        // Up from below the group: the slot under g2 is the group's last place.
+        expect(resolveSidebarDropTarget(open, "b", "a")).toMatchObject({
+          group: "G",
+          activeOrder: ["g1", "g2", "b", "a"],
+        });
+      });
+
       it("offers a new thread only where one can start, and names machines when they differ", () => {
         const local = EnvironmentId.make("local");
         const remote = EnvironmentId.make("remote");
