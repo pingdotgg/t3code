@@ -64,6 +64,7 @@ vi.mock("../state/session", () => ({
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
+  readEnvironmentLowEnergyMode: () => null,
   readThreadShell: () => ({
     id: "thread",
     environmentId: "secondary",

@@ -202,6 +202,7 @@ export interface ProviderReplayLayerOptions {
   readonly recoverOnStartup?: boolean;
   readonly continueThreadsAfterServerUpdate?: boolean;
   readonly threadGroupsEnabled?: boolean;
+  readonly lowEnergyMode?: boolean;
   readonly responseStreamingMode?: ResponseStreamingMode;
   /** Server settings over the harness defaults, such as to enable a provider instance. */
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
@@ -326,6 +327,7 @@ export function layerWithRegistry<Error>(
           ...(options.threadGroupsEnabled === undefined
             ? {}
             : { threadGroupsEnabled: options.threadGroupsEnabled }),
+          ...(options.lowEnergyMode === undefined ? {} : { lowEnergyMode: options.lowEnergyMode }),
           ...options.settings,
         },
         policy.summary,

@@ -56,25 +56,31 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
     select: (location) => (location.pathname === pathname ? location.hash : ""),
   });
   const searchTarget = getSettingsSearchTargetScope(hash);
-  const agentFeedbackAvailability = searchTarget?.agentFeedbackOnly
-    ? {
-        eligibleEnvironmentIds: environments
-          .filter(
-            (environment) =>
-              environment.connection.phase === "connected" &&
-              environment.serverConfig?.environment.capabilities.agentFeedback === true,
-          )
-          .map((environment) => environment.environmentId),
-        isTargetAvailable:
-          connectedEnvironments.length > 0 &&
-          connectedEnvironments.every(
-            (environment) =>
-              environment.serverConfig?.environment.capabilities.agentFeedback === true,
-          ),
-      }
-    : null;
+  const requiredCapability = searchTarget?.agentFeedbackOnly
+    ? "agentFeedback"
+    : searchTarget?.lowEnergyOnly
+      ? "threadLowEnergy"
+      : null;
+  const capabilityAvailability =
+    requiredCapability === null
+      ? null
+      : {
+          eligibleEnvironmentIds: environments
+            .filter(
+              (environment) =>
+                environment.connection.phase === "connected" &&
+                environment.serverConfig?.environment.capabilities[requiredCapability] === true,
+            )
+            .map((environment) => environment.environmentId),
+          isTargetAvailable:
+            connectedEnvironments.length > 0 &&
+            connectedEnvironments.every(
+              (environment) =>
+                environment.serverConfig?.environment.capabilities[requiredCapability] === true,
+            ),
+        };
   const targetAvailability =
-    agentFeedbackAvailability ??
+    capabilityAvailability ??
     (searchTarget?.requiresThreadAutoSettlement
       ? getThreadAutoSettlementSearchAvailability(environments, scope)
       : null);

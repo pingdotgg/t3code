@@ -18,6 +18,7 @@ import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/threa
 import {
   AuthOrchestrationOperateScope,
   ProjectId,
+  threadLowEnergyActive,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
@@ -50,6 +51,7 @@ import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orc
 import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
+  readEnvironmentLowEnergyMode,
   readEnvironmentSupportsAutoSettleOptOut,
   readThreadShell,
   useProjects,
@@ -115,6 +117,7 @@ export function useThreadActionMenu(input: {
     pinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadLowEnergy,
     archiveThread,
     deleteThread,
     markThreadUnread,
@@ -164,6 +167,7 @@ export function useThreadActionMenu(input: {
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId, m);
     const groups = joinableGroups([thread]);
     const machineMoveTargets = readThreadMachineMoveTargets(threadRef);
+    const lowEnergyMode = readEnvironmentLowEnergyMode(threadRef.environmentId);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
     const items = buildThreadActionMenuItems(
@@ -180,6 +184,17 @@ export function useThreadActionMenu(input: {
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
+        ...(lowEnergyMode === null
+          ? {}
+          : {
+              lowEnergy: {
+                own: thread.source.lowEnergy,
+                followed: threadLowEnergyActive(
+                  { ...thread.source, lowEnergy: undefined },
+                  lowEnergyMode,
+                ),
+              },
+            }),
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
         isRegeneratingTitle,
@@ -343,6 +358,16 @@ export function useThreadActionMenu(input: {
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>
             setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
+          );
+          return;
+        case "low-energy:follow":
+        case "low-energy:on":
+        case "low-energy:off":
+          await reportFailure(m(msg("Failed to update low-energy replies")), () =>
+            setThreadLowEnergy(
+              threadRef,
+              action === "low-energy:follow" ? null : action === "low-energy:on",
+            ),
           );
           return;
         case "rename":

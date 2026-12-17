@@ -179,6 +179,11 @@ export interface SetThreadToolOverridesInput extends ThreadCommandInput {
   readonly toolOverrides: ThreadToolOverrides;
 }
 
+export interface SetThreadLowEnergyInput extends ThreadCommandInput {
+  /** Null follows the environment's `lowEnergyMode` setting again. */
+  readonly lowEnergy: boolean | null;
+}
+
 export interface SetThreadGroupInput extends ThreadCommandInput {
   readonly group: ThreadGroup | null;
   /** The group the caller saw. A thread that changed group since then rejects the edit. */
@@ -859,6 +864,17 @@ export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadTo
     });
   },
 );
+
+export const setThreadLowEnergy = Effect.fn("EnvironmentCommands.setThreadLowEnergy")(function* (
+  input: SetThreadLowEnergyInput,
+) {
+  return yield* dispatch({
+    type: "thread.low-energy.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    lowEnergy: input.lowEnergy,
+  });
+});
 
 export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(function* (
   input: SetThreadGroupInput,

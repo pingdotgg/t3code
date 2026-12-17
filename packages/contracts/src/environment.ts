@@ -156,6 +156,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadPinReorder: Schema.optionalKey(Schema.Boolean),
   threadActiveReorder: Schema.optionalKey(Schema.Boolean),
   threadAutoSettleOptOut: Schema.optionalKey(Schema.Boolean),
+  /** Serves `thread.low-energy.set` and the `lowEnergyMode` setting. */
+  threadLowEnergy: Schema.optionalKey(Schema.Boolean),
   threadProjectFromScratch: Schema.optionalKey(Schema.Boolean),
   threadMoveToProject: Schema.optionalKey(Schema.Boolean),
   threadMoveToMachine: Schema.optionalKey(Schema.Boolean),

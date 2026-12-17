@@ -57,6 +57,7 @@ import {
   setThreadRuntimeMode,
   setThreadGroup,
   setThreadToolOverrides,
+  setThreadLowEnergy,
   pinThread,
   reorderPinnedThread,
   reorderActiveThread,
@@ -445,6 +446,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setToolOverrides: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-tool-overrides",
       execute: setThreadToolOverrides,
+      scheduler,
+      concurrency,
+    }),
+    setLowEnergy: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-low-energy",
+      execute: setThreadLowEnergy,
       scheduler,
       concurrency,
     }),

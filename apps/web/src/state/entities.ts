@@ -428,6 +428,22 @@ export function readEnvironmentSupportsAutoSettleOptOut(environmentId: Environme
   );
 }
 
+/** The environment's `lowEnergyMode` setting, or null where its server has no low-energy replies. */
+export function readEnvironmentLowEnergyMode(environmentId: EnvironmentId): boolean | null {
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+  return config?.environment.capabilities.threadLowEnergy === true
+    ? config.settings.lowEnergyMode
+    : null;
+}
+
+export function useEnvironmentLowEnergyMode(environmentId: EnvironmentId | null): boolean | null {
+  const configs = useServerConfigs();
+  const config = environmentId === null ? undefined : configs.get(environmentId);
+  return config?.environment.capabilities.threadLowEnergy === true
+    ? config.settings.lowEnergyMode
+    : null;
+}
+
 /** Whether the environment's Labs → Thread groups setting is on. */
 export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId): boolean {
   return (

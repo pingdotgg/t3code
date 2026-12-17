@@ -656,6 +656,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  /** Low-energy replies for this thread. Absent: follows the `lowEnergyMode` setting. */
+  lowEnergy: Schema.optional(Schema.Boolean),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -717,6 +719,19 @@ export const isDelegatedAppThread = (
 ): boolean =>
   // MCP-launched threads store `delegatedFrom: null` at runtime, so check both absent shapes.
   thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
+
+/**
+ * Whether agents reply to this thread in low-energy style: its own choice, else the setting. A
+ * delegated thread or workflow step answers another agent, not a person, so the setting skips it.
+ */
+export const threadLowEnergyActive = (
+  thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom"> & {
+    readonly lowEnergy?: boolean | undefined;
+  },
+  lowEnergyMode: boolean,
+): boolean =>
+  thread.lowEnergy ??
+  (lowEnergyMode && !isDelegatedAppThread(thread) && thread.lineage.workflowStep !== true);
 
 /** Provider-native children cannot receive messages; T3 delegate_task children can. */
 export function isProviderNativeSubagentThread(thread: {
@@ -2775,6 +2790,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  /** Low-energy replies for this thread. Absent: follows the `lowEnergyMode` setting. */
+  lowEnergy: Schema.optional(Schema.Boolean),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
@@ -2864,6 +2881,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   tags: OrchestrationV2ThreadShell.fields.tags,
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
+  lowEnergy: OrchestrationV2ThreadShell.fields.lowEnergy,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
@@ -3674,6 +3692,13 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     toolOverrides: ThreadToolOverrides,
+  }),
+  Schema.Struct({
+    /** True or false pins the thread's low-energy replies; null follows the setting again. */
+    type: Schema.Literal("thread.low-energy.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    lowEnergy: Schema.NullOr(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pin.reorder"),

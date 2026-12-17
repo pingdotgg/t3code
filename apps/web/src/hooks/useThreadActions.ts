@@ -497,6 +497,9 @@ export function useThreadActions() {
   const setThreadAutoSettleMutation = useOrchestrationCommand(threadEnvironment.setAutoSettle, {
     reportFailure: false,
   });
+  const setThreadLowEnergyMutation = useOrchestrationCommand(threadEnvironment.setLowEnergy, {
+    reportFailure: false,
+  });
   const reorderPinnedThreadMutation = useOrchestrationCommand(threadEnvironment.reorderPin, {
     reportFailure: false,
   });
@@ -1064,6 +1067,13 @@ export function useThreadActions() {
     });
   };
 
+  /** Null follows the environment's setting again. */
+  const setThreadLowEnergy = (target: ScopedThreadRef, lowEnergy: boolean | null) =>
+    setThreadLowEnergyMutation({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, lowEnergy },
+    });
+
   const sendPin = async (target: ScopedThreadRef, opts: { orderKey?: string | null } = {}) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
@@ -1386,6 +1396,7 @@ export function useThreadActions() {
     reorderActiveThread,
     markThreadUnread,
     setThreadAutoSettle,
+    setThreadLowEnergy,
     turnThreadIntoProject: (target: ScopedThreadRef) =>
       createProjectFromThread({
         environmentId: target.environmentId,
