@@ -28,7 +28,7 @@ const baseItem = {
   updatedAt: now,
 };
 
-function workEntry(item: OrchestrationV2TurnItem) {
+function workEntry(item: OrchestrationV2TurnItem, locale?: string) {
   const [entry] = deriveTimelineEntriesFromVisibleTurnItems({
     visibleTurnItems: [
       {
@@ -40,6 +40,7 @@ function workEntry(item: OrchestrationV2TurnItem) {
       },
     ],
     optimisticMessages: [],
+    ...(locale === undefined ? {} : { locale }),
   });
   if (entry?.kind !== "work") throw new Error("Expected a work-log entry");
   return entry.entry;
@@ -80,6 +81,18 @@ describe("runtime diagnostics in the v2 work log", () => {
 
     expect(workEntryDisplayLabel(entry, undefined)).toBe("Retrying provider (2/5)");
     expect(entry.detail).toBe(`${retainedMessage} Retrying in 1.5s.`);
+  });
+
+  it("writes the retry delay with the app language's decimal separator", () => {
+    const entry = workEntry(
+      errorItem({
+        status: "running",
+        retry: { attempt: 2, maxAttempts: 5, retryDelayMs: 1_500 },
+      }),
+      "pl",
+    );
+
+    expect(entry.detail).toBe(`${retainedMessage} Retrying in 1,5s.`);
   });
 
   it("keeps a diagnostic separate from adjacent tool summaries", () => {
