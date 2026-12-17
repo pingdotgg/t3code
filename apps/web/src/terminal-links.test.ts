@@ -365,7 +365,7 @@ describe("extractTerminalLinks", () => {
       "README.md:3",
     ],
     [
-      'guide.markdown:1 error MD041/first-line-heading/first-line-h1 First line in a file should be a top-level heading [Context: "Text"]',
+      'guide.markdown:1 MD041/first-line-heading/first-line-h1 First line in a file should be a top-level heading [Context: "Text"]',
       "guide.markdown:1",
     ],
   ])("opens the Markdown file in markdownlint's %j at its line", (line, text) => {
