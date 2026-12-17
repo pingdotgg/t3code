@@ -1157,6 +1157,35 @@ describe("AcpRuntimeModel", () => {
     ]);
   });
 
+  it("drops a command derived only from rawInput when a later update clears rawInput", () => {
+    const toolCall = (fields: Partial<EffectAcpSchema.ToolCallUpdate>) => {
+      const event = parseSessionUpdateEvent({
+        sessionId: "session-1",
+        update: { sessionUpdate: "tool_call_update", toolCallId: "call-1", ...fields },
+      }).events[0];
+      if (event?._tag !== "ToolCallUpdated") throw new Error("expected a tool call update");
+      return event.toolCall;
+    };
+    const running = toolCall({
+      kind: "execute",
+      title: "Terminal",
+      status: "in_progress",
+      rawInput: { command: "echo first" },
+    });
+    const finish = (fields: Partial<EffectAcpSchema.ToolCallUpdate>) => {
+      const merged = mergeToolCallState(running, toolCall({ ...fields, status: "completed" }));
+      return [merged.command, merged.detail, merged.data.command];
+    };
+
+    expect(finish({})).toEqual(["echo first", "echo first", "echo first"]);
+    expect(finish({ rawInput: { command: "echo second" } })).toEqual([
+      "echo second",
+      "echo second",
+      "echo second",
+    ]);
+    expect(finish({ rawInput: null })).toEqual([undefined, undefined, undefined]);
+  });
+
   it("applies ACP v2 agent-owned terminal snapshots and output chunks", () => {
     const snapshot = applyAcpAgentTerminalUpdate(undefined, {
       sessionUpdate: "terminal_update",
