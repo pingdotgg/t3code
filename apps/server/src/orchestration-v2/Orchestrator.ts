@@ -8667,17 +8667,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "agent" &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
-      const waitingTurns = projection.runs.filter(
-        (run) =>
-          run.status === "queued" &&
-          run.queueHeld !== true &&
-          run.steerWhenReadyRunId === undefined,
+      const pendingRuns = projection.runs.filter(
+        (run) => run.status === "queued" && run.queueHeld !== true,
       );
       const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const queuedRuns = waitingTurns.filter((run) => run.explicitQueue !== true);
+      const queuedRuns = pendingRuns.filter((run) => run.explicitQueue !== true);
       if (
-        waitingTurns.some(
-          (run) => now - DateTime.toEpochMillis(run.requestedAt) >= QUEUED_TURN_STEER_WINDOW_MS,
+        pendingRuns.some(
+          (run) =>
+            run.steerWhenReadyRunId === undefined &&
+            now - DateTime.toEpochMillis(run.requestedAt) >= QUEUED_TURN_STEER_WINDOW_MS,
         )
       ) {
         dispatchMode = { type: "queue_after_active" };
