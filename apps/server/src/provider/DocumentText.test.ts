@@ -718,7 +718,7 @@ describe("DocumentText", () => {
           const sidecar =
             item.ext === "epub"
               ? path + "-v5.txt"
-              : item.ext === "pptx"
+              : item.ext === "pptx" || item.ext === "docx"
                 ? path + "-v6.txt"
                 : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
