@@ -270,6 +270,7 @@ describe("attachment preview classification", () => {
     ["BUILD", "", "text"],
     ["WORKSPACE", "application/octet-stream", "text"],
     ["meson.build", "", "text"],
+    ["configure.ac", "application/octet-stream", "text"],
     ["Snakefile", "application/octet-stream", "text"],
     ["defs.bzl", "", "text"],
     ["flake.nix", "", "text"],
