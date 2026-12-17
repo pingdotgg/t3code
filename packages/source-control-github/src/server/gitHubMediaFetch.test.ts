@@ -4,9 +4,12 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
+import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubMediaFetch from "./gitHubMediaFetch.ts";
+import * as GitHubQuota from "./GitHubQuota.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 
 const PR_REPOSITORY = "enterprise/private";
@@ -17,16 +20,15 @@ const makeSsoFixture = (uploadUrl: string) => {
   const rendered: Array<GitHubRest.GitHubRestInput> = [];
   const signedUrls: Array<string> = [];
   const requests: Array<{ url: string; authorization?: string; range?: string }> = [];
-  const credential = (host: string) =>
+  const credential = () =>
     Effect.sync(() => ({
-      host,
       token: Redacted.make(state.account),
       fingerprint: state.account,
       source: "gh" as const,
     }));
   const layer = Layer.mergeAll(
-    Layer.mock(GitHubCredentials.GitHubCredentials)({ get: credential }),
     Layer.mock(GitHubRest.GitHubRest)({
+      credential,
       rest: (input) =>
         Effect.sync(() => {
           rendered.push(input);
@@ -92,20 +94,16 @@ describe("GitHubMediaFetch", () => {
       expect(authorizations).toEqual([undefined, "Bearer signed-in", "Bearer signed-in"]);
     }).pipe(
       Effect.provide(
-        Layer.merge(
-          Layer.mock(GitHubRest.GitHubRest)({}),
-          Layer.mock(GitHubCredentials.GitHubCredentials)({
-            get: (host) =>
-              ++lookups === 1
-                ? Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host }))
-                : Effect.succeed({
-                    host,
-                    token: Redacted.make("signed-in"),
-                    source: "gh" as const,
-                    fingerprint: "fingerprint",
-                  }),
-          }),
-        ),
+        Layer.mock(GitHubRest.GitHubRest)({
+          credential: (host) =>
+            ++lookups === 1
+              ? Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host }))
+              : Effect.succeed({
+                  token: Redacted.make("signed-in"),
+                  source: "gh" as const,
+                  fingerprint: "fingerprint",
+                }),
+        }),
       ),
       Effect.provideService(
         HttpClient.HttpClient,
@@ -140,18 +138,14 @@ describe("GitHubMediaFetch", () => {
       ]);
     }).pipe(
       Effect.provide(
-        Layer.merge(
-          Layer.mock(GitHubRest.GitHubRest)({}),
-          Layer.mock(GitHubCredentials.GitHubCredentials)({
-            get: (host) =>
-              Effect.succeed({
-                host,
-                token: Redacted.make("signed-in"),
-                source: "gh" as const,
-                fingerprint: "fingerprint",
-              }),
-          }),
-        ),
+        Layer.mock(GitHubRest.GitHubRest)({
+          credential: () =>
+            Effect.succeed({
+              token: Redacted.make("signed-in"),
+              source: "gh" as const,
+              fingerprint: "fingerprint",
+            }),
+        }),
       ),
       Effect.provideService(
         HttpClient.HttpClient,
@@ -296,18 +290,14 @@ describe("GitHubMediaFetch", () => {
         expect(lfsChanged?.headers["content-type"]).toBe("image/png");
       }).pipe(
         Effect.provide(
-          Layer.merge(
-            Layer.mock(GitHubRest.GitHubRest)({}),
-            Layer.mock(GitHubCredentials.GitHubCredentials)({
-              get: (host) =>
-                Effect.succeed({
-                  host,
-                  token: Redacted.make("signed-in"),
-                  source: "gh" as const,
-                  fingerprint: "fingerprint",
-                }),
-            }),
-          ),
+          Layer.mock(GitHubRest.GitHubRest)({
+            credential: () =>
+              Effect.succeed({
+                token: Redacted.make("signed-in"),
+                source: "gh" as const,
+                fingerprint: "fingerprint",
+              }),
+          }),
         ),
         Effect.provideService(
           HttpClient.HttpClient,
@@ -352,6 +342,281 @@ describe("GitHubMediaFetch", () => {
         ),
         Effect.scoped,
       );
+    },
+  );
+
+  it.effect(
+    "renders a private upload through POST /markdown when direct GET answers 404 or 403",
+    () => {
+      const uploadUrl = "https://github.com/user-attachments/assets/private-upload-404";
+      const upload403 = "https://github.com/user-attachments/assets/private-upload-403";
+      const signedUrl =
+        "https://private-user-images.githubusercontent.com/1/shot.png?jwt=private-jwt";
+      const requests: Array<{
+        readonly url: string;
+        readonly method: string;
+        readonly authorization?: string;
+      }> = [];
+      let directStatus = 404;
+
+      const httpClient = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            requests.push({
+              url: request.url,
+              method: request.method,
+              ...(request.headers.authorization
+                ? { authorization: request.headers.authorization }
+                : {}),
+            });
+            if (request.url === uploadUrl || request.url === upload403) {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response("Not Found", {
+                  status: directStatus,
+                  headers: { "content-type": "text/plain; charset=utf-8" },
+                }),
+              );
+            }
+            if (request.url === "https://api.github.com/markdown") {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(`<p><img src="${signedUrl}" alt=""></p>`, {
+                  status: 200,
+                  headers: { "content-type": "text/html; charset=utf-8" },
+                }),
+              );
+            }
+            if (request.url === signedUrl) {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response("png-bytes", {
+                  status: 200,
+                  headers: { "content-type": "image/png" },
+                }),
+              );
+            }
+            return HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }));
+          }),
+        ),
+      );
+
+      const credentials = Layer.mock(GitHubCredentials.GitHubCredentials)({
+        get: (host) =>
+          Effect.succeed({
+            host,
+            token: Redacted.make("ghu_token"),
+            source: "gh" as const,
+            fingerprint: `${host}:ghu_token`,
+          }),
+        saved: () => Effect.succeedNone,
+        fingerprint: (host, token) => Effect.succeed(`${host}:${token}`),
+        invalidate: () => Effect.void,
+      });
+
+      const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
+        enabled: false,
+        token: () => Effect.succeedNone,
+        invalidate: () => Effect.void,
+      });
+
+      const restLayer = GitHubRest.layer.pipe(
+        Layer.provideMerge(credentials),
+        Layer.provideMerge(appSignedOut),
+        Layer.provideMerge(GitHubQuota.layer),
+        Layer.provideMerge(SourceControlRateLimit.layer),
+        Layer.provideMerge(httpClient),
+      );
+
+      return Effect.gen(function* () {
+        const fetchMedia = yield* GitHubMediaFetch.make;
+        const response404 = yield* fetchMedia({
+          url: uploadUrl,
+          headers: {},
+          repository: PR_REPOSITORY,
+        });
+        expect(response404?.status).toBe(200);
+        expect(requests).toEqual([
+          { url: uploadUrl, method: "GET", authorization: "Bearer ghu_token" },
+          {
+            url: "https://api.github.com/markdown",
+            method: "POST",
+            authorization: "Bearer ghu_token",
+          },
+          { url: signedUrl, method: "GET" },
+        ]);
+
+        // Also cover direct 403 on a distinct upload URL (bypassing the signed URL cache).
+        directStatus = 403;
+        const response403 = yield* fetchMedia({
+          url: upload403,
+          headers: {},
+          repository: PR_REPOSITORY,
+        });
+        expect(response403?.status).toBe(200);
+      }).pipe(Effect.provide(restLayer), Effect.scoped);
+    },
+  );
+
+  it.effect(
+    "uses the GitHub App sign-in credential when gh is not signed in, and falls back to personal when the app lacks repo access",
+    () => {
+      const appRepo = "org/app-installed";
+      const personalOnlyRepo = "org/personal-only";
+      const appUploadUrl = "https://github.com/user-attachments/assets/app-only-upload";
+      const personalUploadUrl = "https://github.com/user-attachments/assets/personal-only-upload";
+      const appSignedUrl =
+        "https://private-user-images.githubusercontent.com/1/app.png?jwt=app-jwt";
+      const personalSignedUrl =
+        "https://private-user-images.githubusercontent.com/1/personal.png?jwt=personal-jwt";
+      const rawUrl = `https://raw.githubusercontent.com/${personalOnlyRepo}/main/shot.png`;
+
+      let personalAvailable = false;
+      const seenAuth: Array<{ readonly url: string; readonly authorization?: string }> = [];
+
+      const httpClient = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            const authorization = request.headers.authorization;
+            seenAuth.push({
+              url: request.url,
+              ...(authorization ? { authorization } : {}),
+            });
+            if (request.url === appUploadUrl || request.url === personalUploadUrl) {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response("Not Found", {
+                  status: 404,
+                  headers: { "content-type": "text/plain; charset=utf-8" },
+                }),
+              );
+            }
+            if (request.url === "https://api.github.com/markdown") {
+              const rawBody =
+                request.body._tag === "Uint8Array"
+                  ? new TextDecoder().decode(request.body.body)
+                  : "";
+              const parsed = JSON.parse(rawBody) as { text: string; context: string };
+              if (authorization === "Bearer ghu_app" && parsed.context === appRepo) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(`<p><img src="${appSignedUrl}" alt=""></p>`, {
+                    status: 200,
+                    headers: { "content-type": "text/html; charset=utf-8" },
+                  }),
+                );
+              }
+              if (authorization === "Bearer gho_personal" && parsed.context === personalOnlyRepo) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(`<p><img src="${personalSignedUrl}" alt=""></p>`, {
+                    status: 200,
+                    headers: { "content-type": "text/html; charset=utf-8" },
+                  }),
+                );
+              }
+              // GitHub returns HTTP 200 with the unsigned URL when the token cannot read `context`.
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(`<p><img src="${personalUploadUrl}" alt=""></p>`, {
+                  status: 200,
+                  headers: { "content-type": "text/html; charset=utf-8" },
+                }),
+              );
+            }
+            if (request.url === appSignedUrl || request.url === personalSignedUrl) {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response("png-bytes", {
+                  status: 200,
+                  headers: { "content-type": "image/png" },
+                }),
+              );
+            }
+            if (request.url === rawUrl) {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(authorization === "Bearer gho_personal" ? "png-bytes" : "Not Found", {
+                  status: authorization === "Bearer gho_personal" ? 200 : 404,
+                  headers: {
+                    "content-type":
+                      authorization === "Bearer gho_personal" ? "image/png" : "text/plain",
+                  },
+                }),
+              );
+            }
+            return HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }));
+          }),
+        ),
+      );
+
+      const credentials = Layer.mock(GitHubCredentials.GitHubCredentials)({
+        get: (host) =>
+          personalAvailable
+            ? Effect.succeed({
+                host,
+                token: Redacted.make("gho_personal"),
+                source: "gh" as const,
+                fingerprint: `${host}:gho_personal`,
+              })
+            : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
+        saved: () => Effect.succeedNone,
+        fingerprint: (host, token) => Effect.succeed(`${host}:${token}`),
+        invalidate: () => Effect.void,
+      });
+
+      const appSignedIn = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
+        enabled: true,
+        token: () => Effect.succeedSome("ghu_app"),
+        invalidate: () => Effect.void,
+      });
+
+      const restLayer = GitHubRest.layer.pipe(
+        Layer.provideMerge(credentials),
+        Layer.provideMerge(appSignedIn),
+        Layer.provideMerge(GitHubQuota.layer),
+        Layer.provideMerge(SourceControlRateLimit.layer),
+        Layer.provideMerge(httpClient),
+      );
+
+      return Effect.gen(function* () {
+        const fetchMedia = yield* GitHubMediaFetch.make;
+
+        // App-only sign-in (no gh CLI): loads private upload via POST /markdown with the app token.
+        const appResponse = yield* fetchMedia({
+          url: appUploadUrl,
+          headers: {},
+          repository: appRepo,
+        });
+        expect(appResponse?.status).toBe(200);
+
+        // App lacks access to `personalOnlyRepo`, while gh (`personal`) has access:
+        // falls back to personal for both user-attachments and raw.githubusercontent.com.
+        personalAvailable = true;
+        seenAuth.length = 0;
+        const fallbackUpload = yield* fetchMedia({
+          url: personalUploadUrl,
+          headers: {},
+          repository: personalOnlyRepo,
+        });
+        expect(fallbackUpload?.status).toBe(200);
+        expect(seenAuth).toEqual([
+          { url: personalUploadUrl, authorization: "Bearer ghu_app" },
+          { url: "https://api.github.com/markdown", authorization: "Bearer ghu_app" },
+          { url: personalUploadUrl, authorization: "Bearer gho_personal" },
+          { url: "https://api.github.com/markdown", authorization: "Bearer gho_personal" },
+          { url: personalSignedUrl },
+        ]);
+
+        const fallbackRaw = yield* fetchMedia({
+          url: rawUrl,
+          headers: {},
+          repository: personalOnlyRepo,
+        });
+        expect(fallbackRaw?.status).toBe(200);
+      }).pipe(Effect.provide(restLayer), Effect.scoped);
     },
   );
 });

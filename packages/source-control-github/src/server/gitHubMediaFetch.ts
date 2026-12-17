@@ -11,7 +11,7 @@ import {
 
 import { GITHUB_CREDENTIALED_MEDIA_HOSTS, gitHubLfsMediaUrl } from "../shared/gitHubMedia.ts";
 
-import * as GitHubCredentials from "./GitHubCredentials.ts";
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 
 /**
@@ -43,6 +43,13 @@ const SIGNED_URL_CACHE_MAX_ENTRIES = 64;
 const contentTypeOf = (response: HttpClientResponse.HttpClientResponse) =>
   response.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 
+const isRefusedMediaResponse = (response: HttpClientResponse.HttpClientResponse | null) =>
+  response !== null &&
+  (response.status === 401 ||
+    response.status === 403 ||
+    response.status === 404 ||
+    contentTypeOf(response) === "text/html");
+
 /** The repository an upload has to be rendered in, or `undefined` when it is not an upload. */
 const uploadRepository = (request: SourceControlMediaRequest) => {
   const target = URL.parse(request.url);
@@ -65,16 +72,15 @@ const uploadRepository = (request: SourceControlMediaRequest) => {
 };
 
 export const make = Effect.gen(function* () {
-  const credentials = yield* GitHubCredentials.GitHubCredentials;
   const rest = yield* GitHubRest.GitHubRest;
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const signedUrls = new Map<string, { readonly at: number; readonly url: string }>();
 
-  // Both media hosts are served by github.com's account, which is the host `gh` stores it under.
-  // Read on every fetch, so media loads as soon as the user signs in.
-  const credential = Effect.suspend(() => credentials.get("github.com")).pipe(
-    Effect.orElseSucceed(() => null),
-  );
+  // Read on every fetch, so media loads as soon as the user signs in or switches accounts.
+  const credential = (personal = false) =>
+    Effect.suspend(() =>
+      rest.credential("github.com", personal ? { personal: true } : undefined),
+    ).pipe(Effect.orElseSucceed(() => null));
 
   const fetchFollowingRedirects = Effect.fnUntraced(function* (
     url: string,
@@ -114,9 +120,14 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  // An organization with SAML SSO answers a token-authenticated upload request with its sign-in
-  // page. Rendering the link as markdown in the repository's context hands back a signed URL.
-  const renderSignedUrl = Effect.fnUntraced(function* (url: string, repository: string) {
+  // A SAML SSO organization answers a token-authenticated upload request with its sign-in page,
+  // and a private repository with 404 (or 401/403) for tokens refused on the web upload endpoint.
+  // Rendering the link as markdown in the repository's context hands back a signed URL.
+  const renderSignedUrl = Effect.fnUntraced(function* (
+    url: string,
+    repository: string,
+    held: GitHubRequestPolicy.GitHubHeldCredential,
+  ) {
     const rendered = yield* rest
       .rest({
         host: "github.com",
@@ -126,7 +137,16 @@ export const make = Effect.gen(function* () {
         accept: "text/html",
         body: { text: `![](${url})`, mode: "gfm", context: repository },
       })
-      .pipe(Effect.orElseSucceed(() => null));
+      .pipe(
+        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+          host: "github.com",
+          token: held.token,
+          credentialFingerprint: held.fingerprint,
+          ...(held.source === undefined ? {} : { source: held.source }),
+          ...(held.account === undefined ? {} : { account: held.account }),
+        }),
+        Effect.orElseSucceed(() => null),
+      );
     if (rendered === null || rendered.status !== 200 || rendered.truncated) return null;
     for (const match of rendered.body.matchAll(/<img\b[^>]*\ssrc\s*=\s*(["'])(.*?)\1/giu)) {
       const signed = URL.parse(match[2]?.replaceAll("&amp;", "&") ?? "");
@@ -144,8 +164,11 @@ export const make = Effect.gen(function* () {
     return null;
   });
 
-  return Effect.fn("GitHubMediaFetch.fetchMedia")(function* (request: SourceControlMediaRequest) {
-    const signedIn = yield* credential;
+  const fetchForCredential = Effect.fnUntraced(function* (
+    request: SourceControlMediaRequest,
+    signedIn: GitHubRequestPolicy.GitHubHeldCredential | null,
+    personal: boolean,
+  ) {
     const repository = signedIn === null ? undefined : uploadRepository(request);
     const cacheKey =
       signedIn === null || repository === undefined
@@ -181,10 +204,10 @@ export const make = Effect.gen(function* () {
           return lfs;
         }
       }
-      if (response === null || contentTypeOf(response) !== "text/html") return response;
+      if (!isRefusedMediaResponse(response)) return response;
     }
     if (cacheKey === null || repository === undefined || signedIn === null) return response;
-    const signed = yield* renderSignedUrl(request.url, repository);
+    const signed = yield* renderSignedUrl(request.url, repository, signedIn);
     if (signed === null) return response;
     const media = yield* fetchFollowingRedirects(signed, request.headers, null);
     if (
@@ -192,7 +215,7 @@ export const make = Effect.gen(function* () {
       MEDIA_CONTENT_TYPE_PATTERN.test(contentTypeOf(media))
     ) {
       // The render can run under another account if the user switched mid-request.
-      const current = yield* credential;
+      const current = yield* credential(personal);
       if (current?.fingerprint === signedIn.fingerprint) {
         if (signedUrls.size >= SIGNED_URL_CACHE_MAX_ENTRIES) {
           const oldest = signedUrls.keys().next().value;
@@ -202,5 +225,17 @@ export const make = Effect.gen(function* () {
       }
     }
     return media;
+  });
+
+  return Effect.fn("GitHubMediaFetch.fetchMedia")(function* (request: SourceControlMediaRequest) {
+    const signedIn = yield* credential();
+    const response = yield* fetchForCredential(request, signedIn, false);
+    if (signedIn?.source === "app" && isRefusedMediaResponse(response)) {
+      const personal = yield* credential(true);
+      if (personal !== null && personal.fingerprint !== signedIn.fingerprint) {
+        return yield* fetchForCredential(request, personal, true);
+      }
+    }
+    return response;
   });
 });
