@@ -105,9 +105,7 @@ export const AssetCreateUrlResult = Schema.Struct({
     Schema.isPattern(/^\/api\/assets\/(?!\.{1,2}\/)[\w.-]+\/(?!(?:\.|%2[eE]){1,2}$)[^/\\?#\s]+$/u),
   ),
   expiresAt: Schema.Number,
-  sourcePath: Schema.optional(
-    TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
-  ),
+  sourcePath: Schema.optional(NonBlankString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH))),
   imageDimensions: Schema.optional(AssetImageDimensions),
   /** Changes only when the file's contents or identity change, unlike `relativeUrl`, which is re-signed on every mint. */
   fileRevision: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
