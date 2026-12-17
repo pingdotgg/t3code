@@ -2568,7 +2568,9 @@ function workflowMemberRow(h: H, m: M, member: WorkflowMember) {
         member.timing.startedAt !== null &&
           h.span
             .class("shrink-0 text-2xs font-normal tabular-nums text-muted-foreground")
-            .children(AgentElapsed(h, { key: "elapsed", props: member.timing })),
+            .children(
+              AgentElapsed(h, { key: `elapsed:member:${member.id}`, props: member.timing }),
+            ),
       ),
   );
 }
@@ -2624,14 +2626,15 @@ function remoteLineageRow(
             )
             .children(
               h.span.class("truncate").children(m(msg`on ${{ label: remote.label }}`)),
-              h.span
-                .class("shrink-0 tabular-nums")
-                .children(
-                  "· ",
-                  elapsed !== null
-                    ? AgentElapsed(h, { key: "elapsed", props: { ...elapsed, compact: true } })
-                    : statusLabel(row.status, m),
-                ),
+              h.span.class("shrink-0 tabular-nums").children(
+                "· ",
+                elapsed !== null
+                  ? AgentElapsed(h, {
+                      key: `elapsed:remote:${remote.environmentId}:${row.threadId}`,
+                      props: { ...elapsed, compact: true },
+                    })
+                  : statusLabel(row.status, m),
+              ),
             ),
         ),
     );
@@ -2700,7 +2703,12 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
             .class(
               `shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${workflow?.stop != null ? "min-w-6 text-end" : ""} ${stops ? "group-hover:opacity-0 group-focus-within:opacity-0" : ""}`,
             )
-            .children(AgentElapsed(h, { key: "elapsed", props: { ...elapsed, compact: true } }))
+            .children(
+              AgentElapsed(h, {
+                key: `elapsed:lineage:${row.threadId}`,
+                props: { ...elapsed, compact: true },
+              }),
+            )
         : !isMergeTarget &&
             h.span
               .class(
@@ -2782,7 +2790,9 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
                     deriveSubagentElapsedMs(phase.timing, 0) !== null &&
                       h.span
                         .class("shrink-0 text-2xs font-normal tabular-nums")
-                        .children(AgentElapsed(h, { key: "elapsed", props: phase.timing })),
+                        .children(
+                          AgentElapsed(h, { key: `elapsed:phase:${key}`, props: phase.timing }),
+                        ),
                   ),
                 phaseOpen &&
                   h.ul
