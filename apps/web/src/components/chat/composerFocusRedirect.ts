@@ -156,7 +156,6 @@ export function shouldTypeFromComposerHint(event: KeyboardEvent): boolean {
   const layers = eventDocument(event).querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR);
   if ([...layers].some((layer) => !layer.contains(target))) return false;
   if (isSurfaceLauncherKey(event)) return false;
-  if (isPendingUserInputOptionKey(event)) return false;
   return !isKeyClaimedInPath(event);
 }
 
