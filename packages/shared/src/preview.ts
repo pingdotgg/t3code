@@ -78,8 +78,12 @@ function previewUrlProtocol(rawUrl: string): string | undefined {
   return /^([A-Za-z][A-Za-z\d+.-]*):/.exec(rawUrl)?.[1]?.toLowerCase().concat(":");
 }
 
-const ADDRESS_HOST_PATTERN =
-  /^(?:(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)*localhost\.?|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$/i;
+const LOCALHOST_NAME = String.raw`(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)*localhost\.?`;
+const LOCALHOST_NAME_PATTERN = new RegExp(`^${LOCALHOST_NAME}$`, "i");
+const ADDRESS_HOST_PATTERN = new RegExp(
+  String.raw`^(?:${LOCALHOST_NAME}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$`,
+  "i",
+);
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
 const PROTOCOL_RELATIVE_AUTHORITY_PATTERN = /^\/\/[^/?#\\\s]/;
@@ -160,10 +164,11 @@ export function resolveAddressBarInput(
   const address = protocolRelative ? trimmed.slice(2) : trimmed;
   if (/\s/.test(address)) {
     // Text with spaces is a search unless it starts with localhost (or a .localhost subdomain) or
-    // an IP address, a port and a path, query or fragment. A bare IP is not enough
-    // ("10.0.0.0/8 vs 172.16.0.0/12"), nor a port ("16:9/4:3 ratio").
-    const [, host] = /^([^/?#:@]+|\[[^/?#@]+\]):\d+[/?#]/.exec(address) ?? [];
-    if (host !== undefined && ADDRESS_HOST_PATTERN.test(host)) {
+    // an IP address and a port, then a path, query or fragment. The port is optional for localhost
+    // names, but a bare IP is not enough ("10.0.0.0/8 vs 172.16.0.0/12"), nor a port ("16:9/4:3 ratio").
+    const [, host, port] = /^([^/?#:@]+|\[[^/?#@]+\])(:\d+)?[/?#]/.exec(address) ?? [];
+    const hostPattern = port === undefined ? LOCALHOST_NAME_PATTERN : ADDRESS_HOST_PATTERN;
+    if (host !== undefined && hostPattern.test(host)) {
       try {
         return normalizePreviewUrl(trimmed);
       } catch {}
