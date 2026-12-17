@@ -19,10 +19,14 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-export function readPrTracking(ref: ScopedThreadRef, m: M) {
+export function readPrTracking(
+  ref: ScopedThreadRef,
+  m: M,
+  target?: ThreadPrTrackingAction["target"],
+) {
   if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return [];
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(ref.environmentId);
-  return threadPrTrackingActions(readThreadShell(ref), config?.environment.capabilities, m);
+  return threadPrTrackingActions(readThreadShell(ref), config?.environment.capabilities, m, target);
 }
 
 export function useChangePrTracking() {
@@ -31,7 +35,7 @@ export function useChangePrTracking() {
   });
   const m = useMessages();
   return (ref: ScopedThreadRef, action: ThreadPrTrackingAction) => {
-    const current = readPrTracking(ref, m).find((item) => item.id === action.id);
+    const current = readPrTracking(ref, m, action.target).find((item) => item.id === action.id);
     if (!current || current.link.watch?.startedAt !== action.link.watch?.startedAt) return;
     void watch({ environmentId: ref.environmentId, input: current.input });
   };

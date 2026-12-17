@@ -64,6 +64,7 @@ export function threadPrTrackingActions(
       {
         id: `pr-tracking:${inbox ? "stop" : "start"}:${key}` as const,
         label,
+        target,
         key,
         link,
         input: {
