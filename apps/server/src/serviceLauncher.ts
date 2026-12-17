@@ -671,7 +671,8 @@ async function openDatabaseSnapshot(
   dbPath: string,
 ): Promise<{ readonly close: () => void } | undefined> {
   const { DatabaseSync } = await import("node:sqlite");
-  const snapshot = new DatabaseSync(dbPath, { readOnly: true });
+  // Another process opening or closing the database holds its locks briefly; wait as servers do.
+  const snapshot = new DatabaseSync(dbPath, { readOnly: true, timeout: 5_000 });
   try {
     snapshot.exec("BEGIN");
     snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
