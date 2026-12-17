@@ -416,9 +416,9 @@ function useShownAfterDelay(active: boolean) {
 }
 
 /**
- * apps/mobile's thread status. `runUnconfirmed`: the host has not confirmed the cached thread
- * for `SYNCING_SHOW_DELAY_MS`, connected or not, so its working run may have ended. The other
- * two say why, under that one delay: the connection is retrying, or cached messages are syncing.
+ * apps/mobile's thread status. `runUnconfirmed`: the host has not confirmed the cached thread,
+ * connected or not, so its working run may have ended; never delayed. The other two say why,
+ * once that has lasted `SYNCING_SHOW_DELAY_MS`: the connection is retrying, or messages sync.
  */
 function useThreadSyncStatus(threadRef: ScopedThreadRef, hasDetail: boolean) {
   const { environmentId, threadId } = threadRef;
@@ -439,14 +439,13 @@ function useThreadSyncStatus(threadRef: ScopedThreadRef, hasDetail: boolean) {
         ? connectionStatusTitle(presentation.connection, m)
         : null,
   );
-  const runUnconfirmed = useShownAfterDelay(
-    hasDetail && (!connected || status !== "live" || unconfirmed),
-  );
+  const runUnconfirmed = hasDetail && (!connected || status !== "live" || unconfirmed);
+  const statusShown = useShownAfterDelay(runUnconfirmed);
   return {
     runUnconfirmed,
-    connectionLabel: runUnconfirmed ? retryingLabel : null,
+    connectionLabel: statusShown ? retryingLabel : null,
     syncingMessages:
-      runUnconfirmed &&
+      statusShown &&
       connected &&
       (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live")),
   };
