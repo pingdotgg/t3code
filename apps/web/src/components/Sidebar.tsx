@@ -215,6 +215,7 @@ import {
   planSidebarThreadDrop,
   resolveAdjacentThreadId,
   resolveSidebarSweepKeys,
+  membersHeldByJoin,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
   resolveSidebarReorderableThreadKeys,
@@ -2662,6 +2663,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       reorderableKeys,
       activeOrder: activeKeys,
       activeKeysById,
+      held:
+        target.section === "active"
+          ? membersHeldByJoin(thread, target.group, activeThreads).map(threadShellKey)
+          : [],
     });
     // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
     if (

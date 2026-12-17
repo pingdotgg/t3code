@@ -20,6 +20,7 @@ import {
   pinOrderKeyBetween,
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
+  membersHeldByJoin,
   resolveSidebarDropTarget,
   sidebarMarkerId,
   planSidebarGroupMove,
@@ -38,6 +39,7 @@ import {
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  activeSortKeys,
   activeThreadSortKey,
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
@@ -735,6 +737,54 @@ describe("Working shelf (beta)", () => {
           group: null,
           stays: true,
         });
+        // Nobody arranged these threads. The sorter derives a group's keys from its oldest
+        // member, so a thread older than every member must not take that role with its new key.
+        const G = { id: "G" };
+        const shell = (id: string, day: number, group: typeof G | null) => ({
+          id,
+          createdAt: `2026-03-0${day}T09:00:00.000Z`,
+          group,
+          activeOrderKey: null as string | null,
+          activeOrderAt: null as string | null,
+        });
+        const join = (day: number) => {
+          const dragged = shell("a", day, null);
+          const listed = sortActiveThreadsByOrderKey([
+            dragged,
+            shell("g1", 2, G),
+            shell("g2", 3, G),
+          ]);
+          const keys = activeSortKeys(listed);
+          const drop = planSidebarThreadDrop({
+            activeKey: "a",
+            activeSection: "active",
+            target: under,
+            pinnedOrder: [],
+            activeOrder: ["g1", "g2", "a"],
+            pinnedKeysById: new Map(),
+            activeKeysById: new Map(listed.map((thread) => [thread.id, keys.get(thread)!])),
+            reorderableKeys: writable,
+            held: membersHeldByJoin(dragged, "G", listed).map((thread) => thread.id),
+          });
+          const writes = new Map(
+            (drop.kind === "move-active" ? drop.assignments : []).map((a) => [a.id, a.orderKey]),
+          );
+          const saved = listed.map((thread) => ({
+            ...thread,
+            group: G,
+            activeOrderKey: writes.get(thread.id) ?? null,
+            activeOrderAt: writes.has(thread.id) ? "2026-03-10T09:00:00.000Z" : null,
+          }));
+          return {
+            after: sortActiveThreadsByOrderKey(saved)
+              .map((thread) => thread.id)
+              .join(" "),
+            wrote: [...writes.keys()].sort().join(" "),
+          };
+        };
+        expect(join(1)).toEqual({ after: "g1 g2 a", wrote: "a g1 g2" });
+        // Newer than a member, the thread is not the oldest: it alone takes a key.
+        expect(join(4)).toEqual({ after: "g1 g2 a", wrote: "a" });
         // From above, in Pinned, the thread passes the slot on its way out under the group.
         const pinned = [
           marker("pinned-header"),

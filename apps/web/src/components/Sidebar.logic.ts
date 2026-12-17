@@ -582,6 +582,25 @@ export function planSidebarGroupMove(input: {
   return keys && keys.map((orderKey, index) => ({ id: members[index]!, orderKey }));
 }
 
+/**
+ * The members that take their sort keys when `thread` joins their group in Active. The sorter
+ * lists a group's unarranged members after its oldest member's key, and a thread older than
+ * every member takes that role with the key its drop writes.
+ */
+export function membersHeldByJoin<
+  T extends {
+    readonly createdAt: string;
+    readonly group?: { readonly id: string } | null | undefined;
+  },
+>(thread: T, group: string | null, activeThreads: readonly T[]): readonly T[] {
+  if (group === null || thread.group?.id === group) return [];
+  const at = toSortableTimestamp(thread.createdAt) ?? 0;
+  const members = activeThreads.filter((member) => member.group?.id === group);
+  return members.every((member) => (toSortableTimestamp(member.createdAt) ?? 0) >= at)
+    ? members
+    : [];
+}
+
 export function planSidebarThreadDrop(input: {
   readonly activeKey: string;
   readonly activeSection: SidebarSection;
@@ -597,6 +616,8 @@ export function planSidebarThreadDrop(input: {
   readonly reorderableKeys: ReadonlySet<string>;
   readonly activeOrder: readonly string[];
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
+  /** See `membersHeldByJoin`. */
+  readonly held?: readonly string[];
 }): SidebarThreadDropPlan {
   const {
     activeKey,
@@ -684,7 +705,12 @@ export function planSidebarThreadDrop(input: {
             );
       if (keys) {
         const moved = run.map((id, index) => ({ id, orderKey: keys[index]! }));
-        return [moved.at(-1)!, ...(heir ? [heir] : []), ...moved.slice(0, -1)];
+        const held = (input.held ?? []).flatMap((id) => {
+          const orderKey = keysById.get(id);
+          return orderKey != null && writable.has(id) ? [{ id, orderKey }] : [];
+        });
+        if (held.length !== (input.held?.length ?? 0)) return null;
+        return [moved.at(-1)!, ...(heir ? [heir] : []), ...moved.slice(0, -1), ...held];
       }
       // With no key to write, a thread that changes section takes that section's default place.
       return activeSection === target.section ? null : [];
