@@ -1,4 +1,3 @@
-import { loadProviderModule } from "@t3tools/provider-core/server/lazyAdapter";
 import type {
   ModelInfo as ClaudeModelInfo,
   SettingSource,
@@ -7,8 +6,8 @@ import type {
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
 
+import { resolveClaudeSettingsInWorker } from "./ClaudeSettingsResolution.ts";
 import { claudeLocalSettingsDirectory } from "./Drivers/ClaudeHome.ts";
 import { type ClaudeModelCatalog, withClaudeCodeModelRoutes } from "./ClaudeModelCatalog.ts";
 
@@ -36,11 +35,6 @@ function claudeModelSettingsKey(settings: ClaudeSdkSettings): string {
 
 const NO_MODEL_SETTINGS_KEY = claudeModelSettingsKey({});
 
-class ClaudeModelSettingsReadError extends Schema.TaggedError<ClaudeModelSettingsReadError>()(
-  "ClaudeModelSettingsReadError",
-  { cause: Schema.Defect() },
-) {}
-
 export const resolveClaudeModelSettingsKey = Effect.fn("resolveClaudeModelSettingsKey")(function* (
   settingSources: ReadonlyArray<SettingSource>,
   cwd: string | null,
@@ -48,27 +42,19 @@ export const resolveClaudeModelSettingsKey = Effect.fn("resolveClaudeModelSettin
   // The SDK reads the local file from cwd, Claude Code from the main checkout's root. No key, so
   // no routes, when that root file touches model settings.
   const localDirectory = cwd === null ? null : yield* claudeLocalSettingsDirectory(cwd);
-  const sdk = yield* loadProviderModule(() => import("@anthropic-ai/claude-agent-sdk")).pipe(
-    Effect.orElseSucceed(() => undefined),
-  );
-  if (!sdk) return undefined;
   if (localDirectory !== null && localDirectory !== cwd) {
-    const rootLocal = yield* Effect.tryPromise({
-      try: () => sdk.resolveSettings({ cwd: localDirectory, settingSources: ["local"] }),
-      catch: (cause) => new ClaudeModelSettingsReadError({ cause }),
+    const rootLocal = yield* resolveClaudeSettingsInWorker({
+      cwd: localDirectory,
+      settingSources: ["local"],
     }).pipe(
       Effect.map(({ sources }) => sources.find(({ source }) => source === "local")?.settings),
       Effect.orElseSucceed(() => undefined),
     );
     if (claudeModelSettingsKey(rootLocal ?? {}) !== NO_MODEL_SETTINGS_KEY) return undefined;
   }
-  return yield* Effect.tryPromise({
-    try: () =>
-      sdk.resolveSettings({
-        ...(cwd === null ? {} : { cwd }),
-        settingSources: [...settingSources],
-      }),
-    catch: (cause) => new ClaudeModelSettingsReadError({ cause }),
+  return yield* resolveClaudeSettingsInWorker({
+    ...(cwd === null ? {} : { cwd }),
+    settingSources: [...settingSources],
   }).pipe(
     Effect.map(({ effective }) => claudeModelSettingsKey(effective)),
     Effect.orElseSucceed(() => undefined),

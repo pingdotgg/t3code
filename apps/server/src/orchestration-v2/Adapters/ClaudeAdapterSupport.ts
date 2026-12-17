@@ -23,6 +23,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { readClaudeFileString } from "../../provider/Drivers/claudeFileRead.ts";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -425,7 +426,7 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapter.readLaunchAr
       input.cwd ?? ".",
       expandHomePath(trimmed, yield* HostProcess.HomeDirectory),
     );
-    return (yield* input.fileSystem.readFileString(filePath).pipe(
+    return (yield* readClaudeFileString(input.fileSystem, filePath).pipe(
       Effect.flatMap(decodeClaudeLaunchArgSettings),
       Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ path: filePath, cause })),
     )) as ClaudeSdkSettings;

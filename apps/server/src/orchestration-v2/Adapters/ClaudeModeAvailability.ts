@@ -1,11 +1,15 @@
 import type { ClaudeSettings, ProviderRuntimeModeLimitReason } from "@t3tools/contracts";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
-import { resolveSettings as resolveClaudeSettings } from "@anthropic-ai/claude-agent-sdk";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import {
+  type ClaudeSettingsResolver,
+  resolveClaudeSettingsInWorker,
+} from "../../provider/ClaudeSettingsResolution.ts";
+import { readClaudeFileString } from "../../provider/Drivers/claudeFileRead.ts";
 import {
   ClaudeAgentSdkQueryRunnerError,
   readClaudeLaunchArgSettings,
@@ -90,12 +94,12 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapter.resolveMod
     readonly cwd: string | null;
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
-    readonly resolveSettings?: typeof resolveClaudeSettings;
+    readonly resolveSettings?: ClaudeSettingsResolver;
   }) {
     const { fileSystem, path, homePath, customHome, cwd } = input;
-    const resolveSettings = input.resolveSettings ?? resolveClaudeSettings;
+    const resolveSettings = input.resolveSettings ?? resolveClaudeSettingsInWorker;
     const readBypassSettings = (filePath: string) =>
-      fileSystem.readFileString(filePath).pipe(
+      readClaudeFileString(fileSystem, filePath).pipe(
         Effect.flatMap(decodeClaudeBypassSettings),
         Effect.catchReason("PlatformError", "NotFound", () =>
           Effect.succeed({} as typeof ClaudeBypassSettings.Type),
@@ -105,15 +109,15 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapter.resolveMod
     // Keep the payload intact so the SDK also honors managedSourcesBehavior.
     const remote = yield* readBypassSettings(path.join(homePath, "remote-settings.json"));
     const home = customHome ? yield* readBypassSettings(path.join(homePath, "settings.json")) : {};
-    const resolved = yield* Effect.tryPromise({
-      try: () =>
-        resolveSettings({
-          ...(cwd === null ? {} : { cwd }),
-          settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
-          serverManagedSettings: claudeSdkBypassSettings(remote),
-        }),
-      catch: (cause) => new ClaudeAgentSdkQueryRunnerError({ cause, method: "resolveSettings" }),
-    });
+    const resolved = yield* resolveSettings({
+      ...(cwd === null ? {} : { cwd }),
+      settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
+      serverManagedSettings: claudeSdkBypassSettings(remote),
+    }).pipe(
+      Effect.mapError(
+        ({ cause }) => new ClaudeAgentSdkQueryRunnerError({ cause, method: "resolveSettings" }),
+      ),
+    );
     const launchArgSettings = yield* readClaudeLaunchArgSettings({
       settings: input.settings,
       cwd,

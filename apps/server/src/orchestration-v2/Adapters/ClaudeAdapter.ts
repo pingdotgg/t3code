@@ -72,7 +72,6 @@ import {
   type HookCallback,
   type McpServerStatus as ClaudeMcpServerStatus,
   query,
-  resolveSettings as resolveClaudeSettings,
   type Options as ClaudeQueryOptions,
   type PermissionMode,
   type PermissionResult,
@@ -109,6 +108,11 @@ import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  type ClaudeSettingsResolver,
+  resolveClaudeSettingsInWorker,
+} from "../../provider/ClaudeSettingsResolution.ts";
+import { readClaudeFileString } from "../../provider/Drivers/claudeFileRead.ts";
 import { applyClaudePromptEffortPrefix } from "@t3tools/shared/model";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { compareSemverVersions } from "@t3tools/shared/semver";
@@ -2987,11 +2991,9 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
     input.cwd ?? ".",
     expandHomePath(file, yield* HostProcess.HomeDirectory),
   );
-  return yield* input.fileSystem
-    .readFileString(filePath)
-    .pipe(
-      Effect.mapError((cause) => new ClaudeAppendSystemPromptFileError({ path: filePath, cause })),
-    );
+  return yield* readClaudeFileString(input.fileSystem, filePath).pipe(
+    Effect.mapError((cause) => new ClaudeAppendSystemPromptFileError({ path: filePath, cause })),
+  );
 });
 
 export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__t3-code__*";
@@ -6502,7 +6504,7 @@ export interface ClaudeAdapterOptions {
     ) => Effect.Effect<void>;
   };
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
-  readonly resolveSettings?: typeof resolveClaudeSettings;
+  readonly resolveSettings?: ClaudeSettingsResolver;
 }
 
 export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
@@ -6563,7 +6565,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   // Sessions Claude Code reported gone on resume; resumeThread fails them into a fresh session.
   // Adapter-wide because an idle provider session closes before the user resends.
   const missingNativeThreads = new Set<string>();
-  const resolveSettings = adapterOptions.resolveSettings ?? resolveClaudeSettings;
+  const resolveSettings = adapterOptions.resolveSettings ?? resolveClaudeSettingsInWorker;
   const resolveBypassAvailability = (cwd: string | null) =>
     resolveClaudeModeAvailability({
       settings: adapterOptions.settings,
@@ -6584,16 +6586,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         adapterOptions.environment.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL,
       );
       if (Option.isSome(fromEnvironment)) return fromEnvironment.value;
-      const resolved = yield* Effect.tryPromise({
-        try: () =>
-          resolveSettings({
-            ...(cwd === null ? {} : { cwd }),
-            settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
-          }),
-        catch: (cause) => queryRunnerError(cause, "resolveSettings"),
+      const resolved = yield* resolveSettings({
+        ...(cwd === null ? {} : { cwd }),
+        settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
       }).pipe(Effect.orElseSucceed(() => undefined));
       const home = customHome
-        ? yield* fileSystem.readFileString(path.join(homePath, "settings.json")).pipe(
+        ? yield* readClaudeFileString(fileSystem, path.join(homePath, "settings.json")).pipe(
             Effect.flatMap(decodeClaudeSubagentCacheSettings),
             Effect.orElseSucceed(() => ({ subagentPromptCacheTtl: undefined })),
           )
@@ -6631,7 +6629,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   ) {
     const rawFiles = yield* Effect.forEach(
       yield* settingsFilesByPrecedence(cwd),
-      (filePath) => fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => undefined)),
+      (filePath) =>
+        readClaudeFileString(fileSystem, filePath).pipe(Effect.orElseSucceed(() => undefined)),
       { concurrency: "unbounded" },
     );
     const contents = rawFiles.filter((raw): raw is string => raw !== undefined);

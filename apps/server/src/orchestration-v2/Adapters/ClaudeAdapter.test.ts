@@ -98,6 +98,7 @@ import {
   resolveClaudeModelCatalog,
   withClaudeCodeModelRoutes,
 } from "../../provider/ClaudeModelCatalog.ts";
+import { ClaudeSettingsResolveError } from "../../provider/ClaudeSettingsResolution.ts";
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
@@ -239,7 +240,11 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     random,
     idAllocator,
     queryRunner: fake.runner,
-    resolveSettings: options.resolveSettings ?? NOOP_RESOLVE_SETTINGS,
+    resolveSettings: (settingsOptions) =>
+      Effect.tryPromise({
+        try: () => (options.resolveSettings ?? NOOP_RESOLVE_SETTINGS)(settingsOptions),
+        catch: (cause) => new ClaudeSettingsResolveError({ cause }),
+      }),
     ...(options.modelCatalog === undefined ? {} : { modelCatalog: options.modelCatalog }),
     ...(options.routeModelCatalog === undefined
       ? {}
