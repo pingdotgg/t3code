@@ -33,6 +33,15 @@ private constructor(
     onPressListener = listener
   }
 
+  private var drag: MenuButtonDrag? = null
+
+  override fun setOnDrag(listener: Callback<(GestureRecognizerState, Double, Double) -> Unit>?) {
+    val view = nativeState.view
+    drag?.cancel()
+    drag = listener?.let { MenuButtonDrag(view, it) }
+    view.setOnTouchListener(drag)
+  }
+
   private fun showPopup() {
     val sections = filterMenuSections(items.toList())
     val view = nativeState.view

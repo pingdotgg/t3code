@@ -1,7 +1,12 @@
 import {
   SIDEBAR_ROW_ITEMS,
   findSidebarRowToken,
+  mobileRowDropTarget,
+  mobileRowEditorTokens,
   moveSidebarRowToken,
+  moveSidebarRowTokenBefore,
+  type MobileRowDropTarget,
+  type MobileRowMeasurements,
   type SidebarRowLayout,
   type SidebarRowLine,
   type SidebarRowToken,
@@ -19,27 +24,11 @@ import { cn } from "../../lib/cn";
 import { threadRowItemNode, type ThreadRowItemContent } from "../threads/thread-list-items";
 
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
-// How far past the first or last line a drop still lands on it.
-const DROP_SLOP = 48;
 
 type ViewRef = ComponentRef<typeof View>;
 
-interface Rect {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
-
-interface DropTarget {
-  readonly line: SidebarRowLine;
-  /** The item the dragged one goes before, or null for the end of the line. */
-  readonly beforeKey: string | null;
-  readonly index: number;
-}
-
 function measure(view: ViewRef | undefined) {
-  return new Promise<Rect | null>((resolve) => {
+  return new Promise<MobileRowMeasurements["container"] | null>((resolve) => {
     if (!view) return resolve(null);
     view.measureInWindow((x, y, width, height) => resolve({ x, y, width, height }));
   });
@@ -70,21 +59,15 @@ export function ThreadRowLayoutLanes(props: {
   };
   const itemLabel = (token: SidebarRowToken) =>
     m(SIDEBAR_ROW_ITEMS.find((item) => item.id === token.id)?.label ?? SIDEBAR_ROW_ITEMS[0].label);
-  // The thread list does not track terminals.
-  const shown = (line: SidebarRowLine) => layout[line].filter((token) => token.id !== "terminals");
 
   const container = useRef<ViewRef>(null);
   const lanes = useRef(new Map<SidebarRowLine, ViewRef>());
   const chips = useRef(new Map<string, ViewRef>());
   // Measured once when a drag starts; the lanes keep their places until it ends.
-  const [rects, setRects] = useState<{
-    readonly container: Rect;
-    readonly lanes: ReadonlyArray<readonly [SidebarRowLine, Rect]>;
-    readonly chips: ReadonlyMap<string, Rect>;
-  } | null>(null);
+  const [rects, setRects] = useState<MobileRowMeasurements | null>(null);
   const [drag, setDrag] = useState<{
     readonly key: string;
-    readonly target: DropTarget | null;
+    readonly target: MobileRowDropTarget | null;
   } | null>(null);
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
@@ -96,31 +79,6 @@ export function ThreadRowLayoutLanes(props: {
       { scale: 1.05 },
     ],
   }));
-
-  const dropTarget = (key: string, dx: number, dy: number): DropTarget | null => {
-    const measured = rects;
-    const start = measured?.chips.get(key);
-    const found = findSidebarRowToken(layout, key);
-    if (!measured || !start || !found) return null;
-    const point = { x: start.x + start.width / 2 + dx, y: start.y + start.height / 2 + dy };
-    let nearest: { line: SidebarRowLine; distance: number } | null = null;
-    for (const [line, rect] of measured.lanes) {
-      const distance = Math.max(0, rect.y - point.y, point.y - (rect.y + rect.height));
-      if (!nearest || distance < nearest.distance) nearest = { line, distance };
-    }
-    if (!nearest || nearest.distance > DROP_SLOP) return null;
-    const line = nearest.line;
-    if (line === "hidden" && found.token.id === "title") return null;
-    const others = shown(line).filter((token) => token.key !== key);
-    const index = others.filter((token) => {
-      const rect = measured.chips.get(token.key);
-      if (!rect) return false;
-      return (
-        rect.y + rect.height <= point.y || (point.y >= rect.y && rect.x + rect.width / 2 < point.x)
-      );
-    }).length;
-    return { line, index, beforeKey: others[index]?.key ?? null };
-  };
 
   const startDrag = (key: string) => {
     if (props.disabled) return;
@@ -150,60 +108,38 @@ export function ThreadRowLayoutLanes(props: {
   const moveDrag = (key: string, dx: number, dy: number) => {
     translateX.set(dx);
     translateY.set(dy);
-    const target = dropTarget(key, dx, dy);
+    const target = mobileRowDropTarget(layout, rects, key, dx, dy);
     setDrag((current) => {
       if (current === null || current.key !== key) return current;
       const previous = current.target;
       const same =
         previous === null || target === null
           ? previous === target
-          : previous.line === target.line && previous.index === target.index;
+          : previous.line === target.line && previous.beforeKey === target.beforeKey;
       return same ? current : { key, target };
     });
   };
   const endDrag = (key: string, dx: number, dy: number, cancelled: boolean) => {
     // A touch that never became a drag still finalizes.
     if (drag?.key !== key) return;
-    const target = cancelled ? null : dropTarget(key, dx, dy);
+    const target = cancelled ? null : mobileRowDropTarget(layout, rects, key, dx, dy);
     setDrag(null);
     setRects(null);
     props.onDragActiveChange(false);
     if (!target) return;
-    edit((current) => {
-      const others = current[target.line].filter((token) => token.key !== key);
-      const index =
-        target.beforeKey === null
-          ? others.length
-          : others.findIndex((token) => token.key === target.beforeKey);
-      return moveSidebarRowToken(current, key, target.line, index === -1 ? others.length : index);
-    });
+    edit((current) => moveSidebarRowTokenBefore(current, key, target));
   };
 
   const dragged = drag ? findSidebarRowToken(layout, drag.key)?.token : undefined;
   const draggedRect = drag ? rects?.chips.get(drag.key) : undefined;
   // Drawn over the lanes rather than inside them: an extra child could wrap a full lane and move
   // the lanes below away from the rectangles the drop is hit-tested against.
-  const insertion = (() => {
-    const target = drag?.target;
-    if (!target || !rects) return null;
-    const others = shown(target.line).filter((token) => token.key !== drag.key);
-    const before = target.beforeKey === null ? undefined : rects.chips.get(target.beforeKey);
-    const lastKey = others.at(-1)?.key;
-    const after = before || lastKey === undefined ? undefined : rects.chips.get(lastKey);
-    const rect = before ?? after;
-    // An empty lane shows its highlight alone.
-    if (!rect) return null;
-    return {
-      left: (before ? rect.x - 5 : rect.x + rect.width + 3) - rects.container.x,
-      top: rect.y - rects.container.y,
-      height: rect.height,
-    };
-  })();
+  const insertion = drag?.target?.insertion;
 
   return (
     <View ref={container}>
       {LINES.map((line, lineIndex) => {
-        const tokens = shown(line);
+        const tokens = mobileRowEditorTokens(layout, line);
         const target = drag?.target?.line === line ? drag.target : null;
         const refusesDrag = line === "hidden" && dragged?.id === "title";
         return (

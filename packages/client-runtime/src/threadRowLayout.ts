@@ -214,6 +214,92 @@ export function moveSidebarRowToken(
   return next;
 }
 
+interface RowRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface MobileRowMeasurements {
+  readonly container: RowRect;
+  readonly lanes: ReadonlyArray<readonly [SidebarRowLine, RowRect]>;
+  readonly chips: ReadonlyMap<string, RowRect>;
+}
+
+export interface MobileRowDropTarget {
+  readonly line: SidebarRowLine;
+  readonly beforeKey: string | null;
+  readonly insertion: {
+    readonly left: number;
+    readonly top: number;
+    readonly height: number;
+  } | null;
+}
+
+// Neither mobile thread list tracks terminals, even when a synced layout includes them.
+export function mobileRowEditorTokens(layout: SidebarRowLayout, line: SidebarRowLine) {
+  return layout[line].filter((token) => token.id !== "terminals");
+}
+
+// How far past the first or last line a drop still lands on it.
+const DROP_SLOP = 48;
+
+export function mobileRowDropTarget(
+  layout: SidebarRowLayout,
+  measured: MobileRowMeasurements | null,
+  key: string,
+  dx: number,
+  dy: number,
+): MobileRowDropTarget | null {
+  const start = measured?.chips.get(key);
+  const found = findSidebarRowToken(layout, key);
+  if (!measured || !start || !found) return null;
+  const point = { x: start.x + start.width / 2 + dx, y: start.y + start.height / 2 + dy };
+  let nearest: { line: SidebarRowLine; distance: number } | null = null;
+  for (const [line, rect] of measured.lanes) {
+    const distance = Math.max(0, rect.y - point.y, point.y - (rect.y + rect.height));
+    if (!nearest || distance < nearest.distance) nearest = { line, distance };
+  }
+  if (!nearest || nearest.distance > DROP_SLOP) return null;
+  const line = nearest.line;
+  if (line === "hidden" && found.token.id === "title") return null;
+  const others = mobileRowEditorTokens(layout, line).filter((token) => token.key !== key);
+  const index = others.filter((token) => {
+    const rect = measured.chips.get(token.key);
+    if (!rect) return false;
+    return (
+      rect.y + rect.height <= point.y || (point.y >= rect.y && rect.x + rect.width / 2 < point.x)
+    );
+  }).length;
+  const beforeKey = others[index]?.key ?? null;
+  const before = beforeKey === null ? undefined : measured.chips.get(beforeKey);
+  const lastKey = others.at(-1)?.key;
+  const rect = before ?? (lastKey === undefined ? undefined : measured.chips.get(lastKey));
+  return {
+    line,
+    beforeKey,
+    insertion: rect
+      ? {
+          left: (before ? rect.x - 5 : rect.x + rect.width + 3) - measured.container.x,
+          top: rect.y - measured.container.y,
+          height: rect.height,
+        }
+      : null,
+  };
+}
+
+/** Resolve the measured neighbor against the latest saved layout, including unshown items. */
+export function moveSidebarRowTokenBefore(
+  layout: SidebarRowLayout,
+  key: string,
+  target: Pick<MobileRowDropTarget, "line" | "beforeKey">,
+) {
+  const others = layout[target.line].filter((token) => token.key !== key);
+  const index = others.findIndex((token) => token.key === target.beforeKey);
+  return moveSidebarRowToken(layout, key, target.line, index === -1 ? others.length : index);
+}
+
 export function setSidebarRowTokenForm(
   layout: SidebarRowLayout,
   key: string,
