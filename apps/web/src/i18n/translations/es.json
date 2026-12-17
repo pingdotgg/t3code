@@ -20708,6 +20708,8 @@
   "507dc2d8e54de112": "HTTP sin cifrar a otra máquina; T3 Code no le enviará un inicio de sesión. T3 Code mantiene su inicio de sesión.",
   "eb18941d08cbd941": "Inaccesible",
   "56f2dbd498ad43c7": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
+  "edd22e8c1159a715": "Certificado no confiable",
+  "2efc7f640228af44": "T3 Code no confía en su certificado TLS, así que no pudo comprobar si hay inicio de sesión. Si el certificado viene de una CA privada, añade esa CA a NODE_EXTRA_CA_CERTS.",
   "6e26e63dc5feafca": "Usa encabezados",
   "f32721eb9465ffc3": "Usa los encabezados definidos aquí. Todos los agentes lo reciben.",
   "2c61b7165fa9c4bb": "Usa los encabezados definidos aquí. Todos los agentes de este proyecto lo reciben.",

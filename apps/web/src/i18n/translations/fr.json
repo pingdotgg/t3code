@@ -20832,6 +20832,8 @@
   "507dc2d8e54de112": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion. T3 Code conserve sa connexion.",
   "eb18941d08cbd941": "Injoignable",
   "56f2dbd498ad43c7": "Impossible de le joindre pour vérifier s’il demande une connexion.",
+  "edd22e8c1159a715": "Certificat non fiable",
+  "2efc7f640228af44": "T3 Code ne fait pas confiance à son certificat TLS et n'a donc pas pu vérifier la connexion. Si le certificat provient d'une autorité de certification privée, ajoutez-la à NODE_EXTRA_CA_CERTS.",
   "6e26e63dc5feafca": "Utilise des en-têtes",
   "f32721eb9465ffc3": "Utilise les en-têtes définis ici. Chaque agent le reçoit.",
   "2c61b7165fa9c4bb": "Utilise les en-têtes définis ici. Chaque agent de ce projet le reçoit.",

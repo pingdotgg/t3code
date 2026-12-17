@@ -853,7 +853,7 @@ function McpGatewayServerRow({
       >
         <T>Sign in</T>
       </Button>
-    ) : note?.kind === "unreachable" ? (
+    ) : note?.kind === "unreachable" || note?.kind === "untrusted-certificate" ? (
       <Button
         variant="outline"
         size="sm"
@@ -1029,6 +1029,13 @@ function mcpServerNoteCopy(
       return {
         label: gt({ context: "MCP server did not answer" })`Unreachable`,
         detail: gt`Couldn't reach it to check for a sign-in.`,
+      };
+    case "untrusted-certificate":
+      return {
+        label: gt({
+          context: "MCP server's TLS certificate is not trusted",
+        })`Untrusted certificate`,
+        detail: gt`T3 Code doesn't trust its TLS certificate, so it couldn't check for a sign-in. If the certificate comes from a private CA, add that CA to NODE_EXTRA_CA_CERTS.`,
       };
     case "headers":
       return {

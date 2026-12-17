@@ -18,6 +18,7 @@ export type McpServerNoteKind =
   | "signed-in-local"
   | "signed-in-insecure"
   | "unreachable"
+  | "untrusted-certificate"
   | "headers"
   | "no-sign-in"
   | "local"
@@ -101,7 +102,9 @@ export function mcpServerNote(
     case "labs-off":
     default:
       if (server.signIn === "unreachable") {
-        return { kind: "unreachable", tone: "error" };
+        return server.unreachableReason === "untrusted-certificate"
+          ? { kind: "untrusted-certificate", tone: "error" }
+          : { kind: "unreachable", tone: "error" };
       }
       if (server.signIn === "no-sign-in") {
         return config?.transport.type === "http" && config.transport.headers.length > 0

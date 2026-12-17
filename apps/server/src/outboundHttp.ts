@@ -81,3 +81,23 @@ export function extendConnectionAttemptTimeout(): void {
     Math.max(NodeNet.getDefaultAutoSelectFamilyAttemptTimeout(), 1_000),
   );
 }
+
+// Extra CAs can fix untrusted chains; expiry/hostname failures report codes only.
+const UNTRUSTED_CERTIFICATE_CODES = new Set([
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+]);
+
+export const isUntrustedCertificateCode = (code: string) => UNTRUSTED_CERTIFICATE_CODES.has(code);
+
+// fetch wraps Node error codes in generic TypeErrors.
+export const nodeErrorCode = (cause: unknown) => {
+  for (let error = cause, depth = 0; error instanceof Error && depth < 3; depth += 1) {
+    const code = (error as { readonly code?: unknown }).code;
+    if (typeof code === "string" && /^[A-Z0-9_]{1,64}$/.test(code)) return code;
+    error = error.cause;
+  }
+  return undefined;
+};

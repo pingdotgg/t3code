@@ -112,6 +112,8 @@ export const McpGatewayServer = Schema.Struct({
    * a command), `unreachable` when nothing answered to tell.
    */
   signIn: Schema.Literals(["signed-in", "signed-out", "no-sign-in", "unreachable"]),
+  /** Set when an `unreachable` server answered with a certificate T3's server doesn't trust. */
+  unreachableReason: Schema.optionalKey(Schema.Literal("untrusted-certificate")),
 });
 export type McpGatewayServer = typeof McpGatewayServer.Type;
 

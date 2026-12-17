@@ -10,7 +10,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Base64Url from "effect/encoding/Base64Url";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -19,6 +19,7 @@ import * as Stream from "effect/Stream";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { isUntrustedCertificateCode, nodeErrorCode } from "../outboundHttp.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 
 /** Safe to show: never carries a URL with a code, a token or a secret. */
@@ -252,12 +253,15 @@ export class McpClientOAuth extends Context.Service<
       callbackUrl: string,
     ) => Effect.Effect<void, McpClientOAuthError>;
     /**
-     * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered.
+     * `noSignIn`: it answers but offers no OAuth sign-in; `untrustedCertificate`: it answers
+     * with a certificate this server's trust store rejects; `unreachable`: nothing answered.
      * Undefined for a server with no address, which runs as a command.
      */
     readonly status: (
       server: ResolvedMcpServer,
-    ) => Effect.Effect<"signedIn" | "signedOut" | "noSignIn" | "unreachable" | undefined>;
+    ) => Effect.Effect<
+      "signedIn" | "signedOut" | "noSignIn" | "untrustedCertificate" | "unreachable" | undefined
+    >;
     /** A fresh access token; undefined when T3 holds no usable sign-in for the server's URL. */
     readonly accessToken: (
       server: ResolvedMcpServer,
@@ -790,8 +794,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Whether anything answers at the server's address, whatever the status. HEAD, since a GET to
-   * an MCP endpoint may open an event stream nobody reads; even a 405 is an answer.
+   * Whether anything answers at the server's address, whatever the status, or a certificate this
+   * server doesn't trust stopped the request. HEAD, since a GET to an MCP endpoint may open an
+   * event stream nobody reads; even a 405 is an answer.
    */
   const answers = (url: string) =>
     http.execute(HttpClientRequest.head(url)).pipe(
@@ -799,8 +804,18 @@ const make = Effect.gen(function* () {
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
       Effect.timeout(REQUEST_TIMEOUT),
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
+      Effect.as("answers" as const),
+      Effect.catch((error) => {
+        const code =
+          HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError"
+            ? nodeErrorCode(error.reason.cause)
+            : undefined;
+        return Effect.succeed(
+          code !== undefined && isUntrustedCertificateCode(code)
+            ? ("untrustedCertificate" as const)
+            : ("noAnswer" as const),
+        );
+      }),
     );
 
   const status = Effect.fn("McpClientOAuth.status")(function* (server: ResolvedMcpServer) {
@@ -808,10 +823,11 @@ const make = Effect.gen(function* () {
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
     if ((yield* discover(url)) !== null) return "signedOut" as const;
-    if (yield* answers(url)) return "noSignIn" as const;
+    const answer = yield* answers(url);
+    if (answer === "answers") return "noSignIn" as const;
     // Asked again next time, rather than reporting a server that's back as having no sign-in.
     discovered.delete(url);
-    return "unreachable" as const;
+    return answer === "untrustedCertificate" ? answer : ("unreachable" as const);
   });
 
   /** A token a request can carry now; one the upstream just refused is refreshed first. */

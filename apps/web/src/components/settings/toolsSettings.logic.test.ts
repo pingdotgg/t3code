@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isAgentMcpServerInT3 } from "./toolsSettings.logic";
+import { isAgentMcpServerInT3, mcpServerNote } from "./toolsSettings.logic";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
 const agentServer = (name: string): AgentMcpServer => ({
@@ -32,5 +32,15 @@ describe("isAgentMcpServerInT3", () => {
         }),
       ).toBe(false);
     }
+  });
+});
+
+describe("mcpServerNote", () => {
+  it("tells an untrusted certificate apart from a server that doesn't answer", () => {
+    const server = { name: "private-ca", summary: transport.url, signIn: "unreachable" } as const;
+    expect(mcpServerNote(server, saved)?.kind).toBe("unreachable");
+    expect(
+      mcpServerNote({ ...server, unreachableReason: "untrusted-certificate" }, saved)?.kind,
+    ).toBe("untrusted-certificate");
   });
 });

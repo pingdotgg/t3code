@@ -20617,6 +20617,8 @@
   "507dc2d8e54de112": "Okrypterad HTTP till en annan dator; T3 Code skickar ingen inloggning dit. T3 Code har kvar inloggningen.",
   "eb18941d08cbd941": "Nåddes inte",
   "56f2dbd498ad43c7": "Kunde inte nå den för att kontrollera inloggning.",
+  "edd22e8c1159a715": "Ej betrott certifikat",
+  "2efc7f640228af44": "T3 Code litar inte på dess TLS-certifikat och kunde därför inte kontrollera inloggningen. Om certifikatet kommer från en privat CA, lägg till den CA:n i NODE_EXTRA_CA_CERTS.",
   "6e26e63dc5feafca": "Använder rubriker",
   "f32721eb9465ffc3": "Använder rubrikerna som anges här. Alla agenter får den.",
   "2c61b7165fa9c4bb": "Använder rubrikerna som anges här. Alla agenter i det här projektet får den.",
