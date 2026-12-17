@@ -2556,14 +2556,17 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           : [expectedImage, expectedDoc, textBlock];
         assert.deepEqual(h.claude.offers()[0]?.message.content, expectedContent);
 
-        const steerResult = h.steerTurn(turn, prompt, { attachments: [image, document] });
+        yield* h.steerTurn(turn, prompt, { attachments: [image, document] });
+        assert.equal(h.claude.offers()[1]?.priority, "next");
         if (prompt.includes("$implement")) {
-          assert.equal((yield* Effect.flip(steerResult))._tag, "ProviderAdapterSteerDeclinedError");
-          assert.lengthOf(h.claude.offers(), 1);
+          const content = h.claude.offers()[1]?.message.content;
+          if (!Array.isArray(content)) assert.fail("Expected attachment blocks");
+          assert.lengthOf(content, 3);
+          assert.deepEqual(content.slice(0, 2), [expectedImage, expectedDoc]);
+          const block = content[2];
+          assert.isTrue(block?.type === "text" && block.text.endsWith(prompt + notes));
           return;
         }
-        yield* steerResult;
-        assert.equal(h.claude.offers()[1]?.priority, "next");
         assert.deepEqual(h.claude.offers()[1]?.message.content, expectedContent);
 
         // PDF validation & fallback matrix on steer
@@ -3424,9 +3427,8 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #48542 #34393 installed skills decline steering and ignore handoff history
   it.effect(
-    "declines steering an installed skill and ignores skills inside inline handoff history",
+    "steers an installed skill once without dispatching handoff history or disabled skills",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -3444,6 +3446,11 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
           runtimePolicy: { cwd: homePath },
         });
+        yield* (yield* McpProviderSessions.McpProviderSessions).set(
+          makeMcpSession(h.threadId, {
+            tools: { servers: [], disabledSkills: ["review"], fingerprint: "disabled-review" },
+          }),
+        );
         const history = "Context handoff:\n[Historical user; user_message]\n$review the diff";
         const text = withInlineContext(history, "Start the long task.");
         const turn = yield* h.startTurn(text, {
@@ -3457,19 +3464,24 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert.isFalse(blocks.some((b) => b.startsWith("/review")));
         assert.include(blocks.join("\n"), "$review the diff");
 
-        const needsOwnTurn = (prompt: string) =>
-          h.adapter.needsOwnTurn!({ text: prompt, providerThreadId: h.providerThread.id });
-        assert.isTrue(yield* needsOwnTurn("then fix it with $full-send . Ask it"));
-        assert.isFalse(yield* needsOwnTurn("also check $HOME/cache and $unknown-skill"));
-
-        const declined = yield* h
-          .steerTurn(turn, "then fix it with $full-send . Ask it")
-          .pipe(Effect.flip);
-        assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
-        assert.lengthOf(h.claude.offers(), 1);
-
-        yield* h.steerTurn(turn, "also check $HOME/cache and $unknown-skill");
+        assert.isUndefined(h.adapter.needsOwnTurn);
+        const prompt = "$full-send fix it with $full-send and $review";
+        yield* h.steerTurn(turn, prompt);
+        const offer = h.claude.offers()[1]?.message.content;
+        if (typeof offer !== "string") assert.fail("Expected a plain-text steer");
+        assert.lengthOf(offer.match(/use the Skill tool/g) ?? [], 1);
+        assert.include(offer, 'skill "full-send"');
+        assert.notInclude(offer, "For $review");
+        assert.isTrue(offer.endsWith(prompt));
         assert.equal(h.claude.offers()[1]?.priority, "next");
+        yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(1), "started"));
+        yield* h.harness.awaitEventOf("steer.updated", (event) => event.status === "completed");
+        assert.isEmpty(h.harness.terminals());
+
+        const ordinary = "also check $HOME/cache and $unknown-skill";
+        yield* h.steerTurn(turn, ordinary);
+        assert.equal(h.claude.offers()[2]?.message.content, `Ultrathink:\n${ordinary}`);
+        assert.lengthOf(h.claude.offers(), 3);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

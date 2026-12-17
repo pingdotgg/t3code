@@ -214,6 +214,22 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect("promotes a queued skill once while leaving earlier messages queued", () => {
+    const thread = Thread.ref("promote-skill");
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(Thread.queue(thread, "later")),
+      Story.when(Thread.queue(thread, "$review changes")),
+      Story.runs(thread, ["running", "queued", "queued"]),
+      Story.when(Thread.promoteQueued(thread, 1)),
+      Story.call(Provider.steerTurn, { threadId: thread, text: "$review changes" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "later"),
+      Story.runs(thread, ["completed", "running", "cancelled"]),
+    );
+  });
+
   it.effect(
     "moves a promoted message that needs its own turn to the front instead of steering",
     () => {

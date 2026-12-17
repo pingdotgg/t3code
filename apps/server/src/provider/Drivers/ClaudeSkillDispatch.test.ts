@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { planClaudeSkillDispatch, type ClaudeSkillTarget } from "./ClaudeSkillDispatch.ts";
+import {
+  claudeSkillSteerText,
+  planClaudeSkillDispatch,
+  type ClaudeSkillTarget,
+} from "./ClaudeSkillDispatch.ts";
 
 const skillPath = (name: string) => `/home/me/.claude/skills/${name}/SKILL.md`;
 
@@ -10,6 +14,25 @@ const skillMap = (names: Iterable<string>) =>
 const SKILLS = skillMap(["2spec", "implement", "review", "re-release-version"]);
 
 describe("planClaudeSkillDispatch", () => {
+  it("keeps code and block quotes literal in native and steered messages", () => {
+    const example =
+      "`echo $review now`\n\n> run $review\n\n    $review\n\n~~~sh\n$review\n~~~\n\n```\n$review";
+    expect(planClaudeSkillDispatch(example, SKILLS)).toBeUndefined();
+    expect(claudeSkillSteerText(example, SKILLS)).toBe(example);
+    const mixed = `$implement fixes\n\n${example}`;
+    expect(planClaudeSkillDispatch(mixed, SKILLS)?.commandText).toBe(
+      `/implement fixes\n\n${example}`,
+    );
+    expect(claudeSkillSteerText(mixed, SKILLS)).not.toContain("For $review");
+  });
+
+  it("directs manual-only steers to the discovered file once", () => {
+    const skills = new Map([["review", { path: skillPath("review"), userInvocationOnly: true }]]);
+    const text = claudeSkillSteerText("$review then $review", skills);
+    expect(text.split(skillPath("review"))).toHaveLength(2);
+    expect(text).not.toContain("Skill tool");
+  });
+
   // regression: #9128 skills picked from the composer did not run
   it("leaves a prompt without a known skill untouched", () => {
     expect(planClaudeSkillDispatch("fix the build", SKILLS)).toBeUndefined();

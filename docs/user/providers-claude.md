@@ -111,6 +111,12 @@ still be started by you. Invoke those one per message: Claude directly runs only
 the last named skill and may try to start earlier ones through its Skill tool,
 which refuses skills reserved for manual invocation.
 
+While Claude is working, send a `$skill` follow-up or choose **Send into the current turn** on a
+queued message to ask Claude to use the skill in the current turn. For a manual-only
+skill, Claude needs permission to read its instructions. Queue the message and let
+it start the next turn if you need native slash-command expansion. Mentions in
+Markdown code and block quotes stay literal.
+
 ## Task lists
 
 To show Claude task lists in the web and desktop apps, add

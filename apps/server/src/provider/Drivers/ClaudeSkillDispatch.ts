@@ -1,4 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
+import { composerSkillLiteralRanges } from "@t3tools/shared/composerContextReferences";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 /**
@@ -20,19 +21,56 @@ export interface ClaudeSkillDispatch {
   readonly commandText: string;
 }
 
-export function planClaudeSkillDispatch(
+function claudeSkillMentions(
   prompt: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
-  /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
-): ClaudeSkillDispatch | undefined {
-  const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
+) {
+  const text = prompt.slice(mentionsFrom);
+  if (!hasClaudeSkillMention(text)) return [];
+  const literals = composerSkillLiteralRanges(text);
+  let index = 0;
+  return [...text.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
     const name = match[2] ?? "";
     const skill = skills.get(name);
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);
-    if (!skill || start < mentionsFrom) return [];
-    return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
+    if (!skill) return [];
+    while (index < literals.length && literals[index]!.end <= start) index++;
+    if (start >= (literals[index]?.start ?? Infinity)) return [];
+    return [
+      {
+        name,
+        skill,
+        start: mentionsFrom + start,
+        end: mentionsFrom + match.index + match[0].length,
+      },
+    ];
   });
+}
+
+export function claudeSkillSteerText(
+  prompt: string,
+  skills: ReadonlyMap<string, ClaudeSkillTarget>,
+) {
+  const instructions = new Map<string, string>();
+  for (const { name, skill } of claudeSkillMentions(prompt, skills)) {
+    instructions.set(
+      name,
+      skill.userInvocationOnly
+        ? `For $${name}, read and follow the user-invoked skill at ${JSON.stringify(skill.path)}.`
+        : `For $${name}, use the Skill tool with skill ${JSON.stringify(name)}.`,
+    );
+  }
+  if (instructions.size === 0) return prompt;
+  return `Apply each requested skill once in this turn, within current permissions. If unavailable, tell the user.\n${[...instructions.values()].join("\n")}\n\n${prompt}`;
+}
+
+export function planClaudeSkillDispatch(
+  prompt: string,
+  skills: ReadonlyMap<string, ClaudeSkillTarget>,
+  mentionsFrom = 0,
+): ClaudeSkillDispatch | undefined {
+  const mentions = claudeSkillMentions(prompt, skills, mentionsFrom);
   const last = mentions.at(-1);
   if (!last) {
     return undefined;
