@@ -9,6 +9,7 @@ import {
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
@@ -25,6 +26,7 @@ import { useThreadListActions } from "../home/useThreadListActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { linearAgentEnvironment, useLinearMirrorTargets } from "../../state/linearAgent";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
@@ -116,6 +118,56 @@ export function ThreadHeader(props: {
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const mirrorThread = useAtomCommand(linearAgentEnvironment.mirrorThread, {
+    reportFailure: false,
+  });
+  const mirrorTargets = useLinearMirrorTargets(environmentId, thread);
+  if (thread && canOperate && mirrorTargets.length > 0) {
+    const mirror = async (identifier: string) => {
+      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+      const result = await mirrorThread({
+        environmentId,
+        input: { threadId: thread.id, issueIdentifier: identifier },
+      });
+      if (result._tag === "Success") {
+        Dialog.alert(
+          gt`Mirrored to ${{ identifier }}`,
+          result.value.alreadyMirrored
+            ? gt`This thread already has a session on the issue.`
+            : gt`The history is on its way to Linear.`,
+        );
+      } else if (result._tag === "Failure") {
+        const error = squashAtomCommandFailure(result);
+        Dialog.alert(
+          gt`Could not mirror to Linear`,
+          typeof error === "object" && error !== null && "message" in error
+            ? String((error as { message: unknown }).message)
+            : "",
+        );
+      }
+    };
+    const [only] = mirrorTargets;
+    titleMenu.push(
+      only !== undefined && mirrorTargets.length === 1
+        ? {
+            id: "mirror-linear",
+            title: gt`Mirror to Linear`,
+            icon: "arrow.up.right.square",
+            onPress: () => void mirror(only.identifier),
+          }
+        : {
+            id: "mirror-linear",
+            title: gt`Mirror to Linear`,
+            icon: "arrow.up.right.square",
+            items: mirrorTargets.map((target) => ({
+              id: `mirror-linear:${target.identifier}`,
+              title: target.identifier,
+              subtitle: target.title,
+              onPress: () => void mirror(target.identifier),
+            })),
+          },
+    );
+  }
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];

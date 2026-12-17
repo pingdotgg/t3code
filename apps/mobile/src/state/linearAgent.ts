@@ -3,6 +3,11 @@ import {
   createLinearAgentEnvironmentAtoms,
   type LinearAgentSessionIndex,
 } from "@t3tools/client-runtime/linear-agent";
+import {
+  linearAgentMirrorTargets,
+  type LinearMirrorTarget,
+} from "@t3tools/client-runtime/linear-agent/mirror";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { createPublicAccessAtoms } from "@t3tools/client-runtime/state/public-access";
 import type {
   EnvironmentId,
@@ -65,4 +70,27 @@ export function useLinearAgentLink(
     sessionLinkAtom(JSON.stringify({ environmentId, kind: "run", id: runId })),
   );
   return thread ?? run;
+}
+
+const NO_TARGETS: ReadonlyArray<LinearMirrorTarget> = [];
+
+/** The linked Linear issues this thread can be mirrored to now. Empty keeps the action hidden. */
+export function useLinearMirrorTargets(
+  environmentId: EnvironmentId,
+  thread: EnvironmentThreadShell | undefined,
+): ReadonlyArray<LinearMirrorTarget> {
+  const hasLinearLink = thread?.issues?.some((issue) => issue.tracker === "linear") === true;
+  const status = useEnvironmentQuery(
+    hasLinearLink ? linearAgentEnvironment.status({ environmentId, input: {} }) : null,
+  );
+  const sessions = useEnvironmentQuery(
+    hasLinearLink ? linearAgentEnvironment.sessions({ environmentId, input: {} }) : null,
+  );
+  if (thread === undefined || !hasLinearLink) return NO_TARGETS;
+  return linearAgentMirrorTargets({
+    threadId: thread.id,
+    issues: thread.issues ?? [],
+    sessions: sessions.data,
+    status: status.data,
+  });
 }

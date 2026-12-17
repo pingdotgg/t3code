@@ -24109,7 +24109,10 @@
   "3c108ab0412f14e0": [["tracker"], "-ärende, ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Ögonblicksbild från när det bifogades; senare ändringar i ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " ingår inte."
   ],
   "5c6d2bdababdf950": ["Okända variabler lämnas tomma: ", ["variables"]],
@@ -24117,11 +24120,20 @@
   "4841c359c0d32f00": ["Tom: ", ["tracker"], "s eget grennamn"],
   "ec57cbdf4e7a70fd": ["Tom: ", ["template"]],
   "f1731333328dc006": "Grennamn från ärenden",
-  "502afcff4f953ecb": ["Till exempel ", { "i": 1, "v": "v" }],
+  "502afcff4f953ecb": [
+    "Till exempel ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "059ca9b9b1bf48b1": [
     "Grenen som Start chat och Run pipeline skapar från ett ärende. Variabler:",
     " ",
-    { "i": 1, "v": "v" }
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "d7a973bd7ad555e8": "ärende gren namn mall start chat run pipeline linear jira github",
   "2177f6ff8c459cc7": "Standardprompt",
@@ -24341,5 +24353,21 @@
       "v": "v"
     },
     ". In Linear, replace the webhook URL and the redirect URIs with the ones shown here, then confirm."
-  ]
+  ],
+  "880cba2800c61616": "Spegla till Linear",
+  "c75072179cc91384": ["Speglat till ", ["identifier"]],
+  "4702d81470f7136e": "Den här tråden har redan en session på ärendet.",
+  "d11c467b66a93e71": "Historiken skickas till Linear.",
+  "8257d584347b0e28": "Det gick inte att spegla till Linear",
+  "55604d7f280d90fd": "Det gick inte att spara projektets standard.",
+  "201bf889400732aa": "Det gick inte att läsa in projekten från Linear.",
+  "fdfcba23d3d675f8": ["Ta bort ", ["project"]],
+  "c631b84016f09995": "Sök Linear-projekt",
+  "59ef708803b96dda": "Välj en pipeline",
+  "014f290a14d669ce": "Standard för Linear-projekt",
+  "7e058a202021a73a": "Ett ärende i ett Linear-projekt startar projektets pipeline när inget annat begär en. En etikett eller ett kommando i omnämnandet går före.",
+  "df8a1f86c43a54a2": "Pipeline saknas",
+  "2fbaf386b1d597c8": "Inga Linear-projekt hittades.",
+  "86eed957246f2147": "Spegla länkade trådar",
+  "cbc8dca9b31dbffb": "Trådar du länkar till ett ärende här visas också som en session i Linear."
 }

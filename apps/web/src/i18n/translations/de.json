@@ -24335,7 +24335,10 @@
   "3c108ab0412f14e0": [["tracker"], "-Issue, ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Momentaufnahme beim Anhängen; spätere Änderungen in ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " sind nicht enthalten."
   ],
   "5c6d2bdababdf950": ["Unbekannte Variablen bleiben leer: ", ["variables"]],
@@ -24343,11 +24346,20 @@
   "4841c359c0d32f00": ["Leer: eigener Branch-Name von ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Leer: ", ["template"]],
   "f1731333328dc006": "Branch-Namen aus Issues",
-  "502afcff4f953ecb": ["Zum Beispiel ", { "i": 1, "v": "v" }],
+  "502afcff4f953ecb": [
+    "Zum Beispiel ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "059ca9b9b1bf48b1": [
     "Der Branch, den Start chat und Run pipeline aus einem Issue erstellen. Variablen:",
     " ",
-    { "i": 1, "v": "v" }
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "d7a973bd7ad555e8": "issue branch name namensvorlage vorlage start chat run pipeline linear jira github",
   "2177f6ff8c459cc7": "Standard-Prompt",
@@ -24571,5 +24583,21 @@
       "v": "v"
     },
     ". Ersetze in Linear die Webhook-URL und die Redirect-URIs durch die hier gezeigten und bestätige dann."
-  ]
+  ],
+  "880cba2800c61616": "In Linear spiegeln",
+  "c75072179cc91384": ["Gespiegelt nach ", ["identifier"]],
+  "4702d81470f7136e": "Dieser Thread hat bereits eine Session auf dem Issue.",
+  "d11c467b66a93e71": "Der Verlauf wird an Linear gesendet.",
+  "8257d584347b0e28": "Spiegeln in Linear fehlgeschlagen",
+  "55604d7f280d90fd": "Das Projekt-Standardverhalten konnte nicht gespeichert werden.",
+  "201bf889400732aa": "Die Projekte konnten nicht aus Linear geladen werden.",
+  "fdfcba23d3d675f8": ["Entfernen: ", ["project"]],
+  "c631b84016f09995": "Linear-Projekte suchen",
+  "59ef708803b96dda": "Pipeline wählen",
+  "014f290a14d669ce": "Linear-Projekt-Standards",
+  "7e058a202021a73a": "Ein Issue in einem Linear-Projekt startet dessen Pipeline, wenn nichts anderes eine anfordert. Ein Label oder ein Befehl in der Erwähnung hat Vorrang.",
+  "df8a1f86c43a54a2": "Pipeline fehlt",
+  "2fbaf386b1d597c8": "Keine Linear-Projekte gefunden.",
+  "86eed957246f2147": "Verknüpfte Threads spiegeln",
+  "cbc8dca9b31dbffb": "Threads, die du hier mit einem Issue verknüpfst, erscheinen auch als Session in Linear."
 }

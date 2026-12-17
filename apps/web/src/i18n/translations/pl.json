@@ -25946,7 +25946,10 @@
   "3c108ab0412f14e0": ["Zgłoszenie ", ["tracker"], ", ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "Migawka wykonana przy dołączeniu; późniejsze zmiany w ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " nie są uwzględnione."
   ],
   "5c6d2bdababdf950": ["Nieznane zmienne zostaną puste: ", ["variables"]],
@@ -25954,11 +25957,20 @@
   "4841c359c0d32f00": ["Puste: własna nazwa gałęzi ", ["tracker"]],
   "ec57cbdf4e7a70fd": ["Puste: ", ["template"]],
   "f1731333328dc006": "Nazwy gałęzi ze zgłoszeń",
-  "502afcff4f953ecb": ["Na przykład ", { "i": 1, "v": "v" }],
+  "502afcff4f953ecb": [
+    "Na przykład ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "059ca9b9b1bf48b1": [
     "Gałąź tworzona ze zgłoszenia przez Start chat i Run pipeline. Zmienne:",
     " ",
-    { "i": 1, "v": "v" }
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "d7a973bd7ad555e8": "zgłoszenie gałąź nazwa szablon start chat run pipeline linear jira github",
   "2177f6ff8c459cc7": "Domyślny prompt",
@@ -26182,5 +26194,21 @@
       "v": "v"
     },
     ". In Linear, replace the webhook URL and the redirect URIs with the ones shown here, then confirm."
-  ]
+  ],
+  "880cba2800c61616": "Odbij w Linear",
+  "c75072179cc91384": ["Odbito w ", ["identifier"]],
+  "4702d81470f7136e": "Ten wątek ma już sesję przy tym zgłoszeniu.",
+  "d11c467b66a93e71": "Historia jest w drodze do Linear.",
+  "8257d584347b0e28": "Nie udało się odbić w Linear",
+  "55604d7f280d90fd": "Nie udało się zapisać domyślnych ustawień projektu.",
+  "201bf889400732aa": "Nie udało się wczytać projektów z Linear.",
+  "fdfcba23d3d675f8": ["Usuń ", ["project"]],
+  "c631b84016f09995": "Szukaj projektów Linear",
+  "59ef708803b96dda": "Wybierz potok",
+  "014f290a14d669ce": "Domyślne ustawienia projektów Linear",
+  "7e058a202021a73a": "Zgłoszenie w projekcie Linear uruchamia jego potok, gdy nic innego go nie wskazuje. Etykieta lub polecenie w wzmiance ma pierwszeństwo.",
+  "df8a1f86c43a54a2": "Brak potoku",
+  "2fbaf386b1d597c8": "Nie znaleziono projektów Linear.",
+  "86eed957246f2147": "Odbijaj powiązane wątki",
+  "cbc8dca9b31dbffb": "Wątki powiązane tu ze zgłoszeniem pojawiają się też jako sesja w Linear."
 }

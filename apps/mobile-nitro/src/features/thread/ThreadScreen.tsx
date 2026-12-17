@@ -121,7 +121,9 @@ import {
   confirm,
   copyText,
   isListScrolling,
+  chooseOption,
   showAlert,
+  showToast,
   waitForScrollIdle,
 } from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
@@ -166,6 +168,7 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
+import { linearAgentEnvironment, useLinearMirrorTargets } from "../../state/linearAgent.ts";
 import { LinearAgentThreadBar } from "../linearAgent/LinearAgentIndicator.tsx";
 import {
   PipelineEscalationWatcher,
@@ -737,6 +740,42 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       errorDisplayMessage(error, m) ?? String(error),
     );
   };
+  const mirrorTargets = useLinearMirrorTargets(threadRef);
+  const mirrorToLinear = async () => {
+    let identifier = mirrorTargets[0]?.identifier;
+    if (mirrorTargets.length > 1) {
+      const index = await chooseOption(
+        m(msg("Mirror to Linear")),
+        mirrorTargets.map((target) => ({
+          title: `${target.identifier} · ${target.title}`,
+          selected: false,
+        })),
+      );
+      identifier = mirrorTargets[index]?.identifier;
+    }
+    if (identifier === undefined) return;
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      linearAgentEnvironment.mirrorThread,
+      { environmentId, input: { threadId, issueIdentifier: identifier } },
+      { reportFailure: false },
+    );
+    if (result._tag === "Success") {
+      showToast({
+        message: m(msg`Mirrored to ${{ identifier }}`),
+        actionTitle: "",
+        onAction: () => {},
+        onDismiss: () => {},
+      });
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    void showAlert(
+      m(msg("Could not mirror to Linear")),
+      errorDisplayMessage(error, m) ?? String(error),
+    );
+  };
   const locale = useLocale();
   const embedWidth = useTimelineEmbedWidth();
 
@@ -800,6 +839,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             ...(environmentLabel === undefined ? {} : { subtitle: environmentLabel }),
             disabled: !canOperate,
             onPress: () => void openInDevin(),
+          },
+        ]
+      : []),
+    ...(mirrorTargets.length > 0
+      ? [
+          {
+            id: "thread-mirror-linear",
+            title: m(msg("Mirror to Linear")),
+            icon: "arrow.triangle.2.circlepath",
+            disabled: !canOperate,
+            onPress: () => void mirrorToLinear(),
           },
         ]
       : []),

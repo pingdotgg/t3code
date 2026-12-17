@@ -23222,7 +23222,10 @@
   "3c108ab0412f14e0": [["tracker"], " の Issue、", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
     "添付時のスナップショットです。",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " での以降の編集は含まれません。"
   ],
   "5c6d2bdababdf950": ["不明な変数は空になります: ", ["variables"]],
@@ -23230,11 +23233,20 @@
   "4841c359c0d32f00": ["空の場合: ", ["tracker"], " 独自のブランチ名"],
   "ec57cbdf4e7a70fd": ["空の場合: ", ["template"]],
   "f1731333328dc006": "Issue からのブランチ名",
-  "502afcff4f953ecb": ["例: ", { "i": 1, "v": "v" }],
+  "502afcff4f953ecb": [
+    "例: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "059ca9b9b1bf48b1": [
     "Start chat と Run pipeline が Issue から作成するブランチ。変数:",
     " ",
-    { "i": 1, "v": "v" }
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "d7a973bd7ad555e8": "issue ブランチ 名前 テンプレート start chat run pipeline linear jira github",
   "2177f6ff8c459cc7": "デフォルトのプロンプト",
@@ -23454,5 +23466,21 @@
       "v": "v"
     },
     ". In Linear, replace the webhook URL and the redirect URIs with the ones shown here, then confirm."
-  ]
+  ],
+  "880cba2800c61616": "Linear にミラーする",
+  "c75072179cc91384": ["ミラー先: ", ["identifier"]],
+  "4702d81470f7136e": "このスレッドにはすでにこの issue のセッションがあります。",
+  "d11c467b66a93e71": "履歴を Linear に送信しています。",
+  "8257d584347b0e28": "Linear にミラーできませんでした",
+  "55604d7f280d90fd": "プロジェクトの既定を保存できませんでした。",
+  "201bf889400732aa": "Linear からプロジェクトを読み込めませんでした。",
+  "fdfcba23d3d675f8": ["削除: ", ["project"]],
+  "c631b84016f09995": "Linear のプロジェクトを検索",
+  "59ef708803b96dda": "パイプラインを選択",
+  "014f290a14d669ce": "Linear プロジェクトの既定",
+  "7e058a202021a73a": "Linear プロジェクトの issue は、他に指定がなければそのパイプラインを開始します。ラベルやメンション内のコマンドが優先されます。",
+  "df8a1f86c43a54a2": "パイプラインが見つかりません",
+  "2fbaf386b1d597c8": "Linear プロジェクトが見つかりません。",
+  "86eed957246f2147": "リンクしたスレッドをミラーする",
+  "cbc8dca9b31dbffb": "ここで issue にリンクしたスレッドは、Linear でもセッションとして表示されます。"
 }

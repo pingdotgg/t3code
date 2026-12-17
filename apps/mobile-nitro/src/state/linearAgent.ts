@@ -3,11 +3,16 @@ import {
   createLinearAgentEnvironmentAtoms,
   type LinearAgentSessionIndex,
 } from "@t3tools/client-runtime/linear-agent";
+import {
+  linearAgentMirrorTargets,
+  type LinearMirrorTarget,
+} from "@t3tools/client-runtime/linear-agent/mirror";
 import { createPublicAccessAtoms } from "@t3tools/client-runtime/state/public-access";
 import type {
   EnvironmentId,
   LinearAgentSessionLink,
   PipelineRunId,
+  ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
@@ -15,6 +20,8 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentPresentations } from "./environments.ts";
+import { useOptionalAtomValue } from "./optionalAtom.ts";
+import { environmentThreadShells } from "./threads.ts";
 
 export const linearAgentEnvironment = createLinearAgentEnvironmentAtoms(connectionAtomRuntime);
 
@@ -58,4 +65,38 @@ export function useLinearAgentLink(
     sessionLinkAtom(JSON.stringify({ environmentId, kind: "run", id: runId })),
   );
   return thread ?? run;
+}
+
+export function useLinearAgentStatus(environmentId: EnvironmentId | null) {
+  const result = useOptionalAtomValue(
+    environmentId === null ? null : linearAgentEnvironment.status({ environmentId, input: {} }),
+  );
+  return result === null ? null : AsyncResult.getOrElse(result, () => null);
+}
+
+const NO_TARGETS: ReadonlyArray<LinearMirrorTarget> = [];
+
+/** The linked Linear issues this thread can be mirrored to now. Empty keeps the action hidden. */
+export function useLinearMirrorTargets(
+  threadRef: ScopedThreadRef | null,
+): ReadonlyArray<LinearMirrorTarget> {
+  const environmentId = threadRef?.environmentId ?? null;
+  const thread = useOptionalAtomValue(
+    threadRef === null ? null : environmentThreadShells.threadShellAtom(threadRef),
+  );
+  const hasLinearLink = thread?.issues?.some((issue) => issue.tracker === "linear") === true;
+  const lookup = environmentId !== null && hasLinearLink ? environmentId : null;
+  const status = useLinearAgentStatus(lookup);
+  const sessions = useOptionalAtomValue(
+    lookup === null ? null : linearAgentEnvironment.sessions({ environmentId: lookup, input: {} }),
+  );
+  if (threadRef === null || thread === null || !hasLinearLink) {
+    return NO_TARGETS;
+  }
+  return linearAgentMirrorTargets({
+    threadId: threadRef.threadId,
+    issues: thread.issues ?? [],
+    sessions: sessions === null ? null : AsyncResult.getOrElse(sessions, () => null),
+    status,
+  });
 }
