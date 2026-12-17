@@ -50,12 +50,12 @@ import {
   releaseDraftAttachments,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
-import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
+import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
 import {
   collectInlineContextIds,
   removeInlineContextReference,
-} from "../../lib/composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";

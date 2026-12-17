@@ -1,3 +1,4 @@
+import "./composer-markdown-math";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import type {
   AssistantCitation,
@@ -13,7 +14,7 @@ import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/com
 import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
-} from "./composer-editor-mentions";
+} from "@t3tools/client-runtime/composer-editor/mentions";
 
 import {
   resolveShortcutCommand,

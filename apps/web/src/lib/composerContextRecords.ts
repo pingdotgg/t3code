@@ -51,7 +51,7 @@ import {
 import {
   type ComposerContextReference,
   producerIdFromComposerContextId,
-} from "./composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import type { AttachmentUploadState } from "./attachmentUploadState";
 import {

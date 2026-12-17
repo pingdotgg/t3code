@@ -21,7 +21,7 @@ import {
   terminalWheelDeltaRows,
   GhosttyTerminalSurface,
   type GhosttyTerminalSurfaceOptions,
-} from "./surface";
+} from "@t3tools/terminal-ghostty/surface";
 
 vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?url", async () => ({
   default: (await import("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?inline")).default,
