@@ -21,6 +21,7 @@ import {
 import { useProjectFilePickerQuery } from "./projectFilesQueryState";
 
 interface ProjectFilePickerProps {
+  readonly initialQuery?: string | undefined;
   readonly setOpen: (open: boolean) => void;
 }
 
@@ -85,7 +86,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
   const { target } = props;
   const gt = useGT();
   const messages = useMessages();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(props.initialQuery ?? "");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
   const result = useProjectFilePickerQuery(
     target.environmentId,
@@ -175,5 +176,11 @@ export function ProjectFilePicker(props: ProjectFilePickerProps) {
     return <EmptyProjectFilePicker />;
   }
 
-  return <OpenProjectFilePicker setOpen={props.setOpen} target={target} />;
+  return (
+    <OpenProjectFilePicker
+      setOpen={props.setOpen}
+      initialQuery={props.initialQuery}
+      target={target}
+    />
+  );
 }
