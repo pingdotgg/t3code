@@ -71,44 +71,54 @@ describe("Antigravity process environment", () => {
       CUSTOM_SETTING: "keep-this",
     };
     const original = { ...baseEnv };
-    const spawn = buildAntigravityAcpSpawnInput({
+    const input = {
       installation: { executablePath: "/usr/bin/agy" },
       profile,
       cwd: "/project",
       baseEnv,
-    });
+    };
+    const shared = {
+      HOME: "/home/developer",
+      PATH: "/usr/bin",
+      TMPDIR: "/var/folders/xy/T/",
+      CUSTOM_SETTING: "keep-this",
+      GEMINI_HOME: profile.geminiHome,
+      AGY_ACP_FORCE_FILE_STORAGE: "1",
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+      PYTHONUNBUFFERED: "1",
+    };
 
-    expect(baseEnv).toEqual(original);
-    expect(spawn).toEqual({
+    expect(buildAntigravityAcpSpawnInput({ ...input, setup: true })).toEqual({
       command: "/usr/bin/agy",
       args: ["acp", "--gemini-dir", profile.geminiHome, "--app-data-dir", "antigravity-acp"],
       cwd: "/project",
       extendEnv: false,
       env: {
-        HOME: "/home/developer",
-        PATH: "/usr/bin",
-        TMPDIR: "/var/folders/xy/T/",
-        CUSTOM_SETTING: "keep-this",
+        ...shared,
         SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
-        GEMINI_HOME: profile.geminiHome,
-        AGY_ACP_FORCE_FILE_STORAGE: "1",
-        AGY_CLI_DISABLE_AUTO_UPDATE: "true",
         BROWSER: profile.browserCommand,
-        PYTHONUNBUFFERED: "1",
         ELECTRON_RUN_AS_NODE: "1",
       },
     });
+    expect(buildAntigravityAcpSpawnInput(input).env).toEqual({
+      ...shared,
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+      BROWSER: "open-real-browser",
+      browser: "another-real-browser",
+    });
+    expect(baseEnv).toEqual(original);
   });
 
   it("passes only the configured method's credential and keeps the GCP pair out of the environment", () => {
     const baseEnv = { PATH: "/usr/bin", GOOGLE_API_KEY: "ambient-key" };
-    const spawnFor = (auth: AntigravityAuthConfig) =>
+    const spawnFor = (auth: AntigravityAuthConfig, setup = false) =>
       buildAntigravityAcpSpawnInput({
         installation: { executablePath: "/usr/bin/agy" },
         profile,
         cwd: "/project",
         baseEnv,
         auth,
+        setup,
       }).env ?? {};
 
     const geminiKey = spawnFor({
@@ -140,11 +150,20 @@ describe("Antigravity process environment", () => {
     expect(business.GOOGLE_API_KEY).toBeUndefined();
 
     // Only the Google account method has the `--login` sign-in that works without the keyring.
-    for (const env of [geminiKey, vertexKey, business]) expect(env.SSH_CONNECTION).toBeUndefined();
-    expect(
-      spawnFor({ authMethod: "oauth-personal", apiKey: "", gcpProject: "", gcpLocation: "" })
-        .SSH_CONNECTION,
-    ).toBe("127.0.0.1 0 127.0.0.1 0");
+    for (const env of [geminiKey, vertexKey, business]) {
+      expect(env.SSH_CONNECTION).toBeUndefined();
+      expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
+    }
+    const personal: AntigravityAuthConfig = {
+      authMethod: "oauth-personal",
+      apiKey: "",
+      gcpProject: "",
+      gcpLocation: "",
+    };
+    expect(spawnFor(personal, true).SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
+    // A session reads the same token file without telling the agent's shell it is on SSH.
+    expect(spawnFor(personal).SSH_CONNECTION).toBeUndefined();
+    expect(spawnFor(personal).AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
   });
 
   // Commands the agent runs inherit the `agy acp` environment.
