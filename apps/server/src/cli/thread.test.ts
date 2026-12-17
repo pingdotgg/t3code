@@ -632,12 +632,13 @@ const laterRunReads = (
   items: ReadonlyArray<{ readonly runId: RunId; readonly type: string }>,
 ) => [
   {
+    thread: { threadId, itemCount: items.length },
     recentRuns: [
       { runId, ordinal: 1 },
       { runId: laterRun, ordinal: 2 },
     ],
   },
-  { thread: {}, items, nextPosition: null, hasMore: false, earlierPosition: null },
+  { thread: {}, items, nextPosition: null, hasMore: false },
 ];
 
 it.effect("--wait lasts until background work the agent waits on wakes it and that run ends", () =>
@@ -686,12 +687,13 @@ it.effect(
       const ownOnly = { recentRuns: [{ runId, ordinal: 1, status: "completed" }] };
       const withWake = (status: string) => [
         {
+          thread: { threadId, itemCount: 0 },
           recentRuns: [
             { runId, ordinal: 1, status: "completed" },
             { runId: wakeRun, ordinal: 2, status },
           ],
         },
-        { thread: {}, items: [], nextPosition: null, hasMore: false, earlierPosition: null },
+        { thread: {}, items: [], nextPosition: null, hasMore: false },
       ];
       const { tools } = scriptedTools({
         t3_thread_wait: [
@@ -925,7 +927,7 @@ it.effect("show reads the end of a long thread, not its whole history", () =>
   }),
 );
 
-/** Serves newest-first activity pages the way the server does, one item a minute. */
+/** Serves activity pages the way the server does, one item a minute. */
 const activityTools = (types: ReadonlyArray<{ readonly runId: RunId; readonly type: string }>) => {
   const at = (position: number) =>
     DateTime.formatIso(DateTime.makeUnsafe(Date.UTC(2026, 0, 1) + position * 60_000));
@@ -938,36 +940,23 @@ const activityTools = (types: ReadonlyArray<{ readonly runId: RunId; readonly ty
     updatedAt: at(position),
   }));
   const failedRun = { runId, ordinal: 2, status: "failed", requestedAt: at(items.length - 5) };
-  let pages = 0;
+  let reads = 0;
   const call = ((_tool: string, input: unknown) => {
-    pages++;
-    const args = input as {
+    reads++;
+    const { afterPosition = items.length - 2, limit } = input as {
       readonly afterPosition?: number;
-      readonly beforePosition?: number;
       readonly limit: number;
     };
-    if (args.afterPosition !== undefined && args.beforePosition === undefined) {
-      const page = items.slice(args.afterPosition + 1, args.afterPosition + 1 + args.limit);
-      return Effect.succeed({
-        thread: { itemCount: items.length },
-        recentRuns: [failedRun],
-        items: page,
-        nextPosition: page.at(-1)?.position ?? null,
-        hasMore: (page.at(-1)?.position ?? items.length) < items.length - 1,
-      });
-    }
-    const end = args.beforePosition ?? items.length;
-    const page = items.slice(Math.max(0, end - args.limit), end);
+    const page = items.slice(afterPosition + 1, afterPosition + 1 + limit);
     return Effect.succeed({
-      thread: { itemCount: items.length },
+      thread: { threadId, itemCount: items.length },
       recentRuns: [failedRun],
       items: page,
       nextPosition: page.at(-1)?.position ?? null,
-      hasMore: false,
-      earlierPosition: (page[0]?.position ?? 0) > 0 ? page[0]!.position : null,
+      hasMore: (page.at(-1)?.position ?? items.length) < items.length - 1,
     });
   }) as ThreadTools["call"];
-  return { tools: { call } satisfies ThreadTools, pages: () => pages };
+  return { tools: { call } satisfies ThreadTools, reads: () => reads };
 };
 
 it.effect("a failed run's error is read from the end of a long thread", () =>
@@ -987,7 +976,7 @@ it.effect("a failed run's error is read from the end of a long thread", () =>
       ...Array.from({ length: 3 }, () => ({ runId, type: "tool_call" })),
     ]);
     assert.strictEqual(yield* latestRunError(failed.tools, thread), "error");
-    assert.isAtMost(failed.pages(), 2);
+    assert.isAtMost(failed.reads(), 2);
 
     // A run without an error item stops at the run's start, not the thread's.
     const silent = activityTools([
@@ -995,7 +984,7 @@ it.effect("a failed run's error is read from the end of a long thread", () =>
       ...Array.from({ length: 5 }, () => ({ runId, type: "tool_call" })),
     ]);
     assert.isNull(yield* latestRunError(silent.tools, thread));
-    assert.isAtMost(silent.pages(), 2);
+    assert.isAtMost(silent.reads(), 2);
   }),
 );
 
