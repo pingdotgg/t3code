@@ -2723,6 +2723,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* TestClock.adjust("3 seconds");
         yield* turn1.awaitTerminal();
         assert.equal(agy.harness.subagents().at(-1)?.status, "idle");
+        const idleStartedAt = agy.harness.subagents().at(-1)?.startedAt;
 
         const afterTurn1 = agy.harness.events().length;
         const turn2 = yield* agy.thread.startTurn("round 2");
@@ -2747,6 +2748,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
         const reactivated = agy.harness.eventsOf("subagent.updated").at(-1)?.subagent;
         assert.deepEqual([reactivated?.status, reactivated?.runId], ["running", turn2.runId]);
+        assert.notDeepEqual(reactivated?.startedAt, idleStartedAt);
 
         yield* agy.harness.awaitEventOf(
           "turn_item.updated",
