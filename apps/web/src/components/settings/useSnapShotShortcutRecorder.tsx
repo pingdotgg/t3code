@@ -55,12 +55,14 @@ export function useSnapShotShortcutRecorder({
   const bridge = getDesktopSnapShotBridge();
   const displayShortcut = shortcutLabel ? parseDesktopSnapShotShortcut(shortcutLabel) : shortcut;
   const [recording, setRecording] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
   const [requests] = useState(createRecordingRequestTracker);
   const heldModifierCodes = useRef(new Set<string>());
   const stopRecording = () => {
     requests.clear();
     heldModifierCodes.current.clear();
     setRecording(false);
+    setHint(null);
     void bridge?.setSnapShotShortcutSuppressed(false).catch(() => undefined);
   };
   const startRecording = async () => {
@@ -72,6 +74,7 @@ export function useSnapShotShortcutRecorder({
     const request = requests.tryBegin();
     if (!request) return;
     heldModifierCodes.current.clear();
+    setHint(null);
     onStart?.();
     try {
       await bridge.setSnapShotShortcutSuppressed(true);
@@ -109,7 +112,7 @@ export function useSnapShotShortcutRecorder({
       const [left, right] = MODIFIER_CODES[modifier];
       if (held.has(left) && held.has(right)) {
         if (!allowModifierPairs) {
-          onError(gt`Add a letter, number, or function key to your shortcut.`);
+          setHint(gt`Add a letter, number, or function key to your shortcut.`);
           return;
         }
         stopRecording();
@@ -121,7 +124,7 @@ export function useSnapShotShortcutRecorder({
     }
     // A global shortcut without a modifier would take that key from every app.
     if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
-      onError(gt`Try a shortcut such as Ctrl+Shift+2.`);
+      setHint(gt`Try a shortcut such as Ctrl+Shift+2.`);
       return;
     }
     const input = keybindingFromKeyboardEvent(event, navigator.platform);
@@ -134,6 +137,7 @@ export function useSnapShotShortcutRecorder({
 
   return {
     recording,
+    hint,
     stopRecording,
     input: (
       <Button

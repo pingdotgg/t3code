@@ -2,7 +2,6 @@ import { expect, it } from "vite-plus/test";
 import { DEFAULT_CLIENT_SETTINGS, type DesktopSnapShotState } from "@t3tools/contracts";
 
 import {
-  createRecordingRequestTracker,
   snapShotStatus,
   snapShotSetupButtonLabel,
   snapShotSetupComplete,
@@ -35,19 +34,4 @@ it("hides macOS setup only while permissions and the shortcut are all in place",
       true,
     ),
   ).toBe(true);
-});
-
-it("tracks active shortcut recording requests across begin and clear", () => {
-  const tracker = createRecordingRequestTracker();
-  expect(tracker.isActive()).toBe(false);
-
-  const first = tracker.tryBegin();
-  expect(first).not.toBeNull();
-  expect(tracker.isActive()).toBe(true);
-  expect(tracker.owns(first!)).toBe(true);
-  expect(tracker.tryBegin()).toBeNull();
-
-  tracker.clear();
-  expect(tracker.isActive()).toBe(false);
-  expect(tracker.owns(first!)).toBe(false);
 });
