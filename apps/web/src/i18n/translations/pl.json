@@ -10666,6 +10666,7 @@
   "cd358c393d027b01": "Nie znaleziono umiejętności. Wpisz /, aby przeglądać polecenia dostawcy.",
   "9b58ae686ab3c847": "Brak pasujących plików lub folderów.",
   "c073826b4a985c97": "Brak pasującego polecenia.",
+  "883e311c904d1baf": ["Kontekst: ", ["used"], "% użyto, otwórz podział"],
   "da40b3b52a1803dc": [["percent"], "%"],
   "4d6e99a8f2d89906": "Otwórz ustawienia dostawcy",
   "4a2910e1cc245da8": "Brak dostępnego dostawcy",
@@ -22123,7 +22124,18 @@
   "ed1c2f8005bf4b7c": "Ładowane na żądanie",
   "79ac02b9a9fa9fd2": ["Automatyczne kompaktowanie przy ", ["tokens"]],
   "d4efd2c0819d6dfc": "Odczytane pliki",
-  "dc72da651f2f589e": ["odczytano ", ["count"], " razy"],
+  "16b76098ba1dd453": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["odczytano ", ["count"], " raz"],
+        "few": ["odczytano ", ["count"], " razy"],
+        "many": ["odczytano ", ["count"], " razy"],
+        "other": ["odczytano ", ["count"], " razy"]
+      }
+    ]
+  ],
   "f5c9ae837a826e94": "Podział niedostępny dla tego dostawcy",
   "a304b478ac9d5bd6": "Tło paska bocznego",
   "93bcc448d9f131d0": "Kontrolki paska bocznego",

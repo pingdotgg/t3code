@@ -9760,6 +9760,7 @@
   "cd358c393d027b01": "Keine Skills gefunden. Mit / kannst du Anbieterbefehle durchsuchen.",
   "9b58ae686ab3c847": "Keine passenden Dateien oder Ordner.",
   "c073826b4a985c97": "Kein passender Befehl.",
+  "883e311c904d1baf": ["Kontext: ", ["used"], " % belegt, Aufschlüsselung öffnen"],
   "da40b3b52a1803dc": [["percent"], "%"],
   "4d6e99a8f2d89906": "Anbietereinstellungen öffnen",
   "4a2910e1cc245da8": "Kein Anbieter verfügbar",
@@ -20661,7 +20662,16 @@
   "ed1c2f8005bf4b7c": "Bei Bedarf geladen",
   "79ac02b9a9fa9fd2": ["Automatisch verdichten bei ", ["tokens"]],
   "d4efd2c0819d6dfc": "Gelesene Dateien",
-  "dc72da651f2f589e": ["", ["count"], "-mal gelesen"],
+  "16b76098ba1dd453": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "-mal gelesen"],
+        "other": [["count"], "-mal gelesen"]
+      }
+    ]
+  ],
   "f5c9ae837a826e94": "Aufschlüsselung für diesen Anbieter nicht verfügbar",
   "a304b478ac9d5bd6": "Hintergrund der Seitenleiste",
   "93bcc448d9f131d0": "Bedienelemente der Seitenleiste",

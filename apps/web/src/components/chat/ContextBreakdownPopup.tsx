@@ -1,13 +1,22 @@
-import { T, useGT } from "gt-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  keptProviderTurns,
+  latestProviderTurnTokenUsage,
+} from "@t3tools/client-runtime/state/context-window";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { plural, T, useGT, part as gtPart } from "gt-react";
 
+import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { useQuietThreadProjection, useQuietThreadVisibleTurnItems } from "../../state/entities";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
 import { cn } from "~/lib/utils";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   contextRows,
-  type ContextCategory,
+  contextUsedTokens,
+  countFileReads,
   type ContextRow,
-  type FileReadCount,
 } from "./contextBreakdown.logic";
 
 const BAR_CELLS = 100;
@@ -47,21 +56,51 @@ function UsageBar({ cells }: { cells: readonly ContextRow["kind"][] }) {
   );
 }
 
+function FileReadPath({ path, workspaceRoot }: { path: string; workspaceRoot: string | null }) {
+  const display = formatWorkspaceRelativePath(path, workspaceRoot ?? undefined);
+  const split = display.lastIndexOf("/") + 1;
+  return (
+    <SharedTooltipTrigger
+      render={<span className="flex min-w-0 flex-1 font-mono" />}
+      label={path}
+      variant="path"
+    >
+      <span className="shrink-0">{display.slice(split)}</span>
+      <span className="min-w-0 truncate text-muted-foreground">{display.slice(0, split)}</span>
+    </SharedTooltipTrigger>
+  );
+}
+
+/** Mounts only while the popover is open, so it reads the thread here and keeps the composer light. */
 export function ContextBreakdownPopup({
   usedTokens,
   maxTokens,
-  categories,
   autoCompactThreshold,
-  fileReads,
+  environmentId,
+  threadId,
+  workspaceRoot,
 }: {
   usedTokens: number;
   maxTokens: number;
-  categories: readonly ContextCategory[] | null;
   autoCompactThreshold: number | null;
-  fileReads: readonly FileReadCount[];
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  workspaceRoot: string | null;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
+  const threadRef = scopeThreadRef(environmentId, threadId);
+  const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
+  const visibleItems = useQuietThreadVisibleTurnItems(threadRef);
+  const providerThread = projection?.providerThreads.find(
+    (thread) => thread.id === projection.thread.activeProviderThreadId,
+  );
+  const categories =
+    (projection
+      ? latestProviderTurnTokenUsage(keptProviderTurns(projection), projection, providerThread)
+      : null
+    )?.categories ?? null;
+  const fileReads = countFileReads(visibleItems.map(({ item }) => item));
   const percentFormat = new Intl.NumberFormat(locale, {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
@@ -69,6 +108,7 @@ export function ContextBreakdownPopup({
   const rows = categories === null ? null : contextRows(categories, maxTokens);
   const shownRows = rows?.filter((row) => row.kind !== "deferred") ?? [];
   const deferredRows = rows?.filter((row) => row.kind === "deferred") ?? [];
+  const headerTokens = rows === null ? usedTokens : contextUsedTokens(rows);
   const cells =
     rows === null
       ? Array.from(
@@ -83,7 +123,7 @@ export function ContextBreakdownPopup({
       <div className="flex items-baseline justify-between">
         <span className="font-medium text-sm">{gt`Context`}</span>
         <span className="tabular-nums text-muted-foreground">
-          {gt`${{ used: tokens(usedTokens) }} / ${{ max: tokens(maxTokens) }}`}
+          {gt`${{ used: tokens(headerTokens) }} / ${{ max: tokens(maxTokens) }}`}
         </span>
       </div>
       <UsageBar cells={cells} />
@@ -131,9 +171,17 @@ export function ContextBreakdownPopup({
           <div className="flex max-h-40 flex-col gap-0.5 overflow-y-auto">
             {fileReads.map(({ path, count }) => (
               <div key={path} className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate font-mono">{path}</span>
+                <FileReadPath path={path} workspaceRoot={workspaceRoot} />
                 {count >= 2 ? (
-                  <span className="shrink-0 text-foreground">{gt`read ${{ count }} times`}</span>
+                  <span className="shrink-0 text-foreground">
+                    {gt`${plural(
+                      { count },
+                      {
+                        one: gtPart`read ${{ count }} time`,
+                        other: gtPart`read ${{ count }} times`,
+                      },
+                    )}`}
+                  </span>
                 ) : null}
               </div>
             ))}

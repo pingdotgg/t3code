@@ -1,3 +1,4 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -7,18 +8,18 @@ import { cn } from "~/lib/utils";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ContextBreakdownPopup } from "./ContextBreakdownPopup";
-import type { ContextCategory, FileReadCount } from "./contextBreakdown.logic";
 
-/** Whole-percent figures, so a token tick that does not move the percent leaves the composer alone. */
+/** Primitives only, so a token tick that does not move the percent leaves the composer alone. */
 export interface ComposerContextUsage {
   readonly percent: number;
   readonly usedTokens: number;
   readonly maxTokens: number;
   readonly costAmount: number | null;
   readonly costCurrency: string | null;
-  readonly categories: readonly ContextCategory[] | null;
   readonly autoCompactThreshold: number | null;
-  readonly fileReads: readonly FileReadCount[];
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly workspaceRoot: string | null;
 }
 
 export function ComposerContextChip({
@@ -42,6 +43,7 @@ export function ComposerContextChip({
                 <button
                   type="button"
                   data-composer-context-chip
+                  aria-label={gt`Context: ${{ used: percent }}% used, open breakdown`}
                   className={cn(
                     "inline-flex shrink-0 cursor-pointer items-center px-1 tabular-nums",
                     size === "xs" ? "text-xs" : "text-sm",
@@ -72,9 +74,10 @@ export function ComposerContextChip({
         <ContextBreakdownPopup
           usedTokens={usage.usedTokens}
           maxTokens={usage.maxTokens}
-          categories={usage.categories}
           autoCompactThreshold={usage.autoCompactThreshold}
-          fileReads={usage.fileReads}
+          environmentId={usage.environmentId}
+          threadId={usage.threadId}
+          workspaceRoot={usage.workspaceRoot}
         />
       </PopoverPopup>
     </Popover>

@@ -2,7 +2,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
-import { countFileReads } from "./chat/contextBreakdown.logic";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -1869,7 +1868,6 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadLiveTokenUsage,
     activeProviderThread,
   );
-  const fileReads = countFileReads(serverVisibleTurnItems.map(({ item }) => item));
   const composerContextUsage =
     activeContextWindow?.usedPercentage != null && activeContextWindow.maxTokens != null
       ? {
@@ -1881,9 +1879,10 @@ export default function ChatView(props: ChatViewProps) {
           maxTokens: activeContextWindow.maxTokens,
           costAmount: activeContextWindow.cost?.amount ?? null,
           costCurrency: activeContextWindow.cost?.currency ?? null,
-          categories: activeThreadLiveTokenUsage?.categories ?? null,
           autoCompactThreshold: activeContextWindow.autoCompactThreshold ?? null,
-          fileReads,
+          environmentId,
+          threadId,
+          workspaceRoot: workspacePath ?? null,
         }
       : null;
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
