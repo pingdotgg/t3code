@@ -191,7 +191,7 @@ export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
-  pasteAtCodeBlockEnd: (clipboardData: DataTransfer) => boolean;
+  pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
@@ -2558,12 +2558,11 @@ function ComposerPromptEditorTiptapInner(
               ),
         );
       },
-      pasteAtCodeBlockEnd: (clipboardData) => {
+      pasteAtCodeBlockEnd: (text) => {
         if (!editor?.isEditable) return false;
         const { view } = editor;
         const end = Selection.atEnd(view.state.doc);
         if (!end.$from.parent.type.spec.code) return false;
-        const text = readPastedPlainText(clipboardData);
         if (!text) return false;
         view.focus();
         view.dispatch(

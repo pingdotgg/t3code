@@ -80,6 +80,7 @@ import {
   collectComposerContextReferences,
   formatComposerContextHref,
   formatComposerContextReference,
+  isInsideMarkdownCode,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -1555,6 +1556,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   let text = props.text;
   for (let index = secrets.length - 1; index >= 0; index--) {
     const { name, start, end } = secrets[index]!;
+    if (isInsideMarkdownCode(props.text, start)) continue;
     const href = formatComposerContextHref("secret", toComposerContextId(String(index)));
     text = text.slice(0, start) + `[${name}](${href})` + text.slice(end);
   }
@@ -1563,7 +1565,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
       const secret = secrets[Number(reference.contextId)];
       if (secret) return <SavedSecretChip name={secret.name} />;
     }
-    return props.renderContextReference?.(reference) ?? reference.label;
+    return props.renderContextReference ? props.renderContextReference(reference) : reference.label;
   };
   return (
     <ChatMarkdown

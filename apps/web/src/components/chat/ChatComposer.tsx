@@ -23,6 +23,7 @@ import {
   importPastedComposerText,
   type PastedComposerClipboard,
   readPastedComposerClipboard,
+  readPastedPlainText,
 } from "../composerInlineTokenPaste";
 import {
   createPendingUserInputVoicePersistentDraft,
@@ -338,7 +339,8 @@ import {
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
 import { fillPendingSecretRequest } from "./SecretRequestCard";
-import { PastedSecretChips, type PastedKey } from "./PastedSecretChips";
+import { usePendingKeys } from "./pendingKeys";
+import { PastedSecretChips } from "./PastedSecretChips";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -1087,9 +1089,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     m,
   );
   const secretOwner = `${attachmentTargetKey}\u0000${activePendingProgress?.activeQuestion?.id ?? ""}`;
-  const nextKeyId = useRef(0);
-  const [pendingKeys, setPendingKeys] = useState<readonly (PastedKey & { owner: string })[]>([]);
-  const keys = pendingKeys.filter((key) => key.owner === secretOwner);
+  const [keys, setPendingKeys] = usePendingKeys(composerDraftTargetKey, secretOwner);
   const savedNames = keys.length
     ? pastedSecretReferenceFiles(activePendingProgress?.customAnswer ?? prompt).map(
         (ref) => ref.name,
@@ -3260,6 +3260,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerReviewComments,
     composerThreadContexts,
     attachmentTargetKey,
+    hasPendingKeys: keys.length > 0,
     isComposerDraftTargetOpen: (key) =>
       composerMountedRef.current && composerDraftTargetKeyRef.current === key,
     composerEditorRef,
@@ -3916,12 +3917,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return true;
     }
     if (!canStorePastedSecrets) return false;
-    const added = paste.secrets.map((secret) => ({
-      ...secret,
-      owner: secretOwner,
-      id: nextKeyId.current++,
-    }));
-    setPendingKeys((current) => [...current, ...added]);
+    setPendingKeys((current) => {
+      const firstId = (current.at(-1)?.id ?? 0) + 1;
+      return [
+        ...current,
+        ...paste.secrets.map((secret, index) => ({
+          ...secret,
+          id: firstId + index,
+        })),
+      ];
+    });
     const remaining = importPastedComposerText(
       { text: paste.text, context: clipboard.context },
       importContextFragment,
@@ -3929,7 +3934,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (selection && (remaining || selection.start !== selection.end)) {
       applyPromptReplacement(selection.start, selection.end, remaining);
     } else if (remaining) {
-      insertComposerTextAtEnd(remaining);
+      if (!composerEditorRef.current?.pasteAtCodeBlockEnd(remaining))
+        insertComposerTextAtEnd(remaining);
     } else {
       focusComposer();
     }
@@ -4411,7 +4417,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (routed.handled) return true;
         const paste = routed.paste;
         if (!bypassAutoAttachment && offerToStorePastedSecretStable(paste, null)) return true;
-        if (composerEditorRef.current?.pasteAtCodeBlockEnd(clipboardData)) return true;
+        if (composerEditorRef.current?.pasteAtCodeBlockEnd(readPastedPlainText(clipboardData)))
+          return true;
         if (paste.context?.records.length) {
           return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });
         }
