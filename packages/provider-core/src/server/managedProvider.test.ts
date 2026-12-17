@@ -102,29 +102,32 @@ function layerProviderHost(input: {
   readonly settings?: Pick<ProviderHost.ProviderHost["Service"], "settings">["settings"];
   readonly awaitServerReady?: Effect.Effect<void>;
 }) {
-  return Layer.succeed(
+  return Layer.effect(
     ProviderHost.ProviderHost,
-    ProviderHost.ProviderHost.of({
-      compatibility: () => Effect.undefined,
-      paths: {
-        cwd: process.cwd(),
-        baseDir: "/t3",
-        stateDir: "/t3/userdata",
-        providerStatusCacheDir: "/t3/caches",
-        attachmentsDir: "/t3/userdata/attachments",
-      },
-      settings: input.settings ?? {
-        get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-        rememberToolApproval: () => Effect.void,
-        withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
-        changes: Stream.empty,
-        subscribe: Effect.succeed(Stream.empty),
-      },
-      shouldRunBackgroundWork: () => Effect.succeed(input.runBackgroundWork),
-      ...(input.awaitServerReady ? { awaitServerReady: input.awaitServerReady } : {}),
-      resolveAttachmentPath: () => null,
-      credentials: () => Effect.die("unused"),
-    }),
+    Effect.map(Effect.scope, (approvalScope) =>
+      ProviderHost.ProviderHost.of({
+        compatibility: () => Effect.undefined,
+        paths: {
+          cwd: process.cwd(),
+          baseDir: "/t3",
+          stateDir: "/t3/userdata",
+          providerStatusCacheDir: "/t3/caches",
+          attachmentsDir: "/t3/userdata/attachments",
+        },
+        settings: input.settings ?? {
+          get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+          approvalScope,
+          rememberToolApproval: () => Effect.void,
+          withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
+          changes: Stream.empty,
+          subscribe: Effect.succeed(Stream.empty),
+        },
+        shouldRunBackgroundWork: () => Effect.succeed(input.runBackgroundWork),
+        ...(input.awaitServerReady ? { awaitServerReady: input.awaitServerReady } : {}),
+        resolveAttachmentPath: () => null,
+        credentials: () => Effect.die("unused"),
+      }),
+    ),
   );
 }
 

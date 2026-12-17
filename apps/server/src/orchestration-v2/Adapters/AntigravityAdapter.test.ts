@@ -52,6 +52,7 @@ import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Latch from "effect/Latch";
@@ -1423,7 +1424,9 @@ it.effect(
       const saving = yield* Deferred.make<void>();
       const finishSave = yield* Deferred.make<void>();
       const savedApproval = yield* Deferred.make<void>();
+      const firstSession = yield* Scope.fork(yield* Effect.scope);
       const first = yield* open("thread-first").pipe(
+        Scope.provide(firstSession),
         Effect.provideService(ProviderHost.ProviderHost, {
           ...host,
           settings: {
@@ -1451,6 +1454,7 @@ it.effect(
       const allowed = { outcome: { outcome: "selected", optionId: "one-call" } };
       assert.deepEqual(yield* Fiber.join(prompt), allowed);
       yield* first.turn.interrupt({ requestRuntimeRestart: true });
+      yield* Scope.close(firstSession, Exit.void);
       yield* Deferred.succeed(finishSave, undefined);
       yield* Deferred.await(savedApproval);
       const saved = yield* host.settings.get;

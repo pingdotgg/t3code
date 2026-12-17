@@ -9149,7 +9149,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           description: `Approved ${projectApproval.tool} for this call only. T3 Code couldn't save the project approval and will ask again next time.`,
                         }),
                     }),
-                    Effect.forkIn(sessionScope, { startImmediately: true }),
+                    Effect.forkIn(host.settings.approvalScope, { startImmediately: true }),
                   );
                   approvalSaves.set(key, save);
                   save.addObserver(() => {
