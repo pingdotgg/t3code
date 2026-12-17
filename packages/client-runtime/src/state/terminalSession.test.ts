@@ -122,6 +122,21 @@ describe("terminal session reducers", () => {
     },
   );
 
+  it("retains the exit status from the live terminal stream", () => {
+    const exited = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
+      type: "exited",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      exitCode: 17,
+      exitSignal: null,
+    });
+    expect(combineTerminalSessionState(null, exited)).toMatchObject({
+      status: "exited",
+      exitCode: 17,
+      exitSignal: null,
+    });
+  });
+
   it("prefers live attach status over stale metadata after the attach stream starts", () => {
     const summary = applyTerminalMetadataStreamEvent([], {
       type: "snapshot",

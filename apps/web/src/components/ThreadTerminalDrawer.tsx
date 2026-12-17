@@ -514,6 +514,7 @@ interface TerminalViewportProps {
   runtimeEnv?: Record<string, string>;
   providerInstanceId?: ProviderInstanceId;
   onSessionExited: () => void;
+  keepFailedSessionOpen?: boolean;
   onAddTerminalContext?: (selection: TerminalContextSelection) => void;
   /** Focuses the viewport when it mounts; otherwise focus arrives through `focusTerminal`. */
   autoFocus?: boolean;
@@ -550,6 +551,7 @@ function TerminalSessionViewport({
   runtimeEnv,
   providerInstanceId,
   onSessionExited,
+  keepFailedSessionOpen = false,
   onAddTerminalContext,
   autoFocus = false,
   visible,
@@ -727,15 +729,23 @@ function TerminalSessionViewport({
         shouldHandleTerminalExit(status, synchronized, hasHandledExitRef.current, version)
       ) {
         hasHandledExitRef.current = true;
+        const session = readTerminalSession();
+        const message = status === "closed" ? m(msg("Terminal closed")) : m(msg("Process exited"));
         writeSystemMessage(
           terminal,
-          status === "closed" ? m(msg("Terminal closed")) : m(msg("Process exited")),
+          status === "exited" && session.exitCode !== null && session.exitCode !== 0
+            ? `${message} (${session.exitCode})`
+            : message,
         );
-        window.setTimeout(() => {
-          if (hasHandledExitRef.current) {
-            handleSessionExited();
-          }
-        }, 0);
+        const failed =
+          status === "exited" && (session.exitCode !== 0 || (session.exitSignal ?? 0) !== 0);
+        if (!keepFailedSessionOpen || !failed) {
+          window.setTimeout(() => {
+            if (hasHandledExitRef.current) {
+              handleSessionExited();
+            }
+          }, 0);
+        }
       }
       if (version > 0) synchronizedStatusRef.current = status;
     },
@@ -1632,6 +1642,7 @@ function TerminalSplitPanes({
                   ? { runtimeEnv: terminalLaunchLocation.runtimeEnv }
                   : {})}
                 onSessionExited={() => onCloseTerminal(terminalId, threadRef)}
+                keepFailedSessionOpen
                 onAddTerminalContext={onAddTerminalContext}
                 visible={visible}
                 keybindings={keybindings}

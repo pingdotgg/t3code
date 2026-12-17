@@ -47,10 +47,11 @@ const fixture = vi.hoisted(() => ({
   setMetadataPid: (_thread: ScopedThreadRef, _pid: number) => {},
   setSession: (
     _thread: ScopedThreadRef,
-    _status: "closed" | "starting" | "running" | "error",
+    _status: "closed" | "starting" | "running" | "exited" | "error",
     _version: number,
     _generation?: number,
     _error?: string | null,
+    _exitCode?: number | null,
   ) => {},
   setPendingSession: (_thread: ScopedThreadRef) => {},
   sessionEvent: (
@@ -148,6 +149,7 @@ vi.mock("../state/terminalSessions", async () => {
       pid: 123,
       supportsConditionalWrites: fixture.supportsConditionalWrites,
       status: fixture.statusByThreadId.get(threadId) ?? "closed",
+      exitCode: fixture.statusByThreadId.get(threadId) === "exited" ? 0 : null,
       version: 1,
     }).pipe(Atom.keepAlive);
   let sessions = new Map<string, ReturnType<typeof makeSession>>();
@@ -173,12 +175,13 @@ vi.mock("../state/terminalSessions", async () => {
       metadata(thread.environmentId),
       AsyncResult.waiting(AsyncResult.success([summary(thread.threadId, pid)])),
     );
-  fixture.setSession = (thread, status, version, generation, error = null) => {
+  fixture.setSession = (thread, status, version, generation, error = null, exitCode = null) => {
     appAtomRegistry.set(session(thread.environmentId, thread.threadId), {
       ...EMPTY_TERMINAL_SESSION_STATE,
       status,
       version,
       error,
+      exitCode,
       ...(generation === undefined
         ? {}
         : { output: { ...EMPTY_TERMINAL_SESSION_STATE.output, generation } }),
@@ -423,6 +426,26 @@ it("accepts focus reports when a terminal finishes loading while focused", async
   await vi.waitFor(() =>
     expect(fixture.writes).toContainEqual(expect.objectContaining({ data: "\u001b[I" })),
   );
+});
+
+it("keeps a failed terminal open so its output can be inspected", async () => {
+  const { other: threadRef } = setup();
+  const onCloseTerminal = vi.fn();
+  await using _screen = await render(
+    <Drawer threadRef={threadRef} onCloseTerminal={onCloseTerminal} />,
+  );
+  using _timers = fakeTimers();
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    fixture.setSession(threadRef, "exited", 2, undefined, null, 17);
+  });
+  await act(async () => {
+    vi.runOnlyPendingTimers();
+  });
+  expect(fixture.messages).toContain("\r\n[terminal] Process exited (17)\r\n");
+  expect(onCloseTerminal).not.toHaveBeenCalled();
 });
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {
