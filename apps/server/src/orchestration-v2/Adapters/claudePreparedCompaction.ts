@@ -90,6 +90,16 @@ export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) 
   const entries = parseTranscript(text);
   const title = entries?.findLast((entry) => field(entry, "type") === "custom-title");
   if (!entries || field(title, "customTitle") !== CLAUDE_COMPACTION_TITLE) return false;
+  // Only cleanup may accept Claude's queued task notification: a failed copy is still
+  // nobody else's work, but applying one would fold the copy's view of the task in.
+  // Each notification enqueue must be Claude's own, written back as a system entry.
+  const notifications = new Map<unknown, number>();
+  if (interruptedCut !== undefined) {
+    for (const entry of entries.filter(isTaskNotificationEntry)) {
+      const content = field(field(entry, "message"), "content");
+      notifications.set(content, (notifications.get(content) ?? 0) + 1);
+    }
+  }
   return entries.every((entry, index) => {
     if (field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true) return true;
     if (queuedCommand(entry)) return false;
@@ -122,15 +132,14 @@ export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) 
             field(boundary, "logicalParentUuid") === uuidOf(entry))
       );
     }
-    // Only cleanup may accept Claude's queued task notification: a failed copy is still
-    // nobody else's work, but applying one would fold the copy's view of the task in.
-    const cleanup = interruptedCut !== undefined;
-    if (field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue")
-      return (
-        field(entry, "content") === "/compact" ||
-        (cleanup && startsWithTaskNotification(field(entry, "content")))
-      );
-    if (cleanup && isTaskNotificationEntry(entry)) return true;
+    if (field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue") {
+      const content = field(entry, "content");
+      if (content === "/compact") return true;
+      const unclaimed = notifications.get(content) ?? 0;
+      notifications.set(content, unclaimed - 1);
+      return unclaimed > 0;
+    }
+    if (interruptedCut !== undefined && isTaskNotificationEntry(entry)) return true;
     if (field(entry, "type") !== "user" || field(entry, "isCompactSummary") === true) return true;
     const content = field(field(entry, "message"), "content");
     return (

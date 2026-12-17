@@ -113,6 +113,8 @@ import {
 import {
   claudeCompactionCutPoint,
   claudePreparedCompactionTail,
+  CLAUDE_COMPACTION_TITLE,
+  isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
 
 const layerAdapterTest = AdapterHarness.testLayer();
@@ -2914,6 +2916,46 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       assert.equal(h.claude.latestOptions()?.cwd, NodePath.resolve("/workspace"));
     }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  it("discards a failed copy for Claude's own task notification, never for an unmatched prompt", () => {
+    const notification =
+      "<task-notification>\n<task-id>bg</task-id>\n<status>stopped</status>\n</task-notification>";
+    const enqueue = (content: string) => ({
+      type: "queue-operation",
+      operation: "enqueue",
+      content,
+    });
+    const system = {
+      type: "user",
+      uuid: "n1",
+      parentUuid: "c1",
+      isSidechain: false,
+      origin: { kind: "task-notification" },
+      promptSource: "system",
+      queueTranscriptOnly: true,
+      message: { role: "user", content: notification },
+    };
+    const copy = (...rows: ReadonlyArray<object>) =>
+      [
+        { type: "custom-title", customTitle: CLAUDE_COMPACTION_TITLE },
+        { type: "user", uuid: "c1", parentUuid: null, forkedFrom: { messageUuid: "s1" } },
+        ...rows,
+      ]
+        .map((row) => encodeJsonString(row))
+        .join("\n");
+    const notified = copy(enqueue(notification), enqueue("/compact"), system);
+    assert.isTrue(isUnusedClaudeCompaction(notified, "s1"));
+    // Applying the copy still refuses it; only cleanup accepts the notification.
+    assert.isFalse(isUnusedClaudeCompaction(notified));
+    const prompt = `${notification}\nWhat causes this message?`;
+    assert.isFalse(isUnusedClaudeCompaction(copy(enqueue(prompt), enqueue("/compact")), "s1"));
+    assert.isFalse(
+      isUnusedClaudeCompaction(
+        copy(enqueue(notification), enqueue("/compact"), system, enqueue(notification)),
+        "s1",
+      ),
+    );
+  });
 
   it("cuts compaction only where every tool call has its result and copies a self-contained tail", () => {
     const sessionId = "44444444-4444-4444-8444-444444444444";
