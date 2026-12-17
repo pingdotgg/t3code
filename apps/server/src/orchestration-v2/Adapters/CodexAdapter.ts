@@ -5181,6 +5181,32 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           },
         );
 
+        const emitFileChangeArtifacts = Effect.fnUntraced(function* (
+          context: ActiveCodexTurnContext,
+          item: Extract<
+            | CodexSchema.V2ItemStartedNotification__ThreadItem
+            | CodexSchema.V2ItemCompletedNotification__ThreadItem,
+            { type: "fileChange" }
+          >,
+          override?: {
+            readonly status: "cancelled" | "interrupted" | "failed";
+            readonly updatedAt: DateTime.Utc;
+          },
+        ) {
+          const artifacts = yield* buildFileChangeArtifacts(context, item, override);
+          if (artifacts === null) return;
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver: CODEX_PROVIDER,
+            node: artifacts.node,
+          });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem: artifacts.turnItem,
+          });
+        });
+
         const buildWebSearchArtifacts = Effect.fn("CodexAdapter.buildWebSearchArtifacts")(
           function* (input: {
             readonly context: ActiveCodexTurnContext;
@@ -6539,21 +6565,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 Object.fromEntries(payload.item.changes.map(({ path, kind }) => [path, kind])),
               );
               if (!codexItemStatus(payload.item.status).completed) {
-                context.runningFileChangeItems.set(payload.item.id, payload.item);
-              }
-              const artifacts = yield* buildFileChangeArtifacts(context, payload.item);
-              if (artifacts !== null) {
-                yield* emitProviderEvent({
-                  type: "node.updated",
-                  driver: CODEX_PROVIDER,
-                  node: artifacts.node,
-                });
-                yield* emitProviderEvent({
-                  type: "turn_item.updated",
-                  driver: CODEX_PROVIDER,
-                  turnItem: artifacts.turnItem,
+                // Keep paths/kinds for failure settlement without retaining patch bodies.
+                context.runningFileChangeItems.set(payload.item.id, {
+                  ...payload.item,
+                  changes: payload.item.changes.map(({ path, kind }) => ({ path, kind, diff: "" })),
                 });
               }
+              yield* emitFileChangeArtifacts(context, payload.item);
               return;
             }
 
@@ -6843,20 +6861,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (payload.item.type === "fileChange") {
               context.fileChangeKindsByItem.delete(payload.item.id);
               context.runningFileChangeItems.delete(payload.item.id);
-              const artifacts = yield* buildFileChangeArtifacts(context, payload.item);
-              if (artifacts === null) {
-                return;
-              }
-              yield* emitProviderEvent({
-                type: "node.updated",
-                driver: CODEX_PROVIDER,
-                node: artifacts.node,
-              });
-              yield* emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CODEX_PROVIDER,
-                turnItem: artifacts.turnItem,
-              });
+              yield* emitFileChangeArtifacts(context, payload.item);
               return;
             }
 
@@ -8389,20 +8394,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
               input.context.runningWebSearchItems.clear();
               for (const item of input.context.runningFileChangeItems.values()) {
-                const artifacts = yield* buildFileChangeArtifacts(input.context, item, {
+                yield* emitFileChangeArtifacts(input.context, item, {
                   status: unfinishedToolStatus,
                   updatedAt: input.completedAt,
-                });
-                if (artifacts === null) continue;
-                yield* emitProviderEvent({
-                  type: "node.updated",
-                  driver: CODEX_PROVIDER,
-                  node: artifacts.node,
-                });
-                yield* emitProviderEvent({
-                  type: "turn_item.updated",
-                  driver: CODEX_PROVIDER,
-                  turnItem: artifacts.turnItem,
                 });
               }
               input.context.runningFileChangeItems.clear();

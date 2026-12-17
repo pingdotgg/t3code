@@ -10785,7 +10785,6 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           [
             ["running", "file"],
             ["running", "src/apiClient.ts"],
-            ["running", "src/apiClient.ts"],
             ["completed", "src/apiClient.ts"],
           ],
         );

@@ -2642,13 +2642,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             if (deltaType === "toolcall_end") {
               turn.streamToolBlocks.delete(contentIndex);
-              const toolCall = recordField(delta, "toolCall");
-              const toolCallId = recordString(toolCall, "id");
-              const toolName = recordString(toolCall, "name");
-              if (!toolCallId || !toolName || toolName === "subagent") return;
-              const args = recordField(toolCall, "arguments") ?? {};
-              turn.streamedToolCalls.set(toolCallId, toolName);
-              yield* emitToolItem(turn, { toolCallId, toolName, args }, "stream");
               return;
             }
             return;

@@ -10115,9 +10115,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         }) {
           const existing = findToolCall(input.context, input.nativeItemId);
           if (existing !== undefined) {
-            const nextPresentation = existing.presentation ?? input.presentation;
+            const incomingPresentation =
+              input.presentation !== undefined && Object.keys(input.presentation).length > 0
+                ? input.presentation
+                : undefined;
+            const nextPresentation = existing.presentation ?? incomingPresentation;
             const addsPresentation =
-              input.presentation !== undefined && existing.presentation === undefined;
+              incomingPresentation !== undefined && existing.presentation === undefined;
             if (!existing.streamed && !addsPresentation) {
               return existing;
             }
@@ -10128,6 +10132,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               streamed: input.streamed === true && existing.streamed === true,
             };
             toolCallsFor(input.context, updated).set(input.nativeItemId, updated);
+            if (
+              !addsPresentation &&
+              updated.classification.itemType === "file_change" &&
+              fileNameFromClaudeTool(existing.toolName, existing.input, "running") ===
+                fileNameFromClaudeTool(updated.toolName, updated.input, "running")
+            ) {
+              return updated;
+            }
             const updatedAt = yield* DateTime.now;
             yield* emitToolCallArtifacts(
               buildToolCallArtifacts({
