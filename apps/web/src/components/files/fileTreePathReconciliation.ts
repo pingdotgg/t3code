@@ -63,12 +63,20 @@ export function buildFileTreePathUpdates(
   previousPaths: readonly string[],
   nextPaths: readonly string[],
 ): FileTreeBatchOperation[] {
+  // Refreshing file metadata can replace the array without changing any path.
+  if (
+    previousPaths.length === nextPaths.length &&
+    previousPaths.every((path, index) => path === nextPaths[index])
+  )
+    return [];
   const previous = new Set(previousPaths);
   const next = new Set(nextPaths);
   const removedDirectoryRoots = new Set<string>();
   const updates: FileTreeBatchOperation[] = [];
 
-  const removedPaths = byDepth(previousPaths.filter((path) => !next.has(path)));
+  const removedPaths = byDepth(
+    previousPaths.filter((path, index) => path !== nextPaths[index] && !next.has(path)),
+  );
   for (const { path } of removedPaths) {
     if (isInsideRemovedDirectory(path, removedDirectoryRoots)) continue;
     const recursive = path.endsWith("/");
@@ -76,7 +84,9 @@ export function buildFileTreePathUpdates(
     if (recursive) removedDirectoryRoots.add(path);
   }
 
-  const addedPaths = byDepth(nextPaths.filter((path) => !previous.has(path)));
+  const addedPaths = byDepth(
+    nextPaths.filter((path, index) => path !== previousPaths[index] && !previous.has(path)),
+  );
   for (const { path } of addedPaths) updates.push({ type: "add", path });
 
   return updates;

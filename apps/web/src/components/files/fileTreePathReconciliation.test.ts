@@ -9,6 +9,15 @@ const decide = (previous: readonly string[], next: readonly string[]) =>
   shouldRebuildFileTree(previous, next, buildFileTreePathUpdates(previous, next));
 
 describe("buildFileTreePathUpdates", () => {
+  it("ignores a fresh copy but applies same-size renames", () => {
+    const before = ["src/", "src/one.ts", "src/two.ts"];
+    expect(buildFileTreePathUpdates(before, [...before])).toEqual([]);
+    expect(buildFileTreePathUpdates(before, [...before.slice(0, 2), "src/new.ts"])).toEqual([
+      { type: "remove", path: "src/two.ts" },
+      { type: "add", path: "src/new.ts" },
+    ]);
+  });
+
   it("removes a folder once and skips the paths inside it", () => {
     expect(
       buildFileTreePathUpdates(["src/", "src/a/", "src/a/b/", "src/a/c.ts"], ["src/"]),
