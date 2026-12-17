@@ -565,16 +565,22 @@ const windowsPath = (url: string) => {
   return /^[A-Za-z]:[\\/]/.test(path) ? path : undefined;
 };
 
-const driveFileUrl = (path: string) => {
-  const slashes = path.replaceAll("\\", "/");
-  const escapedStrayPercents = slashes.replace(/%(?![0-9A-Fa-f]{2})/g, "%25");
+const normalizeDriveSegment = (value: string) => {
+  const escaped = value.replace(/%(?![0-9A-Fa-f]{2})/g, "%25");
   try {
-    decodeURIComponent(escapedStrayPercents);
-    return normalizeUri(`file:///${escapedStrayPercents}`);
+    decodeURIComponent(escaped);
+    return normalizeUri(escaped);
   } catch {
-    return normalizeUri(`file:///${slashes.replaceAll("%", "%25")}`);
+    return normalizeUri(value.replaceAll("%", "%25"));
   }
 };
+
+const driveFileUrl = (path: string) =>
+  `file:///${path
+    .replaceAll("\\", "/")
+    .split(/([?#])/)
+    .map(normalizeDriveSegment)
+    .join("")}`;
 
 const isElement = (node: unknown, tagName?: string): node is Element =>
   (node as Element | undefined)?.type === "element" &&
