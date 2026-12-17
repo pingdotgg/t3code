@@ -459,6 +459,7 @@ const makeLayerConfigSources = () => {
         current: Effect.succeed([]),
         streamChanges: Stream.make([]),
         refresh: Effect.void,
+        automaticRefresh: Effect.void,
         consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
       }),
     ),
@@ -2273,6 +2274,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
     const pulled = yield* Queue.unbounded<void>();
     const responses = yield* Queue.unbounded<unknown>();
+    const limitReads: Array<unknown> = [];
     const makeOnDemandInstance = () =>
       makeTestProviderInstance({
         instanceId,
@@ -2290,6 +2292,8 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         ),
         refresh: () => Effect.sync(() => registryProviders),
         refreshWorkspaceSnapshot: () => Effect.sync(() => registryProviders),
+        refreshUsageLimits: (targetInstanceId, options) =>
+          Effect.sync(() => limitReads.push(["managed", targetInstanceId, options?.fresh])),
       }),
       overrideService(ProjectService.ProjectService, {
         workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
@@ -2303,7 +2307,8 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         UsageLimitSources.UsageLimitSources.of({
           current: Effect.succeed([]),
           streamChanges: Stream.make([]),
-          refresh: Effect.void,
+          refresh: Effect.sync(() => limitReads.push("hub")),
+          automaticRefresh: Effect.sync(() => limitReads.push("hub reuse")),
           consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
         }),
       ),
@@ -2527,6 +2532,33 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     });
     assert.deepEqual(yield* Queue.take(responses), { providers: [] });
 
+    // Only a user's limits refresh makes the hub read again; an instance refresh skips the hub.
+    limitReads.length = 0;
+    for (const [index, payload] of [
+      { limitsOnly: true },
+      { limitsOnly: true, fresh: false },
+      { limitsOnly: true, fresh: true },
+      { limitsOnly: true, fresh: true, instanceId },
+    ].entries()) {
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId(`refresh-limits-${index}`),
+        tag: WS_METHODS.serverRefreshProviders,
+        payload,
+        headers: Headers.empty,
+      });
+      assert.deepEqual(yield* Queue.take(responses), { providers: [] });
+    }
+    assert.deepEqual(limitReads, [
+      "hub reuse",
+      ["managed", undefined, false],
+      "hub reuse",
+      ["managed", undefined, false],
+      "hub",
+      ["managed", undefined, true],
+      ["managed", instanceId, true],
+    ]);
+
     // The cwd snapshot brings the lists the digest stands for, under the same digest.
     yield* server.write(0, {
       _tag: "Request",
@@ -2721,6 +2753,7 @@ it.effect(
               ),
             ),
             refresh: Effect.void,
+            automaticRefresh: Effect.void,
             consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
           }),
         ),

@@ -14,6 +14,7 @@ import {
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -67,6 +68,8 @@ export class UsageLimitSources extends Context.Service<
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
+    /** Reuses a clean hub reading under five minutes old; a user refresh calls `refresh`. */
+    readonly automaticRefresh: Effect.Effect<void>;
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
@@ -92,6 +95,11 @@ function keepLastGoodReadings(
   next: ReadonlyArray<UsageLimitSourceSnapshot>,
 ): ReadonlyArray<UsageLimitSourceSnapshot> {
   return next.map((source) => {
+    if (
+      !source.accounts.some((account) => account.usageLimits.unavailable?.reason === "probeFailed")
+    ) {
+      return source;
+    }
     // Auth file names can be reused, so only the same hub and login may lend a reading.
     const before = previous.find(
       (candidate) => candidate.id === source.id && candidate.endpoint === source.endpoint,
@@ -167,8 +175,30 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
     : "Could not read the management key from its secret provider.";
 }
 
-// Each hub read makes management calls for every account, so minute-long health checks read it less often.
+// Each hub read makes management calls for every account, so automatic reads reuse a recent one.
 const HUB_AUTOMATIC_READ_INTERVAL_MS = 5 * 60_000;
+const textEncoder = new TextEncoder();
+
+/** Every readable account answered; `unreadProviders` reflects unsupported providers, not a failure. */
+function isCleanHubReading(source: UsageLimitSourceSnapshot): boolean {
+  return (
+    source.error === undefined &&
+    source.accounts.every((account) => account.usageLimits.unavailable === undefined)
+  );
+}
+
+/** Fails closed on any elapsed or unreadable timestamp in `ServerProviderUsageLimits`. */
+function isReusableHubReading(source: UsageLimitSourceSnapshot, now: number): boolean {
+  const age = now - Date.parse(source.checkedAt);
+  if (!(age >= 0 && age < HUB_AUTOMATIC_READ_INTERVAL_MS)) return false;
+  const notExpired = (at: string | undefined) => at === undefined || Date.parse(at) > now;
+  return source.accounts.every(
+    ({ usageLimits }) =>
+      usageLimits.windows.every((window) => notExpired(window.resetsAt)) &&
+      notExpired(usageLimits.resetCredits?.nextExpiresAt) &&
+      (usageLimits.resetCredits?.options?.every((option) => notExpired(option.expiresAt)) ?? true),
+  );
+}
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -177,6 +207,7 @@ export const make = Effect.gen(function* () {
   const settingsService = yield* Settings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+  const digest = yield* Digest.Digest;
   const readManagementKey = Effect.fn("UsageLimitSources.readManagementKey")(function* (
     config: UsageLimitSourceConfig,
   ) {
@@ -188,10 +219,38 @@ export const make = Effect.gen(function* () {
     PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>(),
     PubSub.shutdown,
   );
+  // Last hub reading per source (guarded by refreshLock); a single failure retries once, then backs off.
+  const hubReadings = new Map<
+    string,
+    {
+      readonly snapshot: UsageLimitSourceSnapshot;
+      readonly inputs: string;
+      readonly failures: number;
+    }
+  >();
+  // Hash inputs so cached metadata never retains the plaintext management key.
+  const readingInputs = (
+    config: UsageLimitSourceConfig,
+    secretProviders: ServerSettings["secretProviders"],
+    managementKey: string,
+  ) =>
+    digest.digestHex(
+      Digest.sha256,
+      textEncoder.encode(
+        JSON.stringify([
+          config,
+          typeof config.managementKey === "string"
+            ? null
+            : (secretProviders[config.managementKey.provider] ?? null),
+          managementKey,
+        ]),
+      ),
+    );
 
   const readSource = Effect.fn("UsageLimitSources.readSource")(function* (
     id: UsageLimitSourceId,
     config: UsageLimitSourceConfig,
+    managementKey: string,
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const url = URL.parse(config.url);
@@ -216,7 +275,6 @@ export const make = Effect.gen(function* () {
         : {}),
       checkedAt,
     } as const;
-    const managementKey = yield* readManagementKey(config);
     if (config.kind === "http") {
       if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) {
         return { ...base, accounts: [], error: "Invalid HTTP quota source URL." };
@@ -265,10 +323,13 @@ export const make = Effect.gen(function* () {
   const publish = Effect.fn("UsageLimitSources.publish")(function* (
     next: ReadonlyArray<UsageLimitSourceSnapshot>,
   ) {
-    const changed = yield* Ref.modify(stateRef, (previous) =>
-      samePlainValue(previous, next) ? [false, previous] : [true, next],
-    );
-    if (changed) yield* PubSub.publish(changes, next);
+    const { changed, committed } = yield* Ref.modify(stateRef, (previous) => {
+      const changed = !samePlainValue(previous, next);
+      const committed = changed ? next : previous;
+      return [{ changed, committed }, committed] as const;
+    });
+    if (changed) yield* PubSub.publish(changes, committed);
+    return committed;
   });
 
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
@@ -278,25 +339,69 @@ export const make = Effect.gen(function* () {
       const settings = yield* settingsService.getSettings.pipe(
         Effect.orElseSucceed((): ServerSettings | null => null),
       );
+      const secretProviders = settings?.secretProviders ?? {};
       const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
         ([, config]) => config.enabled,
       );
       const previous = yield* Ref.get(stateRef);
-      const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const snapshots = yield* Effect.forEach(
+      const results = yield* Effect.forEach(
         entries,
-        ([id, config]) => {
-          const last =
-            automatic && config.kind === "cliproxy"
-              ? previous.find((source) => source.id === id)
-              : undefined;
-          return last && now - Date.parse(last.checkedAt) < HUB_AUTOMATIC_READ_INTERVAL_MS
-            ? Effect.succeed(last)
-            : readSource(id as UsageLimitSourceId, config);
-        },
+        Effect.fnUntraced(function* ([id, config]) {
+          const managementKey = yield* readManagementKey(config);
+          if (config.kind !== "cliproxy") {
+            return {
+              id,
+              snapshot: yield* readSource(id as UsageLimitSourceId, config, managementKey),
+              hubState: undefined,
+            };
+          }
+          const inputs = yield* readingInputs(config, secretProviders, managementKey);
+          const shown = previous.find((source) => source.id === id);
+          const last = hubReadings.get(id);
+          if (
+            automatic &&
+            last !== undefined &&
+            last.snapshot === shown &&
+            last.inputs === inputs &&
+            last.failures !== 1 &&
+            isReusableHubReading(shown, DateTime.toEpochMillis(yield* DateTime.now))
+          ) {
+            return { id, snapshot: shown, hubState: { inputs, failures: last.failures } };
+          }
+          const snapshot = yield* readSource(id as UsageLimitSourceId, config, managementKey);
+          const priorFailures = last?.inputs === inputs ? last.failures : 0;
+          return {
+            id,
+            snapshot,
+            hubState: {
+              inputs,
+              failures: isCleanHubReading(snapshot) ? 0 : priorFailures + 1,
+            },
+          };
+        }),
         { concurrency: "unbounded" },
       );
-      yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
+      const snapshots = results.map((result) => result.snapshot);
+      yield* Effect.uninterruptible(
+        publish(keepLastGoodReadings(previous, snapshots)).pipe(
+          Effect.tap((committed) =>
+            Effect.sync(() => {
+              const enabledIds = new Set(entries.map(([id]) => id));
+              for (const id of hubReadings.keys()) {
+                if (!enabledIds.has(id)) hubReadings.delete(id);
+              }
+              for (const { id, hubState } of results) {
+                const stored = committed.find((source) => source.id === id);
+                if (hubState !== undefined && stored !== undefined) {
+                  hubReadings.set(id, { snapshot: stored, ...hubState });
+                } else {
+                  hubReadings.delete(id);
+                }
+              }
+            }),
+          ),
+        ),
+      );
     },
     refreshLock.withPermits(1),
     Effect.ignoreCause({ log: true }),
@@ -322,15 +427,28 @@ export const make = Effect.gen(function* () {
     if (managementKey.length === 0) {
       return yield* new UsageLimitSourceError({ detail: missingManagementKey(config) });
     }
+    hubReadings.delete(input.sourceId);
     const result = yield* api.consume(
       { url: config.url, managementKey },
       input.accountId,
       input.creditId,
     );
     // A redemption changes the reading, so a refused re-read must not bring back the one before it.
-    const snapshot = yield* readSource(input.sourceId, config);
-    const previous = yield* Ref.get(stateRef);
-    yield* publish(previous.map((source) => (source.id === input.sourceId ? snapshot : source)));
+    const snapshot = yield* readSource(input.sourceId, config, managementKey);
+    const inputs = yield* readingInputs(config, settings.secretProviders, managementKey);
+    const failures = isCleanHubReading(snapshot) ? 0 : 1;
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const previous = yield* Ref.get(stateRef);
+        const committed = yield* publish(
+          previous.map((source) => (source.id === input.sourceId ? snapshot : source)),
+        );
+        const stored = committed.find((source) => source.id === input.sourceId);
+        if (stored !== undefined) {
+          hubReadings.set(input.sourceId, { snapshot: stored, inputs, failures });
+        }
+      }),
+    );
     return result;
   }, refreshLock.withPermits(1));
 
@@ -402,6 +520,7 @@ export const make = Effect.gen(function* () {
     current: Ref.get(stateRef),
     consumeResetCredit,
     refresh,
+    automaticRefresh,
     get streamChanges() {
       return Stream.unwrap(
         Effect.gen(function* () {

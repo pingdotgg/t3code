@@ -504,6 +504,7 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
               UsageLimitSources.UsageLimitSources.of({
                 current: Effect.sync(() => current),
                 refresh: Effect.suspend(() => refresh),
+                automaticRefresh: Effect.void,
                 streamChanges: Stream.empty,
                 consumeResetCredit: () => Effect.die("unused"),
               }),
@@ -692,6 +693,227 @@ it.effect(
         expect(updated[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(52);
       }).pipe(Effect.provide(layerUsageTestEnv({ usageLimitSources }, client)));
     });
+  },
+);
+
+const makeHubReuseFixture = () => {
+  const reads: Array<string | undefined> = [];
+  const state = {
+    failAccount: false,
+    unread: false,
+    resetAt: 4070908800,
+    creditExpiresAt: undefined as string | undefined,
+    failConsume: false,
+  };
+  const client = HttpClient.make((request) =>
+    Effect.sync(() => {
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/auth-files")) {
+        reads.push(request.headers.authorization);
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            files: [
+              {
+                id: "first.json",
+                auth_index: "a",
+                provider: "codex",
+                email: "first@example.com",
+                id_token: { chatgpt_account_id: "account-a" },
+              },
+              ...(state.unread ? [{ id: "other.json", auth_index: "b", provider: "mystery" }] : []),
+            ],
+          }),
+        );
+      }
+      if (path.endsWith("/reset-quota")) {
+        return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+      }
+      if (path.endsWith("/api-call")) {
+        const body =
+          request.body._tag === "Uint8Array"
+            ? (JSON.parse(new TextDecoder().decode(request.body.body)) as { readonly url?: string })
+            : {};
+        if (body.url?.endsWith("/rate-limit-reset-credits/consume")) {
+          return HttpClientResponse.fromWeb(
+            request,
+            state.failConsume
+              ? new Response(null, { status: 500 })
+              : Response.json({
+                  status_code: 200,
+                  body: JSON.stringify({ code: "reset" }),
+                }),
+          );
+        }
+        if (body.url?.endsWith("/rate-limit-reset-credits")) {
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              status_code: 200,
+              body: JSON.stringify({
+                credits: state.creditExpiresAt
+                  ? [
+                      {
+                        id: "credit-1",
+                        status: "available",
+                        reset_type: "codex_rate_limits",
+                        expires_at: state.creditExpiresAt,
+                      },
+                    ]
+                  : [],
+              }),
+            }),
+          );
+        }
+      }
+      if (state.failAccount) {
+        return HttpClientResponse.fromWeb(request, new Response(null, { status: 500 }));
+      }
+      return HttpClientResponse.fromWeb(
+        request,
+        Response.json({
+          status_code: 200,
+          body: JSON.stringify({
+            plan_type: "pro",
+            rate_limit: {
+              secondary_window: {
+                used_percent: 35,
+                reset_at: state.resetAt,
+                limit_window_seconds: 604800,
+              },
+            },
+          }),
+        }),
+      );
+    }),
+  );
+  const hubId = UsageLimitSourceId.make("hub");
+  const hubConfig = {
+    kind: "cliproxy" as const,
+    url: "http://hub.test:8317",
+    managementKey: "first-key",
+    enabled: true,
+  };
+  const readsAfter = function* (refresh: Effect.Effect<void>) {
+    const before = reads.length;
+    yield* refresh;
+    return reads.length - before;
+  };
+  const run = <A, E>(
+    body: (context: {
+      readonly sources: UsageLimitSources.UsageLimitSources["Service"];
+      readonly settings: ServerSettings.ServerSettingsService["Service"];
+      readonly startup: ReadonlyArray<UsageLimitSourceSnapshot>;
+    }) => Effect.Effect<A, E>,
+  ) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      return yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        // Settings edits are not delivered to the watcher, matching the window before it fires.
+        const sources = yield* UsageLimitSources.make.pipe(
+          Effect.provideService(
+            ServerSettings.ServerSettingsService,
+            ServerSettings.ServerSettingsService.of({
+              ...settings,
+              subscribeChanges: Effect.succeed(Stream.never),
+            }),
+          ),
+        );
+        const startup = yield* sources.streamChanges.pipe(
+          Stream.filter((rows) => rows.length > 0),
+          Stream.runHead,
+          Effect.flatMap(Effect.fromOption),
+        );
+        return yield* body({ sources, settings, startup });
+      }).pipe(
+        Effect.provide(layerUsageTestEnv({ usageLimitSources: { [hubId]: hubConfig } }, client)),
+      );
+    });
+  return { reads, state, hubId, hubConfig, readsAfter, run };
+};
+
+it.effect(
+  "automatic refreshes reuse recent readings until expiry, reset, or clock rollback",
+  () => {
+    const fixture = makeHubReuseFixture();
+    return fixture.run(({ sources, startup }) =>
+      Effect.gen(function* () {
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(0);
+        expect(yield* sources.current).toStrictEqual(startup);
+        // A user's refresh always reads the hub.
+        expect(yield* fixture.readsAfter(sources.refresh)).toBe(1);
+        yield* TestClock.adjust("299 seconds");
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(0);
+        yield* TestClock.adjust("1 second");
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(1);
+        // A clock moved backward cannot vouch for the reading's age.
+        yield* TestClock.setTime(NOW);
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(1);
+
+        // A window reset or credit expiry, at its exact boundary, needs a new reading.
+        fixture.state.resetAt = (NOW + 60_000) / 1000;
+        expect(yield* fixture.readsAfter(sources.refresh)).toBe(1);
+        yield* TestClock.adjust("1 minute");
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(1);
+        fixture.state.resetAt = 4070908800;
+        fixture.state.creditExpiresAt = DateTime.formatIso(DateTime.makeUnsafe(NOW + 120_000));
+        expect(yield* fixture.readsAfter(sources.refresh)).toBe(1);
+        yield* TestClock.adjust("1 minute");
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(1);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "automatic refreshes retry transient failures once, back off persistent failures, and re-read on key or credit changes",
+  () => {
+    const fixture = makeHubReuseFixture();
+    return fixture.run(({ sources, settings }) =>
+      Effect.gen(function* () {
+        // Unsupported providers on the hub are static metadata, not a transient failure.
+        fixture.state.unread = true;
+        expect(yield* fixture.readsAfter(sources.refresh)).toBe(1);
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(0);
+        fixture.state.unread = false;
+
+        // A refused account keeps showing its last bars, retries once, then backs off for 5 minutes.
+        fixture.state.failAccount = true;
+        expect(yield* fixture.readsAfter(sources.refresh)).toBe(1);
+        expect((yield* sources.current)[0]?.accounts[0]?.usageLimits.unavailable).toBeUndefined();
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(1);
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(0);
+        yield* TestClock.adjust("5 minutes");
+        fixture.state.failAccount = false;
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(1);
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(0);
+
+        // A failed redemption clears reuse so the next automatic refresh cannot keep stale bars.
+        fixture.state.failConsume = true;
+        const failedRedemption = yield* sources
+          .consumeResetCredit({
+            sourceId: fixture.hubId,
+            accountId: "first.json",
+            creditId: "credit-1",
+          })
+          .pipe(Effect.result);
+        expect(failedRedemption._tag).toBe("Failure");
+        fixture.state.failConsume = false;
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(1);
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(0);
+
+        // A rotated key reads at once, before the settings watcher could.
+        yield* settings.updateSettings({
+          usageLimitSources: {
+            [fixture.hubId]: { ...fixture.hubConfig, managementKey: "second-key" },
+          },
+        });
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(1);
+        expect(fixture.reads.at(-1)).toBe("Bearer second-key");
+        expect(yield* fixture.readsAfter(sources.automaticRefresh)).toBe(0);
+      }),
+    );
   },
 );
 
