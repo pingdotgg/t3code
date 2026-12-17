@@ -5081,6 +5081,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           INDEXED BY orchestration_v2_projection_turn_items_failed_error_idx
         WHERE thread_id = ${threadId} AND type = 'error' AND status = 'failed'
       `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
+      // The latest compaction retires the other provider sessions that last ran before it.
+      const compactions = yield* sql<PayloadRow>`
+        SELECT payload_json
+        FROM orchestration_v2_projection_turn_items
+          INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+        WHERE thread_id = ${threadId} AND type = 'compaction' AND status = 'completed'
+          AND run_id IS NOT NULL
+        ORDER BY ordinal DESC
+        LIMIT 1
+      `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
       const read = new Set<string>(recentRunIds);
       for (const run of runs) if (run.freshContext === true || run.ordinal === 1) read.add(run.id);
       const prompts = yield* readCommandPrompts(threadId, [...read]);
@@ -5111,7 +5121,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
         if (batch.some((run) => anchorsModelSwitch(run, shownMessageIds))) break;
       }
-      return [...errors, ...prompts].toSorted(
+      return [...errors, ...compactions, ...prompts].toSorted(
         (left, right) =>
           left.ordinal - right.ordinal || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
       );

@@ -1824,6 +1824,44 @@ function uniqueSessions(
   return Array.from(new Map(sessions.map((session) => [session.id, session])).values());
 }
 
+/**
+ * Run ordinal and session of the thread's latest completed compaction. Only the latest counts: a
+ * session that ran after it also ran after every earlier one.
+ */
+function latestRootCompaction(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "providerThreads" | "thread" | "runs" | "turnItems"
+  >,
+): { readonly providerThreadId: string; readonly ordinal: number } | undefined {
+  let latest: { readonly providerThreadId: string; readonly ordinal: number } | undefined;
+  for (const item of projection.turnItems) {
+    if (
+      item.type !== "compaction" ||
+      item.status !== "completed" ||
+      item.providerThreadId === null
+    ) {
+      continue;
+    }
+    const run = projection.runs.find((candidate) => candidate.id === item.runId);
+    if (run === undefined || run.status === "rolled_back") continue;
+    if (
+      !projection.providerThreads.some(
+        (candidate) =>
+          candidate.id === item.providerThreadId &&
+          candidate.appThreadId === projection.thread.id &&
+          candidate.ownerNodeId === null,
+      )
+    ) {
+      continue;
+    }
+    if (latest === undefined || run.ordinal > latest.ordinal) {
+      latest = { providerThreadId: item.providerThreadId, ordinal: run.ordinal };
+    }
+  }
+  return latest;
+}
+
 function rootProviderThreadsForProvider(
   projection: Pick<
     OrchestrationV2ThreadProjection,
@@ -1832,13 +1870,20 @@ function rootProviderThreadsForProvider(
   providerInstanceId: ModelSelection["instanceId"],
 ): ReadonlyArray<OrchestrationV2ProviderThread> {
   const boundary = contextBoundaryOrdinal(projection);
+  const compaction = latestRootCompaction(projection);
   return projection.providerThreads
     .filter(
       (providerThread) =>
         providerThread.providerInstanceId === providerInstanceId &&
         providerThread.appThreadId === projection.thread.id &&
         providerThread.ownerNodeId === null &&
-        !providerThreadPredatesBoundary(providerThread, boundary),
+        !providerThreadPredatesBoundary(providerThread, boundary) &&
+        // Its native session still holds the context another session compacted since.
+        !(
+          compaction !== undefined &&
+          compaction.providerThreadId !== providerThread.id &&
+          compaction.ordinal > (providerThread.lastRunOrdinal ?? 0)
+        ),
     )
     .toSorted(
       (left, right) =>
@@ -2124,7 +2169,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           "contextTransfers",
         ],
         {
-          turnItemTypes: ["user_message", "error"],
+          // Compactions decide which provider session may still be resumed.
+          turnItemTypes: ["user_message", "error", "compaction"],
           messageRoles: ["user"],
           omitSettledLeafNodes: true,
           // Commands here read only undelivered or active tasks; a dispatcher thread keeps
