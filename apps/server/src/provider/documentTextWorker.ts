@@ -396,14 +396,42 @@ function formatOfficeMathScript(node: XmlNode) {
   else if (sup) node.children.push("^", ...groupOfficeMathOperand(sup));
 }
 
+const EMPTY_MATHML_CELL = "[empty]";
+
+// Quote the whole cell even when its punctuation is split across MathML tokens.
+// A nested table already formatted its own cells and separators.
+function quoteMathmlCell(cell: XmlNode, reserved: RegExp) {
+  let quote = false;
+  let marker: string | undefined = EMPTY_MATHML_CELL;
+  const escape = (value: string) => {
+    // The literal "[empty]" can span several tokens. Match it without joining the cell.
+    if (marker !== undefined) {
+      const token = value.trim();
+      marker = marker.startsWith(token) ? marker.slice(token.length) : undefined;
+    }
+    if (!reserved.test(value)) return value;
+    quote = true;
+    return value.slice(0, MAX_OUTPUT).replaceAll('"', '""');
+  };
+  const visit = (node: XmlNode) => {
+    if (node.mathmlTablePart === "mtable") return;
+    if (node.imageDescription !== undefined) node.imageDescription = escape(node.imageDescription);
+    for (const [index, child] of node.children.entries()) {
+      if (typeof child === "string") node.children[index] = escape(child);
+      else visit(child);
+    }
+  };
+  visit(cell);
+  if (quote || marker === "") cell.children = ['"', ...cell.children, '"'];
+}
+
 // MathML tables also align equations and cases. Keep their original fences and stay inline.
 function formatMathmlTable(node: XmlNode, ancestors: readonly XmlNode[]) {
   const isText = (child: XmlNode | string) => typeof child === "string" && child.trim() !== "";
   if (!node.hasText || node.children.some(isText)) return;
   // XHTML cells collapse whitespace and reserve tabs for the outer table's columns.
-  const separator = ancestors.some((parent) => parent.name === "td" || parent.name === "th")
-    ? ", "
-    : "\t";
+  const inCell = ancestors.some((parent) => parent.name === "td" || parent.name === "th");
+  const separator = inCell ? ", " : "\t";
   const parts: XmlNode["children"] = [];
   for (const [i, row] of children(node).entries()) {
     if (row.mathmlTablePart !== "mtr" || row.children.some(isText)) return;
@@ -412,9 +440,11 @@ function formatMathmlTable(node: XmlNode, ancestors: readonly XmlNode[]) {
       if (cell.mathmlTablePart !== "mtd") return;
       if (j) parts.push(separator);
       // A trailing tab alone would be trimmed at the end of the document.
-      parts.push(cell.hasText ? cell : "[empty]");
+      parts.push(cell.hasText ? cell : EMPTY_MATHML_CELL);
     }
   }
+  const reserved = inCell ? /[,;"]/ : /[\t;"]/;
+  for (const part of parts) if (typeof part !== "string") quoteMathmlCell(part, reserved);
   const nested = ancestors.some((ancestor) => ancestor.mathmlTablePart === "mtd");
   node.mathExpression = true;
   node.children = nested ? ["(", ...parts, ")"] : parts;
