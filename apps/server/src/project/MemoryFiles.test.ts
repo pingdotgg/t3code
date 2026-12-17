@@ -83,6 +83,85 @@ it.effect("removing a file also removes its line from MEMORY.md", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("removing a file leaves other lines in MEMORY.md, even ones that mention it", () =>
+  Effect.gen(function* () {
+    const { fs, path, memoryDir } = yield* scopedDir;
+    yield* MemoryFiles.writeMemoryFile(memoryDir, "drop.md", "d");
+    const index = [
+      "# Memory",
+      "- [Drop](drop.md) — goes",
+      "- [Old drop](old-drop.md) — stays",
+      "- [Other](other.md) — mentions (drop.md) in prose, stays",
+      "See (drop.md) for details",
+      "",
+    ].join("\n");
+    yield* MemoryFiles.writeMemoryFile(memoryDir, "MEMORY.md", index);
+    yield* MemoryFiles.removeMemoryFile(memoryDir, "drop.md");
+    assert.strictEqual(
+      yield* fs.readFileString(path.join(memoryDir, "MEMORY.md")),
+      index.replace("- [Drop](drop.md) — goes\n", ""),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a create-only write refuses to replace an existing file", () =>
+  Effect.gen(function* () {
+    const { memoryDir } = yield* scopedDir;
+    yield* MemoryFiles.writeMemoryFile(memoryDir, "a.md", "first", { createOnly: true });
+    const error = yield* Effect.flip(
+      MemoryFiles.writeMemoryFile(memoryDir, "a.md", "second", { createOnly: true }),
+    );
+    assert.strictEqual(error._tag, "MemoryFilesError");
+    assert.include(error.message, "already exists");
+    assert.strictEqual(yield* MemoryFiles.readMemoryFile(memoryDir, "a.md"), "first");
+    yield* MemoryFiles.writeMemoryFile(memoryDir, "a.md", "third");
+    assert.strictEqual(yield* MemoryFiles.readMemoryFile(memoryDir, "a.md"), "third");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("refuses to read a file over 1 MiB", () =>
+  Effect.gen(function* () {
+    const { memoryDir } = yield* scopedDir;
+    yield* MemoryFiles.writeMemoryFile(memoryDir, "big.md", "x".repeat(1024 * 1024 + 1));
+    yield* MemoryFiles.writeMemoryFile(memoryDir, "ok.md", "x".repeat(1024 * 1024));
+    const error = yield* Effect.flip(MemoryFiles.readMemoryFile(memoryDir, "big.md"));
+    assert.strictEqual(error._tag, "MemoryFilesError");
+    assert.strictEqual((yield* MemoryFiles.readMemoryFile(memoryDir, "ok.md")).length, 1024 * 1024);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("listing skips entries that are not files", () =>
+  Effect.gen(function* () {
+    const { fs, path, memoryDir } = yield* scopedDir;
+    yield* MemoryFiles.writeMemoryFile(memoryDir, "a.md", "a");
+    yield* fs.makeDirectory(path.join(memoryDir, "dir.md"));
+    const files = yield* MemoryFiles.listMemoryFiles(memoryDir);
+    assert.deepStrictEqual(
+      files.map((file) => file.name),
+      ["a.md"],
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("the Claude config dir is trimmed and made absolute", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const home = path.resolve("home-dir");
+    assert.strictEqual(
+      MemoryFiles.resolveClaudeConfigDir(path, undefined, home),
+      path.join(home, ".claude"),
+    );
+    assert.strictEqual(
+      MemoryFiles.resolveClaudeConfigDir(path, "   ", home),
+      path.join(home, ".claude"),
+    );
+    assert.strictEqual(
+      MemoryFiles.resolveClaudeConfigDir(path, "  rel-config  ", home),
+      path.resolve("rel-config"),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("a missing claude-mem database lists no notes", () =>
   Effect.gen(function* () {
     const { path, root } = yield* scopedDir;

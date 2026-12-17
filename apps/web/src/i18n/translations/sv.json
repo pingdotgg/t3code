@@ -9498,7 +9498,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " subagent körs"], "other": [["count"], " subagenter körs"] }
+      {
+        "one": [["count"], " subagent körs"],
+        "other": [["count"], " subagenter körs"]
+      }
     ]
   ],
   "6776c8c65bce6d94": [
@@ -17805,7 +17808,7 @@
   "25a4a012dd886310": "Det här namnet används redan ovan.",
   "00d8e3b4b0df9b81": "Ange ett värde eller ta bort det.",
   "5528dc2da8d80128": "Hemlig",
-  "9611d20e2b1e5acc": "Minnet hör till ett projekt. Claude läser de här filerna i början av varje session i det.",
+  "c60448cd671e977f": "Minnet tillhör ett projekt. Claude läser in MEMORY.md i början av varje session i det och öppnar de andra filerna när det behöver dem.",
   "be186309bc160b94": "Inga projekt",
   "f84849f1a56ac954": "Claudes minnesfiler",
   "8e999a3e77c6d9cc": "Ny fil",
@@ -22429,6 +22432,7 @@
   "975bae8637348e11": "De här filerna passar inte ihop. Det som kördes förut körs vidare.",
   "f1b07f6969cbae2f": "Filnamn",
   "a08f0788d0bc6d52": "anteckningar.md",
+  "ecfafb99aae4fe5b": "En minnesfil med det här namnet finns redan.",
   "83401caeac18f38d": "Anteckningar från claude-mem",
   "83605ad9a4cd26ee": "Skrivskyddat. Anteckningarna kommer från claude-mem; redigera dem där.",
   "73b228538e824a41": "Inga claude-mem-anteckningar för det här projektet",
