@@ -145,6 +145,11 @@ export class TaskFolders extends Context.Service<
       readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
       /** For a launch nobody chooses repositories for: the default takes them all, however many. */
       readonly uncapped?: boolean | undefined;
+      /**
+       * `repositories` were picked for an agent that could not name them, so a discovered one
+       * among them is skipped when it fails, as in a default selection.
+       */
+      readonly discoveredOptional?: boolean | undefined;
     }) => Effect.Effect<TaskFolderPlan | null, TaskFolderError>;
     /**
      * Creates the folder and every worktree on one branch name, which is `branch` unless a
@@ -757,17 +762,12 @@ const make = Effect.gen(function* () {
         git.hasCommit({ cwd: folder.path, refName: "HEAD" }).pipe(Effect.orElseSucceed(() => true)),
       { concurrency: REPOSITORY_CONCURRENCY },
     );
-    // Only a default selection has optional ones: a repository someone named must get its worktree.
+    // A repository a person named must get its worktree; only ones nobody chose are optional.
     // Nobody can add a folder inside the project (ProjectService refuses one), so every
     // repository the scan reports there is one nobody chose.
     const optionalRepositories =
-      input.repositories === undefined
-        ? reachable
-            .filter(
-              (folder) =>
-                folder.discovered && repositories.some((chosen) => chosen.path === folder.path),
-            )
-            .map((folder) => folder.path)
+      input.repositories === undefined || input.discoveredOptional === true
+        ? repositories.filter((folder) => folder.discovered).map((folder) => folder.path)
         : [];
     return {
       projectId: project.projectId,
