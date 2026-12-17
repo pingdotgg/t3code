@@ -28,6 +28,7 @@ import {
   buildReviewCommentRenderablePatch,
   diffReviewSelectionId,
   formatReviewCommentFence,
+  relocateDiffReviewComment,
   resolveDiffReviewAnchor,
   resolveDiffReviewPosition,
   restoreDiffReviewCommentRange,
@@ -332,6 +333,51 @@ describe("review comment context parsing", () => {
       "+dup",
     ]);
     expect(restoreDiffReviewCommentRange(unmoved, commentOn(3))).toEqual(at(3));
+  });
+
+  it("relocates CRLF diff comments without retaining carriage returns", () => {
+    const patch = [
+      "diff --git a/src/app.ts b/src/app.ts",
+      "--- a/src/app.ts",
+      "+++ b/src/app.ts",
+      "@@ -4,3 +4,3 @@",
+      " line 4",
+      "-line 5",
+      "+LINE 5",
+      " line 6",
+    ].join("\n");
+    const partial = parsePatchFiles(patch, { cacheKeyPrefix: "review-crlf-partial" })[0]!.files[0]!;
+    const comment = buildDiffReviewComment({
+      id: "comment-crlf",
+      sectionId: "diff",
+      sectionTitle: "Diff",
+      filePath: "src/app.ts",
+      fileDiff: partial,
+      range: { start: 5, side: "additions", end: 5 },
+      text: "fix",
+    })!;
+    const hydrated = parsePatchFiles(patch, { cacheKeyPrefix: "review-crlf-hydrated" })[0]!
+      .files[0]!;
+    hydratePartialDiff("merge", hydrated, {
+      oldFile: {
+        name: "src/app.ts",
+        contents: "line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\nline 6\r\n",
+      },
+      newFile: {
+        name: "src/app.ts",
+        contents: "line 1\r\nline 2\r\nline 3\r\nline 4\r\nLINE 5\r\nline 6\r\n",
+      },
+    });
+    const relocated = relocateDiffReviewComment(hydrated, comment);
+    const hydratedComment = buildDiffReviewComment({
+      ...comment,
+      id: "comment-crlf-hydrated",
+      fileDiff: hydrated,
+      range: { start: 5, side: "additions", end: 5 },
+    });
+
+    expect(relocated).not.toBeNull();
+    expect(hydratedComment?.diff).not.toContain("\r");
   });
 
   it("distinguishes user-typed PR Code-tab comments from generated PR context and imported findings", () => {
