@@ -280,6 +280,8 @@ describe("attachment preview classification", () => {
     ["App.sln", "", "text"],
     ["App.slnx", "", "text"],
     ["Engine.vcxproj", "application/octet-stream", "text"],
+    ["Newtonsoft.Json.nuspec", "application/octet-stream", "text"],
+    ["MyLib.nuspec", "", "text"],
     ["Module.vb", "", "text"],
     ["project.pbxproj", "application/octet-stream", "text"],
     ["Info.plist", "", "text"],
