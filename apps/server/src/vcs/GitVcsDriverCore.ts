@@ -109,7 +109,11 @@ const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`
  */
 const legacyBranchBaseConfigKey = (branch: string) => `branch.${branch}.gh-merge-base`;
 // Differently named upstreams are bases, not publish targets; pushing HEAD there would write features to shared branches.
-const isAliasOfUpstreamHead = (branch: string, upstreamBranch: string, upstreamRef: string) =>
+export const isAliasOfUpstreamHead = (
+  branch: string,
+  upstreamBranch: string,
+  upstreamRef: string,
+) =>
   branch === upstreamBranch ||
   (branch.endsWith(`/${upstreamBranch}`) && upstreamRef.endsWith(`/${branch}`));
 const gitProcesses = Semaphore.makeUnsafe(8);
