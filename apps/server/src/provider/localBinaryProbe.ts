@@ -1,5 +1,7 @@
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -95,6 +97,7 @@ export function makeLocalBinaryProbeCache<T = string>(input: {
     string,
     { readonly fingerprint: string; readonly value: T | null; readonly expiresAt: number | null }
   >();
+  const inFlight = new Map<string, Effect.Effect<T | null>>();
   let generation = 0;
 
   const readPersisted = (executablePath: string, fingerprint: string) =>
@@ -125,38 +128,66 @@ export function makeLocalBinaryProbeCache<T = string>(input: {
       ) {
         return cached.value;
       }
-      const persisted = persists ? yield* readPersisted(executablePath, fingerprint) : null;
-      if (persisted !== null) {
-        if (generation === startGeneration) {
-          cache.set(cacheKey, { fingerprint, value: persisted, expiresAt: null });
+      const inFlightKey = `${startGeneration}\0${cacheKey}\0${fingerprint}`;
+      const existing = inFlight.get(inFlightKey);
+      if (existing !== undefined) {
+        return yield* existing;
+      }
+      let createdProbe: Effect.Effect<T | null> | undefined;
+      const executeProbe = Effect.gen(function* () {
+        const persisted = persists ? yield* readPersisted(executablePath, fingerprint) : null;
+        if (persisted !== null) {
+          if (generation === startGeneration) {
+            cache.set(cacheKey, { fingerprint, value: persisted, expiresAt: null });
+          }
+          return persisted;
         }
-        return persisted;
-      }
-      const value = yield* run;
-      if (generation !== startGeneration) {
+        const value = yield* run;
+        if (generation !== startGeneration) {
+          return value;
+        }
+        const persistedVersion = value !== null && persists ? toPersisted(value) : null;
+        // Only successful probes persist, so a slow or failed one is retried on the next start.
+        if (persistedVersion !== null) {
+          yield* fs.makeDirectory(path.dirname(probePath), { recursive: true }).pipe(
+            Effect.andThen(
+              encodePersistedLocalProbe({ executablePath, fingerprint, version: persistedVersion }),
+            ),
+            Effect.flatMap((record) => fs.writeFileString(probePath, record)),
+            Effect.ignore,
+          );
+        }
+        if (generation === startGeneration) {
+          const ttlMs = shouldRetry?.(value) ? retryAfterMs : persists ? null : launcherTtlMs;
+          const expiresAt = ttlMs === null ? null : (yield* Clock.currentTimeMillis) + ttlMs;
+          cache.set(cacheKey, { fingerprint, value, expiresAt });
+        }
         return value;
-      }
-      const persistedVersion = value !== null && persists ? toPersisted(value) : null;
-      // Only successful probes persist, so a slow or failed one is retried on the next start.
-      if (persistedVersion !== null) {
-        yield* fs.makeDirectory(path.dirname(probePath), { recursive: true }).pipe(
-          Effect.andThen(
-            encodePersistedLocalProbe({ executablePath, fingerprint, version: persistedVersion }),
-          ),
-          Effect.flatMap((record) => fs.writeFileString(probePath, record)),
-          Effect.ignore,
-        );
-      }
-      if (generation === startGeneration) {
-        const ttlMs = shouldRetry?.(value) ? retryAfterMs : persists ? null : launcherTtlMs;
-        const expiresAt = ttlMs === null ? null : (yield* Clock.currentTimeMillis) + ttlMs;
-        cache.set(cacheKey, { fingerprint, value, expiresAt });
-      }
-      return value;
+      }).pipe(
+        Effect.onExit(() =>
+          Effect.sync(() => {
+            if (createdProbe !== undefined && inFlight.get(inFlightKey) === createdProbe) {
+              inFlight.delete(inFlightKey);
+            }
+          }),
+        ),
+      );
+      const shared = yield* executeProbe.pipe(
+        Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
+        Effect.map((created) => {
+          const current = inFlight.get(inFlightKey);
+          if (current !== undefined) return current;
+          createdProbe = created;
+          inFlight.set(inFlightKey, created);
+          return created;
+        }),
+      );
+      return yield* shared;
     }),
     clear: () => {
       generation += 1;
       cache.clear();
+      inFlight.clear();
     },
   };
 }

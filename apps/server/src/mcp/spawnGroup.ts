@@ -161,22 +161,31 @@ const reconcileInlineGroup = Effect.fnUntraced(function* <A>(
     return { result, inlineGroup: candidate, kept: true };
   }
   // Parent moved, ungrouped, or snoozed during launch. Clear the stale group only while the
-  // child still holds it so any user move on the child survives; fallback grouping then runs.
-  const cleared = yield* threads
-    .dispatch({
-      type: "thread.group.set",
-      commandId: CommandId.make(`spawn-group:reconcile:${childId}`),
-      threadId: childId,
-      group: null,
-      expectedGroup: candidate,
-    })
-    .pipe(
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
-    );
-  return cleared
-    ? { result, inlineGroup: undefined as ThreadGroup | undefined, kept: false }
-    : { result, inlineGroup: candidate as ThreadGroup | undefined, kept: true };
+  // child still holds it so any user move on the child survives; retry transient dispatch errors.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const cleared = yield* threads
+      .dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make(`spawn-group:reconcile:${NodeCrypto.randomUUID()}`),
+        threadId: childId,
+        group: null,
+        expectedGroup: candidate,
+      })
+      .pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+    if (cleared) {
+      return { result, inlineGroup: undefined as ThreadGroup | undefined, kept: false };
+    }
+    const currentChild = yield* threads
+      .getThreadShell(childId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (currentChild !== null && currentChild.group?.id !== candidate.id) {
+      return { result, inlineGroup: candidate as ThreadGroup | undefined, kept: true };
+    }
+  }
+  return { result, inlineGroup: undefined as ThreadGroup | undefined, kept: false };
 });
 
 /**

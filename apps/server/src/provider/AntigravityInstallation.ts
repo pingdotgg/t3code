@@ -1048,8 +1048,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   // A managed override may be displaced while waiting for the gate; drop the stale result so the
   // caller resolves again against current state. Inspection errors propagate instead of looping.
   const MAX_MANAGED_OVERRIDE_ACQUIRE_ATTEMPTS = 5;
-  const leaseManagedOverride = (executable: AntigravityExecutable) =>
-    gate.withPermit(
+  const leaseManagedOverride = Effect.fn("AntigravityInstallation.leaseManagedOverride")(function* (
+    executable: AntigravityExecutable,
+  ) {
+    return yield* gate.withPermit(
       Effect.gen(function* () {
         const directory = executable.managedVersionDirectory;
         if (directory === null) return executable;
@@ -1064,49 +1066,49 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         return { ...inspected.executable, source: executable.source };
       }),
     );
+  });
 
   // Resolve external executables outside the gate so concurrent sessions do not serialize on
   // process probes or filesystem checks; managed resolution and leasing stay inside it so install,
   // pruning, and removal cannot displace a release between inspection and lease registration.
-  const acquire: AntigravityInstallationService["acquire"] = (binaryPath, processEnvironment) =>
-    Effect.acquireRelease(
-      Effect.gen(function* () {
-        const effectiveEnvironment = processEnvironment ?? environment;
-        for (let attempt = 0; attempt < MAX_MANAGED_OVERRIDE_ACQUIRE_ATTEMPTS; attempt += 1) {
-          const executable = yield* Effect.gen(function* () {
-            const override = expandHomePath(
-              binaryPath?.trim() ?? "",
-              yield* HostProcess.HomeDirectory,
-            );
-            if (override) {
-              const resolved = yield* resolveOverride(override, effectiveEnvironment);
-              return resolved.managedVersionDirectory === null
-                ? resolved
-                : yield* leaseManagedOverride(resolved);
-            }
-            const fromPath = yield* resolvePath(effectiveEnvironment);
-            if (fromPath?._tag === "compatible") return fromPath.executable;
-            return yield* gate.withPermit(
-              Effect.gen(function* () {
-                const managed = yield* resolveManaged();
-                if (managed !== null) {
-                  yield* leaseManaged(managed);
-                  return managed;
-                }
-                if (fromPath !== null) return fromPath.executable;
-                return yield* resolveUnavailable();
-              }),
-            );
-          }).pipe(Effect.mapError(wrapResolveFailure));
-          if (executable !== null) return executable;
+  const acquireExecutable = Effect.fn("AntigravityInstallation.acquire")(function* (
+    binaryPath?: string,
+    processEnvironment?: NodeJS.ProcessEnv,
+  ) {
+    const effectiveEnvironment = processEnvironment ?? environment;
+    for (let attempt = 0; attempt < MAX_MANAGED_OVERRIDE_ACQUIRE_ATTEMPTS; attempt += 1) {
+      const executable = yield* Effect.gen(function* () {
+        const override = expandHomePath(binaryPath?.trim() ?? "", yield* HostProcess.HomeDirectory);
+        if (override) {
+          const resolved = yield* resolveOverride(override, effectiveEnvironment);
+          return resolved.managedVersionDirectory === null
+            ? resolved
+            : yield* leaseManagedOverride(resolved);
         }
-        return yield* installationError(
-          "resolve",
-          "The configured Antigravity runtime changed repeatedly during startup. Retry starting the session.",
+        const fromPath = yield* resolvePath(effectiveEnvironment);
+        if (fromPath?._tag === "compatible") return fromPath.executable;
+        return yield* gate.withPermit(
+          Effect.gen(function* () {
+            const managed = yield* resolveManaged();
+            if (managed !== null) {
+              yield* leaseManaged(managed);
+              return managed;
+            }
+            if (fromPath !== null) return fromPath.executable;
+            return yield* resolveUnavailable();
+          }),
         );
-      }),
-      releaseManaged,
+      }).pipe(Effect.mapError(wrapResolveFailure));
+      if (executable !== null) return executable;
+    }
+    return yield* installationError(
+      "resolve",
+      "The configured Antigravity runtime changed repeatedly during startup. Retry starting the session.",
     );
+  });
+
+  const acquire: AntigravityInstallationService["acquire"] = (binaryPath, processEnvironment) =>
+    Effect.acquireRelease(acquireExecutable(binaryPath, processEnvironment), releaseManaged);
 
   const withValidationTimeout = Effect.timeoutOrElse({
     duration: VALIDATION_TIMEOUT,
