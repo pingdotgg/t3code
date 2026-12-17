@@ -13,7 +13,11 @@ import {
   awaitAtomResult,
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import {
+  settleTurnOnRunEnd,
+  threadFamilyRead,
+  type ThreadFamilyRead,
+} from "@t3tools/client-runtime/state/threads";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -82,7 +86,12 @@ import {
   type ThreadOutboxCommandStage,
   type ThreadOutboxFailureAction,
 } from "./thread-outbox-model";
-import { environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+  threadFamilies,
+} from "./threads";
 import {
   appendComposerDraftAttachments,
   composerDraftsAtom,
@@ -995,10 +1004,14 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    const startTurn = settleTurnOnRunEnd(
+      threadEnvironment.startTurn,
+      environmentThreadDetails.stateAtom,
+    );
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
-      const compactionResult = yield* deliveryCommand(threadEnvironment.startTurn, {
+      const compactionResult = yield* deliveryCommand(startTurn, {
         environmentId: queuedMessage.environmentId,
         input: {
           commandId: settingsCommandId(queuedMessage, "compact"),
@@ -1033,7 +1046,7 @@ export function createThreadOutboxDelivery(): {
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
     }
     if (!hasAccess()) return;
-    const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
+    const deliveryResult = yield* deliveryCommand(startTurn, {
       environmentId: queuedMessage.environmentId,
       input: {
         commandId: queuedMessage.commandId,

@@ -1,11 +1,14 @@
 import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as Stream from "effect/Stream";
 import {
   WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
@@ -22,6 +25,7 @@ import {
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
+  type StartThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
   closeGuestShare,
@@ -75,6 +79,7 @@ import * as EnvironmentThreads from "./environmentThreads.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
+import type { EnvironmentThreadState } from "./threadState.ts";
 
 export type LoadEarlierThreadHistoryInput = {
   readonly threadId: ThreadId;
@@ -432,5 +437,45 @@ export function createThreadEnvironmentAtoms<R, E>(
       commands.setModelSelection,
       ThreadShellUpdates.setModelSelection,
     ),
+  };
+}
+
+type StartTurnTarget = {
+  readonly environmentId: EnvironmentId;
+  readonly input: StartThreadTurnInput;
+};
+
+// The host can finish a message's run before its dispatch reply arrives. An ended run proves the
+// host took the message, so the send settles instead of holding the sender and the thread's queue.
+// Only a thread something already loaded is watched, so a send never opens a thread stream.
+export function settleTurnOnRunEnd<A, E>(
+  startTurn: AtomCommand<StartTurnTarget, A, E>,
+  threadStateAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadState>,
+): AtomCommand<StartTurnTarget, A | { readonly sequence: number }, E> {
+  return {
+    label: startTurn.label,
+    run: Effect.fn("ThreadCommands.settleTurnOnRunEnd")((registry, target) => {
+      const dispatch = startTurn.run(registry, target);
+      const { environmentId, input } = target;
+      const stateAtom = threadStateAtom({ environmentId, threadId: input.threadId });
+      if (input.bootstrap || !registry.getNodes().has(stateAtom)) return dispatch;
+      const runEnded = AtomRegistry.toStream(registry, stateAtom).pipe(
+        Stream.filter((state) =>
+          Option.exists(state.data, (thread) =>
+            thread.runs.some(
+              (run) => run.userMessageId === input.message.messageId && run.completedAt !== null,
+            ),
+          ),
+        ),
+        Stream.runHead,
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.never,
+            onSome: ({ sequence }) => Effect.succeed({ sequence }),
+          }),
+        ),
+      );
+      return Effect.raceFirst(dispatch, runEnded);
+    }),
   };
 }
