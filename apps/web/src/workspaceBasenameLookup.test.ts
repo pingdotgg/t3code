@@ -7,6 +7,7 @@ import {
   agentWorkingDirectories,
   findAgentDirectoryMatch,
   findAgentReplyFile,
+  pickCaseInsensitiveLinkMatch,
   pickProjectLinkMatch,
   pickWorkspaceBasenameMatch,
   pickWorkspaceLinkMatch,
@@ -64,6 +65,38 @@ describe("chat file links into another project", () => {
         appB,
       ]),
     ).toBe("/home/user/app-b/src/api/rules/categories.ts");
+  });
+
+  it("matches a Windows path whatever its case only where no file is spelled that way", () => {
+    const search = (root: string, ...paths: ReadonlyArray<string>) => ({
+      root,
+      entries: paths.map((path) => ({ path, kind: "file" as const })),
+    });
+    const chat = search("C:\\chat", "src/components/button.tsx");
+    const app = search("C:\\app", "src/components/Button.tsx");
+    const link = "components/Button.tsx";
+    // The callers' order: the thread's workspace, then every project, then ignoring case.
+    expect(pickWorkspaceLinkMatch(link, chat.root, chat.entries)).toBeNull();
+    expect(pickProjectLinkMatch(link, [chat, app])).toBe("C:\\app\\src\\components\\Button.tsx");
+    expect(pickProjectLinkMatch(link, [chat])).toBeNull();
+    expect(pickCaseInsensitiveLinkMatch(link, chat, [])).toBe("src/components/button.tsx");
+    expect(pickCaseInsensitiveLinkMatch("Components\\BUTTON.tsx", search("C:\\empty"), [app])).toBe(
+      "C:\\app\\src\\components\\Button.tsx",
+    );
+    expect(
+      pickCaseInsensitiveLinkMatch(
+        link,
+        search("C:\\chat", "src/components/button.tsx", "old/Components/button.tsx"),
+        [],
+      ),
+    ).toBeNull();
+    expect(
+      pickCaseInsensitiveLinkMatch(
+        link,
+        search("/home/user/chat", "src/components/button.tsx"),
+        [],
+      ),
+    ).toBeNull();
   });
 });
 
