@@ -487,6 +487,26 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
+// Parakeet Unified's streaming decoder ignores vocabulary: with ["DeepSeek"] it still finalizes
+// "DeepSeq", while its offline decoder returns "DeepSeek" (transcribe-cpp 0.6.0, CPU).
+it.effect("streamed dictation applies the dictionary when the stream ignores vocabulary", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.supportsVocabulary = true;
+    native.finish.mockResolvedValueOnce("Use Opus for planning, DeepSeq for implementation.");
+    native.transcribe.mockResolvedValueOnce({
+      text: "Use Opus for planning, DeepSeek for implementation.",
+    });
+    const stream = yield* speech.startStream({
+      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      speechCustomWords: [{ term: "DeepSeek", aliases: [] }],
+    });
+    yield* stream.feed(pcm());
+    expect(yield* stream.finish).toBe("Use Opus for planning, DeepSeek for implementation.");
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
 it.effect("decodes negotiated PCM16 and leaves out partial text the client declined", () => {
   const { native, layer } = makeHarness();
   return Effect.gen(function* () {
