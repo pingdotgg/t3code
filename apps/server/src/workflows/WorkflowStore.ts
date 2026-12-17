@@ -1569,18 +1569,24 @@ export const make = Effect.gen(function* () {
         done: number;
         failed: number;
       }>`
-        SELECT run_id, name, kind, status, started_at, done, failed FROM (
-          SELECT run_id, name, kind, status, started_at,
-            SUM(status = 'completed') OVER (PARTITION BY run_id) AS done,
-            SUM(status = 'failed') OVER (PARTITION BY run_id) AS failed,
-            -- With steps in parallel, one still running is the current one, not the last started.
-            ROW_NUMBER() OVER (
-              PARTITION BY run_id ORDER BY status = 'running' DESC, started_at DESC, rowid DESC
-            ) AS latest
+        WITH counts AS (
+          SELECT run_id, SUM(status = 'completed') AS done, SUM(status = 'failed') AS failed
           FROM workflow_steps
           WHERE run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
             AND kind != 'queue'
-        ) WHERE latest = 1
+          GROUP BY run_id
+        )
+        SELECT s.run_id, s.name, s.kind, s.status, s.started_at, counts.done, counts.failed
+        FROM counts CROSS JOIN workflow_steps s
+        WHERE s.rowid = COALESCE(
+          -- With steps in parallel, one still running is the current one, not the last started.
+          (SELECT rowid FROM workflow_steps
+            WHERE run_id = counts.run_id AND kind != 'queue' AND status = 'running'
+            ORDER BY started_at DESC, rowid DESC LIMIT 1),
+          (SELECT rowid FROM workflow_steps
+            WHERE run_id = counts.run_id AND kind != 'queue'
+            ORDER BY started_at DESC, rowid DESC LIMIT 1)
+        )
       `.pipe(Effect.orDie);
       return new Map(
         rows.map((row) => [
