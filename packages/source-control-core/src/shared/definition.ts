@@ -1,6 +1,7 @@
 import {
   type PullRequestAction,
   type PullRequestActor,
+  type PullRequestReferenceSigil,
   type PullRequestReviewVerdict,
   type RepositoryIdentity,
   secretSetting,
@@ -63,6 +64,8 @@ export interface CommitUrlInput extends Omit<ChangeRequestUrlInput, "number"> {
 
 export interface ChangeRequestTerminology {
   readonly shortLabel: string;
+  /** Marker for a change request number in prose. Defaults to #. */
+  readonly referenceSigil?: PullRequestReferenceSigil;
   /** Spelled out because the article follows how the label is said: "an MR". */
   readonly shortLabelWithArticle: string;
   readonly singular: string;

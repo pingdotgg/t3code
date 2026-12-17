@@ -62,6 +62,7 @@ export const definition = defineSourceControl({
   icon,
   changeRequest: {
     shortLabel: "MR",
+    referenceSigil: "!",
     shortLabelWithArticle: "an MR",
     singular: "merge request",
     plural: "merge requests",
