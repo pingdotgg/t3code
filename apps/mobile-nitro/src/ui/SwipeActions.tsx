@@ -90,8 +90,9 @@ function toNativeActions(actions: ReadonlyArray<SwipeActionSpec>, theme: Theme):
 }
 
 /**
- * apps/mobile's thread row swipe, native: dragging the children left reveals `actions`, and a full
- * swipe follows the first action's setting. `resetKey` snaps a recycled row closed.
+ * A native row swipe. iOS reveals `actions` as a trailing tray, like apps/mobile, and a full swipe
+ * follows the first action's setting. Android swipes like Gmail: left runs the first action, right
+ * the second, each over its own color. `resetKey` snaps a recycled row closed.
  * An `onAction` that resolves false (the action failed) slides the row back.
  */
 export function SwipeActions(
