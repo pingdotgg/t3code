@@ -46,12 +46,16 @@ export function enableRuntimeCompileCache(root: string, serverDirectory?: string
   const result = NodeModule.enableCompileCache(
     serverDirectory ? { directory: serverDirectory, portable: true } : root,
   );
-  if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED) return;
   const active = NodeModule.getCompileCacheDir();
-  if (active && !process.env.APPIMAGE) {
+  // NODE_COMPILE_CACHE can enable this directory or an unrelated one before startup.
+  if (
+    active &&
+    !process.env.APPIMAGE &&
+    NodePath.dirname(active) === NodePath.resolve(serverDirectory ?? root)
+  ) {
     void maintainCompileCache(NodePath.resolve(root), active, serverDirectory !== undefined).catch(
       () => {},
     );
   }
-  return active;
+  return result.status === NodeModule.constants.compileCacheStatus.ENABLED ? active : undefined;
 }
