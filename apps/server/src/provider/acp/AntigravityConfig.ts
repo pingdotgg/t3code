@@ -99,41 +99,42 @@ const decodeConfiguration = Schema.decodeEffect(Schema.fromJsonString(Configurat
 const decodeConfigurationObject = Schema.decodeUnknownEffect(Configuration);
 
 /** Whether the hooks and MCP files in `directory` configure nothing agy would run. */
-const isConfigurationDirectoryClean = Effect.fn(
-  "AntigravityTextGeneration.isConfigurationDirectoryClean",
-)(function* (directory: string, agentPlugins = false) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  // Agent Plugins manifests read mcp.json instead while agy's enable-agent-plugins-spec flag is on.
-  for (const name of ["hooks.json", "mcp_config.json", ...(agentPlugins ? ["mcp.json"] : [])]) {
-    const configurationPath = path.join(directory, name);
-    const info = yield* fs
-      .stat(configurationPath)
-      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
-    if (info === undefined) {
-      continue;
+const isConfigurationDirectoryClean = Effect.fn("AntigravityConfig.isConfigurationDirectoryClean")(
+  function* (directory: string, agentPlugins = false) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // Agent Plugins manifests read mcp.json instead while agy's enable-agent-plugins-spec flag is on.
+    for (const name of ["hooks.json", "mcp_config.json", ...(agentPlugins ? ["mcp.json"] : [])]) {
+      const configurationPath = path.join(directory, name);
+      const info = yield* fs
+        .stat(configurationPath)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+      if (info === undefined) {
+        continue;
+      }
+      if (info.type !== "File" || info.size > 64_000n) {
+        return false;
+      }
+      const empty = yield* Effect.gen(function* () {
+        const text = yield* fs.readFileString(configurationPath);
+        // CLI 1.5.8 writes a 0-byte mcp_config.json before any server exists.
+        if (text.trim().length === 0) return true;
+        const configuration = yield* decodeConfiguration(text);
+        const key = name === "hooks.json" ? "hooks" : "mcpServers";
+        // Keys beside `hooks` also count as hook groups.
+        const entries =
+          key === "hooks" && Object.keys(configuration).length !== 1
+            ? configuration
+            : (configuration[key] ?? configuration);
+        return Object.keys(yield* decodeConfigurationObject(entries)).length === 0;
+      }).pipe(Effect.orElseSucceed(() => false));
+      if (!empty) return false;
     }
-    if (info.type !== "File" || info.size > 64_000n) {
-      return false;
-    }
-    const empty = yield* Effect.gen(function* () {
-      const text = yield* fs.readFileString(configurationPath);
-      if (text.trim().length === 0) return true;
-      const configuration = yield* decodeConfiguration(text);
-      const key = name === "hooks.json" ? "hooks" : "mcpServers";
-      // Keys beside `hooks` also count as hook groups.
-      const entries =
-        key === "hooks" && Object.keys(configuration).length !== 1
-          ? configuration
-          : (configuration[key] ?? configuration);
-      return Object.keys(yield* decodeConfigurationObject(entries)).length === 0;
-    }).pipe(Effect.orElseSucceed(() => false));
-    if (!empty) return false;
-  }
-  return true;
-});
+    return true;
+  },
+);
 
-export const isProfileClean = Effect.fn("AntigravityTextGeneration.isProfileClean")(function* (
+export const isProfileClean = Effect.fn("AntigravityConfig.isProfileClean")(function* (
   profileDirectory: string,
   readPlugins: Effect.Effect<
     ReadonlyArray<{ readonly directory: string; readonly agentPlugins: boolean }>,
@@ -155,10 +156,11 @@ export const isProfileClean = Effect.fn("AntigravityTextGeneration.isProfileClea
 });
 
 /** Global and plugin hooks and MCP servers can run before a helper can deny a tool request. */
-export const isAntigravityTextGenerationAvailable = (input: {
-  readonly profileDirectory: string;
-  readonly userHome: string;
-}) => isProfileClean(input.profileDirectory, readAntigravityPlugins(input));
+export const isAntigravityTextGenerationAvailable = Effect.fn(
+  "isAntigravityTextGenerationAvailable",
+)(function* (input: { readonly profileDirectory: string; readonly userHome: string }) {
+  return yield* isProfileClean(input.profileDirectory, readAntigravityPlugins(input));
+});
 
 /** Length-delimited fields only; varints and fixed values are skipped. */
 export function protoFields(bytes: Uint8Array): ReadonlyArray<readonly [number, Uint8Array]> {
