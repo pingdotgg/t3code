@@ -88,6 +88,13 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ThreadSettlementService from "./ThreadSettlementService.ts";
+import * as PendingSettleScripts from "./PendingSettleScripts.ts";
+import {
+  gitManagerTestLayer,
+  pullRequestServiceTestLayer,
+  repositoryIdentityResolverTestLayer,
+} from "../../testkit/PullRequestFixtures.ts";
 import { ROLLBACK_FAILED_MESSAGE } from "./CheckpointRollbackService.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -5695,6 +5702,171 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       if (resumes) {
         assert.equal(after.runs.at(-1)?.status, "starting");
       }
+    }),
+  );
+});
+
+it.layer(layerTest)("settlement sweep with an armed usage-limit resume", (it) => {
+  it.effect("leaves a delegated thread waiting for its reset alone instead of re-dispatching", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const events = yield* EventSink.EventSinkV2;
+      const settingsService = yield* ServerSettings.ServerSettingsService;
+      const threadId = ThreadId.make("sweep-armed:child");
+      const parentThreadId = ThreadId.make("sweep-armed:parent");
+      const projectId = ProjectId.make("sweep-armed:project");
+      yield* settingsService.updateSettings({ autoResumeLimitedThreads: true });
+      yield* Effect.addFinalizer(() =>
+        settingsService.updateSettings({ autoResumeLimitedThreads: false }).pipe(Effect.ignore),
+      );
+      yield* seedProject({
+        projectId,
+        title: "Sweep project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      for (const [id, title] of [
+        [parentThreadId, "Delegating parent"],
+        [threadId, "Delegated child"],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`sweep-armed:create:${id}`),
+          threadId: id,
+          projectId,
+          title,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("sweep-armed:message"),
+        threadId,
+        messageId: MessageId.make("sweep-armed:message"),
+        text: "Work on this.",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const run = projection.runs[0]!;
+      const now = yield* DateTime.now;
+      // A weekly quota: the reset is days away, so nothing can change before then.
+      const resetAt = DateTime.formatIso(DateTime.add(now, { days: 5 }));
+      yield* events.write({
+        commandId: CommandId.make("sweep-armed:failure"),
+        events: [
+          {
+            id: EventId.make("sweep-armed:lineage"),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...projection.thread,
+              lineage: {
+                parentThreadId,
+                rootThreadId: parentThreadId,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+          {
+            id: EventId.make("sweep-armed:run"),
+            type: "run.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...run, status: "failed", completedAt: now },
+          },
+          {
+            id: EventId.make("sweep-armed:error"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("sweep-armed:error"),
+              type: "error",
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Usage limit reached",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "usage_limit",
+                message: "RESOURCE_EXHAUSTED",
+                code: "usageLimitExceeded",
+                retryable: null,
+                resetAt,
+              },
+            },
+          },
+        ],
+      });
+      const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
+        (thread) => thread.id === threadId,
+      )!;
+      const arm = limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now), false);
+      assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
+      yield* orchestrator.autoArmLimitRecovery({
+        commandId: arm.commandId,
+        threadId,
+        limitRecovery: arm.limitRecovery,
+      });
+      assert.isTrue(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.autoResume,
+      );
+
+      const autoSettleDispatches: Array<string> = [];
+      const settlement = yield* ThreadSettlementService.make.pipe(
+        Effect.provideService(Orchestrator.OrchestratorV2, {
+          ...orchestrator,
+          dispatch: (command) => {
+            if (command.type === "thread.auto-settle" && command.threadId === threadId) {
+              autoSettleDispatches.push(command.commandId);
+            }
+            return orchestrator.dispatch(command);
+          },
+        }),
+        Effect.provide(
+          Layer.mergeAll(
+            gitManagerTestLayer(),
+            pullRequestServiceTestLayer(),
+            repositoryIdentityResolverTestLayer(),
+            layerTerminalManagerTest.pipe(Layer.provide(layerServerConfig)),
+            PendingSettleScripts.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+            layerProjectSetupScriptRunnerNoScript,
+          ).pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom)),
+          ),
+        ),
+      );
+      yield* settlement.start();
+      yield* settlement.drain;
+      for (let sweep = 0; sweep < 3; sweep++) {
+        yield* TestClock.adjust("1 minute");
+        yield* settlement.drain;
+      }
+
+      const current = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      assert.equal(current.settledOverride, null);
+      assert.isTrue(current.limitRecovery?.autoResume);
+      // Every sweep asked, and every ask was refused; the decision cannot change before resetAt.
+      assert.deepEqual(autoSettleDispatches, []);
     }),
   );
 });
