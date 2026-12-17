@@ -1,5 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the fake OAuth server is a plain node:http server the client reaches over a real socket
 import * as NodeHttp from "node:http";
+import * as NodeHttps from "node:https";
+import type * as NodeNet from "node:net";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -507,6 +509,61 @@ it.effect("reads no metadata past its size limit", () =>
     // Nothing listening is told apart from a server without a sign-in.
     mock.close();
     assert.strictEqual(yield* oauth.status(server), "unreachable");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+// Non-secret, self-signed 127.0.0.1 certificate, valid until 2126; no CA in Node's store issued it.
+const UNTRUSTED_KEY = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg3EwCztQysKTvzdcR
+g0LWq+axzUd4tHi9PyMdqh7PlGShRANCAARfQpoLgv/tOsHWCLriDza7Ruaey2b7
+mR/nS6mLu6W7+agkEqDm0mE3F/ngpPjL4Jj0IGadeMcKNKFRSBgiLdfn
+-----END PRIVATE KEY-----
+`;
+const UNTRUSTED_CERT = `-----BEGIN CERTIFICATE-----
+MIIBsDCCAVagAwIBAgIUWbn2Wt5kTxii1UU57NJMt/wTaUgwCgYIKoZIzj0EAwIw
+JDEiMCAGA1UEAwwZdDNjb2RlIG91dGJvdW5kIGh0dHAgdGVzdDAgFw0yNjEwMTEy
+MjQyMzZaGA8yMTI2MDkxNzIyNDIzNlowJDEiMCAGA1UEAwwZdDNjb2RlIG91dGJv
+dW5kIGh0dHAgdGVzdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABF9CmguC/+06
+wdYIuuIPNrtG5p7LZvuZH+dLqYu7pbv5qCQSoObSYTcX+eCk+MvgmPQgZp14xwo0
+oVFIGCIt1+ejZDBiMB0GA1UdDgQWBBSsekAc30Q/zdIE/tvVDQKJL5oiCDAfBgNV
+HSMEGDAWgBSsekAc30Q/zdIE/tvVDQKJL5oiCDAPBgNVHRMBAf8EBTADAQH/MA8G
+A1UdEQQIMAaHBH8AAAEwCgYIKoZIzj0EAwIDSAAwRQIgebUrkyP56242EJB7nCV7
+A+Ke/q0rNPya3fjQa9O5B+kCIQC1SfmdNaFcNJ4JINlus4FfrRnfKiADS2MIJR9f
+99BN0A==
+-----END CERTIFICATE-----
+`;
+
+it.effect("tells a certificate it doesn't trust apart from a server that doesn't answer", () =>
+  Effect.gen(function* () {
+    const url = yield* Effect.acquireRelease(
+      Effect.promise(
+        () =>
+          new Promise<{ readonly url: string; readonly close: () => void }>((resolve) => {
+            const https = NodeHttps.createServer(
+              { key: UNTRUSTED_KEY, cert: UNTRUSTED_CERT },
+              (_request, response) => response.writeHead(405).end(),
+            );
+            https.listen(0, "127.0.0.1", () =>
+              resolve({
+                url: `https://127.0.0.1:${(https.address() as NodeNet.AddressInfo).port}/mcp`,
+                close: () => https.close(),
+              }),
+            );
+          }),
+      ),
+      (listening) => Effect.sync(listening.close),
+    ).pipe(Effect.map((listening) => listening.url));
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "private-ca",
+      transport: {
+        type: "http",
+        url,
+        headers: [{ name: "Authorization", value: "Bearer repro", sensitive: true }],
+      },
+    };
+    // The server answers every request; only the TLS handshake fails.
+    assert.notStrictEqual(yield* oauth.status(server), "unreachable");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
