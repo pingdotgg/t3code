@@ -364,21 +364,37 @@ export function useThreadActions() {
     { reportFailure: false },
     threadTriagePermitted,
   );
-  const pinThreadMutation = useOrchestrationCommand(threadEnvironment.pin, {
-    reportFailure: false,
-  }, threadTriagePermitted);
-  const unpinThreadMutation = useOrchestrationCommand(threadEnvironment.unpin, {
-    reportFailure: false,
-  }, threadTriagePermitted);
+  const pinThreadMutation = useOrchestrationCommand(
+    threadEnvironment.pin,
+    {
+      reportFailure: false,
+    },
+    threadTriagePermitted,
+  );
+  const unpinThreadMutation = useOrchestrationCommand(
+    threadEnvironment.unpin,
+    {
+      reportFailure: false,
+    },
+    threadTriagePermitted,
+  );
   const setThreadAutoSettleMutation = useOrchestrationCommand(threadEnvironment.setAutoSettle, {
     reportFailure: false,
   });
-  const reorderPinnedThreadMutation = useOrchestrationCommand(threadEnvironment.reorderPin, {
-    reportFailure: false,
-  }, threadTriagePermitted);
-  const reorderActiveThreadMutation = useOrchestrationCommand(threadEnvironment.reorderActive, {
-    reportFailure: false,
-  }, threadTriagePermitted);
+  const reorderPinnedThreadMutation = useOrchestrationCommand(
+    threadEnvironment.reorderPin,
+    {
+      reportFailure: false,
+    },
+    threadTriagePermitted,
+  );
+  const reorderActiveThreadMutation = useOrchestrationCommand(
+    threadEnvironment.reorderActive,
+    {
+      reportFailure: false,
+    },
+    threadTriagePermitted,
+  );
   const snoozeThreadMutation = useOrchestrationCommand(
     threadEnvironment.snooze,
     { reportFailure: false },
@@ -765,7 +781,7 @@ export function useThreadActions() {
       delegatedUnderParent: readDelegatedUnderParent(),
     });
     let navigatedDuringDelete = false;
-    // The missing-thread redirect and the index draft replace this entry; any other history
+    // The missing-thread redirect replaces this entry; any other history
     // action while the delete is pending is the user's own choice, which must win.
     const stopWatchingHistory = router.history.subscribe(({ action }) => {
       if (action.type !== "REPLACE") navigatedDuringDelete = true;

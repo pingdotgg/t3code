@@ -4,7 +4,7 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
-import { NoProjectsHero } from "../components/NoProjectsHero";
+import { HomeHero } from "../components/HomeHero";
 import { DesktopSignInStep } from "../components/onboarding/DesktopSignInStep";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
@@ -57,7 +57,7 @@ function WelcomeRouteView() {
   const [dismissed, setDismissed] = useState(false);
   const openNewThread = useNewThreadHandler();
   if (waitingForCatalog) return null;
-  if (environmentId === null || !isWelcomeRoute || dismissed) return <NoProjectsHero />;
+  if (environmentId === null || !isWelcomeRoute || dismissed) return <HomeHero />;
   return (
     // Plain first-run setup only: a shortcut into one part of setup goes straight there.
     <DesktopSignInStep enabled={!reviewProjects && !resumeAgents && setupInstanceId === undefined}>
