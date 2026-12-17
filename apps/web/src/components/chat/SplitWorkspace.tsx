@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { Columns2, GripHorizontal, LayoutGrid, Maximize2, Minimize2, Rows2, X } from "lucide-react";
 import { type CSSProperties, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -11,6 +11,7 @@ import {
 } from "../../composerHandleContext";
 import { useComposerDraftStore, type DraftId } from "../../composerDraftStore";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import {
@@ -23,15 +24,18 @@ import {
   navigateSplitLayout,
   openSplitPane,
   promoteSplitPane,
+  readSplitDraftDrag,
   readSplitLayout,
   saveSplitLayout,
   SPLIT_DROP_ATTRIBUTE,
   SPLIT_DROP_EVENT,
+  SPLIT_NEW_THREAD_EVENT,
   SPLIT_OPEN_EVENT,
   SPLIT_PREVIEW_EVENT,
   SPLIT_WORKSPACE_QUERY,
   splitTargetKey,
   type SplitThreadDrop,
+  type SplitNewThreadRequest,
   type SplitLayout,
   type SplitPane,
 } from "../../splitWorkspace";
@@ -50,6 +54,18 @@ import {
 import { buildThreadRouteParams, type ThreadRouteTarget } from "../../threadRoutes";
 import { ThreadRouteView } from "../ThreadRouteView";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import {
+  Dialog,
+  DialogAction,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
@@ -122,6 +138,8 @@ export const SplitWorkspace = memo(function SplitWorkspace({
   const isolated = shownMaximized ?? (wide ? null : layout.active);
   const count = layout.panes.length;
   const pendingSource = useRef<string | null>(null);
+  const pendingNewThread = useRef<(SplitNewThreadRequest & { routeKey: string }) | null>(null);
+  const [choosingNewThread, setChoosingNewThread] = useState(false);
   const [dockPreview, setDockPreview] = useState<DockPreview | null>(null);
   const [resizePreview, setResizePreview] = useState<{ path: string; ratio: number } | null>(null);
   const tree = layoutSplitTree(layout);
@@ -197,6 +215,39 @@ export const SplitWorkspace = memo(function SplitWorkspace({
     },
   );
   const openDraft = useStableCallback((draftId: DraftId) => add({ kind: "draft", draftId }));
+  const finishNewThread = useStableCallback(
+    (destination: "new-panel" | "active-panel" | "cancel") => {
+      const request = pendingNewThread.current;
+      pendingNewThread.current = null;
+      setChoosingNewThread(false);
+      request?.resolve(destination === "new-panel" ? openDraft : destination);
+    },
+  );
+  const requestNewThread = useStableCallback((event: Event) => {
+    if (!wide || background) return;
+    const request = (event as CustomEvent<SplitNewThreadRequest>).detail;
+    event.preventDefault();
+    if (pendingNewThread.current) {
+      request.resolve("cancel");
+      return;
+    }
+    const preference = getClientSettings().splitWorkspaceNewThread;
+    if (preference === "active-panel") {
+      request.resolve("active-panel");
+    } else if (preference === "new-panel" && latest.current.panes.length < MAX_SPLIT_PANES) {
+      request.resolve(openDraft);
+    } else {
+      pendingNewThread.current = { ...request, routeKey };
+      setChoosingNewThread(true);
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismisses a pending choice when the router or viewport leaves its workspace
+  useEffect(() => {
+    const pending = pendingNewThread.current;
+    if (pending && (pending.routeKey !== routeKey || background || !wide)) {
+      finishNewThread("cancel");
+    }
+  }, [background, finishNewThread, routeKey, wide]);
   const close = useStableCallback((id: string, unavailable: boolean = false) => {
     const current = latest.current;
     const next = closeSplitPane(current, id);
@@ -329,6 +380,13 @@ export const SplitWorkspace = memo(function SplitWorkspace({
       nativeEnd();
     },
   );
+  const draftDropTarget = (target: EventTarget) =>
+    wide &&
+    !background &&
+    latest.current.panes.length < MAX_SPLIT_PANES &&
+    target instanceof Element
+      ? target.closest<HTMLElement>(`[${SPLIT_DROP_ATTRIBUTE}]`)
+      : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- receives sidebar menu, drag preview and drop events
   useEffect(() => {
@@ -337,14 +395,20 @@ export const SplitWorkspace = memo(function SplitWorkspace({
       add((event as CustomEvent<ThreadRouteTarget>).detail);
     };
     window.addEventListener(SPLIT_OPEN_EVENT, open);
+    window.addEventListener(SPLIT_NEW_THREAD_EVENT, requestNewThread);
+    window.addEventListener("dragend", nativeEnd);
     element?.addEventListener(SPLIT_PREVIEW_EVENT, sidebarPoint);
     element?.addEventListener(SPLIT_DROP_EVENT, externalDrop);
     return () => {
+      pendingNewThread.current?.resolve("cancel");
+      pendingNewThread.current = null;
       window.removeEventListener(SPLIT_OPEN_EVENT, open);
+      window.removeEventListener(SPLIT_NEW_THREAD_EVENT, requestNewThread);
+      window.removeEventListener("dragend", nativeEnd);
       element?.removeEventListener(SPLIT_PREVIEW_EVENT, sidebarPoint);
       element?.removeEventListener(SPLIT_DROP_EVENT, externalDrop);
     };
-  }, [add, externalDrop, sidebarPoint]);
+  }, [add, externalDrop, nativeEnd, requestNewThread, sidebarPoint]);
 
   return (
     <SidebarInset className="h-svh min-h-0 overflow-hidden md:h-dvh" inert={background}>
@@ -352,6 +416,31 @@ export const SplitWorkspace = memo(function SplitWorkspace({
         ref={grid}
         className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
         data-split-workspace=""
+        onDragOver={(event) => {
+          if (!readSplitDraftDrag(event.dataTransfer)) return;
+          const pane = draftDropTarget(event.target);
+          if (!pane) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+          showDock(null, pane, { x: event.clientX, y: event.clientY });
+        }}
+        onDrop={(event) => {
+          const createDraft = readSplitDraftDrag(event.dataTransfer);
+          if (!createDraft) return;
+          const pane = draftDropTarget(event.target);
+          const paneId = pane?.dataset.splitPane;
+          setDockPreview(null);
+          if (!pane || !paneId) return;
+          const placement = dockPlacement(
+            pane,
+            { x: event.clientX, y: event.clientY },
+            false,
+            latest.current.orientation,
+          );
+          if (placement === "center") return;
+          event.preventDefault();
+          createDraft((draftId) => add({ kind: "draft", draftId }, { paneId, edge: placement }));
+        }}
         onDragLeave={(event) => {
           if (!(
             event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)
@@ -414,9 +503,69 @@ export const SplitWorkspace = memo(function SplitWorkspace({
           </div>
         ) : null}
       </div>
+      {choosingNewThread && !background && wide ? (
+        <SplitNewThreadDialog canAddPanel={count < MAX_SPLIT_PANES} onChoose={finishNewThread} />
+      ) : null}
     </SidebarInset>
   );
 });
+
+function SplitNewThreadDialog(props: {
+  canAddPanel: boolean;
+  onChoose: (destination: "new-panel" | "active-panel" | "cancel") => void;
+}) {
+  const gt = useGT();
+  const [remember, setRemember] = useState(false);
+  const choose = (destination: "new-panel" | "active-panel") => {
+    if (remember) {
+      void updateClientSettings({ splitWorkspaceNewThread: destination });
+    }
+    props.onChoose(destination);
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) props.onChoose("cancel");
+      }}
+    >
+      <DialogPopup>
+        <DialogHeader>
+          <DialogTitle>
+            <T>Where should the new thread open?</T>
+          </DialogTitle>
+          <DialogDescription>
+            {props.canAddPanel ? (
+              <T>Open another panel to keep all current conversations visible.</T>
+            ) : (
+              gt`All workspace panels are in use`
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={remember}
+              onCheckedChange={(checked) => setRemember(checked === true)}
+            />
+            {gt`Don't ask again`}
+          </label>
+        </DialogPanel>
+        <DialogFooter>
+          <DialogClose render={<Button variant="ghost" />}>
+            <T>Cancel</T>
+          </DialogClose>
+          <Button variant="outline" onClick={() => choose("active-panel")}>
+            <T>Use active panel</T>
+          </Button>
+          <DialogAction disabled={!props.canAddPanel} onClick={() => choose("new-panel")}>
+            <T>Open new panel</T>
+          </DialogAction>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
 
 const PANE_DRAG_TYPE = "application/x-t3code-split-pane";
 

@@ -234,6 +234,46 @@ export function promoteSplitPane(layout: SplitLayout, id: string, threadRef: Sco
 }
 
 export const SPLIT_OPEN_EVENT = "t3code:split-open";
+export const SPLIT_NEW_THREAD_EVENT = "t3code:split-new-thread";
+const SPLIT_NEW_THREAD_DRAG_TYPE = "application/x-t3code-new-split-thread";
+
+export type OpenSplitDraft = (draftId: DraftId) => void;
+export interface SplitNewThreadRequest {
+  readonly resolve: (destination: OpenSplitDraft | "active-panel" | "cancel") => void;
+}
+
+export function requestSplitNewThreadDestination() {
+  if (typeof window === "undefined") return undefined;
+  const { promise, resolve } =
+    Promise.withResolvers<Parameters<SplitNewThreadRequest["resolve"]>[0]>();
+  const handled = !window.dispatchEvent(
+    new CustomEvent<SplitNewThreadRequest>(SPLIT_NEW_THREAD_EVENT, {
+      cancelable: true,
+      detail: { resolve },
+    }),
+  );
+  return handled ? promise : undefined;
+}
+
+let createDraggedDraft: ((open: OpenSplitDraft) => void) | null = null;
+
+export function startSplitDraftDrag(
+  dataTransfer: DataTransfer,
+  createDraft: (open: OpenSplitDraft) => void,
+) {
+  dataTransfer.setData(SPLIT_NEW_THREAD_DRAG_TYPE, "");
+  dataTransfer.effectAllowed = "copy";
+  createDraggedDraft = createDraft;
+}
+
+export function readSplitDraftDrag(dataTransfer: DataTransfer) {
+  return dataTransfer.types.includes(SPLIT_NEW_THREAD_DRAG_TYPE) ? createDraggedDraft : null;
+}
+
+export function endSplitDraftDrag() {
+  createDraggedDraft = null;
+}
+
 export const SPLIT_PREVIEW_EVENT = "t3code:split-preview";
 export interface SplitThreadDrop {
   readonly target: Extract<ThreadRouteTarget, { kind: "server" }>;

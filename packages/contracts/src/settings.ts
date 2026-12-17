@@ -610,6 +610,9 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   splitWorkspaceEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  splitWorkspaceNewThread: Schema.Literals(["ask", "new-panel", "active-panel"]).pipe(
+    Schema.withDecodingDefault(Effect.succeed("ask")),
+  ),
   threadPopoutWindowsEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),

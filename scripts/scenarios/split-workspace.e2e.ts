@@ -207,5 +207,76 @@ test(
     await expect(browser.locator(`[data-sidebar-row$=":${third.threadId}"]`)).toBeVisible();
     await t3.open("/");
     await expect(panels).toHaveCount(3);
+
+    const newThreadButton = screen.getByRole("button", "New thread", { exact: true });
+    await expect(newThreadButton).toHaveAttribute("draggable", "true");
+    const newThreadDrag = await browser.evaluate(() => {
+      const button = document
+        .querySelector('button[aria-label="New thread"]')!
+        .getBoundingClientRect();
+      const pane = document.querySelector("[data-split-active]")!.getBoundingClientRect();
+      return {
+        start: { x: button.left + button.width / 2, y: button.top + button.height / 2 },
+        end: { x: pane.left + pane.width / 2, y: pane.top + pane.height * 0.8 },
+      };
+    });
+    await browser.mouse.move(newThreadDrag.start.x, newThreadDrag.start.y);
+    await browser.mouse.down();
+    await browser.mouse.move(newThreadDrag.start.x + 10, newThreadDrag.start.y);
+    await browser.mouse.move(newThreadDrag.end.x, newThreadDrag.end.y);
+    await browser.mouse.move(newThreadDrag.end.x + 8, newThreadDrag.end.y);
+    await expect(preview).toBeVisible();
+    await expect(panels).toHaveCount(3);
+    await app.screenshot("split-new-thread-drag-preview");
+    await browser.mouse.up();
+    await expect(panels).toHaveCount(4);
+    await expect(firstEditor).toBeVisible();
+    await expect(secondEditor).toBeVisible();
+    const closeActivePanel = () =>
+      draft.getByRole("button", "Close panel", { exact: true }).click();
+    await closeActivePanel();
+    await expect(panels).toHaveCount(3);
+
+    const newThreadShortcut = await browser.evaluate(() =>
+      navigator.platform.startsWith("Mac") ? "Meta+Shift+n" : "Control+Shift+n",
+    );
+    const placementDialog = screen.getByRole("dialog", "Where should the new thread open?");
+    await firstEditor.press(newThreadShortcut);
+    await expect(placementDialog).toBeVisible();
+    await app.screenshot("split-new-thread-placement");
+    await placementDialog.getByRole("checkbox", "Don't ask again", { exact: true }).click();
+    await placementDialog.getByRole("button", "Open new panel", { exact: true }).click();
+    await expect(panels).toHaveCount(4);
+    await expect(firstEditor).toBeVisible();
+    const rememberedDraftId = await draft.getAttribute("data-split-pane");
+    await firstEditor.click();
+    await draft.getByRole("textbox", "Message First panel", { exact: true }).waitFor();
+    await firstEditor.press(newThreadShortcut);
+    await expect(placementDialog).toBeVisible();
+    await expect(
+      placementDialog.getByRole("button", "Open new panel", { exact: true }),
+    ).toBeDisabled();
+    await placementDialog.getByRole("button", "Cancel", { exact: true }).click();
+    await expect(panels).toHaveCount(4);
+    await expect(placementDialog).toHaveCount(0);
+    await browser
+      .locator(`[data-split-pane="${rememberedDraftId}"]`)
+      .getByRole("button", "Close panel", { exact: true })
+      .click();
+    await expect(panels).toHaveCount(3);
+    await firstEditor.press(newThreadShortcut);
+    await expect(panels).toHaveCount(4);
+    await expect(placementDialog).toHaveCount(0);
+    await closeActivePanel();
+
+    await t3.open("/settings/labs");
+    const reset = screen.getByRole("button", "Ask again when creating a thread", { exact: true });
+    await reset.click();
+    await expect(reset).toHaveCount(0);
+    await t3.open(first);
+    await firstEditor.press(newThreadShortcut);
+    await expect(placementDialog).toBeVisible();
+    await placementDialog.getByRole("button", "Cancel", { exact: true }).click();
+    await expect(panels).toHaveCount(3);
   },
 );

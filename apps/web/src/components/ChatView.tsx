@@ -95,6 +95,7 @@ import {
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { SplitPaneContext } from "./chat/splitPaneContext";
+import type { OpenSplitDraft } from "../splitWorkspace";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
@@ -636,7 +637,7 @@ export default function ChatView(props: ChatViewProps) {
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
-  const handleNewThread = useNewThreadHandler();
+  const handleNewThread = useNewThreadHandler(view === window);
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
@@ -1414,9 +1415,9 @@ export default function ChatView(props: ChatViewProps) {
     );
   };
   const handleNewThreadInActiveProjectStable = useStableCallback(handleNewThreadInActiveProject);
-  const handleNewThreadInPane = useStableCallback(() => {
+  const handleNewThreadInPane = useStableCallback((openInPane?: OpenSplitDraft) => {
     if (!activeProjectRef || !splitPane?.canOpenPane) return;
-    void handleNewThread(activeProjectRef, { openInPane: splitPane.openDraft });
+    void handleNewThread(activeProjectRef, { openInPane: openInPane ?? splitPane.openDraft });
   });
   const projectGroupingSettings = selectProjectGroupingSettings(settings);
   const activeDraftLogicalProjectKey =

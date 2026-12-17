@@ -61,6 +61,7 @@ import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { requestSplitNewThreadDestination } from "../splitWorkspace";
 
 export const LAST_USED_PROJECT_STORAGE_KEY = "t3code:last-used-project:v1";
 export const lastUsedProjectKeySchema = Schema.NullOr(Schema.String);
@@ -93,19 +94,19 @@ function pickExplicitWorkspaceOptions(options: NewThreadWorkspaceOptions | undef
   };
 }
 
-export function useNewThreadHandler() {
-  return createNewThreadHandler(useRouter());
+export function useNewThreadHandler(chooseSplitPlacement = false) {
+  return createNewThreadHandler(useRouter(), chooseSplitPlacement);
 }
 
 export type NewThreadHandler = ReturnType<typeof createNewThreadHandler>;
 
-export function createNewThreadHandler(router: AnyRouter) {
+export function createNewThreadHandler(router: AnyRouter, chooseSplitPlacement = false) {
   const getCurrentRouteTarget = () => {
     const currentRouteParams = router.state.matches[router.state.matches.length - 1]?.params ?? {};
     return resolveThreadRouteTarget(currentRouteParams);
   };
 
-  return (
+  const createDraft = (
     projectRef: ScopedProjectRef,
     options?: {
       branch?: string | null;
@@ -451,6 +452,24 @@ export function createNewThreadHandler(router: AnyRouter) {
       return { draftId, threadId };
     })();
   };
+  return (
+    projectRef: ScopedProjectRef,
+    options?: Parameters<typeof createDraft>[1],
+  ): ReturnType<typeof createDraft> => {
+    const destination =
+      chooseSplitPlacement && !options?.openInPane && !options?.replace
+        ? requestSplitNewThreadDestination()
+        : undefined;
+    if (!destination) return createDraft(projectRef, options);
+    return destination.then((choice) =>
+      choice === "cancel"
+        ? null
+        : createDraft(
+            projectRef,
+            choice === "active-panel" ? options : { ...options, openInPane: choice },
+          ),
+    );
+  };
 }
 
 export function resolveDefaultProjectRef(
@@ -484,7 +503,7 @@ export function resolveDefaultProjectRef(
   return scopeProjectRef(defaultProject.environmentId, defaultProject.id);
 }
 
-export function useHandleNewThread() {
+export function useHandleNewThread(chooseSplitPlacement = false) {
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const [lastUsedProjectKey] = useLocalStorage(
     LAST_USED_PROJECT_STORAGE_KEY,
@@ -507,7 +526,7 @@ export function useHandleNewThread() {
       : null,
   );
   const projects = useProjects();
-  const handleNewThread = useNewThreadHandler();
+  const handleNewThread = useNewThreadHandler(chooseSplitPlacement);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const defaultProjectRef = resolveDefaultProjectRef(
     projects,

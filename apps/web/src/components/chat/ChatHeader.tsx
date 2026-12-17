@@ -57,6 +57,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { endSplitDraftDrag, startSplitDraftDrag, type OpenSplitDraft } from "../../splitWorkspace";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -71,7 +72,7 @@ interface ChatHeaderProps {
   originDescription: string | null;
   onOpenOrigin: () => void;
   rightPanelOpen: boolean;
-  onNewThreadInPane?: () => void;
+  onNewThreadInPane?: (openInPane?: OpenSplitDraft) => void;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
@@ -471,7 +472,10 @@ export const ChatHeader = memo(function ChatHeader({
             <Button
               variant="ghost"
               size="icon-xs"
-              onClick={onNewThreadInPane}
+              onClick={() => onNewThreadInPane()}
+              draggable
+              onDragStart={(event) => startSplitDraftDrag(event.dataTransfer, onNewThreadInPane)}
+              onDragEnd={endSplitDraftDrag}
               aria-label={gt`New thread in a split panel`}
             />
           }
