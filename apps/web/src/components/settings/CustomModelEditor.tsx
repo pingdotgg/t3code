@@ -58,6 +58,7 @@ export function CustomModelEditor({
   const m = useMessages();
   const [draft, setDraft] = useState<CustomModelDraft>(() => draftFromDefinition(entry));
   const [error, setError] = useState<string | null>(null);
+  const listedByProvider = builtInModels.some((model) => model.slug === entry.slug);
   const [isSaving, setIsSaving] = useState(false);
   const updateDraft = (next: SetStateAction<CustomModelDraft>) => {
     onDraftChange();
@@ -330,7 +331,14 @@ export function CustomModelEditor({
             </Select>
           ) : null}
         </div>
-        {draft.descriptors.length === 0 ? (
+        {listedByProvider ? (
+          <p className="text-xs text-muted-foreground">
+            <T>
+              The provider lists this model, so the composer uses the provider's options. Options
+              saved here apply only if the provider stops listing it.
+            </T>
+          </p>
+        ) : draft.descriptors.length === 0 ? (
           <p className="text-xs text-muted-foreground">
             <T>No custom options. The composer uses the provider's default options.</T>
           </p>

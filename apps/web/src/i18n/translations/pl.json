@@ -9143,6 +9143,7 @@
   "ee21fef822c4f18b": "Nazwa wyświetlana",
   "7ea2b2ddea55aa92": "Opcje pokazywane w composerze",
   "b1137657751dd7f0": "Skopiuj z…",
+  "794d89f1f5283fb6": "Dostawca udostępnia ten model, więc composer używa opcji dostawcy. Opcje zapisane tutaj obowiązują tylko wtedy, gdy dostawca przestanie go udostępniać.",
   "5bcce79726ce6ad8": "Brak niestandardowych opcji. Composer używa domyślnych opcji dostawcy.",
   "b584f8e39d1179c7": "Opcja niestandardowa",
   "eb7bc66b7b9b37bf": "Baza danych",

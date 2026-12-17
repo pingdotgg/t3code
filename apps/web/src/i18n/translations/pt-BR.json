@@ -8450,6 +8450,7 @@
   "ee21fef822c4f18b": "Nome de exibição",
   "7ea2b2ddea55aa92": "Opções mostradas no editor de mensagens",
   "b1137657751dd7f0": "Copiar de…",
+  "794d89f1f5283fb6": "O provedor lista este modelo, então o editor de mensagens usa as opções do provedor. As opções salvas aqui só se aplicam se o provedor deixar de listá-lo.",
   "5bcce79726ce6ad8": "Nenhuma opção personalizada. O editor de mensagens usa as opções padrão do provedor.",
   "b584f8e39d1179c7": "Opção personalizada",
   "eb7bc66b7b9b37bf": "Banco de dados",
