@@ -316,7 +316,8 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
       docxPath,
       storedZip({
         "word/document.xml":
-          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="urn:wps" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
+          "<w:p><w:r><w:t>Before </w:t><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Item</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Q1</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
           `<w:p><w:r><w:t>Yield </w:t></w:r><eq:oMath>${half}${mathRun("; scale by ")}${compound}</eq:oMath></w:p>` +
           `<w:p><w:r><w:t>Add 2</w:t></w:r><eq:oMath>${half}</eq:oMath><w:r><w:t> cups</w:t></w:r></w:p>` +
           `<w:p><eq:oMath>${fraction(half, mathRun("3"))}${mathRun("; stack ")}${fraction(mathRun("n"), mathRun("k"), '<eq:fPr><eq:type eq:val="noBar"/></eq:fPr>')}</eq:oMath></w:p>` +
@@ -329,7 +330,9 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
           "</w:body></w:document>",
       }),
     );
-    expect(await extractDocumentText(docxPath, ".docx")).toContain(
+    const docxExtracted = await extractDocumentText(docxPath, ".docx");
+    expect(docxExtracted).toContain("Before \nItem\tQ1");
+    expect(docxExtracted).toContain(
       "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12\n2 sqrt(1/2)\n10^3 vs 103\nlog₂16 = 4; 10⁻³",
     );
 
