@@ -44,6 +44,7 @@ import {
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
+import { syncTrayMark, trayMarkState } from "../sonderTray";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { pushCatchUpToPhone } from "./phonePush";
 import { toastManager } from "./ui/toast";
@@ -171,6 +172,12 @@ export function startThreadNotifications(
     }
     if (count !== pending.size) setNotificationBadge(pending.size);
   };
+  const syncTray = () =>
+    syncTrayMark(
+      trayMarkState(
+        [...watched.values()].flatMap((entry) => [...entry.previous.values()].map((s) => s.thread)),
+      ),
+    );
   const clearPending = () => {
     for (const { notification } of pending.values()) notification.close();
     pending.clear();
@@ -373,6 +380,7 @@ export function startThreadNotifications(
     }
     entry.reconnecting = false;
     entry.previous = next;
+    syncTray();
     entry.gate.retain(new Set(next.keys()));
     const now = Date.now();
     for (const [prior, state] of changed) {
@@ -455,6 +463,7 @@ export function startThreadNotifications(
     for (const environmentId of environmentIds) {
       if (!watched.has(environmentId)) watched.set(environmentId, watchEnvironment(environmentId));
     }
+    syncTray();
   };
 
   const pruneRemovedEnvironments = () => {

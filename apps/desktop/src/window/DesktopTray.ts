@@ -27,6 +27,11 @@ export function resolveMiniWindowBounds(
 
 let tray: Electron.Tray | null = null;
 
+export function setTrayImage(image: Electron.NativeImage): void {
+  if (tray === null || tray.isDestroyed()) return;
+  tray.setImage(image);
+}
+
 /** Adds the tray icon once; later calls rebuild its menu so labels follow the language. */
 export function configureTray(
   iconPath: string | undefined,
