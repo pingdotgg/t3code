@@ -158,9 +158,10 @@ Read the matching doc before changing code in that area; code review enforces th
 
 ## This fork
 
-This checkout is `batchema/t3code`, a personal fork. Its to-do list is the fork's GitHub Issues, not a file in the repo, so every branch sees the same list.
+This checkout is `batchema/sanucode`, a personal fork of T3 Code that runs as Sanu Code. Its to-do list is the fork's GitHub Issues, not a file in the repo, so every branch sees the same list.
 
-- When asked to add a to-do, open an issue: `gh issue create --repo batchema/t3code`. Never file it upstream.
-- `gh issue list --repo batchema/t3code` shows open work.
+- When asked to add a to-do, open an issue: `gh issue create --repo batchema/sanucode`. Never file it upstream.
+- `gh issue list --repo batchema/sanucode` shows open work.
 - A PR that finishes an issue says `Closes #N`; one that finishes part of it says `Part of #N`.
-- The fork runs as Sanu Code beside an installed T3 Code, with its own data in `~/.sanucode`. `scripts/sanucode install` adds the `sanucode` and `sn` commands; `sn help` lists what they do. [Sanu Code](docs/operations/sanu-code.md) covers moving over from T3 Code and connecting devices.
+- Call it Sanu Code in text people and agents read: agent prompts, fork docs, and the app's name. Code identifiers and tool names (`t3_*`, `mcp__t3-code__*`) keep upstream's names so syncs stay clean.
+- Sanu Code runs beside an installed T3 Code, with its own data in `~/.sanucode`. `scripts/sanucode install` adds the `sanucode` and `sn` commands; `sn help` lists what they do. [Sanu Code](docs/operations/sanu-code.md) covers moving over from T3 Code and connecting devices.

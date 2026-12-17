@@ -601,9 +601,9 @@ describe("CursorAdapter", () => {
         notices = harness.turnItems(turn).filter((item) => item.type === "system_notice").length;
         const sent = sentMessages.at(-1)!;
         return [
-          sent.includes("## T3 Code orchestration"),
-          sent.includes("## T3 Code devices"),
-          sent.includes("## T3 Code browser"),
+          sent.includes("## Sanu Code orchestration"),
+          sent.includes("## Sanu Code devices"),
+          sent.includes("## Sanu Code browser"),
           sent.includes("<runtime_info>"),
         ] as const;
       });
