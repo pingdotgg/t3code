@@ -21,13 +21,16 @@ import { groupBy } from "effect/Array";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { use, useEffect, useEffectEvent, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
-import { useLiveRefresh } from "../../hooks/useLiveRefresh";
+import { useOwnerWindow } from "../../lib/ownerWindow";
+import { HiddenThreadContext } from "./backgroundThread";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { minuteTick } from "@t3tools/client-runtime/clock";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -151,26 +154,21 @@ export function ThreadDetailsUsage({
     ]);
   }
   const collapsed = collapsedGroups(saved);
+  const view = useOwnerWindow();
   const connected = useConnectedEnvironmentIds().includes(environmentId);
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
-    reportFailure: false,
+  const target = !use(HiddenThreadContext) && connected && rows.length ? environmentId : null;
+  const read = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
+  const check = useEffectEvent(() => {
+    if (view.document.visibilityState !== "visible" || !view.document.hasFocus()) return;
+    const request = { environmentId, input: { limitsOnly: true, fresh: false } };
+    void refreshUsageLimits(environmentId, () => read(request), true);
   });
-  useLiveRefresh(
-    () => {
-      void refreshUsageLimits(
-        environmentId,
-        () => refreshProviders({ environmentId, input: { limitsOnly: true, fresh: false } }),
-        true,
-      );
-    },
-    {
-      enabled: connected && rows.length > 0,
-      key: `thread-usage:${environmentId}`,
-      refreshOnShow: true,
-      // The shared five-minute cooldown starts when the request finishes, not when it starts.
-      intervalMs: 60_000,
-    },
-  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the shared minute clock only while the sidebar shows limits
+  useEffect(() => {
+    if (!target) return;
+    check();
+    return minuteTick.subscribe(check);
+  }, [target]);
   if (!resolved && quotas.length === 0) return null;
 
   return (
