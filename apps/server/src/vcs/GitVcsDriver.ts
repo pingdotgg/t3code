@@ -2668,15 +2668,34 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
-        const restoreAll = execute({
+        const restorePaths = (pathspecs: ReadonlyArray<string>) =>
+          execute({
+            operation,
+            cwd: input.cwd,
+            args: [
+              ...restore,
+              ...(sparseCheckout ? [] : ["--ignore-skip-worktree-bits"]),
+              "--",
+              ...pathspecs,
+            ],
+            onSpawn,
+          });
+        const restoreAll = restorePaths(scope);
+        // Checkout also reads .gitattributes from the worktree, so a turn's new eol rule would
+        // convert the files restored below. Settle the checkpoint's attributes first.
+        const attributes = [":(glob)**/.gitattributes", ...excludedPathspecs(input.excludePaths)];
+        const knownAttributes = yield* execute({
           operation,
           cwd: input.cwd,
-          args: [
-            ...restore,
-            ...(sparseCheckout ? [] : ["--ignore-skip-worktree-bits"]),
-            "--",
-            ...scope,
-          ],
+          args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...attributes],
+          maxOutputBytes: 1,
+          outputMode: "truncate",
+        });
+        if (knownAttributes.stdout.length > 0) yield* restorePaths(attributes);
+        yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [...longPaths, "clean", "-f", "--", ...attributes],
           onSpawn,
         });
         yield* restoreAll;
