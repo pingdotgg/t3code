@@ -6235,10 +6235,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : linked;
           const existing = links.find(visible);
           if (existing === undefined) return thread;
-          // The caller just read CI running, so the checks the last watch told passed are owed
-          // one more wake when it settles: a run restarted on the same head keeps their names.
+          // The caller just read a check that decides CI running, so the checks the last watch
+          // told passed are owed one more wake when it settles: a run restarted on the same head
+          // keeps their names.
           const owedAgain =
-            command.type === "thread.pull-request.watch" && command.checksPending === true
+            command.type === "thread.pull-request.watch" && command.gatePending === true
               ? (existing.endedWatch?.passedChecks ?? [])
               : [];
           const watch =

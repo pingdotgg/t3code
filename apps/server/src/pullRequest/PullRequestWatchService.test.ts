@@ -297,23 +297,38 @@ describe("PullRequestWatchService", () => {
           conflicting: false,
           wakes: 0,
         };
-        const harness = yield* makeHarness({
-          thread: makeThread([makeLink(9, { endedWatch: told })]),
-          readChecksState: "passing",
-          readChecks: [
-            { name: "test", status: "success", description: null, url: null, required: true },
-            { name: "CI", status: "pending", description: null, url: null },
+        const runs = "https://github.com/t3tools/t3code/actions/runs";
+        const test = { name: "test", description: null, required: true };
+        const green = { ...test, status: "success" as const, url: `${runs}/201/job/1` };
+        const cases: ReadonlyArray<
+          readonly [HarnessOptions["readChecksState"], PullRequestCheck, ReadonlyArray<string>]
+        > = [
+          // A queued run has no jobs yet, so it may hold the required check.
+          [
+            "passing",
+            { name: "CI", status: "pending", description: null, url: `${runs}/202` },
+            ["test"],
           ],
-        });
-        const result = yield* harness.setWatching(true, { number: 9 });
-        expect(result).toMatchObject({ wasWatching: false, checksState: "pending" });
-        const watch = (yield* harness.getThread())?.pullRequests?.[0]?.watch;
-        expect(watch).toMatchObject({
-          headSha: "aaaaaaaaaa",
-          passedChecks: ["test"],
-          owedChecks: ["test"],
-          checksPending: true,
-        });
+          ["pending", { ...test, status: "pending", url: `${runs}/202/job/1` }, ["test"]],
+          // A known optional job running again leaves the pass told.
+          [
+            "pending",
+            { name: "bot", status: "pending", description: null, url: `${runs}/202/job/1` },
+            [],
+          ],
+        ];
+        for (const [readChecksState, pending, owedChecks] of cases) {
+          const harness = yield* makeHarness({
+            thread: makeThread([makeLink(9, { endedWatch: told })]),
+            readChecksState,
+            readChecks: pending.name === "test" ? [pending] : [green, pending],
+          });
+          const result = yield* harness.setWatching(true, { number: 9 });
+          expect(result).toMatchObject({ wasWatching: false, checksState: "pending" });
+          const watch = (yield* harness.getThread())?.pullRequests?.[0]?.watch;
+          expect(watch).toMatchObject({ passedChecks: ["test"], checksPending: true });
+          expect(watch?.owedChecks ?? []).toEqual(owedChecks);
+        }
       }),
     ),
   );

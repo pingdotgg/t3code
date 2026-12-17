@@ -42,6 +42,22 @@ const isFailedCheck = (check: PullRequestCheck) =>
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
 
+/**
+ * Whether a pending check could decide the checks: a required one, any where none is required, or
+ * a workflow run whose jobs are not listed yet. A known optional job cannot.
+ */
+export function isGatePending(checks: ReadonlyArray<PullRequestCheck>): boolean {
+  const anyRequired = checks.some((check) => check.required === true);
+  return checks.some(
+    (check) =>
+      check.status === "pending" &&
+      (!anyRequired ||
+        check.required === true ||
+        check.placeholder === true ||
+        (check.url !== null && workflowRunOf(check.url) === check.url)),
+  );
+}
+
 function isReviewAcknowledgement(remark: PullRequestComment): boolean {
   return (
     remark.author?.login.toLowerCase().replace(/\[bot\]$/, "") === "coderabbitai" &&

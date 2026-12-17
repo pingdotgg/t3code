@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { isGatePending } from "../orchestration-v2/pullRequestWatch.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import {
   resolveTarget,
@@ -169,6 +170,7 @@ const make = Effect.gen(function* () {
     // A pending rollup has no failure yet, so any failure the first read finds is news.
     let checksPendingAtStart: boolean | undefined;
     let checksStateAtStart: PullRequestChecksState | undefined;
+    let gatePendingAtStart = false;
     if (watching && !wasWatching) {
       const reference = {
         projectId: thread.projectId,
@@ -189,9 +191,10 @@ const make = Effect.gen(function* () {
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
-      if (read?.checksState === "passing") {
+      if (read?.checksState === "passing" || read?.checksState === "pending") {
         // A host's summary can lag a run restarted on the same head, which the checks already
-        // list. A failed read leaves the summary's answer.
+        // list, and cannot tell an optional job from one that decides the checks. A failed read
+        // leaves the summary's answer.
         const current = yield* pullRequests
           .checks(reference, { bypassCache: true })
           .pipe(Effect.catchTags({ PullRequestOperationError: () => Effect.succeed(null) }));
@@ -199,6 +202,7 @@ const make = Effect.gen(function* () {
           checksPendingAtStart = true;
           checksStateAtStart = "pending";
         }
+        gatePendingAtStart = current != null && isGatePending(current.checks);
       }
     }
     if (watching && (stoppedBy.get(callKey) ?? 0) > call) {
@@ -235,6 +239,7 @@ const make = Effect.gen(function* () {
         ...(watching && checksPendingAtStart !== undefined
           ? { checksPending: checksPendingAtStart }
           : {}),
+        ...(watching && gatePendingAtStart && { gatePending: true }),
       })
       .pipe(
         Effect.catchCause((cause) =>
