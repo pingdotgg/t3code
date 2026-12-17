@@ -21700,6 +21700,57 @@
     },
     "에서 켜세요."
   ],
+  "e038a19f28a562c4": "WHAT YOU BUILT",
+  "fc10b51ee1dc77bf": [
+    "Your #1 project:",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "runs across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "projects."
+  ],
+  "e463ff33096325f3": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "threads ·",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "agent runs this year."
+  ],
+  "5c2a498a34de207b": "NOTABLE PRS SHIPPED",
+  "085dc5748ce3f10d": "DEEPEST THREAD",
   "7196a691b6f6f9c1": [["operation"], " 중 기본 환경 요청에 실패했습니다(HTTP ", ["status"], ")."],
   "080ef65b235039f8": "잘못된 페어링 토큰입니다. 토큰을 확인하고 다시 시도하세요.",
   "eeb1387135b7fac1": "부트스트랩 후 인증된 세션을 기다리다 시간이 초과되었습니다.",
@@ -22523,39 +22574,6 @@
   "14b02799ac52c2eb": [["name"], ": 준비됨"],
   "9182216541e2b1e0": [["name"], ": 아직 불러오는 중"],
   "18c244507f0e3256": [["name"], ": 사용할 수 없음"],
-  "6c0d89629b4f6808": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    "부터 함께했어요. 알파가 열리기 전이죠."
-  ],
-  "9d82082a67439b2a": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    "부터 함께했어요. 베타가 열리기 전이죠."
-  ],
-  "429d3d9f75a85862": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    "에 합류했어요. 베타 기간이죠."
-  ],
   "793cbfe40ed347c3": [
     "of API work,",
     " ",
@@ -22760,7 +22778,9 @@
   ],
   "78fd6b4fbfd33603": "Subagents",
   "846a377e11b571f4": "Max fan-out",
+  "01c1bdbdb4425461": "Peak hour",
   "2051a6800d5e234a": "Agent-to-agent",
+  "36c1578221d11860": "From phone",
   "b1a10c2f5d147cbc": [
     "of agent work in ",
     {
@@ -22823,75 +22843,6 @@
       ]
     }
   ],
-  "ca02a251b61969d0": [
-    "프롬프트가 가장 많은 시간은 ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "오전 9시 이전"
-    },
-    "이에요."
-  ],
-  "050760e73befee5e": [
-    "프롬프트가 가장 많은 시간은 ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "오전 9시~정오"
-    },
-    "이에요."
-  ],
-  "2b2338c737152daf": [
-    "프롬프트가 가장 많은 시간은 ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "정오~오후 5시"
-    },
-    "이에요."
-  ],
-  "5d6b24439157c50d": [
-    "프롬프트가 가장 많은 시간은 ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "오후 5시~8시"
-    },
-    "이에요."
-  ],
-  "3c3f5b62b9f789b1": [
-    "프롬프트가 가장 많은 시간은 ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "오후 8시 이후"
-    },
-    "이에요."
-  ],
-  "f2b0d03921b8ec76": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "prompts from your phone"
-  ],
-  "e92460dc8146bc71": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "live steers mid-run"
-  ],
   "0bace9dccb575fd0": "Median prompt time",
   "e0da46cce788c287": [
     "You passed work across providers",
@@ -22915,6 +22866,7 @@
     },
     ")."
   ],
+  "7bebcfe847b6b2d7": "Autonomy",
   "3257c9f6cf909406": "PR merged this year.",
   "0ffd4d97ac9a53db": [
     "PRs merged this year (~",
@@ -23074,6 +23026,22 @@
   "ceb4242ee7f60206": "선셋 코더",
   "3d64c0d0d873ab15": "올빼미형",
   "d1865d9bb397fb7e": "자유로운 영혼",
+  "c666e8470a905208": "The Orchestrator",
+  "0e66b2fb89d364c1": "The Mobile Commander",
+  "74abd30a30eeb683": "The Polyglot",
+  "ccfad578e71de7fd": "The Solo Shipper",
+  "8a5878bc4a9bfd00": "The Night Owl",
+  "50348003f50fc4fa": "The Early Bird",
+  "9752e9a402cb3438": "The Sunset Shipper",
+  "8117266f67f515b6": "The Builder",
+  "1408f1f4f6b0e987": "You don't prompt one agent. You run a fleet.",
+  "0370e3dd407c07e7": "You ship and steer from your phone like it's a cockpit.",
+  "493ce86bbd590531": "Right model for every job, handed off cleanly.",
+  "1c9ef8d1162a0724": "Focused threads, fast merges, zero wasted motion.",
+  "9cd0e006cbaa08fb": "Your best code ships while everyone else sleeps.",
+  "543bae80c8a21392": "Up before standup, PRs already waiting.",
+  "a761e7b51234dff7": "Golden hour is your shipping hour.",
+  "64d29515e6b22609": "Steady, relentless progress all year.",
   "1279628537023cc1": ".",
   "22eea5d4330d36d6": "선호하는 시간대가 없어요. 하루 종일 프롬프트를 보내요.",
   "c7a89b2968c9a569": [
@@ -23249,6 +23217,11 @@
   "a9d328cedab978fc": "라이트",
   "29d6df5bced2c82b": ["T3 Code Wrapped ", ["year"], " 공유 카드"],
   "30d546152b8e1653": "API 환산 금액",
+  "a51749cea1fd951f": "WHAT YOU SHIPPED",
+  "12929abfeb7731d4": ["Top project · ", ["name"]],
+  "1d946db9c6290a28": [["saved"], " cached"],
+  "b38b43f1109c4dd2": "BYO value",
+  "6a83f4049e3871c7": [["month"], " peak · ", ["detail"]],
   "e084bda583ef7e10": "처리한 토큰",
   "f1058f927cf9dea0": "보낸 프롬프트",
   "ae76361885fb1ab2": ["신규 ", ["pct"], "%"],

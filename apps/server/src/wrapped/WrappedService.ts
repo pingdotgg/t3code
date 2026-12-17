@@ -8,6 +8,7 @@ import {
   type WrappedDailyActivity,
   type WrappedDailyUsage,
   type WrappedModelUsage,
+  type WrappedNotablePullRequest,
   type WrappedOrchestrationStats,
   type WrappedProjectStat,
   type WrappedProviderRelay,
@@ -195,6 +196,9 @@ function getFastYearCalendar(year: number, timeZone: string): FastYearCalendar {
 
 interface ExtractedPullRequest {
   readonly key: string;
+  readonly title: string | null;
+  readonly repository: string | null;
+  readonly number: number | null;
   readonly merged: boolean;
   readonly mergedAt: string | null;
   readonly additions: number | null;
@@ -203,6 +207,7 @@ interface ExtractedPullRequest {
 
 function extractPullRequestDetails(
   payload: Record<string, unknown>,
+  fallbackTitle?: string,
 ): ReadonlyArray<ExtractedPullRequest> {
   const results: ExtractedPullRequest[] = [];
   const collect = (value: unknown) => {
@@ -210,9 +215,9 @@ function extractPullRequestDetails(
     const rec = value as Record<string, unknown>;
     const url = typeof rec.url === "string" ? rec.url.trim() : "";
     const repo = typeof rec.repository === "string" ? rec.repository.trim() : "";
-    const num = typeof rec.number === "number" ? rec.number : null;
+    const num = typeof rec.number === "number" && Number.isInteger(rec.number) ? rec.number : null;
     let key = "";
-    if (repo.length > 0 && num !== null && Number.isInteger(num)) {
+    if (repo.length > 0 && num !== null) {
       const host =
         typeof rec.host === "string" && rec.host.trim().length > 0 ? rec.host.trim() : "github.com";
       key = `${host}/${repo}#${num}`;
@@ -224,6 +229,12 @@ function extractPullRequestDetails(
       typeof rec.snapshot === "object" && rec.snapshot !== null
         ? (rec.snapshot as Record<string, unknown>)
         : rec;
+    const rawTitle =
+      typeof snap.title === "string" && snap.title.trim().length > 0
+        ? snap.title.trim()
+        : typeof rec.title === "string" && rec.title.trim().length > 0
+          ? rec.title.trim()
+          : fallbackTitle?.trim() || null;
     const state = typeof snap.state === "string" ? snap.state.toLowerCase() : "";
     const mergedAt = typeof snap.mergedAt === "string" ? snap.mergedAt : null;
     const merged = state === "merged" || mergedAt !== null;
@@ -231,7 +242,16 @@ function extractPullRequestDetails(
       typeof snap.additions === "number" && Number.isFinite(snap.additions) ? snap.additions : null;
     const deletions =
       typeof snap.deletions === "number" && Number.isFinite(snap.deletions) ? snap.deletions : null;
-    results.push({ key, merged, mergedAt, additions, deletions });
+    results.push({
+      key,
+      title: rawTitle,
+      repository: repo.length > 0 ? repo : null,
+      number: num,
+      merged,
+      mergedAt,
+      additions,
+      deletions,
+    });
   };
   if (Array.isArray(payload.pullRequests)) {
     for (const item of payload.pullRequests) collect(item);
@@ -844,6 +864,7 @@ const make = Effect.gen(function* () {
     const projectStats = new Map<string, { threads: number; runs: number }>();
     const dailyThreads = new Int32Array(dayCount);
     const dailyRuns = new Int32Array(dayCount);
+    const monthlySubagentThreadsTyped = new Int32Array(12);
 
     for (let i = 0; i < threadRows.length; i++) {
       const row = threadRows[i]!;
@@ -863,6 +884,14 @@ const make = Effect.gen(function* () {
 
       if (isSubagent) {
         subagentThreads += 1;
+        const dayStr = calendar.dayStrings[packed >> 11];
+        if (dayStr) {
+          const monthIdx = Number(dayStr.slice(5, 7)) - 1;
+          if (monthIdx >= 0 && monthIdx < 12) {
+            monthlySubagentThreadsTyped[monthIdx] =
+              (monthlySubagentThreadsTyped[monthIdx] ?? 0) + 1;
+          }
+        }
       } else {
         userThreads += 1;
         if (firstThreadAt === null || row.createdAt < firstThreadAt) {
@@ -889,7 +918,7 @@ const make = Effect.gen(function* () {
       if (row.prJson !== null) {
         const prPayload = parseJsonObject(row.prJson);
         if (prPayload !== null) {
-          const prs = extractPullRequestDetails(prPayload);
+          const prs = extractPullRequestDetails(prPayload, row.title);
           if (prs.length > 0) {
             threadsWithPullRequests += 1;
             for (let k = 0; k < prs.length; k++) {
@@ -898,7 +927,8 @@ const make = Effect.gen(function* () {
               if (
                 prev === undefined ||
                 (pr.merged && !prev.merged) ||
-                (pr.additions !== null && prev.additions === null)
+                (pr.additions !== null && prev.additions === null) ||
+                (pr.title !== null && prev.title === null)
               ) {
                 distinctPrs.set(pr.key, pr);
               }
@@ -1037,6 +1067,8 @@ const make = Effect.gen(function* () {
 
     let mergedPullRequests = 0;
     let netDeletingPullRequests = 0;
+    const monthlyMergedPrsTyped = new Int32Array(12);
+    const notablePrCandidates: WrappedNotablePullRequest[] = [];
     for (const pr of distinctPrs.values()) {
       if (!pr.merged) continue;
       if (pr.mergedAt !== null) {
@@ -1047,12 +1079,39 @@ const make = Effect.gen(function* () {
         ) {
           continue;
         }
+        if (Number.isFinite(mergedMs)) {
+          const packedMerged = toLocalPacked(mergedMs);
+          const dayStr = packedMerged >= 0 ? calendar.dayStrings[packedMerged >> 11] : undefined;
+          if (dayStr) {
+            const monthIdx = Number(dayStr.slice(5, 7)) - 1;
+            if (monthIdx >= 0 && monthIdx < 12) {
+              monthlyMergedPrsTyped[monthIdx] = (monthlyMergedPrsTyped[monthIdx] ?? 0) + 1;
+            }
+          }
+        }
       }
       mergedPullRequests += 1;
       if (pr.additions !== null && pr.deletions !== null && pr.deletions > pr.additions) {
         netDeletingPullRequests += 1;
       }
+      if (pr.title && pr.title.trim().length > 0) {
+        notablePrCandidates.push({
+          title: pr.title.trim(),
+          repository: pr.repository,
+          number: pr.number,
+          linesAdded: Math.max(0, Math.round(pr.additions ?? 0)),
+          linesDeleted: Math.max(0, Math.round(pr.deletions ?? 0)),
+          mergedAt: pr.mergedAt,
+        });
+      }
     }
+    const notablePullRequests = notablePrCandidates
+      .toSorted(
+        (a, b) =>
+          b.linesAdded + b.linesDeleted - (a.linesAdded + a.linesDeleted) ||
+          (b.mergedAt ?? "").localeCompare(a.mergedAt ?? ""),
+      )
+      .slice(0, 6);
 
     const relayMap = new Map<string, WrappedProviderRelay>();
     for (const row of relayRows) {
@@ -1210,6 +1269,8 @@ const make = Effect.gen(function* () {
         threadsWithPullRequests,
         workflowRuns: Number(workflowCountRows[0]?.count ?? 0),
         scheduledTaskRuns: Number(scheduledTaskCountRows[0]?.count ?? 0),
+        notablePullRequests,
+        monthlyMergedPullRequests: Array.from(monthlyMergedPrsTyped),
       },
       modes: {
         fullAccessThreads,
@@ -1220,6 +1281,7 @@ const make = Effect.gen(function* () {
       topProjects,
       dailyActivity,
       hourlyRuns,
+      monthlySubagentThreads: Array.from(monthlySubagentThreadsTyped),
     };
 
     return stats;

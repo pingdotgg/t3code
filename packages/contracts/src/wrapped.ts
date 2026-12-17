@@ -51,6 +51,16 @@ export const WrappedToolStats = Schema.Struct({
 });
 export type WrappedToolStats = typeof WrappedToolStats.Type;
 
+export const WrappedNotablePullRequest = Schema.Struct({
+  title: Schema.String,
+  repository: Schema.NullOr(Schema.String),
+  number: Schema.NullOr(NonNegativeInt),
+  linesAdded: NonNegativeInt,
+  linesDeleted: NonNegativeInt,
+  mergedAt: Schema.NullOr(Schema.String),
+});
+export type WrappedNotablePullRequest = typeof WrappedNotablePullRequest.Type;
+
 export const WrappedShippingStats = Schema.Struct({
   linkedPullRequests: NonNegativeInt,
   mergedPullRequests: Schema.optional(NonNegativeInt),
@@ -61,6 +71,9 @@ export const WrappedShippingStats = Schema.Struct({
   threadsWithPullRequests: NonNegativeInt,
   workflowRuns: NonNegativeInt,
   scheduledTaskRuns: NonNegativeInt,
+  notablePullRequests: Schema.optional(Schema.Array(WrappedNotablePullRequest)),
+  /** 12 buckets indexed 0..11 (Jan..Dec) in the requested timeZone. */
+  monthlyMergedPullRequests: Schema.optional(Schema.Array(NonNegativeInt)),
 });
 export type WrappedShippingStats = typeof WrappedShippingStats.Type;
 
@@ -133,6 +146,8 @@ export const WrappedOrchestrationStats = Schema.Struct({
   dailyActivity: Schema.Array(WrappedDailyActivity),
   /** 24 buckets indexed 0..23 in the requested timeZone. */
   hourlyRuns: Schema.Array(NonNegativeInt),
+  /** 12 buckets indexed 0..11 (Jan..Dec) in the requested timeZone. */
+  monthlySubagentThreads: Schema.optional(Schema.Array(NonNegativeInt)),
 });
 export type WrappedOrchestrationStats = typeof WrappedOrchestrationStats.Type;
 

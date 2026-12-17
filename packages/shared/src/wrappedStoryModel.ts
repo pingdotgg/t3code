@@ -1,5 +1,11 @@
 import { DateTime } from "effect";
-import type { UsageProviderKind, WrappedProviderRelay } from "@t3tools/contracts";
+import type {
+  UsageProviderKind,
+  WrappedDeepestThread,
+  WrappedNotablePullRequest,
+  WrappedProjectStat,
+  WrappedProviderRelay,
+} from "@t3tools/contracts";
 
 import { formatModelSlugName } from "./model.ts";
 import type { WrappedMergedSummary } from "./wrappedMerge.ts";
@@ -19,6 +25,37 @@ export type WrappedTimingVariant =
   | "free-spirit";
 
 export type WrappedModelHabitVariant = "solo-act" | "on-repeat" | "duet" | "shuffle";
+
+export type WrappedBehaviorArchetype =
+  | "orchestrator"
+  | "mobile-commander"
+  | "polyglot"
+  | "solo-shipper"
+  | "night-owl"
+  | "early-bird"
+  | "sunset-shipper"
+  | "builder";
+
+export interface WrappedMonthlyOutput {
+  /** 0..11 (Jan..Dec) */
+  readonly monthIndex: number;
+  readonly runs: number;
+  readonly threads: number;
+  readonly mergedPullRequests: number;
+  readonly subagentThreads: number;
+  readonly activeDays: number;
+}
+
+export interface WrappedYearEvolution {
+  readonly earlyMonthIndex: number;
+  readonly lateMonthIndex: number;
+  readonly earlyRunsPerDay: number;
+  readonly lateRunsPerDay: number;
+  readonly earlySubagentsPerThread: number;
+  readonly lateSubagentsPerThread: number;
+  readonly earlyRuns: number;
+  readonly lateRuns: number;
+}
 
 export type WrappedSlideId =
   | "cover"
@@ -76,6 +113,13 @@ export interface WrappedStoryModel {
   readonly linesAdded: number;
   readonly linesDeleted: number;
   readonly filesEdited: number;
+  readonly topProjects: readonly WrappedProjectStat[];
+  readonly deepestThread: WrappedDeepestThread | null;
+  readonly notablePullRequests: readonly WrappedNotablePullRequest[];
+  readonly monthlyOutput: readonly WrappedMonthlyOutput[];
+  readonly mostProductiveMonthIndex: number | null;
+  readonly evolution: WrappedYearEvolution | null;
+  readonly behaviorArchetype: WrappedBehaviorArchetype;
   readonly humanPrompts: number;
   readonly agentPrompts: number;
   readonly mobilePrompts: number;
@@ -339,6 +383,108 @@ export function formatWrappedStreakSpan(start: string, end: string): string {
   return `${formatWrappedShortDate(start)} – ${formatWrappedShortDate(end)}`;
 }
 
+function resolveBehaviorArchetype(input: {
+  readonly isShortHistory: boolean;
+  readonly peakConcurrentAgents: number;
+  readonly subagentsSpawned: number;
+  readonly maxSubagentFanOut: number;
+  readonly mobilePrompts: number;
+  readonly humanPrompts: number;
+  readonly providerHandoffs: number;
+  readonly modelHabit: WrappedModelHabitVariant | null;
+  readonly mergedPullRequests: number;
+  readonly timing: WrappedTimingVariant;
+}): WrappedBehaviorArchetype {
+  if (input.isShortHistory) return "builder";
+  if (
+    input.peakConcurrentAgents >= 6 ||
+    input.subagentsSpawned >= 50 ||
+    input.maxSubagentFanOut >= 4
+  ) {
+    return "orchestrator";
+  }
+  const mobileShare = input.humanPrompts > 0 ? input.mobilePrompts / input.humanPrompts : 0;
+  if (input.mobilePrompts >= 40 && mobileShare >= 0.08) {
+    return "mobile-commander";
+  }
+  if (
+    input.providerHandoffs >= 15 &&
+    (input.modelHabit === "duet" || input.modelHabit === "shuffle")
+  ) {
+    return "polyglot";
+  }
+  if (input.mergedPullRequests >= 15 && input.subagentsSpawned < 25) {
+    return "solo-shipper";
+  }
+  if (input.timing === "night-owl") return "night-owl";
+  if (input.timing === "early-bird") return "early-bird";
+  if (input.timing === "sunset-coder") return "sunset-shipper";
+  return "builder";
+}
+
+function buildMonthlyOutput(
+  dailyActivity: readonly {
+    readonly day: string;
+    readonly runs: number;
+    readonly threads: number;
+  }[],
+  monthlyMergedPullRequests: readonly number[] | undefined,
+  monthlySubagentThreads: readonly number[] | undefined,
+): {
+  readonly monthlyOutput: readonly WrappedMonthlyOutput[];
+  readonly mostProductiveMonthIndex: number | null;
+  readonly evolution: WrappedYearEvolution | null;
+} {
+  const buckets = Array.from({ length: 12 }, (_, monthIndex) => ({
+    monthIndex,
+    runs: 0,
+    threads: 0,
+    mergedPullRequests: monthlyMergedPullRequests?.[monthIndex] ?? 0,
+    subagentThreads: monthlySubagentThreads?.[monthIndex] ?? 0,
+    activeDays: 0,
+  }));
+
+  for (const d of dailyActivity) {
+    const monthIndex = Number(d.day.slice(5, 7)) - 1;
+    if (monthIndex < 0 || monthIndex >= 12) continue;
+    const b = buckets[monthIndex]!;
+    b.runs += d.runs;
+    b.threads += d.threads;
+    if (d.runs > 0 || d.threads > 0) b.activeDays += 1;
+  }
+
+  let mostProductiveMonthIndex: number | null = null;
+  let bestScore = 0;
+  for (const b of buckets) {
+    const score = b.mergedPullRequests > 0 ? b.mergedPullRequests * 1000 + b.runs : b.runs;
+    if (score > bestScore) {
+      bestScore = score;
+      mostProductiveMonthIndex = b.monthIndex;
+    }
+  }
+
+  const activeMonths = buckets.filter((b) => b.activeDays >= 2 && b.runs > 0);
+  let evolution: WrappedYearEvolution | null = null;
+  if (activeMonths.length >= 2) {
+    const early = activeMonths[0]!;
+    const late = activeMonths[activeMonths.length - 1]!;
+    evolution = {
+      earlyMonthIndex: early.monthIndex,
+      lateMonthIndex: late.monthIndex,
+      earlyRunsPerDay: Math.round((early.runs / Math.max(1, early.activeDays)) * 10) / 10,
+      lateRunsPerDay: Math.round((late.runs / Math.max(1, late.activeDays)) * 10) / 10,
+      earlySubagentsPerThread:
+        early.threads > 0 ? Math.round((early.subagentThreads / early.threads) * 10) / 10 : 0,
+      lateSubagentsPerThread:
+        late.threads > 0 ? Math.round((late.subagentThreads / late.threads) * 10) / 10 : 0,
+      earlyRuns: early.runs,
+      lateRuns: late.runs,
+    };
+  }
+
+  return { monthlyOutput: buckets, mostProductiveMonthIndex, evolution };
+}
+
 export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedStoryModel {
   const o = summary.orchestration;
   const u = summary.usage;
@@ -519,6 +665,24 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     o.tools.webSearches +
     o.tools.fileSearches;
   const activeAgentHours = Math.round(o.activeAgentSeconds / 360) / 10;
+  const peakConcurrentAgents = Math.max(o.peakConcurrentAgents ?? 0, o.totalRuns > 0 ? 1 : 0);
+  const { monthlyOutput, mostProductiveMonthIndex, evolution } = buildMonthlyOutput(
+    o.dailyActivity,
+    o.shipping.monthlyMergedPullRequests,
+    o.monthlySubagentThreads,
+  );
+  const behaviorArchetype = resolveBehaviorArchetype({
+    isShortHistory,
+    peakConcurrentAgents,
+    subagentsSpawned: o.tools.subagentsSpawned,
+    maxSubagentFanOut: o.maxSubagentFanOut ?? 0,
+    mobilePrompts: o.mobilePrompts ?? 0,
+    humanPrompts,
+    providerHandoffs: o.tools.providerHandoffs,
+    modelHabit,
+    mergedPullRequests: o.shipping.mergedPullRequests ?? 0,
+    timing,
+  });
 
   return {
     year: summary.year,
@@ -543,6 +707,13 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     linesAdded: o.shipping.linesAdded ?? 0,
     linesDeleted: o.shipping.linesDeleted ?? 0,
     filesEdited: o.shipping.filesEdited ?? 0,
+    topProjects: o.topProjects,
+    deepestThread: o.deepestThread,
+    notablePullRequests: o.shipping.notablePullRequests ?? [],
+    monthlyOutput,
+    mostProductiveMonthIndex,
+    evolution,
+    behaviorArchetype,
     humanPrompts,
     agentPrompts: o.agentPrompts ?? 0,
     mobilePrompts: o.mobilePrompts ?? 0,
@@ -562,7 +733,7 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     activeAgentSeconds: o.activeAgentSeconds,
     longestTurnSeconds: o.longestTurnSeconds,
     interruptedRuns: o.interruptedRuns ?? 0,
-    peakConcurrentAgents: Math.max(o.peakConcurrentAgents ?? 0, o.totalRuns > 0 ? 1 : 0),
+    peakConcurrentAgents,
     peakConcurrentThreads: Math.max(o.peakConcurrentThreads ?? 0, o.userThreads > 0 ? 1 : 0),
     peakConcurrentSubagents: o.peakConcurrentSubagents ?? 0,
     peakConcurrentAt: o.peakConcurrentAt ?? null,

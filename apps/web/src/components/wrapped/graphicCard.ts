@@ -166,7 +166,150 @@ const dot = (o: Prim[], cx: number, cy: number, radius: number, fill: string) =>
     fill,
   });
 
-/* 01 · API value: the cache vessel from the value chapter, in miniature. */
+/* 01 · Hero Shipped tile: PRs merged, shipped lines, and top projects. */
+function tileShippedHero(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean) {
+  const { c, o, port } = k;
+  const { x, y, w, h } = R;
+  const pad = PAD;
+  const iw = w - pad * 2;
+  const hasPrs = model.mergedPullRequests > 0;
+  const hasLines = model.linesAdded > 0 || model.linesDeleted > 0;
+
+  if (!hasPrs && !hasLines && model.topProjects.length === 0) {
+    tileValue(k, R, model, hideMoney);
+    return;
+  }
+
+  block(k, R, EMERALD);
+
+  const monoS = port ? 26 : 17;
+  const kicker = c.cardWhatShipped;
+  const kickerBase = y + pad + inkBounds(kicker, monoS, 600, true).ascent;
+  flush(o, x + pad, kickerBase, kicker, monoS, 600, MINT, { mono: true, track: 0.1 });
+
+  const pillH = port ? 54 : 48;
+  const pillY = y + h - pad - pillH;
+  const namedProjects = model.topProjects.filter(
+    (p) => p.title.trim().length > 0 && p.title.trim().toLowerCase() !== "no project",
+  );
+  const effectiveProjects = namedProjects.length > 0 ? namedProjects : model.topProjects;
+  const topProject = effectiveProjects[0] ?? null;
+  const barH = port ? 44 : 58;
+  const barY = pillY - (port ? 14 : 18) - barH;
+  const capS = port ? 22 : 14.5;
+  const capY = barY - (port ? 14 : 13);
+
+  const hero = hasPrs
+    ? model.mergedPullRequests.toLocaleString("en-US")
+    : hasLines
+      ? `+${formatCompactCount(model.linesAdded)}`
+      : model.runs.toLocaleString("en-US");
+  const heroS = fit(hero, port ? 178 : 168, 700, false, -0.06, iw);
+
+  const linesPair = `+${formatCompactCount(model.linesAdded)}/−${formatCompactCount(model.linesDeleted)}`;
+  const subline = hasPrs
+    ? hasLines
+      ? `${c.prsMergedUnit(model.mergedPullRequests)} · ${linesPair}`
+      : c.prsMergedUnit(model.mergedPullRequests)
+    : hasLines
+      ? `${c.linesUnit} · −${formatCompactCount(model.linesDeleted)}`
+      : c.runs(model.runs);
+  const subS = fit(subline, port ? 36 : 28, 600, false, -0.022, iw);
+
+  const heroInk = inkBounds(hero, heroS, 700, false);
+  const bases = stack([heroInk, inkBounds(subline, subS, 600, false)], [port ? 32 : 28]);
+  const capTop = capY - inkBounds("TOP", capS, 600, true).ascent;
+  const blockTop = kickerBase + (capTop - kickerBase - (bases[1] ?? 0)) / 2;
+  flush(o, x + pad, blockTop + (bases[0] ?? 0), hero, heroS, 700, PAPER, { track: -0.06 });
+  flush(o, x + pad, blockTop + (bases[1] ?? 0), subline, subS, 600, cream(0.84), {
+    track: -0.022,
+  });
+
+  // Top projects horizontal share bar
+  const projects = effectiveProjects.slice(0, 3);
+  const totalProjRuns = projects.reduce((sum, p) => sum + p.runs, 0) || 1;
+  const leftCap = topProject
+    ? topProject.title.toUpperCase()
+    : `${model.activeDays.toLocaleString("en-US")} DAYS`;
+  const rightCap =
+    projects.length > 1
+      ? `${projects.length} PROJECTS`
+      : model.netDeletingPullRequests > 0
+        ? `${model.netDeletingPullRequests} NET-DELETING`
+        : `${model.threads.toLocaleString("en-US")} THREADS`;
+  flush(o, x + pad, capY, leftCap, capS, 600, MINT, { mono: true, track: 0.08 });
+  o.push(
+    text(x + pad + iw + capS * 0.08, capY, rightCap, capS, 600, cream(0.76), {
+      mono: true,
+      track: 0.08,
+      anchor: "end",
+    }),
+  );
+
+  o.push({
+    k: "rect",
+    x: x + pad + 1,
+    y: barY + 1,
+    w: iw - 2,
+    h: barH - 2,
+    r: 11,
+    stroke: PAPER,
+    sw: 2,
+    ss: true,
+  });
+  const topShare = projects[0] ? Math.max(0.18, Math.min(1, projects[0].runs / totalProjRuns)) : 1;
+  const fillW = Math.max(24, Math.min(iw - 4, (iw - 4) * topShare));
+  o.push({
+    k: "rect",
+    x: x + pad + 2,
+    y: barY + 2,
+    w: fillW,
+    h: barH - 4,
+    r: 9,
+    fill: MINT,
+  });
+  if (projects.length > 1) {
+    const insideLabel = `${Math.round(topShare * 100)}%`;
+    const insideS = port ? 22 : 17;
+    if (fillW > measure(insideLabel, insideS, 700, true, 0.04) + 24) {
+      o.push(
+        text(
+          x + pad + 2 + fillW / 2,
+          barY + barH / 2 + insideS * 0.36,
+          insideLabel,
+          insideS,
+          700,
+          EMERALD,
+          {
+            mono: true,
+            anchor: "middle",
+          },
+        ),
+      );
+    }
+  }
+
+  // Bottom pill: Top project or shipping highlight
+  o.push({ k: "rect", x: x + pad, y: pillY, w: iw, h: pillH, r: 10, fill: PAPER });
+  const pillParts: string[] = [];
+  if (topProject) pillParts.push(c.cardTopProject(topProject.title));
+  if (model.netDeletingPullRequests > 0) {
+    pillParts.push(`${model.netDeletingPullRequests} net-deleting`);
+  } else if (model.mobilePrompts > 0) {
+    pillParts.push(`${model.mobilePrompts.toLocaleString("en-US")} mobile`);
+  }
+  const pillText = pillParts.length > 0 ? pillParts.join(" · ") : `${model.activeDays} active days`;
+  const pillS = fit(pillText, port ? 22 : 17, 600, true, 0.04, iw - 28);
+  o.push(
+    text(x + pad + iw / 2, pillY + pillH / 2 + pillS * 0.36, pillText, pillS, 600, EMERALD, {
+      mono: true,
+      track: 0.04,
+      anchor: "middle",
+    }),
+  );
+}
+
+/* 01b · API value: the cache vessel from the value chapter, in miniature. */
 function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean) {
   const { c, o, port } = k;
   const { x, y, w, h } = R;
@@ -598,7 +741,7 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
   const bw = port ? 300 : 452;
   const bx = x + w - pad - bw;
   const { hourly, hourlyMax, peakHour } = deriveHourly(model);
-  const timing = { full: k.c.timingTitle(model.timing) };
+  const timing = { full: k.c.archetypeTitle(model.behaviorArchetype) };
   const medianStr = formatMinuteLabel(model.medianPromptMinute, peakHour);
   const peakStr = formatHourLabel(peakHour);
 
@@ -661,33 +804,36 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
   label(bx + bw + axisS * 0.06, "11P", "end");
 }
 
-/* 02 · Shipped / Origin totals. */
-function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel) {
+/* 02 · Compact BYO Value / Tokens tile (respects Hide $). */
+function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean) {
   const { o, port, light } = k;
   const { x, y, w, h } = R;
   const pad = PAD;
   block(k, R, BONE, light ? ink(0.1) : undefined);
 
-  const hasLines = model.linesAdded > 0 || model.linesDeleted > 0;
-  const linesStr = `+${formatCompactCount(model.linesAdded)}/−${formatCompactCount(model.linesDeleted)}`;
-  const primaryVal =
-    model.mergedPullRequests > 0
-      ? model.mergedPullRequests.toLocaleString("en-US")
+  const val = deriveValueMetrics(model, hideMoney);
+  const primaryVal = !val.effectiveHideMoney
+    ? val.heroText
+    : val.hasTokens
+      ? val.tokensStr
       : model.prompts.toLocaleString("en-US");
-  const primaryUnit =
-    model.mergedPullRequests > 0
-      ? k.c.prsMergedUnit(model.mergedPullRequests)
+  const primaryUnit = !val.effectiveHideMoney
+    ? k.c.cardByoValue
+    : val.hasTokens
+      ? k.c.tokensProcessedBare
       : k.c.promptsUnit(model.prompts);
-  const secondaryVal = hasLines
-    ? linesStr
-    : model.mergedPullRequests > 0
-      ? model.prompts.toLocaleString("en-US")
-      : model.threads.toLocaleString("en-US");
-  const secondaryUnit = hasLines
-    ? k.c.linesUnit
-    : model.mergedPullRequests > 0
-      ? k.c.promptsUnit(model.prompts)
-      : k.c.threadsUnit(model.threads);
+  const secondaryVal =
+    !val.effectiveHideMoney && val.savingsUsd >= 1
+      ? val.savingsStr
+      : val.hasTokens
+        ? `${val.cachedPctStr}%`
+        : model.threads.toLocaleString("en-US");
+  const secondaryUnit =
+    !val.effectiveHideMoney && model.cacheSavingsUsd >= 1
+      ? "cached"
+      : val.hasTokens
+        ? "cached"
+        : k.c.threadsUnit(model.threads);
 
   const baseNs = port ? 88 : 104;
   const baseLs = port ? 32 : 32;
@@ -742,21 +888,21 @@ export function buildGraphicCardScene(
   o.push({ k: "rect", x: 0, y: 0, w: W, h: H, r: 0, fill: light ? PAPER : INK });
 
   if (port) {
-    tileValue(k, { x: 18, y: 18, w: 864, h: 516 }, model, hideMoney);
+    tileShippedHero(k, { x: 18, y: 18, w: 864, h: 516 }, model, hideMoney);
     tilePeak(k, { x: 18, y: 548, w: 425, h: 264 }, model);
     tileModel(k, { x: 457, y: 548, w: 425, h: 264 }, model);
     tileBrand(k, { x: 18, y: 826, w: 425, h: 264 }, model);
     tileTime(k, { x: 457, y: 826, w: 425, h: 264 }, model);
     tileRhythm(k, { x: 18, y: 1104, w: 864, h: 248 }, model);
-    tileTotals(k, { x: 18, y: 1366, w: 864, h: 164 }, model);
+    tileTotals(k, { x: 18, y: 1366, w: 864, h: 164 }, model, hideMoney);
   } else {
-    tileValue(k, { x: 16, y: 16, w: 560, h: 574 }, model, hideMoney);
+    tileShippedHero(k, { x: 16, y: 16, w: 560, h: 574 }, model, hideMoney);
     tilePeak(k, { x: 590, y: 16, w: 490, h: 280 }, model);
     tileModel(k, { x: 1094, y: 16, w: 490, h: 280 }, model);
     tileBrand(k, { x: 590, y: 310, w: 490, h: 280 }, model);
     tileTime(k, { x: 1094, y: 310, w: 490, h: 280 }, model);
     tileRhythm(k, { x: 16, y: 604, w: 1064, h: 280 }, model);
-    tileTotals(k, { x: 1094, y: 604, w: 490, h: 280 }, model);
+    tileTotals(k, { x: 1094, y: 604, w: 490, h: 280 }, model, hideMoney);
   }
   return { W, H, prims: o };
 }

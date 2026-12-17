@@ -8,6 +8,7 @@ import {
   type WrappedDailyActivity,
   type WrappedDailyUsage,
   type WrappedModelUsage,
+  type WrappedNotablePullRequest,
   type WrappedProjectStat,
   type WrappedProviderRelay,
   type WrappedProviderUsage,
@@ -299,6 +300,9 @@ export function mergeWrappedSummaries(
   >();
   const dailyActivityMap = new Map<UsageDay, { runs: number; threads: number }>();
   const hourlyRuns = Array.from({ length: 24 }, () => 0);
+  const monthlySubagentThreads = Array.from({ length: 12 }, () => 0);
+  const monthlyMergedPullRequests = Array.from({ length: 12 }, () => 0);
+  const notablePrMap = new Map<string, WrappedNotablePullRequest>();
 
   const usageTotals = {
     uncachedInputTokens: 0,
@@ -436,6 +440,25 @@ export function mergeWrappedSummaries(
     shipping.threadsWithPullRequests += o.shipping.threadsWithPullRequests;
     shipping.workflowRuns += o.shipping.workflowRuns;
     shipping.scheduledTaskRuns += o.shipping.scheduledTaskRuns;
+    for (let m = 0; m < 12; m++) {
+      monthlyMergedPullRequests[m] =
+        (monthlyMergedPullRequests[m] ?? 0) + (o.shipping.monthlyMergedPullRequests?.[m] ?? 0);
+      monthlySubagentThreads[m] =
+        (monthlySubagentThreads[m] ?? 0) + (o.monthlySubagentThreads?.[m] ?? 0);
+    }
+    for (const pr of o.shipping.notablePullRequests ?? []) {
+      const key =
+        pr.repository && pr.number !== null
+          ? `${pr.repository}#${pr.number}`
+          : pr.title.toLowerCase();
+      const prev = notablePrMap.get(key);
+      if (
+        prev === undefined ||
+        pr.linesAdded + pr.linesDeleted > prev.linesAdded + prev.linesDeleted
+      ) {
+        notablePrMap.set(key, pr);
+      }
+    }
 
     modes.fullAccessThreads += o.modes.fullAccessThreads;
     modes.approvalRequiredThreads += o.modes.approvalRequiredThreads;
@@ -808,11 +831,22 @@ export function mergeWrappedSummaries(
       lastActivityAt,
       deepestThread,
       tools,
-      shipping,
+      shipping: {
+        ...shipping,
+        notablePullRequests: Array.from(notablePrMap.values())
+          .sort(
+            (a, b) =>
+              b.linesAdded + b.linesDeleted - (a.linesAdded + a.linesDeleted) ||
+              (b.mergedAt ?? "").localeCompare(a.mergedAt ?? ""),
+          )
+          .slice(0, 6),
+        monthlyMergedPullRequests,
+      },
       modes,
       topProjects,
       dailyActivity,
       hourlyRuns,
+      monthlySubagentThreads,
     },
     usage: {
       status: usageStatus,

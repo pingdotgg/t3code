@@ -1,4 +1,7 @@
-import type { WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
+import type {
+  WrappedBehaviorArchetype,
+  WrappedStoryModel,
+} from "@t3tools/shared/wrappedStoryModel";
 import { part, plural, useGT } from "gt-react";
 
 type GT = ReturnType<typeof useGT>;
@@ -61,6 +64,46 @@ function buildWrappedCopy(gt: GT) {
           return gt`Night Owl`;
         case "free-spirit":
           return gt`Free Spirit`;
+      }
+    },
+    archetypeTitle: (archetype: WrappedBehaviorArchetype) => {
+      switch (archetype) {
+        case "orchestrator":
+          return gt`The Orchestrator`;
+        case "mobile-commander":
+          return gt`The Mobile Commander`;
+        case "polyglot":
+          return gt`The Polyglot`;
+        case "solo-shipper":
+          return gt`The Solo Shipper`;
+        case "night-owl":
+          return gt`The Night Owl`;
+        case "early-bird":
+          return gt`The Early Bird`;
+        case "sunset-shipper":
+          return gt`The Sunset Shipper`;
+        case "builder":
+          return gt`The Builder`;
+      }
+    },
+    archetypeTagline: (archetype: WrappedBehaviorArchetype) => {
+      switch (archetype) {
+        case "orchestrator":
+          return gt`You don't prompt one agent. You run a fleet.`;
+        case "mobile-commander":
+          return gt`You ship and steer from your phone like it's a cockpit.`;
+        case "polyglot":
+          return gt`Right model for every job, handed off cleanly.`;
+        case "solo-shipper":
+          return gt`Focused threads, fast merges, zero wasted motion.`;
+        case "night-owl":
+          return gt`Your best code ships while everyone else sleeps.`;
+        case "early-bird":
+          return gt`Up before standup, PRs already waiting.`;
+        case "sunset-shipper":
+          return gt`Golden hour is your shipping hour.`;
+        case "builder":
+          return gt`Steady, relentless progress all year.`;
       }
     },
     titleStop: gt({ context: "full stop that closes a two-word title, such as “Night Owl.”" })`.`,
@@ -204,6 +247,11 @@ function buildWrappedCopy(gt: GT) {
 
     /* ── Share card ── */
     cardApiValue: gt`API-EQUIVALENT VALUE`,
+    cardWhatShipped: gt`WHAT YOU SHIPPED`,
+    cardTopProject: (name: string) => gt`Top project · ${{ name }}`,
+    cardCachedShort: (saved: string) => gt`${{ saved }} cached`,
+    cardByoValue: gt`BYO value`,
+    peakMonthPill: (month: string, detail: string) => gt`${{ month }} peak · ${{ detail }}`,
     cardTokensProcessed: gt`TOKENS PROCESSED`,
     cardPromptsSent: gt`PROMPTS SENT`,
     cardFresh: (pct: string) => gt`${{ pct }}% FRESH`,

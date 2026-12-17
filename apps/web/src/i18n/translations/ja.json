@@ -21853,6 +21853,57 @@
     },
     " でオンにしてください。"
   ],
+  "e038a19f28a562c4": "WHAT YOU BUILT",
+  "fc10b51ee1dc77bf": [
+    "Your #1 project:",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "runs across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "projects."
+  ],
+  "e463ff33096325f3": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "threads ·",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "agent runs this year."
+  ],
+  "5c2a498a34de207b": "NOTABLE PRS SHIPPED",
+  "085dc5748ce3f10d": "DEEPEST THREAD",
   "7196a691b6f6f9c1": [
     "プライマリ環境へのリクエストが ",
     ["operation"],
@@ -22689,39 +22740,6 @@
   "14b02799ac52c2eb": [["name"], "：準備完了"],
   "9182216541e2b1e0": [["name"], "：読み込み中"],
   "18c244507f0e3256": [["name"], "：利用できません"],
-  "6c0d89629b4f6808": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " から参加。アルファ公開前です。"
-  ],
-  "9d82082a67439b2a": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " から参加。ベータ公開前です。"
-  ],
-  "429d3d9f75a85862": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " に参加。ベータ期間中です。"
-  ],
   "793cbfe40ed347c3": [
     "of API work,",
     " ",
@@ -22926,7 +22944,9 @@
   ],
   "78fd6b4fbfd33603": "Subagents",
   "846a377e11b571f4": "Max fan-out",
+  "01c1bdbdb4425461": "Peak hour",
   "2051a6800d5e234a": "Agent-to-agent",
+  "36c1578221d11860": "From phone",
   "b1a10c2f5d147cbc": [
     "of agent work in ",
     {
@@ -22989,75 +23009,6 @@
       ]
     }
   ],
-  "ca02a251b61969d0": [
-    "プロンプトのピークは",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "午前 9 時より前"
-    },
-    "。"
-  ],
-  "050760e73befee5e": [
-    "プロンプトのピークは",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "午前 9 時から正午"
-    },
-    "。"
-  ],
-  "2b2338c737152daf": [
-    "プロンプトのピークは",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "正午から午後 5 時"
-    },
-    "。"
-  ],
-  "5d6b24439157c50d": [
-    "プロンプトのピークは",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "午後 5 時から 8 時"
-    },
-    "。"
-  ],
-  "3c3f5b62b9f789b1": [
-    "プロンプトのピークは",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "午後 8 時以降"
-    },
-    "。"
-  ],
-  "f2b0d03921b8ec76": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "prompts from your phone"
-  ],
-  "e92460dc8146bc71": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "live steers mid-run"
-  ],
   "0bace9dccb575fd0": "Median prompt time",
   "e0da46cce788c287": [
     "You passed work across providers",
@@ -23081,6 +23032,7 @@
     },
     ")."
   ],
+  "7bebcfe847b6b2d7": "Autonomy",
   "3257c9f6cf909406": "PR merged this year.",
   "0ffd4d97ac9a53db": [
     "PRs merged this year (~",
@@ -23240,6 +23192,22 @@
   "ceb4242ee7f60206": "サンセットコーダー",
   "3d64c0d0d873ab15": "夜型",
   "d1865d9bb397fb7e": "自由人",
+  "c666e8470a905208": "The Orchestrator",
+  "0e66b2fb89d364c1": "The Mobile Commander",
+  "74abd30a30eeb683": "The Polyglot",
+  "ccfad578e71de7fd": "The Solo Shipper",
+  "8a5878bc4a9bfd00": "The Night Owl",
+  "50348003f50fc4fa": "The Early Bird",
+  "9752e9a402cb3438": "The Sunset Shipper",
+  "8117266f67f515b6": "The Builder",
+  "1408f1f4f6b0e987": "You don't prompt one agent. You run a fleet.",
+  "0370e3dd407c07e7": "You ship and steer from your phone like it's a cockpit.",
+  "493ce86bbd590531": "Right model for every job, handed off cleanly.",
+  "1c9ef8d1162a0724": "Focused threads, fast merges, zero wasted motion.",
+  "9cd0e006cbaa08fb": "Your best code ships while everyone else sleeps.",
+  "543bae80c8a21392": "Up before standup, PRs already waiting.",
+  "a761e7b51234dff7": "Golden hour is your shipping hour.",
+  "64d29515e6b22609": "Steady, relentless progress all year.",
   "1279628537023cc1": "。",
   "22eea5d4330d36d6": "お気に入りの時間帯なし。一日中プロンプトを送っています。",
   "c7a89b2968c9a569": [
@@ -23415,6 +23383,11 @@
   "a9d328cedab978fc": "ライト",
   "29d6df5bced2c82b": ["T3 Code Wrapped ", ["year"], " の共有カード"],
   "30d546152b8e1653": "API 換算額",
+  "a51749cea1fd951f": "WHAT YOU SHIPPED",
+  "12929abfeb7731d4": ["Top project · ", ["name"]],
+  "1d946db9c6290a28": [["saved"], " cached"],
+  "b38b43f1109c4dd2": "BYO value",
+  "6a83f4049e3871c7": [["month"], " peak · ", ["detail"]],
   "e084bda583ef7e10": "処理したトークン",
   "f1058f927cf9dea0": "送信したプロンプト",
   "ae76361885fb1ab2": ["新規 ", ["pct"], "%"],
