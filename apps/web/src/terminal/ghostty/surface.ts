@@ -2576,6 +2576,8 @@ export class GhosttyTerminalSurface {
       cellWidth: this.metrics.width,
       cellHeight: this.metrics.height,
       paddingLeft: CONTENT_PADDING,
+      cols: this.cols,
+      rows: this.rows,
       paddingRight: CONTENT_PADDING,
       paddingTop: this.originY,
       paddingBottom: Math.max(0, bounds.height - this.originY - this.rows * this.metrics.height),
