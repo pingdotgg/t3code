@@ -910,6 +910,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ...(plan.prioritizedRouteId === undefined
           ? {}
           : { prioritizedRouteId: plan.prioritizedRouteId }),
+        retry: attempt > 1,
         silentRouteOffset: Math.max(0, attempt - 1),
       },
     );

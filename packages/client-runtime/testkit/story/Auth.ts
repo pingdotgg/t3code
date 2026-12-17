@@ -444,7 +444,7 @@ export const Auth = {
     ref: HostRef,
     options: {
       readonly as: string;
-      readonly kind: "bearer" | "dpop-http";
+      readonly kind: "bearer" | "dpop" | "dpop-http";
       readonly count?: number;
       readonly bearerToken?: string;
       readonly connectionMethod?: ClientConnectionMethod;
@@ -462,7 +462,9 @@ export const Auth = {
                 bearerToken: options.bearerToken ?? "tok",
                 connectionMethod: options.connectionMethod ?? "direct",
               })
-            : state.auth().authorizeDpopHttp({ expectedEnvironmentId: ref.environmentId });
+            : options.kind === "dpop"
+              ? state.auth().authorizeDpop({ expectedEnvironmentId: ref.environmentId })
+              : state.auth().authorizeDpopHttp({ expectedEnvironmentId: ref.environmentId });
         const fibers = yield* Effect.forEach(Array.from({ length: options.count ?? 1 }), () =>
           call.pipe(Effect.exit, Effect.forkScoped),
         );

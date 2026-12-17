@@ -63,6 +63,7 @@ import {
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
 import { environmentMismatchError } from "../connection/errors.ts";
+import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import { recordServerClock } from "../clock.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
@@ -383,6 +384,9 @@ function mapSessionRpcError(
         via,
       });
     case "RpcClientError":
+      if (error.reason._tag === "SocketOpenError" && error.reason.kind === "Timeout") {
+        return new ConnectionTransientErrorClass({ ...socketFailure(), reason: "timeout" });
+      }
       return isSocketErrorReason(error.reason)
         ? socketFailure()
         : new ConnectionTransientErrorClass({
@@ -779,6 +783,19 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         Effect.gen(function* () {
           const isInitialConfig =
             event.type === "snapshot" && !Deferred.isDoneUnsafe(initialConfigDeferred);
+          if (event.type === "snapshot") {
+            const descriptor = event.config.environment;
+            if (descriptor.environmentId !== connection.environmentId) {
+              return yield* environmentMismatchError({
+                expected: connection.environmentId,
+                actual: descriptor.environmentId,
+              });
+            }
+            if (connection.socketHeaders && connection.httpAuthorization?._tag === "Dpop") {
+              const incompatible = orchestrationProtocolCompatibilityError(descriptor);
+              if (incompatible) return yield* incompatible;
+            }
+          }
           if (isInitialConfig) {
             effectiveAckWindow = resolveAckWindow(
               event.config.environment.capabilities.wsAckWindow,
@@ -902,17 +919,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         Effect.mapError(mapRpcError),
         Effect.flatMap(() => Effect.fail(configSubscriptionEndedError)),
       ),
-    ).pipe(
-      Effect.filterOrElse(
-        (config) => config.environment.environmentId === connection.environmentId,
-        (config) =>
-          environmentMismatchError({
-            expected: connection.environmentId,
-            actual: config.environment.environmentId,
-          }),
-      ),
-      Effect.withSpan("environment.initialSync"),
-    );
+    ).pipe(Effect.withSpan("environment.initialSync"));
     const serverConfigEvents = Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(serverConfigUpdates);

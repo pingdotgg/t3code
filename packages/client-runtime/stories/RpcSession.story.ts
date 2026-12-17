@@ -16,6 +16,7 @@ import {
 } from "@t3tools/shared/keybindings";
 import { describe, expect, it } from "@effect/vitest";
 
+import { toServerClock } from "../src/clock.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Rpc } = Story;
@@ -680,6 +681,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         Rpc.serveConfig(wrongEnvHost, ({ config }) =>
           Rpc.snapshot({
             ...config,
+            serverTime: "2040-01-01T00:00:00.000Z",
             environment: {
               ...config.environment,
               environmentId: EnvironmentId.make("wrong-env-id"),
@@ -688,6 +690,9 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         ),
         Rpc.openDirect(wrongEnvHost, { awaitReady: false }),
         Rpc.expectDirectReadyFailure(wrongEnvHost, { tag: "ConnectionBlockedError" }),
+        Story.do("ignore the other host's clock", () => {
+          expect(toServerClock(wrongEnvHost.environmentId, 0)).toBe(0);
+        }),
         Rpc.closeDirect(wrongEnvHost),
 
         Rpc.serveConfig(malformedHost, () => ({ version: 1, type: "snapshot", config: "bad" })),

@@ -15,7 +15,12 @@ execution model.
 - **Routes are untrusted hints.** Only the connecting client can prove reachability. Never fall back
   to loopback when a shareable endpoint is unavailable (loopback names the client's own machine).
   Verify a direct or learned route answers as the expected environment before sending credentials,
-  and never let a token paired over HTTPS downgrade to plain HTTP.
+  and never let a token paired over HTTPS downgrade to plain HTTP. A native DPoP upgrade may
+  reuse an HTTPS address verified in this process. Across launches the saved configuration names
+  the environment but not the route, so only the original pairing origin or the tunnel stored
+  with the token qualifies. Check the live configuration before applying data or server time.
+  If the upgrade fails, repeat normal discovery and ticket authorization for a precise diagnosis.
+  Silence goes through supervisor backoff instead.
 - Pull request routing trust covers the saved route set: adding or changing a route revokes trust;
   reordering does not.
 

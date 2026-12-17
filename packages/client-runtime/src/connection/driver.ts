@@ -81,6 +81,7 @@ const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 const ROUTE_CHECK_HEAD_START_MS = 500;
 
 export interface ConnectionConnectOptions {
+  readonly retry?: boolean;
   /** Cooled-down routes attempted only after every non-cooled route fails. */
   readonly cooledDownRouteIds?: ReadonlySet<string>;
   /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
@@ -443,27 +444,49 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
-        const directBearerToken =
-          prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
-            ? prepared.httpAuthorization.token
-            : undefined;
-        const session = yield* Effect.gen(function* () {
-          yield* reportProgress({ stage: "opening", prepared });
-          const opened = yield* sessions.connect(prepared);
-          yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
-          yield* opened.ready;
-          return opened;
-        }).pipe(
-          Effect.catchIf(
-            (error) =>
-              directBearerToken !== undefined &&
-              error._tag === "ConnectionTransientError" &&
-              error.reason === "transport",
-            (transportError) =>
-              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
-          ),
-        );
+        const routeCatalog = routeEntry(entry, route);
+        const open = Effect.fnUntraced(function* (prepared: PreparedConnection) {
+          const directBearerToken =
+            prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
+              ? prepared.httpAuthorization.token
+              : undefined;
+          const session = yield* Effect.gen(function* () {
+            yield* reportProgress({ stage: "opening", prepared });
+            const opened = yield* sessions.connect(prepared);
+            yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
+            yield* opened.ready;
+            return opened;
+          }).pipe(
+            Effect.catchIf(
+              (error) =>
+                directBearerToken !== undefined &&
+                error._tag === "ConnectionTransientError" &&
+                error.reason === "transport",
+              (transportError) =>
+                probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
+            ),
+          );
+          return { prepared, session };
+        });
+        const candidate = yield* resolver.prepare(routeCatalog, !options?.retry);
+        const connectSocket = Effect.gen(function* () {
+          if (!candidate.socketHeaders || candidate.httpAuthorization?._tag !== "Dpop") {
+            return yield* open(candidate);
+          }
+          // Native sockets hide upgrade status codes. A fresh descriptor and
+          // ticket recover both the route and the host's actual diagnosis.
+          const scope = yield* Scope.fork(yield* Scope.Scope);
+          const result = yield* open(candidate).pipe(
+            Scope.provide(scope),
+            Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+            Effect.result,
+          );
+          if (result._tag === "Success") return result.success;
+          if (result.failure.reason === "timeout") return yield* result.failure;
+          yield* reportProgress({ stage: "preparing" });
+          return yield* open(yield* resolver.prepare(routeCatalog));
+        });
+        const { prepared, session } = yield* connectSocket;
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {
           yield* remote

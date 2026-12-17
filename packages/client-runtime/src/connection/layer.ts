@@ -244,11 +244,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   return layerConnectionStartup.pipe(
     Layer.provideMerge(layerConnectionServices),
     Layer.provideMerge(layerServerConfigSubscription),
-    Layer.provideMerge(
-      RemoteEnvironmentAuthorization.layerWithOptions(
-        options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
-      ),
-    ),
+    Layer.provideMerge(RemoteEnvironmentAuthorization.layerWithOptions(options)),
   );
 }
 
