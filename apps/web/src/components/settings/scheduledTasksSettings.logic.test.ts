@@ -6,6 +6,7 @@ import {
   ThreadId,
   type ScheduledTask,
 } from "@t3tools/contracts";
+import { withoutWebhookBaselines } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type {
@@ -255,5 +256,15 @@ describe("webhook scheduled tasks", () => {
         filters: [{ id: "f1", path: "body.action", op: "in", value: " , " }],
       }),
     ).toBeNull();
+  });
+
+  it("sends untouched filters and dedupe when the server task is no longer a webhook", () => {
+    const filters = [{ path: "body.action", op: "equals", value: "opened" }] as const;
+    const dedupe = { replayKey: "{{headers.delivery-id}}" };
+    const draft = taskToDraft({
+      ...webhookTask,
+      schedule: { type: "webhook", signature, filters, dedupe },
+    });
+    expect(scheduleFromDraft(withoutWebhookBaselines(draft))).toMatchObject({ filters, dedupe });
   });
 });

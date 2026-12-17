@@ -174,3 +174,19 @@ export function webhookFilterDraftsChanged(
     )
   );
 }
+
+/**
+ * A task the server no longer holds as a webhook has no filters or dedupe to keep, so saving a
+ * webhook draft over it must send what the form shows rather than leave unedited fields out.
+ */
+export function withoutWebhookBaselines<
+  T extends WebhookDedupeDraft & { readonly savedFilters: ReadonlyArray<WebhookFilterDraft> },
+>(draft: T): T {
+  return {
+    ...draft,
+    savedReplayKey: "",
+    savedCoalesceKey: "",
+    savedCoalesceWindowSeconds: "",
+    savedFilters: [],
+  };
+}

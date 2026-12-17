@@ -341,12 +341,17 @@ describe("scheduledTaskDraft", () => {
       scheduleFromDraft(rebaseScheduledTaskEditorSession(reverted, slower).draft.schedule),
     ).toStrictEqual(slower.schedule);
 
-    // A blank webhook draft round-tripping through another mode still adopts new remote filters and dedupe.
-    const emptyWebhook = {
+    // A webhook draft round-tripping through another mode still adopts new remote filters and dedupe.
+    const openedWebhookTask = {
       ...task,
-      schedule: { type: "webhook", signature: null },
+      schedule: {
+        type: "webhook",
+        signature: null,
+        filters: [{ path: "body.action", op: "equals", value: "opened" }],
+        dedupe: { replayKey: "{{headers.opened-id}}" },
+      },
     } satisfies ScheduledTask;
-    const openedEmpty = editorSession(emptyWebhook);
+    const openedEmpty = editorSession(openedWebhookTask);
     const editedEmpty = {
       ...openedEmpty,
       draft: {
