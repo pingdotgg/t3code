@@ -262,9 +262,9 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
-          // Offline repair does not migrate, so it must work on a database from before 156.
+          // Offline repair does not migrate, so it must work on a database from before 157.
           yield* sql`DROP INDEX orchestration_v2_projection_threads_live_run_fork_idx`;
-          yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 156`;
+          yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 157`;
           yield* sql`PRAGMA auto_vacuum = NONE`;
           yield* sql`VACUUM`;
           yield* sql`CREATE TABLE retained_data (value TEXT)`;

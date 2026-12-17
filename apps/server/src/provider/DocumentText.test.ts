@@ -452,7 +452,7 @@ describe("DocumentText", () => {
           ext: "docx",
           parts: {
             "word/document.xml":
-              '<w:document xmlns:w="urn:w" xmlns:wps="urn:wps" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="urn:wps" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
               '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Report &amp; totals</w:t></w:r></w:p>' +
               "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
               "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
@@ -482,6 +482,8 @@ describe("DocumentText", () => {
               `<w:p><eq:oMath xmlns:eq="urn:other">${half}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${mathRun("2")}<eq:rad><eq:radPr><eq:degHide/></eq:radPr><eq:deg>${mathRun("3")}</eq:deg><eq:e>${half}</eq:e></eq:rad></eq:oMath></w:p>` +
               `<w:p><eq:oMath>${power(mathRun("10"), mathRun("3"))}${mathRun(" vs 103")}</eq:oMath></w:p>` +
+              '<w:p><w:r><w:t>log</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>' +
+              '<w:r><w:t>16 = 4; 10</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>-3</w:t></w:r></w:p>' +
               "</w:body></w:document>",
             "word/media/black.bmp": "\0".repeat(64 * 1024),
             "word/embeddings/unused.bin": "\0".repeat(33 * 1024 * 1024),
@@ -495,6 +497,7 @@ describe("DocumentText", () => {
             "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12",
             "2 sqrt(1/2)",
             "10^3 vs 103",
+            "log₂16 = 4; 10⁻³",
           ],
           absent: [
             "$500",
@@ -683,6 +686,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v2.txt", "Yield 12");
             NodeFS.writeFileSync(path + "-v3.txt", "23 1/2");
             NodeFS.writeFileSync(path + "-v4.txt", "103 vs 103");
+            NodeFS.writeFileSync(path + "-v5.txt", "log216 = 4; 10-3");
           }
           if (item.ext === "odt") NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
@@ -704,9 +708,9 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v4.txt", "Side: 1253.");
           }
           const sidecar =
-            item.ext === "epub" || item.ext === "docx"
+            item.ext === "epub"
               ? path + "-v5.txt"
-              : item.ext === "pptx"
+              : item.ext === "pptx" || item.ext === "docx"
                 ? path + "-v6.txt"
                 : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
