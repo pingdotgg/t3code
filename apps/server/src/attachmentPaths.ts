@@ -2,7 +2,17 @@
 import * as NodePath from "node:path";
 
 export function hasVersionedText(extension: string) {
-  return extension === ".rtf" || extension === ".odp";
+  return (
+    extension === ".rtf" ||
+    extension === ".pptx" ||
+    extension === ".odp" ||
+    extension === ".odt" ||
+    extension === ".ods" ||
+    extension === ".ipynb" ||
+    extension === ".xlsx" ||
+    extension === ".docx" ||
+    extension === ".epub"
+  );
 }
 
 // Current first, followed by older sidecars that must still be removed with the attachment.
@@ -13,7 +23,29 @@ function textSidecars(path: string): [string, ...string[]] {
   // Keep sidecars under <attachment id>.<extension>.txt for the pending-upload sweep.
   const base = path.slice(0, -extension.length) + extension;
   const v2 = `${base}-v2.txt`;
-  return extension === ".rtf" ? [`${base}-v4.txt`, `${base}-v3.txt`, v2, legacy] : [v2, legacy];
+  if (extension === ".odt") return [`${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
+  if (extension === ".odp" || extension === ".ipynb" || extension === ".xlsx")
+    return [`${base}-v3.txt`, v2, legacy];
+  if (
+    extension === ".epub" ||
+    extension === ".rtf" ||
+    extension === ".docx" ||
+    extension === ".pptx"
+  ) {
+    const v7: [string, ...string[]] = [
+      `${base}-v7.txt`,
+      `${base}-v6.txt`,
+      `${base}-v5.txt`,
+      `${base}-v4.txt`,
+      `${base}-v3.txt`,
+      v2,
+      legacy,
+    ];
+    if (extension === ".rtf") return v7;
+    const v9: [string, ...string[]] = [`${base}-v9.txt`, `${base}-v8.txt`, ...v7];
+    return extension === ".epub" ? v9 : [`${base}-v11.txt`, `${base}-v10.txt`, ...v9];
+  }
+  return [v2, legacy];
 }
 
 export function extractedTextPath(path: string) {

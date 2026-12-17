@@ -77,7 +77,8 @@ export const linkCreatedPullRequest: <E>(input: {
     const project = Option.getOrUndefined(yield* projects.getShell(thread.value.projectId));
     const key = createdPullRequestKey(
       input.result,
-      (yield* identities.resolve(input.cwd)) ?? project?.repositoryIdentity,
+      (yield* identities.resolve(input.cwd).pipe(Effect.orElseSucceed(() => null))) ??
+        project?.repositoryIdentity,
     );
     if (key === null) return;
     const commandId = yield* input.commandId;
