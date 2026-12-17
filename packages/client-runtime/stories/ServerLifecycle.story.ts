@@ -630,6 +630,41 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
       );
     },
   );
+
+  it.effect("keeps a folder scan's personal skill names for sent messages across a restart", () => {
+    const host = Server.host("env-skill-mentions", {
+      serverConfig: { providers: [Server.provider("claudeAgent", "claudeAgent")] },
+    });
+    const skill = (name: string, scope: string) => ({
+      name,
+      path: `/${scope}/${name}/SKILL.md`,
+      scope,
+      enabled: true,
+    });
+    const retained = [{ instanceId: "claudeAgent", skills: ["land"] }];
+
+    return Story.make({ name: "provider-skill-mentions", hosts: [host] })(
+      Server.connect(host),
+      ...refreshProviderSteps(
+        host,
+        { instanceId: "claudeAgent", cwd: "/repo" },
+        Server.provider("claudeAgent", "claudeAgent", {
+          workspaceSnapshots: [
+            {
+              cwd: "/repo",
+              checkedAt: "2026-04-10T00:00:00.000Z",
+              slashCommands: [],
+              skills: [skill("land", "user"), skill("deploy", "project")],
+            },
+          ],
+        }),
+      ),
+      Server.expectSkillMentions(host, retained),
+      // No folder has a scan after a restart, and Claude lists no skills outside one.
+      Server.restart(host),
+      Server.expectSkillMentions(host, retained),
+    );
+  });
 });
 
 describe("Spec: Server Lifecycle Stream and Host Resources", () => {
