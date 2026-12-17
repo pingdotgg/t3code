@@ -291,9 +291,9 @@ const hiddenIn = (item: SidebarListItem | undefined, group: string) =>
   item?.kind === "thread" && item.group === group && item.hidden === true;
 
 /**
- * Where a drag over `overId` puts the dragged row. A thread dropped under a group's heading or
- * between its members joins the group; dropped anywhere else in Pinned or Active, it leaves its
- * group. A heading moves with its members, within its section and never into another group.
+ * Where a drag over `overId` puts the dragged row. A thread dropped under a group's heading,
+ * between its members, or under the last member of an open group joins the group; dropped
+ * anywhere else in Pinned or Active, it leaves its group. A heading moves with its members, within its section and never into another group.
  * In Active, groups list above ungrouped threads, so a drop across that line returns null.
  */
 export function resolveSidebarDropTarget(
@@ -358,6 +358,8 @@ export function resolveSidebarDropTarget(
   const before = moved[at - 1];
   const after = moved[at + block.length];
   const own = active.kind === "group" ? active.group : (active.group ?? null);
+  const opens = (group: string) =>
+    moved.some((item) => item.kind === "group" && item.group === group && !item.collapsed);
   const group =
     active.kind === "group" || section === "settled" || overIndex === activeIndex
       ? own
@@ -365,7 +367,9 @@ export function resolveSidebarDropTarget(
         ? before.group
         : before?.kind === "thread" &&
             before.group !== undefined &&
-            (inGroup(after, before.group) || before.group === own)
+            (inGroup(after, before.group) ||
+              before.group === own ||
+              (over.kind !== "group" && opens(before.group)))
           ? before.group
           : null;
   const loose = (item: SidebarListItem | undefined) =>
