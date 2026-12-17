@@ -852,6 +852,30 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(lookup).toHaveBeenCalledTimes(1);
   });
 
+  it("scrolls a visible scrollbar even when the terminal program tracks the mouse", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("build output\r\n".repeat(30) + "\x1b[?1000h\x1b[?1006h");
+    harness.flushFrame();
+    expect(surface.scrollbar.hidden).toBe(false);
+    const scroll = vi.spyOn(GhosttyTerminalCore.prototype, "scroll");
+    const wheel = (x: number) =>
+      Object.assign(new Event("wheel", { cancelable: true }), {
+        deltaY: -48,
+        deltaMode: 0,
+        clientX: x,
+        clientY: 38,
+        buttons: 0,
+      });
+
+    surface.scrollbar.dispatchEvent(wheel(165));
+    expect(scroll).toHaveBeenCalledWith(-3);
+    expect(harness.onData).not.toHaveBeenCalled();
+
+    harness.canvas.dispatchEvent(wheel(21));
+    expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[<64;"));
+  });
+
   it("scrolls when the wheel turns over the scrollbar", async () => {
     const harness = createHarness();
     const surface = await harness.create();
