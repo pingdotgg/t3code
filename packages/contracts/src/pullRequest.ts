@@ -309,6 +309,7 @@ export const PullRequestCapabilities = Schema.Struct({
   review: PullRequestReviewCapabilities,
   reviewers: PullRequestReviewerCapabilities,
   edit: Schema.optional(PullRequestEditCapabilities),
+  artifacts: Schema.optional(Schema.Boolean),
   stacks: Schema.optional(Schema.Boolean),
   stackActions: Schema.optional(Schema.Boolean),
   /** Stack actions also arm and cancel auto-merge for a layer and the open layers below it. */
@@ -340,6 +341,8 @@ export const PullRequestViewerPermissions = Schema.Struct({
   labels: Schema.optional(Schema.Boolean),
   editChangeRequest: Schema.optional(Schema.Boolean),
   maintainerEdits: Schema.optional(Schema.Boolean),
+  /** The host records the viewer's approval without counting it toward required reviews. Absent means unknown. */
+  approvalAdvisory: Schema.optional(Schema.Boolean),
 });
 export type PullRequestViewerPermissions = typeof PullRequestViewerPermissions.Type;
 
@@ -461,6 +464,30 @@ export const PullRequestRef = Schema.Struct({
   number: PositiveInt,
 });
 export type PullRequestRef = typeof PullRequestRef.Type;
+
+export const PullRequestArtifactsInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  page: PositiveInt,
+  headSha: Schema.optional(TrimmedNonEmptyString),
+  html: Schema.optional(Schema.Struct({ number: PositiveInt, updatedAt: Schema.String })),
+});
+export type PullRequestArtifactsInput = typeof PullRequestArtifactsInput.Type;
+
+export const PullRequestArtifacts = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      number: PositiveInt,
+      name: Schema.String,
+      author: Schema.NullOr(Schema.String),
+      commitSha: Schema.NullOr(Schema.String),
+      markdown: Schema.NullOr(Schema.String),
+      htmlUpdatedAt: Schema.optional(Schema.String),
+    }),
+  ),
+  hasNextPage: Schema.Boolean,
+  html: Schema.optional(Schema.String),
+});
+export type PullRequestArtifacts = typeof PullRequestArtifacts.Type;
 
 /** `query` asks the host for matches past the first page of candidates. */
 export const PullRequestReviewerCandidatesInput = Schema.Struct({
@@ -703,6 +730,8 @@ export const PullRequestDetail = Schema.Struct({
   /** Set while the pull request waits in the host's merge queue; it also counts as auto-merge. */
   mergeQueue: Schema.optional(PullRequestMergeQueueEntry),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
+  /** The host's own verdict on its review requirements; null when none apply, absent when not reported. */
+  reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   /** Absent where the host has no merge queue or does not report one. */
   mergeQueueRemoval: Schema.optional(PullRequestMergeQueueRemoval),
   maintainerCanModify: Schema.optional(Schema.Boolean),

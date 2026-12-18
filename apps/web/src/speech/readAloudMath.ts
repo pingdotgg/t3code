@@ -1,7 +1,7 @@
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { speakTex, type SpeakMath } from "@t3tools/shared/read-aloud";
 import { getClientSettings } from "../hooks/useSettings";
-import { getActiveLocale } from "../i18n/messages";
+import { getLocale } from "gt-react";
 
 // Speech Rule Engine's rules for the app's languages it covers; the rest hear English. Bundled as
 // lazy chunks so the engine never fetches them from its CDN.
@@ -22,16 +22,14 @@ async function loadEngine(locale: string) {
   if (!engine || engineLocale !== locale) {
     engineLocale = locale;
     engine = (async () => {
-      // The system module, not the package index, which loads the command line and its Node probes.
-      const [sre, { Engine }] = await Promise.all([
-        import("speech-rule-engine/mjs/common/system.js"),
-        import("speech-rule-engine/mjs/common/engine.js"),
-      ]);
+      // Importing system starts rule loading immediately, so install the bundled loader first.
+      const { Engine } = await import("speech-rule-engine/mjs/common/engine.js");
       Engine.getInstance().setCustomLoader(async (name: string) => {
         const load = RULES[name];
         if (!load) throw new Error(`No math speech rules for ${name}.`);
         return (await load()).default;
       });
+      const sre = await import("speech-rule-engine/mjs/common/system.js");
       await sre.setupEngine({ locale, domain: "clearspeak", modality: "speech" });
       await sre.engineReady();
       return sre;
@@ -57,7 +55,7 @@ export function prepareReadAloudMath(markdown: string): Promise<SpeakMath> | und
 async function speakFormulas(
   formulas: ReadonlyArray<{ readonly tex: string; readonly display: boolean }>,
 ): Promise<SpeakMath> {
-  const language = getActiveLocale().split("-")[0] ?? "en";
+  const language = getLocale().split("-")[0] ?? "en";
   const [sre, katex] = await Promise.all([
     loadEngine(language in RULES ? language : "en"),
     import("katex"),
