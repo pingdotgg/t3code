@@ -329,7 +329,9 @@ export function GroupedBranchIssuesPanel({
     setUnlinkingId(null);
   }
   const [expanded, setExpanded] = useLocalStorage(
-    `branch-issues-expanded:${environmentId}`,
+    !repositoryNames && cwds.length === 1
+      ? `branch-issues-expanded:${environmentId}:${cwds[0]}`
+      : `branch-issues-expanded:${environmentId}`,
     true,
     Schema.Boolean,
   );

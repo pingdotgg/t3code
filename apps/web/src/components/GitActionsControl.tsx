@@ -1059,10 +1059,11 @@ function useGitChanges(
         )
       : null,
   );
-  const resolvedChangesTotals = resolveChangesTotals(
-    gitStatusForActions,
-    changesPreview.data?.sources.find((source) => source.kind === "branch-range"),
-  );
+  const preview = changesPreview.data?.sources.find((source) => source.kind === "branch-range");
+  const resolvedChangesTotals = resolveChangesTotals(gitStatusForActions, preview);
+  const hasChangedFiles = preview?.files
+    ? preview.files.length > 0
+    : gitStatusForActions?.hasWorkingTreeChanges;
   const changesTotals = resolvedChangesTotals ?? { insertions: 0, deletions: 0 };
   const changesBreakdown = resolvedChangesTotals?.breakdown ?? null;
   const changesBaseRefSensitive = isSensitiveBranchName(resolvedChangesTotals?.baseRef);
@@ -1071,7 +1072,13 @@ function useGitChanges(
       ? gt`Uncommitted`
       : gt`vs ${{ ref: resolvedChangesTotals.baseRef }}`
     : null;
-  return { changesTotals, changesBreakdown, changesBaseRefSensitive, changesBaseLabel };
+  return {
+    changesTotals,
+    changesBreakdown,
+    changesBaseRefSensitive,
+    changesBaseLabel,
+    hasChangedFiles,
+  };
 }
 
 function InlineGitChanges({
@@ -1100,14 +1107,15 @@ function InlineGitChanges({
       ? vcsEnvironment.status({ environmentId, input: { cwd: gitCwd } })
       : null,
   );
-  const { changesTotals, changesBaseRefSensitive, changesBaseLabel } = useGitChanges(
-    environmentId,
-    gitCwd,
-    status,
-    showChanges,
-    changesBaseRef === undefined ? selectedBase : changesBaseRef,
-    workspaceMutationId,
-  );
+  const { changesTotals, changesBaseRefSensitive, changesBaseLabel, hasChangedFiles } =
+    useGitChanges(
+      environmentId,
+      gitCwd,
+      status,
+      showChanges,
+      changesBaseRef === undefined ? selectedBase : changesBaseRef,
+      workspaceMutationId,
+    );
   if (!status?.isRepo) return null;
   const { insertions, deletions } = changesTotals;
   return (
@@ -1131,6 +1139,8 @@ function InlineGitChanges({
           <span className="text-diff-addition-foreground">+{formatCount(insertions)}</span>
           <span className="text-diff-deletion-foreground">−{formatCount(deletions)}</span>
         </span>
+      ) : hasChangedFiles ? (
+        t("Changes")
       ) : (
         t("No changes")
       )}
@@ -1252,7 +1262,6 @@ function CheckoutGitActionsControl({
       changesBaseRef,
       workspaceMutationId,
     );
-  const openLink = useOpenLink(activeThreadRef);
 
   const commitFilesStatusQuery = useEnvironmentQuery(
     isCommitDialogOpen && activeEnvironmentId !== null && gitCwd !== null
@@ -1803,11 +1812,10 @@ function CheckoutGitActionsControl({
 
   if (!gitCwd) return null;
 
-  const openPr = pullRequestsEnabled && gitStatus?.pr?.state === "open" ? gitStatus.pr : null;
   const createPr = gitActionMenuItems.find(
     (item) => item.id === "pr" && (!item.disabled || quickAction.action === "commit_push_pr"),
   );
-  const inlinePr = !openPr && canWriteSourceControl ? createPr : undefined;
+  const inlinePr = canWriteSourceControl ? createPr : undefined;
   const showQuickAction =
     !quickActionDisabledReason &&
     (quickAction.kind === "run_pull" ||
@@ -1832,16 +1840,6 @@ function CheckoutGitActionsControl({
         </ThreadDetailsControl>
       ) : inlinePart === "actions" ? (
         <>
-          {openPr ? (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={() => void openLink(openPr.url).catch(() => undefined)}
-            >
-              <PullRequestGlyph.pullRequest aria-hidden />
-              <span data-privacy="title">#{openPr.number}</span>
-            </Button>
-          ) : null}
           {gitActionProgress ? (
             <Button
               size="icon-xs"
@@ -1863,9 +1861,7 @@ function CheckoutGitActionsControl({
                 title={inlinePr ? undefined : gt`Git actions`}
                 render={<Button size={inlinePr ? "xs" : "icon-xs"} variant="ghost-muted" />}
               >
-                {openPr ? (
-                  <ChevronDownIcon aria-hidden />
-                ) : inlinePr ? (
+                {inlinePr ? (
                   <>
                     <PullRequestGlyph.pullRequest aria-hidden />
                     {t(inlinePr.label)}

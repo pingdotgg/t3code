@@ -91,7 +91,7 @@ function Card({
                 />
               ) : null}
               {issueListRows > 0 ? (
-                <div data-thread-details-issue-list style={{ height: issueListRows * 100 }} />
+                <div data-branch-issues-panel style={{ height: issueListRows * 100 }} />
               ) : null}
             </>
           )}
@@ -100,6 +100,19 @@ function Card({
     </StrictMode>
   );
 }
+
+it("keeps workspace controls available as branch issues grow and collapse", async () => {
+  using fixture = setup();
+  const card = (rows: number) => (
+    <Card threadRef={threadB} inline fixture={fixture} issueListRows={rows} />
+  );
+  await using screen = await render(card(6));
+  const details = screen.getByText("Details for thread-b");
+  const density = () => details.element().closest("[data-density]")?.getAttribute("data-density");
+  expect(density()).toBe("full");
+  await screen.rerender(card(0));
+  expect(density()).toBe("full");
+});
 
 it("reopens after a normal close", async () => {
   using fixture = setup();

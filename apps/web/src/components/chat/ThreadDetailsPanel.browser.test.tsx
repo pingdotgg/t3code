@@ -8,7 +8,7 @@ import {
   type AuthSessionState,
   type ScopedThreadRef,
   ThreadIssueLink,
-  type ThreadPullRequestLink,
+  ThreadPullRequestLink,
   type VcsRef,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -18,11 +18,13 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
+const decodePullRequestLink = Schema.decodeSync(ThreadPullRequestLink);
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
 
 const state = vi.hoisted(() => ({
   workspaceRoot: "",
   folder: "",
+  branch: null as string | null,
   workspace: null as unknown,
   pullRequests: [] as unknown[],
   issues: [] as unknown[],
@@ -84,7 +86,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           projectId: "project",
           worktreePath: state.folder,
           workspace: state.workspace,
-          branch: null,
+          branch: state.branch,
           runtime: null,
           source: { pendingRuntimeRequest: null },
           pullRequests: state.pullRequests,
@@ -156,6 +158,18 @@ vi.mock(import("~/state/server"), async (importOriginal) => {
     },
   };
 });
+vi.mock(import("~/state/sourceControl"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const empty = Atom.make(AsyncResult.success({ provider: "github", published: true, issues: [] }));
+  return {
+    ...actual,
+    sourceControlEnvironment: {
+      ...actual.sourceControlEnvironment,
+      branchIssues: (() => empty) as never,
+    },
+  };
+});
+
 // Neither folder is a repository by default, which is what the server reports for both.
 vi.mock(import("~/state/vcs"), async (importOriginal) => {
   const actual = await importOriginal();
@@ -218,7 +232,7 @@ function setup(input: {
   issues?: ThreadIssueLink[];
   configLoaded?: boolean;
   hasServerThread?: boolean;
-  repo?: { currentBranch: string; refs: readonly VcsRef[] };
+  repo?: { currentBranch: string; refs: readonly VcsRef[]; github?: boolean; pr?: number };
   workingTree?: { insertions: number; deletions: number };
   draftId?: DraftId;
 }) {
@@ -228,6 +242,7 @@ function setup(input: {
   state.folder = input.folder;
   state.workspace = null;
   state.pullRequests = input.pullRequests ?? [];
+  state.branch = input.repo?.currentBranch ?? null;
   state.issues = input.issues ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
   state.mainBranchOnly = true;
@@ -238,6 +253,7 @@ function setup(input: {
           hasPrimaryRemote: true,
           isDefaultRef: false,
           refName: input.repo.currentBranch,
+          sourceControlProvider: input.repo.github ? { kind: "github" } : undefined,
           hasWorkingTreeChanges: input.workingTree !== undefined,
           workingTree: {
             rootPath: input.workspaceRoot,
@@ -249,7 +265,16 @@ function setup(input: {
           aheadCount: 0,
           behindCount: 0,
           aheadOfDefaultCount: 0,
-          pr: null,
+          pr: input.repo.pr
+            ? {
+                state: "open",
+                number: input.repo.pr,
+                title: "Update panel",
+                headRef: input.repo.currentBranch,
+                baseRef: "main",
+                url: `https://github.com/org/web/pull/${input.repo.pr}`,
+              }
+            : null,
         }),
       )
     : null;
@@ -440,6 +465,48 @@ it("names the Changes row's line counts in words for screen readers", async () =
   await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
 });
 
+it("keeps changes visible for a dirty tree with no line delta", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    repo: { currentBranch: "feature", refs: [] },
+    workingTree: { insertions: 0, deletions: 0 },
+  });
+  await using screen = await render(<Panel fixture={fixture} isGitRepo />);
+  const changes = screen.getByRole("button", { name: /^Changes/ });
+  await expect.element(changes).toBeVisible();
+  expect(changes.element().textContent?.trim()).toBe("Changes");
+});
+
+it.each([false, true])(
+  "shows a branch PR only once unless dismissed (dismissed=%s)",
+  async (dismissed) => {
+    using fixture = setup({
+      workspaceRoot: "/work/web",
+      folder: "/work/web",
+      repo: { currentBranch: "feature", refs: [], pr: 72 },
+      pullRequests: dismissed
+        ? [
+            decodePullRequestLink({
+              host: "github.com",
+              repository: "org/web",
+              number: 72,
+              url: "https://github.com/org/web/pull/72",
+              source: "stack-dismissed",
+              linkedAt: "2026-12-10T00:00:00.000Z",
+              snapshot: null,
+              stack: null,
+            }),
+          ]
+        : [],
+    });
+    await using screen = await render(<Panel fixture={fixture} isGitRepo />);
+    const repo = screen.getByRole("region", { name: "plain" });
+    await expect.element(repo.getByRole("combobox")).toBeVisible();
+    expect(repo.element().textContent?.match(/#72/g) ?? []).toHaveLength(dismissed ? 0 : 1);
+  },
+);
+
 const linkedIssue = decodeIssueLink({
   tracker: "jira",
   host: "example.atlassian.net",
@@ -485,6 +552,32 @@ it("keeps all repository branches visible and opens changes for the clicked repo
   } finally {
     useDiffPanelStore.setState({ selectedRepositoryByThreadKey: previous });
   }
+});
+
+it("collapses inline issues independently across checkouts", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/web",
+    folder: "/work/web",
+    repo: { currentBranch: "feature", refs: [], github: true },
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    uiLanguage: "en",
+    branchIssuesPlacement: "inline",
+  });
+  const names = ["web", "api"];
+  state.workspace = {
+    id: "revision",
+    primaryRootId: "web",
+    resources: names.map((name) => ({ id: name, name, checkoutRoot: `/work/${name}` })),
+    bindings: names.map((alias) => ({ alias, rootId: alias, resourceId: alias })),
+  };
+  await using screen = await render(<Panel fixture={fixture} isGitRepo />);
+  const toggles = screen.getByRole("button", { name: "Linked issues" });
+  await toggles.nth(0).click();
+  await expect.element(toggles.nth(0)).toHaveAttribute("aria-expanded", "false");
+  await expect.element(toggles.nth(1)).toHaveAttribute("aria-expanded", "true");
+  await toggles.nth(0).click();
 });
 
 it("lists a linked issue when the project root is not a repository", async () => {
