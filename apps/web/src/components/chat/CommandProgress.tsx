@@ -202,11 +202,7 @@ function ProgressBar(props: { readonly fraction: number | undefined; readonly la
       <div
         role="progressbar"
         aria-label={label}
-        className="h-0.5 min-w-0 flex-1 rounded-full opacity-60 forced-colors:border"
-        style={{
-          backgroundImage:
-            "repeating-linear-gradient(135deg, var(--color-primary) 0 4px, transparent 4px 8px)",
-        }}
+        className="progress-stripes h-0.5 min-w-0 flex-1 rounded-full opacity-60 forced-colors:border"
       />
     );
   }

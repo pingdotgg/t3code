@@ -498,7 +498,8 @@ describe("compileCommandProgressHint", () => {
   });
 
   it("counts so far when a template has no total", () => {
-    const hint = compileCommandProgressHint({ template: "uploaded {done}", unit: "bytes" });
+    // Spaces around a template are ignored.
+    const hint = compileCommandProgressHint({ template: " uploaded {done} ", unit: "bytes" });
     if ("error" in hint) throw new Error(hint.error);
     expect(parseCommandProgress("uploaded 1.37G", undefined, undefined, hint).progress).toEqual({
       current: 1.37 * 1024 ** 3,
@@ -506,14 +507,6 @@ describe("compileCommandProgressHint", () => {
       lastLine: "uploaded 1.37G",
       recognizer: "hint",
     });
-  });
-
-  it("ignores spaces around a template", () => {
-    const hint = compileCommandProgressHint({ template: " processed {done} ", total: 1900 });
-    if ("error" in hint) throw new Error(hint.error);
-    expect(
-      parseCommandProgress("processed 380", undefined, undefined, hint).progress,
-    ).toMatchObject({ current: 380, total: 1900, recognizer: "hint" });
   });
 
   // Templates exist so an agent can't hand the server's event loop a backtracking regex.
