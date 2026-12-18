@@ -4126,27 +4126,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runIds?: ReadonlyArray<RunId>,
   ) {
     const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-      turnItemTypes: ["user_message"],
+      turnItemTypes: ["user_message", "notification"],
       turnItemStatuses: ["pending"],
       ...(runIds === undefined ? {} : { turnItemRunIds: runIds }),
     });
-    const unread = turnItems.filter(isUnreadSteer);
+    // A steered system notice shows as a notification item, which does not name its message.
+    const noticeRunIds = [
+      ...new Set(
+        turnItems.flatMap((item) =>
+          item.type === "notification" && item.source.kind === "system" && item.runId !== null
+            ? [item.runId]
+            : [],
+        ),
+      ),
+    ];
+    const noticeIds =
+      noticeRunIds.length === 0
+        ? []
+        : (yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+            messageRunIds: noticeRunIds,
+          })).messages.flatMap((message) =>
+            message.role === "user" &&
+            message.notification?.source.kind === "system" &&
+            message.delegatedCompletion === undefined
+              ? [{ id: idAllocator.derive.userTurnItem({ messageId: message.id }), message }]
+              : [],
+          );
+    const unread = turnItems.flatMap((item) => {
+      if (isUnreadSteer(item) && item.type === "user_message") {
+        return [{ item, messageId: item.messageId }];
+      }
+      const notice =
+        item.type === "notification" ? noticeIds.find((n) => n.id === item.id) : undefined;
+      return notice === undefined ? [] : [{ item, messageId: notice.message.id }];
+    });
     if (unread.length === 0) return;
-    const messageIds = unread.flatMap((item) =>
-      item.type === "user_message" ? [item.messageId] : [],
-    );
+    const messageIds = unread.map(({ messageId }) => messageId);
     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
       messageIds,
     });
     const firstSteers = yield* effectOutbox.firstSteers(threadId, messageIds);
     const placed = [];
-    for (const item of unread) {
+    for (const { item, messageId } of unread) {
       const run = projection.runs.find((candidate) => candidate.id === item.runId);
       const message = projection.messages.find(
-        (candidate) =>
-          item.type === "user_message" &&
-          candidate.id === item.messageId &&
-          candidate.runId === item.runId,
+        (candidate) => candidate.id === messageId && candidate.runId === item.runId,
       );
       if (
         run === undefined ||
@@ -4158,6 +4182,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
       if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
+        // Like an unread delegated wake, a server notice is not the user's to resend.
+        if (item.type !== "user_message") continue;
         const now = yield* DateTime.now;
         yield* writeSystemEvents([
           {

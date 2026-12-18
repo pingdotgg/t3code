@@ -18,6 +18,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -1003,13 +1004,25 @@ export const ProviderEvents = {
       threadId,
       `steer ${input.status}${input.atPromptStart === true ? " at prompt start" : ""}`,
       Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
-        const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
-        const steer = turnItems.findLast(
-          (item) =>
+        const { turnItems, messages } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        // A steered notice shows as a notification item under its message's turn item id.
+        const steers = turnItems.flatMap((item) => {
+          if (
             item.type === "user_message" &&
-            (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
-        );
-        if (steer?.type !== "user_message" || steer.runId === null) {
+            (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+          ) {
+            return [{ ...item, messageId: item.messageId }];
+          }
+          const message =
+            item.type === "notification"
+              ? messages.find(
+                  (m) => IdAllocator.derive.userTurnItem({ messageId: m.id }) === item.id,
+                )
+              : undefined;
+          return message === undefined ? [] : [{ ...item, messageId: message.id }];
+        });
+        const steer = steers.at(-1);
+        if (steer === undefined || steer.runId === null) {
           return yield* new StepFailed({
             message: `Provider.steerUpdated: ${turn.threadId} has no steer`,
           });

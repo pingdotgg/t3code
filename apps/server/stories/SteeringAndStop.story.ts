@@ -302,6 +302,29 @@ describe("Spec: Steering & Completion Races", () => {
       Story.runs(t1, ["running"]),
     );
   });
+
+  it.effect("runs a steered server notice next when the turn ends without reading it", () => {
+    const t1 = Thread.ref("launch-notice-unread");
+    return story(
+      Story.runningTurn(t1, "long task"),
+      Story.when(
+        Thread.queue(t1, "launched thread ended", {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: {
+            source: { kind: "system" },
+            outcome: "completed",
+            summary: "Launched thread completed",
+          },
+        }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "launched thread ended" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "launched thread ended"),
+    );
+  });
 });
 
 describe("Spec: Thread Stop & Held Queues", () => {
