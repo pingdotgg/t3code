@@ -595,9 +595,15 @@ export function keybindingCommandOptions(
 ): ReadonlyArray<KeybindingCommand> {
   const commands = new Set<KeybindingCommand>(STATIC_KEYBINDING_COMMANDS);
   for (const binding of keybindings) commands.add(binding.command);
-  return [...commands].toSorted((left, right) =>
-    compareCommands(left, right, (command) => commandLabel(command, resolve)),
-  );
+  const labels = new Map<string, string>();
+  const label = (command: string) => {
+    const cached = labels.get(command);
+    if (cached !== undefined) return cached;
+    const text = commandLabel(command, resolve);
+    labels.set(command, text);
+    return text;
+  };
+  return [...commands].toSorted((left, right) => compareCommands(left, right, label));
 }
 
 export interface CommandShortcut {
