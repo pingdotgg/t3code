@@ -863,6 +863,7 @@ export const ScheduledTasksSettings = Html.component({
             ($.model.tasks?.gateScriptEnvironments.includes(draftEnvironment) ?? false),
           draftEnvironment !== undefined &&
             ($.model.tasks?.threadModeEnvironments.includes(draftEnvironment) ?? false),
+          $.model.tasks?.tasks.find((task) => task.id === draft.editingId)?.schedule.type,
         );
         // apps/web reports each problem as an error toast and keeps the form as it is.
         if ("problems" in result) {
