@@ -333,3 +333,43 @@ export function usageLimitLedger(pool: LimitPool, now: number) {
     .sort((a, b) => a.steps[0]!.at - b.steps[0]!.at)[0];
   return { rows, columns, next, ready: rows.filter((row) => row.ready).length };
 }
+
+/**
+ * Applies a saved key order while keeping unseen items in their natural order at the end
+ * and ignoring keys that no longer exist.
+ */
+export function orderBySavedKeys<T>(
+  items: readonly T[],
+  keyOf: (item: T) => string,
+  savedOrder: readonly string[],
+): T[] {
+  if (savedOrder.length === 0 || items.length <= 1) return [...items];
+  const rank = new Map<string, number>();
+  for (const key of savedOrder) {
+    if (!rank.has(key)) rank.set(key, rank.size);
+  }
+  return items
+    .map((item, index) => ({ item, index, order: rank.get(keyOf(item)) }))
+    .sort((left, right) => {
+      if (left.order !== undefined && right.order !== undefined) return left.order - right.order;
+      if (left.order !== undefined) return -1;
+      if (right.order !== undefined) return 1;
+      return left.index - right.index;
+    })
+    .map(({ item }) => item);
+}
+
+/** Moves `activeKey` to `overKey`'s slot within `currentKeys`, returning the new order. */
+export function moveKeyInOrder(
+  currentKeys: readonly string[],
+  activeKey: string,
+  overKey: string,
+): string[] {
+  const from = currentKeys.indexOf(activeKey);
+  const to = currentKeys.indexOf(overKey);
+  if (from === -1 || to === -1 || from === to) return [...currentKeys];
+  const next = [...currentKeys];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved!);
+  return next;
+}

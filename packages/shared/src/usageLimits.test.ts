@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { usageLimitLedger } from "./usageLimitLedger.ts";
+import { moveKeyInOrder, orderBySavedKeys, usageLimitLedger } from "./usageLimitLedger.ts";
 import {
   type LimitAccount,
   collectProviderUsageLimits,
@@ -1713,5 +1713,29 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("usage limits custom ordering", () => {
+  it("applies saved order, drops missing keys, and keeps unseen items in default order", () => {
+    const items = [{ id: "codex" }, { id: "claudeAgent" }, { id: "antigravity" }, { id: "cursor" }];
+    expect(
+      orderBySavedKeys(items, (item) => item.id, [
+        "antigravity",
+        "retired",
+        "codex",
+        "antigravity",
+      ]).map((item) => item.id),
+    ).toEqual(["antigravity", "codex", "claudeAgent", "cursor"]);
+  });
+
+  it("moves an item to the target slot without mutating the input", () => {
+    const current = ["codex", "claudeAgent", "antigravity"];
+    expect(moveKeyInOrder(current, "antigravity", "codex")).toEqual([
+      "antigravity",
+      "codex",
+      "claudeAgent",
+    ]);
+    expect(current).toEqual(["codex", "claudeAgent", "antigravity"]);
   });
 });

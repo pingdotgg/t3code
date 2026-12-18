@@ -1,6 +1,28 @@
+import {
+  closestCenter,
+  DndContext,
+  type DragEndEvent,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { type LimitPool, usageLimitDisplayPercent } from "@t3tools/shared/usageLimits";
-import type { LedgerCell, LedgerRow } from "@t3tools/shared/usageLimitLedger";
+import {
+  moveKeyInOrder,
+  orderBySavedKeys,
+  type LedgerCell,
+  type LedgerRow,
+} from "@t3tools/shared/usageLimitLedger";
 import {
   formatResetsIn,
   ledgerBalance,
@@ -11,15 +33,21 @@ import {
   ledgerTable,
 } from "@t3tools/shared/usageLimitsCopy";
 import { useGT, useMessages } from "gt-react";
-import { AlertTriangleIcon, LockKeyholeIcon, TrendingUpIcon } from "lucide-react";
-import type { CSSProperties } from "react";
+import { AlertTriangleIcon, GripVerticalIcon, LockKeyholeIcon, TrendingUpIcon } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
 
-import { useClientSettings } from "../../hooks/useSettings";
+import {
+  getClientSettings,
+  updateClientSettings,
+  useClientSettings,
+} from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ResetCredits, barColor } from "./UsageLimits";
+
+const EMPTY_ACCOUNT_ORDER: readonly string[] = [];
 
 function LimitValue({
   cell,
@@ -134,11 +162,13 @@ function AccountName({
   name,
   showPlan,
   showMachine,
+  dragHandle,
 }: {
   readonly row: LedgerRow;
   readonly name: string;
   readonly showPlan: boolean;
   readonly showMachine: boolean;
+  readonly dragHandle?: ReactNode;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -147,30 +177,135 @@ function AccountName({
   return (
     <div
       role="rowheader"
-      className="grid min-w-0 gap-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+      className="flex min-w-0 items-start gap-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"
     >
-      <span className="text-sm font-medium text-foreground">{name}</span>
-      {status !== "ready" && (
-        <span
-          className={cn(
-            status === "blocked" && "text-destructive",
-            status === "stale" && "text-info-foreground",
-          )}
-        >
-          {ledgerStatus(row, m)}
-        </span>
+      {dragHandle}
+      <div className="grid min-w-0 flex-1 gap-1">
+        <span className="text-sm font-medium text-foreground">{name}</span>
+        {status !== "ready" && (
+          <span
+            className={cn(
+              status === "blocked" && "text-destructive",
+              status === "stale" && "text-info-foreground",
+            )}
+          >
+            {ledgerStatus(row, m)}
+          </span>
+        )}
+        {showPlan && account.plan && <span>{account.plan}</span>}
+        {readings ? (
+          <span>
+            {gt`${{ count: readings.length }} machines`} ·{" "}
+            {gt`Latest from ${{ machine: ledgerSourceLabel(readings[0]!.label) }}`}
+          </span>
+        ) : showMachine ? (
+          <span>
+            {ledgerSourceLabel(account.environments[0]?.label ?? account.sourceLabel ?? "")}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+type LedgerField = ReturnType<typeof ledgerTable>["fields"][number];
+
+function SortableAccountRow({
+  row,
+  name,
+  fields,
+  credits,
+  used,
+  now,
+  color,
+  showPlan,
+  showMachine,
+  sortable,
+}: {
+  readonly row: LedgerRow;
+  readonly name: string;
+  readonly fields: readonly LedgerField[];
+  readonly credits: boolean;
+  readonly used: boolean;
+  readonly now: number;
+  readonly color: string;
+  readonly showPlan: boolean;
+  readonly showMachine: boolean;
+  readonly sortable: boolean;
+}) {
+  const gt = useGT();
+  const { account } = row;
+  const banked = account.limits.resetCredits;
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: account.key,
+    disabled: !sortable,
+  });
+  const style: CSSProperties = {
+    transform: CSS.Translate.toString(transform),
+    transition,
+  };
+  const dragHandle = sortable ? (
+    <button
+      type="button"
+      aria-label={gt`Reorder ${{ account: name }}`}
+      className="-ms-1 mt-0.5 flex size-4 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground/35 transition-colors group-hover/row:text-muted-foreground hover:text-foreground focus-visible:text-foreground active:cursor-grabbing"
+      {...attributes}
+      {...listeners}
+    >
+      <GripVerticalIcon className="size-3.5" aria-hidden="true" />
+    </button>
+  ) : null;
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      role="row"
+      className={cn(
+        "group/row col-span-full grid grid-cols-subgrid items-start gap-y-3 border-b border-border/70 py-3 last:border-b-0",
+        isDragging &&
+          "relative z-20 rounded-lg bg-card/95 px-2 shadow-sm ring-1 ring-border/70 ring-inset",
       )}
-      {showPlan && account.plan && <span>{account.plan}</span>}
-      {readings ? (
-        <span>
-          {gt`${{ count: readings.length }} machines`} ·{" "}
-          {gt`Latest from ${{ machine: ledgerSourceLabel(readings[0]!.label) }}`}
-        </span>
-      ) : showMachine ? (
-        <span>
-          {ledgerSourceLabel(account.environments[0]?.label ?? account.sourceLabel ?? "")}
-        </span>
-      ) : null}
+    >
+      <AccountName
+        row={row}
+        name={name}
+        showPlan={showPlan}
+        showMachine={showMachine}
+        dragHandle={dragHandle}
+      />
+      {fields.map(({ window, label, index }) => (
+        <LimitValue
+          key={`${window.kind}:${window.id}`}
+          cell={row.cells[index] ?? null}
+          label={label}
+          used={used}
+          now={now}
+          color={normalizeProviderAccentColor(account.accentColor) ?? color}
+          zeroCap={window.kind === "monthly" && Boolean(account.limits.zeroSpendCap)}
+        />
+      ))}
+      {credits && (
+        <div role="cell" className="min-w-0 text-xs text-muted-foreground empty:hidden">
+          {banked?.availableCount && account.redeem ? (
+            <>
+              <span className="@2xl/ledger:hidden">{gt`Reset credits`}</span>
+              <ResetCredits
+                key={JSON.stringify(account.redeem)}
+                ledgerLabel={`${name} · ${ledgerSourceLabel(account.redeem.label)}`}
+                environmentId={account.redeem.environmentId}
+                input={account.redeem.input}
+                credits={banked}
+                now={now}
+              />
+            </>
+          ) : banked?.availableCount ? (
+            <span>
+              {gt`Reset credits`} · {banked.availableCount}
+            </span>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }
@@ -179,15 +314,27 @@ export function UsageLimitLedger({
   pool,
   now,
   showMachine,
+  dragHandle,
 }: {
   readonly pool: LimitPool;
   readonly now: number;
   readonly showMachine: boolean;
+  readonly dragHandle?: ReactNode;
 }) {
   const gt = useGT();
   const m = useMessages();
   const used = useClientSettings((s) => s.usageLimitsShowUsed);
-  const { rows, fields, names } = ledgerTable(pool, now, m);
+  const savedAccountOrder = useClientSettings(
+    (s) => s.usageLimitsAccountOrder[pool.driver] ?? EMPTY_ACCOUNT_ORDER,
+  );
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const { rows: defaultRows, fields, names } = ledgerTable(pool, now, m);
+  const rows = orderBySavedKeys(defaultRows, (row) => row.account.key, savedAccountOrder);
+  const rowKeys = rows.map((row) => row.account.key);
+  const sortableRows = rows.length > 1;
   const label =
     pool.driver === "claudeAgent"
       ? "Claude Code"
@@ -201,8 +348,21 @@ export function UsageLimitLedger({
   const showPlan = rows.some(({ account }) => account.plan !== rows[0]?.account.plan);
   const credits = rows.some(({ account }) => account.limits.resetCredits?.availableCount);
   const count = fields.length + Number(credits);
+
+  const handleAccountDragEnd = (event: DragEndEvent) => {
+    if (event.over === null || event.active.id === event.over.id) return;
+    const nextOrder = moveKeyInOrder(rowKeys, String(event.active.id), String(event.over.id));
+    const currentMap = getClientSettings().usageLimitsAccountOrder;
+    updateClientSettings({
+      usageLimitsAccountOrder: {
+        ...currentMap,
+        [pool.driver]: nextOrder,
+      },
+    });
+  };
+
   return (
-    <section className={cn("min-w-0", count <= 4 && "@container/ledger")}>
+    <section className={cn("group/provider min-w-0", count <= 4 && "@container/ledger")}>
       <div
         role="table"
         aria-label={label}
@@ -219,6 +379,7 @@ export function UsageLimitLedger({
         >
           <div role="columnheader">
             <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+              {dragHandle}
               <ProviderInstanceIcon
                 driverKind={pool.driver}
                 displayName={label}
@@ -242,52 +403,30 @@ export function UsageLimitLedger({
             <div role="columnheader" className="hidden @2xl/ledger:block">{gt`Reset credits`}</div>
           )}
         </div>
-        {rows.map((row) => {
-          const { account } = row;
-          const name = names.get(account.key)!;
-          const banked = account.limits.resetCredits;
-          return (
-            <div
-              key={account.key}
-              role="row"
-              className="col-span-full grid grid-cols-subgrid items-start gap-y-3 border-b border-border/70 py-3 last:border-b-0"
-            >
-              <AccountName row={row} name={name} showPlan={showPlan} showMachine={showMachine} />
-              {fields.map(({ window, label, index }) => (
-                <LimitValue
-                  key={`${window.kind}:${window.id}`}
-                  cell={row.cells[index] ?? null}
-                  label={label}
-                  used={used}
-                  now={now}
-                  color={normalizeProviderAccentColor(account.accentColor) ?? color}
-                  zeroCap={window.kind === "monthly" && Boolean(account.limits.zeroSpendCap)}
-                />
-              ))}
-              {credits && (
-                <div role="cell" className="min-w-0 text-xs text-muted-foreground empty:hidden">
-                  {banked?.availableCount && account.redeem ? (
-                    <>
-                      <span className="@2xl/ledger:hidden">{gt`Reset credits`}</span>
-                      <ResetCredits
-                        key={JSON.stringify(account.redeem)}
-                        ledgerLabel={`${name} · ${ledgerSourceLabel(account.redeem.label)}`}
-                        environmentId={account.redeem.environmentId}
-                        input={account.redeem.input}
-                        credits={banked}
-                        now={now}
-                      />
-                    </>
-                  ) : banked?.availableCount ? (
-                    <span>
-                      {gt`Reset credits`} · {banked.availableCount}
-                    </span>
-                  ) : null}
-                </div>
-              )}
-            </div>
-          );
-        })}
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          modifiers={[restrictToVerticalAxis]}
+          onDragEnd={handleAccountDragEnd}
+        >
+          <SortableContext items={rowKeys} strategy={verticalListSortingStrategy}>
+            {rows.map((row) => (
+              <SortableAccountRow
+                key={row.account.key}
+                row={row}
+                name={names.get(row.account.key)!}
+                fields={fields}
+                credits={credits}
+                used={used}
+                now={now}
+                color={color}
+                showPlan={showPlan}
+                showMachine={showMachine}
+                sortable={sortableRows}
+              />
+            ))}
+          </SortableContext>
+        </DndContext>
       </div>
       {fields.map(({ description, window }) =>
         description ? (
