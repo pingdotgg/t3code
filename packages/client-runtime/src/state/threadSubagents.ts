@@ -637,6 +637,8 @@ export interface DeriveThreadSubagentsOverviewInput {
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly reopenedRemoteTaskIds?: ReadonlySet<NodeId> | undefined;
   readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
+  /** True once a settled family read backs `shells`, so a missing child shell means it is gone. */
+  readonly childShellsComplete?: boolean | undefined;
   readonly includeEarlier?: boolean | undefined;
   readonly focusedSettledLimit?: number | undefined;
   readonly earlierLimit?: number | undefined;
@@ -647,6 +649,7 @@ export interface DeriveThreadSubagentsOverviewInput {
 
 interface OverviewCacheEntry {
   readonly currentThreadId: ThreadId;
+  readonly childShellsComplete: boolean;
   readonly includeEarlier: boolean;
   readonly focusedSettledLimit: number;
   readonly earlierLimit: number;
@@ -679,6 +682,7 @@ export function deriveThreadSubagentsOverviewCached(
     entries = [];
     byShells.set(input.shells, entries);
   }
+  const childShellsComplete = input.childShellsComplete === true;
   const includeEarlier = input.includeEarlier ?? true;
   const focusedSettledLimit = Math.max(
     0,
@@ -694,6 +698,7 @@ export function deriveThreadSubagentsOverviewCached(
   const hit = entries.find(
     (entry) =>
       entry.currentThreadId === input.currentThreadId &&
+      entry.childShellsComplete === childShellsComplete &&
       entry.includeEarlier === includeEarlier &&
       entry.focusedSettledLimit === focusedSettledLimit &&
       entry.earlierLimit === earlierLimit &&
@@ -710,6 +715,7 @@ export function deriveThreadSubagentsOverviewCached(
   if (entries.length >= 8) entries.shift();
   entries.push({
     currentThreadId: input.currentThreadId,
+    childShellsComplete,
     includeEarlier,
     focusedSettledLimit,
     earlierLimit,
@@ -740,9 +746,25 @@ export function deriveThreadSubagentsOverview(
   const earlierLimit = includeEarlier
     ? Math.max(0, input.earlierLimit ?? Number.POSITIVE_INFINITY)
     : 0;
-  const isHidden = (threadId: ThreadId) => input.isThreadHidden?.(threadId) === true;
   const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
   const focusRunId = resolveFocusSubagentRunId(input.projection, eligible);
+  const latestByChildThread = selectLatestSubagentsByChildThread(eligible);
+  // Archived and deleted children leave the active shells, but the parent keeps its record. Only a
+  // settled family read proves absence; a live child stays, since its record can precede its shell.
+  const goneChildThreadIds = new Set<ThreadId>();
+  if (input.childShellsComplete === true) {
+    const shellIds = new Set(input.shells.map((shell) => shell.id));
+    for (const [childThreadId, subagent] of latestByChildThread) {
+      if (
+        !shellIds.has(childThreadId) &&
+        !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
+      ) {
+        goneChildThreadIds.add(childThreadId);
+      }
+    }
+  }
+  const isHidden = (threadId: ThreadId) =>
+    goneChildThreadIds.has(threadId) || input.isThreadHidden?.(threadId) === true;
 
   const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
   const childSubagentsByParentId = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
@@ -781,7 +803,6 @@ export function deriveThreadSubagentsOverview(
     }
   }
 
-  const latestByChildThread = selectLatestSubagentsByChildThread(eligible);
   const latestByRemoteKey = new Map<string, Subagent>();
   const threadlessNative: Subagent[] = [];
   for (const subagent of eligible) {

@@ -92,6 +92,7 @@ import {
   deriveThreadSubagentsOverviewCached,
   resolveThreadSubagentsPillSegment,
 } from "@t3tools/client-runtime/state/thread-subagents";
+import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
@@ -193,6 +194,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   threadEnvironment,
+  threadFamilies,
 } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadStreamHaptics } from "./threadStreamHaptics";
@@ -481,6 +483,9 @@ const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2T
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("mobile-thread-detail-running-subagents:empty"),
 );
+const EMPTY_FAMILY_ATOM = Atom.make(AsyncResult.initial<never, never>()).pipe(
+  Atom.withLabel("mobile-thread-detail-family:empty"),
+);
 
 /**
  * Isolated sibling that owns `isolatedTimelineVisibleTurnItemsAtom` and `buildThreadFeed` so
@@ -690,6 +695,12 @@ function ThreadDetailBody(
       : environmentThreadShells.quietThreadShellAtom(subagentsTarget),
     (shell) => shell?.runningSubagentCount ?? 0,
   );
+  const childShellsComplete = useAtomValue(
+    subagentsTarget === null
+      ? EMPTY_FAMILY_ATOM
+      : threadFamilies.familyAtom(subagentsTarget.environmentId, subagentsTarget.threadId),
+    (result) => threadFamilyRead(result) === "settled",
+  );
   const agentsOverview =
     subagentsTarget === null
       ? null
@@ -697,6 +708,7 @@ function ThreadDetailBody(
           currentThreadId: subagentsTarget.threadId,
           projection: subagentsSource,
           shells: descendantShells,
+          childShellsComplete,
           includeEarlier: false,
           resolve: messages,
           resolveKey: locale,

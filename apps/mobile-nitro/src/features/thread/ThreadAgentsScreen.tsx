@@ -14,6 +14,7 @@ import {
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
+import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import type {
   EnvironmentId,
   OrchestrationProjectShell,
@@ -81,6 +82,7 @@ const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
 > | null>(null);
 const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
+const EMPTY_FAMILY_ATOM = Atom.make(AsyncResult.initial<never, never>());
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom = Atom.make(
   new Map(),
@@ -419,11 +421,18 @@ export function useThreadActiveAgentCount(target: ScopedThreadRef | null): numbe
       : environmentThreadShells.quietThreadShellAtom(target),
     (shell) => shell?.runningSubagentCount ?? 0,
   );
+  const childShellsComplete = useAtomValue(
+    target === null
+      ? EMPTY_FAMILY_ATOM
+      : threadFamilies.familyAtom(target.environmentId, target.threadId),
+    (result) => threadFamilyRead(result) === "settled",
+  );
   if (target === null) return 0;
   const overview = deriveThreadSubagentsOverviewCached({
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
+    childShellsComplete,
     includeEarlier: false,
     resolve: m,
   });
@@ -452,6 +461,9 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   }));
 
   useMountThreadFamily(threadRef, "sheet");
+  const familyReadState = threadFamilyRead(
+    useAtomValue(threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId)),
+  );
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
@@ -486,11 +498,12 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         currentThreadId: threadRef.threadId,
         projection: subagentsSource,
         shells: descendantShells,
+        childShellsComplete: familyReadState === "settled",
         includeEarlier: earlierLimit > 0,
         earlierLimit: earlierLimit > 0 ? earlierLimit : undefined,
         resolve: m,
       }),
-    [descendantShells, earlierLimit, m, subagentsSource, threadRef.threadId],
+    [descendantShells, earlierLimit, familyReadState, m, subagentsSource, threadRef.threadId],
   );
   const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
   const reachSubagents = useMemo(
@@ -674,11 +687,16 @@ export function ThreadStatusPills(props: {
     environmentThreadShells.quietThreadShellAtom(props.threadRef),
     (shell) => shell?.runningSubagentCount ?? 0,
   );
+  const childShellsComplete = useAtomValue(
+    threadFamilies.familyAtom(props.threadRef.environmentId, props.threadRef.threadId),
+    (result) => threadFamilyRead(result) === "settled",
+  );
   const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
   const overview = deriveThreadSubagentsOverviewCached({
     currentThreadId: props.threadRef.threadId,
     projection: subagentsSource,
     shells: descendantShells,
+    childShellsComplete,
     includeEarlier: false,
     resolve: m,
   });
