@@ -23618,5 +23618,12 @@
   "401acee663bf3a5b": [["current"], " / ", ["total"], " ", ["noun"]],
   "78c45740060bef13": [["rate"], "/s"],
   "e6d8af93cfe4233b": [["current"], " hittills"],
-  "e3839d2f63269e20": [["current"], " ", ["noun"], " hittills"]
+  "e3839d2f63269e20": [["current"], " ", ["noun"], " hittills"],
+  "94c15716d01b9dbf": "objekt",
+  "3c34122d53208ba6": "deltan",
+  "fa9484d630d44c0d": "filer",
+  "1f900f92a93daeea": "paket",
+  "c305f788f1c4190e": "repliker",
+  "99637d76cf3fb8fb": "resurser",
+  "677cc33a3b58acce": "lager"
 }

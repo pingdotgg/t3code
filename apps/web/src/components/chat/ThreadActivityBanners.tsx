@@ -350,9 +350,10 @@ function backgroundWorkNowItem(
         </Fragment>
       ))
     ) : only ? (
-      (only.activity ?? (
+      (only.activity ??
+      (only.command ? (
         <CommandLastLine target={{ environmentId: input.environmentId, command: only.command }} />
-      ))
+      ) : null))
     ) : newest ? (
       <>
         {newest.label}: {newest.activity}

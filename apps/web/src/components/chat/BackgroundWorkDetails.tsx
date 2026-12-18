@@ -90,12 +90,15 @@ function buildBackgroundSections(
           ? gt({ context: "title of a background shell command" })`Command`
           : kindLabel(task.kind);
       // Rostered work is still live, even when its provider settled the row at launch.
+      // The roster names the item too, for a shell a child thread started outside this projection.
       const outputItemId =
         streamsOutput &&
         item?.type === "command_execution" &&
         (item.status === "running" || streamsBackground)
           ? item.id
-          : undefined;
+          : streamsBackground && item === undefined && task.kind === "command"
+            ? task.itemId
+            : undefined;
       const outputMode = item?.status === "running" ? undefined : ("background" as const);
       const agent = task.kind === "subagent" && item?.type === "subagent" ? item : undefined;
       const childThreadId =

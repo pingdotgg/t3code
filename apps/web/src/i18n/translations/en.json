@@ -23477,5 +23477,12 @@
   "401acee663bf3a5b": [["current"], " / ", ["total"], " ", ["noun"]],
   "78c45740060bef13": [["rate"], "/s"],
   "e6d8af93cfe4233b": [["current"], " so far"],
-  "e3839d2f63269e20": [["current"], " ", ["noun"], " so far"]
+  "e3839d2f63269e20": [["current"], " ", ["noun"], " so far"],
+  "94c15716d01b9dbf": "objects",
+  "3c34122d53208ba6": "deltas",
+  "fa9484d630d44c0d": "files",
+  "1f900f92a93daeea": "packages",
+  "c305f788f1c4190e": "replicas",
+  "99637d76cf3fb8fb": "resources",
+  "677cc33a3b58acce": "layers"
 }

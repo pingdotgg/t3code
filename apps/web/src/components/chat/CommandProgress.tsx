@@ -104,10 +104,26 @@ function percentText(fraction: number): string {
   return `${Math.floor(Math.round(fraction * 1000) / 10)}%`;
 }
 
+/** What the built-in recognizers count; an agent's hint names its own, in the agent's words. */
+const NOUNS = {
+  objects: msg({ context: "git objects counted in a progress line" })`objects`,
+  deltas: msg({ context: "git deltas counted in a progress line" })`deltas`,
+  files: msg({ context: "files counted in a progress line" })`files`,
+  packages: msg({ context: "packages counted in a progress line" })`packages`,
+  replicas: msg({ context: "Kubernetes replicas counted in a progress line" })`replicas`,
+  resources: msg({ context: "Terraform resources counted in a progress line" })`resources`,
+  layers: msg({ context: "image layers counted in a progress line" })`layers`,
+} as const;
+
 function useProgressMeta(progress: OrchestrationV2CommandProgress) {
   const gt = useGT();
+  const resolve = useMessages();
   const number = new Intl.NumberFormat(useLocale());
-  const { fraction, current, total, unit, noun, phase } = progress;
+  const { fraction, current, total, unit, phase } = progress;
+  const noun =
+    progress.noun !== undefined && Object.hasOwn(NOUNS, progress.noun)
+      ? resolve(NOUNS[progress.noun as keyof typeof NOUNS])
+      : progress.noun;
   const percent = fraction === undefined ? undefined : percentText(fraction);
   if (current !== undefined && isOpenCount(progress)) {
     const done =
