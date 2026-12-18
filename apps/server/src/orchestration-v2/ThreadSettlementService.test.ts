@@ -1,14 +1,32 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
-import type * as ProjectionStore from "./ProjectionStore.ts";
+import * as GitManager from "../git/GitManager.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
+import * as PendingSettleScripts from "./PendingSettleScripts.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
 
 const NOW_MS = Date.parse("2026-06-10T12:00:00.000Z");
@@ -464,4 +482,212 @@ describe("worktreeUsedByOtherThread", () => {
     const archivedParent = sibling("archived-parent", { archivedAt: at(-1) });
     expect(used([childOf(archivedParent.id)], [archivedParent])).toBe(false);
   });
+});
+
+function makeSharedWorktreeSettlementFixture(options: {
+  readonly commandWritten: Effect.Effect<boolean>;
+  readonly onRun?: (threadId: ThreadId, callCount: number) => Effect.Effect<void>;
+  readonly onSettle?: (threadId: ThreadId, settledAt: DateTime.Utc) => Effect.Effect<void>;
+}) {
+  return Effect.gen(function* () {
+    const worktreePath = "/tmp/shared-worktree";
+    const settledAt = at(-1_000);
+    const first = shell({
+      id: ThreadId.make("thread-1"),
+      worktreePath,
+      settledOverride: "settled",
+      settledAt,
+    });
+    const second = shell({
+      id: ThreadId.make("thread-2"),
+      worktreePath,
+      settledOverride: "settled",
+      settledAt,
+    });
+    const threads = new Map<ThreadId, SettlementShell>([
+      [first.id, first],
+      [second.id, second],
+    ]);
+    const queued = new Map<ThreadId, string>([
+      [first.id, DateTime.formatIso(settledAt)],
+      [second.id, DateTime.formatIso(settledAt)],
+    ]);
+    const settled: ThreadId[] = [];
+    const calls: ThreadId[] = [];
+    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+    const pending: PendingSettleScripts.PendingSettleScripts["Service"] = {
+      has: (threadId) => queued.has(threadId),
+      isQueued: (threadId, ts) => queued.get(threadId) === DateTime.formatIso(ts),
+      track: () => (effect) => effect,
+      unstarted: [
+        { threadId: first.id, settledAt },
+        { threadId: second.id, settledAt },
+      ],
+      enqueue: (threadId, ts) =>
+        Effect.sync(() => {
+          queued.set(threadId, DateTime.formatIso(ts));
+          return true;
+        }),
+      settle: (threadId, ts) =>
+        Effect.sync(() => {
+          const iso = DateTime.formatIso(ts);
+          if (queued.get(threadId) === iso) queued.delete(threadId);
+          settled.push(threadId);
+        }).pipe(Effect.andThen(options.onSettle?.(threadId, ts) ?? Effect.void)),
+      isPersisted: (threadId) => Effect.sync(() => queued.has(threadId)),
+    };
+
+    const service = yield* ThreadSettlementService.make.pipe(
+      Effect.provideService(Orchestrator.OrchestratorV2, {
+        streamDomainEvents: Stream.fromQueue(events),
+      } as unknown as Orchestrator.OrchestratorV2["Service"]),
+      Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+        getThread: (threadId: ThreadId) => {
+          const found = threads.get(threadId);
+          if (!found) {
+            return Effect.fail(
+              new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }),
+            );
+          }
+          return Effect.succeed(found);
+        },
+        getShellSnapshot: () =>
+          Effect.succeed({
+            threads: [first, second],
+            archivedThreads: [],
+          }),
+        getSettlementCandidates: () => Effect.succeed([]),
+      } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+      Effect.provideService(ProjectStore.ProjectStoreV2, {
+        listShells: () => Effect.succeed([]),
+      } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+      Effect.provideService(ServerSettings.ServerSettingsService, {
+        getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        subscribeChanges: Effect.succeed(Stream.empty),
+      } as unknown as ServerSettings.ServerSettingsService["Service"]),
+      Effect.provideService(
+        GitManager.GitManager,
+        {} as unknown as GitManager.GitManager["Service"],
+      ),
+      Effect.provideService(PullRequestService.PullRequestService, {
+        subscribeMerges: Effect.succeed(Stream.empty),
+        subscribeRefreshes: Stream.empty,
+      } as unknown as PullRequestService.PullRequestService["Service"]),
+      Effect.provideService(
+        RepositoryIdentityResolver.RepositoryIdentityResolver,
+        {} as unknown as RepositoryIdentityResolver.RepositoryIdentityResolver["Service"],
+      ),
+      Effect.provideService(
+        SecureRandom.SecureRandom,
+        {} as unknown as SecureRandom.SecureRandom["Service"],
+      ),
+      Effect.provideService(FileSystem.FileSystem, {
+        exists: () => Effect.succeed(true),
+      } as unknown as FileSystem.FileSystem),
+      Effect.provideService(Path.Path, {} as unknown as Path.Path),
+      Effect.provideService(TerminalManager.TerminalManager, {
+        closeOnSettle: () => Effect.void,
+      } as unknown as TerminalManager.TerminalManager["Service"]),
+      Effect.provideService(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
+        runForThread: (input: { readonly threadId: ThreadId }) =>
+          Effect.sync(() => {
+            calls.push(input.threadId);
+            return calls.length;
+          }).pipe(
+            Effect.tap((count) => options.onRun?.(input.threadId, count) ?? Effect.void),
+            Effect.as({
+              status: "started" as const,
+              scriptId: "settle",
+              scriptName: "Settle",
+              scriptCommand: "echo settle",
+              terminalId: `term-${input.threadId}`,
+              cwd: worktreePath,
+              async: true,
+              completion: Effect.void,
+              commandWritten: options.commandWritten,
+            }),
+          ),
+      } as unknown as ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]),
+      Effect.provideService(PendingSettleScripts.PendingSettleScripts, pending),
+    );
+
+    yield* service.start();
+    return { first, second, settledAt, calls, settled, queued, events };
+  });
+}
+
+describe("runSettleScript", () => {
+  it.effect(
+    "does not run a second settle script on a shared worktree while commandWritten is pending",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const commandWrittenGate = yield* Deferred.make<boolean>();
+          const firstStarted = yield* Deferred.make<void>();
+          const allSettled = yield* Deferred.make<void>();
+          const settledSet = new Set<ThreadId>();
+          const fixture = yield* makeSharedWorktreeSettlementFixture({
+            commandWritten: Deferred.await(commandWrittenGate),
+            onRun: (_threadId, count) =>
+              count === 1
+                ? Deferred.succeed(firstStarted, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+            onSettle: (threadId) =>
+              Effect.suspend(() => {
+                settledSet.add(threadId);
+                return settledSet.size === 2
+                  ? Deferred.succeed(allSettled, undefined).pipe(Effect.asVoid)
+                  : Effect.void;
+              }),
+          });
+
+          yield* Deferred.await(firstStarted);
+          // Let thread-1 release settleScriptSlot and thread-2 run through the slot check.
+          for (let i = 0; i < 25; i += 1) yield* Effect.yieldNow;
+          expect(fixture.calls).toEqual([fixture.first.id]);
+
+          yield* Deferred.succeed(commandWrittenGate, true);
+          yield* Deferred.await(allSettled);
+          expect(fixture.calls).toEqual([fixture.first.id]);
+          expect(fixture.queued.size).toBe(0);
+          expect(fixture.settled).toContain(fixture.first.id);
+          expect(fixture.settled).toContain(fixture.second.id);
+        }),
+      ),
+  );
+
+  it.effect(
+    "reverts covered siblings when commandWritten resolves to false so a later settlement retries",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const commandWrittenGate = yield* Deferred.make<boolean>();
+          const firstStarted = yield* Deferred.make<void>();
+          const retried = yield* Deferred.make<void>();
+          const fixture = yield* makeSharedWorktreeSettlementFixture({
+            commandWritten: Deferred.await(commandWrittenGate),
+            onRun: (_threadId, count) =>
+              count === 1
+                ? Deferred.succeed(firstStarted, undefined).pipe(Effect.asVoid)
+                : Deferred.succeed(retried, undefined).pipe(Effect.asVoid),
+          });
+
+          yield* Deferred.await(firstStarted);
+          for (let i = 0; i < 25; i += 1) yield* Effect.yieldNow;
+          expect(fixture.calls).toEqual([fixture.first.id]);
+
+          yield* Deferred.succeed(commandWrittenGate, false);
+          for (let i = 0; i < 25; i += 1) yield* Effect.yieldNow;
+          expect(fixture.settled).toEqual([]);
+          expect(fixture.queued.size).toBe(2);
+
+          yield* Queue.offer(fixture.events, {
+            type: "thread.settled",
+            threadId: fixture.second.id,
+          } as unknown as OrchestrationV2DomainEvent);
+          yield* Deferred.await(retried);
+          expect(fixture.calls).toEqual([fixture.first.id, fixture.second.id]);
+        }),
+      ),
+  );
 });
