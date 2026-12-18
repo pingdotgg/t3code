@@ -2639,8 +2639,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // from another Git process's. So the download goes to a directory only this fetch writes to,
     // named like Git's own quarantine so `git gc` prunes one a crash left. Refs must not point at
     // objects the repository does not hold yet.
+    const directoryInRepository = fileSystem.makeTempDirectory({
+      directory: objectsPath,
+      prefix: "tmp_objdir-t3code-",
+    });
+    // Dropbox on macOS restores a directory deleted from the repository, so each poll left one
+    // behind. Adopting links or renames files, which needs one volume and keeps the file's group.
+    const directoryOutsideRepository = Effect.gen(function* () {
+      const directory = yield* fileSystem.makeTempDirectory({ prefix: "tmp_objdir-t3code-" });
+      const adoptable = yield* Effect.all([
+        fileSystem.stat(directory),
+        fileSystem.stat(objectsPath),
+      ]).pipe(
+        Effect.map(
+          ([from, to]) =>
+            from.dev === to.dev && Option.getOrNull(from.gid) === Option.getOrNull(to.gid),
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+      if (adoptable) return directory;
+      yield* fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore);
+      return yield* directoryInRepository;
+    }).pipe(Effect.catch(() => directoryInRepository));
     const isolatedFetch = Effect.acquireUseRelease(
-      fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" }),
+      hostPlatform === "darwin" ? directoryOutsideRepository : directoryInRepository,
       Effect.fnUntraced(function* (privateObjects) {
         const sshEnv = yield* statusFetchSshEnv(fetchCwd, gitCommonDir);
         const refreshEnv = yield* upstreamRefreshEnvironment;
@@ -2692,11 +2714,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "cat >/dev/null",
               `cd ${quoted(privateObjects)} || exit 1`,
               // A pack's index goes last: Git reads a pack as soon as it sees the index. A link or
-              // copy, not a rename: Git for Windows may still hold the file open.
+              // copy, not a rename: Git for Windows may still hold the file open. `$$` keeps
+              // concurrent fetches of one pack from sharing a partial copy.
               "for f in pack/pack-*.pack pack/pack-*.rev pack/pack-*.promisor [0-9a-f][0-9a-f]/* pack/pack-*.idx; do",
               '  test -f "$f" || continue',
               `  test -e ${target}/"$f" && continue`,
-              `  t=${target}/"\${f%/*}/tmp_t3code_\${f##*/}"`,
+              `  t=${target}/"\${f%/*}/tmp_t3code_$$_\${f##*/}"`,
               `  mkdir -p ${target}/"\${f%/*}" || exit 1`,
               `  ln "$f" ${target}/"$f" 2>/dev/null || { cp "$f" "$t" && mv "$t" ${target}/"$f"; } || exit 1`,
               "done",

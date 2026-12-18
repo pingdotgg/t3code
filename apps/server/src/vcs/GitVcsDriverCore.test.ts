@@ -1100,6 +1100,36 @@ describe("pullCurrentBranch", () => {
     };
   });
 
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "keeps a background fetch's object directory out of the repository on macOS",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { cwd, remoteHead } = yield* cloneBehindRemote;
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const objectDirectories: string[] = [];
+          const spawner = ChildProcessSpawner.make((command) => {
+            const directory = ChildProcess.isStandardCommand(command)
+              ? command.options.env?.GIT_OBJECT_DIRECTORY
+              : undefined;
+            if (typeof directory === "string")
+              objectDirectories.push(NodeFS.realpathSync(directory));
+            return delegate.spawn(command);
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(HostProcess.Platform, "darwin"),
+          );
+          yield* driver.statusDetailsRemote(cwd);
+
+          assert.isNotEmpty(objectDirectories);
+          const repository = NodeFS.realpathSync(cwd) + NodePath.sep;
+          assert.isEmpty(objectDirectories.filter((directory) => directory.startsWith(repository)));
+          assert.equal(yield* git(cwd, ["rev-parse", "@{upstream}^{commit}"]), remoteHead);
+        }),
+      ).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("resolves a status waiter when Pull claims its queued fetch", () =>
     Effect.scoped(
       Effect.gen(function* () {
