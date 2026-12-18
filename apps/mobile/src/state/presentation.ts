@@ -7,7 +7,7 @@ import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
 } from "@t3tools/client-runtime/state/presentation";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ServerConfig, UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -34,6 +34,24 @@ export const threadListEnvironmentsAtom = createThreadListEnvironmentsAtom(
 const EMPTY_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<EnvironmentPresentation | null>(null).pipe(
   Atom.withLabel("mobile-environment-presentation:empty"),
 );
+
+const EMPTY_USAGE_LIMIT_SOURCES_ATOM = Atom.make<UsageLimitSourceSnapshots>([]).pipe(
+  Atom.withLabel("mobile-usage-limit-sources:empty"),
+);
+
+/** The config with the hubs other connected environments read for its instances. */
+export function useUsageLimitConfig(serverConfig: ServerConfig | null) {
+  const usageLimitSources = useAtomValue(
+    serverConfig === null
+      ? EMPTY_USAGE_LIMIT_SOURCES_ATOM
+      : environmentPresentations.usageLimitSourcesAtom(serverConfig.environment.environmentId),
+  );
+  // The atom only appends hubs, so an equal length means nothing was added.
+  return serverConfig === null ||
+    usageLimitSources.length === (serverConfig.usageLimitSources?.length ?? 0)
+    ? serverConfig
+    : { ...serverConfig, usageLimitSources };
+}
 
 export function useEnvironmentPresentation(environmentId: EnvironmentId | null) {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);

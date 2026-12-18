@@ -7,7 +7,12 @@ import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
 } from "@t3tools/client-runtime/state/presentation";
-import type { EnvironmentId, HostPressure, ServerConfig } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  HostPressure,
+  ServerConfig,
+  UsageLimitSourceSnapshots,
+} from "@t3tools/contracts";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
@@ -106,6 +111,18 @@ export const environmentUnreachableAtom = Atom.family((environmentId: Environmen
 const EMPTY_ENVIRONMENT_CONNECTION_ATOM = Atom.make<EnvironmentConnectionPresentation | null>(
   null,
 ).pipe(Atom.withLabel("web-environment-connection:empty"));
+
+const EMPTY_USAGE_LIMIT_SOURCES_ATOM = Atom.make<UsageLimitSourceSnapshots>([]).pipe(
+  Atom.withLabel("web-usage-limit-sources:empty"),
+);
+
+export function useUsageLimitSources(environmentId: EnvironmentId | undefined) {
+  return useAtomValue(
+    environmentId === undefined
+      ? EMPTY_USAGE_LIMIT_SOURCES_ATOM
+      : environmentPresentations.usageLimitSourcesAtom(environmentId),
+  );
+}
 
 export function useEnvironmentPresentation(environmentId: EnvironmentId | null) {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);

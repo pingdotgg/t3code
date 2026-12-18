@@ -1078,6 +1078,47 @@ export function instanceHubs(
   return endpoint === undefined ? [] : sources.filter((source) => source.origin === endpoint);
 }
 
+// Source ids are that environment's, so only it can redeem the hub's credits.
+const withoutCredits = new WeakMap<UsageLimitSourceSnapshot, UsageLimitSourceSnapshot>();
+function readOnlyHub(source: UsageLimitSourceSnapshot): UsageLimitSourceSnapshot {
+  let copy = withoutCredits.get(source);
+  if (copy === undefined) {
+    copy = {
+      ...source,
+      accounts: source.accounts.map(
+        ({ usageLimits: { resetCredits: _, ...usageLimits }, ...account }) => ({
+          ...account,
+          usageLimits,
+        }),
+      ),
+    };
+    withoutCredits.set(source, copy);
+  }
+  return copy;
+}
+
+/** Adds the hubs other environments read at a remote `endpoints` entry this environment does not read. */
+export function withRemoteHubs(
+  sources: UsageLimitSourceSnapshots,
+  environmentId: EnvironmentId,
+  endpoints: ReadonlySet<string>,
+  presentations: LimitPresentations,
+): UsageLimitSourceSnapshots {
+  const seen = new Set(sources.map((source) => source.endpoint));
+  const remote: UsageLimitSourceSnapshot[] = [];
+  for (const [id, presentation] of presentations) {
+    if (id === environmentId) continue;
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (source.origin === undefined || !endpoints.has(source.origin)) continue;
+      if (seen.has(source.endpoint)) continue;
+      if (hubIdentity(id, source) !== source.endpoint) continue;
+      seen.add(source.endpoint);
+      remote.push(readOnlyHub(source));
+    }
+  }
+  return remote.length === 0 ? sources : [...sources, ...remote];
+}
+
 /** The hub accounts that serve a model: those that list it, else every account of the driver. */
 export function hubRoutes(
   sources: UsageLimitSourceSnapshots,

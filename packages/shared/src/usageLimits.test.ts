@@ -23,6 +23,7 @@ import {
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
+  withRemoteHubs,
 } from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
@@ -1286,6 +1287,79 @@ describe("/usage-limits", () => {
     ]);
     expect(mixed[2]).toBe(unrelated);
     expect(mixed[3]).toBe(disabled);
+  });
+});
+
+describe("withRemoteHubs", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const limits = { checkedAt: "2026-09-03T11:00:00.000Z", windows: [window] };
+  const hubAt = (endpoint: string) => ({
+    id: UsageLimitSourceId.make("hub"),
+    kind: "cliproxy" as const,
+    label: "Accounts",
+    origin: endpoint,
+    endpoint,
+    checkedAt: limits.checkedAt,
+    accounts: [
+      {
+        id: "pool",
+        driver: ProviderDriverKind.make("codex"),
+        usageLimits: { ...limits, resetCredits: { availableCount: 1, nextCreditId: "credit" } },
+      },
+    ],
+  });
+  const routed = (endpoint: string) =>
+    provider({
+      usageLimits: {
+        checkedAt: limits.checkedAt,
+        windows: [],
+        unavailable: { reason: "unsupported" },
+      },
+      auth: { status: "authenticated", type: "customEndpoint", endpoint },
+    });
+  const shown = (
+    endpoint: string,
+    localSources: ReturnType<typeof hubAt>[],
+    remoteSources: ReturnType<typeof hubAt>[],
+  ) => {
+    const presentations = new Map([
+      [
+        local,
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: { providers: [], usageLimitSources: localSources },
+        },
+      ],
+      [
+        remote,
+        {
+          entry: { target: { label: "Remote" } },
+          serverConfig: { providers: [], usageLimitSources: remoteSources },
+        },
+      ],
+    ]);
+    const selected = routed(endpoint);
+    return collectProviderUsageLimits(
+      selected.instanceId,
+      [selected],
+      withRemoteHubs(localSources, local, new Set([endpoint]), presentations),
+      now,
+    )?.accounts.map((account) => [account.id, account.resetCreditInput ?? null]);
+  };
+
+  it("reads another environment's hub at this instance's remote endpoint, once", () => {
+    const proxy = "https://proxy.example.com";
+    // Only the environment that reads the hub can redeem its credits.
+    expect(shown(proxy, [], [hubAt(proxy)])).toEqual([["hub:pool", null]]);
+    expect(shown(proxy, [hubAt(proxy)], [hubAt(proxy)])).toEqual([
+      ["hub:pool", { sourceId: "hub", accountId: "pool", creditId: "credit" }],
+    ]);
+  });
+
+  it("ignores another machine's loopback hub", () => {
+    const loopback = "http://127.0.0.1:8317";
+    expect(shown(loopback, [], [hubAt(loopback)])).toEqual([["codex", { instanceId: "codex" }]]);
   });
 });
 
