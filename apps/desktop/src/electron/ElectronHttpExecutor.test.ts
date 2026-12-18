@@ -74,8 +74,7 @@ function startDownload(onDisk: string, release = RELEASE) {
     ]);
     return request as { request: FakeRequest; headers: Record<string, string> };
   };
-  // The first request answers 200 and writes `body` to the file, then stalls before the end.
-  const stallAfterWriting = async (body: string) => {
+  const interruptAfterWriting = async (body: string, error?: string) => {
     const [{ request }] = await first;
     const response = startResponse(request, 200, { "content-length": String(release.length) });
     const fileOut = createWriteStream.mock.results[0]!.value as NodeFS.WriteStream;
@@ -84,7 +83,11 @@ function startDownload(onDisk: string, release = RELEASE) {
     await committed;
     const closed = NodeEvents.EventEmitter.once(fileOut, "close");
     const retry = nextRequest();
-    await vi.advanceTimersByTimeAsync(60_000);
+    if (error) {
+      response.emit("error", new Error(error));
+    } else {
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
     await closed;
     await vi.advanceTimersByTimeAsync(2_000);
     return retry;
@@ -93,7 +96,7 @@ function startDownload(onDisk: string, release = RELEASE) {
     destination,
     first,
     nextRequest,
-    stallAfterWriting,
+    interruptAfterWriting,
     result,
     cancel: () => cancellationToken.cancel(),
     // Resolves once the file is open for its digest check, before any of it is read.
@@ -171,20 +174,33 @@ describe("ElectronHttpExecutor idle timeout", () => {
   it.each([
     {
       name: "resumes a stalled download from the bytes already written",
-      written: PREFIX,
+      error: undefined,
       retry: { status: 206, headers: { "content-range": RESUMED_RANGE }, body: "world" },
     },
-  ])("$name", async ({ written, retry: { status, headers, body } }) => {
+    {
+      name: "resumes after Electron closes the connection mid-download",
+      error: "net::ERR_CONNECTION_CLOSED",
+      retry: { status: 206, headers: { "content-range": RESUMED_RANGE }, body: "world" },
+    },
+    {
+      name: "replaces partial bytes when the server ignores Range after a reset",
+      error: "net::ERR_CONNECTION_RESET",
+      retry: { status: 200, headers: {}, body: LARGE_RELEASE },
+    },
+  ])("$name", async ({ error, retry: { status, headers, body } }) => {
     using download = startDownload("", LARGE_RELEASE);
 
-    const { request: unanswered, headers: first } = await download.stallAfterWriting(written);
-    expect(first.Range).toBe(`bytes=${written.length}-`);
+    const { request: unanswered, headers: first } = await download.interruptAfterWriting(
+      PREFIX,
+      error,
+    );
+    expect(first.Range).toBe(`bytes=${PREFIX.length}-`);
     // A retry that fails before any response still resumes after the bytes the first one wrote.
     const retry = download.nextRequest();
     unanswered.emit("error", new Error("net::ERR_TIMED_OUT"));
     await vi.advanceTimersByTimeAsync(4_000);
     const { request, headers: second } = await retry;
-    expect(second.Range).toBe(`bytes=${written.length}-`);
+    expect(second.Range).toBe(`bytes=${PREFIX.length}-`);
     respond(request, status, headers, body);
 
     await expect(download.result).resolves.toBe(download.destination);
@@ -194,7 +210,7 @@ describe("ElectronHttpExecutor idle timeout", () => {
   it("fails a resumed download whose earlier bytes do not match the release", async () => {
     using download = startDownload("", LARGE_RELEASE);
 
-    const { request } = await download.stallAfterWriting(`b${PREFIX.slice(1)}`);
+    const { request } = await download.interruptAfterWriting(`b${PREFIX.slice(1)}`);
     respond(request, 206, { "content-range": RESUMED_RANGE }, "world");
 
     await expect(download.result).rejects.toMatchObject({ code: "ERR_CHECKSUM_MISMATCH" });
