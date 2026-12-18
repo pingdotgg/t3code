@@ -85,6 +85,7 @@ describe("DocumentText", () => {
           "OEBPS/chart.xhtml":
             '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:s="http://www.w3.org/2000/svg"><head><title>Routes</title></head><body>' +
             "<p>Price: <s:svg><s:text>$</s:text></s:svg>5</p>" +
+            '<div><s:svg viewBox="0 0 200 40"><s:text x="12" y="25">34</s:text><s:text x="72" y="25">12</s:text></s:svg></div>' +
             '<figure><s:svg viewBox="0 0 200 70"><s:svg width="90" height="40"><s:text x="12" y="25">56</s:text><s:text x="72" y="25">78</s:text></s:svg><s:svg style="display:none!important"><s:text>hidden port</s:text></s:svg><s:g><s:text x="120" y="55">90</s:text></s:g></s:svg></figure></body></html>',
           "OEBPS/map.svg":
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 70">' +
@@ -93,14 +94,15 @@ describe("DocumentText", () => {
             '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="chart.xhtml">Routes</a></li><li><a href="map.svg">Piers</a></li></ol></nav></body></html>',
         });
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        const expected = "## Chapter 1\nPrice: $5\n56\n78\n90\n\n## Chapter 2\n12\n34\n56\n78";
+        const expected =
+          "## Chapter 1\nPrice: $5\n34\n12\n56\n78\n90\n\n## Chapter 2\n12\n34\n56\n78";
         const extracted = yield* Effect.promise(() => extractDocumentText(path, ".epub"));
         expect(extracted).toBe(expected);
-        NodeFS.writeFileSync(path + "-v10.txt", "Price: $5\n5678\n1234");
+        NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v15.txt");
-        expect(NodeFS.readFileSync(path + "-v15.txt", "utf8")).toBe(expected);
-        expect(attachmentStoragePaths(path)).toContain(path + "-v10.txt");
+        expect(yield* documents.ensure(path)).toBe(path + "-v16.txt");
+        expect(NodeFS.readFileSync(path + "-v16.txt", "utf8")).toBe(expected);
+        expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
 
@@ -1071,7 +1073,7 @@ describe("DocumentText", () => {
                 : item.ext === "pptx"
                   ? path + "-v21.txt"
                   : item.ext === "epub"
-                    ? path + "-v15.txt"
+                    ? path + "-v16.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);

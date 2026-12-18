@@ -1589,11 +1589,7 @@ function xml(
       namespaceOf(tag.name, [...stack, node]) === SVG_NS
     )
       node.epubSvgText = true;
-    if (
-      node.epubSvg &&
-      !stack.some((ancestor) => ancestor.epubSvg) &&
-      (stack.length === 1 || stack.some((ancestor) => ancestor.name === "figure"))
-    ) {
+    if (node.epubSvg && !stack.some((ancestor) => ancestor.epubSvg)) {
       // Walk the illustration once so nested SVGs share its label order.
       let hasPrevious = false;
       for (const label of all(node, "text", [...HIDDEN, "defs"])) {
