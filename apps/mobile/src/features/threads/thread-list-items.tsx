@@ -1330,6 +1330,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   ) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
+  readonly onNewThreadInProject: (project: EnvironmentProject) => void;
   readonly onRenameThread: (thread: EnvironmentThreadShell) => void;
   readonly onRegenerateThreadTitle: (thread: EnvironmentThreadShell) => void;
   readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -1384,6 +1385,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     onRenameThread,
     onRegenerateThreadTitle,
     onNewThreadOnBranch,
+    onNewThreadInProject,
     onSettleThread,
     onSnoozeThread,
     onUnsnoozeThread,
@@ -1701,6 +1703,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
+  const newThreadProject =
+    canOperateThread &&
+    props.project !== null &&
+    !props.project.isScratch &&
+    props.project.archivedAt == null
+      ? props.project
+      : null;
   const groupMenuItems = useMemo<MenuAction[]>(() => {
     if (props.canGroupThreads !== true) return [];
     const joinable = (props.threadGroups ?? []).filter((group) => group.id !== thread.group?.id);
@@ -1774,6 +1783,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         title: gt({ context: "verb, thread action" })`Rename`,
         image: "square.and.pencil",
       },
+      ...(newThreadProject
+        ? [
+            {
+              id: "new-thread-in-project",
+              title: gt`New thread in ${{ project: newThreadProject.title }}`,
+              image: "plus.bubble",
+            },
+          ]
+        : []),
     ];
     // iOS MenuView encodes only three menu levels, so More > Organize > group
     // submenu would lose its children there.
@@ -1907,6 +1925,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     canContinueElsewhere,
     canMoveWorkspace,
     canTurnIntoProject,
+    newThreadProject,
     groupMenuItems,
     onStartMultiSelect,
     thread.runtime,
@@ -1927,6 +1946,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "select") {
         onStartMultiSelect?.(thread);
         return;
+      }
+      if (nativeEvent.event === "new-thread-in-project" && newThreadProject) {
+        onNewThreadInProject(newThreadProject);
       }
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
       if (nativeEvent.event === "group:new") addThreadToNewGroup(thread, m);
@@ -2015,6 +2037,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     [
       gt,
       m,
+      newThreadProject,
+      onNewThreadInProject,
       onNewThreadOnBranch,
       onStartMultiSelect,
       thread,
