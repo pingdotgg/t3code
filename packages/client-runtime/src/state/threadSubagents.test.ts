@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
+  hasAnyThreadSubagents,
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
 } from "./threadSubagents.ts";
@@ -601,5 +602,63 @@ describe("deriveThreadSubagentsOverview", () => {
     });
     expect(overview.primaryRows.map((row) => row.childThreadId)).toEqual(["child-turn-2"]);
     expect(overview.earlierCount).toBe(1);
+  });
+});
+
+describe("hasAnyThreadSubagents", () => {
+  const parentId = ThreadId.make("thread-1");
+
+  it("reports a settled delegated child as present when its shell is in a settled family read", () => {
+    const childId = ThreadId.make("child-kept");
+    const runs = [run("run-1", "completed")];
+    const subagents = [subagent({ id: "kept", childThreadId: childId, status: "completed" })];
+    const shells = [
+      {
+        id: childId,
+        status: "idle",
+        activityRunStatus: null,
+        lineage: {
+          rootThreadId: parentId,
+          parentThreadId: parentId,
+          relationshipToParent: "subagent",
+        },
+        updatedAt: at("2026-06-20T00:00:10.000Z"),
+        createdAt: at("2026-06-20T00:00:00.000Z"),
+      },
+    ] as unknown as ReadonlyArray<OrchestrationV2ThreadShell>;
+
+    expect(
+      hasAnyThreadSubagents({
+        currentThreadId: parentId,
+        projection: { runs, subagents },
+        shells,
+        childShellsComplete: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("reports no subagents when the only settled delegated child is absent from a settled family read", () => {
+    const archivedId = ThreadId.make("child-archived");
+    const runs = [run("run-1", "completed")];
+    const subagents = [
+      subagent({ id: "archived", childThreadId: archivedId, status: "completed" }),
+    ];
+
+    expect(
+      hasAnyThreadSubagents({
+        currentThreadId: parentId,
+        projection: { runs, subagents },
+        shells: [],
+        childShellsComplete: false,
+      }),
+    ).toBe(true);
+    expect(
+      hasAnyThreadSubagents({
+        currentThreadId: parentId,
+        projection: { runs, subagents },
+        shells: [],
+        childShellsComplete: true,
+      }),
+    ).toBe(false);
   });
 });
