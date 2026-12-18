@@ -34,6 +34,8 @@ import {
 } from "../desktop/speech/dictation.ts";
 import {
   MountOwnerVoiceLevel,
+  VOICE_LEVEL_PILL_METER,
+  VOICE_LEVEL_PILL_SURFACE,
   QUIET_NO_SPEECH_MS,
   stopGlyph,
   VoiceErrorPill,
@@ -544,7 +546,10 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
       .children(
         h.div
           .class(
-            "pointer-events-auto flex max-w-full items-center gap-1 rounded-full bg-popover p-0.5 shadow-lg/5 ring-1 ring-border [-webkit-app-region:no-drag]",
+            VOICE_LEVEL_PILL_SURFACE,
+            "pointer-events-auto flex max-w-full items-center gap-1 rounded-full p-0.5 [-webkit-app-region:no-drag]",
+            // Drops into place from the top of the window, as the composer's capsule rises.
+            "origin-top transition-[opacity,translate,scale] duration-260 ease-out starting:-translate-y-[3px] starting:scale-94 starting:opacity-0 motion-reduce:transition-none",
           )
           .children(
             owner.voice === "failed"
@@ -559,7 +564,8 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
                   .children(
                     h.span.class("truncate").attr("dir", textDirection(label)).children(label),
                   )
-              : // The level is the whole face of the pill; the thread it records into is its tooltip.
+              : // The level is the whole face of the pill, drawn as the composer's but shorter, so
+                // it clears the header; the thread it records into is its tooltip.
                 Tooltip.Trigger(h, {
                   key: "tooltip-open",
                   label,
@@ -575,7 +581,7 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
                         .children(
                           h.span.class("sr-only").children(label),
                           h.div
-                            .class("h-4 w-16 shrink-0 text-foreground")
+                            .class(VOICE_LEVEL_PILL_METER, "w-28 text-foreground")
                             .onMount(MountOwnerVoiceLevel({})),
                         ),
                     ),
