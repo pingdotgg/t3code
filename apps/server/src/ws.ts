@@ -4522,6 +4522,23 @@ const layerWsRpc = (
             sourceControlRepositories.lookupRepository(input),
           [WS_METHODS.sourceControlCloneRepository]: (input) =>
             sourceControlRepositories.cloneRepository(input),
+          [WS_METHODS.sourceControlTrackedRepositories]: Effect.fn(
+            "SourceControl.trackedRepositories",
+          )(function* ({ paths }) {
+            const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
+            const tracked = new Set(
+              projects.flatMap((project) =>
+                (project.trackedFolders ?? []).map((folder) => folder.path),
+              ),
+            );
+            const identities = yield* Effect.forEach(
+              new Set(paths.filter((path) => tracked.has(path))),
+              (path) =>
+                repositoryIdentityResolver.resolve(path).pipe(Effect.orElseSucceed(() => null)),
+              { concurrency: 4 },
+            );
+            return identities.filter((identity) => identity !== null);
+          }),
           [WS_METHODS.sourceControlPublishHost]: (input) =>
             sourceControlRepositories.publishHost(input),
           [WS_METHODS.sourceControlSignInStart]: (input) => sourceControlSignIn.start(input),
