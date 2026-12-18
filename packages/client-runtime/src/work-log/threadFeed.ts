@@ -2299,6 +2299,7 @@ function mobileAgentRows(
   agents: ThreadFeedActivity[],
   expanded: boolean,
   display: ThreadFeedDisplay,
+  childThreadInputKeys: ReadonlySet<string> | null,
   groupId: string,
   expandedGroups: ReadonlySet<string>,
   resolve: M,
@@ -2306,19 +2307,28 @@ function mobileAgentRows(
   const visible = new Set<ThreadFeedActivity>();
   const running: ThreadFeedActivity[] = [];
   const settled: ThreadFeedActivity[] = [];
+  const uniqueAgents = new Set<string>();
   const active = countLiveSubagentTurnItems(agents.map(({ projectedItem }) => projectedItem.item));
   for (const activity of agents) {
     const { item } = activity.projectedItem;
     if (item.type !== "subagent") continue;
+    uniqueAgents.add(
+      item.remoteChild !== undefined
+        ? `remote:${item.remoteChild.environmentId}:${item.remoteChild.threadId}`
+        : item.childThreadId !== null
+          ? `child:${item.childThreadId}`
+          : `item:${item.id}`,
+    );
     const live = isLiveSubagentTurnItem(item);
+    const childId = item.remoteChild?.threadId ?? item.childThreadId;
+    const childEnvironmentId = item.remoteChild?.environmentId ?? display.environmentId;
     if (
       item.status === "failed" ||
       item.status === "waiting" ||
-      display.childThreadInputs?.some(
-        (child) =>
-          child.id === (item.remoteChild?.threadId ?? item.childThreadId) &&
-          child.environmentId === (item.remoteChild?.environmentId ?? display.environmentId),
-      )
+      (childThreadInputKeys !== null &&
+        childId !== null &&
+        childEnvironmentId !== undefined &&
+        childThreadInputKeys.has(`${childEnvironmentId}:${childId}`))
     ) {
       visible.add(activity);
     } else if (expanded) {
@@ -2342,7 +2352,7 @@ function mobileAgentRows(
         }
       : undefined;
   const last = toggle && agents.findLast((activity) => visible.has(activity));
-  return { counts: { active, total: agents.length }, visible, toggle, last };
+  return { counts: { active, total: uniqueAgents.size }, visible, toggle, last };
 }
 
 export function deriveThreadFeedPresentation(
@@ -2539,6 +2549,10 @@ export function deriveThreadFeedPresentation(
   const agentsByRun = new Map<RunId, ReturnType<typeof mobileAgentRows>>();
   const agentRunByEntry = new Map<string, RunId>();
   if (display.hasSubagents) {
+    const childThreadInputKeys =
+      display.childThreadInputs && display.childThreadInputs.length > 0
+        ? new Set(display.childThreadInputs.map((child) => `${child.environmentId}:${child.id}`))
+        : null;
     const foldIds = new Set<RunId>();
     for (const fold of foldsByAnchorId.values()) foldIds.add(fold.runId);
     if (liveFold) foldIds.add(liveFold.runId);
@@ -2562,6 +2576,7 @@ export function deriveThreadFeedPresentation(
           agents,
           !zen && (!foldIds.has(runId) || expandedRunIds.has(runId)),
           display,
+          childThreadInputKeys,
           `agents:${runId}`,
           expandedWorkGroupIds,
           resolve,
@@ -2752,9 +2767,9 @@ export function deriveThreadFeedPresentation(
       waitingOn > 0 &&
       lastContentRow?.type === "activity-group" &&
       lastContentRow.runId === activeRunId &&
-      lastContentRow.activities.filter(({ projectedItem }) =>
-        isLiveSubagentTurnItem(projectedItem.item),
-      ).length === waitingOn;
+      countLiveSubagentTurnItems(
+        lastContentRow.activities.map(({ projectedItem }) => projectedItem.item),
+      ) === waitingOn;
     if (!waitAlreadyShown || providerStartingLabel !== undefined) {
       const zenPreview = waitingOn > 0 || !zen ? null : liveAnswerPreview(feed);
       result.push(

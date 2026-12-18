@@ -1769,6 +1769,61 @@ describe("buildThreadFeed", () => {
     });
   });
 
+  it("deduplicates follow-up total count and waiting row for one linked-environment thread", () => {
+    const followUp = (
+      id: string,
+      ordinal: number,
+      status: "running" | "pending",
+    ): OrchestrationV2TurnItem => ({
+      ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
+      status,
+      completedAt: null,
+      type: "subagent",
+      subagentId: NodeId.make(id),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("antigravity"),
+      providerInstanceId: ProviderInstanceId.make("antigravity"),
+      childThreadId: null,
+      remoteChild: {
+        environmentId: EnvironmentId.make("linked"),
+        threadId: ThreadId.make("remote-thread"),
+        label: "Linked",
+      },
+      prompt: id,
+      result: null,
+    });
+    const startedAt = "2026-06-20T00:00:01.000Z";
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(followUp("follow-up-1", 2, "running"), 1),
+      projected(followUp("follow-up-2", 3, "pending"), 2),
+    ]);
+    const mobilePresented = deriveThreadFeedPresentation(
+      feed,
+      { runId, status: "running" as const, startedAt, completedAt: null },
+      new Set(),
+      new Set(),
+      startedAt,
+      false,
+      undefined,
+      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+    );
+    expect(mobilePresented.find((entry) => entry.type === "run-fold")).toMatchObject({
+      agents: { active: 1, total: 1 },
+    });
+    const desktopPresented = deriveThreadFeedPresentation(
+      feed,
+      { runId, status: "running" as const, startedAt, completedAt: null },
+      new Set(),
+      new Set(),
+      startedAt,
+      false,
+      undefined,
+      { toolCallVisibility: "showAll", revealedMessageId: null },
+    );
+    expect(desktopPresented.some((entry) => entry.type === "thinking")).toBe(false);
+  });
+
   // regression: #40551 a finished status after the children is the parent parking, not new work
   it("keeps waiting on running subagents after the parent's finished status", () => {
     const child = (
