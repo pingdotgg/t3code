@@ -1,0 +1,176 @@
+import { describe, expect, it } from "vite-plus/test";
+import {
+  type CommandProgress,
+  parseCommandProgress,
+  scanOsc94Progress,
+} from "./commandProgress.ts";
+
+const GB = 1024 ** 3;
+const MB = 1024 ** 2;
+
+describe("parseCommandProgress", () => {
+  it.each<[name: string, tail: string, expected: Partial<CommandProgress>]>([
+    [
+      "buildkit step",
+      [
+        "#5 [2/12] FROM docker.io/library/node:22@sha256:abc",
+        "#5 DONE 0.1s",
+        "#11 [7/12] RUN pnpm install --frozen-lockfile",
+        "#11 3.211 Progress: resolved 812, reused 790, downloaded 0, added 0",
+      ].join("\n"),
+      {
+        fraction: 7 / 12,
+        current: 7,
+        total: 12,
+        unit: "steps",
+        phase: "RUN pnpm install --frozen-lockfile",
+        recognizer: "docker",
+      },
+    ],
+    [
+      "buildkit multi-stage step",
+      "#9 [builder 3/8] COPY package.json ./\n#9 DONE 0.0s",
+      { current: 3, total: 8, phase: "COPY package.json ./", recognizer: "docker" },
+    ],
+    [
+      "classic docker step",
+      "Step 7/12 : RUN pnpm install\n ---> Running in 4c1f0e",
+      { current: 7, total: 12, unit: "steps", phase: "RUN pnpm install", recognizer: "docker" },
+    ],
+    [
+      "vitest summary with failures",
+      [
+        " Test Files  3 failed | 40 passed (43)",
+        "      Tests  3 failed | 1281 passed (2031)",
+        "   Start at  12:01:44",
+      ].join("\n"),
+      { current: 1284, total: 2031, noun: "tests", counts: { failed: 3 }, recognizer: "tests" },
+    ],
+    [
+      "jest summary",
+      "Test Suites: 1 failed, 39 passed, 40 total\nTests:       2 failed, 5 skipped, 400 passed, 407 total",
+      { current: 407, total: 407, fraction: 1, counts: { failed: 2 }, recognizer: "tests" },
+    ],
+    [
+      "pytest verbose",
+      [
+        "collected 200 items",
+        "",
+        "tests/test_api.py::test_list PASSED                                     [ 62%]",
+        "tests/test_api.py::test_create FAILED                                   [ 63%]",
+      ].join("\n"),
+      {
+        fraction: 0.63,
+        current: 126,
+        total: 200,
+        noun: "tests",
+        counts: { failed: 1 },
+        recognizer: "pytest",
+      },
+    ],
+    [
+      "pytest quiet dots",
+      "collected 40 items\n\n..........F.........                                                     [ 50%]",
+      { fraction: 0.5, current: 20, total: 40, counts: { failed: 1 }, recognizer: "pytest" },
+    ],
+    [
+      "tqdm items",
+      " 45%|████▌     | 450/1000 [00:12<00:15, 37.10it/s]",
+      { fraction: 0.45, current: 450, total: 1000, unit: "items", recognizer: "tqdm" },
+    ],
+    [
+      "tqdm bytes",
+      "model.bin:  38%|███▊      | 6.10G/16.0G [01:06<01:47, 92.0MB/s]",
+      { fraction: 0.38, current: 6.1 * GB, total: 16 * GB, unit: "bytes", recognizer: "tqdm" },
+    ],
+    [
+      "curl meter",
+      [
+        "  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current",
+        "                                 Dload  Upload   Total   Spent    Left  Speed",
+        " 38 16.0G   38 6144M    0     0  92.0M      0  0:02:57  0:01:06  0:01:51 92.1M",
+      ].join("\n"),
+      { fraction: 0.38, current: 6144 * MB, total: 16 * GB, unit: "bytes", recognizer: "curl" },
+    ],
+    [
+      "curl progress bar",
+      "##########################                                                38.2%",
+      { fraction: 0.382, recognizer: "curl" },
+    ],
+    [
+      "wget",
+      "model.gguf           50%[=========>          ]   8.00G  92.0MB/s    eta 1m 29s",
+      { fraction: 0.5, current: 8 * GB, total: 16 * GB, unit: "bytes", recognizer: "wget" },
+    ],
+    [
+      "rsync progress2",
+      "  6,000,000,000  40%   92.00MB/s    0:02:43 (xfr#512, to-chk=1200/4000)",
+      { fraction: 0.4, current: 6e9, total: 15e9, unit: "bytes", recognizer: "rsync" },
+    ],
+    [
+      "ffmpeg",
+      [
+        "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'talk.mov':",
+        "  Duration: 00:41:10.00, start: 0.000000, bitrate: 8123 kb/s",
+        "frame=17360 fps=240 q=28.0 size=  102400kB time=00:12:03.41 bitrate=1159.4kbits/s speed=10x",
+      ].join("\n"),
+      { current: 723.41, total: 2470, unit: "seconds", recognizer: "ffmpeg" },
+    ],
+  ])("reads %s", (_name, tail, expected) => {
+    expect(parseCommandProgress(tail).progress).toMatchObject(expected);
+  });
+
+  it("shows a generic count as a bar only after a second frame confirms it", () => {
+    const first = parseCommandProgress("[3/30] step");
+    expect(first.progress).toEqual({ lastLine: "[3/30] step" });
+    const second = parseCommandProgress("[3/30] step\n[4/30] step", first);
+    expect(second.progress).toMatchObject({
+      fraction: 4 / 30,
+      current: 4,
+      total: 30,
+      recognizer: "generic",
+    });
+  });
+
+  it("keeps a percent that goes backwards or changes meaning as text only", () => {
+    const first = parseCommandProgress("CPU 93%");
+    expect(parseCommandProgress("CPU 41%", first).progress).toEqual({ lastLine: "CPU 41%" });
+    const count = parseCommandProgress("[2/10] a");
+    expect(parseCommandProgress("[3/12] b", count).progress).toEqual({ lastLine: "[3/12] b" });
+  });
+
+  it("confirms a carriage-return percent redraw", () => {
+    const first = parseCommandProgress("12%");
+    expect(parseCommandProgress("13%", first).progress).toMatchObject({ fraction: 0.13 });
+  });
+
+  it("prefers an OSC 9;4 report and treats state 3 as indeterminate", () => {
+    expect(parseCommandProgress("copying", undefined, { state: 1, percent: 42 }).progress).toEqual({
+      fraction: 0.42,
+      lastLine: "copying",
+      recognizer: "osc94",
+    });
+    expect(parseCommandProgress("copying", undefined, { state: 3, percent: 0 }).progress).toEqual({
+      lastLine: "copying",
+      recognizer: "osc94",
+    });
+  });
+
+  it("returns the last non-empty line when nothing is recognized", () => {
+    expect(parseCommandProgress("Compiling api v0.1.0\n\n").progress).toEqual({
+      lastLine: "Compiling api v0.1.0",
+    });
+    expect(parseCommandProgress("").progress).toBeUndefined();
+  });
+});
+
+describe("scanOsc94Progress", () => {
+  it("reads the last report in a raw chunk", () => {
+    expect(scanOsc94Progress("\u001b]9;4;1;10\u0007a\u001b]9;4;1;55\u001b\\")).toEqual({
+      state: 1,
+      percent: 55,
+    });
+    expect(scanOsc94Progress("\u001b]9;4;0\u0007")).toEqual({ state: 0, percent: 0 });
+    expect(scanOsc94Progress("plain text")).toBeUndefined();
+  });
+});

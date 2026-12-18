@@ -4462,18 +4462,43 @@ export const ORCHESTRATION_V2_WS_METHODS = {
 export const OrchestrationV2SubscribeCommandOutputInput = Schema.Struct({
   threadId: ThreadId,
   itemId: TurnItemId,
+  /** `progress` streams only parsed progress, for collapsed rows that never show the output. */
+  mode: Schema.optional(Schema.Literals(["output", "progress"])),
 });
 export type OrchestrationV2SubscribeCommandOutputInput =
   typeof OrchestrationV2SubscribeCommandOutputInput.Type;
 
+/** Progress parsed from a running command's live output; never persisted. */
+export const OrchestrationV2CommandProgress = Schema.Struct({
+  /** 0..1. Present means a determinate bar. */
+  fraction: Schema.optional(Schema.Number),
+  current: Schema.optional(Schema.Number),
+  total: Schema.optional(Schema.Number),
+  unit: Schema.optional(Schema.Literals(["bytes", "items", "steps", "seconds"])),
+  /** What `items` count, such as "tests". */
+  noun: Schema.optional(Schema.String),
+  /** Current step name, such as "RUN pnpm install". */
+  phase: Schema.optional(Schema.String),
+  counts: Schema.optional(Schema.Struct({ failed: Schema.optional(Schema.Number) })),
+  /** Last non-empty output line, plain text. */
+  lastLine: Schema.optional(Schema.String),
+  /** Epoch milliseconds of the latest output chunk. */
+  lastOutputAt: Schema.optional(Schema.Number),
+  /** The recognizer that produced `fraction`, such as "pytest". */
+  recognizer: Schema.optional(Schema.String),
+});
+export type OrchestrationV2CommandProgress = typeof OrchestrationV2CommandProgress.Type;
+
 /** Unpersisted stream for expanded rows: replace resets the bounded tail, append extends it, and running:false ends it.
- * Feed both through @t3tools/shared/terminalOutput appendTerminalOutput to preserve cursor and style escapes. */
+ * Feed both through @t3tools/shared/terminalOutput appendTerminalOutput to preserve cursor and style escapes.
+ * Progress-mode subscriptions receive only `progress` frames, whose text is empty. */
 export const OrchestrationV2CommandOutputFrame = Schema.Struct({
-  kind: Schema.Literals(["replace", "append"]),
+  kind: Schema.Literals(["replace", "append", "progress"]),
   text: Schema.String,
   /** Earlier output was dropped to keep the tail bounded. */
   truncated: Schema.Boolean,
   running: Schema.Boolean,
+  progress: Schema.optional(OrchestrationV2CommandProgress),
 });
 export type OrchestrationV2CommandOutputFrame = typeof OrchestrationV2CommandOutputFrame.Type;
 
