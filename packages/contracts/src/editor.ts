@@ -156,7 +156,8 @@ export const FileManagerRevealKind = Schema.Literals(["finder", "file-explorer",
 export type FileManagerRevealKind = typeof FileManagerRevealKind.Type;
 
 export const LaunchEditorInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  /** Untrimmed: file names may start or end with spaces. */
+  cwd: Schema.NonEmptyString,
   editor: EditorId,
   /** When present, cwd is an exact path; {} opens it without a position. Omit for diagnostic suffix parsing. */
   position: Schema.optional(
@@ -319,6 +320,18 @@ export class ExternalLauncherRevealTargetMissingError extends Schema.TaggedError
   }
 }
 
+export class ExternalLauncherNoDesktopSessionError extends Schema.TaggedError<ExternalLauncherNoDesktopSessionError>()(
+  "ExternalLauncherNoDesktopSessionError",
+  {
+    editor: EditorId,
+    target: Schema.String,
+  },
+) {
+  override get message(): string {
+    return "File Explorer cannot open because the T3 Code server runs outside the Windows desktop session";
+  }
+}
+
 const ExternalLauncherSpawnFields = {
   command: Schema.String,
   args: Schema.Array(Schema.String),
@@ -356,6 +369,7 @@ export const ExternalLauncherError = Schema.Union([
   ExternalLauncherCommandNotFoundError,
   ExternalLauncherUnsupportedTargetError,
   ExternalLauncherRevealTargetMissingError,
+  ExternalLauncherNoDesktopSessionError,
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherEditorSpawnError,
 ]);

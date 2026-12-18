@@ -10,7 +10,7 @@ import { msg, T, useGT, useMessages, plural, part, select } from "gt-react-nativ
 import { useRef, useState } from "react";
 import { useFocusEffect } from "@react-navigation/native";
 import { Pressable, View } from "react-native";
-import { clearSubmittedReview } from "./pullRequestReviewDrafts";
+import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { reviewPositionLabel } from "./pullRequestDiffComments";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -24,9 +24,9 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
-import { m as resolveMessage } from "../../i18n/messages";
 
 function useActionSubmission(params: PullRequestParams) {
+  const resolveMessage = useMessages();
   const navigation = useNavigation();
   const gt = useGT();
   const refreshDetail = useAtomRefresh(composerPullRequests.detail(pullRequestTarget(params)));

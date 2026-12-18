@@ -214,6 +214,38 @@ function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
   );
 }
 
+function sameSpeedRates(a: SpeedRates, b: SpeedRates): boolean {
+  return (
+    sameTokenRates(a, b) &&
+    sameTokenRates(a.fast, b.fast) &&
+    sameTokenRates(a.ultrafast, b.ultrafast)
+  );
+}
+
+function sameModelRate(a: ModelRate, b: ModelRate): boolean {
+  return (
+    sameSpeedRates(a, b) &&
+    a.contextTiers.length === b.contextTiers.length &&
+    a.contextTiers.every((tier, index) => {
+      const other = b.contextTiers[index]!;
+      return (
+        tier.thresholdTokens === other.thresholdTokens && sameSpeedRates(tier.rate, other.rate)
+      );
+    })
+  );
+}
+
+/** Whether two tables price every model, alias and speed identically, regardless of key order. */
+export function sameRateTable(a: RateTable, b: RateTable): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [key, rate] of a) {
+    const other = b.get(key);
+    if (other === undefined || !sameModelRate(rate, other)) return false;
+  }
+  return true;
+}
+
 // Resellers often omit speed and context tiers, so a missing tier fills from the other entry instead of conflicting.
 function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
   const fast = a.fast ?? b.fast;
@@ -354,6 +386,10 @@ export interface PricedUsage {
   readonly speedPremiumUsd: number;
 }
 
+export interface PricedUsageWithSavings extends PricedUsage {
+  readonly cacheSavingsUsd: number;
+}
+
 function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryCost {
   const { totals } = record;
   const oneHour = Math.min(record.cacheCreation1hTokens ?? 0, totals.cacheCreationTokens);
@@ -371,32 +407,41 @@ function sumCategories(cost: UsageCategoryCost): number {
   return cost.input + cost.cacheRead + cost.cacheWrite + cost.output;
 }
 
-/** Reasoning tokens are already included in outputTokens; do not charge twice. */
-export function priceUsage(
+/** Single-pass pricing and cache-savings calculation to avoid repeating rate resolution per record. */
+export function priceUsageWithCacheSavings(
   table: RateTable,
   record: PricedRecord,
   overrides?: RateTable,
-): PricedUsage {
+): PricedUsageWithSavings {
   const { model, totals, reportedCostUsd } = record;
   const override = overrides?.get(model.trim());
   const reported =
     override === undefined && reportedCostUsd !== null && Number.isFinite(reportedCostUsd)
       ? reportedCostUsd
       : null;
-  const unsplit = (costUsd: number, costSource: UsageCostSource): PricedUsage => ({
+  const unsplit = (
+    costUsd: number,
+    costSource: UsageCostSource,
+    savings: number,
+  ): PricedUsageWithSavings => ({
     costUsd,
     costSource,
     categoryCostUsd: null,
     speedPremiumUsd: 0,
+    cacheSavingsUsd: savings,
   });
   const rate = override ?? recordRate(table, record);
   if (rate === null) {
-    return reported === null ? unsplit(0, "unpriced") : unsplit(reported, "providerReported");
+    return reported === null ? unsplit(0, "unpriced", 0) : unsplit(reported, "providerReported", 0);
   }
 
-  const listCost = costByCategory(record, ratesAt(rate, record.speed, totals, record.modelCalls));
+  const effectiveRates = ratesAt(rate, record.speed, totals, record.modelCalls);
+  const savings =
+    totals.cachedInputTokens *
+    (effectiveRates.inputCostPerToken - effectiveRates.cacheReadCostPerToken);
+  const listCost = costByCategory(record, effectiveRates);
   const listCostUsd = sumCategories(listCost);
-  if (reported !== null && listCostUsd <= 0) return unsplit(reported, "providerReported");
+  if (reported !== null && listCostUsd <= 0) return unsplit(reported, "providerReported", savings);
   const premiumUsd =
     record.speed === "standard"
       ? 0
@@ -413,7 +458,22 @@ export function priceUsage(
       output: listCost.output * scale,
     },
     speedPremiumUsd: premiumUsd * scale,
+    cacheSavingsUsd: savings,
   };
+}
+
+/** Reasoning tokens are already included in outputTokens; do not charge twice. */
+export function priceUsage(
+  table: RateTable,
+  record: PricedRecord,
+  overrides?: RateTable,
+): PricedUsage {
+  const { cacheSavingsUsd: _savings, ...priced } = priceUsageWithCacheSavings(
+    table,
+    record,
+    overrides,
+  );
+  return priced;
 }
 
 export function cacheSavingsUsd(

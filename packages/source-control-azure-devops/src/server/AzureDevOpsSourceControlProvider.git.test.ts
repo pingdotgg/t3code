@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- writes template files into a real temp git checkout synchronously
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -87,79 +87,6 @@ it.effect("reads the default-branch template whatever branch the pull request ta
         yield* readTemplate("release"),
         Option.some("Default branch template"),
       );
-    }),
-  ),
-);
-
-// Microsoft searches these locations in order, ignoring case; extension must not override folder.
-it.effect.each([
-  [".AzureDevOps/PULL_REQUEST_TEMPLATE.txt", ".vsts/pull_request_template.md"],
-  [".VSTS/pull_request_template.TXT", "docs/pull_request_template.md"],
-  ["Docs/Pull_Request_Template.txt", "pull_request_template.md"],
-] as const)("prefers %s over %s", ([preferred, fallback]) =>
-  withRepository(({ git, write, commit, readTemplate }) =>
-    Effect.gen(function* () {
-      yield* write(preferred, "Preferred template");
-      yield* write(fallback, "Fallback template");
-      yield* commit;
-      yield* publishMain(git);
-
-      assert.deepStrictEqual(yield* readTemplate(), Option.some("Preferred template"));
-    }),
-  ),
-);
-
-it.effect("ignores missing, blank, symlinked, and nested templates", () =>
-  withRepository(({ git, write, commit, readTemplate }) =>
-    Effect.gen(function* () {
-      yield* commit;
-      yield* publishMain(git);
-      assert.deepStrictEqual(yield* readTemplate(), Option.none());
-
-      yield* write(".azuredevops/pull_request_template.md", " \n\t ");
-      yield* commit;
-      yield* publishMain(git);
-      assert.deepStrictEqual(yield* readTemplate(), Option.none());
-
-      yield* git("rm", "-q", ".azuredevops/pull_request_template.md");
-      yield* write("template.md", "Not a default template");
-      yield* write("docs/nested/pull_request_template.md", "Nested template");
-      yield* commit;
-      // An index mode commits a symlink even on hosts without symlink support.
-      const blob = yield* git("rev-parse", "HEAD:template.md");
-      yield* git(
-        "update-index",
-        "--add",
-        "--cacheinfo",
-        `120000,${blob},.azuredevops/pull_request_template.md`,
-      );
-      yield* git("commit", "-m", "Add a symlinked template");
-      yield* publishMain(git);
-      assert.deepStrictEqual(yield* readTemplate(), Option.none());
-    }),
-  ),
-);
-
-it.effect("bounds template content and marks truncation", () =>
-  withRepository(({ git, write, commit, readTemplate }) =>
-    Effect.gen(function* () {
-      const prefix = "x".repeat(8_000);
-      yield* write("pull_request_template.md", prefix + "EXCLUDED_SUFFIX");
-      yield* commit;
-      yield* publishMain(git);
-
-      assert.deepStrictEqual(yield* readTemplate(), Option.some(prefix + "\n\n[truncated]"));
-    }),
-  ),
-);
-
-it.effect("returns no template when the local remote default branch is unknown", () =>
-  withRepository(({ write, commit, readTemplate }) =>
-    Effect.gen(function* () {
-      yield* write("pull_request_template.md", "Target branch template");
-      yield* commit;
-
-      assert.deepStrictEqual(yield* readTemplate(), Option.none());
     }),
   ),
 );

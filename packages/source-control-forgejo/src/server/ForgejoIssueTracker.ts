@@ -509,6 +509,20 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           cursor.page,
           ForgejoIssue,
           { seen: cursor.seen },
+        ).pipe(
+          // A repository whose issues live elsewhere answers 404 for its issue listing.
+          Effect.catchIf(
+            (error) => error.reason === "not-found",
+            (error) =>
+              getRepository(input, "listIssues").pipe(
+                Effect.mapError(() => error),
+                Effect.filterOrFail(
+                  (repository) => repository.has_issues === false || !!repository.external_tracker,
+                  () => error,
+                ),
+                Effect.as({ rows: [], nextCursor: null }),
+              ),
+          ),
         );
         return {
           items: rows
@@ -532,7 +546,13 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                 getIssue(input, "getIssue", path),
                 getRepository(input, "getIssue"),
                 getViewer(input, "getIssue"),
-                readEveryPage(input, "getIssue", `${path}/timeline`, ForgejoTimelineEntry),
+                // Forgejo sends null for an event it cannot render, such as a reference to a deleted issue.
+                readEveryPage(
+                  input,
+                  "getIssue",
+                  `${path}/timeline`,
+                  Schema.NullOr(ForgejoTimelineEntry),
+                ).pipe(Effect.map((rows) => rows.filter((row) => row !== null))),
                 readArray(input, "getIssue", `${path}/reactions`, ForgejoReaction),
               ],
               { concurrency: 3 },

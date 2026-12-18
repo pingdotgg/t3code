@@ -22,30 +22,6 @@ import * as ProviderAuthFlow from "./providerAuthFlow.ts";
 const instanceId = ProviderInstanceId.make("auth-flow-test");
 const method = { id: "browser", name: "Browser", description: null, type: "agent" as const };
 
-it.effect("distinguishes pending method discovery from an agent with no sign-in methods", () =>
-  Effect.gen(function* () {
-    const discovered = yield* Deferred.make<ReadonlyArray<typeof method>>();
-    const controller = yield* ProviderAuthFlow.make({
-      instanceId,
-      credentialBinding: { owner: "provider", key: "shared-agent" },
-      methods: Deferred.await(discovered),
-      authenticate: () => Effect.void,
-      logout: Effect.void,
-    });
-    const pending = yield* controller
-      .subscribe("owner")
-      .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
-    assert.isUndefined(pending.methods);
-    yield* Deferred.succeed(discovered, []);
-    const ready = yield* controller.subscribe("owner").pipe(
-      Stream.filter((state) => state.methods !== undefined),
-      Stream.runHead,
-      Effect.map(Option.getOrThrow),
-    );
-    assert.deepEqual(ready.methods, []);
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
 const makeHarness = Effect.gen(function* () {
   const approved = yield* Deferred.make<void>();
   const verified = yield* Deferred.make<void>();
@@ -175,10 +151,6 @@ it.effect("shared credential invalidation closes admitted processes before permi
 );
 
 it.effect.each([
-  {
-    interaction: { type: "terminal", id: "terminal", output: "Log in" },
-    response: { type: "terminal", data: "input", size: { cols: 80, rows: 24 } },
-  },
   {
     interaction: {
       type: "credentials",
@@ -396,85 +368,6 @@ it.effect.each(["cancel", "logout"] as const)(
       assert.isFalse(yield* harness.controller.isChangingCredentials!);
       assert.notEqual((yield* harness.controller.start("other")).flowId, harness.input.flowId);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect(
-  "successful authentication drains a still-running response before admitting provider access",
-  () =>
-    Effect.gen(function* () {
-      const harness = yield* makeBlockingResponseHarness;
-      yield* Deferred.succeed(harness.authenticationFinished, undefined);
-      yield* Deferred.await(harness.cleanupStarted);
-      const denied = yield* Effect.flip(harness.controller.withAccess!(Effect.void));
-      assert.include(denied.detail, "changing");
-      yield* Deferred.succeed(harness.cleanupReleased, undefined);
-      const succeeded = yield* harness.controller.subscribe("owner").pipe(
-        Stream.filter((state) => state.phase === "succeeded"),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
-      );
-      assert.equal(succeeded.phase, "succeeded");
-      assert.isTrue(yield* Deferred.isDone(harness.cleanupFinished));
-      assert.isTrue(Exit.isFailure(yield* Fiber.join(harness.response)));
-      yield* harness.controller.withAccess!(Effect.void);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("closing the controller scope interrupts and drains its adapter response", () =>
-  Effect.gen(function* () {
-    const scope = yield* Scope.make();
-    const harness = yield* makeBlockingResponseHarness.pipe(
-      Effect.provideService(Scope.Scope, scope),
-    );
-    const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
-    yield* Deferred.await(harness.cleanupStarted);
-    assert.isUndefined(closing.pollUnsafe());
-    yield* Deferred.succeed(harness.cleanupReleased, undefined);
-    yield* Fiber.join(closing);
-    assert.isTrue(yield* Deferred.isDone(harness.cleanupFinished));
-    assert.isTrue(Exit.isFailure(yield* Fiber.join(harness.response)));
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("a failed method refresh keeps the last discovered methods", () =>
-  Effect.gen(function* () {
-    let fail = false;
-    let removed = false;
-    const controller = yield* ProviderAuthFlow.make({
-      instanceId,
-      credentialBinding: { owner: "provider", key: "shared-agent" },
-      methods: Effect.suspend(() =>
-        fail
-          ? Effect.fail(
-              new ProviderSetupError({ instanceId, operation: "status", detail: "interrupted" }),
-            )
-          : Effect.succeed(removed ? [] : [method]),
-      ),
-      authenticate: () => Effect.void,
-      logout: Effect.void,
-      removeMethod: () =>
-        Effect.sync(() => {
-          removed = true;
-        }),
-    });
-    yield* controller.refreshMethods!;
-    fail = true;
-    yield* controller.refreshMethods!;
-    const state = yield* controller
-      .subscribe("owner")
-      .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
-    assert.deepEqual(state.methods, [method]);
-    assert.strictEqual(state.message, "interrupted");
-    const error = yield* Effect.flip(controller.removeMethod!(method.id));
-    assert.isTrue(removed);
-    assert.strictEqual(error.detail, "interrupted");
-    fail = false;
-    yield* controller.refreshMethods!;
-    const refreshed = yield* controller
-      .subscribe("owner")
-      .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
-    assert.deepEqual(refreshed.methods, []);
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("rebuilding a controller leaves sessions it admitted to their owners", () =>

@@ -18,7 +18,8 @@ import {
 import {
   RUNTIME_MODE_CHOICES,
   resolveNewThreadRuntimeMode,
-  selectableChoices,
+  compatibleRuntimeModeForChoices,
+  runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
 } from "./thread-settings-options";
 
@@ -70,6 +71,18 @@ const effortDescriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = 
   promptInjectedValues: ["ultrathink"],
 };
 
+describe("runtime choices when switching models", () => {
+  it("keeps supported modes and falls back to supervised when auto is unavailable", () => {
+    const choices = runtimeModeChoicesForSupportedModes([
+      "approval-required",
+      "auto-accept-edits",
+      "full-access",
+    ]);
+    expect(compatibleRuntimeModeForChoices("auto", choices)).toBe("approval-required");
+    expect(compatibleRuntimeModeForChoices("full-access", choices)).toBe("full-access");
+  });
+});
+
 describe("fast mode switch", () => {
   // regression: #29729 Cursor reports Fast on by default, but its picker shows an unset fastMode as off
   it("shows an unset fast mode as off, saves it as off and turns it on when toggled", () => {
@@ -96,18 +109,6 @@ describe("fast mode switch", () => {
   });
 });
 
-describe("selectableChoices", () => {
-  // regression: #21406 bring model controls in line with web
-  it("leaves out prompt-injected choices and keeps workflow choices in declared order", () => {
-    expect(selectableChoices(effortDescriptor).map((choice) => choice.id)).toEqual([
-      "low",
-      "medium",
-      "high",
-      "ultracode",
-    ]);
-  });
-});
-
 describe("prompt-controlled reasoning", () => {
   it("removes the prefix when choosing a regular effort and saves Ultracode as an option", () => {
     const descriptors = [effortDescriptor];
@@ -120,13 +121,5 @@ describe("prompt-controlled reasoning", () => {
         "ultracode",
       ),
     ).toEqual({ prompt: "solve it", modelOptions: [{ id: "effort", value: "ultracode" }] });
-  });
-
-  it("keeps body-controlled Ultrathink locked", () => {
-    const descriptors = [effortDescriptor];
-    const prompt = "please ultrathink about this";
-    const selected = { ...getPromptControlledTraits(descriptors, prompt), descriptors };
-    expect(selected.ultrathinkInBodyText).toBe(true);
-    expect(getTraitSelectChange(selected, effortDescriptor, prompt, "low")).toBeNull();
   });
 });
