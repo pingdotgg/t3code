@@ -1358,6 +1358,9 @@ export const layer = Layer.effect(
           const [row] = yield* getRows(task.id);
           const current = row === undefined ? null : yield* decodeRow(row, origin);
           const scheduleSource = current ?? task;
+          // An unscheduled run starts a fresh interval, unless an edit during dispatch saved a new slot.
+          const keepIntervalSlot =
+            trigger === "scheduled" || !isSameSchedule(active.schedule, scheduleSource.schedule);
           const completed: ScheduledTask = {
             ...scheduleSource,
             updatedAt: iso(completedAt),
@@ -1365,7 +1368,7 @@ export const layer = Layer.effect(
             nextRunAt: nextRunAfterRun(
               { ...scheduleSource, lastRunAt: startedAtIso },
               completedAt,
-              trigger === "scheduled" ? scheduleSource.nextRunAt : null,
+              keepIntervalSlot ? scheduleSource.nextRunAt : null,
             ),
             lastRunStatus,
             lastRunError,
