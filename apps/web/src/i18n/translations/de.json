@@ -23778,5 +23778,10 @@
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
-  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
+  "1774ab1bf4f8947d": "Gemeinsame Panelbreite",
+  "0a29678f5952bd2d": "rechts Seite Panel Diff Änderungen Browser Größe anpassen alle jeder Threads",
+  "b782e83d7a9d58a7": "In jedem Thread dieselbe Breite für das rechte Panel verwenden. Wenn deaktiviert, behält jeder Thread seine eigene Breite.",
+  "73002d07c97d5cdf": "Gemeinsame Panelbreite auf Standard zurücksetzen",
+  "7617d40445b3d64c": "In jedem Thread dieselbe Breite für das rechte Panel verwenden"
 }
