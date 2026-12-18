@@ -227,7 +227,7 @@ function terminalCellText(cell: GhosttyCell): string {
   return cell.text || " ";
 }
 
-// Ghostty reuses unchanged rows between frames. Never expose concealed cells to the DOM.
+// The core replaces a row object whenever the row changes, so text can be cached by identity.
 const accessibleRows = new WeakMap<GhosttySnapshot["rowData"][number], string>();
 
 function accessibleRowText(row: GhosttySnapshot["rowData"][number]): string {
