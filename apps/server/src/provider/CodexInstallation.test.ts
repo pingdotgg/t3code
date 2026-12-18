@@ -517,7 +517,17 @@ it.effect("protects active process leases and removes the runtime after release"
     yield* installation.acquire().pipe(Effect.provideService(Scope.Scope, leaseScope));
     expect((yield* Effect.flip(installation.remove())).detail).toContain("Stop Codex sessions");
     yield* Scope.close(leaseScope, Exit.void);
+    // An idle helper closes its process before the files go, so Windows can delete them.
+    const helperScope = yield* Scope.make();
+    let filesWhenRetired: boolean | undefined;
+    const retire = fs.exists(installation.managedDirectory).pipe(
+      Effect.orDie,
+      Effect.tap((exists) => Effect.sync(() => void (filesWhenRetired = exists))),
+      Effect.andThen(Scope.close(helperScope, Exit.void)),
+    );
+    yield* installation.acquire(retire).pipe(Effect.provideService(Scope.Scope, helperScope));
     yield* installation.remove();
+    expect(filesWhenRetired).toBe(true);
     expect(yield* fs.exists(installation.managedDirectory)).toBe(false);
     expect((yield* installation.state).installedVersion).toBeNull();
     expect((yield* installation.state).executablePath).toBeNull();

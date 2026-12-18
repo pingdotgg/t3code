@@ -182,6 +182,7 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
   } as const satisfies ServerProvider;
   const scans = yield* Queue.unbounded<{
     readonly cwd: string;
+    readonly rescan: Effect.Effect<void>;
     readonly result: Deferred.Deferred<ProviderWorkspaceSnapshot>;
   }>();
   const makeInstance = Effect.gen(function* () {
@@ -210,10 +211,11 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
       workspaceRescans: Stream.fromQueue(rescans).pipe(
         Stream.tap((cwd) => Queue.offer(reports, cwd)),
       ),
-      snapshotForCwd: (cwd) =>
+      snapshotForCwd: (cwd, workspace) =>
         Effect.gen(function* () {
           const result = yield* Deferred.make<ProviderWorkspaceSnapshot>();
-          yield* Queue.offer(scans, { cwd, result });
+          assert.isDefined(workspace);
+          yield* Queue.offer(scans, { cwd, result, rescan: workspace.rescan });
           return yield* Deferred.await(result);
         }),
       orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
@@ -251,18 +253,17 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
   const nextScan = Effect.fnUntraced(function* (cwd: string) {
     const scan = yield* Queue.take(scans);
     assert.equal(scan.cwd, cwd);
-    return (name: string, workspaceModels?: ProviderWorkspaceSnapshot["workspaceModels"]) =>
-      Deferred.succeed(scan.result, {
-        ...snapshot(name),
-        ...(workspaceModels ? { workspaceModels } : {}),
-      });
+    return (name: string) => Deferred.succeed(scan.result, snapshot(name)).pipe(Effect.as(scan));
+  });
+  const completeScan = Effect.fnUntraced(function* (cwd: string, name: string) {
+    const complete = yield* nextScan(cwd);
+    return yield* complete(name);
   });
   const refresh = (cwd: string, fresh = false) =>
     registry.refreshWorkspaceSnapshot({ instanceId, cwd, fresh });
   const seed = Effect.fnUntraced(function* (cwd: string) {
     const pending = yield* refresh(cwd).pipe(Effect.forkChild);
-    const complete = yield* nextScan(cwd);
-    yield* complete("initial");
+    yield* completeScan(cwd, "initial");
     yield* Fiber.join(pending);
   });
   // A later requested cwd reaching the serial consumer proves the previous rescan settled,
@@ -270,8 +271,7 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
   // to the skills it was seeded with, so it never stamps workspaceRescannedAt.
   const drainRescans = Effect.gen(function* () {
     yield* Queue.offer(first.rescans, "/barrier");
-    const complete = yield* nextScan("/barrier");
-    yield* complete("initial");
+    yield* completeScan("/barrier", "initial");
   });
   const skillsOf = (cwd: string) =>
     Effect.map(registry.getProviders, (providers) =>
@@ -289,6 +289,7 @@ const makeWorkspaceRescanHarness = Effect.gen(function* () {
     registry,
     scans,
     nextScan,
+    completeScan,
     refresh,
     seed,
     drainRescans,
@@ -2514,8 +2515,7 @@ it.layer(
         yield* h.seed("/workspace");
         assert.deepEqual(yield* h.skillsOf("/workspace"), ["initial"]);
         yield* Queue.offer(h.first.rescans, "/workspace");
-        const complete = yield* h.nextScan("/workspace");
-        yield* complete("hook");
+        yield* h.completeScan("/workspace", "hook");
         yield* h.drainRescans;
         assert.deepEqual(yield* h.skillsOf("/workspace"), ["hook"]);
         // Clients that fetched the old skills are told to fetch again.
@@ -2525,6 +2525,44 @@ it.layer(
         assert.isString(scannedAt);
         assert.equal(yield* h.rescannedAtOf, scannedAt);
       }),
+    );
+
+    it.effect(
+      "a change during a worktree scan rescans its project root under the worktree key",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeWorkspaceRescanHarness;
+          yield* h.seed("/barrier");
+          const initial = yield* h.registry
+            .refreshWorkspaceSnapshot({
+              instanceId: h.first.instance.instanceId,
+              cwd: "/worktree",
+              scanCwd: "/project",
+            })
+            .pipe(Effect.forkChild);
+          const scan = yield* Queue.take(h.scans);
+          assert.equal(scan.cwd, "/project");
+          yield* scan.rescan;
+          yield* Deferred.succeed(scan.result, yield* h.first.instance.snapshot.getSnapshot);
+          yield* Fiber.join(initial);
+          const project = yield* h.completeScan("/project", "plugin:review");
+          yield* h.drainRescans;
+          assert.deepEqual(yield* h.skillsOf("/worktree"), ["plugin:review"]);
+          assert.isUndefined(yield* h.skillsOf("/project"));
+          const firstChange = yield* h.rescannedAtOf;
+          assert.isString(firstChange);
+
+          // Even in the same clock tick, the old project must not overwrite the new worktree.
+          const fresh = yield* h.refresh("/worktree", true).pipe(Effect.forkChild);
+          const branch = yield* h.completeScan("/worktree", "branch");
+          yield* Fiber.join(fresh);
+          yield* project.rescan;
+          yield* branch.rescan;
+          yield* h.completeScan("/worktree", "branch:review");
+          yield* h.drainRescans;
+          assert.deepEqual(yield* h.skillsOf("/worktree"), ["branch:review"]);
+          assert.notEqual(yield* h.rescannedAtOf, firstChange);
+        }),
     );
 
     it.effect("scans scanCwd for a missing cwd, then the cwd once its folder is back", () =>

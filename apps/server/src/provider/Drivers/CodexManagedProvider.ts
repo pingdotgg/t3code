@@ -23,6 +23,7 @@ import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneratio
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
+import * as CodexErrors from "effect-codex-app-server/errors";
 import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
@@ -33,8 +34,9 @@ import {
 } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import {
   checkCodexProviderStatus,
+  makeCodexAppServerHelper,
+  makeCodexSkillsProbe,
   makePendingCodexProvider,
-  probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -325,10 +327,35 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         }),
     ),
   );
+  // The skills helper outlives one probe, so it holds its own lease on the managed binary;
+  // removal and pruning retire it while idle, and each sign-in change retires it too.
+  const codexHelper = yield* makeCodexAppServerHelper({
+    holdBinary: (binaryPath, retire) =>
+      installation.acquire(retire).pipe(
+        Effect.filterOrFail(
+          (executable) => executable.executablePath === binaryPath,
+          () =>
+            new CodexInstallationError({
+              operation: "resolve",
+              detail: "Managed Codex changed while starting its skills helper.",
+            }),
+        ),
+        Effect.mapError((cause) => new CodexErrors.CodexAppServerSpawnError({ cause })),
+        Effect.asVoid,
+      ),
+  }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+  const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+  );
   yield* runtime.auth.controller.subscribe("managed-codex-snapshot").pipe(
     Stream.filter((state) => ["idle", "succeeded", "failed", "cancelled"].includes(state.phase)),
     // Sign-out interrupts in-flight probes; keep listening for its subsequent idle refresh.
-    Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignoreCause({ log: true }))),
+    Stream.runForEach(() =>
+      codexHelper.invalidateAll.pipe(
+        Effect.andThen(snapshot.refresh),
+        Effect.ignoreCause({ log: true }),
+      ),
+    ),
     Effect.forkScoped,
   );
   // An update lookup or a finished update changes what is offered or installed.
@@ -407,7 +434,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     textGeneration,
     investigatesCheckout: true,
     auth: runtime.auth.controller,
-    snapshotForCwd: (cwd: string) =>
+    snapshotForCwd: (cwd, workspace) =>
       enabled
         ? resolveRuntime.pipe(
             Effect.matchEffect({
@@ -420,12 +447,13 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
                   ),
                 ),
               onSuccess: (effective) =>
-                probeCodexSkillsForCwd({
+                probeSkills({
                   binaryPath: effective.config.binaryPath,
                   homePath: effective.config.homePath,
                   launchArgs: effective.config.launchArgs,
                   cwd,
                   environment: effective.environment,
+                  workspace,
                 }).pipe(
                   Effect.zipWith(snapshot.getSnapshot, (skills, draft) => ({ ...draft, skills })),
                 ),

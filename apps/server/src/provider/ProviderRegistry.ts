@@ -8,6 +8,7 @@ import {
   type SecretReference,
   type ServerProvider,
   type ServerProviderUpdateState,
+  type ServerProviderWorkspaceSnapshot,
 } from "@t3tools/contracts";
 import type { ProviderDriverError } from "./Errors.ts";
 import * as Cause from "effect/Cause";
@@ -653,9 +654,13 @@ export const layer = Layer.effect(
     const workspaceRefreshesRef = yield* Ref.make<
       ReadonlyMap<ProviderInstance, ReadonlyMap<string, Deferred.Deferred<void>>>
     >(new Map());
+    // Concurrent scans can share a clock tick. Track the claim that published each snapshot.
+    const workspaceClaims = new WeakMap<ServerProviderWorkspaceSnapshot, Deferred.Deferred<void>>();
     const workspaceRescans = yield* Queue.unbounded<{
       readonly instance: ProviderInstance;
       readonly cwd: string;
+      readonly scanCwd?: string;
+      readonly sourceScan?: Deferred.Deferred<void>;
     }>();
     const maintenanceActionStatesRef = yield* Ref.make<
       ReadonlyMap<
@@ -1365,6 +1370,7 @@ export const layer = Layer.effect(
       readonly fresh?: boolean;
       // Set by an instance's own report that its workspace skills changed.
       readonly rescan?: ProviderInstance;
+      readonly sourceScan?: Deferred.Deferred<void>;
     }
     const scanWorkspaceSnapshot = (
       input: WorkspaceSnapshotRefresh,
@@ -1375,8 +1381,8 @@ export const layer = Layer.effect(
     ) {
       const workspaceSnapshotOf = (candidate: ServerProvider | undefined) =>
         candidate?.workspaceSnapshots?.find((s) => s.cwd === input.cwd);
-      const scanCwd = input.scanCwd ?? input.cwd;
-      const fallbackCwd = scanCwd === input.cwd ? undefined : scanCwd;
+      const { cwd, scanCwd = cwd } = input;
+      const fallbackCwd = scanCwd === cwd ? undefined : scanCwd;
       // What clients saw before the awaited scan, which may already have published the change.
       const heldBeforeWait = input.rescan
         ? workspaceSnapshotOf(
@@ -1403,6 +1409,13 @@ export const layer = Layer.effect(
       const providers = yield* Ref.get(providersRef);
       const provider = providers.find((candidate) => candidate.instanceId === input.instanceId);
       const scannedFrom = workspaceSnapshotOf(provider);
+      // A newer scan may already have switched from the project root to the worktree.
+      if (
+        input.sourceScan &&
+        (!scannedFrom || workspaceClaims.get(scannedFrom) !== input.sourceScan)
+      ) {
+        return providers;
+      }
       const now = yield* DateTime.now;
       if (
         !provider ||
@@ -1439,8 +1452,14 @@ export const layer = Layer.effect(
             ),
           )
         : Effect.succeed(scannedFrom);
+      const workspace = {
+        cwd,
+        rescan: Queue.offer(workspaceRescans, { instance, cwd, scanCwd, sourceScan: token }).pipe(
+          Effect.asVoid,
+        ),
+      };
       const runScan = refreshMachineSnapshot.pipe(
-        Effect.zipWith(snapshotForCwd(scanCwd), (scanBase, scopedSnapshot) => ({
+        Effect.zipWith(snapshotForCwd(scanCwd, workspace), (scanBase, scopedSnapshot) => ({
           scanBase,
           scopedSnapshot,
         })),
@@ -1473,17 +1492,26 @@ export const layer = Layer.effect(
                     },
                     fallbackCwd,
                   );
-                  // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
                   const rescanned = workspaceSnapshotOf(scanned);
+                  if (rescanned) workspaceClaims.set(rescanned, token);
                   const held = heldBeforeWait ?? scanBase;
-                  return input.rescan &&
-                    !(
-                      Equal.equals(rescanned?.skills, held?.skills) &&
+                  if (
+                    !input.rescan ||
+                    (Equal.equals(rescanned?.skills, held?.skills) &&
                       Equal.equals(rescanned?.models, held?.models) &&
-                      Equal.equals(rescanned?.slashCommands, held?.slashCommands)
-                    )
-                    ? { ...scanned, workspaceRescannedAt: scannedAt }
-                    : scanned;
+                      Equal.equals(rescanned?.slashCommands, held?.slashCommands))
+                  ) {
+                    return scanned;
+                  }
+                  // Clients use this as a version, even when several workspaces change at once.
+                  const previous = scanned.workspaceRescannedAt;
+                  const workspaceRescannedAt =
+                    previous && previous >= scannedAt
+                      ? DateTime.formatIso(
+                          DateTime.add(DateTime.makeUnsafe(previous), { milliseconds: 1 }),
+                        )
+                      : scannedAt;
+                  return { ...scanned, workspaceRescannedAt };
                 });
               });
             }),
@@ -1536,10 +1564,12 @@ export const layer = Layer.effect(
       }
       return yield* Fiber.join(claim.scan);
     });
-    yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, cwd }) =>
-      refreshWorkspaceSnapshot({ instanceId: instance.instanceId, cwd, rescan: instance }).pipe(
-        Effect.ignoreCause({ log: true }),
-      ),
+    yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, ...workspace }) =>
+      refreshWorkspaceSnapshot({
+        instanceId: instance.instanceId,
+        ...workspace,
+        rescan: instance,
+      }).pipe(Effect.ignoreCause({ log: true })),
     ).pipe(Effect.forkScoped);
 
     const preloadAdapter = Effect.fn("ProviderRegistry.preloadAdapter")(function* (

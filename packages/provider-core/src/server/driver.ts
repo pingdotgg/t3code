@@ -41,6 +41,12 @@ export type ProviderWorkspaceSnapshot = ServerProvider &
     readonly workspaceModelsPending?: boolean;
   };
 
+/** A scan can read a project root on behalf of a worktree that doesn't exist yet. */
+export interface ProviderWorkspaceScan {
+  readonly cwd: string;
+  readonly rescan: Effect.Effect<void>;
+}
+
 export interface ProviderInstance {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
@@ -51,6 +57,7 @@ export interface ProviderInstance {
   readonly snapshot: ManagedServerProvider;
   readonly snapshotForCwd?: (
     cwd: string,
+    workspace?: ProviderWorkspaceScan,
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
   /**
    * Modes this instance offers that cannot run in `cwd`. Must stay cheap: clients ask whenever a
