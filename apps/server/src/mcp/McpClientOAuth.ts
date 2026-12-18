@@ -849,7 +849,7 @@ const make = Effect.gen(function* () {
         unsaved.delete(key);
         backgroundGrants.delete(key);
         yield* FiberMap.remove(backgroundRefreshes, key);
-      }),
+      }).pipe(Effect.uninterruptible),
     );
   });
 
