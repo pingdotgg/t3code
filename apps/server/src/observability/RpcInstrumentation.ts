@@ -239,6 +239,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.linearAgentMirrorThread]: "issues",
   [WS_METHODS.linearAgentListProjects]: "issues",
   [WS_METHODS.linearAgentSaveProjectDefault]: "issues",
+  [WS_METHODS.linearAgentSaveWorkers]: "issues",
   [WS_METHODS.issueTrackersConnect]: "issues",
   [WS_METHODS.issueTrackersBindProject]: "issues",
   [WS_METHODS.sourceControlLookupRepository]: "source-control",

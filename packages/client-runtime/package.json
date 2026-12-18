@@ -31,6 +31,10 @@
       "types": "./src/linearAgent/mirror.ts",
       "default": "./src/linearAgent/mirror.ts"
     },
+    "./linear-agent/machines": {
+      "types": "./src/linearAgent/machines.ts",
+      "default": "./src/linearAgent/machines.ts"
+    },
     "./linear-agent/presentation": {
       "types": "./src/linearAgent/presentation.ts",
       "default": "./src/linearAgent/presentation.ts"

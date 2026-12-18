@@ -30,6 +30,8 @@ import * as LinearAgentHost from "./LinearAgentHost.ts";
 import * as LinearAgentIngress from "./LinearAgentIngress.ts";
 import * as LinearAgentOAuth from "./LinearAgentOAuth.ts";
 import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
+import * as LinearAgentRemoteHost from "./LinearAgentRemoteHost.ts";
+import { pickMachine, type Machine } from "./LinearAgentPlacement.ts";
 import {
   LinearAgentStore,
   type AttachIntent,
@@ -88,6 +90,8 @@ const isoNow = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
 /** The opening thought's mirror key. Missing on a finished session means its keys were pruned. */
 export const OPENING_KEY = "created:thought";
+/** The lock key that orders placements; session ids never take this form. */
+const PLACEMENT_LOCK = "linear-agent:placement";
 
 const routeOpen = (route: LinearAgentTeamRoute | null): route is LinearAgentTeamRoute =>
   route !== null && route.enabled && !route.accessRemoved;
@@ -129,6 +133,8 @@ interface Work {
   readonly kind: "thread" | "pipeline";
   readonly threadId: string;
   readonly runId: string | null;
+  /** The linked environment the work runs on; null is this machine. */
+  readonly environmentId: string | null;
 }
 
 const make = Effect.gen(function* () {
@@ -137,6 +143,7 @@ const make = Effect.gen(function* () {
   const oauth = yield* LinearAgentOAuth.LinearAgentOAuth;
   const api = yield* LinearAgentApi;
   const host = yield* LinearAgentHost.LinearAgentHost;
+  const remote = yield* LinearAgentRemoteHost.LinearAgentRemoteHost;
   const locks = yield* KeyedLock.make<string>();
   let revision = 0;
 
@@ -168,6 +175,10 @@ const make = Effect.gen(function* () {
     yield* outbox.activity(session.sessionId, selectActivity(body, pending.options));
     yield* setSession(session.sessionId, { state: "awaiting-input", pending: [pending] });
   });
+
+  /** The actions of the session's own machine: a chat stays where it started. */
+  const hostFor = (session: SessionRow): LinearAgentRemoteHost.SessionHost =>
+    session.environmentId === null ? host : remote.forEnvironment(session.environmentId);
 
   const frame = (sections: ReadonlyArray<string>) => frameUntrusted(sections, "Linear");
 
@@ -330,7 +341,112 @@ const make = Effect.gen(function* () {
     yield* updateIssueStarted(session, issue);
   });
 
+  /**
+   * A chat starts on the machine with the fewest active sessions, or here when none is better.
+   * The machine is pinned before the launch, so a crash, a redelivery or a reply after a lost
+   * answer launches there again, with the same request id, rather than somewhere new.
+   */
+  const launchChatPlaced = Effect.fn("LinearAgentSessions.launchChatPlaced")(function* (
+    session: SessionRow,
+    request: LinearAgentHost.HostLaunchRequest,
+  ) {
+    const here = (): Effect.Effect<Work, LinearAgentHost.LinearAgentHostError> =>
+      host.launchChat(request).pipe(
+        Effect.map((result): Work => ({
+          kind: "thread",
+          threadId: result.threadId,
+          runId: null,
+          environmentId: null,
+        })),
+      );
+    // The wizard's test always runs here: it checks this machine's own setup.
+    if (session.origin === "test") return yield* here();
+    const pinned = session.environmentId;
+    const selected = pinned === null ? yield* remote.selected : [pinned];
+    if (selected.length === 0) return yield* here();
+    // Only the machines that could win are worth a look: each costs a probe.
+    const quieter =
+      pinned === null
+        ? yield* store
+            .activeSessionCounts(session.sessionId)
+            .pipe(
+              Effect.map((counts) =>
+                selected.filter((id) => (counts.get(id) ?? 0) < (counts.get(null) ?? 0)),
+              ),
+            )
+        : selected;
+    if (quieter.length === 0) return yield* here();
+    const project = (yield* host.listProjects).find(
+      (candidate) => candidate.id === request.projectId,
+    );
+    const repository = project === undefined ? null : yield* remote.repositoryOf(project.folder);
+    if (project === undefined || repository === null) {
+      if (pinned === null) return yield* here();
+      return yield* new LinearAgentHost.LinearAgentHostError({
+        message: `Project ${project?.name ?? request.projectId} has no repository to run on another machine.`,
+      });
+    }
+    // Resolved before the pin: a failure here sent nothing anywhere.
+    const runtimeMode = yield* host.resolveRuntimeMode({
+      projectId: request.projectId,
+      requested: request.runtimeMode,
+    });
+
+    let machine: Machine | null;
+    if (pinned === null) {
+      const machines = yield* remote.candidates(quieter);
+      if (machines.length === 0) return yield* here();
+      // Picked and pinned in one step, so chats placed at once see each other.
+      machine = yield* locks.withLock(
+        PLACEMENT_LOCK,
+        Effect.gen(function* () {
+          const picked = pickMachine({
+            machines,
+            counts: yield* store.activeSessionCounts(session.sessionId),
+          });
+          if (picked !== null) {
+            yield* setSession(session.sessionId, { environmentId: picked.environmentId });
+          }
+          return picked;
+        }),
+      );
+      if (machine === null) return yield* here();
+    } else {
+      machine = { environmentId: pinned, label: (yield* remote.label(pinned)) ?? pinned };
+    }
+
+    const launched = yield* remote
+      .launchChat({ machine, request, project, repository, runtimeMode, resumed: pinned !== null })
+      .pipe(Effect.result);
+    if (launched._tag === "Success") {
+      return {
+        kind: "thread",
+        threadId: launched.success.threadId,
+        runId: null,
+        environmentId: machine.environmentId,
+      } satisfies Work;
+    }
+    // Only a launch that ran nothing there may run here: an unknown outcome could start it twice.
+    if (launched.failure.outcome === "unknown") {
+      return yield* new LinearAgentHost.LinearAgentHostError({ message: launched.failure.message });
+    }
+    yield* setSession(session.sessionId, { environmentId: null });
+    yield* Effect.logWarning("A machine could not start a Linear chat; running it here", {
+      machine: machine.label,
+      reason: launched.failure.message,
+    });
+    yield* outbox.activity(
+      session.sessionId,
+      thought(
+        `Running on the main J4 Code machine because ${machine.label} could not start it.`,
+        true,
+      ),
+    );
+    return yield* here();
+  });
+
   const startWork = (
+    session: SessionRow,
     mode: ModeChoice,
     request: LinearAgentHost.HostLaunchRequest,
   ): Effect.Effect<Work, LinearAgentHost.LinearAgentHostError> =>
@@ -340,15 +456,10 @@ const make = Effect.gen(function* () {
             kind: "pipeline",
             threadId: result.parentThreadId,
             runId: result.runId,
+            environmentId: null,
           })),
         )
-      : host.launchChat(request).pipe(
-          Effect.map((result): Work => ({
-            kind: "thread",
-            threadId: result.threadId,
-            runId: null,
-          })),
-        );
+      : launchChatPlaced(session, request);
 
   const launchWork = Effect.fn("LinearAgentSessions.launchWork")(function* (
     session: SessionRow,
@@ -370,7 +481,9 @@ const make = Effect.gen(function* () {
     if (admitted !== "admitted") return yield* refuse(session.sessionId);
     const route = yield* store.getRoute(session.organizationId, issue.team.id);
 
-    let mode = override.mode;
+    // A chat whose launch may have reached its pinned machine is launched there again, as a chat.
+    let mode: ModeChoice | undefined =
+      session.environmentId === null ? override.mode : { kind: "chat" };
     if (mode === undefined) {
       const pipelines = yield* host.listPipelines;
       const projectDefault =
@@ -424,7 +537,7 @@ const make = Effect.gen(function* () {
       runtimeMode: route?.runtimeMode ?? null,
     } as const;
 
-    const launched = yield* startWork(mode, request).pipe(Effect.result);
+    const launched = yield* startWork(session, mode, request).pipe(Effect.result);
     if (launched._tag === "Failure") {
       return yield* fail(session, `I couldn't start the work: ${launched.failure.message}`);
     }
@@ -433,6 +546,7 @@ const make = Effect.gen(function* () {
       kind: work.kind,
       threadId: work.threadId,
       pipelineRunId: work.runId,
+      environmentId: work.environmentId,
       state: "working",
       pending: [],
     });
@@ -442,17 +556,22 @@ const make = Effect.gen(function* () {
       pipelineRunId: work.runId as never,
     });
 
-    const linked = yield* host
-      .linkThread({
-        threadId: work.threadId,
-        issue: {
-          identifier: issue.identifier,
-          url: issue.url,
-          title: issue.title,
-          teamKey: issue.team.key,
-        },
-      })
-      .pipe(Effect.result);
+    // The machine a chat runs on has no Linear credentials: its thread is not linked to the
+    // issue there, and the session counts as linked here.
+    const linked =
+      work.environmentId === null
+        ? yield* host
+            .linkThread({
+              threadId: work.threadId,
+              issue: {
+                identifier: issue.identifier,
+                url: issue.url,
+                title: issue.title,
+                teamKey: issue.team.key,
+              },
+            })
+            .pipe(Effect.result)
+        : ({ _tag: "Success" } as const);
     if (linked._tag === "Success") yield* store.markMirrored(session.sessionId, "linked");
     else yield* Effect.logWarning("Could not link the thread to its Linear issue", linked.failure);
     // "Open in J4 Code" is the mirror's: it follows the public address while the session runs.
@@ -493,6 +612,7 @@ const make = Effect.gen(function* () {
       kind: "thread",
       threadId: intent.threadId,
       pipelineRunId: null,
+      environmentId: null,
       // Otherwise the mirror posts the history, then ends the session if the thread is idle.
       state: thread !== null && thread.runs.length === 0 ? "done" : "working",
       origin: "attached",
@@ -579,6 +699,7 @@ const make = Effect.gen(function* () {
       kind: "thread",
       threadId: null,
       pipelineRunId: null,
+      environmentId: null,
       state: "working",
       origin: armed ? "test" : "mention",
       pending: [],
@@ -644,7 +765,7 @@ const make = Effect.gen(function* () {
       switch (pending.kind) {
         case "approval":
           return act(
-            host.respondApproval({
+            hostFor(session).respondApproval({
               threadId: pending.threadId ?? "",
               requestId: pending.requestId ?? "",
               decision: answer,
@@ -652,7 +773,7 @@ const make = Effect.gen(function* () {
           );
         case "input":
           return act(
-            host.respondInput({
+            hostFor(session).respondInput({
               threadId: pending.threadId ?? "",
               requestId: pending.requestId ?? "",
               questionId: pending.questionId,
@@ -712,6 +833,8 @@ const make = Effect.gen(function* () {
     // Marking the session first keeps the mirror from reporting this stop a second time.
     yield* setSession(session.sessionId, { state: "stopped", pending: [] });
     let summary = "Nothing was running.";
+    // A chat on another machine that cannot be reached may well still be running.
+    let unreached: string | null = null;
     if (session.kind === "pipeline" && session.pipelineRunId !== null) {
       const run = yield* host.readRun(session.pipelineRunId).pipe(Effect.option);
       if (
@@ -724,13 +847,27 @@ const make = Effect.gen(function* () {
         summary = `The pipeline run was cancelled${step === undefined ? "" : ` at "${step}"`}.`;
       }
     } else if (session.threadId !== null) {
-      const stopped = yield* host.interrupt(session.threadId).pipe(Effect.result);
+      const stopped = yield* hostFor(session).interrupt(session.threadId).pipe(Effect.result);
       if (stopped._tag === "Success" && stopped.success.runId !== null) {
         yield* store.markMirrored(session.sessionId, `stopped:${stopped.success.runId}`);
         summary = "The run was interrupted.";
+      } else if (stopped._tag === "Failure" && session.environmentId !== null) {
+        // A machine that is no longer linked never answers again: the session stops here.
+        if ((yield* remote.label(session.environmentId)) === null) {
+          summary = "The machine it ran on is no longer linked, so the chat may still run there.";
+        } else {
+          unreached = stopped.failure.message;
+          yield* setSession(session.sessionId, { state: session.state, pending: session.pending });
+        }
       }
+    } else if (session.environmentId !== null) {
+      const label = (yield* remote.label(session.environmentId)) ?? session.environmentId;
+      summary = `${label} may have started the chat before its answer was lost; check J4 Code there.`;
     }
-    yield* outbox.activity(session.sessionId, response(`Stopped. ${summary}`));
+    yield* outbox.activity(
+      session.sessionId,
+      response(unreached === null ? `Stopped. ${summary}` : `I couldn't stop it: ${unreached}`),
+    );
   });
 
   const prompted = Effect.fn("LinearAgentSessions.prompted")(function* (
@@ -773,7 +910,7 @@ const make = Effect.gen(function* () {
     yield* setSession(session.sessionId, { state: "working" });
     const text = yield* frame([reply]);
     const sent = yield* act(
-      host.sendMessage({
+      hostFor(session).sendMessage({
         threadId: session.threadId,
         text: `Follow-up from Linear on ${session.issueIdentifier}:\n\n${text}`,
       }),

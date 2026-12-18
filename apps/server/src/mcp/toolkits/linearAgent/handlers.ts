@@ -4,17 +4,24 @@ import * as Effect from "effect/Effect";
 import * as LinearAgentAttach from "../../../linearAgent/LinearAgentAttach.ts";
 import * as LinearAgentService from "../../../linearAgent/LinearAgentService.ts";
 import type * as LinearAgentStore from "../../../linearAgent/LinearAgentStore.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { LinearAgentToolkit } from "./tools.ts";
 
 const summarize = (
-  row: Pick<LinearAgentStore.SessionRow, "sessionId" | "issueIdentifier" | "state" | "threadId">,
+  row: Pick<
+    LinearAgentStore.SessionRow,
+    "sessionId" | "issueIdentifier" | "state" | "threadId" | "environmentId"
+  >,
+  environmentLabel: string | null,
 ) => ({
   sessionId: row.sessionId,
   issue: row.issueIdentifier,
   state: row.state,
   threadId: row.threadId,
+  environmentId: row.environmentId,
+  environmentLabel,
 });
 
 const toFailure = (error: LinearAgentError) =>
@@ -31,10 +38,35 @@ const callingThread = Effect.gen(function* () {
 const make = Effect.gen(function* () {
   const service = yield* LinearAgentService.LinearAgentService;
   const attach = yield* LinearAgentAttach.LinearAgentAttach;
+  const links = yield* PeerLinks.PeerLinks;
+  /** The rows with the names of the machines they run on, read once and only when needed. */
+  const summarizeAll = (rows: ReadonlyArray<Parameters<typeof summarize>[0]>) =>
+    (rows.some((row) => row.environmentId !== null)
+      ? links.names.pipe(
+          Effect.map(
+            (names) =>
+              new Map<string, string>(names.map((name) => [name.environmentId, name.label])),
+          ),
+          Effect.orElseSucceed(() => new Map<string, string>()),
+        )
+      : Effect.succeed(new Map<string, string>())
+    ).pipe(
+      Effect.map((labels) =>
+        rows.map((row) =>
+          summarize(
+            row,
+            row.environmentId === null ? null : (labels.get(row.environmentId) ?? null),
+          ),
+        ),
+      ),
+    );
+  const summarizeRow = (row: Parameters<typeof summarize>[0]) =>
+    summarizeAll([row]).pipe(Effect.map((summaries) => summaries[0]!));
   return {
     linear_agent_sessions: McpToolAccess.reads(({ activeOnly }) =>
       service.listSessionRows({ activeOnly }).pipe(
-        Effect.map((rows) => ({ sessions: rows.map(summarize) })),
+        Effect.flatMap(summarizeAll),
+        Effect.map((sessions) => ({ sessions })),
         Effect.mapError(toFailure),
       ),
     ),
@@ -45,7 +77,7 @@ const make = Effect.gen(function* () {
           .inspectSession({ sessionId, threadId })
           .pipe(Effect.mapError(toFailure));
         return {
-          session: summarize(session),
+          session: yield* summarizeRow(session),
           issueUrl: session.issueUrl,
           prUrls: session.prUrls,
           waitingFor: session.pending.map((pending) => pending.kind),
@@ -74,7 +106,7 @@ const make = Effect.gen(function* () {
         const { session, alreadyMirrored } = yield* attach
           .mirrorThread({ threadId: ThreadId.make(threadId), issueIdentifier })
           .pipe(Effect.mapError(toFailure));
-        return { session: summarize(session), alreadyMirrored };
+        return { session: yield* summarizeRow(session), alreadyMirrored };
       }),
     ),
   } satisfies McpToolAccess.Handlers<typeof LinearAgentToolkit.tools>;

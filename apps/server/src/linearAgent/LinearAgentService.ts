@@ -20,6 +20,7 @@ import {
   type LinearAgentSaveAppInput,
   type LinearAgentSaveProjectDefaultInput,
   type LinearAgentSaveRouteInput,
+  type LinearAgentSaveWorkersInput,
   type LinearAgentSessionLink,
   type LinearAgentStartInstallInput,
   type LinearAgentStartInstallResult,
@@ -52,6 +53,7 @@ import * as PublicAccess from "../publicAccess/PublicAccess.ts";
 import { response as responseActivity, thought as thoughtActivity } from "./activityMapping.ts";
 import * as LinearAgentOAuth from "./LinearAgentOAuth.ts";
 import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
+import { encodeWorkerIds, parseWorkerIds, WORKERS_CONFIG } from "./LinearAgentPlacement.ts";
 import * as LinearAgentStore from "./LinearAgentStore.ts";
 import { armTestProgress, patchTestProgress, readTestProgress } from "./testProgress.ts";
 
@@ -106,6 +108,7 @@ export const toLink = (row: LinearAgentStore.SessionRow): LinearAgentSessionLink
   kind: row.kind,
   threadId: row.threadId as LinearAgentSessionLink["threadId"],
   pipelineRunId: row.pipelineRunId as LinearAgentSessionLink["pipelineRunId"],
+  environmentId: row.environmentId as LinearAgentSessionLink["environmentId"],
   state: row.state,
   updatedAt: row.updatedAt as LinearAgentSessionLink["updatedAt"],
 });
@@ -144,6 +147,10 @@ export class LinearAgentService extends Context.Service<
     /** A null pipeline removes the project's default. */
     readonly saveProjectDefault: (
       input: LinearAgentSaveProjectDefaultInput,
+    ) => Effect.Effect<LinearAgentStatus, LinearAgentError>;
+    /** The linked environments that take new chats besides this host; this host always does. */
+    readonly saveWorkers: (
+      input: LinearAgentSaveWorkersInput,
     ) => Effect.Effect<LinearAgentStatus, LinearAgentError>;
     readonly startTest: (
       input: LinearAgentStartTestInput,
@@ -241,6 +248,7 @@ const make = Effect.gen(function* () {
     const installs = yield* store.listInstalls;
     const routes = yield* store.listRoutes;
     const projectDefaults = yield* store.listProjectDefaults;
+    const workerEnvironmentIds = parseWorkerIds(yield* store.getConfig(WORKERS_CONFIG));
     const test = yield* readTestProgress(store);
     const lastDeliveryAt = yield* store.getConfig(CONFIG.lastDeliveryAt);
     const testStartedAt = Number(yield* store.getConfig(CONFIG.testStartedAt));
@@ -327,6 +335,7 @@ const make = Effect.gen(function* () {
       installs,
       routes,
       projectDefaults,
+      workerEnvironmentIds: workerEnvironmentIds as LinearAgentStatus["workerEnvironmentIds"],
       resumeStep,
       lastDeliveryAt: lastDeliveryAt as LinearAgentStatus["lastDeliveryAt"],
       webhookMaybeDisabled,
@@ -633,6 +642,19 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const saveWorkers: LinearAgentService["Service"]["saveWorkers"] = Effect.fn(
+    "LinearAgentService.saveWorkers",
+  )(function* (input) {
+    return yield* mutateStatus(
+      store.setConfig(
+        WORKERS_CONFIG,
+        input.environmentIds.length === 0
+          ? null
+          : encodeWorkerIds([...new Set(input.environmentIds)]),
+      ),
+    );
+  });
+
   const startTest: LinearAgentService["Service"]["startTest"] = Effect.fn(
     "LinearAgentService.startTest",
   )(function* (input) {
@@ -753,6 +775,7 @@ const make = Effect.gen(function* () {
     saveRoute,
     listProjects,
     saveProjectDefault,
+    saveWorkers,
     startTest,
     listSessionRows,
     inspectSession,
@@ -787,6 +810,7 @@ export const layerDisabled = Layer.succeed(
     saveRoute: refuse,
     listProjects: refuse,
     saveProjectDefault: refuse,
+    saveWorkers: refuse,
     startTest: refuse,
     listSessionRows: refuse,
     inspectSession: refuse,

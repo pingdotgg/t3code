@@ -5,6 +5,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as LinearAgentAttach from "../../../linearAgent/LinearAgentAttach.ts";
 import * as LinearAgentService from "../../../linearAgent/LinearAgentService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const shared = {
@@ -15,6 +16,7 @@ const shared = {
     ThreadManagementService.ThreadManagementService,
     LinearAgentService.LinearAgentService,
     LinearAgentAttach.LinearAgentAttach,
+    PeerLinks.PeerLinks,
   ],
 };
 
@@ -23,6 +25,9 @@ const SessionSummary = Schema.Struct({
   issue: Schema.String,
   state: LinearAgentSessionState,
   threadId: Schema.NullOr(Schema.String),
+  /** The linked environment the chat runs on, and its name; null when it runs here. */
+  environmentId: Schema.NullOr(Schema.String),
+  environmentLabel: Schema.NullOr(Schema.String),
 });
 
 const SessionsTool = Tool.make("linear_agent_sessions", {

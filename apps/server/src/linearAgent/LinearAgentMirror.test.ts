@@ -67,6 +67,7 @@ const seedSession = Effect.fn("seedSession")(function* (
     kind: "thread",
     threadId: "thread-1",
     pipelineRunId: null,
+    environmentId: null,
     state: "working",
     origin: "mention",
     pending: [],

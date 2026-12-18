@@ -118,6 +118,30 @@ that started in Linear. Messages you type in J4 Code appear as **From J4 Code**.
   Linear user ids** if not everyone on the team should drive your threads.
 - A new run in a finished mirrored thread reopens its session. Unlinking the issue ends it.
 
+### Spreading chats across machines
+
+If you have linked other J4 Code machines, this host can hand them new Linear chats. The setting
+appears in the Linear agent settings once a machine is linked. Under **Machines that take Linear
+work** tick the machines that may run them; **This machine** is always
+on. Only this host holds the Linear tokens and receives the webhook, so the other machines need no
+setup beyond the link.
+
+- A new chat goes to the ticked machine with the fewest active Linear sessions. Ties go to this
+  host. Only machines that are reachable and linked with full access are considered; a link without
+  full access is shown but cannot be ticked.
+- The chat runs in a worktree of the same repository on that machine. If the machine does not have
+  it yet, J4 clones it first (into the same folder under the home directory, else `~/<repo name>`).
+- Follow-ups, answers, stop and **Open in J4 Code** all go to the machine the chat runs on. If it is
+  offline, Linear says so and the chat stays there until it is back. Stop always works once you
+  unlink that machine, though the chat may then keep running there.
+- A chat that finished on another machine does not reopen when you continue it in J4 Code on that
+  machine; continue it from Linear instead. Unlinking the issue there does not end it either.
+- A second chat for the same issue on the same machine runs on this host, because the issue's
+  branch is already taken there.
+- Pipelines and the setup test always run on this host.
+- Approvals on a chat running elsewhere must be answered in J4 Code on that machine; questions can
+  be answered from Linear.
+
 ## 5. Chat or pipeline
 
 For each session J4 decides, in this order:

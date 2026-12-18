@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
+  EnvironmentId,
   IsoDateTime,
   NonNegativeInt,
   PipelineId,
@@ -144,6 +145,10 @@ export const LinearAgentSessionLink = Schema.Struct({
   kind: Schema.Literals(["thread", "pipeline"]),
   threadId: Schema.NullOr(ThreadId),
   pipelineRunId: Schema.NullOr(PipelineRunId),
+  /** The linked environment the chat runs on; null is the host this link came from. */
+  environmentId: Schema.NullOr(EnvironmentId).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   state: LinearAgentSessionState,
   updatedAt: IsoDateTime,
 });
@@ -199,6 +204,13 @@ export const LinearAgentStatus = Schema.Struct({
   routes: Schema.Array(LinearAgentTeamRoute),
   /** Default pipelines per Linear project; a host that predates them sends none. */
   projectDefaults: Schema.Array(LinearAgentProjectDefault).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /**
+   * The linked environments that take new chats besides this host, in order. This host always
+   * does. A host that predates it sends none.
+   */
+  workerEnvironmentIds: Schema.Array(EnvironmentId).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   resumeStep: LinearAgentWizardStep,
@@ -301,6 +313,12 @@ export const LinearAgentSaveProjectDefaultInput = Schema.Struct({
   defaultPipelineId: Schema.NullOr(PipelineId),
 });
 export type LinearAgentSaveProjectDefaultInput = typeof LinearAgentSaveProjectDefaultInput.Type;
+
+/** Replaces the linked environments that take new chats besides this host. */
+export const LinearAgentSaveWorkersInput = Schema.Struct({
+  environmentIds: Schema.Array(EnvironmentId),
+});
+export type LinearAgentSaveWorkersInput = typeof LinearAgentSaveWorkersInput.Type;
 
 export const LinearAgentMirrorThreadInput = Schema.Struct({
   threadId: ThreadId,

@@ -22,7 +22,7 @@ import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
 
-const offersLinkedEnvironmentsAtom = Atom.family((environmentId: EnvironmentId) =>
+export const offersLinkedEnvironmentsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) =>
     offersLinkedEnvironments(
       get(environmentPresentations.presentationAtom(environmentId))?.serverConfig,

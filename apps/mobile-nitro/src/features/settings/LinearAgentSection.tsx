@@ -31,6 +31,7 @@ import { chooseOption, confirmAlert, prompt } from "../../ui/uikit.ts";
 import { RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { ActionRow, Note, ToggleRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
+import { LinearAgentMachines } from "./LinearAgentMachines.tsx";
 
 /** The server's own words for a failed Linear agent request, else the fallback. */
 function failureText(result: Parameters<typeof squashAtomCommandFailure>[0], fallback: string) {
@@ -170,6 +171,9 @@ function LinearAgentBlock(props: {
         ))}
       </GroupedSection>
       {failure === null ? null : <Note tone="danger">{failure}</Note>}
+      {status.state !== "off" || status.installs.length > 0 || status.clientId !== null ? (
+        <LinearAgentMachines environmentId={environmentId} status={status} locked={locked} />
+      ) : null}
       {status.installs
         .filter((install) => install.status === "connected")
         .map((install) => (

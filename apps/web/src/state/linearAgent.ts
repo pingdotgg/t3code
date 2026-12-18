@@ -99,3 +99,13 @@ export function useLinearMirrorTargets(
         ),
   );
 }
+
+/** The sessions whose chat runs on a linked environment, newest first; empty until loaded. */
+export function useLinearAgentRemoteSessions(
+  environmentId: EnvironmentId,
+): ReadonlyArray<LinearAgentSessionLink> {
+  const sessions = useAtomValue(linearAgentEnvironment.sessions({ environmentId, input: {} }));
+  return AsyncResult.getOrElse(sessions, () => null)?.remote ?? NO_SESSIONS;
+}
+
+const NO_SESSIONS: ReadonlyArray<LinearAgentSessionLink> = [];

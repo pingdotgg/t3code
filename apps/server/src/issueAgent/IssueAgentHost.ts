@@ -17,6 +17,7 @@ import {
   issueTrackerBindingScopes,
   type IssueDetail,
   type ThreadIssueLinkSource,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
@@ -142,6 +143,11 @@ export type HostEvent =
 export interface IssueAgentHostApi {
   /** The organization whose managed policy switches the agent off, if any. */
   readonly policyDenied: Effect.Effect<string | undefined>;
+  /** The mode a chat in `projectId` runs in: `requested` or the project's default, clamped by policy. */
+  readonly resolveRuntimeMode: (input: {
+    readonly projectId: string;
+    readonly requested: RuntimeMode | null;
+  }) => Effect.Effect<RuntimeMode, IssueAgentHostError>;
   readonly listPipelines: Effect.Effect<
     ReadonlyArray<{ readonly id: string; readonly name: string }>,
     IssueAgentHostError
@@ -213,6 +219,43 @@ export interface IssueAgentHostApi {
 }
 
 const hostError = (message: string) => new IssueAgentHostError({ message });
+
+const toHostLinks = (issues: ReadonlyArray<HostIssueLink>): ReadonlyArray<HostIssueLink> =>
+  issues.map(({ tracker, key, url, title, source, linkedAt }) => ({
+    tracker,
+    key,
+    url,
+    title,
+    source,
+    linkedAt,
+  }));
+
+/** What a thread's domain event means to an agent's mirror; null for the ones it ignores. */
+export const hostEventFromDomainEvent = (event: OrchestrationV2DomainEvent): HostEvent | null => {
+  switch (event.type) {
+    case "thread.pull-request-link-updated":
+      return { kind: "pull-request", threadId: event.threadId, url: event.payload.url };
+    case "run.created":
+      return {
+        kind: "run-created",
+        threadId: event.threadId,
+        runId: event.payload.id,
+        ordinal: event.payload.ordinal,
+      };
+    case "thread.issue-synced":
+      return {
+        kind: "issue-synced",
+        threadId: event.threadId,
+        links: toHostLinks(event.payload.issues ?? []),
+      };
+    case "run.updated":
+    case "turn-item.updated":
+    case "runtime-request.updated":
+      return { kind: "thread", threadId: event.threadId };
+    default:
+      return null;
+  }
+};
 
 const failed =
   (what: string) =>
@@ -357,6 +400,35 @@ export const makeIssueAgentHost = Effect.fn("IssueAgentHost.make")(function* (
     return { plan, projectId };
   });
 
+  const clampRuntimeMode = (
+    projectSettings: { readonly defaultRuntimeMode: RuntimeMode },
+    requested: RuntimeMode | null,
+  ) => {
+    const mode = clampManagedRuntimeMode(
+      policy.summary,
+      requested ?? projectSettings.defaultRuntimeMode,
+    );
+    return mode === undefined
+      ? hostError("Managed policy allows no runtime mode for this work.")
+      : Effect.succeed(mode);
+  };
+
+  const resolveRuntimeMode: IssueAgentHostApi["resolveRuntimeMode"] = Effect.fn(
+    "IssueAgentHost.resolveRuntimeMode",
+  )(function* (input) {
+    const projectId = ProjectId.make(input.projectId);
+    const settings = yield* settingsService.getSettings.pipe(
+      Effect.mapError(failed("Could not read the server settings")),
+    );
+    const project = yield* projects
+      .getById(projectId)
+      .pipe(Effect.mapError(failed("Could not read the project")));
+    if (Option.isNone(project))
+      return yield* hostError(`Project ${input.projectId} was not found.`);
+    const projectSettings = resolveProjectSettings(settings, projectId, project.value).settings;
+    return yield* clampRuntimeMode(projectSettings, input.requested);
+  });
+
   const launchSettings = Effect.fn("IssueAgentHost.launchSettings")(function* (
     request: HostLaunchRequest,
   ) {
@@ -384,11 +456,7 @@ export const makeIssueAgentHost = Effect.fn("IssueAgentHost.make")(function* (
         `Project ${project.value.title} has no default model. Pick one in J4 Code settings.`,
       );
     }
-    const wanted = request.runtimeMode ?? projectSettings.defaultRuntimeMode;
-    const runtimeMode = clampManagedRuntimeMode(policy.summary, wanted);
-    if (runtimeMode === undefined) {
-      return yield* hostError("Managed policy allows no runtime mode for this work.");
-    }
+    const runtimeMode = yield* clampRuntimeMode(projectSettings, request.runtimeMode);
     return { modelSelection, runtimeMode };
   });
 
@@ -639,16 +707,6 @@ export const makeIssueAgentHost = Effect.fn("IssueAgentHost.make")(function* (
     Effect.mapError(failed("Could not read the thread")),
   );
 
-  const toHostLinks = (issues: ReadonlyArray<HostIssueLink>): ReadonlyArray<HostIssueLink> =>
-    issues.map(({ tracker, key, url, title, source, linkedAt }) => ({
-      tracker,
-      key,
-      url,
-      title,
-      source,
-      linkedAt,
-    }));
-
   const threadLinks: IssueAgentHostApi["threadLinks"] = Effect.fn("IssueAgentHost.threadLinks")(
     function* (id) {
       const shell = yield* orchestrator
@@ -664,31 +722,7 @@ export const makeIssueAgentHost = Effect.fn("IssueAgentHost.make")(function* (
       .pipe(Effect.mapError(failed("Could not read the run")));
 
   const events: IssueAgentHostApi["events"] = orchestrator.streamDomainEvents.pipe(
-    Stream.map((event): HostEvent | null => {
-      switch (event.type) {
-        case "thread.pull-request-link-updated":
-          return { kind: "pull-request", threadId: event.threadId, url: event.payload.url };
-        case "run.created":
-          return {
-            kind: "run-created",
-            threadId: event.threadId,
-            runId: event.payload.id,
-            ordinal: event.payload.ordinal,
-          };
-        case "thread.issue-synced":
-          return {
-            kind: "issue-synced",
-            threadId: event.threadId,
-            links: toHostLinks(event.payload.issues ?? []),
-          };
-        case "run.updated":
-        case "turn-item.updated":
-        case "runtime-request.updated":
-          return { kind: "thread", threadId: event.threadId };
-        default:
-          return null;
-      }
-    }),
+    Stream.map(hostEventFromDomainEvent),
     Stream.filter((event): event is HostEvent => event !== null),
     Stream.catchCause(() => Stream.empty),
   );
@@ -702,6 +736,7 @@ export const makeIssueAgentHost = Effect.fn("IssueAgentHost.make")(function* (
 
   return {
     policyDenied,
+    resolveRuntimeMode,
     listPipelines,
     listProjects,
     boundProject,
