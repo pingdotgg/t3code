@@ -1,4 +1,4 @@
-import { Command, Component, type Renderer, UiSchema } from "effect/ui";
+import { Command, Component, Mount, type Renderer, UiSchema } from "effect/ui";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -12,6 +12,7 @@ import * as Base64 from "effect/encoding/Base64";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -122,6 +123,8 @@ const BinaryPreviewModel = Schema.Struct({
   entry: Schema.NullOr(Schema.Struct({ path: Schema.String, view: EntryView })),
   folder: Schema.String,
   selectedPath: Schema.NullOr(Schema.String),
+  /** Where the archive list was when a file opened: the list unmounts while one is open. */
+  archiveScrollTop: Schema.Number,
   selectedTable: Schema.String,
   page: Schema.Number,
   busy: Schema.Boolean,
@@ -150,6 +153,7 @@ export const BinaryPreviewMessage = UiSchema.TaggedEnum({
   PressedBack: {},
   OpenedFolder: { path: Schema.String },
   OpenedEntry: { path: Schema.String, entryPath: Schema.String },
+  ScrolledArchiveList: { top: Schema.Number },
   PickedTable: { name: Schema.String },
   PressedPreviousRows: {},
   PressedNextRows: {},
@@ -157,6 +161,28 @@ export const BinaryPreviewMessage = UiSchema.TaggedEnum({
   PressedLoadAnyway: {},
 });
 type BinaryPreviewMessage = typeof BinaryPreviewMessage.Type;
+
+// Puts a remounted archive list back where a file was opened from, reporting the position on
+// each row press since the list is gone by the time the file shows.
+export const RestoreArchiveScroll = Mount.makeStream(
+  "RestoreArchiveScroll",
+  { args: { top: Schema.Number } },
+  (node: HTMLDivElement, initial) =>
+    Stream.callback<number>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          node.scrollTop = initial.top;
+          const controller = new AbortController();
+          node.addEventListener("click", () => Queue.offerUnsafe(queue, node.scrollTop), {
+            capture: true,
+            signal: controller.signal,
+          });
+          return controller;
+        }),
+        (controller) => Effect.sync(() => controller.abort()),
+      ).pipe(Effect.andThen(Effect.never)),
+    ),
+);
 
 const initialModel: BinaryPreviewModel = {
   sizeBytes: null,
@@ -167,6 +193,7 @@ const initialModel: BinaryPreviewModel = {
   entry: null,
   folder: "",
   selectedPath: null,
+  archiveScrollTop: 0,
   selectedTable: "",
   page: 0,
   busy: true,
@@ -568,6 +595,7 @@ export const BinaryPreviewNoDeps = Html.component({
           )
         : $.evolve({ error: null, entry: null, folder }).run(...reachesRoot);
     },
+    ScrolledArchiveList: ($, { top }) => $.evolve({ archiveScrollTop: top }),
     OpenedFolder: ($, { path }) =>
       $.evolve({ folder: `${path}/` }).run(focusArchive(ArchiveBackRef)),
     OpenedEntry: ($, { path, entryPath }) => {
@@ -784,6 +812,11 @@ export const BinaryPreviewNoDeps = Html.component({
     const archiveTable = (entries: ReadonlyArray<FolderRow>) =>
       h.div
         .ref(ArchiveListRef)
+        .onMount(
+          RestoreArchiveScroll({ top: model.archiveScrollTop }).pipe(
+            Mount.map((top: number) => BinaryPreviewMessage.ScrolledArchiveList({ top })),
+          ),
+        )
         .attr("tabindex", "-1")
         .attr("aria-keyshortcuts", "Space Shift+Space")
         .class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto outline-none")
