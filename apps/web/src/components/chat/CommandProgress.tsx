@@ -16,7 +16,7 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 
-/** Awaited work this quiet gets a hint; dev servers and watchers never do. */
+/** Awaited work that printed and then went this quiet gets a hint; waits that never print do not. */
 const STALL_AFTER_MS = 2 * 60_000;
 
 /** Recognizers named after the tool whose output they read. */
@@ -146,7 +146,6 @@ function ProgressMeta({ progress }: { readonly progress: OrchestrationV2CommandP
 export function CommandProgressDetail(props: {
   readonly target: CommandProgressTarget;
   readonly awaited: boolean;
-  readonly startedAtMs: number | null;
   readonly layout: "line" | "row";
   readonly className?: string;
 }) {
@@ -154,8 +153,8 @@ export function CommandProgressDetail(props: {
   const view = useCommandProgress(props.target);
   const progress = view?.progress;
   const fraction = progress?.fraction;
-  const lastOutputAt = view?.lastOutputAt ?? props.startedAtMs;
-  const stall = props.awaited && lastOutputAt !== null;
+  const lastOutputAt = view?.lastOutputAt;
+  const stall = props.awaited && lastOutputAt !== undefined;
   if (fraction === undefined && !stall) return null;
   const label = gt`Command progress`;
   const source =

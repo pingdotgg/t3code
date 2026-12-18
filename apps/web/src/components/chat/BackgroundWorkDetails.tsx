@@ -392,9 +392,6 @@ function BackgroundWorkDetailsContent(
                                   : null,
                             }}
                             awaited={task.awaited === true}
-                            startedAtMs={
-                              item?.startedAt ? DateTime.toEpochMillis(item.startedAt) : null
-                            }
                             layout="row"
                             className="px-2"
                           />

@@ -388,7 +388,6 @@ function backgroundWorkNowItem(
         <CommandProgressDetail
           target={{ environmentId: input.environmentId, command: only.command }}
           awaited={only.awaited}
-          startedAtMs={only.startedAtMs}
           layout="line"
           className="mx-auto w-full max-w-(--chat-content-max-width) ps-6 pe-1 pb-2"
         />
