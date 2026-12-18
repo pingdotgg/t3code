@@ -790,16 +790,23 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       break;
     }
     case "project-favicon": {
-      const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AssetWorkspaceRootNormalizationError({
-              resource: input.resource,
-              cause,
-            }),
-        ),
-      );
       const faviconResolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+      // Every file call for the optional icon shares the resolver's bound: a project folder on a
+      // network mount that stops answering must not take the server's file workers.
+      const workspaceRoot = yield* faviconResolver
+        .boundFileWork(
+          input.resource.cwd,
+          workspacePaths.normalizeWorkspaceRoot(input.resource.cwd),
+        )
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new AssetWorkspaceRootNormalizationError({
+                resource: input.resource,
+                cause,
+              }),
+          ),
+        );
       // A lookup in a half-cloned checkout would cache a miss that outlives the clone.
       // Once it lands, a miss cached before (by enrichment) is stale too.
       if (input.projectCheckout === "cloned") yield* faviconResolver.invalidate(workspaceRoot);
@@ -830,19 +837,22 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       }
       sourcePath = sourceFaviconPath ?? undefined;
       const canonicalFaviconPath = sourceFaviconPath
-        ? yield* (
-            isExternalOverride
-              ? resolveCanonicalFile(sourceFaviconPath)
-              : resolveCanonicalWorkspaceFile({ workspaceRoot, relativePath: sourceFaviconPath })
-          ).pipe(
-            Effect.mapError(
-              (cause) =>
-                new AssetProjectFaviconInspectionError({
-                  resource: input.resource,
-                  cause,
-                }),
-            ),
-          )
+        ? yield* faviconResolver
+            .boundFileWork(
+              isExternalOverride ? sourceFaviconPath : workspaceRoot,
+              isExternalOverride
+                ? resolveCanonicalFile(sourceFaviconPath)
+                : resolveCanonicalWorkspaceFile({ workspaceRoot, relativePath: sourceFaviconPath }),
+            )
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AssetProjectFaviconInspectionError({
+                    resource: input.resource,
+                    cause,
+                  }),
+              ),
+            )
         : null;
       if (sourceFaviconPath && !canonicalFaviconPath) {
         return yield* new AssetProjectFaviconNotFoundError({
@@ -864,29 +874,33 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
           : {
               version: 1,
               kind: "project-favicon",
-              workspaceRoot: yield* canonicalPath(workspaceRoot).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new AssetWorkspaceResolutionError({
-                      resource: input.resource,
-                      cause,
-                    }),
+              workspaceRoot: yield* faviconResolver
+                .boundFileWork(workspaceRoot, canonicalPath(workspaceRoot))
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new AssetWorkspaceResolutionError({
+                        resource: input.resource,
+                        cause,
+                      }),
+                  ),
                 ),
-              ),
               relativePath,
               expiresAt,
             };
       if (sourceFaviconPath && canonicalFaviconPath) {
         const digest = yield* Digest.Digest;
-        const faviconBytes = yield* fileSystem.readFile(canonicalFaviconPath).pipe(
-          Effect.mapError(
-            (cause) =>
-              new AssetProjectFaviconInspectionError({
-                resource: input.resource,
-                cause,
-              }),
-          ),
-        );
+        const faviconBytes = yield* faviconResolver
+          .boundFileWork(canonicalFaviconPath, fileSystem.readFile(canonicalFaviconPath))
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new AssetProjectFaviconInspectionError({
+                  resource: input.resource,
+                  cause,
+                }),
+            ),
+          );
         const revision = yield* digest.digest(Digest.sha256, faviconBytes).pipe(
           Effect.map(Hex.encode),
           Effect.mapError(

@@ -193,6 +193,7 @@ describe("assertCheckoutIdle", () => {
       Layer.provideMerge(repositoryIdentityResolverTestLayer()),
       Layer.provideMerge(
         Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+          boundFileWork: (_target, work) => work,
           invalidate: () => Effect.void,
           resolvePath: () => Effect.succeed(null),
         }),

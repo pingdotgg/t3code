@@ -64,6 +64,7 @@ const layerMetadata = Layer.merge(
       }),
   }),
   Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+    boundFileWork: (_target, work) => work,
     invalidate: () => Effect.void,
     resolvePath: (workspaceRoot) => Effect.succeed(`${workspaceRoot}/favicon.svg`),
   }),
@@ -138,6 +139,7 @@ it.effect("resolves only the requested active project page in creation order", (
           ),
       }),
       Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        boundFileWork: (_target, work) => work,
         invalidate: () => Effect.void,
         resolvePath: (workspaceRoot) => note(workspaceRoot).pipe(Effect.as(null)),
       }),
@@ -846,6 +848,7 @@ it.effect("keeps project snapshots available when optional metadata enrichment f
         resolve: () => Effect.succeed(null),
       }),
       Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        boundFileWork: (_target, work) => work,
         invalidate: () => Effect.void,
         resolvePath: (workspaceRoot) =>
           Effect.fail(

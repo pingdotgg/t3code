@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
 
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -408,23 +409,37 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
 const LIBUV_DEFAULT_THREADPOOL_SIZE = 4;
 
 describe("ProjectFaviconResolver on a stalled workspace", () => {
-  // Counts the `stat` calls that never get an answer; none of them ever leaves the count.
+  // `mount/` is a mount whose entries never answer `stat`; `local/` is a healthy project beside it.
+  // The stalled lookups are asked for, abandoned once the mount holds its two calls, and asked for
+  // again. Finding the local icon afterwards is the wait: it shows that the stalled mount does not
+  // hold up other projects, and it takes longer than any stalled lookup needs to reach `stat`.
   const countBlockedStats = Effect.fn("countBlockedStats")(function* (
-    isStalled: (target: string) => boolean,
-    lookups: ReadonlyArray<ReadonlyArray<string>>,
+    stalledRoots: (mount: string) => ReadonlyArray<string>,
   ) {
+    const root = yield* makeTempDir;
+    const mount = `${root}/mount`;
+    const local = `${root}/local`;
+    yield* writeTextFile(mount, ".keep", "");
+    yield* writeTextFile(local, "favicon.svg", "<svg>favicon</svg>");
     let blocked = 0;
+    const blockedStats = yield* Queue.unbounded<void>();
     const stalledFileSystem = Layer.effect(
       FileSystem.FileSystem,
       Effect.map(FileSystem.FileSystem, (fileSystem) => ({
         ...fileSystem,
         stat: (target: string) =>
-          isStalled(target)
+          target.startsWith(`${mount}/`)
             ? Effect.suspend(() => {
                 blocked++;
-                return Effect.never;
+                return Effect.andThen(Queue.offer(blockedStats, undefined), Effect.never);
               })
             : fileSystem.stat(target),
+        readFileString: (target: string, encoding?: string) =>
+          target === "/proc/self/mountinfo"
+            ? Effect.succeed(
+                `1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:50 / ${mount} rw - fuse.rclone remote: rw\n`,
+              )
+            : fileSystem.readFileString(target, encoding),
       })),
     );
     const resolverLayer = ProjectFaviconResolver.layer.pipe(
@@ -433,25 +448,27 @@ describe("ProjectFaviconResolver on a stalled workspace", () => {
       Layer.provide(stalledFileSystem),
     );
 
-    yield* Effect.gen(function* () {
+    const localIcon = yield* Effect.gen(function* () {
       const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-      // Each round's callers give up before the next round asks again.
-      for (const roots of lookups) {
-        const fibers = yield* Effect.forEach(roots, (root) =>
-          Effect.forkChild(resolver.resolvePath(root)),
-        );
-        for (let turn = 0; turn < 100; turn++) yield* Effect.yieldNow;
-        yield* Fiber.interruptAll(fibers);
-      }
+      const lookUpStalled = Effect.forEach(stalledRoots(mount), (cwd) =>
+        Effect.forkChild(resolver.resolvePath(cwd)),
+      );
+      const abandoned = yield* lookUpStalled;
+      yield* Queue.take(blockedStats);
+      yield* Queue.take(blockedStats);
+      yield* Fiber.interruptAll(abandoned);
+      const stalled = yield* lookUpStalled;
+      const found = yield* resolver.resolvePath(local);
+      yield* Fiber.interruptAll(stalled);
+      return found;
     }).pipe(Effect.provide(resolverLayer));
+    expect(localIcon).toBe(`${local}/favicon.svg`);
     return blocked;
   });
 
   it.effect("never holds every libuv worker with blocked favicon probes", () =>
     Effect.gen(function* () {
-      const cwd = yield* makeTempDir;
-
-      const blocked = yield* countBlockedStats((target) => target.startsWith(`${cwd}/`), [[cwd]]);
+      const blocked = yield* countBlockedStats((mount) => [mount]);
 
       expect(blocked).toBeGreaterThan(0);
       expect(blocked).toBeLessThan(LIBUV_DEFAULT_THREADPOOL_SIZE);
@@ -460,12 +477,8 @@ describe("ProjectFaviconResolver on a stalled workspace", () => {
 
   it.effect("keeps libuv workers free when the project folders themselves never answer", () =>
     Effect.gen(function* () {
-      const mount = yield* makeTempDir;
-      const projects = ["a", "b", "c", "d", "e"].map((name) => `${mount}/${name}`);
-
-      const blocked = yield* countBlockedStats(
-        (target) => target.startsWith(`${mount}/`),
-        [projects, projects],
+      const blocked = yield* countBlockedStats((mount) =>
+        ["a", "b", "c", "d", "e"].map((name) => `${mount}/${name}`),
       );
 
       expect(blocked).toBeGreaterThan(0);

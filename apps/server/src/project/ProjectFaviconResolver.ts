@@ -25,9 +25,15 @@ const ICON_SOURCE_SCAN_BYTES = 128 * 1024;
 const FAVICON_POSITIVE_CACHE_TTL = Duration.minutes(10);
 const FAVICON_NEGATIVE_CACHE_TTL = Duration.minutes(1);
 // A stalled network mount (FUSE, NFS, SMB) never answers a file call, and each unanswered call
-// holds one of libuv's 4 workers that every other file and DNS call in the server needs. All
-// favicon lookups share these permits, so the optional icons always leave workers free.
-const FAVICON_FILE_WORK_CONCURRENCY = 2;
+// holds one of libuv's 4 workers that every other file and DNS call in the server needs. Favicon
+// file calls take a permit of their mount and then a shared one: a dead mount holds at most its
+// own permits, which leaves a shared permit for other mounts and a worker for the server.
+const FAVICON_FILE_WORK_CONCURRENCY = 3;
+const FAVICON_FILE_WORK_CONCURRENCY_PER_MOUNT = 2;
+// Linux lists its mounts here; reading it touches none of them. Elsewhere the file is missing
+// and every path counts as one mount.
+const MOUNT_TABLE_PATH = "/proc/self/mountinfo";
+const MOUNT_TABLE_TTL = Duration.seconds(5);
 
 function faviconCacheKey(cwd: string, faviconPath?: string): string {
   return `${faviconPath ?? ""}\0${cwd}`;
@@ -199,8 +205,31 @@ export class ProjectFaviconResolver extends Context.Service<
     ) => Effect.Effect<string | null, ProjectFaviconResolutionError>;
     /** Forgets cached lookups for a workspace whose files changed, such as a finished clone. */
     readonly invalidate: (cwd: string) => Effect.Effect<void>;
+    /**
+     * Runs favicon file work on `target` under the bound lookups use, so a folder that stops
+     * answering cannot take every file worker. Never nest it: the inner call would wait on the outer.
+     */
+    readonly boundFileWork: <A, E, R>(
+      target: string,
+      work: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
   }
 >()("t3/project/ProjectFaviconResolver") {}
+
+// The fifth field of a mountinfo line is the mount point, with space, tab, newline and `\` as
+// three-digit octal escapes.
+function parseMountPoints(mountTable: string): ReadonlyArray<string> {
+  return mountTable.split("\n").flatMap((line) => {
+    const mountPoint = line.split(" ", 5)[4];
+    return mountPoint === undefined
+      ? []
+      : [
+          mountPoint.replace(/\\([0-7]{3})/g, (_, octal: string) =>
+            String.fromCharCode(Number.parseInt(octal, 8)),
+          ),
+        ];
+  });
+}
 
 export function decodeHtmlAttribute(value: string, html: boolean): string {
   return value.replace(
@@ -439,14 +468,46 @@ const make = Effect.gen(function* () {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const projectFileLoader = yield* T3ProjectFileLoader.T3ProjectFileLoader;
   const fileWorkPermits = yield* Semaphore.make(FAVICON_FILE_WORK_CONCURRENCY);
+  const mountFileWorkPermits = new Map<string, Semaphore.Semaphore>();
+  const mountPoints = yield* Effect.cachedWithTTL(
+    fileSystem.readFileString(MOUNT_TABLE_PATH).pipe(
+      Effect.map(parseMountPoints),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    ),
+    MOUNT_TABLE_TTL,
+  );
 
-  // Every file call of this service runs inside `work`, one call at a time per permit. The permit
-  // belongs to a detached fiber, not the caller: interrupting a fiber does not free the worker its
-  // call blocks in the kernel, so the permit stays taken until the call itself returns.
-  const forkFileWork = <A, E>(work: Effect.Effect<A, E>) =>
-    Effect.forkDetach(fileWorkPermits.withPermits(1)(work));
-  const withFileWorkPermit = <A, E>(work: Effect.Effect<A, E>): Effect.Effect<A, E> =>
-    forkFileWork(work).pipe(Effect.flatMap(Fiber.join));
+  // Symlinks are not followed: resolving one would be a file call on the mount in question.
+  const mountPermitsOf = Effect.fnUntraced(function* (target: string) {
+    const absoluteTarget = path.resolve(target);
+    let mountPoint = "";
+    for (const candidate of yield* mountPoints) {
+      const inside =
+        absoluteTarget === candidate ||
+        absoluteTarget.startsWith(candidate.endsWith("/") ? candidate : `${candidate}/`);
+      if (inside && candidate.length > mountPoint.length) mountPoint = candidate;
+    }
+    let permits = mountFileWorkPermits.get(mountPoint);
+    if (permits === undefined) {
+      permits = Semaphore.makeUnsafe(FAVICON_FILE_WORK_CONCURRENCY_PER_MOUNT);
+      mountFileWorkPermits.set(mountPoint, permits);
+    }
+    return permits;
+  });
+
+  // The permits belong to a detached fiber, not the caller: interrupting a fiber does not free the
+  // worker its call blocks in the kernel, so they stay taken until the call itself returns.
+  const forkFileWork = Effect.fnUntraced(function* <A, E, R>(
+    target: string,
+    work: Effect.Effect<A, E, R>,
+  ) {
+    const mountPermits = yield* mountPermitsOf(target);
+    return yield* Effect.forkDetach(
+      mountPermits.withPermits(1)(fileWorkPermits.withPermits(1)(work)),
+    );
+  });
+  const boundFileWork: ProjectFaviconResolver["Service"]["boundFileWork"] = (target, work) =>
+    forkFileWork(target, work).pipe(Effect.flatMap(Fiber.join));
 
   const resolveIconHref = (href: string, sourceFile: string): ReadonlyArray<string> => {
     // `data:`, `https:` and `//host` icons name no project file, and a long data URL fails `stat`.
@@ -580,12 +641,16 @@ const make = Effect.gen(function* () {
   // still waiting for a permit are skipped; started ones finish on their own rather than being
   // interrupted into failed trace spans.
   const firstInOrder = Effect.fn("ProjectFaviconResolver.firstInOrder")(function* <A>(
+    projectCwd: string,
     items: ReadonlyArray<A>,
     probe: (item: A) => Effect.Effect<string | null, ProjectFaviconResolutionError>,
   ) {
     let settled = false;
     const fibers = yield* Effect.forEach(items, (item) =>
-      forkFileWork(Effect.suspend(() => (settled ? Effect.succeed(null) : probe(item)))),
+      forkFileWork(
+        projectCwd,
+        Effect.suspend(() => (settled ? Effect.succeed(null) : probe(item))),
+      ),
     );
     return yield* Effect.gen(function* () {
       for (const fiber of fibers) {
@@ -608,7 +673,7 @@ const make = Effect.gen(function* () {
     cwd: string,
     faviconPath?: string,
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
-    const projectCwd = yield* withFileWorkPermit(workspacePaths.normalizeWorkspaceRoot(cwd)).pipe(
+    const projectCwd = yield* boundFileWork(cwd, workspacePaths.normalizeWorkspaceRoot(cwd)).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({
@@ -619,7 +684,8 @@ const make = Effect.gen(function* () {
       ),
     );
     if (faviconPath !== undefined) {
-      const existing = yield* withFileWorkPermit(
+      const existing = yield* boundFileWork(
+        path.resolve(projectCwd, faviconPath),
         findExistingFile(projectCwd, [faviconPath], "filesystem"),
       );
       if (existing) {
@@ -627,9 +693,10 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const projectFile = yield* withFileWorkPermit(projectFileLoader.load(projectCwd));
+    const projectFile = yield* boundFileWork(projectCwd, projectFileLoader.load(projectCwd));
     if (Option.isSome(projectFile) && projectFile.value.iconPath !== undefined) {
-      const existing = yield* withFileWorkPermit(
+      const existing = yield* boundFileWork(
+        projectCwd,
         findExistingFile(projectCwd, [projectFile.value.iconPath], "workspace"),
       );
       if (existing) {
@@ -637,21 +704,22 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const wellKnown = yield* firstInOrder(FAVICON_CANDIDATES, (candidate) =>
+    const wellKnown = yield* firstInOrder(projectCwd, FAVICON_CANDIDATES, (candidate) =>
       findExistingFile(projectCwd, [candidate], "workspace"),
     );
     if (wellKnown) {
       return wellKnown;
     }
 
-    const sourceDeclared = yield* firstInOrder(ICON_SOURCE_FILES, (sourceFile) =>
+    const sourceDeclared = yield* firstInOrder(projectCwd, ICON_SOURCE_FILES, (sourceFile) =>
       findIconFromSource(projectCwd, sourceFile),
     );
     if (sourceDeclared) {
       return sourceDeclared;
     }
 
-    return yield* withFileWorkPermit(
+    return yield* boundFileWork(
+      projectCwd,
       findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace"),
     );
   });
@@ -683,7 +751,7 @@ const make = Effect.gen(function* () {
       return null;
     }
 
-    const stats = yield* withFileWorkPermit(optionOnMissing(fileSystem.stat(cached))).pipe(
+    const stats = yield* boundFileWork(cached, optionOnMissing(fileSystem.stat(cached))).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({
@@ -713,7 +781,7 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  return ProjectFaviconResolver.of({ resolvePath, invalidate });
+  return ProjectFaviconResolver.of({ resolvePath, invalidate, boundFileWork });
 });
 
 export const layer = Layer.effect(ProjectFaviconResolver, make);

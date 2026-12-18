@@ -21,6 +21,7 @@ import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -1514,6 +1515,61 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       expect(
         yield* resolveAsset(suffix.slice(0, separatorIndex), suffix.slice(separatorIndex + 1)),
       ).toEqual({ kind: "file", path: attachmentPath });
+    }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect("issues a local project's favicon while a network mount never answers", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-asset-favicon-stalled-",
+      });
+      const mount = path.join(root, "mount");
+      const local = path.join(root, "local");
+      yield* fileSystem.makeDirectory(mount);
+      yield* fileSystem.makeDirectory(local);
+      yield* fileSystem.writeFileString(path.join(local, "favicon.svg"), "<svg>a</svg>");
+      // Each blocked `stat` holds a libuv worker (4 by default) until the mount answers.
+      let blockedStats = 0;
+      // Fresh: the suite's layers already built these services over the real file system.
+      const layerStalledMount = Layer.fresh(ProjectFaviconResolver.layer).pipe(
+        Layer.provide(T3ProjectFileLoader.layer),
+        Layer.provideMerge(Layer.fresh(WorkspacePaths.layer)),
+        Layer.provideMerge(
+          Layer.succeed(FileSystem.FileSystem, {
+            ...fileSystem,
+            stat: (target) =>
+              target.startsWith(`${mount}${path.sep}`)
+                ? Effect.suspend(() => {
+                    blockedStats++;
+                    return Effect.never;
+                  })
+                : fileSystem.stat(target),
+            readFileString: (target, encoding) =>
+              target === "/proc/self/mountinfo"
+                ? Effect.succeed(
+                    `1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:50 / ${mount} rw - fuse.rclone remote: rw\n`,
+                  )
+                : fileSystem.readFileString(target, encoding),
+          }),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const stalled = yield* Effect.forEach(["a", "b", "c", "d", "e"], (name) =>
+          Effect.forkChild(
+            issueAssetUrl({ resource: { _tag: "project-favicon", cwd: path.join(mount, name) } }),
+          ),
+        );
+        const localResult = yield* issueAssetUrl({
+          resource: { _tag: "project-favicon", cwd: local },
+        });
+        yield* Fiber.interruptAll(stalled);
+        expect(localResult.sourcePath).toBe("favicon.svg");
+      }).pipe(Effect.provide(layerStalledMount));
+
+      expect(blockedStats).toBeGreaterThan(0);
+      expect(blockedStats).toBeLessThan(4);
     }).pipe(Effect.provide(layerTest)),
   );
   it.effect("issues project favicon capabilities with a signed fallback", () =>

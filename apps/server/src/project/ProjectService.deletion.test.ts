@@ -67,6 +67,7 @@ const layerServices = Layer.mergeAll(
             resolve: () => Effect.succeed(null),
           }),
           Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+            boundFileWork: (_target, work) => work,
             invalidate: () => Effect.void,
             resolvePath: () => Effect.succeed(null),
           }),

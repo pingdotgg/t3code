@@ -252,6 +252,7 @@ const layerStartupDependencies = (options: {
     Layer.succeed(
       ProjectFaviconResolver.ProjectFaviconResolver,
       ProjectFaviconResolver.ProjectFaviconResolver.of({
+        boundFileWork: (_target, work) => work,
         invalidate: () => Effect.void,
         resolvePath: () => Effect.succeed(null),
       }),

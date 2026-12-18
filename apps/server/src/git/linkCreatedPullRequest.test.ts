@@ -76,6 +76,7 @@ function makeTestLayer() {
     ),
   );
   const layerFavicon = Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+    boundFileWork: (_target, work) => work,
     invalidate: () => Effect.void,
     resolvePath: () => Effect.succeed(null),
   });
