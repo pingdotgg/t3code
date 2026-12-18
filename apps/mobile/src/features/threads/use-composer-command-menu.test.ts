@@ -15,6 +15,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
   useComposerDraftSelection: vi.fn(),
 }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
+vi.mock("../../state/entities", () => ({ useComposerMentionThreadShells: () => [] }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { readFile: vi.fn() } }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   type ComposerEnvironmentCandidate,
   matchComposerEnvironmentItems,
@@ -185,6 +186,11 @@ const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
 const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, never>(false));
 const NO_SHELLS = Atom.make([]);
+// Read only while an @ mention search has a query, so it reseeds from live rows on each new
+// search. Thread mentions rank by recorded opens too.
+const mentionThreadShellsAtom = quietThreadShellList(environmentThreadShells.threadShellsAtom, {
+  followOpens: true,
+});
 const NO_PROJECTS = Atom.make([]);
 const NO_PRESENTATIONS = Atom.make(new Map());
 const NO_PEER_LINK_NAMES = Atom.make(
@@ -752,9 +758,7 @@ function MenuPopover(props: {
   // Thread mentions rank by recency as of when the menu opened.
   const [now] = useState(() => Date.now());
   const shells = useAtomValue(
-    trigger.kind === "path" && trigger.query.trim() !== ""
-      ? environmentThreadShells.threadShellsAtom
-      : NO_SHELLS,
+    trigger.kind === "path" && trigger.query.trim() !== "" ? mentionThreadShellsAtom : NO_SHELLS,
   );
   const projects = useAtomValue(
     trigger.kind === "path" && trigger.query.trim() !== ""
