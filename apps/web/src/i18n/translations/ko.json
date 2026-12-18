@@ -23464,24 +23464,23 @@
   "2fbaf386b1d597c8": "Linear 프로젝트를 찾을 수 없습니다.",
   "86eed957246f2147": "연결된 스레드 미러링",
   "3b2d876ab0bc8151": "이 팀의 이슈에 연결한 스레드는 Linear에도 세션으로 표시됩니다.",
-  "02e4d73e7835d2a1": "Voice updates allowed",
-  "4e140fa96c902798": "Voice updates off in this chat",
-  "79c76abeed1d8415": "Waiting…",
-  "e28e89af443a9896": ["Spoken on ", ["device"]],
-  "3c5aaa3bed593e41": "Not spoken",
-  "b16d92729ae8f775": "Voice updates",
-  "6a9680efb98fd345": "Turn voice updates off for this chat",
-  "0e12dd03ea5d112a": "Turn voice updates on for this chat",
-  "2f5746b886ebb347": "Let the agent talk to you out loud in this chat?",
-  "97666b425c38c7a0": "It speaks short lines on the device you used last, and always shows them as text too. You can turn this off again from the command palette.",
-  "d02b7a846fcf843b": "Speak agent voice updates on this device",
+  "02e4d73e7835d2a1": "음성 알림 허용됨",
+  "4e140fa96c902798": "이 채팅에서 음성 알림 꺼짐",
+  "79c76abeed1d8415": "대기 중…",
+  "e28e89af443a9896": [["device"], "에서 재생함"],
+  "3c5aaa3bed593e41": "재생되지 않음",
+  "b16d92729ae8f775": "음성 알림",
+  "6a9680efb98fd345": "이 채팅의 음성 알림 끄기",
+  "0e12dd03ea5d112a": "이 채팅의 음성 알림 켜기",
+  "2f5746b886ebb347": "이 채팅에서 에이전트가 소리 내어 말하도록 허용할까요?",
+  "97666b425c38c7a0": "마지막으로 사용한 기기에서 짧은 문장을 말하고, 항상 텍스트로도 표시합니다. 명령 팔레트에서 다시 끌 수 있습니다.",
+  "d02b7a846fcf843b": "이 기기에서 에이전트 음성 알림 재생",
   "de7761e415c516e1": [
     [
       "count",
       "plural",
       {
-        "one": ["Spoke ", ["count"], " voice update"],
-        "other": ["Spoke ", ["count"], " voice updates"]
+        "other": ["음성 알림 ", ["count"], "개를 재생함"]
       }
     ]
   ],
@@ -23490,30 +23489,29 @@
       "count",
       "plural",
       {
-        "one": ["Tried to speak ", ["count"], " voice update"],
-        "other": ["Tried to speak ", ["count"], " voice updates"]
+        "other": ["음성 알림 ", ["count"], "개 재생 시도함"]
       }
     ]
   ],
-  "9a5f0076e4c3e8ba": "Voice request closed without an answer",
-  "7e8d6b35f4e28fac": "This voice request was already answered.",
-  "1172bab994ef188b": "This voice request no longer exists.",
-  "ddef7ead5e0ffb85": "Could not save the answer. Try again.",
-  "2368638ff2814002": "Not spoken: voice updates are off in this chat",
-  "43d5893c3d5a00ac": "Not spoken: no answer to the voice request",
-  "92d0cd0dc8ea02ea": "Not spoken: no one is listening in this thread",
-  "77b5814995d8e5ac": "Not spoken: no device was active recently",
-  "3f1323f4558b3311": ["Not spoken: ", ["device"], " is no longer connected"],
-  "3d89e06d5fa0865c": ["Not spoken: ", ["device"], " did not respond"],
-  "29e39a887fd99957": ["Not spoken: ", ["device"], " is in the background"],
-  "6711d39d811e8323": ["Not spoken: voice updates are off on ", ["device"]],
+  "9a5f0076e4c3e8ba": "음성 요청이 답변 없이 닫힘",
+  "7e8d6b35f4e28fac": "이 음성 요청에는 이미 답변했습니다.",
+  "1172bab994ef188b": "이 음성 요청이 더 이상 없습니다.",
+  "ddef7ead5e0ffb85": "답변을 저장할 수 없습니다. 다시 시도하세요.",
+  "2368638ff2814002": "재생되지 않음: 이 채팅에서 음성 알림이 꺼져 있음",
+  "43d5893c3d5a00ac": "재생되지 않음: 음성 요청에 대한 답변 없음",
+  "92d0cd0dc8ea02ea": "재생되지 않음: 이 스레드를 듣고 있는 사람이 없음",
+  "77b5814995d8e5ac": "재생되지 않음: 최근 활성 상태인 기기가 없음",
+  "3f1323f4558b3311": ["재생되지 않음: ", ["device"], "이(가) 더 이상 연결되어 있지 않음"],
+  "3d89e06d5fa0865c": ["재생되지 않음: ", ["device"], "이(가) 응답하지 않음"],
+  "29e39a887fd99957": ["재생되지 않음: ", ["device"], "이(가) 백그라운드에 있음"],
+  "6711d39d811e8323": ["재생되지 않음: ", ["device"], "에서 음성 알림이 꺼져 있음"],
   "9ad454548e01a190": [
-    "Not spoken: ",
+    "재생되지 않음: 페이지와 상호작용할 때까지 ",
     ["device"],
-    " blocked audio until you interact with the page"
+    "에서 오디오를 차단함"
   ],
-  "dfbb83681f23e0da": ["Not spoken: ", ["device"], " could not play the audio"],
-  "ab82fb09718126e5": "Voice updates are on. Click to turn them off.",
-  "3c4c1cc52031f91f": "Only someone who can run agents on this machine can answer it.",
-  "23774e172638f742": "When an agent says a short line out loud, play it here if this is the device you used last. It uses your read-aloud voice, or the system voice when read aloud is off."
+  "dfbb83681f23e0da": ["재생되지 않음: ", ["device"], "에서 오디오를 재생할 수 없음"],
+  "ab82fb09718126e5": "음성 알림이 켜져 있습니다. 클릭하면 꺼집니다.",
+  "3c4c1cc52031f91f": "이 컴퓨터에서 에이전트를 실행할 수 있는 사람만 답변할 수 있습니다.",
+  "23774e172638f742": "에이전트가 짧은 문장을 소리 내어 말할 때, 이 기기를 마지막으로 사용했다면 여기에서 재생합니다. 소리 내어 읽기 음성을 사용하며, 소리 내어 읽기가 꺼져 있으면 시스템 음성을 사용합니다."
 }

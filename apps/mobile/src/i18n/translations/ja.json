@@ -14398,24 +14398,23 @@
   "8257d584347b0e28": "Linear にミラーできませんでした",
   "e72ec8d2f83c42ef": "プロジェクトを読み込み中…",
   "59ef708803b96dda": "パイプラインを選択",
-  "02e4d73e7835d2a1": "Voice updates allowed",
-  "4e140fa96c902798": "Voice updates off in this chat",
-  "79c76abeed1d8415": "Waiting…",
-  "e28e89af443a9896": ["Spoken on ", ["device"]],
-  "3c5aaa3bed593e41": "Not spoken",
-  "b16d92729ae8f775": "Voice updates",
-  "d02b7a846fcf843b": "Speak agent voice updates on this device",
-  "d2fab71abc33a305": "Turn voice updates off",
-  "03885126447a7174": "Turn voice updates on",
-  "2f5746b886ebb347": "Let the agent talk to you out loud in this chat?",
-  "0215c586c453ee8e": "It speaks short lines on the device you used last, and always shows them as text too. You can turn this off again from the chat menu.",
+  "02e4d73e7835d2a1": "音声通知を許可済み",
+  "4e140fa96c902798": "このチャットでは音声通知がオフです",
+  "79c76abeed1d8415": "待機中…",
+  "e28e89af443a9896": [["device"], " で再生しました"],
+  "3c5aaa3bed593e41": "再生されませんでした",
+  "b16d92729ae8f775": "音声通知",
+  "d02b7a846fcf843b": "エージェントの音声通知をこのデバイスで再生する",
+  "d2fab71abc33a305": "音声通知をオフにする",
+  "03885126447a7174": "音声通知をオンにする",
+  "2f5746b886ebb347": "このチャットでエージェントに声で話しかけてもらいますか？",
+  "0215c586c453ee8e": "最後に使ったデバイスで短い文を読み上げ、常にテキストとしても表示します。チャットメニューからオフに戻せます。",
   "de7761e415c516e1": [
     [
       "count",
       "plural",
       {
-        "one": ["Spoke ", ["count"], " voice update"],
-        "other": ["Spoke ", ["count"], " voice updates"]
+        "other": [["count"], " 件の音声通知を再生しました"]
       }
     ]
   ],
@@ -14424,28 +14423,27 @@
       "count",
       "plural",
       {
-        "one": ["Tried to speak ", ["count"], " voice update"],
-        "other": ["Tried to speak ", ["count"], " voice updates"]
+        "other": [["count"], " 件の音声通知を再生しようとしました"]
       }
     ]
   ],
-  "9a5f0076e4c3e8ba": "Voice request closed without an answer",
-  "7e8d6b35f4e28fac": "This voice request was already answered.",
-  "1172bab994ef188b": "This voice request no longer exists.",
-  "ddef7ead5e0ffb85": "Could not save the answer. Try again.",
-  "2368638ff2814002": "Not spoken: voice updates are off in this chat",
-  "43d5893c3d5a00ac": "Not spoken: no answer to the voice request",
-  "92d0cd0dc8ea02ea": "Not spoken: no one is listening in this thread",
-  "77b5814995d8e5ac": "Not spoken: no device was active recently",
-  "3f1323f4558b3311": ["Not spoken: ", ["device"], " is no longer connected"],
-  "3d89e06d5fa0865c": ["Not spoken: ", ["device"], " did not respond"],
-  "29e39a887fd99957": ["Not spoken: ", ["device"], " is in the background"],
-  "6711d39d811e8323": ["Not spoken: voice updates are off on ", ["device"]],
+  "9a5f0076e4c3e8ba": "音声リクエストは回答されないまま閉じられました",
+  "7e8d6b35f4e28fac": "この音声リクエストにはすでに回答済みです。",
+  "1172bab994ef188b": "この音声リクエストはもう存在しません。",
+  "ddef7ead5e0ffb85": "回答を保存できませんでした。もう一度お試しください。",
+  "2368638ff2814002": "再生されませんでした: このチャットでは音声通知がオフです",
+  "43d5893c3d5a00ac": "再生されませんでした: 音声リクエストへの回答がありません",
+  "92d0cd0dc8ea02ea": "再生されませんでした: このスレッドを聞いている人がいません",
+  "77b5814995d8e5ac": "再生されませんでした: 最近アクティブだったデバイスがありません",
+  "3f1323f4558b3311": ["再生されませんでした: ", ["device"], " はもう接続されていません"],
+  "3d89e06d5fa0865c": ["再生されませんでした: ", ["device"], " が応答しませんでした"],
+  "29e39a887fd99957": ["再生されませんでした: ", ["device"], " はバックグラウンドにあります"],
+  "6711d39d811e8323": ["再生されませんでした: ", ["device"], " では音声通知がオフです"],
   "9ad454548e01a190": [
-    "Not spoken: ",
+    "再生されませんでした: ページを操作するまで ",
     ["device"],
-    " blocked audio until you interact with the page"
+    " が音声をブロックしました"
   ],
-  "dfbb83681f23e0da": ["Not spoken: ", ["device"], " could not play the audio"],
-  "3c4c1cc52031f91f": "Only someone who can run agents on this machine can answer it."
+  "dfbb83681f23e0da": ["再生されませんでした: ", ["device"], " で音声を再生できませんでした"],
+  "3c4c1cc52031f91f": "このマシンでエージェントを実行できる人だけが回答できます。"
 }

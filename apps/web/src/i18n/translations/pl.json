@@ -26368,24 +26368,26 @@
   "2fbaf386b1d597c8": "Nie znaleziono projektów Linear.",
   "86eed957246f2147": "Odbijaj powiązane wątki",
   "3b2d876ab0bc8151": "Wątek, który połączysz ze zgłoszeniem tego zespołu, pojawi się też jako sesja w Linear.",
-  "02e4d73e7835d2a1": "Voice updates allowed",
-  "4e140fa96c902798": "Voice updates off in this chat",
-  "79c76abeed1d8415": "Waiting…",
-  "e28e89af443a9896": ["Spoken on ", ["device"]],
-  "3c5aaa3bed593e41": "Not spoken",
-  "b16d92729ae8f775": "Voice updates",
-  "6a9680efb98fd345": "Turn voice updates off for this chat",
-  "0e12dd03ea5d112a": "Turn voice updates on for this chat",
-  "2f5746b886ebb347": "Let the agent talk to you out loud in this chat?",
-  "97666b425c38c7a0": "It speaks short lines on the device you used last, and always shows them as text too. You can turn this off again from the command palette.",
-  "d02b7a846fcf843b": "Speak agent voice updates on this device",
+  "02e4d73e7835d2a1": "Komunikaty głosowe dozwolone",
+  "4e140fa96c902798": "Komunikaty głosowe wyłączone w tym czacie",
+  "79c76abeed1d8415": "Oczekiwanie…",
+  "e28e89af443a9896": ["Odtworzono na urządzeniu ", ["device"]],
+  "3c5aaa3bed593e41": "Nie odtworzono",
+  "b16d92729ae8f775": "Komunikaty głosowe",
+  "6a9680efb98fd345": "Wyłącz komunikaty głosowe w tym czacie",
+  "0e12dd03ea5d112a": "Włącz komunikaty głosowe w tym czacie",
+  "2f5746b886ebb347": "Pozwolić agentowi mówić do Ciebie na głos w tym czacie?",
+  "97666b425c38c7a0": "Wypowiada krótkie zdania na ostatnio używanym urządzeniu i zawsze pokazuje je też jako tekst. Możesz to ponownie wyłączyć w palecie poleceń.",
+  "d02b7a846fcf843b": "Odtwarzaj komunikaty głosowe agentów na tym urządzeniu",
   "de7761e415c516e1": [
     [
       "count",
       "plural",
       {
-        "one": ["Spoke ", ["count"], " voice update"],
-        "other": ["Spoke ", ["count"], " voice updates"]
+        "few": ["Odtworzono ", ["count"], " komunikaty głosowe"],
+        "many": ["Odtworzono ", ["count"], " komunikatów głosowych"],
+        "one": ["Odtworzono ", ["count"], " komunikat głosowy"],
+        "other": ["Odtworzono ", ["count"], " komunikatów głosowych"]
       }
     ]
   ],
@@ -26394,30 +26396,35 @@
       "count",
       "plural",
       {
-        "one": ["Tried to speak ", ["count"], " voice update"],
-        "other": ["Tried to speak ", ["count"], " voice updates"]
+        "few": ["Próbowano odtworzyć ", ["count"], " komunikaty głosowe"],
+        "many": ["Próbowano odtworzyć ", ["count"], " komunikatów głosowych"],
+        "one": ["Próbowano odtworzyć ", ["count"], " komunikat głosowy"],
+        "other": ["Próbowano odtworzyć ", ["count"], " komunikatów głosowych"]
       }
     ]
   ],
-  "9a5f0076e4c3e8ba": "Voice request closed without an answer",
-  "7e8d6b35f4e28fac": "This voice request was already answered.",
-  "1172bab994ef188b": "This voice request no longer exists.",
-  "ddef7ead5e0ffb85": "Could not save the answer. Try again.",
-  "2368638ff2814002": "Not spoken: voice updates are off in this chat",
-  "43d5893c3d5a00ac": "Not spoken: no answer to the voice request",
-  "92d0cd0dc8ea02ea": "Not spoken: no one is listening in this thread",
-  "77b5814995d8e5ac": "Not spoken: no device was active recently",
-  "3f1323f4558b3311": ["Not spoken: ", ["device"], " is no longer connected"],
-  "3d89e06d5fa0865c": ["Not spoken: ", ["device"], " did not respond"],
-  "29e39a887fd99957": ["Not spoken: ", ["device"], " is in the background"],
-  "6711d39d811e8323": ["Not spoken: voice updates are off on ", ["device"]],
-  "9ad454548e01a190": [
-    "Not spoken: ",
-    ["device"],
-    " blocked audio until you interact with the page"
+  "9a5f0076e4c3e8ba": "Prośba o komunikaty głosowe zamknięta bez odpowiedzi",
+  "7e8d6b35f4e28fac": "Na tę prośbę o komunikaty głosowe już odpowiedziano.",
+  "1172bab994ef188b": "Ta prośba o komunikaty głosowe już nie istnieje.",
+  "ddef7ead5e0ffb85": "Nie udało się zapisać odpowiedzi. Spróbuj ponownie.",
+  "2368638ff2814002": "Nie odtworzono: komunikaty głosowe są wyłączone w tym czacie",
+  "43d5893c3d5a00ac": "Nie odtworzono: brak odpowiedzi na prośbę o komunikaty głosowe",
+  "92d0cd0dc8ea02ea": "Nie odtworzono: nikt nie słucha w tym wątku",
+  "77b5814995d8e5ac": "Nie odtworzono: żadne urządzenie nie było ostatnio aktywne",
+  "3f1323f4558b3311": ["Nie odtworzono: urządzenie ", ["device"], " nie jest już połączone"],
+  "3d89e06d5fa0865c": ["Nie odtworzono: urządzenie ", ["device"], " nie odpowiedziało"],
+  "29e39a887fd99957": ["Nie odtworzono: urządzenie ", ["device"], " działa w tle"],
+  "6711d39d811e8323": [
+    "Nie odtworzono: komunikaty głosowe są wyłączone na urządzeniu ",
+    ["device"]
   ],
-  "dfbb83681f23e0da": ["Not spoken: ", ["device"], " could not play the audio"],
-  "ab82fb09718126e5": "Voice updates are on. Click to turn them off.",
-  "3c4c1cc52031f91f": "Only someone who can run agents on this machine can answer it.",
-  "23774e172638f742": "When an agent says a short line out loud, play it here if this is the device you used last. It uses your read-aloud voice, or the system voice when read aloud is off."
+  "9ad454548e01a190": [
+    "Nie odtworzono: urządzenie ",
+    ["device"],
+    " blokuje dźwięk do czasu interakcji ze stroną"
+  ],
+  "dfbb83681f23e0da": ["Nie odtworzono: urządzenie ", ["device"], " nie mogło odtworzyć dźwięku"],
+  "ab82fb09718126e5": "Komunikaty głosowe są włączone. Kliknij, aby je wyłączyć.",
+  "3c4c1cc52031f91f": "Tylko ktoś, kto może uruchamiać agentów na tym komputerze, może na nią odpowiedzieć.",
+  "23774e172638f742": "Gdy agent wypowiada na głos krótkie zdanie, zostanie ono odtworzone tutaj, jeśli to urządzenie było ostatnio używane. Używany jest Twój głos do czytania na głos, a gdy czytanie na głos jest wyłączone, głos systemowy."
 }

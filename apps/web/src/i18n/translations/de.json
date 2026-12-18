@@ -24754,24 +24754,24 @@
   "2fbaf386b1d597c8": "Keine Linear-Projekte gefunden.",
   "86eed957246f2147": "Verknüpfte Threads spiegeln",
   "3b2d876ab0bc8151": "Ein Thread, den du mit einem Issue dieses Teams verknüpfst, erscheint auch als Session in Linear.",
-  "02e4d73e7835d2a1": "Sprachupdates erlaubt",
-  "4e140fa96c902798": "Sprachupdates in diesem Chat aus",
-  "79c76abeed1d8415": "Warte …",
+  "02e4d73e7835d2a1": "Sprachmeldungen erlaubt",
+  "4e140fa96c902798": "Sprachmeldungen in diesem Chat aus",
+  "79c76abeed1d8415": "Wartet…",
   "e28e89af443a9896": ["Gesprochen auf ", ["device"]],
   "3c5aaa3bed593e41": "Nicht gesprochen",
-  "b16d92729ae8f775": "Sprachupdates",
-  "6a9680efb98fd345": "Sprachupdates für diesen Chat ausschalten",
-  "0e12dd03ea5d112a": "Sprachupdates für diesen Chat einschalten",
+  "b16d92729ae8f775": "Sprachmeldungen",
+  "6a9680efb98fd345": "Sprachmeldungen für diesen Chat ausschalten",
+  "0e12dd03ea5d112a": "Sprachmeldungen für diesen Chat einschalten",
   "2f5746b886ebb347": "Soll der Agent in diesem Chat laut mit dir sprechen?",
   "97666b425c38c7a0": "Er spricht kurze Sätze auf dem Gerät, das du zuletzt benutzt hast, und zeigt sie immer auch als Text. In der Befehlspalette kannst du das wieder ausschalten.",
-  "d02b7a846fcf843b": "Sprachupdates von Agenten auf diesem Gerät sprechen",
+  "d02b7a846fcf843b": "Sprachmeldungen von Agenten auf diesem Gerät abspielen",
   "de7761e415c516e1": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " Sprachupdate gesprochen"],
-        "other": [["count"], " Sprachupdates gesprochen"]
+        "one": [["count"], " Sprachmeldung gesprochen"],
+        "other": [["count"], " Sprachmeldungen gesprochen"]
       }
     ]
   ],
@@ -24780,8 +24780,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " Sprachupdate: Sprechen versucht"],
-        "other": [["count"], " Sprachupdates: Sprechen versucht"]
+        "one": ["Versucht, ", ["count"], " Sprachmeldung zu sprechen"],
+        "other": ["Versucht, ", ["count"], " Sprachmeldungen zu sprechen"]
       }
     ]
   ],
@@ -24789,21 +24789,21 @@
   "7e8d6b35f4e28fac": "Diese Sprachanfrage wurde bereits beantwortet.",
   "1172bab994ef188b": "Diese Sprachanfrage existiert nicht mehr.",
   "ddef7ead5e0ffb85": "Die Antwort konnte nicht gespeichert werden. Versuche es erneut.",
-  "2368638ff2814002": "Not spoken: voice updates are off in this chat",
-  "43d5893c3d5a00ac": "Not spoken: no answer to the voice request",
-  "92d0cd0dc8ea02ea": "Not spoken: no one is listening in this thread",
-  "77b5814995d8e5ac": "Not spoken: no device was active recently",
-  "3f1323f4558b3311": ["Not spoken: ", ["device"], " is no longer connected"],
-  "3d89e06d5fa0865c": ["Not spoken: ", ["device"], " did not respond"],
-  "29e39a887fd99957": ["Not spoken: ", ["device"], " is in the background"],
-  "6711d39d811e8323": ["Not spoken: voice updates are off on ", ["device"]],
+  "2368638ff2814002": "Nicht gesprochen: Sprachmeldungen sind in diesem Chat aus",
+  "43d5893c3d5a00ac": "Nicht gesprochen: keine Antwort auf die Sprachanfrage",
+  "92d0cd0dc8ea02ea": "Nicht gesprochen: In diesem Thread hört niemand zu",
+  "77b5814995d8e5ac": "Nicht gesprochen: In letzter Zeit war kein Gerät aktiv",
+  "3f1323f4558b3311": ["Nicht gesprochen: ", ["device"], " ist nicht mehr verbunden"],
+  "3d89e06d5fa0865c": ["Nicht gesprochen: ", ["device"], " hat nicht geantwortet"],
+  "29e39a887fd99957": ["Nicht gesprochen: ", ["device"], " ist im Hintergrund"],
+  "6711d39d811e8323": ["Nicht gesprochen: Sprachmeldungen sind auf ", ["device"], " aus"],
   "9ad454548e01a190": [
-    "Not spoken: ",
+    "Nicht gesprochen: ",
     ["device"],
-    " blocked audio until you interact with the page"
+    " blockiert Audio, bis du mit der Seite interagierst"
   ],
-  "dfbb83681f23e0da": ["Not spoken: ", ["device"], " could not play the audio"],
-  "ab82fb09718126e5": "Voice updates are on. Click to turn them off.",
-  "3c4c1cc52031f91f": "Only someone who can run agents on this machine can answer it.",
-  "23774e172638f742": "When an agent says a short line out loud, play it here if this is the device you used last. It uses your read-aloud voice, or the system voice when read aloud is off."
+  "dfbb83681f23e0da": ["Nicht gesprochen: ", ["device"], " konnte das Audio nicht abspielen"],
+  "ab82fb09718126e5": "Sprachmeldungen sind an. Klicke, um sie auszuschalten.",
+  "3c4c1cc52031f91f": "Nur wer auf diesem Rechner Agenten ausführen kann, kann sie beantworten.",
+  "23774e172638f742": "Wenn ein Agent einen kurzen Satz laut sagt, wird er hier abgespielt, sofern du dieses Gerät zuletzt benutzt hast. Dafür wird deine Vorlesestimme verwendet oder die Systemstimme, wenn Vorlesen aus ist."
 }

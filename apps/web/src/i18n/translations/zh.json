@@ -23076,24 +23076,23 @@
   "2fbaf386b1d597c8": "未找到 Linear 项目。",
   "86eed957246f2147": "镜像已关联的线程",
   "3b2d876ab0bc8151": "你关联到此团队问题的线程也会在 Linear 中显示为会话。",
-  "02e4d73e7835d2a1": "Voice updates allowed",
-  "4e140fa96c902798": "Voice updates off in this chat",
-  "79c76abeed1d8415": "Waiting…",
-  "e28e89af443a9896": ["Spoken on ", ["device"]],
-  "3c5aaa3bed593e41": "Not spoken",
-  "b16d92729ae8f775": "Voice updates",
-  "6a9680efb98fd345": "Turn voice updates off for this chat",
-  "0e12dd03ea5d112a": "Turn voice updates on for this chat",
-  "2f5746b886ebb347": "Let the agent talk to you out loud in this chat?",
-  "97666b425c38c7a0": "It speaks short lines on the device you used last, and always shows them as text too. You can turn this off again from the command palette.",
-  "d02b7a846fcf843b": "Speak agent voice updates on this device",
+  "02e4d73e7835d2a1": "已允许语音播报",
+  "4e140fa96c902798": "此聊天已关闭语音播报",
+  "79c76abeed1d8415": "等待中…",
+  "e28e89af443a9896": ["已在 ", ["device"], " 上播报"],
+  "3c5aaa3bed593e41": "未播报",
+  "b16d92729ae8f775": "语音播报",
+  "6a9680efb98fd345": "关闭此聊天的语音播报",
+  "0e12dd03ea5d112a": "开启此聊天的语音播报",
+  "2f5746b886ebb347": "允许智能体在此聊天中大声对你说话吗？",
+  "97666b425c38c7a0": "它会在你最近使用的设备上说出简短的话，并始终同时以文字显示。你可以在命令面板中再次关闭此功能。",
+  "d02b7a846fcf843b": "在此设备上播放智能体的语音播报",
   "de7761e415c516e1": [
     [
       "count",
       "plural",
       {
-        "one": ["Spoke ", ["count"], " voice update"],
-        "other": ["Spoke ", ["count"], " voice updates"]
+        "other": ["已播报 ", ["count"], " 条语音"]
       }
     ]
   ],
@@ -23102,30 +23101,25 @@
       "count",
       "plural",
       {
-        "one": ["Tried to speak ", ["count"], " voice update"],
-        "other": ["Tried to speak ", ["count"], " voice updates"]
+        "other": ["尝试播报 ", ["count"], " 条语音"]
       }
     ]
   ],
-  "9a5f0076e4c3e8ba": "Voice request closed without an answer",
-  "7e8d6b35f4e28fac": "This voice request was already answered.",
-  "1172bab994ef188b": "This voice request no longer exists.",
-  "ddef7ead5e0ffb85": "Could not save the answer. Try again.",
-  "2368638ff2814002": "Not spoken: voice updates are off in this chat",
-  "43d5893c3d5a00ac": "Not spoken: no answer to the voice request",
-  "92d0cd0dc8ea02ea": "Not spoken: no one is listening in this thread",
-  "77b5814995d8e5ac": "Not spoken: no device was active recently",
-  "3f1323f4558b3311": ["Not spoken: ", ["device"], " is no longer connected"],
-  "3d89e06d5fa0865c": ["Not spoken: ", ["device"], " did not respond"],
-  "29e39a887fd99957": ["Not spoken: ", ["device"], " is in the background"],
-  "6711d39d811e8323": ["Not spoken: voice updates are off on ", ["device"]],
-  "9ad454548e01a190": [
-    "Not spoken: ",
-    ["device"],
-    " blocked audio until you interact with the page"
-  ],
-  "dfbb83681f23e0da": ["Not spoken: ", ["device"], " could not play the audio"],
-  "ab82fb09718126e5": "Voice updates are on. Click to turn them off.",
-  "3c4c1cc52031f91f": "Only someone who can run agents on this machine can answer it.",
-  "23774e172638f742": "When an agent says a short line out loud, play it here if this is the device you used last. It uses your read-aloud voice, or the system voice when read aloud is off."
+  "9a5f0076e4c3e8ba": "语音请求未获回答即已关闭",
+  "7e8d6b35f4e28fac": "此语音请求已得到回答。",
+  "1172bab994ef188b": "此语音请求已不存在。",
+  "ddef7ead5e0ffb85": "无法保存回答。请重试。",
+  "2368638ff2814002": "未播报：此聊天已关闭语音播报",
+  "43d5893c3d5a00ac": "未播报：语音请求未获回答",
+  "92d0cd0dc8ea02ea": "未播报：此会话中没有人在收听",
+  "77b5814995d8e5ac": "未播报：最近没有活跃的设备",
+  "3f1323f4558b3311": ["未播报：", ["device"], " 已断开连接"],
+  "3d89e06d5fa0865c": ["未播报：", ["device"], " 没有响应"],
+  "29e39a887fd99957": ["未播报：", ["device"], " 在后台运行"],
+  "6711d39d811e8323": ["未播报：", ["device"], " 上已关闭语音播报"],
+  "9ad454548e01a190": ["未播报：在你与页面交互之前，", ["device"], " 阻止了音频播放"],
+  "dfbb83681f23e0da": ["未播报：", ["device"], " 无法播放音频"],
+  "ab82fb09718126e5": "语音播报已开启。点击即可关闭。",
+  "3c4c1cc52031f91f": "只有能在这台机器上运行智能体的人才能回答。",
+  "23774e172638f742": "当智能体大声说出一句简短的话时，如果这是你最近使用的设备，就会在这里播放。它使用你的朗读语音；朗读关闭时则使用系统语音。"
 }

@@ -15007,24 +15007,24 @@
   "8257d584347b0e28": "Det gick inte att spegla till Linear",
   "e72ec8d2f83c42ef": "Läser in projekt …",
   "59ef708803b96dda": "Välj en pipeline",
-  "02e4d73e7835d2a1": "Voice updates allowed",
-  "4e140fa96c902798": "Voice updates off in this chat",
-  "79c76abeed1d8415": "Waiting…",
-  "e28e89af443a9896": ["Spoken on ", ["device"]],
-  "3c5aaa3bed593e41": "Not spoken",
-  "b16d92729ae8f775": "Voice updates",
-  "d02b7a846fcf843b": "Speak agent voice updates on this device",
-  "d2fab71abc33a305": "Turn voice updates off",
-  "03885126447a7174": "Turn voice updates on",
-  "2f5746b886ebb347": "Let the agent talk to you out loud in this chat?",
-  "0215c586c453ee8e": "It speaks short lines on the device you used last, and always shows them as text too. You can turn this off again from the chat menu.",
+  "02e4d73e7835d2a1": "Röstuppdateringar tillåtna",
+  "4e140fa96c902798": "Röstuppdateringar av i den här chatten",
+  "79c76abeed1d8415": "Väntar…",
+  "e28e89af443a9896": ["Uppläst på ", ["device"]],
+  "3c5aaa3bed593e41": "Inte uppläst",
+  "b16d92729ae8f775": "Röstuppdateringar",
+  "d02b7a846fcf843b": "Spela upp agenters röstuppdateringar på den här enheten",
+  "d2fab71abc33a305": "Stäng av röstuppdateringar",
+  "03885126447a7174": "Slå på röstuppdateringar",
+  "2f5746b886ebb347": "Låta agenten prata högt med dig i den här chatten?",
+  "0215c586c453ee8e": "Den säger korta meningar på enheten du använde senast och visar dem alltid även som text. Du kan stänga av det igen i chattmenyn.",
   "de7761e415c516e1": [
     [
       "count",
       "plural",
       {
-        "one": ["Spoke ", ["count"], " voice update"],
-        "other": ["Spoke ", ["count"], " voice updates"]
+        "one": ["Läste upp ", ["count"], " röstuppdatering"],
+        "other": ["Läste upp ", ["count"], " röstuppdateringar"]
       }
     ]
   ],
@@ -15033,28 +15033,28 @@
       "count",
       "plural",
       {
-        "one": ["Tried to speak ", ["count"], " voice update"],
-        "other": ["Tried to speak ", ["count"], " voice updates"]
+        "one": ["Försökte läsa upp ", ["count"], " röstuppdatering"],
+        "other": ["Försökte läsa upp ", ["count"], " röstuppdateringar"]
       }
     ]
   ],
-  "9a5f0076e4c3e8ba": "Voice request closed without an answer",
-  "7e8d6b35f4e28fac": "This voice request was already answered.",
-  "1172bab994ef188b": "This voice request no longer exists.",
-  "ddef7ead5e0ffb85": "Could not save the answer. Try again.",
-  "2368638ff2814002": "Not spoken: voice updates are off in this chat",
-  "43d5893c3d5a00ac": "Not spoken: no answer to the voice request",
-  "92d0cd0dc8ea02ea": "Not spoken: no one is listening in this thread",
-  "77b5814995d8e5ac": "Not spoken: no device was active recently",
-  "3f1323f4558b3311": ["Not spoken: ", ["device"], " is no longer connected"],
-  "3d89e06d5fa0865c": ["Not spoken: ", ["device"], " did not respond"],
-  "29e39a887fd99957": ["Not spoken: ", ["device"], " is in the background"],
-  "6711d39d811e8323": ["Not spoken: voice updates are off on ", ["device"]],
+  "9a5f0076e4c3e8ba": "Röstförfrågan stängdes utan svar",
+  "7e8d6b35f4e28fac": "Den här röstförfrågan har redan besvarats.",
+  "1172bab994ef188b": "Den här röstförfrågan finns inte längre.",
+  "ddef7ead5e0ffb85": "Det gick inte att spara svaret. Försök igen.",
+  "2368638ff2814002": "Inte uppläst: röstuppdateringar är av i den här chatten",
+  "43d5893c3d5a00ac": "Inte uppläst: inget svar på röstförfrågan",
+  "92d0cd0dc8ea02ea": "Inte uppläst: ingen lyssnar i den här tråden",
+  "77b5814995d8e5ac": "Inte uppläst: ingen enhet var aktiv nyligen",
+  "3f1323f4558b3311": ["Inte uppläst: ", ["device"], " är inte längre ansluten"],
+  "3d89e06d5fa0865c": ["Inte uppläst: ", ["device"], " svarade inte"],
+  "29e39a887fd99957": ["Inte uppläst: ", ["device"], " är i bakgrunden"],
+  "6711d39d811e8323": ["Inte uppläst: röstuppdateringar är av på ", ["device"]],
   "9ad454548e01a190": [
-    "Not spoken: ",
+    "Inte uppläst: ",
     ["device"],
-    " blocked audio until you interact with the page"
+    " blockerade ljud tills du interagerar med sidan"
   ],
-  "dfbb83681f23e0da": ["Not spoken: ", ["device"], " could not play the audio"],
-  "3c4c1cc52031f91f": "Only someone who can run agents on this machine can answer it."
+  "dfbb83681f23e0da": ["Inte uppläst: ", ["device"], " kunde inte spela upp ljudet"],
+  "3c4c1cc52031f91f": "Bara den som kan köra agenter på den här datorn kan svara på den."
 }
