@@ -19,6 +19,7 @@ const { values } = NodeUtil.parseArgs({
     samples: { type: "string", default: "3" },
     baseline: { type: "string" },
     "context-file": { type: "string" },
+    "cases-file": { type: "string" },
   },
 });
 const { out, model } = values;
@@ -29,6 +30,17 @@ if (!out || !model || !Number.isSafeInteger(samples) || samples < 1)
   );
 const encode = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeSettings = Schema.decodeEffect(CodexSettings);
+const decodeHistoryCases = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        expected: Schema.Boolean,
+        contextFile: Schema.String,
+      }),
+    ),
+  ),
+);
 await Effect.runPromise(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -36,30 +48,46 @@ await Effect.runPromise(
     const service = yield* makeCodexTextGeneration(yield* decodeSettings({}));
     if (service.assessTurnCompletion === undefined)
       throw new Error("Missing completion assessment.");
-    const fixtures = values["context-file"]
-      ? [
-          {
-            id: "thread-replay",
-            expected: true,
-            context: yield* fs.readFileString(values["context-file"]),
-          },
-        ]
-      : yield* Effect.forEach(
-          cases.filter((item) => !values.case || item.id === values.case),
-          (fixture) =>
-            encode({
-              messages:
-                "turns" in fixture
-                  ? fixture.turns
-                  : [
-                      { role: "user", text: fixture.user },
-                      { role: "assistant", text: fixture.assistant },
-                    ],
-              finalAnswer: fixture.assistant,
-            }).pipe(
-              Effect.map((context) => ({ id: fixture.id, expected: fixture.expected, context })),
-            ),
-        );
+    const historyCases = values["cases-file"]
+      ? yield* fs.readFileString(values["cases-file"]).pipe(Effect.flatMap(decodeHistoryCases))
+      : undefined;
+    const fixtures =
+      historyCases !== undefined
+        ? yield* Effect.forEach(historyCases, (fixture) =>
+            fs
+              .readFileString(fixture.contextFile)
+              .pipe(
+                Effect.map((context) => ({ id: fixture.id, expected: fixture.expected, context })),
+              ),
+          )
+        : values["context-file"]
+          ? [
+              {
+                id: "thread-replay",
+                expected: true,
+                context: yield* fs.readFileString(values["context-file"]),
+              },
+            ]
+          : yield* Effect.forEach(
+              cases.filter((item) => !values.case || item.id === values.case),
+              (fixture) =>
+                encode({
+                  messages:
+                    "turns" in fixture
+                      ? fixture.turns
+                      : [
+                          { role: "user", text: fixture.user },
+                          { role: "assistant", text: fixture.assistant },
+                        ],
+                  finalAnswer: fixture.assistant,
+                }).pipe(
+                  Effect.map((context) => ({
+                    id: fixture.id,
+                    expected: fixture.expected,
+                    context,
+                  })),
+                ),
+            );
     const rows = [];
     for (const fixture of fixtures) {
       for (let sample = 1; sample <= samples; sample++) {

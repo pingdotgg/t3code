@@ -18,3 +18,11 @@ of the synthetic cases. The file has `messages` (chronological `{role, text}` en
 `finalAnswer`; replay expects continuation. Keep captured conversations outside the worktree and
 pass an output directory outside the worktree too. The whole-thread controls cover an unfinished
 objective after many intervening exchanges and a user explicitly replacing that objective.
+
+For a private history study, `--cases-file /absolute/path/cases.json` accepts an array of
+`{ "id": "case-name", "expected": true, "contextFile": "/absolute/path/context.json" }`.
+Label each stopping point from the instructions visible at that time, before inspecting model
+verdicts. A later manual "continue" is not by itself proof that the preceding answer was incomplete:
+the user may have owed a choice or narrowed the task. Cached remote packets should disclose
+`historyIncomplete: true` when earlier messages are absent. Keep these files outside the repository;
+commit only anonymized regression cases. Use the same model and sample count for both prompt versions.
