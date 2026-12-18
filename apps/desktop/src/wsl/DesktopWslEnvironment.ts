@@ -268,6 +268,8 @@ const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")
 const WSL_RUNTIME_READY_MARKER = ".t3code-wsl-runtime-ready";
 const WSL_RUNTIME_SELECTED_MARKER = ".t3code-wsl-runtime-selected";
 const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
+/** Under the runtime parent: a link to the runtime the backend last started, for the t3 command. */
+export const WSL_RUNTIME_CURRENT_LINK = "current";
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 
@@ -303,13 +305,19 @@ export const buildWslRuntimeInstallScript = (
     '    [ -n "$recorded_entry_digest" ] &&',
     '    [ "$recorded_entry_digest" = "$(runtime_server_entry_digest "$runtime_root")" ]',
     "}",
+    "select_runtime() {",
+    `  touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
+    // A failed link only leaves the t3 command on the runtime before; startup goes on.
+    `  ln -sfn ${shellQuote(safeRuntimeId)} "$runtime_parent/.current.tmp.$$" &&`,
+    `    mv -Tf "$runtime_parent/.current.tmp.$$" "$runtime_parent/${WSL_RUNTIME_CURRENT_LINK}" || true`,
+    "}",
     'mkdir -p "$runtime_parent"',
     `runtime_lock="$runtime_parent/.${safeRuntimeId}.install.lock"`,
     "trap 'exit 1' HUP INT TERM",
     'exec 9> "$runtime_lock"',
     "flock -x 9",
     "if runtime_is_ready; then",
-    `  touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
+    "  select_runtime",
     `  printf 'runtimeRoot:%s\\n' "$runtime_root"`,
     "  exit 0",
     "fi",
@@ -374,7 +382,7 @@ export const buildWslRuntimeInstallScript = (
     `  printf 'Could not promote WSL runtime cache at %s\\n' "$runtime_root" >&2`,
     "  exit 1",
     "fi",
-    `touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
+    "select_runtime",
     `printf 'runtimeRoot:%s\\n' "$runtime_root"`,
   ].join("\n");
 };
@@ -1118,17 +1126,77 @@ const getUserHomeImpl = (
     Effect.orElseSucceed(() => Option.none<string>()),
   );
 
+const HKEY_LOCAL_MACHINE = -0x7ffffffe;
+const KEY_READ = 0x20019;
+const ERROR_SUCCESS = 0;
+
 // Store/MSI WSL registers WSLService and inbox WSL registers LxssManager; either key means installed.
-const WSL_SERVICE_KEYS = [
-  "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WSLService",
-  "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LxssManager",
+const WSL_SERVICE_SUBKEYS = [
+  "SYSTEM\\CurrentControlSet\\Services\\WSLService",
+  "SYSTEM\\CurrentControlSet\\Services\\LxssManager",
 ] as const;
-// Always present; when reg.exe cannot read it (e.g. "Prevent access to registry editing tools"),
+// Always present; when the Services root cannot be read (e.g. policy or permissions),
 // a failed service query says nothing about WSL, so fall back to trusting wsl.exe.
-const SERVICES_ROOT_KEY = "HKLM\\SYSTEM\\CurrentControlSet\\Services";
+const SERVICES_ROOT_SUBKEY = "SYSTEM\\CurrentControlSet\\Services";
+const WSL_SERVICE_KEYS = WSL_SERVICE_SUBKEYS.map((subKey) => `HKLM\\${subKey}`);
+const SERVICES_ROOT_KEY = `HKLM\\${SERVICES_ROOT_SUBKEY}`;
 const SERVICE_QUERY_TIMEOUT = Duration.seconds(5);
 
-const wslServiceRegistered = Effect.scoped(
+type KoffiModule = Pick<typeof import("koffi"), "load" | "out" | "pointer">;
+
+export type WslServiceRegistryReader = () => Promise<boolean>;
+
+export function makeWslServiceRegistryReader(
+  loadKoffi: () => Promise<KoffiModule>,
+): WslServiceRegistryReader {
+  const read = async () => {
+    const koffi = await loadKoffi();
+    const advapi32 = koffi.load("advapi32.dll");
+    const regOpenKeyExW = advapi32.func("__stdcall", "RegOpenKeyExW", "int32", [
+      "intptr_t",
+      "str16",
+      "uint32",
+      "uint32",
+      koffi.out(koffi.pointer("void *")),
+    ]);
+    const regCloseKey = advapi32.func("__stdcall", "RegCloseKey", "int32", ["void *"]);
+    const canOpenKey = async (subKey: string) => {
+      const handleOut: [unknown] = [null];
+      const status = await new Promise<number>((resolve, reject) => {
+        regOpenKeyExW.async(
+          HKEY_LOCAL_MACHINE,
+          subKey,
+          0,
+          KEY_READ,
+          handleOut,
+          (error: Error | null, code: number) => (error ? reject(error) : resolve(code)),
+        );
+      });
+      if (status !== ERROR_SUCCESS) return false;
+      regCloseKey(handleOut[0]);
+      return true;
+    };
+    if (!(await canOpenKey(SERVICES_ROOT_SUBKEY))) return true;
+    for (const subKey of WSL_SERVICE_SUBKEYS) {
+      if (await canOpenKey(subKey)) return true;
+    }
+    return false;
+  };
+  // The timeout can stop waiting, but it cannot cancel a native call. Bound outstanding reads.
+  let pending: Promise<boolean> | undefined;
+  return () =>
+    (pending ??= read().finally(() => {
+      pending = undefined;
+    }));
+}
+
+/** Reads the WSL service keys in-process; desktop main provides the koffi reader. */
+export const WslServiceRegistry = Context.Reference<WslServiceRegistryReader | undefined>(
+  "@t3tools/desktop/wsl/DesktopWslEnvironment/WslServiceRegistry",
+  { defaultValue: () => undefined },
+);
+
+const wslServiceRegisteredWithRegExe = Effect.scoped(
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const [rootReadable, ...servicesFound] = yield* Effect.forEach(
@@ -1157,6 +1225,23 @@ const wslServiceRegistered = Effect.scoped(
   Effect.map(Option.getOrElse(() => false)),
   Effect.orElseSucceed(() => false),
 );
+
+const wslServiceRegistered = Effect.gen(function* () {
+  const readRegistry = yield* WslServiceRegistry;
+  if (readRegistry !== undefined) {
+    const nativeResult = yield* Effect.tryPromise({
+      try: readRegistry,
+      catch: () => "RegistryReadFailed" as const,
+    }).pipe(
+      Effect.timeoutOption(SERVICE_QUERY_TIMEOUT),
+      Effect.orElseSucceed(() => Option.none<boolean>()),
+    );
+    if (Option.isSome(nativeResult)) {
+      return nativeResult.value;
+    }
+  }
+  return yield* wslServiceRegisteredWithRegExe;
+});
 
 export const makeIsAvailable = Effect.fn("DesktopWslEnvironment.makeIsAvailable")(function* (
   platform: NodeJS.Platform,

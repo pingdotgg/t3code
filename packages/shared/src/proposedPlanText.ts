@@ -87,8 +87,9 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   separatorLine?: number;
 } {
   const source = planMarkdown.replace(/^\uFEFF/, "");
-  const lines = source.trimEnd().split(/\r\n?|\n/);
-  const [title, nextHeading] = planHeadings(source.split(/\r\n?|\n/));
+  const trimmed = source.trimEnd();
+  const lines = trimmed.split(/\r\n?|\n/);
+  const [title, nextHeading] = planHeadings(trimmed === source ? lines : source.split(/\r\n?|\n/));
   let start = 0;
   let commentStart = -1;
   const preambleBlocks: Array<{ start: number; end: number }> = [];
