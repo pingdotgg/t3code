@@ -4498,7 +4498,7 @@ export type OrchestrationV2CommandProgress = typeof OrchestrationV2CommandProgre
 export const OrchestrationV2CommandProgressHint = Schema.Struct({
   template: Schema.String.annotate({
     description:
-      "One output line with `{done}` for the count and `{total}` for the total, e.g. `processed {done} of {total}`.",
+      "A line exactly as the command prints it, with `{done}` in place of the count and `{total}` in place of the total if the line shows one: `12/40 files` -> `{done}/{total} files`; `processed 12` -> `processed {done}` plus `total`.",
   }),
   total: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))).annotate({
     description: "The total when the line prints only the count.",
