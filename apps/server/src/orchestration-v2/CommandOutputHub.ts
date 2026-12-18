@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import {
   type CommandProgressSample,
+  type CompiledCommandProgressHint,
   type Osc94Progress,
   parseCommandProgress,
   scanOsc94Progress,
@@ -80,6 +81,10 @@ export interface CommandOutputHubShape {
   readonly subscribe: (
     input: CommandOutputTarget,
   ) => Stream.Stream<OrchestrationV2CommandOutputFrame, OrchestrationV2CommandOutputError>;
+  /** An agent's description of the command's output; undefined clears it. Never persisted. */
+  readonly setProgressHint: (
+    input: CommandOutputTarget & { readonly hint: CompiledCommandProgressHint | undefined },
+  ) => Effect.Effect<void>;
 }
 
 export class CommandOutputHub extends Context.Service<CommandOutputHub, CommandOutputHubShape>()(
@@ -139,7 +144,9 @@ export const make = Effect.gen(function* () {
   const progress = new Map<
     string,
     {
-      lastOutputAt: number;
+      /** Absent until the command prints, so a hint alone never reads as quiet output. */
+      lastOutputAt?: number | undefined;
+      hint?: CompiledCommandProgressHint | undefined;
       osc94?: Osc94Progress | undefined;
       parsedTail?: TerminalOutputScreenState;
       sample?: CommandProgressSample;
@@ -157,27 +164,30 @@ export const make = Effect.gen(function* () {
       const screen = terminalOutputPlainText(
         formatTerminalOutput(tail, COMMAND_PROGRESS_SCAN_CHARS).text,
       );
-      entry.sample = parseCommandProgress(screen, entry.sample, entry.osc94);
+      entry.sample = parseCommandProgress(screen, entry.sample, entry.osc94, entry.hint);
       entry.parsedTail = tail;
       const fraction = entry.sample.progress?.fraction;
       const climb = entry.climb;
+      const at = entry.lastOutputAt ?? now;
       entry.etaSeconds = undefined;
       if (fraction === undefined || climb === undefined || fraction < climb.fraction) {
-        entry.climb = fraction === undefined ? undefined : { at: entry.lastOutputAt, fraction };
+        entry.climb = fraction === undefined ? undefined : { at, fraction };
       } else if (
         fraction > climb.fraction &&
         fraction < 1 &&
-        entry.lastOutputAt - climb.at >= COMMAND_PROGRESS_MIN_ETA_WINDOW_MS
+        at - climb.at >= COMMAND_PROGRESS_MIN_ETA_WINDOW_MS
       ) {
         entry.etaSeconds = Math.round(
-          ((1 - fraction) * (entry.lastOutputAt - climb.at)) / (fraction - climb.fraction) / 1000,
+          ((1 - fraction) * (at - climb.at)) / (fraction - climb.fraction) / 1000,
         );
       }
     }
     return {
       ...entry.sample?.progress,
       ...(entry.etaSeconds === undefined ? {} : { etaSeconds: entry.etaSeconds }),
-      quietMs: Math.max(0, now - entry.lastOutputAt),
+      ...(entry.lastOutputAt === undefined
+        ? {}
+        : { quietMs: Math.max(0, now - entry.lastOutputAt) }),
     };
   };
 
@@ -239,6 +249,28 @@ export const make = Effect.gen(function* () {
       return wakeAll(key, chunk, replace === true);
     });
 
+  const setProgressHint: CommandOutputHubShape["setProgressHint"] = ({ hint, ...target }) =>
+    Effect.suspend(() => {
+      const key = commandKey(target);
+      const entry = progress.get(key);
+      if (entry === undefined && hint === undefined) return Effect.void;
+      // Dropping the parsed tail makes the next progress frame parse with the new hint.
+      setBounded(
+        progress,
+        key,
+        entry === undefined
+          ? { hint }
+          : Object.assign(entry, { hint, parsedTail: undefined, sample: undefined }),
+        MAX_LIVE_COMMANDS,
+      );
+      return Effect.forEach(
+        subscribers.get(key) ?? [],
+        (subscriber) =>
+          subscriber.progressOnly ? Queue.offer(subscriber.wake, undefined) : Effect.void,
+        { discard: true },
+      );
+    });
+
   const finish: CommandOutputHubShape["finish"] = (target) =>
     Effect.sync(() => {
       const key = commandKey(target);
@@ -283,11 +315,17 @@ export const make = Effect.gen(function* () {
           }
           // Runs until the client drops it: background work outlives its row's settlement.
           let sentTail: TerminalOutputScreenState | undefined;
+          let sentHint: CompiledCommandProgressHint | undefined;
           let sentAt: number | undefined;
           const nextProgress = Effect.gen(function* () {
             if (sentAt !== undefined) {
               yield* Queue.take(wake);
-              if ((tails.get(key) ?? finished.get(key)) === sentTail) return undefined;
+              if (
+                (tails.get(key) ?? finished.get(key)) === sentTail &&
+                progress.get(key)?.hint === sentHint
+              ) {
+                return undefined;
+              }
               const waited = (yield* Clock.currentTimeMillis) - sentAt;
               if (waited < COMMAND_PROGRESS_FRAME_INTERVAL_MS) {
                 yield* Effect.sleep(COMMAND_PROGRESS_FRAME_INTERVAL_MS - waited);
@@ -295,6 +333,7 @@ export const make = Effect.gen(function* () {
             }
             sentAt = yield* Clock.currentTimeMillis;
             sentTail = tails.get(key) ?? finished.get(key);
+            sentHint = progress.get(key)?.hint;
             const frame: OrchestrationV2CommandOutputFrame = {
               kind: "progress",
               text: "",
@@ -446,7 +485,7 @@ export const make = Effect.gen(function* () {
       return tail === undefined ? item : { ...item, output: formatTerminalOutput(tail).text };
     });
 
-  return CommandOutputHub.of({ append, finish, subscribe, withLiveOutput });
+  return CommandOutputHub.of({ append, finish, subscribe, setProgressHint, withLiveOutput });
 });
 
 export const layer: Layer.Layer<

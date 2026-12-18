@@ -25324,5 +25324,6 @@
   "3e6e15365d2ec3c5": "Command progress",
   "710224d637ad28b7": ["~", ["seconds"], "s left"],
   "b20a6d61c39c70a3": ["~", ["minutes"], " min left"],
-  "8be5acc138d9fd9e": ["from ", ["source"], " output"]
+  "8be5acc138d9fd9e": ["from ", ["source"], " output"],
+  "401acee663bf3a5b": [["current"], " / ", ["total"], " ", ["noun"]]
 }

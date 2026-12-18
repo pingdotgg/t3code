@@ -1,6 +1,15 @@
-import type { OrchestrationV2CommandProgress } from "@t3tools/contracts";
+import type {
+  OrchestrationV2CommandProgress,
+  OrchestrationV2CommandProgressHint,
+} from "@t3tools/contracts";
 
 export type CommandProgress = OrchestrationV2CommandProgress;
+
+/** An agent's hint with its pattern compiled; build one with `compileCommandProgressHint`. */
+export interface CompiledCommandProgressHint {
+  readonly regex: RegExp;
+  readonly hint: OrchestrationV2CommandProgressHint;
+}
 
 /** The last OSC 9;4 report: state 0 clears, 1 normal, 2 error, 3 indeterminate, 4 warning. */
 export interface Osc94Progress {
@@ -24,6 +33,12 @@ interface Recognizer {
 
 const MAX_LINE_CHARS = 160;
 const SCAN_LINES = 40;
+/** Agent patterns run on the server every second, so their input and size stay small. */
+const MAX_HINT_PATTERN_CHARS = 200;
+const HINT_SCAN_LINES = 5;
+const MAX_HINT_LINE_CHARS = 300;
+// A group that repeats a quantified part, like `(a+)+` or `(\w*)*`, can backtrack for minutes.
+const NESTED_QUANTIFIER = /\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)[+*{]/u;
 
 const OSC94 = /\u001b\]9;4;(\d)(?:;(\d{1,3}))?(?:\u0007|\u001b\\)/gu;
 
@@ -220,6 +235,65 @@ const ffmpeg: Recognizer = {
   },
 };
 
+/** Checks an agent's pattern before it runs; the error tells the agent what to change. */
+export function compileCommandProgressHint(
+  hint: OrchestrationV2CommandProgressHint,
+): CompiledCommandProgressHint | { readonly error: string } {
+  if (hint.pattern.length > MAX_HINT_PATTERN_CHARS) {
+    return { error: `progressHint.pattern is over ${MAX_HINT_PATTERN_CHARS} characters.` };
+  }
+  if (NESTED_QUANTIFIER.test(hint.pattern)) {
+    return { error: "progressHint.pattern repeats a group that already repeats, like `(a+)+`." };
+  }
+  let regex: RegExp;
+  let groups: number;
+  try {
+    regex = new RegExp(hint.pattern);
+    groups = new RegExp(`(?:${hint.pattern})|`).exec("")!.length - 1;
+  } catch {
+    return { error: "progressHint.pattern is not a valid regular expression." };
+  }
+  if (groups < 1 || groups > 2) {
+    return {
+      error:
+        "progressHint.pattern needs one or two capture groups: the count done, then the total.",
+    };
+  }
+  if (groups === 1 && hint.total === undefined) {
+    return { error: "progressHint needs `total` when its pattern captures only the count." };
+  }
+  return { regex, hint };
+}
+
+function hinted(
+  lines: ReadonlyArray<string>,
+  { regex, hint }: CompiledCommandProgressHint,
+): Determinate | undefined {
+  const unit = hint.unit ?? "items";
+  const value = (text: string | undefined) =>
+    text === undefined
+      ? undefined
+      : unit === "bytes"
+        ? parseSize(text)
+        : Number(text.replaceAll(",", ""));
+  for (
+    let index = lines.length - 1;
+    index >= lines.length - HINT_SCAN_LINES && index >= 0;
+    index -= 1
+  ) {
+    const match = regex.exec(lines[index]!.slice(-MAX_HINT_LINE_CHARS));
+    if (!match) continue;
+    const current = value(match[1]);
+    const total = match[2] === undefined ? hint.total : value(match[2]);
+    if (!Number.isFinite(current) || !Number.isFinite(total)) return undefined;
+    return counter(current!, total!, {
+      unit,
+      ...(hint.noun === undefined ? {} : { noun: hint.noun }),
+    });
+  }
+  return undefined;
+}
+
 /** Specific formats are trusted on the first frame. */
 const RECOGNIZERS: ReadonlyArray<Recognizer> = [
   docker,
@@ -259,11 +333,13 @@ function compact<T extends object>(value: T): T {
 /**
  * Parses progress from a command's plain-text screen tail. Pass the previous sample so a
  * generic count or percent only shows as a bar after it holds or grows across two frames.
+ * An agent's hint outranks the built-in recognizers; OSC 9;4 outranks both.
  */
 export function parseCommandProgress(
   screenTail: string,
   previous?: CommandProgressSample,
   osc94?: Osc94Progress,
+  hint?: CompiledCommandProgressHint,
 ): CommandProgressSample {
   const lines = screenTail.split("\n").slice(-SCAN_LINES);
   while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") lines.pop();
@@ -274,6 +350,8 @@ export function parseCommandProgress(
     const fraction = osc94.state === 3 ? undefined : clampFraction(osc94.percent / 100);
     return { progress: compact({ fraction, lastLine, recognizer: "osc94" }) };
   }
+  const fromHint = hint === undefined ? undefined : hinted(lines, hint);
+  if (fromHint) return { progress: compact({ ...fromHint, lastLine, recognizer: "hint" }) };
   for (const recognizer of RECOGNIZERS) {
     const found = recognizer.parse(lines);
     if (found) {

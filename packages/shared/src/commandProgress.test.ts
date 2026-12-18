@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   type CommandProgress,
+  compileCommandProgressHint,
   parseCommandProgress,
   scanOsc94Progress,
 } from "./commandProgress.ts";
@@ -172,5 +173,21 @@ describe("scanOsc94Progress", () => {
     });
     expect(scanOsc94Progress("\u001b]9;4;0\u0007")).toEqual({ state: 0, percent: 0 });
     expect(scanOsc94Progress("plain text")).toBeUndefined();
+  });
+});
+
+describe("compileCommandProgressHint", () => {
+  // Agent patterns run on the server every second; a bad one must fail the call, not hang it.
+  it.each<[pattern: string, total: number | undefined, error: string]>([
+    ["(a+)+$", 10, "repeats a group"],
+    ["(\\w*)*x", 10, "repeats a group"],
+    ["(\\d+)/(\\d+)/(\\d+)", undefined, "one or two capture groups"],
+    ["(\\d+", 10, "not a valid regular expression"],
+    [`${"x".repeat(200)}(\\d+)`, 10, "over 200 characters"],
+    ["processed (\\d+)", undefined, "needs `total`"],
+  ])("rejects %s", (pattern, total, error) => {
+    expect(
+      compileCommandProgressHint({ pattern, ...(total === undefined ? {} : { total }) }),
+    ).toMatchObject({ error: expect.stringContaining(error) });
   });
 });

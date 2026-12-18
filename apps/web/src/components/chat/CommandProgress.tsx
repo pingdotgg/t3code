@@ -77,8 +77,11 @@ function useProgressMeta(progress: OrchestrationV2CommandProgress) {
         ? gt`step ${{ current }} / ${{ total }} · ${{ phase }}`
         : gt`step ${{ current }} / ${{ total }}`;
     default:
-      return noun === "tests"
-        ? gt`${{ current: number.format(current) }} / ${{ total: number.format(total) }} tests`
+      if (noun === "tests") {
+        return gt`${{ current: number.format(current) }} / ${{ total: number.format(total) }} tests`;
+      }
+      return noun
+        ? gt`${{ current: number.format(current) }} / ${{ total: number.format(total) }} ${{ noun }}`
         : `${number.format(current)} / ${number.format(total)}`;
   }
 }

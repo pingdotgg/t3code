@@ -23852,5 +23852,6 @@
   "3e6e15365d2ec3c5": "Befehlsfortschritt",
   "710224d637ad28b7": ["noch ~", ["seconds"], " s"],
   "b20a6d61c39c70a3": ["noch ~", ["minutes"], " Min."],
-  "8be5acc138d9fd9e": ["aus ", ["source"], "-Ausgabe"]
+  "8be5acc138d9fd9e": ["aus ", ["source"], "-Ausgabe"],
+  "401acee663bf3a5b": [["current"], " / ", ["total"], " ", ["noun"]]
 }

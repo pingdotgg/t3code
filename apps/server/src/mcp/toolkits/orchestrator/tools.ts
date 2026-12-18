@@ -1,6 +1,7 @@
 import {
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
+  OrchestrationV2CommandProgressHint,
   OrchestrationV2StopWorkflowInput,
   OrchestratorMcpEnvironmentLinkInput,
   OrchestratorMcpEnvironmentLinkResult,
@@ -158,6 +159,11 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
     ),
     waiting: Schema.optional(Schema.Boolean),
     needsUserAction: Schema.optional(Schema.Boolean),
+    progressHint: Schema.optional(
+      OrchestrationV2CommandProgressHint.annotate({
+        description: "Only when the output has a count no common tool prints.",
+      }),
+    ),
   }),
   success: Schema.Struct({
     matched: Schema.Array(Schema.String),

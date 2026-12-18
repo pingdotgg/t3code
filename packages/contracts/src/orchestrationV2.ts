@@ -4494,6 +4494,22 @@ export const OrchestrationV2CommandProgress = Schema.Struct({
 });
 export type OrchestrationV2CommandProgress = typeof OrchestrationV2CommandProgress.Type;
 
+/** An agent's description of its background command's output, for output no recognizer reads. */
+export const OrchestrationV2CommandProgressHint = Schema.Struct({
+  pattern: Schema.String.annotate({
+    description:
+      "Regex for one output line: group 1 is the count done, group 2 the total, e.g. `processed (\\d+) of (\\d+)`.",
+  }),
+  total: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))).annotate({
+    description: "The total when the line prints only the count.",
+  }),
+  unit: Schema.optional(Schema.Literals(["bytes", "items", "steps", "seconds"])),
+  noun: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(40))).annotate({
+    description: 'What the items are, e.g. "scans".',
+  }),
+});
+export type OrchestrationV2CommandProgressHint = typeof OrchestrationV2CommandProgressHint.Type;
+
 /** Unpersisted stream for expanded rows: replace resets the bounded tail, append extends it, and running:false ends it.
  * Feed both through @t3tools/shared/terminalOutput appendTerminalOutput to preserve cursor and style escapes.
  * Progress-mode subscriptions receive only `progress` frames, whose text is empty. */

@@ -9,6 +9,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { compileCommandProgressHint } from "@t3tools/shared/commandProgress";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
@@ -267,6 +268,41 @@ layer("CommandOutputHub", (it) => {
         assert.isTrue(live.running);
         assert.include(live.text, "[1/30] step");
       }),
+  );
+
+  it.effect("an agent's progress hint reads a count no recognizer knows, but is not output", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      yield* writeCommandItem(threadId, { status: "running" });
+      const frames = yield* subscribeFrames(threadId, "progress");
+      yield* takeFrame(frames);
+      const hint = compileCommandProgressHint({
+        pattern: "processed (\\d+)",
+        total: 1900,
+        noun: "scans",
+      });
+      assert.isFalse("error" in hint);
+      if ("error" in hint) return;
+
+      yield* hub.setProgressHint({ threadId, itemId: ITEM_ID, hint });
+      yield* TestClock.adjust("1 second");
+      // A quiet time here would warn about a command that never printed.
+      assert.deepEqual((yield* takeFrame(frames)).progress, {});
+
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "processed 380\n" });
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual((yield* takeFrame(frames)).progress, {
+        fraction: 0.2,
+        current: 380,
+        total: 1900,
+        unit: "items",
+        noun: "scans",
+        lastLine: "processed 380",
+        recognizer: "hint",
+        quietMs: 1000,
+      });
+    }),
   );
 
   it.effect("a finished command sends only its bounded final output", () =>
