@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -48,6 +49,7 @@ const commandIn = (
     localEnvironmentEnabled?: boolean;
   },
   spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"],
+  userPathStore?: DesktopCliCommand.WindowsUserPathStoreService,
 ) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -60,6 +62,7 @@ const commandIn = (
         environmentFor(path, { ...input, baseDir }),
       ),
       Effect.provideService(HostProcess.Environment, input.env ?? { PATH: "", SHELL: "/bin/zsh" }),
+      Effect.provideService(DesktopCliCommand.WindowsUserPathStore, userPathStore),
       Effect.provide(
         Layer.mergeAll(
           DesktopAppSettings.layerTest({
@@ -279,6 +282,58 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const reader = yield* commandIn({ home, platform: "win32" }, inherited.spawner);
       yield* reader.install;
       expect(inherited.registry).toMatchObject({ path: `${userPath};${launcherDir}`, writes: 1 });
+    }),
+  );
+
+  it.effect("uses the native user PATH store and falls back to PowerShell when it fails", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const launcherDir = DesktopCliShim.launcherPath(
+        environmentFor(path, { home, baseDir: `${home}/.t3`, platform: "win32" }),
+      ).replace(/[\\/]t3\.cmd$/, "");
+      const native = { path: "C:\\Tools", fail: false };
+      const store: DesktopCliCommand.WindowsUserPathStoreService = {
+        read: async () => {
+          if (native.fail) throw new Error("native read failed");
+          return native.path;
+        },
+        write: async (value) => {
+          if (native.fail) throw new Error("native write failed");
+          native.path = value;
+        },
+      };
+      const noSpawn = ChildProcessSpawner.make(() =>
+        Effect.die("PowerShell should not be spawned when the native store works"),
+      );
+      const command = yield* commandIn({ home, platform: "win32" }, noSpawn, store);
+      yield* command.install;
+      expect(native.path).toBe(`C:\\Tools;${launcherDir}`);
+      yield* command.uninstall;
+      expect(native.path).toBe("C:\\Tools");
+
+      native.fail = true;
+      const { registry, spawner } = fakePowerShell("C:\\Tools");
+      yield* (yield* commandIn({ home, platform: "win32" }, spawner, store)).install;
+      expect(registry).toMatchObject({ path: `C:\\Tools;${launcherDir}`, writes: 1 });
+    }),
+  );
+
+  it.effect("round-trips an unexpanded user PATH through the Win32 registry", () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) !== "win32") return;
+      // A throwaway HKCU subkey, never the real HKCU\Environment.
+      const subKey = `Software\\T3CodeCliPathTest_${yield* Random.nextIntBetween(0, 0xffffff)}`;
+      const koffi = yield* Effect.promise(() => import("koffi"));
+      const deleteKey = koffi
+        .load("advapi32.dll")
+        .func("__stdcall", "RegDeleteKeyW", "int32", ["intptr_t", "str16"]);
+      yield* Effect.addFinalizer(() => Effect.sync(() => deleteKey(-0x7fffffff, subKey)));
+      const store = DesktopCliCommand.makeWindowsUserPathStore(() => import("koffi"), subKey);
+      expect(yield* Effect.promise(() => store.read())).toBe("");
+      yield* Effect.promise(() => store.write("C:\\Alpha;%USERPROFILE%\\Beta"));
+      expect(yield* Effect.promise(() => store.read())).toBe("C:\\Alpha;%USERPROFILE%\\Beta");
     }),
   );
   it.effect.skipIf(!hasPosixShell)(
