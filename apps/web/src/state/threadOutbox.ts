@@ -86,6 +86,8 @@ export const WebQueuedThreadMessageSchema = Schema.Struct({
   status: WebOutboxDeliveryStatusSchema,
   /** True once a dispatch attempt has started and not yet received a definitive server rejection. */
   dispatchAttempted: Schema.optional(Schema.Boolean),
+  /** Epoch ms when the current "sending" claim was acquired (for stale-claim recovery without Web Locks). */
+  claimedAt: Schema.optional(Schema.Number),
   failureReason: Schema.optional(Schema.String),
 });
 export type WebQueuedThreadMessage = typeof WebQueuedThreadMessageSchema.Type;
@@ -215,7 +217,7 @@ function createIndexedDbWebOutboxStorage(): WebOutboxStorage {
 
   const openDb = (): Promise<IDBDatabase | null> => {
     if (typeof indexedDB === "undefined") return Promise.resolve(null);
-    dbPromise ??= new Promise<IDBDatabase | null>((resolve) => {
+    dbPromise ??= new Promise<IDBDatabase | null>((resolve, reject) => {
       try {
         const request = indexedDB.open(DB_NAME, DB_VERSION);
         request.onupgradeneeded = () => {
@@ -230,11 +232,17 @@ function createIndexedDbWebOutboxStorage(): WebOutboxStorage {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => {
           dbPromise = null;
-          resolve(null);
+          reject(
+            request.error ?? new Error("Offline message queue storage (IndexedDB) is unavailable."),
+          );
         };
-      } catch {
+      } catch (error) {
         dbPromise = null;
-        resolve(null);
+        reject(
+          error instanceof Error
+            ? error
+            : new Error("Offline message queue storage (IndexedDB) is unavailable."),
+        );
       }
     });
     return dbPromise;
@@ -487,7 +495,9 @@ export function loadWebThreadOutbox(): Promise<void> {
         if (message.status !== "sending") return message;
         if (!hasWebLocks) {
           const recovered = await activeStorage.updateMessage(message.messageId, (current) =>
-            current.status === "sending" ? { ...current, status: "queued" as const } : null,
+            current.status === "sending"
+              ? { ...current, status: "queued" as const, claimedAt: undefined }
+              : null,
           );
           if (recovered) return recovered;
         }
@@ -644,6 +654,7 @@ export function retryWebOutboxMessage(
         : {}),
       status: "queued",
       dispatchAttempted: undefined,
+      claimedAt: undefined,
       failureReason: undefined,
     };
   });
@@ -684,6 +695,7 @@ export async function saveEditedWebOutboxMessage(
           }
         : {}),
       status: "queued",
+      claimedAt: undefined,
       failureReason: undefined,
     };
   });

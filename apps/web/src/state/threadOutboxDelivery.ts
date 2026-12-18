@@ -124,6 +124,8 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+const STALE_SENDING_CLAIM_MS = 60_000;
+
 async function withThreadLock<T>(
   threadKey: string,
   work: (usedLock: boolean) => Promise<T>,
@@ -540,19 +542,55 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
             }
 
             // While we hold the exclusive per-thread lock, a durable "sending" row can only be a
-            // stale claim from a tab that closed mid-dispatch; recover it while preserving commandId.
-            const claimed = await updateWebOutboxMessage(head.messageId, (current) =>
-              current.status === "queued" || (usedLock && current.status === "sending")
-                ? {
+            // stale claim from a tab that closed mid-dispatch; without Web Locks, reclaim it once
+            // its lease window expires so a crashed tab never wedges the thread queue.
+            const now = Date.now();
+            let freshClaimRemainingMs: number | null = null;
+            const claimed = await updateWebOutboxMessage(head.messageId, (current) => {
+              if (current.status === "queued") {
+                return {
+                  ...current,
+                  status: "sending",
+                  dispatchAttempted: true,
+                  claimedAt: now,
+                  failureReason: undefined,
+                };
+              }
+              if (current.status === "sending") {
+                if (usedLock || current.claimedAt === undefined) {
+                  return {
                     ...current,
                     status: "sending",
                     dispatchAttempted: true,
+                    claimedAt: now,
                     failureReason: undefined,
-                  }
-                : null,
-            );
+                  };
+                }
+                const elapsed = now - current.claimedAt;
+                if (elapsed >= STALE_SENDING_CLAIM_MS) {
+                  return {
+                    ...current,
+                    status: "sending",
+                    dispatchAttempted: true,
+                    claimedAt: now,
+                    failureReason: undefined,
+                  };
+                }
+                freshClaimRemainingMs = Math.max(100, STALE_SENDING_CLAIM_MS - elapsed);
+              }
+              return null;
+            });
             if (!claimed) {
               releaseFamily(head.messageId);
+              if (freshClaimRemainingMs !== null) {
+                clearRetryTimer(head.messageId);
+                const timer = setTimeout(() => {
+                  retryTimers.delete(head.messageId);
+                  if (!disposed) void drainThread(threadKey);
+                }, freshClaimRemainingMs);
+                retryTimers.set(head.messageId, timer);
+                return;
+              }
               // Stop if the same head is still in place so we never spin on a rejected claim.
               const nextHead = appAtomRegistry.get(webOutboxByThreadKeyAtom)[threadKey]?.[0];
               if (!nextHead || nextHead.messageId === head.messageId) return;
@@ -590,6 +628,7 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
                 await updateWebOutboxMessage(claimed.messageId, (current) => ({
                   ...current,
                   status: "queued",
+                  claimedAt: undefined,
                 }));
                 scheduleRetry(claimed.messageId, threadKey);
                 return;
@@ -602,6 +641,7 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
                 ...current,
                 status: "failed",
                 dispatchAttempted: undefined,
+                claimedAt: undefined,
                 failureReason: reason,
               }));
               return;

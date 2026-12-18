@@ -218,6 +218,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   sendDisabledReason: string | null;
   isEnvironmentUnavailable: boolean;
   canQueueOffline?: boolean;
+  isEditingOfflineMessage?: boolean;
   hasSendableContent: boolean;
   canResume: boolean;
   preserveComposerFocusOnPointerDown?: boolean;
@@ -251,6 +252,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
         sendDisabledReason={props.sendDisabledReason}
         isEnvironmentUnavailable={props.isEnvironmentUnavailable}
         canQueueOffline={props.canQueueOffline ?? false}
+        isEditingOfflineMessage={props.isEditingOfflineMessage ?? false}
         isPreparingWorktree={props.isPreparingWorktree}
         hasSendableContent={props.hasSendableContent}
         canResume={props.canResume}

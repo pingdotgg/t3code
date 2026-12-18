@@ -63,6 +63,7 @@ interface ComposerPrimaryActionsProps {
   sendDisabledReason: string | null;
   isEnvironmentUnavailable: boolean;
   canQueueOffline?: boolean;
+  isEditingOfflineMessage?: boolean;
   isPreparingWorktree: boolean;
   hasSendableContent: boolean;
   canResume?: boolean;
@@ -288,6 +289,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   sendDisabledReason,
   isEnvironmentUnavailable,
   canQueueOffline = false,
+  isEditingOfflineMessage = false,
   isPreparingWorktree,
   hasSendableContent,
   canResume = false,
@@ -456,7 +458,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
               ? gt`Steer message`
               : gt`Submit message`;
   const submitStatus =
-    isEnvironmentUnavailable && !canQueueOffline
+    isEnvironmentUnavailable && !canQueueOffline && !isEditingOfflineMessage
       ? gt`Environment disconnected`
       : isSendHeld
         ? gt`Sending when ready`
@@ -507,7 +509,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       disabled={
         isBusyOrHeld ||
         isSendDisabled ||
-        (isEnvironmentUnavailable && !canQueueOffline) ||
+        (isEnvironmentUnavailable && !canQueueOffline && !isEditingOfflineMessage) ||
         (!hasSendableContent && !showResume)
       }
       aria-label={submitStatus ?? submitLabel}

@@ -784,6 +784,7 @@ export default function ChatView(props: ChatViewProps) {
     try {
       result = await saveEditedWebOutboxMessage(session.messageId, update);
     } catch {
+      if (offlineEditSessionRef.current !== session) return;
       toastManager.add({
         type: "error",
         title: messages(msg("Could not save queued message")),
@@ -4778,6 +4779,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onExpandImage={onExpandDraftImage}
                                 onFileOpen={openFileAttachmentStable}
                                 editingQueuedAttachments={queuedRunEdit.editingAttachments}
+                                isEditingOfflineMessage={editingOfflineMessageId !== null}
                                 removedEditingQueuedAttachments={
                                   queuedRunEdit.removedEditingAttachments
                                 }

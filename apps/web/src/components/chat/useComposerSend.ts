@@ -11,7 +11,7 @@ import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import {
   enqueueWebOutboxMessage,
   hasWebOutboxBacklog,
-  loadWebThreadOutbox,
+  reloadWebThreadOutbox,
 } from "../../state/threadOutbox";
 import { triggerWebThreadOutboxDrain } from "../../state/threadOutboxDelivery";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
@@ -1318,7 +1318,7 @@ export function useComposerSend(input: ComposerSendInput) {
         ...(draftBeforeHydration?.files ?? []),
       ].map((item) => item.id);
       try {
-        await loadWebThreadOutbox();
+        await reloadWebThreadOutbox();
       } catch (error) {
         setThreadError(
           threadIdForSend,
@@ -1326,7 +1326,7 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         return;
       }
-      if (!activeEnvironmentUnavailable && sendInFlightRef.current) {
+      if (sendInFlightRef.current) {
         // Keep the second send pending in the composer until the in-flight send settles;
         // if the earlier send fails, this draft stays intact instead of draining ahead of it.
         deferredSendAfterInFlightRef.current = {

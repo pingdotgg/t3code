@@ -14,6 +14,7 @@ import {
   holdWebOutboxMessage,
   resetWebThreadOutboxForTest,
   retryWebOutboxMessage,
+  updateWebOutboxMessage,
   webOutboxForThreadAtom,
   type WebQueuedThreadMessage,
 } from "./threadOutbox";
@@ -165,6 +166,27 @@ describe("web threadOutboxDelivery", () => {
     await enqueueMessage("m1", "2026-12-18T10:00:00.000Z");
     await delivery.drainThread(THREAD_KEY);
     expect(delivered).toEqual([]);
+    expect(appAtomRegistry.get(webOutboxForThreadAtom(THREAD_KEY))).toEqual([]);
+    delivery.dispose();
+  });
+
+  it("reclaims a stale sending claim when Web Locks are unavailable", async () => {
+    const delivered: Array<{ readonly messageId: string; readonly commandId: string }> = [];
+    const delivery = startDelivery({
+      startTurn: async (message) => {
+        delivered.push({ messageId: message.messageId, commandId: message.commandId });
+      },
+    });
+
+    await enqueueMessage("m1", "2026-12-18T10:00:00.000Z");
+    await updateWebOutboxMessage(MessageId.make("m1"), (current) => ({
+      ...current,
+      status: "sending",
+      claimedAt: 1,
+    }));
+
+    await delivery.drainThread(THREAD_KEY);
+    expect(delivered).toEqual([{ messageId: "m1", commandId: "cmd-m1" }]);
     expect(appAtomRegistry.get(webOutboxForThreadAtom(THREAD_KEY))).toEqual([]);
     delivery.dispose();
   });
