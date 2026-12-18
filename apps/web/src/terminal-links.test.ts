@@ -610,6 +610,8 @@ describe("extractTerminalLinks", () => {
     ["app.rb:12:in 'Object#greet': undefined local variable or method 'x'", "app.rb:12"],
     ["\tfrom deploy.rake:3:in 'block in <top (required)>'", "deploy.rake:3"],
     ["app.rb:12: warning: assigned but unused variable - x", "app.rb:12"],
+    ["page.erb:2:in '<main>': undefined local variable or method 'nosuch' for main", "page.erb:2"],
+    ["page.erb:2: syntax error found (SyntaxError)", "page.erb:2"],
   ])("opens the Ruby file in %j at its line", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
