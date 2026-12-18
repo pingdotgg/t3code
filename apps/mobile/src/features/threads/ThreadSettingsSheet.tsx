@@ -292,7 +292,7 @@ function OptionToggle(props: {
     >
       {props.descriptor.id === "ultracode" ? (
         <SymbolView
-          name="flowchart"
+          name="workflow"
           size={16}
           tintColorClassName={value ? "accent-primary-text" : "accent-icon-muted"}
           type="monochrome"
