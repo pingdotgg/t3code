@@ -1,4 +1,5 @@
 import { T3MarkdownView } from "app-t3markdown";
+import { Platform } from "nitro-ui-core";
 import { memo, type ReactNode, useCallback } from "react";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -13,6 +14,7 @@ import {
   markdownParts,
   markdownWithHtmlImages,
   markdownWithMultilineFileLinks,
+  markdownWithNativeAutolinks,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
@@ -65,6 +67,13 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
 });
 
+// Android's renderer links bare URLs itself; iOS uses enriched-markdown's md4c, whose scan
+// drops or cuts short URLs web links in full.
+function preparedMarkdown(text: string, windowsDrivePaths: boolean | undefined): string {
+  const prepared = markdownWithMultilineFileLinks(markdownWithHtmlImages(text), windowsDrivePaths);
+  return Platform.OS === "ios" ? markdownWithNativeAutolinks(prepared) : prepared;
+}
+
 let prewarmHost: T3MarkdownView | null = null;
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
@@ -89,15 +98,12 @@ export function prewarmMarkdown(
     const parts = markdownParts(text);
     for (const part of parts) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = markdownWithMultilineFileLinks(
-        markdownWithHtmlImages(part.text),
-        windowsDrivePaths,
-      );
+      const prepared = preparedMarkdown(part.text, windowsDrivePaths);
       prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
     }
     return;
   }
-  const prepared = markdownWithMultilineFileLinks(markdownWithHtmlImages(text), windowsDrivePaths);
+  const prepared = preparedMarkdown(text, windowsDrivePaths);
   prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
 }
 
@@ -209,10 +215,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   const typography = useAppearanceTypography();
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
-  const preparedText = markdownWithMultilineFileLinks(
-    markdownWithHtmlImages(props.text),
-    props.windowsDrivePaths,
-  );
+  const preparedText = preparedMarkdown(props.text, props.windowsDrivePaths);
   const linksJson = joinLinksJson(
     props.linksJson ?? "",
     markdownLinksJson(preparedText, fileLinkColor(theme)),

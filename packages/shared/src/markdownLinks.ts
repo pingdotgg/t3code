@@ -1181,6 +1181,23 @@ export function maskMultilineCodeSpans(text: string): string {
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
+/** Source ranges that are not prose: code lines, code spans, and inline links and images. */
+export function markdownCodeAndLinkRanges(text: string): Array<readonly [number, number]> {
+  const markdown = normalizeLoneCarriageReturns(text);
+  const ranges: Array<readonly [number, number]> = [];
+  if (LINK_SCAN_BLOCK_PATTERN.test(markdown)) {
+    visitMarkdownLines(markdown, (line, start, code) => {
+      if (code) ranges.push([start, start + line.length]);
+    });
+  }
+  visitLinkTails(
+    markdown,
+    (_href, _from, end, start) => ranges.push([start, end]),
+    (start, end) => ranges.push([start, end]),
+  );
+  return ranges;
+}
+
 export function extractMarkdownLinkHrefs(text: string): string[] {
   if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];

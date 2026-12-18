@@ -13,6 +13,11 @@ import {
   isInlineCodeFileLink,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
+import {
+  nativeAutolinkCoversUrl,
+  nativeAutolinkStartsAfter,
+  trimTrailing,
+} from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
@@ -695,23 +700,12 @@ const autolinkParser = unified()
 const blocksNativeAutolink = (text: string | undefined) =>
   text !== undefined && /[^\0-\x7f\s]/u.test(text);
 
-// The scheme URLs md4c's permissive scan (md_analyze_permissive_autolink) links in full: ASCII
-// host labels, then path, query and fragment from its fixed character sets, without the
-// punctuation it trims from the end. It is stricter than md4c where that is simpler; any other
-// URL is wrapped, which links it the same.
-const NATIVE_BARE_URL =
-  /^https?:\/\/[a-z0-9]+(?:[-_][a-z0-9]+)*(?:\.[a-z0-9]+(?:[-_][a-z0-9]+)*)*(?::\d+)?(?:\/(?:[\w.+~%:@&!,;-]+(?:\/[\w.+~%:@&!,;-]+)*)?\/?)?(?:\?(?:[\w.=:!~%,;@+-]+(?:&[\w.=:!~%,;@+-]+)*)?)?(?:#[\w.+:%~/!?=&@,;-]*)?$/i;
-const nativeLinksWhole = (url: string) => NATIVE_BARE_URL.test(url) && !/[?!.,:;]$/.test(url);
-// Where md4c starts a scheme autolink; it leaves one after any other ASCII as text.
-const startsNativeAutolink = (before: string | undefined) =>
-  before === undefined || /[\s({[*_~]/.test(before);
-
 function mayNeedNativeAutolinks(markdown: string): boolean {
   // A bare URL matches its source and contains no whitespace. Let the parser decide where it
   // ends if anything md4c would not link follows the scheme before the next space.
   for (const match of markdown.matchAll(/https?:\/\/\S*/gi)) {
-    const url = match[0].replace(/[?!.,:;]+$/, "");
-    if (blocksNativeAutolink(markdown[match.index - 1]) || !nativeLinksWhole(url)) {
+    const url = trimTrailing(match[0], "?!.,:;");
+    if (blocksNativeAutolink(markdown[match.index - 1]) || !nativeAutolinkCoversUrl(url)) {
       return true;
     }
   }
@@ -741,7 +735,7 @@ export function markdownWithNativeAutolinks(markdown: string): string {
         isBareLink(node, source) &&
         (blocksNativeAutolink(source[start - 1]) ||
           blocksNativeAutolink(source[end]) ||
-          (startsNativeAutolink(source[start - 1]) && !nativeLinksWhole(node.url)))
+          (nativeAutolinkStartsAfter(source[start - 1]) && !nativeAutolinkCoversUrl(node.url)))
       ) {
         bareLinks.push({ start, end, content: `<${node.url}>` });
       }
