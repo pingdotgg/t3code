@@ -3,6 +3,7 @@ import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -65,12 +66,25 @@ vi.mock(import("../state/server"), async (original) => {
       },
     ],
   });
+  const hostConfig = (os: string, windowsDrivePaths: boolean) =>
+    Atom.make({
+      environment: { platform: { os }, capabilities: { windowsDrivePaths } },
+      availableEditors: [],
+      settings: { providerInstances: {} },
+      providers: [],
+    });
+  const hostConfigs: Record<string, ReturnType<typeof hostConfig>> = {
+    "host-linux": hostConfig("linux", false),
+    "host-windows": hostConfig("windows", true),
+  };
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
       configValueAtom: ((environmentId: string) =>
-        environmentId === "models" ? modelsConfig : noConfig) as never,
+        environmentId === "models"
+          ? modelsConfig
+          : (hostConfigs[environmentId] ?? noConfig)) as never,
     },
   };
 });
@@ -83,6 +97,8 @@ vi.mock(import("../state/session"), async (original) => {
     ...(await original()),
     useEnvironmentScope: hasScope as never,
     readEnvironmentScope: hasScope as never,
+    readPreparedConnection: ((environmentId: unknown) =>
+      environmentId === "media" ? { httpBaseUrl: "http://media.test" } : null) as never,
   };
 });
 const deniedEnvironmentId = vi.hoisted(() => "denied-environment");
@@ -94,6 +110,17 @@ vi.mock(import("../state/filesystem"), async (original) => {
       environmentId === deniedEnvironmentId
         ? { canReadFiles: false, isPending: false, error: null }
         : actual.useFilesystemReadAccess(environmentId)) as never,
+  };
+});
+const contextMenuChoice = vi.hoisted(() => ({ value: null as string | null }));
+vi.mock(import("../localApi"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    readLocalApi: (() =>
+      contextMenuChoice.value === null
+        ? actual.readLocalApi()
+        : { contextMenu: { show: async () => contextMenuChoice.value } }) as never,
   };
 });
 const threadWorktrees = vi.hoisted(() => new Map<string, string>());
@@ -203,11 +230,13 @@ import {
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =
     "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat\n\nThen:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.\n\nSources:\n\n- See https://github.com/pingdotgg/t3code\n  - Nested child one\n  - More on GitHub\n- > Quoted alpha words.";
-  await using _screen = await render(
+  const reply = (isStreaming: boolean) => (
     <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={undefined} text={markdown} />
-    </div>,
+      <ChatMarkdown cwd={undefined} text={markdown} streamingId="reply" isStreaming={isStreaming} />
+    </div>
   );
+  await using screen = await render(reply(true));
+  await screen.rerender(reply(false));
   const reading = readAloudController.start("reply", markdown, {
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
@@ -468,6 +497,7 @@ function setup() {
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
   threadWorktrees.clear();
+  contextMenuChoice.value = null;
   workspaceSearch.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
 }
@@ -779,6 +809,64 @@ describe("ChatMarkdown workspace file opens", () => {
       ),
     );
   });
+
+  // regression: a reply cites a file its delegate wrote with a leading `./`
+  it("opens a ./ path from the agent's folders without searching for it", async () => {
+    setup();
+    filesystemMetadata.mockImplementation(async ({ input }: { input: { paths: string[] } }) =>
+      AsyncResult.success({
+        entries: input.paths.map((path) => (path.startsWith("/child/") ? { kind: "file" } : null)),
+      }),
+    );
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("`./src/newFile.ts:12` and `././src/newFile.ts`", {
+      cwd: "/repo",
+      threadRef,
+      agentDirectories: () => [() => ["/child"]],
+    });
+    const opened = [];
+    for (const link of screen.container.querySelectorAll("a")) {
+      await act(async () => link.click());
+      await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(opened.length + 1));
+      opened.push(openFile.mock.lastCall?.slice(1));
+    }
+
+    expect(opened).toEqual([
+      ["/child/src/newFile.ts", 12],
+      ["/child/src/newFile.ts", undefined],
+    ]);
+    expect(workspaceSearch).not.toHaveBeenCalled();
+  });
+});
+
+describe("ChatMarkdown media previews", () => {
+  it("previews a media link from the agent's working directory it names", async () => {
+    setup();
+    const threadRef = { environmentId: EnvironmentId.make("media"), threadId: ThreadId.make("t") };
+    filesystemMetadata.mockImplementation(async ({ input }: { input: { paths: string[] } }) =>
+      AsyncResult.success({
+        entries: input.paths.map((path) => (path === "/agent/shot.png" ? { kind: "file" } : null)),
+      }),
+    );
+    await using screen = await renderText("[Shot](shot.png)", {
+      cwd: "/repo",
+      threadRef,
+      agentDirectories: () => [() => ["/agent"]],
+    });
+    contextMenuChoice.value = "preview-media";
+    await act(async () =>
+      screen.container
+        .querySelector("a")!
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
+    );
+
+    await vi.waitFor(() =>
+      expect(workspaceSearch).toHaveBeenCalledWith({
+        environmentId: threadRef.environmentId,
+        input: { resource: expect.objectContaining({ path: "/agent/shot.png" }) },
+      }),
+    );
+  });
 });
 
 describe("ChatMarkdown model mentions", () => {
@@ -1019,6 +1107,91 @@ describe("ChatMarkdown copy", () => {
     selection.removeAllRanges();
     selection.addRange(range);
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
+  });
+
+  it.each([
+    [
+      "> first quoted line\n>\n> second quoted line",
+      "first",
+      "second quoted line",
+      "> first quoted line\n>\n> second quoted line",
+    ],
+    [
+      "> - quoted item a\n> - quoted item b",
+      "item a",
+      "quoted item b",
+      "> - item a\n> - quoted item b",
+    ],
+    [
+      "> outer\n>\n> > inner one\n> >\n> > inner two",
+      "inner one",
+      "inner two",
+      "> > inner one\n> >\n> > inner two",
+    ],
+    ["> first quoted line\n>\n> second quoted line", "quoted", "quoted", "quoted"],
+    ["> [!NOTE]\n> - item a\n> - item b", "item a", "item b", "> [!NOTE]\n> - item a\n> - item b"],
+    [
+      "> [!NOTE]\n> first para\n>\n> second para",
+      "first",
+      "second para",
+      "> [!NOTE]\n> first para\n>\n> second para",
+    ],
+    [
+      "> [!TIP]\n> > inner one\n> >\n> > inner two",
+      "inner one",
+      "two",
+      "> [!TIP]\n> > inner one\n> >\n> > inner two",
+    ],
+    ["> - outer\n>   - child a\n>   - child b", "child a", "child b", "> - child a\n> - child b"],
+    [
+      "> | k | v |\n> | - | - |\n> | r1a | r1b |\n> | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    [
+      "> [!NOTE]\n> | k | v |\n> | - | - |\n> | r1a | r1b |\n> | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> [!NOTE]\n> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    [
+      "> - item\n>\n>   | k | v |\n>   | - | - |\n>   | r1a | r1b |\n>   | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    ["> | k | v |\n> | - | - |\n> | **bold** tail | x |", "bold", "tail", "**bold** tail"],
+    [
+      "> 1. outer\n>    1. child a\n>    2. child b\n>    3. child c",
+      "child b",
+      "child c",
+      "> 2. child b\n> 3. child c",
+    ],
+    [
+      "> - outer\n>   - child a\n>   - child b",
+      "outer",
+      "child b",
+      "> outer\n> - child a\n> - child b",
+    ],
+  ])("keeps the quote when copying %j from %j to %j", async (source, from, to, copy) => {
+    setup();
+    await using screen = await renderText(source);
+    const walker = document.createTreeWalker(screen.container, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    while (walker.nextNode()) texts.push(walker.currentNode as Text);
+    const start = texts.find((text) => text.data.includes(from))!;
+    const end = texts.find((text) => text.data.includes(to))!;
+    const range = document.createRange();
+    range.setStart(start, start.data.indexOf(from));
+    range.setEnd(end, end.data.indexOf(to) + to.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const payload = chatMarkdownClipboardPayload(selection);
+    expect(payload?.text).toBe(copy);
+    const html = new DOMParser().parseFromString(payload?.html ?? "", "text/html");
+    expect(html.querySelectorAll("li:not(ul > li, ol > li)")).toHaveLength(0);
   });
 
   it("copies matching footnote labels from separate rendered file chunks", async () => {
@@ -1362,6 +1535,43 @@ describe("ChatMarkdown copy", () => {
       expect(pasted.querySelectorAll("table th, table td")).toHaveLength(cells);
     },
   );
+
+  it("keeps a checkbox cell the selection ends at", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("th, td");
+    const end = cells[3]!;
+    const range = document.createRange();
+    range.setStart(cells[0]!, 0);
+    range.setEnd(end, end.childNodes.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
+      "| Task | Done |\n| --- | --- |\n| Alpha | [ ] |",
+    );
+  });
+
+  it("copies a checkbox cell selected by itself as its marker", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("td");
+    const copied = (cell: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return chatMarkdownClipboardPayload(selection)?.text;
+    };
+
+    expect([copied(cells[1]!), copied(cells[3]!)]).toEqual(["[ ]", "[x]"]);
+  });
 });
 
 describe("ChatMarkdown editor deep links", () => {
@@ -1415,6 +1625,85 @@ describe("ChatMarkdown Windows file links", () => {
       expect(container.innerHTML).not.toContain("d:alert");
       expect(fileHrefs(container)).toEqual([]);
     }
+  });
+});
+
+describe("ChatMarkdown inline code paths of another OS", () => {
+  const windowsPath = String.raw`C:\Users\alice\Downloads\report.pdf`;
+  const posixPath = "/home/alice/notes/plan.md";
+
+  it.each([
+    // A Linux host cannot reach `C:\…`; the reply names a file on another machine.
+    { host: "host-linux", chips: [posixPath] },
+    // Windows reads root paths on its current drive.
+    { host: "host-windows", chips: [windowsPath, posixPath] },
+    // Older servers do not say, so their chips stay.
+    { host: "host-older", chips: [windowsPath, posixPath] },
+  ])("links on $host: $chips", async ({ host, chips }) => {
+    setup();
+    await using screen = await renderText(`See \`${windowsPath}\` and \`${posixPath}\`.`, {
+      cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
+      environmentId: EnvironmentId.make(host),
+    });
+    const { container } = screen;
+    await vi.waitFor(() =>
+      expect(
+        [...container.querySelectorAll(".chat-markdown-file-link")].map((chip) =>
+          chip.getAttribute("href"),
+        ),
+      ).toEqual(chips),
+    );
+    // An unlinked path still reads as code.
+    if (!chips.includes(windowsPath)) {
+      expect(container.querySelector("code")?.textContent).toBe(windowsPath);
+    }
+  });
+
+  // Prose drive paths link as a Markdown link to them does, through a file URL.
+  const windowsUrlPath = windowsPath.replaceAll("\\", "/");
+
+  it.each([
+    { host: "host-linux", chips: [posixPath] },
+    { host: "host-windows", chips: [windowsUrlPath, posixPath] },
+    { host: "host-older", chips: [windowsUrlPath, posixPath] },
+  ])("links prose paths on $host: $chips", async ({ host, chips }) => {
+    setup();
+    await using screen = await renderText(`See ${windowsPath} and ${posixPath}.`, {
+      cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
+      environmentId: EnvironmentId.make(host),
+    });
+    const { container } = screen;
+    await vi.waitFor(() =>
+      expect(
+        [...container.querySelectorAll(".chat-markdown-file-link")].map((chip) =>
+          chip.getAttribute("href"),
+        ),
+      ).toEqual(chips),
+    );
+    // An unlinked path still reads as written.
+    if (!chips.includes(windowsUrlPath)) {
+      expect(container.textContent).toContain(`See ${windowsPath} and`);
+    }
+  });
+
+  it.each([
+    // Unlinked `C:\…` code does not make a chip with the same name show its folder.
+    { host: "host-linux", labels: ["app.ts"] },
+    { host: "host-windows", labels: ["app.ts · ci/src", "app.ts · project/src"] },
+    { host: "host-older", labels: ["app.ts · ci/src", "app.ts · project/src"] },
+  ])("names chips on $host: $labels", async ({ host, labels }) => {
+    setup();
+    await using screen = await renderText("See `C:\\ci\\src\\app.ts` and `src/app.ts`.", {
+      cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
+      environmentId: EnvironmentId.make(host),
+    });
+    await vi.waitFor(() =>
+      expect(
+        [...screen.container.querySelectorAll(".chat-markdown-file-link")].map(
+          (chip) => chip.textContent,
+        ),
+      ).toEqual(labels),
+    );
   });
 });
 
@@ -1505,4 +1794,46 @@ it("reads a list item's word from its text, not from a formula's TeX beside it",
   expect(last && readAloudSourceAt("reply", markdown, last, (last as Text).data.indexOf("x"))).toBe(
     markdown.lastIndexOf("x"),
   );
+});
+
+describe("ChatMarkdown copy of a triple-clicked paragraph", () => {
+  it.each([
+    "## Next steps",
+    "> [!NOTE]\n> Check the logs.",
+    "<details><summary>More</summary>\n\nHidden body\n\n</details>",
+  ])("leaves out the block after it: %s", async (block) => {
+    setup();
+    await using screen = await renderText(`Intro words here\n\n${block}`);
+    const paragraph = screen.container.querySelector("p")!;
+    window.getSelection()?.removeAllRanges();
+    await userEvent.tripleClick(paragraph, { position: { x: 5, y: 5 } });
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toBe("Intro words here");
+  });
+});
+
+it("follows a link to a heading in a separate reply in the same pop-out", async () => {
+  setup();
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  onTestFinished(() => frame.remove());
+  const doc = frame.contentDocument!;
+  const mainScroll = vi.fn();
+  const popoutScroll = vi.fn();
+  await using _screen = await render(
+    <>
+      <ChatMarkdown cwd={undefined} text="## Details" />
+      {createPortal(
+        <>
+          <ChatMarkdown cwd={undefined} text="[Go to details](#details)" />
+          <ChatMarkdown cwd={undefined} text="## Details" />
+        </>,
+        doc.body,
+      )}
+    </>,
+  );
+  document.querySelector("h2")!.scrollIntoView = mainScroll;
+  doc.querySelector("h2")!.scrollIntoView = popoutScroll;
+  doc.querySelector("a")!.click();
+  expect(popoutScroll).toHaveBeenCalledOnce();
+  expect(mainScroll).not.toHaveBeenCalled();
 });

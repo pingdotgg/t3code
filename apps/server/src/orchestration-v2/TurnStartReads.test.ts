@@ -403,6 +403,20 @@ it.effect.each(["sqlite"] as const)(
         )?.text,
         "Original request",
       );
+      const runsBefore = (yield* store.getTurnStartContext(threadId, runId)).runs;
+      yield* putRun({
+        ...run,
+        id: retryId,
+        ordinal: 2,
+        status: "failed",
+        manualContinuationOfRunId: oldRunId,
+      });
+      const runsAfter = (yield* store.getTurnStartContext(threadId, runId)).runs;
+      assert.equal(runsAfter.find((r) => r.id === retryId)?.status, "failed");
+      assert.strictEqual(
+        runsAfter.find((r) => r.id === oldRunId),
+        runsBefore.find((r) => r.id === oldRunId),
+      );
       const other = ThreadId.make("other");
       yield* putThread({ ...thread, id: other });
       assert.deepEqual((yield* store.getTurnStartContext(other, runId)).messages, []);
@@ -482,5 +496,148 @@ it.effect.each(["sqlite"] as const)(
         "message-file",
         recordingId,
       ]);
+    }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect("reads only a run node's errors for the rejected-input check", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:node-errors");
+    const runId = RunId.make("run:node-errors");
+    const otherRunId = RunId.make("run:node-errors-other");
+    const rootNodeId = NodeId.make("node:node-errors-root");
+    const childNodeId = NodeId.make("node:node-errors-child");
+    const base = {
+      threadId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    const error = (id: string, runId: RunId, nodeId: NodeId, ordinal: number) => ({
+      ...base,
+      id: TurnItemId.make(id),
+      runId,
+      nodeId,
+      ordinal,
+      status: "failed" as const,
+      title: "Rejected",
+      type: "error" as const,
+      failure: {
+        class: "provider_error" as const,
+        message: "invalid_encrypted_content",
+        code: "invalid_encrypted_content",
+        retryable: null,
+      },
+    });
+    const wanted = error("item:root-error", runId, rootNodeId, 1);
+    const items = [
+      wanted,
+      error("item:child-error", runId, childNodeId, 2),
+      error("item:other-run-error", otherRunId, rootNodeId, 3),
+      {
+        ...base,
+        id: TurnItemId.make("item:root-command"),
+        runId,
+        nodeId: rootNodeId,
+        ordinal: 4,
+        status: "completed" as const,
+        title: "cmd",
+        type: "command_execution" as const,
+        input: "ls",
+        output: "",
+      },
+    ];
+    for (const payload of items) {
+      yield* store.apply({
+        id: EventId.make(`event:${payload.id}`),
+        type: "turn-item.updated",
+        threadId,
+        runId: payload.runId,
+        occurredAt: now,
+        payload,
+      });
+    }
+    assert.deepEqual(yield* store.getNodeErrorItems(threadId, runId, rootNodeId), [wanted]);
+  }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect(
+  "turn start reads keep a thread's decoded runs when another thread starts in between",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const instanceId = ProviderInstanceId.make("codex");
+      const seed = Effect.fn(function* (name: string) {
+        const threadId = ThreadId.make(`thread:${name}`);
+        const runId = RunId.make(`run:${name}`);
+        yield* store.apply({
+          id: EventId.make(`event:thread:${name}`),
+          type: "thread.created",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: threadId,
+            projectId: ProjectId.make("project:alternating"),
+            title: name,
+            providerInstanceId: instanceId,
+            modelSelection: { instanceId, model: "test" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make(`event:run:${name}`),
+          type: "run.updated",
+          threadId,
+          runId,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId: instanceId,
+            modelSelection: { instanceId, model: "test" },
+            providerThreadId: null,
+            userMessageId: MessageId.make(`message:${name}`),
+            rootNodeId: NodeId.make(`root:${name}`),
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        return { threadId, runId };
+      });
+      const a = yield* seed("alternating-a");
+      const b = yield* seed("alternating-b");
+
+      const first = yield* store.getTurnStartContext(a.threadId, a.runId);
+      yield* store.getTurnStartContext(b.threadId, b.runId);
+      const again = yield* store.getTurnStartContext(a.threadId, a.runId);
+
+      assert.strictEqual(again.runs[0], first.runs[0]);
     }).pipe(Effect.provide(layerDatabase)),
 );

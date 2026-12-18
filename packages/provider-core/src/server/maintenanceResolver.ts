@@ -125,7 +125,7 @@ function quoteShellWord(word: string, platform: NodeJS.Platform): string {
   const safeWord = platform === "win32" ? /^[\w./:\\@=-]+$/ : /^[\w./:@=-]+$/;
   if (safeWord.test(word)) return word;
   return platform === "win32"
-    ? `'${word.replace(/['\u2018\u2019]/g, "$&$&")}'`
+    ? `'${word.replace(/['\u2018-\u201b]/g, "$&$&")}'`
     : `'${word.replaceAll("'", "'\\''")}'`;
 }
 
@@ -837,6 +837,8 @@ export const resolveMiseProviderMaintenance = Effect.fn("resolveMiseProviderMain
       latestVersionCacheKey: ["mise", misePath, miseTool, environmentCacheKey(context.env)].join(
         "\0",
       ),
+      // The tool a shim runs, named as a launcher of its `latest` link names it.
+      commandPath: maskVersionFolders(binary),
     };
   },
 );
@@ -1461,6 +1463,31 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
   };
 });
 
+const maskVersionFolders = (commandPath: string) =>
+  commandPath
+    .split("/")
+    .map((segment) => (/\d+\.\d+/.test(segment) ? "*" : segment))
+    .join("/");
+
+/**
+ * Names an installation alike across T3 servers and the versions it updates through: the real
+ * file past links and PATH wrappers, with version folders masked, since an update re-points a
+ * link to a new one (`claude/versions/X`, Homebrew's `Cellar/<formula>/X`, Codex `releases/X`).
+ * An npm global updates in place, and its prefix can sit in a Node version's folder.
+ */
+const installationName = Effect.fn("installationName")(function* (
+  packageName: string | null,
+  configuredContext: ProviderMaintenanceResolutionContext,
+) {
+  const context = yield* followVitePlusSystemFirstShim(
+    yield* followOmarchyAccountDispatcher(configuredContext),
+  );
+  const commandPath = normalizeCommandPath(context.realCommandPath);
+  return packageName && npmGlobalPrefixFromCommandPath(context.realCommandPath, packageName)
+    ? commandPath
+    : maskVersionFolders(commandPath);
+});
+
 export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
   "resolveProviderMaintenanceCapabilitiesEffect",
 )(
@@ -1491,13 +1518,19 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
     if (!realCommandPath) {
       return yield* resolver.resolve(null);
     }
-    return yield* resolver.resolve({
+    const context = {
       binaryPath,
       resolvedCommandPath,
       realCommandPath,
       env,
       platform: yield* HostProcess.Platform,
-    });
+    };
+    const capabilities = yield* resolver.resolve(context);
+    return {
+      ...capabilities,
+      commandPath:
+        capabilities.commandPath ?? (yield* installationName(capabilities.packageName, context)),
+    };
   },
   (effect, _resolver, options) =>
     Effect.flatMap(effect, (capabilities) =>

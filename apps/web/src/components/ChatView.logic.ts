@@ -1,8 +1,8 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { msg, plural, part } from "gt-react";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource, getMessages, msg, plural, part } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import {
   findProviderHandoffAtRewindBoundary,
   type OrchestrationV2ProviderTurn,
@@ -28,7 +28,11 @@ import {
   trimMessageText,
 } from "@t3tools/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
-import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  translatableError,
+  sanitizeThreadErrorMessage,
+  thrownErrorMessage,
+} from "@t3tools/client-runtime/errors";
 import type {
   EnvironmentThread,
   EnvironmentThreadShell,
@@ -79,7 +83,9 @@ import {
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   type ChatMessage,
+  isFileAttachment,
   isImageAttachment,
+  isVideoAttachment,
   type SessionPhase,
   type Thread,
   type TurnDiffSummary,
@@ -134,7 +140,7 @@ export const ENVIRONMENT_RECONNECT_WARNING_GRACE_MS = 2_000;
 export function agentControlledBrowserCloseConfirmation(
   surfaces: readonly RightPanelSurface[],
   desktopByTabId: Readonly<Record<string, Pick<DesktopPreviewOverlay, "controller"> | undefined>>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const activeBrowserCount = surfaces.filter(
     (surface) =>
@@ -512,7 +518,7 @@ export function buildLocalDraftThread(
   threadId: ThreadId,
   draftThread: DraftThreadState,
   fallbackModelSelection: ModelSelection,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): Thread {
   const timestamp = DateTime.makeUnsafe(draftThread.createdAt);
   return presentThreadShell(draftThread.environmentId, {
@@ -610,7 +616,7 @@ export function getAntigravitySendBlockReason(
     | null
     | undefined,
   model: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (provider?.driver !== "antigravity") return null;
   if (!provider.installed) {
@@ -700,7 +706,10 @@ export async function resolveFileAttachmentUrl(input: {
   });
   if (result._tag === "Failure") throw squashAtomCommandFailure(result);
   const url = resolveAssetUrl(input.httpBaseUrl, result.value.relativeUrl);
-  if (url === null) throw new Error(m(msg("The environment returned an invalid attachment URL.")));
+  if (url === null)
+    throw new Error(
+      (await getMessages())(msg("The environment returned an invalid attachment URL.")),
+    );
   return url;
 }
 
@@ -712,6 +721,7 @@ export async function prepareRevertedMessageAttachments(input: {
 }): Promise<File[]> {
   return Promise.all(
     (input.message.attachments ?? []).map(async (attachment) => {
+      const m = await getMessages();
       if (attachment.type !== "image" && attachment.type !== "file") {
         throw new Error(m(msg("This message has an attachment that cannot be restored.")));
       }
@@ -759,7 +769,12 @@ export function collectUserMessageBlobPreviewUrls(message: ChatMessage): string[
   }
   const previewUrls: string[] = [];
   for (const attachment of message.attachments) {
-    if (!isImageAttachment(attachment)) continue;
+    if (
+      !isImageAttachment(attachment) &&
+      !(isFileAttachment(attachment) && isVideoAttachment(attachment))
+    ) {
+      continue;
+    }
     if (!attachment.previewUrl || !attachment.previewUrl.startsWith("blob:")) continue;
     previewUrls.push(attachment.previewUrl);
   }
@@ -837,7 +852,7 @@ export function deriveComposerSendState(options: {
 export function buildExpiredTerminalContextToastCopy(
   expiredTerminalContextCount: number,
   variant: "omitted" | "empty",
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { title: string; description: string } {
   const count = Math.max(1, Math.floor(expiredTerminalContextCount));
   if (variant === "empty") {
@@ -977,7 +992,7 @@ export function getStartedThreadModelChangeBlockReason(
     currentProviderInstanceId?: ModelSelection["instanceId"] | null | undefined;
     nextModelSelection: ModelSelection;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { title: string; description: string } | null {
   if (!input.hasStartedSession) {
     return null;
@@ -1028,7 +1043,9 @@ export async function waitForRevertedMessage(
     return latest === undefined || run.ordinal > latest.ordinal ? run : latest;
   }, undefined);
   if (witness === undefined) {
-    throw new Error(m(msg("The thread has changed. Select a message to rewind again.")));
+    throw new Error(
+      (await getMessages())(msg("The thread has changed. Select a message to rewind again.")),
+    );
   }
   return new Promise<ReadonlyArray<string>>((resolve, reject) => {
     let settled = false;
@@ -1071,7 +1088,7 @@ export async function waitForRevertedMessage(
     };
     unsubscribe = appAtomRegistry.subscribe(threadAtom, inspect);
     timeout = globalThis.setTimeout(() => {
-      finish(new Error(m(msg("Timed out waiting for the thread to rewind."))));
+      finish(translatableError(msg("Timed out waiting for the thread to rewind.")));
     }, timeoutMs);
     Promise.resolve()
       .then(revert)
@@ -1314,7 +1331,7 @@ export type LocalThreadErrorEntry = {
   readonly at: number;
 };
 
-export function chatActionErrorMessage(error: unknown, resolve: MessageResolver = m): string {
+export function chatActionErrorMessage(error: unknown, resolve: MessageResolver = mSource): string {
   return thrownErrorMessage(error, resolve) ?? resolve(msg("An error occurred."));
 }
 
@@ -1426,7 +1443,7 @@ export function makeModelDisabledReason(
     Parameters<typeof getStartedThreadModelChangeBlockReason>[0],
     "nextModelSelection"
   > | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   return (instanceId: ProviderInstanceId, model: string): string | null => {
     if (!context) return null;
@@ -1518,8 +1535,7 @@ export function planComposerTurn(input: {
   readonly sendEnvMode: DraftThreadEnvMode;
   readonly worktreePath: string | null;
   readonly activeThreadBranch: string | null;
-  /** False for a plain folder that tracks repositories: each starts from its own default branch. */
-  readonly projectIsGitRepo: boolean;
+  readonly projectIsGitRepo: boolean | undefined;
   /** For such a plain folder: the branch its repositories start from where they have it. */
   readonly plainProjectBaseBranch?: string | undefined;
   /** The server launches a No project worktree request at its root, so it needs no base. */
@@ -1552,15 +1568,16 @@ export function planComposerTurn(input: {
     // fall back to local execution when branch selection is missing.
     missingWorktreeBaseBranch:
       shouldCreateWorktree &&
-      input.projectIsGitRepo &&
+      input.projectIsGitRepo === true &&
       !input.activeThreadBranch &&
       !input.isScratchProject,
-    // The launch schema requires a base ref; `HEAD` leaves each repository on its default branch.
+    // Omit the base while repository detection is pending. `HEAD` uses each repository’s default branch.
     baseBranchForWorktree: !shouldCreateWorktree
       ? null
-      : input.projectIsGitRepo
-        ? input.activeThreadBranch
-        : input.plainProjectBaseBranch || "HEAD",
+      : input.projectIsGitRepo === false
+        ? input.plainProjectBaseBranch || "HEAD"
+        : (input.activeThreadBranch ??
+          (input.projectIsGitRepo === undefined && !input.isScratchProject ? undefined : null)),
     compactBeforeSend,
     turnDispatchMode:
       compactBeforeSend || (input.sendQueuesBehindSetup && dispatchMode !== "steer")
@@ -1617,6 +1634,10 @@ export function optimisticMessageAttachments(
           mimeType: attachment.mimeType,
           sizeBytes: attachment.sizeBytes,
           downloadable: false,
+          // The send path tracks and revokes this blob with the image previews.
+          ...(attachment.file && isVideoAttachment(attachment) && typeof URL !== "undefined"
+            ? { previewUrl: URL.createObjectURL(attachment.file) }
+            : {}),
           ...(attachment.source ? { source: attachment.source } : {}),
         },
   );
@@ -1624,7 +1645,7 @@ export function optimisticMessageAttachments(
 
 export function deriveComposerSendTitle(
   snapshot: ComposerSendSnapshot,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const terminalLabels = terminalContextDisplayLabels(snapshot.terminalContexts, resolve);
   const text = replaceComposerContextReferences(snapshot.messageText, (reference) => {

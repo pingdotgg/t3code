@@ -15,7 +15,7 @@ import type {
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { msg, select, plural, part } from "gt-react";
+import { useMessages, msg, select, plural, part } from "gt-react";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -40,7 +40,7 @@ import { trackPendingDraftCheckout } from "~/lib/draftWorkspaceDefaults";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { toastManager } from "../ui/toast";
 import { offHeadPullRequestCheckoutToast } from "./pullRequestCheckoutToast";
@@ -84,7 +84,10 @@ export function usePullRequestDefaultMergeMethodResolver(
   };
 }
 
-const actionSuccessLabels = (term: ChangeRequestTermKind): Record<PullRequestAction, string> => ({
+const actionSuccessLabels = (
+  term: ChangeRequestTermKind,
+  m: MessageResolver,
+): Record<PullRequestAction, string> => ({
   merge: m(msg("Merge requested")),
   ready: m(msg("Marked ready for review")),
   draft: m(msg("Converted to draft")),
@@ -125,7 +128,10 @@ const actionSuccessLabels = (term: ChangeRequestTermKind): Record<PullRequestAct
   "approve-workflows": m(msg("Workflows approved")),
 });
 
-const actionFailureLabels = (term: ChangeRequestTermKind): Record<PullRequestAction, string> => ({
+const actionFailureLabels = (
+  term: ChangeRequestTermKind,
+  m: MessageResolver,
+): Record<PullRequestAction, string> => ({
   merge: m(
     msg`Could not merge this ${select(
       { term },
@@ -175,7 +181,10 @@ const actionFailureLabels = (term: ChangeRequestTermKind): Record<PullRequestAct
   "approve-workflows": m(msg("Could not approve workflows")),
 });
 
-const actionFailureHints = (term: ChangeRequestTermKind): Record<PullRequestAction, string> => ({
+const actionFailureHints = (
+  term: ChangeRequestTermKind,
+  m: MessageResolver,
+): Record<PullRequestAction, string> => ({
   merge: m(
     msg(
       "The host refused the merge. Check that you have write access, that the checks it requires have passed, and that the branch is not conflicting.",
@@ -241,6 +250,7 @@ export function usePullRequestActionRunner({
   /** Resolve repository settings on click to avoid per-row reads. */
   resolveMergeMethod?: (detail: PullRequestDetail) => PullRequestMergeMethod;
 }) {
+  const m = useMessages();
   const runAction = useAtomCommand(pullRequestEnvironment.runAction, {
     reportFailure: false,
   });
@@ -279,10 +289,10 @@ export function usePullRequestActionRunner({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: actionFailureLabels(changeRequestTermKind(terminology))[action],
+        title: actionFailureLabels(changeRequestTermKind(terminology), m)[action],
         description: readableFailure(
           squashAtomCommandFailure(result),
-          actionFailureHints(changeRequestTermKind(terminology))[action],
+          actionFailureHints(changeRequestTermKind(terminology), m)[action],
         ),
       });
       onFailure?.(action);
@@ -290,7 +300,7 @@ export function usePullRequestActionRunner({
     }
     toastManager.add({
       type: "success",
-      title: actionSuccessLabels(changeRequestTermKind(terminology))[action],
+      title: actionSuccessLabels(changeRequestTermKind(terminology), m)[action],
     });
     onSuccess?.(action, result.value);
   };
@@ -301,6 +311,7 @@ export function usePullRequestActionRunner({
 export function usePullRequestCloseBatch(
   onClosed: (entry: EnvironmentPullRequestEntry, reply: PullRequestSummary | undefined) => void,
 ) {
+  const m = useMessages();
   const runAction = useAtomCommand(pullRequestEnvironment.runAction, { reportFailure: false });
   const pending = useRef(new Set<string>());
   const [closingKeys, setClosingKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -330,7 +341,7 @@ export function usePullRequestCloseBatch(
         setClosingKeys(new Set(pending.current));
         if (result._tag === "Failure") {
           failures.push(
-            `#${entry.number}: ${readableFailure(squashAtomCommandFailure(result), actionFailureHints(changeRequestTermKind(sourceControlClients.get(entry.provider).changeRequest)).close)}`,
+            `#${entry.number}: ${readableFailure(squashAtomCommandFailure(result), actionFailureHints(changeRequestTermKind(sourceControlClients.get(entry.provider).changeRequest), m).close)}`,
           );
           return;
         }
@@ -453,6 +464,7 @@ export function usePullRequestHandoffs({
   environmentId: EnvironmentId;
   detail: PullRequestHandoffDetail | null;
 }) {
+  const m = useMessages();
   const newThread = useNewThreadHandler();
   const prepareThread = usePreparePullRequestThreadAction({
     environmentId,
@@ -599,6 +611,7 @@ export function usePullRequestHandoffs({
         ),
         description: checkoutFailureDescription(
           isAtomCommandInterrupted(prepared) ? undefined : squashAtomCommandFailure(prepared),
+          m,
         ),
       });
       return "failed";
@@ -633,7 +646,7 @@ export function usePullRequestHandoffs({
                       )} is in its own worktree, with a thread open on it.`,
                     ),
             }
-          : offHeadPullRequestCheckoutToast(terminology),
+          : offHeadPullRequestCheckoutToast(terminology, m),
       );
       return;
     }
@@ -646,7 +659,7 @@ export function usePullRequestHandoffs({
             title: m(msg("Checkout ready")),
             description: m(msg("The task is in the composer. Read it over, then send.")),
           }
-        : offHeadPullRequestCheckoutToast(terminology),
+        : offHeadPullRequestCheckoutToast(terminology, m),
     );
   };
 
