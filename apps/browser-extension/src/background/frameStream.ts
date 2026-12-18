@@ -4,7 +4,6 @@ import { jpegSize } from "../shared/image.ts";
 import { stripDataUrlPrefix } from "../shared/values.ts";
 
 const DEFAULT_THROTTLE_MS = 350;
-const DEFAULT_QUALITY = 70;
 const MAX_FRAME_BASE64_CHARS = 7 * 1024 * 1024;
 
 export interface FrameStreamOptions {
@@ -212,5 +211,3 @@ export class FrameStream {
     });
   }
 }
-
-export const defaultViewerQuality = DEFAULT_QUALITY;

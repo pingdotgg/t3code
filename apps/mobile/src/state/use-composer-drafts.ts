@@ -795,10 +795,6 @@ export function getComposerDraftSnapshot(draftKey: string): ComposerDraft {
   return normalizeDraft(appAtomRegistry.get(composerDraftsAtom)[draftKey]);
 }
 
-export function isComposerDraftEmpty(draft: ComposerDraft): boolean {
-  return isEmptyDraft(draft);
-}
-
 function isEmptyDraft(draft: ComposerDraft): boolean {
   return (
     draft.text.length === 0 &&
@@ -825,7 +821,7 @@ function withComposerDraft(
   return { ...current, [draftKey]: draft };
 }
 
-export { isNewTaskDraftKey, newTaskDraftKey } from "./new-task-draft-key";
+export { isNewTaskDraftKey } from "./new-task-draft-key";
 
 function newDraftId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;

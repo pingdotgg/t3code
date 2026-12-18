@@ -10512,38 +10512,6 @@
   "b305d7ec9afe74c5": "Load skipped activity",
   "3d6039f3e56f6448": "Waiting for host state",
   "9971ae2cae1008af": "Checking status",
-  "040125bbae5057f0": "Not a repo",
-  "fbbe7bcdb2d3a858": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " changed"],
-        "other": [["count"], " changed"]
-      }
-    ]
-  ],
-  "0ca0aac1e87c7b75": "Clean",
-  "12872ba12102e52f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ahead"],
-        "other": [["count"], " ahead"]
-      }
-    ]
-  ],
-  "da1f23910319e734": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " behind"],
-        "other": [["count"], " behind"]
-      }
-    ]
-  ],
   "a788b88c997a29aa": "Git unavailable",
   "776aa8e1314f266d": "This workspace is not a git repository.",
   "9ca614fdc51fd59d": "This connection cannot change source control.",
