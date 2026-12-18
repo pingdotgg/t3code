@@ -175,6 +175,7 @@ it.layer(NodeServices.layer)("Muse maintenance", (it) => {
         },
       });
       expect(fromScript.update).toEqual(fromShim.update);
+      expect(fromScript.commandPath).toBe(fromShim.commandPath);
       expect(fromShim.update?.command).toContain("Muse R&D (O''Brien)");
     }).pipe(Effect.scoped),
   );

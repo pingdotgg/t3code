@@ -5,6 +5,7 @@ import {
   isWorktreeChangeBlocked,
   resolveBranchSelectionTarget,
   resolveDraftEnvModeAfterBranchChange,
+  resolveEnvironmentSelectionAfterBranchChange,
   resolveBranchToolbarValue,
   resolveConfirmedSelectedRef,
   resolveLocalCheckoutBranchMismatch,
@@ -32,6 +33,19 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
         effectiveEnvMode: "local",
       }),
     ).toBe("worktree");
+  });
+});
+
+describe("resolveEnvironmentSelectionAfterBranchChange", () => {
+  it.each([
+    ["a remote base keeps Auto balance", false, true, undefined, "auto"],
+    ["a remote base keeps a hand-picked machine", false, true, "manual", "manual"],
+    ["the default base fill keeps Auto balance", true, false, "auto", "auto"],
+    ["a local branch pins its machine", false, false, "auto", "manual"],
+  ] as const)("%s", (_label, automatic, remoteBase, current, expected) => {
+    expect(resolveEnvironmentSelectionAfterBranchChange({ automatic, remoteBase, current })).toBe(
+      expected,
+    );
   });
 });
 
@@ -272,7 +286,8 @@ describe("resolveConfirmedSelectedRef", () => {
       [{ ...listed, current: true }],
       "/worktree-b",
     ],
-    ["the claimed worktree lists it but not as current", [listed], null],
+    ["the claimed worktree lists it but not as current", [{ ...listed, worktreePath: null }], null],
+    ["the claimed worktree is detached while rebasing it", [listed], "/worktree-b"],
   ] as const)("%s", (_label, refs, expected) => {
     expect(resolveConfirmedSelectedRef(listed, refs === null ? null : { refs }).worktreePath).toBe(
       expected,

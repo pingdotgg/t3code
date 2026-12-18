@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
+import { sourceControlClients } from "./sourceControlClients.ts";
 
 /** A pull request list's saved filters, per environment scope. */
 export const PullRequestListControls = Schema.Struct({
@@ -40,8 +41,7 @@ export const DEFAULT_PR_LIST_CONTROLS: PullRequestListControls = {
   sort: "updated",
 };
 
-const compareTimestamps = (left: string, right: string) =>
-  (Date.parse(left) || 0) - (Date.parse(right) || 0);
+const parseTimestamp = (value: string) => Date.parse(value) || 0;
 
 export function withoutScratchProjectScope(
   controls: PullRequestListControls,
@@ -106,7 +106,6 @@ export function pullRequestFilterChoices(input: {
 }): readonly string[] {
   const plain = input.query.trim().toLowerCase();
   const folded = foldPullRequestCompletionSearch(input.query.trim());
-  // Folding alone composes a stored "cafe\u0301" into "café", which "cafe" no longer reaches.
   const loaded = input.suggestions.filter(
     (value) =>
       value.toLowerCase().includes(plain) ||
@@ -172,6 +171,102 @@ export function pullRequestLabelColor(color: string | null) {
   return hex && /^[\da-f]{6}$/i.test(hex) ? `#${hex}` : null;
 }
 
+export interface PullRequestListAnsweredHead {
+  readonly environmentId: string;
+  readonly projectId?: string | undefined;
+  readonly projectIds?: readonly string[] | undefined;
+  readonly head: Pick<PullRequestListResult, "errors" | "providers" | "viewers">;
+}
+
+/**
+ * Canonical repository keys (`host/path`, lowercased) mapped to the lowercased viewer logins that
+ * listed them without error on a connected environment, so an offline environment's cached rows do
+ * not keep closed or merged pull requests in the list for those repositories.
+ */
+export function pullRequestListCoveredRepositories(
+  answeredHeads: readonly PullRequestListAnsweredHead[],
+  projects: readonly {
+    readonly id: string;
+    readonly environmentId: string;
+    readonly isScratch?: true;
+    readonly repositoryIdentity?: { readonly canonicalKey?: string | null } | null;
+  }[],
+  connectedEnvironmentIds: ReadonlySet<string>,
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const covered = new Map<string, Set<string>>();
+  for (const source of answeredHeads) {
+    if (!connectedEnvironmentIds.has(source.environmentId)) continue;
+    const resolveProject = (project: (typeof projects)[number]) => {
+      const rawCanonicalKey = project.repositoryIdentity?.canonicalKey?.toLowerCase();
+      if (!rawCanonicalKey) return null;
+      const slash = rawCanonicalKey.indexOf("/");
+      if (slash <= 0) return null;
+      const rawHost = rawCanonicalKey.slice(0, slash);
+      const rawPath = rawCanonicalKey.slice(slash + 1);
+      const provider =
+        source.head.providers.find((item) => item.projectIds?.some((id) => id === project.id)) ??
+        source.head.providers.find((item) => item.host.toLowerCase() === rawHost);
+      const host = provider ? provider.host.toLowerCase() : rawHost;
+      return {
+        key: sourceControlClients.canonicalRepositoryKey(`${host}/${rawPath}`),
+        provider,
+        host,
+      };
+    };
+    const failedProjectIds = new Set<string>(source.head.errors.map((error) => error.projectId));
+    // The server reads each repository once through the first project that holds it, so an error
+    // carries only that project's id; suppress coverage for every checkout of that repository.
+    const failedRepositoryKeys = new Set<string>();
+    for (const project of projects) {
+      if (project.environmentId !== source.environmentId || !failedProjectIds.has(project.id))
+        continue;
+      const resolved = resolveProject(project);
+      if (resolved) failedRepositoryKeys.add(resolved.key);
+    }
+    const viewersByHost = new Map(
+      Object.entries(source.head.viewers).map(([host, viewer]) => [
+        host.toLowerCase(),
+        viewer.trim().toLowerCase(),
+      ]),
+    );
+    for (const project of projects) {
+      if (project.isScratch || project.environmentId !== source.environmentId) continue;
+      if (source.projectId !== undefined && project.id !== source.projectId) continue;
+      if (source.projectIds !== undefined && !source.projectIds.includes(project.id)) continue;
+      if (failedProjectIds.has(project.id)) continue;
+      const resolved = resolveProject(project);
+      if (!resolved?.provider?.configured || failedRepositoryKeys.has(resolved.key)) continue;
+      let viewers = covered.get(resolved.key);
+      if (viewers === undefined) {
+        viewers = new Set();
+        covered.set(resolved.key, viewers);
+      }
+      const viewer = viewersByHost.get(resolved.host);
+      if (viewer) viewers.add(viewer);
+    }
+  }
+  return covered;
+}
+
+function pullRequestListEntryRepositoryKey(
+  entry: Pick<PullRequestListEntry, "host" | "repository" | "url">,
+): string {
+  const parsed = sourceControlClients.parseChangeRequestUrl(entry.url);
+  if (parsed !== null) {
+    const parsedHost = (parsed.link.authority ?? parsed.link.host).toLowerCase();
+    const canonicalParsed = sourceControlClients.canonicalRepositoryKey(
+      `${parsedHost}/${parsed.link.repository}`.toLowerCase(),
+    );
+    const entryHost = entry.host.toLowerCase();
+    if (parsedHost === entryHost || canonicalParsed.startsWith(`${entryHost}/`)) {
+      return canonicalParsed;
+    }
+  }
+  return sourceControlClients.canonicalRepositoryKey(
+    `${entry.host}/${entry.repository}`.toLowerCase(),
+  );
+}
+
 export function filterPullRequestList<
   Entry extends PullRequestListEntry & { environmentId?: string },
 >(
@@ -181,18 +276,25 @@ export function filterPullRequestList<
   query: string,
   localSearchHosts: ReadonlySet<string>,
   connectedEnvironmentIds?: ReadonlySet<string>,
+  coveredRepositories?: ReadonlyMap<string, ReadonlySet<string>>,
 ) {
   const normalize = (value: string) => value.toLowerCase();
   const parsed = parsePullRequestQuery(query);
-  const words = parsed.text.normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
+  const words = foldPullRequestCompletionSearch(parsed.text).split(/\s+/).filter(Boolean);
   const filters = combinePullRequestFilters(controls.filters, parsed.filters);
+  const hasLabelFilter =
+    (filters.labels !== undefined && filters.labels.length > 0) ||
+    (filters.excludedLabels !== undefined && filters.excludedLabels.length > 0);
+  const included = filters.labels?.map((group) => group.map(normalize));
+  const excluded = filters.excludedLabels?.map(normalize);
   const filtered = entries.filter((entry) => {
     if (controls.state !== "all" && entry.state !== controls.state) return false;
     if (controls.projectId && entry.projectId !== controls.projectId) return false;
     if (controls.projectEnvironmentId && entry.environmentId !== controls.projectEnvironmentId)
       return false;
     const viewerKey = entry.environmentId ? `${entry.environmentId} ${entry.host}` : entry.host;
-    const viewer = viewers[viewerKey];
+    // A row read as another account on its host names that account.
+    const viewer = entry.viewer ?? viewers[viewerKey];
     if (controls.involvement === "reviewing" && !entry.viewerReviewRequested) return false;
     if (
       controls.involvement === "authored" &&
@@ -209,35 +311,50 @@ export function filterPullRequestList<
       return false;
     if (filters.review === "none" && entry.reviewDecision) return false;
     if (filters.checks && entry.checksState && entry.checksState !== filters.checks) return false;
-    const labels = new Set(entry.labels.map((label) => normalize(label.name)));
-    if (filters.labels?.some((group) => !group.some((label) => labels.has(normalize(label)))))
-      return false;
-    if (filters.excludedLabels?.some((label) => labels.has(normalize(label)))) return false;
+    if (hasLabelFilter) {
+      const labels = new Set(entry.labels.map((label) => normalize(label.name)));
+      if (included?.some((group) => !group.some((label) => labels.has(label)))) return false;
+      if (excluded?.some((label) => labels.has(label))) return false;
+    }
     if (words.length && localSearchHosts.has(viewerKey)) {
-      const text =
-        `${entry.repository} #${entry.number} ${entry.title} ${entry.author?.login ?? ""} ${entry.headBranch} ${entry.baseBranch} ${entry.labels.map((label) => label.name).join(" ")}`
-          .normalize("NFC")
-          .toLowerCase();
+      const text = foldPullRequestCompletionSearch(
+        `${entry.repository} #${entry.number} ${entry.title} ${entry.author?.login ?? ""} ${entry.headBranch} ${entry.baseBranch} ${entry.labels.map((label) => label.name).join(" ")}`,
+      );
       if (!words.every((word) => text.includes(word))) return false;
     }
     return true;
   });
+  const viewerScoped =
+    controls.involvement === "authored" ||
+    controls.involvement === "reviewing" ||
+    (filters.author !== undefined && /^@?me$/i.test(filters.author.trim()));
   const reachable = (entry: Entry) =>
     !connectedEnvironmentIds ||
     (entry.environmentId !== undefined && connectedEnvironmentIds.has(entry.environmentId));
   const unique = new Map<string, Entry>();
   for (const entry of filtered) {
+    if (coveredRepositories && !reachable(entry)) {
+      const coveredViewers = coveredRepositories.get(pullRequestListEntryRepositoryKey(entry));
+      if (coveredViewers !== undefined) {
+        if (!viewerScoped) continue;
+        const viewerKey = entry.environmentId ? `${entry.environmentId} ${entry.host}` : entry.host;
+        const entryViewer = (entry.viewer ?? viewers[viewerKey])?.trim().toLowerCase();
+        if (entryViewer && coveredViewers.has(entryViewer)) continue;
+      }
+    }
     const key = pullRequestListKey(entry);
     const held = unique.get(key);
     if (!held || (!reachable(held) && reachable(entry))) unique.set(key, entry);
   }
-  return [...unique.values()].sort((a, b) =>
-    controls.sort === "created"
-      ? compareTimestamps(b.createdAt, a.createdAt)
-      : controls.sort === "oldest"
-        ? compareTimestamps(a.updatedAt, b.updatedAt)
-        : compareTimestamps(b.updatedAt, a.updatedAt),
-  );
+  if (unique.size < 2) return [...unique.values()];
+  const sortByCreated = controls.sort === "created";
+  const direction = controls.sort === "oldest" ? 1 : -1;
+  return Array.from(unique.values(), (entry) => ({
+    entry,
+    timestamp: parseTimestamp(sortByCreated ? entry.createdAt : entry.updatedAt),
+  }))
+    .sort((a, b) => direction * (a.timestamp - b.timestamp))
+    .map(({ entry }) => entry);
 }
 
 export type PullRequestSavedViewScope = Pick<

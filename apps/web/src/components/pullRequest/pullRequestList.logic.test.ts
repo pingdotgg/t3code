@@ -1,4 +1,8 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  mergePullRequestLists,
+  type EnvironmentPullRequestEntry,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 import type {
   EnvironmentId,
   ProjectId,
@@ -14,7 +18,6 @@ import {
   findProjectForRepository,
   matchesPullRequestFilters,
   matchesPullRequestQuery,
-  mergePullRequestLists,
   samePullRequestListCursors,
   pullRequestEntryKey,
   groupPullRequestsByInvolvement,
@@ -25,10 +28,10 @@ import {
   pullRequestAuthorChoices,
   rankPullRequestMatches,
   rankPullRequestsByMergeReadiness,
-  type EnvironmentPullRequestEntry,
   applyPullRequestOverrides,
   settlePullRequestOverrides,
 } from "./pullRequestList.logic";
+import { pullRequestSurfaceId } from "~/rightPanelStore";
 import { pullRequestGroups } from "./pullRequestListGroups.logic";
 
 const VIEWERS = { "github.com": "Bilal" } as const;
@@ -365,6 +368,26 @@ describe('who "I" am, per server', () => {
       ),
     ).toEqual([1]);
   });
+
+  it("files each row under the account it was read as, two on one host", () => {
+    const groups = groupPullRequestsByInvolvement(
+      [
+        entry({
+          number: 1,
+          repository: "company/api",
+          viewer: "work-login",
+          author: { login: "work-login", name: null, avatarUrl: null },
+        }),
+        entry({ number: 2, author: byBilal }),
+        entry({ number: 3, repository: "company/web", viewer: "work-login", author: byBilal }),
+      ],
+      VIEWERS,
+    );
+    // The host's viewer is the personal login; the company's rows name their own.
+    expect(
+      groups.find((group) => group.key === "authored")?.entries.map((row) => row.number),
+    ).toEqual([1, 2]);
+  });
 });
 
 describe("the priority groups against a paginated feed", () => {
@@ -387,6 +410,43 @@ describe("the priority groups against a paginated feed", () => {
     expect(
       groups.find((group) => group.key === "others")?.entries.map((row) => row.number),
     ).toEqual([6123]);
+  });
+
+  it("seeds tab statuses for priority rows the feed page does not hold", () => {
+    const newest = authoredRow(6039, "2026-08-11T08:00:00Z");
+    const olderAuthored = { ...authoredRow(5499, "2026-08-10T17:00:00Z"), isDraft: true };
+    const olderRequested = entry({
+      number: 5321,
+      updatedAt: "2026-08-09T12:00:00Z",
+      state: "merged",
+      viewerReviewRequested: true,
+    });
+
+    const { listedPullRequestTabStatuses } = pullRequestGroups({
+      known: [newest],
+      baseline: undefined,
+      providers: [],
+      viewers: VIEWERS,
+      involvement: "all",
+      localFilters: {},
+      hasLocalFilters: false,
+      text: "",
+      answeredLocally: false,
+      baselineEmpty: false,
+      held: undefined,
+      authored: [newest, olderAuthored],
+      reviewing: [olderRequested],
+      partitionsWanted: true,
+    });
+
+    expect(listedPullRequestTabStatuses[pullRequestSurfaceId(olderAuthored)]).toEqual({
+      state: "open",
+      isDraft: true,
+    });
+    expect(listedPullRequestTabStatuses[pullRequestSurfaceId(olderRequested)]).toEqual({
+      state: "merged",
+      isDraft: false,
+    });
   });
 });
 
@@ -538,5 +598,11 @@ describe("filter picker choices", () => {
       ["julius", 4],
       ["juliana", 0],
     ]);
+  });
+
+  it("matches loaded authors typed without their accents", () => {
+    const authors = [{ actor: actor("rlefevre", "Ren\u00e9e"), count: 1, mergedCount: 0 }];
+
+    expect(pullRequestAuthorChoices(authors, [], "Renee")).toEqual(authors);
   });
 });

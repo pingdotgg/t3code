@@ -143,6 +143,37 @@ describe("resolveMessageMedia", () => {
       href: "./report.pdf",
       label: "Report",
     });
+
+    expect(
+      resolveMessageMedia("https://example.com/clip.MP3?token=1#t=2", "", baseContext),
+    ).toEqual({
+      kind: "file-link",
+      href: "https://example.com/clip.MP3?token=1#t=2",
+      label: "clip.MP3",
+    });
+    expect(
+      resolveMessageMedia(
+        "https://example.com/o/uploads%2F2026%2Fdemo%20clip.mp3?alt=media",
+        "",
+        baseContext,
+      ),
+    ).toMatchObject({ kind: "file-link", label: "demo clip.mp3" });
+    expect(resolveMessageMedia("//example.com/clip.wav", "Clip", baseContext)).toEqual({
+      kind: "file-link",
+      href: "https://example.com/clip.wav",
+      label: "Clip",
+    });
+  });
+
+  it("keeps extensionless workspace file embeds as file links outside the gallery", () => {
+    expect(resolveMessageMedia("./Makefile", "", baseContext)).toEqual({
+      kind: "file-link",
+      href: "./Makefile",
+      label: "Makefile",
+    });
+    expect(
+      buildMessageImageGallery([{ alt: "Makefile", url: "./Makefile" }], baseContext).items,
+    ).toEqual([]);
   });
 });
 

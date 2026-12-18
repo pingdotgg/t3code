@@ -1,5 +1,5 @@
 import { afterEach, assert, it } from "vite-plus/test";
-import { getKeyboardLayoutMap, trackKeyboardLayout } from "./keyboardLayout";
+import { getKeyboardLayoutMap, trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
 import { keybindingFromKeyboardEvent } from "./components/settings/KeybindingsSettings.logic";
 
 let stop: (() => void) | undefined;
@@ -47,7 +47,7 @@ it.each([false])(
     focusTarget.dispatchEvent(new Event("focus"));
     assert.strictEqual(getKeyboardLayoutMap()?.get("KeyQ"), "q");
     await layout.catch(() => undefined);
-    assert.strictEqual(getKeyboardLayoutMap(), undefined);
+    assert.strictEqual(getKeyboardLayoutMap()?.get("KeyQ"), "q");
     layout = Promise.resolve(new Map([["KeyQ", "a"]]));
     stop();
     focusTarget.dispatchEvent(new Event("focus"));

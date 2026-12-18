@@ -28,6 +28,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -65,6 +67,7 @@ import { recordServerClock } from "../clock.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 const DEFAULT_PING_INTERVAL = Duration.seconds(5);
+const MAX_PING_REPLY_GRACE_NANOS = Duration.toNanosUnsafe("5 seconds");
 const CLIENT_PING_FRAME = '{"_tag":"Ping"}';
 
 const minBigInt = (a: bigint, b: bigint) => (a < b ? a : b);
@@ -91,20 +94,81 @@ function withIdleOnlyClientPings(
   }
   const intervalNanos = Duration.toNanosUnsafe(options.pingInterval);
   const timeoutNanos = Duration.toNanosUnsafe(options.pingTimeout);
-  const probeReplyWindowNanos = minBigInt(intervalNanos, timeoutNanos);
+  // A delayed first tick still needs time for a reply, but a longer idle interval
+  // must not extend the 15s silence deadline by another full interval after sleep.
+  const probeReplyWindowNanos = minBigInt(intervalNanos, MAX_PING_REPLY_GRACE_NANOS);
   return Socket.make({
     reader: Effect.gen(function* () {
       const reader = yield* socket.reader;
       const writer = yield* socket.writer;
-      const timedOut = yield* Deferred.make<never, Socket.SocketError>();
+      type PullResult = Effect.Success<typeof reader.pull>;
+      type PullError = Effect.Error<typeof reader.pull>;
       let lastInboundNanos = clock.monotonicTimeNanosUnsafe();
       let firstPingSentNanos: bigint | undefined;
       let lastPingSentNanos: bigint | undefined;
+      let closed = false;
+      let readyBatch: PullResult | undefined;
+      let terminalEffect: Effect.Effect<never, PullError> | undefined;
+      let consumerWaiter: ((effect: Effect.Effect<PullResult, PullError>) => void) | undefined;
+      let demandWaiter: ((effect: Effect.Effect<void>) => void) | undefined;
+
+      const wakeDemand = () => {
+        if (demandWaiter === undefined) return;
+        const wake = demandWaiter;
+        demandWaiter = undefined;
+        wake(Effect.void);
+      };
+
+      const failPull = (effect: Effect.Effect<never, PullError>) => {
+        terminalEffect ??= effect;
+        if (consumerWaiter !== undefined) {
+          const resume = consumerWaiter;
+          consumerWaiter = undefined;
+          resume(terminalEffect);
+        }
+      };
+
+      const waitForDemand = Effect.callback<void>((resume) => {
+        if (readyBatch === undefined || closed) return resume(Effect.void);
+        demandWaiter = resume;
+        return Effect.sync(() => {
+          if (demandWaiter === resume) demandWaiter = undefined;
+        });
+      });
+
+      const pullExit = Effect.exit(reader.pull);
+      const readerPump = Effect.gen(function* () {
+        for (;;) {
+          if (closed) return;
+          const exit = yield* pullExit;
+          if (Exit.isFailure(exit)) {
+            closed = true;
+            if (!Cause.hasInterruptsOnly(exit.cause)) {
+              failPull(Effect.failCause(exit.cause));
+            }
+            return;
+          }
+          if (closed) return;
+          lastInboundNanos = clock.monotonicTimeNanosUnsafe();
+          firstPingSentNanos = undefined;
+          lastPingSentNanos = undefined;
+          if (consumerWaiter !== undefined) {
+            const resume = consumerWaiter;
+            consumerWaiter = undefined;
+            resume(Effect.succeed(exit.value));
+            continue;
+          }
+          readyBatch = exit.value;
+          yield* waitForDemand;
+        }
+      });
+
+      const pumpFiber = yield* Effect.forkScoped(readerPump);
 
       // Only arm ping timeout once a Ping frame is actually sent, so suppressed
       // ticks or background-tab timer throttling never time out an unprobed socket.
       const pingLoop = Effect.gen(function* () {
-        for (;;) {
+        while (!closed) {
           const now = clock.monotonicTimeNanosUnsafe();
           if (firstPingSentNanos !== undefined) {
             const timeoutAt = maxBigInt(
@@ -112,14 +176,20 @@ function withIdleOnlyClientPings(
               firstPingSentNanos + probeReplyWindowNanos,
             );
             if (now >= timeoutAt) {
-              yield* Deferred.fail(
-                timedOut,
-                new Socket.SocketError({
-                  reason: new Socket.SocketReadError({
-                    cause: new Error("ping timeout"),
+              closed = true;
+              readyBatch = undefined;
+              options.onPingTimeout();
+              failPull(
+                Effect.fail(
+                  new Socket.SocketError({
+                    reason: new Socket.SocketReadError({
+                      cause: new Error("ping timeout"),
+                    }),
                   }),
-                }),
+                ),
               );
+              wakeDemand();
+              yield* Fiber.interrupt(pumpFiber);
               return;
             }
             const nextPingAt = (lastPingSentNanos ?? firstPingSentNanos) + intervalNanos;
@@ -144,19 +214,30 @@ function withIdleOnlyClientPings(
       });
 
       yield* Effect.forkScoped(pingLoop);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          closed = true;
+          wakeDemand();
+        }),
+      );
 
       return {
         upgrade: reader.upgrade,
-        pull: Effect.raceFirst(
-          Effect.tap(reader.pull, () =>
-            Effect.sync(() => {
-              lastInboundNanos = clock.monotonicTimeNanosUnsafe();
-              firstPingSentNanos = undefined;
-              lastPingSentNanos = undefined;
-            }),
-          ),
-          Deferred.await(timedOut).pipe(Effect.tapError(() => Effect.sync(options.onPingTimeout))),
-        ),
+        pull: Effect.callback<PullResult, PullError>((resume) => {
+          if (readyBatch !== undefined) {
+            const batch = readyBatch;
+            readyBatch = undefined;
+            wakeDemand();
+            return resume(Effect.succeed(batch));
+          }
+          if (terminalEffect !== undefined) {
+            return resume(terminalEffect);
+          }
+          consumerWaiter = resume;
+          return Effect.sync(() => {
+            if (consumerWaiter === resume) consumerWaiter = undefined;
+          });
+        }),
       };
     }),
     writer: socket.writer,
@@ -175,6 +256,8 @@ export interface RpcSession {
   readonly inboundFrames: Effect.Effect<number>;
   /** Whether a request went out after the last frame came in. */
   readonly awaitingReply: Effect.Effect<boolean>;
+  /** Wakes the supervisor on the first request after a frame, including one already sent. */
+  readonly awaitRequest?: Effect.Effect<void>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -193,6 +276,17 @@ export interface RpcSessionOptions {
   readonly pingInterval?: Duration.Input;
   readonly onInitialConfig?: () => void;
 }
+
+export type ServerConfigSubscriptionDefaults = Omit<
+  RpcSessionOptions,
+  "pingInterval" | "onInitialConfig"
+>;
+
+/** Config subscription options the connection's sessions were opened with. */
+export const ServerConfigSubscription = Context.Reference<ServerConfigSubscriptionDefaults>(
+  "@t3tools/client-runtime/rpc/session/ServerConfigSubscription",
+  { defaultValue: () => ({}) },
+);
 
 export class RpcSessionFactory extends Context.Service<
   RpcSessionFactory,
@@ -410,12 +504,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // The protocol never reopens its socket, so every frame counted here came
     // from this session's one socket.
     let inboundFrames = 0;
-    let awaitingReply = false;
+    const awaitingReply = yield* Latch.make();
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
-        awaitingReply = false;
+        awaitingReply.closeUnsafe();
       });
       return socket;
     };
@@ -480,7 +574,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           send: (clientId, request, transferables) =>
             Effect.suspend(() => {
               if (request._tag === "Request") {
-                awaitingReply = true;
+                awaitingReply.openUnsafe();
                 const id = String(request.id);
                 if (SOCKET_BYTE_WINDOWED_STREAMS.has(request.tag)) {
                   byteWindowedRequests.add(id);
@@ -912,7 +1006,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ready: initialConfig.pipe(Effect.asVoid),
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),
-      awaitingReply: Effect.sync(() => awaitingReply),
+      awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
+      awaitRequest: awaitingReply.await,
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;

@@ -1,8 +1,8 @@
 /* oxlint-disable react/no-array-index-key -- Text spans retain their order within an immutable page. */
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
-import { msg, plural, part } from "gt-react";
-import { Fragment, useEffect, useRef, useState } from "react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg, plural, part } from "gt-react";
+import { useEffectEvent, Fragment, useEffect, useRef, useState } from "react";
+
 import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSurfaceChrome";
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { rasterize } from "./vector-pictures";
@@ -28,6 +28,8 @@ export default function WordDocument(props: {
   onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const { onError, bytes, onDetails } = props;
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
@@ -98,8 +100,8 @@ export default function WordDocument(props: {
         setOpened({ pages: first.pages, paint, engine });
         onDetails(
           first.loading
-            ? m(msg`${{ count: String(first.pages.length) }}+ pages`)
-            : m(
+            ? readMessages()(msg`${{ count: String(first.pages.length) }}+ pages`)
+            : readMessages()(
                 msg`${plural(
                   { count: first.pages.length },
                   {
@@ -115,10 +117,11 @@ export default function WordDocument(props: {
         while (!controller.signal.aborted) {
           const step = await engine.call("layout", undefined, { signal: controller.signal });
           if (!step.done) continue;
-          if (step.pages.length > 1000) throw new Error(m(msg("Preview limited to 1,000 pages.")));
+          if (step.pages.length > 1000)
+            throw new Error(readMessages()(msg("Preview limited to 1,000 pages.")));
           setOpened({ pages: step.pages, paint, engine });
           onDetails(
-            m(
+            readMessages()(
               msg`${plural(
                 { count: step.pages.length },
                 {

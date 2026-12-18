@@ -13,19 +13,21 @@ import type {
 import * as Equal from "effect/Equal";
 import {
   composerDraftHasUserContent,
+  composerTargetKey,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
-import { msg } from "gt-react";
-import { m } from "../../i18n/messages";
-import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
+import { getMessages, msg } from "gt-react";
+
+import { movePendingKeys } from "./pendingKeys";
+import { discardComposerDraftContent } from "../../lib/discardComposerDraft";
 import {
   attachmentContextRecord,
   isSameComposerContextPayload,
 } from "../../lib/composerContextRecords";
-import { removeInlineContextReference } from "../../lib/composerContextReferences";
+import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 
 export function isQueuedImageAttachment(
   attachment: ChatAttachment,
@@ -84,18 +86,9 @@ export function matchRestorableQueuedAttachment(input: {
   return { attachment: match.attachment, contextId };
 }
 
-/** Staged attachments upload as soon as they are added, so a dropped edit must release them. */
 export function discardQueuedEditDraft(target: ComposerThreadTarget): void {
-  const store = useComposerDraftStore.getState();
-  const draft = store.getComposerDraft(target);
-  if (draft) {
-    releaseDraftAttachments([...draft.images, ...draft.files]);
-    for (const image of draft.images) {
-      if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
-    }
-  }
-  store.clearComposerContent(target);
-  store.clearDraftThread(target);
+  discardComposerDraftContent(target);
+  useComposerDraftStore.getState().clearDraftThread(target);
 }
 
 export function recoverQueuedMessageEdit(input: {
@@ -137,6 +130,11 @@ export function recoverQueuedMessageEdit(input: {
       composerDraftHasUserContent(recoveredDraft) &&
       !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)),
   });
+  // Keys can join an occupied draft without copying the original queued message back into it.
+  const movedKeys = movePendingKeys(
+    composerTargetKey(input.editTarget),
+    composerTargetKey(input.threadTarget),
+  );
   if (recovery === "kept") {
     if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt) {
       store.setPrompt(input.editTarget, strippedPrompt);
@@ -152,7 +150,7 @@ export function recoverQueuedMessageEdit(input: {
   } else {
     discardQueuedEditDraft(input.editTarget);
   }
-  return recovery;
+  return movedKeys && recovery === "clean" ? "kept" : recovery;
 }
 
 export async function prepareQueuedEditAttachments(input: {
@@ -166,7 +164,7 @@ export async function prepareQueuedEditAttachments(input: {
 }) {
   const files = input.files.length === 0 ? [] : await input.uploadFiles(input.files);
   if (files.length !== input.files.length)
-    throw new Error(m(msg("Retry or remove failed uploads before saving.")));
+    throw new Error((await getMessages())(msg("Retry or remove failed uploads before saving.")));
   const images = await Promise.all(
     input.images.map(async (image) => ({
       type: "image" as const,

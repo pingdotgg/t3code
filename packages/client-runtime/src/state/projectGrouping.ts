@@ -10,8 +10,11 @@ import type { ClientSettings } from "@t3tools/contracts/settings";
 
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+/** The English title the server gives a new scratch project; shown translated. */
+export const SCRATCH_PROJECT_TITLE = "No project";
 
 const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
 
@@ -85,6 +88,7 @@ export function isRepositoryRootProject(
 export function selectGroupDefaultProject<
   TProject extends Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
 >(projects: ReadonlyArray<TProject>): TProject | undefined {
+  if (projects.length < 2) return projects[0];
   return projects.find(isRepositoryRootProject) ?? projects[0];
 }
 
@@ -268,7 +272,7 @@ export function resolveScratchProjectScopeKey(
     : key;
 }
 
-function isSubfolderOfRepositoryGroup(
+export function isSubfolderOfRepositoryGroup(
   groupKey: string,
   member: Pick<EnvironmentProject, "repositoryIdentity" | "workspaceRoot">,
 ): boolean {
@@ -475,7 +479,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
     readonly preferredEnvironmentId?: EnvironmentId | null;
     readonly groupScratchProjects?: boolean;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ProjectGroup<TProject>> {
   const resolvedPhysicalProjects = resolvePhysicalProjects(
     input.projects,
@@ -533,7 +537,10 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
     return {
       key,
       label:
-        input.groupScratchProjects && representative.isScratch
+        representative.isScratch &&
+        (input.groupScratchProjects ||
+          representative.hasCustomTitle !== true ||
+          representative.title === SCRATCH_PROJECT_TITLE)
           ? resolve(msg("No project"))
           : members.length > 1
             ? deriveProjectGroupLabel({
@@ -570,7 +577,10 @@ export function sortProjectsByGroupOrder<
   });
   const rankOf = (project: TProject) =>
     rankByProject.get(`${project.environmentId}\0${project.id}`) ?? groups.length;
-  return [...projects].sort((left, right) => rankOf(left) - rankOf(right));
+  return projects
+    .map((project) => ({ project, rank: rankOf(project) }))
+    .sort((left, right) => left.rank - right.rank)
+    .map(({ project }) => project);
 }
 
 export function resolveProjectDisplayTitle(

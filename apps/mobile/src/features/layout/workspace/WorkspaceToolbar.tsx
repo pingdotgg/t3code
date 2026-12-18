@@ -22,7 +22,8 @@ import { shouldRestoreNativeSearch } from "./workspace-tabs-state";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
-import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
+import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
+import { useOpenPullRequestReference } from "../../pull-requests/useOpenPullRequestReference";
 
 const SEARCH_LABELS = {
   threads: msg("Search threads"),
@@ -45,7 +46,7 @@ export function WorkspaceToolbar(props: {
   const duoSearch = NATIVE_LIQUID_GLASS_SUPPORTED && isDuoDevice(deviceType);
   const bottomSearch = duoSearch && sidebarTabs !== "picker";
   const compose = useWorkspaceCompose();
-  // On the Duo, compose sits in the list's bar when folded and the detail column's when unfolded.
+  // The folded Duo has no tab dock, so compose sits in the list's bar.
   const nativeToolbarCompose =
     deviceType === "duo-folded" && compose !== null && activeNewTask === null;
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
@@ -53,6 +54,7 @@ export function WorkspaceToolbar(props: {
   const { layout, togglePrimarySidebar } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const searchRef = useRef<SearchBarCommands>(null);
+  const openPullRequestReference = useOpenPullRequestReference();
   const settingsMenu = useSettingsEnvironmentMenu();
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
@@ -80,18 +82,14 @@ export function WorkspaceToolbar(props: {
     workspace.dispatch({ type: "search", tab: selectedTab });
     if (props.sidebar && !panes.primarySidebarVisible) togglePrimarySidebar();
   }, [workspace, selectedTab, props.sidebar, panes.primarySidebarVisible, togglePrimarySidebar]);
-  const searchHistory = useThreadSearchHistory(
-    (query) => {
-      enterSearch();
-      workspace.dispatch({ type: "query", query, tab: "threads" });
-      searchRef.current?.setText(query);
-      searchRef.current?.focus();
-    },
-    () => {
-      workspace.dispatch({ type: "query", query: "", tab: "threads" });
-      searchRef.current?.setText("");
-    },
-  );
+  const rememberSearch = useRememberThreadSearch();
+  const lastNativeQueryRef = useRef(tab.query);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes externally selected recent searches into the native UISearchBar
+  useEffect(() => {
+    if (selectedTab !== "threads" || tab.query === lastNativeQueryRef.current) return;
+    lastNativeQueryRef.current = tab.query;
+    searchRef.current?.setText(tab.query);
+  }, [selectedTab, tab.query]);
   const focusSearch = () => {
     if (!isTabActive(selectedTab)) return false;
     if (duoSearch || !NATIVE_LIQUID_GLASS_SUPPORTED) enterSearch();
@@ -99,7 +97,8 @@ export function WorkspaceToolbar(props: {
     return true;
   };
   const cancelSearch = () => {
-    if (selectedTab === "threads") searchHistory.remember(tab.query);
+    if (selectedTab === "threads") rememberSearch(tab.query);
+    lastNativeQueryRef.current = "";
     workspace.cancelSearch(selectedTab);
   };
   const searchFocused = () =>
@@ -115,13 +114,17 @@ export function WorkspaceToolbar(props: {
   const searchHostVisible = focused || settingsListOnTop || primaryColumn?.presented === true;
   const restoreSearch = () => {
     // A search cancelled while its screen was covered leaves its text in the native field.
-    if (tab.searchMode === "resting") searchRef.current?.setText("");
+    if (tab.searchMode === "resting") {
+      lastNativeQueryRef.current = "";
+      searchRef.current?.setText("");
+    }
     if (
       searchHostVisible &&
       searchVisible &&
       isTabActive(selectedTab) &&
       shouldRestoreNativeSearch(tab, duoSearch)
     ) {
+      lastNativeQueryRef.current = tab.query;
       searchRef.current?.setText(tab.query);
       // Integrated search collapses to its button when its screen reappears,
       // which would hide the query that still filters the list.
@@ -144,7 +147,9 @@ export function WorkspaceToolbar(props: {
     return () => cancelAnimationFrame(frame);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Moving the search bar to the bottom toolbar restores its focus and query.
   }, [restoreSearch, tabActive, bottomSearch]);
-  const composeButton = nativeToolbarCompose ? (
+  const bottomCompose =
+    deviceType === "duo-unfolded" && bottomSearch && searchVisible && compose !== null;
+  const composeButton = (
     <Toolbar.Button
       identifier="workspace-compose"
       accessibilityLabel={compose?.label}
@@ -152,7 +157,7 @@ export function WorkspaceToolbar(props: {
       onPress={compose?.onPress}
       separateBackground
     />
-  ) : null;
+  );
   const headerComposeButton =
     compose !== null &&
     !isDuoDevice(deviceType) &&
@@ -208,10 +213,15 @@ export function WorkspaceToolbar(props: {
                   onFocus: searchFocused,
                   onBlur: () => workspace.dispatch({ type: "expand", tab: selectedTab }),
                   onSearchButtonPress: () => {
-                    if (selectedTab === "threads") searchHistory.remember(tab.query);
+                    if (selectedTab === "threads") rememberSearch(tab.query);
+                    if (selectedTab === "pullRequests" && openPullRequestReference(tab.query)) {
+                      workspace.dispatch({ type: "query", query: "", tab: selectedTab });
+                      searchRef.current?.setText("");
+                    }
                     searchRef.current?.blur();
                   },
                   onChangeText: ({ nativeEvent }) => {
+                    lastNativeQueryRef.current = nativeEvent.text;
                     workspace.dispatch({
                       type: "query",
                       query: nativeEvent.text,
@@ -229,17 +239,14 @@ export function WorkspaceToolbar(props: {
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
           {createNativeHeaderMenu(settingsMenu)}
-          {composeButton}
+          {nativeToolbarCompose ? composeButton : null}
           {headerComposeButton}
         </Toolbar>
       ) : (
         <Toolbar placement="right">
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
-          {selectedTab === "threads" && searchHistory.menu
-            ? createNativeHeaderMenu(searchHistory.menu)
-            : null}
-          {composeButton}
+          {nativeToolbarCompose ? composeButton : null}
           {headerComposeButton}
           {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (
             <Toolbar.Button
@@ -253,6 +260,8 @@ export function WorkspaceToolbar(props: {
       <Toolbar placement="bottom">
         {sidebarTabs === "toolbar" ? <WorkspaceTabToolbarButtons /> : null}
         {bottomSearch && searchVisible ? <Toolbar.SearchBarSlot /> : null}
+        {bottomCompose ? <Toolbar.Spacer width={0} /> : null}
+        {bottomCompose ? composeButton : null}
       </Toolbar>
     </>
   );

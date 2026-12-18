@@ -1,4 +1,5 @@
 import {
+  chunkTerminalWrite,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   type EnvironmentId,
   type TerminalAttachInput,
@@ -8,9 +9,11 @@ import {
   type TerminalResizeInput,
   type TerminalSummary,
   type TerminalWriteInput,
+  terminalWritePhase,
   type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
@@ -117,6 +120,40 @@ export function createTerminalEnvironmentAtoms<R, E>(
           afterSequence: buffer.lastSequence,
         }
       : {};
+  // An attach that reaches the server before a pending open is answered from the session that
+  // open replaces. An ended one reads as a shell that just exited, and the viewer closes the launch.
+  const pendingOpens = new Map<string, Set<Deferred.Deferred<void>>>();
+  const awaitPendingOpens = (key: string) =>
+    Effect.suspend(() =>
+      Effect.forEach(pendingOpens.get(key) ?? [], (opened) => Deferred.await(opened), {
+        discard: true,
+      }),
+    );
+  const openCommand = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:terminal:open",
+    tag: WS_METHODS.terminalOpen,
+    scheduler: lifecycleScheduler,
+    concurrency: lifecycleConcurrency,
+  });
+  const open: typeof openCommand = {
+    ...openCommand,
+    run: (registry, target) =>
+      Effect.suspend(() => {
+        const key = terminalSessionKey(target);
+        const opened = Deferred.makeUnsafe<void>();
+        const pending = pendingOpens.get(key) ?? new Set();
+        pendingOpens.set(key, pending.add(opened));
+        return openCommand.run(registry, target).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              pending.delete(opened);
+              if (pending.size === 0) pendingOpens.delete(key);
+              Deferred.doneUnsafe(opened, Effect.void);
+            }),
+          ),
+        );
+      }),
+  };
   const subscribeTerminalBuffer = <Input, StreamError>(
     cacheKey: string,
     resumable: TerminalBufferState | undefined,
@@ -239,7 +276,10 @@ export function createTerminalEnvironmentAtoms<R, E>(
             maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
             supportsSnapshotSequenceState: true,
           }),
-          (makeInput) => subscribeDynamicWithInput(WS_METHODS.terminalAttach, makeInput),
+          (makeInput) =>
+            subscribeDynamicWithInput(WS_METHODS.terminalAttach, () =>
+              Effect.andThen(awaitPendingOpens(cacheKey), makeInput()),
+            ),
           {
             attachSignature: launchSignature,
             onReply: () => {
@@ -252,12 +292,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
     metadataFeed,
     metadata: (target: { readonly environmentId: EnvironmentId; readonly input: null }) =>
       terminalMetadataSummaries(metadataFeed(target)),
-    open: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:terminal:open",
-      tag: WS_METHODS.terminalOpen,
-      scheduler: lifecycleScheduler,
-      concurrency: lifecycleConcurrency,
-    }),
+    open,
     write: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:terminal:write",
       tag: WS_METHODS.terminalWrite,
@@ -432,6 +467,26 @@ export function createTerminalSession(
   // Only a successful resize of the current measured grid may release initial input.
   let shellResized: ReturnType<typeof runAtomCommand> | null = null;
 
+  const writeInitialInput = async (registry: AtomRegistry.AtomRegistry, data: string) => {
+    const chunks = chunkTerminalWrite(data);
+    for (const [index, chunk] of chunks.entries()) {
+      const phase = terminalWritePhase(index, chunks.length);
+      const result = await runAtomCommand(registry, atoms.write, {
+        environmentId,
+        input: { threadId, terminalId, data: chunk, ...(phase ? { plainWrite: phase } : {}) },
+      });
+      if (result._tag === "Success") continue;
+      // A split write the server may have started must be closed, or later input waits behind it.
+      if (phase) {
+        void runAtomCommand(registry, atoms.write, {
+          environmentId,
+          input: { threadId, terminalId, data: "", plainWrite: "abort" },
+        });
+      }
+      return;
+    }
+  };
+
   const sendResize = (retry = false) => {
     const registry = commandRegistry;
     if (generation === null || registry === null || !options.canOperate()) return;
@@ -464,10 +519,7 @@ export function createTerminalSession(
       )
         return;
       initialInputPending = false;
-      void runAtomCommand(registry, atoms.write, {
-        environmentId,
-        input: { threadId, terminalId, data },
-      });
+      void writeInitialInput(registry, data);
     });
   };
 

@@ -5,6 +5,7 @@ import {
   chooseSetupSpeechModel,
   recommendSpeechModels,
   decodeSpeechPcmRequest,
+  encodeSpeechPcm16,
   encodeSpeechPcmRequest,
   resolveSpeechVocabulary,
 } from "./speech.ts";
@@ -17,6 +18,11 @@ describe("speech PCM request framing", () => {
     const pool = new Uint8Array(body.length + 3);
     pool.set(body, 3);
     expect(decodeSpeechPcmRequest(pool.subarray(3))).toEqual({ pcm, options });
+  });
+
+  it("rounds and clamps Float32 to the PCM16 the live stream sends", () => {
+    const pcm16 = encodeSpeechPcm16(new Float32Array([0.5, -1, 2]));
+    expect([...new Int16Array(pcm16.buffer)]).toEqual([16384, -32768, 32767]);
   });
 
   it("accepts recordings from clients that predate silence filtering", () => {
@@ -37,6 +43,23 @@ describe("speech PCM request framing", () => {
       speechRemoveFillerWords: false,
       speechSilenceFiltering: true,
     });
+  });
+
+  it("widens 16-bit PCM, which a server that reads only Float32 rejects as oversized options", () => {
+    const s16le = new Uint8Array(new Int16Array([0, 16384, -32768]).buffer);
+    const body = encodeSpeechPcmRequest({ s16le }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+    expect(new DataView(body.buffer).getUint32(0, true)).toBeGreaterThan(SPEECH_MAX_OPTIONS_BYTES);
+    // The samples start on an even byte in one of these frames and an odd byte in the other.
+    const pool = new Uint8Array(body.length + 1);
+    pool.set(body, 1);
+    for (const frame of [body, pool.subarray(1)]) {
+      expect(decodeSpeechPcmRequest(frame).pcm).toEqual(
+        new Uint8Array(new Float32Array([0, 0.5, -1]).buffer),
+      );
+    }
+    expect(() => decodeSpeechPcmRequest(body.subarray(0, -1))).toThrow(
+      "Invalid 16-bit PCM audio length.",
+    );
   });
 
   it("rejects truncated frames, oversized option lengths and missing audio", () => {
@@ -172,5 +195,33 @@ describe("recommendSpeechModels", () => {
     expect([...recommendSpeechModels(models, ["en", "de"], "cpu")]).toEqual([
       ["fast", "recommended"],
     ]);
+  });
+
+  it("weighs the worst language, small waits and streaming like the catalog methodology", () => {
+    const pick = (
+      candidates: (ReturnType<typeof model> & { supportsStreaming?: boolean })[],
+      languages = ["en"],
+    ) =>
+      [...recommendSpeechModels(candidates, languages, "accelerated")].find(
+        ([, role]) => role === "recommended",
+      )?.[0];
+    expect(
+      pick(
+        [model("uneven", { en: 2, de: 18 }, 1, 1), model("even", { en: 7, de: 7 }, 1, 1)],
+        ["en", "de"],
+      ),
+    ).toBe("even");
+    expect(pick([model("slower", { en: 4 }, 3, 3), model("quicker", { en: 4.4 }, 1, 1)])).toBe(
+      "quicker",
+    );
+    expect(
+      pick([
+        model("batch", { en: 4.9 }, 1, 1),
+        { ...model("streaming", { en: 5 }, 1, 1), supportsStreaming: true },
+      ]),
+    ).toBe("streaming");
+    expect(pick([model("within", { en: 3 }, 9, 9), model("beyond", { en: 1 }, 11, 11)])).toBe(
+      "within",
+    );
   });
 });

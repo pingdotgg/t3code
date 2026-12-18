@@ -15,7 +15,7 @@ const searchOpenVsxThemes = vi.hoisted(() => vi.fn());
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 vi.mock("../../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
-vi.mock("../../openVsxThemes", () => ({
+vi.mock("@t3tools/shared/openVsxThemes", () => ({
   searchOpenVsxThemes,
   importOpenVsxThemeExtension: vi.fn(),
 }));
@@ -35,7 +35,9 @@ function isolateThemes() {
 
 function themeJsonc(name: string, background: string) {
   return `{
-    // VS Code themes use JSONC even with a .json extension.
+    // Tuned for 16" MacBook display
+    "$schema": "https://example.com/color-theme.json",
+    /* "night" variant */
     "name": "${name}",
     "colors": {
       "editor.background": "${background}",
@@ -63,6 +65,18 @@ describe("ThemeImportDialog JSONC imports", () => {
       await userEvent.upload(input, new File([json], "night.json", { type: "application/json" }));
       await expect.element(page.getByRole("textbox", { name: "Theme JSON" })).toHaveValue(json);
     }
+    expect(
+      Array.from(document.querySelectorAll("pre code span"), (token) => token.textContent),
+    ).toEqual([
+      '"$schema"',
+      '"https://example.com/color-theme.json"',
+      '"name"',
+      '"JSONC Night"',
+      '"colors"',
+      '"editor.background"',
+      '"#002b36"',
+      '"tokenColors"',
+    ]);
     await page.getByRole("button", { name: "Add theme", exact: true }).click();
 
     expect(getCustomThemes().map((theme) => theme.label)).toEqual(["JSONC Night"]);

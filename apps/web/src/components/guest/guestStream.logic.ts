@@ -5,17 +5,18 @@ import {
   GUEST_MESSAGE_MAX_ATTACHMENTS,
   GUEST_SHARE_PARAM,
   GuestStreamEvent,
-  isProviderSendTurnSupportedImageMimeType,
   type GuestMessageId,
   type GuestShareView,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2TurnItem,
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { imageMimeType } from "@t3tools/shared/image";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import {
   applyThreadHistoryPage,
   applyThreadStreamItem,
@@ -52,6 +53,26 @@ function withPendingFrom(
   const pending = view.messages.filter((message) => message.status === "pending");
   if (pending.every((message) => awaiting.has(message.id))) return awaiting;
   return new Set([...awaiting, ...pending.map((message) => message.id)]);
+}
+
+/** A snapshot keeps each queued run's message, so a page opened while one waits learns of it. */
+function withQueuedFrom(
+  awaiting: ReadonlySet<GuestMessageId>,
+  projection: OrchestrationV2ThreadProjection,
+): ReadonlySet<GuestMessageId> {
+  const queuedRunIds = new Set(
+    projection.runs.filter((run) => run.status === "queued").map((run) => run.id),
+  );
+  const queued = projection.messages.flatMap((message) => {
+    const id = message.context?.guest?.guestMessageId;
+    return id !== undefined &&
+      !awaiting.has(id) &&
+      message.runId !== null &&
+      queuedRunIds.has(message.runId)
+      ? [id]
+      : [];
+  });
+  return queued.length === 0 ? awaiting : new Set([...awaiting, ...queued]);
 }
 
 function withoutPlaced(
@@ -123,10 +144,14 @@ export function applyGuestStreamEvent(
           : event.item.kind === "event" && event.item.event.type === "turn-item.updated"
             ? [event.item.event.payload]
             : [];
+      const awaiting =
+        event.item.kind === "snapshot" && next.projection !== null
+          ? withQueuedFrom(state.awaitingRowIds, next.projection)
+          : state.awaitingRowIds;
       return {
         ...state,
         ...next,
-        awaitingRowIds: withoutPlaced(state.awaitingRowIds, placed),
+        awaitingRowIds: withoutPlaced(awaiting, placed),
       };
     }
     case "ended":
@@ -158,7 +183,7 @@ export function unplacedGuestMessages(
 export function formatGuestExpiry(
   expiresAt: string,
   nowMs: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const remainingMs = Date.parse(expiresAt) - nowMs;
   if (remainingMs <= 0) return resolve(msg("Expired"));
@@ -191,7 +216,7 @@ export const guestMediaUrl = (shareId: string, path: string) =>
  */
 export function guestFilesProblem(
   files: ReadonlyArray<Pick<File, "type" | "size">>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (files.length > GUEST_MESSAGE_MAX_ATTACHMENTS) {
     return resolve(
@@ -205,7 +230,7 @@ export function guestFilesProblem(
     (file) =>
       file.size === 0 ||
       (file.type.toLowerCase().startsWith("image/") &&
-        !isProviderSendTurnSupportedImageMimeType(file.type)),
+        imageMimeType({ name: "", mimeType: file.type }) === null),
   );
   return unsupported
     ? resolve(msg("This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP."))

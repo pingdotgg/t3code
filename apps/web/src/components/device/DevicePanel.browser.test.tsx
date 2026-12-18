@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   shutdown: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   openDevice: vi.fn(),
   closeSurface: vi.fn(),
+  closeStoppedDevice: vi.fn(),
 }));
 const phone = {
   hostId: "local",
@@ -95,9 +96,19 @@ vi.mock("~/rightPanelStore", () => ({
       byThreadKey: {},
       openDevice: mocks.openDevice,
       closeSurface: mocks.closeSurface,
+      closeStoppedDevice: mocks.closeStoppedDevice,
     }),
+    subscribe: () => () => undefined,
   },
-  selectThreadRightPanelState: () => ({ isOpen: false, activeSurfaceId: null, surfaces: [] }),
+  rightPanelHostRef: (ref: unknown) => ref,
+  selectThreadRightPanelState: () => ({
+    isOpen: true,
+    activeSurfaceId: "device",
+    surfaces: [picker],
+  }),
+}));
+vi.mock("~/components/preview/agentOpenedPreviews", () => ({
+  trackUserDeviceOpen: () => () => undefined,
 }));
 vi.mock("~/components/device/DeviceHostUpdates", () => ({ DeviceHostUpdates: () => null }));
 vi.mock("~/components/device/DeviceWorkspace", () => ({

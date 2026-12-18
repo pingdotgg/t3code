@@ -1,8 +1,43 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as McpProviderSessions from "./McpProviderSessions.ts";
+
+it.effect("a healthy server cannot clear a different project’s same-named MCP failure", () =>
+  Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const instance = ProviderInstanceId.make("codex");
+    const name = "docs";
+    const a = ThreadId.make("a");
+    const b = ThreadId.make("b");
+    for (const threadId of [a, b]) {
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("env"),
+        threadId,
+        providerSessionId: threadId,
+        providerInstanceId: instance,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+        mcpProject: { id: ProjectId.make(`project-${threadId}`), servers: new Set([name]) },
+        tools: {
+          servers: [{ name, transport: { type: "stdio", command: "docs", args: [], env: [] } }],
+          disabledSkills: [],
+          fingerprint: threadId,
+        },
+      });
+    }
+    yield* sessions.reportStartup(a, instance, name, { canDisable: true });
+    yield* sessions.reportStartup(b, instance, name, null);
+    assert.deepEqual(
+      (yield* sessions.startupFailures).map(({ definedBy, projectId }) => [definedBy, projectId]),
+      [["project", ProjectId.make("project-a")]],
+    );
+    yield* sessions.reportStartup(a, instance, name, null);
+    assert.deepEqual(yield* sessions.startupFailures, []);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
 
 describe("McpProviderSessions tool results", () => {
   const threadId = ThreadId.make("thread-tool-results");
@@ -102,6 +137,27 @@ describe("McpProviderSessions tool results", () => {
           { taskId: "task-1" },
         );
       }).pipe(Effect.provide(McpProviderSessions.layer)),
+  );
+
+  it.effect("the count limit never hands one call its sibling's output", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      for (const taskId of ["task-1", "task-2"]) {
+        yield* sessions.recordToolResult(threadId, "delegate_task", { task: "Audit" }, { taskId });
+      }
+      for (let i = 2; i < 65; i++) {
+        yield* sessions.recordToolResult(
+          threadId,
+          "send_to_user",
+          { message: `Note ${i}` },
+          { sentMessage: `Note ${i}` },
+        );
+      }
+      assert.strictEqual(
+        yield* sessions.takeToolResult(threadId, "delegate_task", { task: "Audit" }),
+        undefined,
+      );
+    }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 
   it.effect("drops stale-session writes and clears unconsumed results on clearToolResults", () =>

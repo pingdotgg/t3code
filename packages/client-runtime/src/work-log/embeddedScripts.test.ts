@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { embeddedScripts, withEmbeddedScripts } from "./embeddedScripts.ts";
+import { embeddedScripts, keyedLines, withEmbeddedScripts, wordsOf } from "./embeddedScripts.ts";
 
 function scriptsOf(command: string) {
   return embeddedScripts(command).map((script) => {
@@ -47,12 +47,22 @@ describe("embeddedScripts", () => {
     [`sqlite3 app.db "select * from users"`, "sql", "select * from users"],
     [`env FOO=1 sudo -u bob python3 -c 'print(1)'`, "python", "print(1)"],
     [`timeout 30 python3 -c 'print(1)'`, "python", "print(1)"],
+    [`arch -arch x86_64 node -e 'console.log(1)'`, "javascript", "console.log(1)"],
+    [`arch -d DEBUG -e FOO=1 -arm64 ruby -e 'puts 1'`, "ruby", "puts 1"],
     [`pwsh -NoP -exec bypass -c "Get-Date"`, "powershell", "Get-Date"],
     [`pwsh -SettingsFile s.json -c "Get-Date"`, "powershell", "Get-Date"],
+    [`powershell.exe -NoProfile -Comm "Get-Date"`, "powershell", "Get-Date"],
     [`bun --cwd dir -e 'console.log(1)'`, "typescript", "console.log(1)"],
     [`bun -d FOO:3 -l .js:jsx -e 'console.log(FOO)'`, "typescript", "console.log(FOO)"],
+    [`zsh +bc 'echo hi'`, "shellscript", "echo hi"],
+    [`FOO=$(python3 -c 'print(1)')`, "python", "print(1)"],
+    [`export FOO=$(node -e 'console.log(1)')`, "javascript", "console.log(1)"],
+    [`ARR=($(python3 -c 'print(1)'))`, "python", "print(1)"],
+    [`a[$(python3 -c 'print(1)')]=2`, "python", "print(1)"],
+    [`(( x = $(python3 -c 'print(1)') ))`, "python", "print(1)"],
+    [`for (( i = $(python3 -c 'print(0)'); i < 1; i++ )); do :; done`, "python", "print(0)"],
   ])("finds the inline script in %s", (command, language, script) => {
-    expect(scriptsOf(command)).toEqual([[language, script, expect.any(String)]]);
+    expect(scriptsOf(command)).toEqual([[language, script, script]]);
   });
 
   it.each([
@@ -62,11 +72,22 @@ describe("embeddedScripts", () => {
     expect(scriptsOf(command).map(([lang]) => lang)).toEqual([language]);
   });
 
+  it("reads CRLF line endings as line breaks while preserving source spans", () => {
+    const command =
+      "cat <<'EOF' > x.ts\r\nconst a = 1;\r\nEOF\r\npython3 -c 'print(1)'\r\necho done";
+    expect(scriptsOf(command)).toEqual([
+      ["typescript", "const a = 1;\n", "const a = 1;\r\n"],
+      ["python", "print(1)", "print(1)"],
+    ]);
+  });
+
   it.each([
     ["a script file", `python3 build.py <<EOF\ndata\nEOF`],
     ["plain commands", `rg -n "foo" src && git status`],
     ["arguments after a bun script", `bun run dev -p 3000`],
     ["arguments after a PowerShell script file", `pwsh ./build.ps1 -c Release`],
+    ["a zsh script file after `-b` ends options", `zsh -b -c 'echo hi'`],
+    ["an unparsable arithmetic substitution", `echo $(( $(python3 -c 'print(1)' | ) ))`],
   ])("finds nothing for %s", (_case, command) => {
     expect(scriptsOf(command)).toEqual([]);
   });
@@ -110,5 +131,37 @@ describe("withEmbeddedScripts", () => {
     const characterColors = (scripts: ReturnType<typeof embeddedScripts>) =>
       colorsOf(code, scripts).flatMap(([content, color]) => [...content!].map(() => color));
     expect(characterColors([{ ...script!, language: "unknown" }])).toEqual(characterColors([]));
+  });
+});
+
+function tokensOf(...contents: string[]) {
+  let offset = 0;
+  return contents.map((content) => {
+    const token = { content, offset };
+    offset += content.length;
+    return token;
+  });
+}
+
+describe("wordsOf", () => {
+  it("keeps each piece's own token so colors survive regrouping", () => {
+    const [word] = wordsOf(tokensOf('"', "$HOME", '"'));
+    expect(
+      typeof word === "string" ? null : word?.pieces.map((piece) => piece.token.content),
+    ).toEqual(['"', "$HOME", '"']);
+  });
+});
+
+describe("keyedLines", () => {
+  it.each([
+    "git status\ngit diff",
+    "Get-ChildItem\r\nWrite-Output done\r\n",
+    "mixed\r\nendings\n\nlone \r stays",
+  ])("renders the same text as the source: %j", (code) => {
+    const lines = code.split(/\r?\n/u).map((line) => tokensOf(line));
+    const rendered = keyedLines(code, lines)
+      .map(({ tokens, ending }) => tokens.map((token) => token.content).join("") + ending)
+      .join("");
+    expect(rendered).toBe(code);
   });
 });
