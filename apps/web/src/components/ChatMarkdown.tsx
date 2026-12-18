@@ -1222,7 +1222,8 @@ function useChatMarkdownState(
                 const result = await createFilePreviewUrl({
                   threadRef,
                   filePath: absolutePath,
-                  workspaceRoot: cwd,
+                  workspaceRoot: threadPanelRoot(threadRef) ?? cwd,
+                  projects,
                   httpBaseUrl: connection.httpBaseUrl,
                   createAssetUrl,
                 });
