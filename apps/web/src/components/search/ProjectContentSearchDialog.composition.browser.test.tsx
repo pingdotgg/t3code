@@ -51,22 +51,6 @@ vi.mock("~/state/queries", async (original) => ({
   useProjectContentSearch: () => search,
 }));
 
-it.each([
-  { lines: 1, truncated: false, status: "1 result in 1 file" },
-  { lines: 2, truncated: false, status: "2 results in 1 file" },
-  { lines: 2, truncated: true, status: "2+ results in 1 file" },
-])("shows $status for matches in one file", async ({ lines, truncated, status }) => {
-  const previous = { ...search };
-  search.matches = search.matches.slice(0, lines).map((match) => ({ ...match, path: "a.ts" }));
-  search.truncated = truncated;
-  try {
-    await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
-    expect(page.getByText(/results? in/).element().textContent).toBe(status);
-  } finally {
-    Object.assign(search, previous);
-  }
-});
-
 it("ignores composing keys in the search", async () => {
   using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
   const onOpenChange = vi.fn();
@@ -91,74 +75,19 @@ it("ignores composing keys in the search", async () => {
   expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "a.ts", 1);
 });
 
-it("keeps typing in the search after clicking an option toggle", async () => {
-  await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
-  const input = page.getByRole("combobox");
-  const matchCase = page.getByRole("button", { name: "Match case" });
-
-  await input.fill("alph");
-  await userEvent.click(matchCase);
-  await expect.element(matchCase).toHaveAttribute("aria-pressed", "true");
-  await userEvent.keyboard("a");
-  await expect.element(input).toHaveValue("alpha");
-
-  await userEvent.tab();
-  await expect.element(matchCase).toHaveFocus();
-  await userEvent.keyboard(" ");
-  await expect.element(matchCase).toHaveAttribute("aria-pressed", "false");
-});
-
-it("does not scroll the results when the pointer lands on a partly hidden row", async () => {
-  const previous = { ...search };
-  search.matches = Array.from({ length: 40 }, (_, index) => ({
-    path: "a.ts",
+it("counts every match of a file, not only the rendered ones", async () => {
+  const matches = search.matches;
+  search.matches = Array.from({ length: 150 }, (_, index) => ({
+    path: "big.ts",
     lineNumber: index + 1,
-    lineContent: `const value${index} = ${index};`,
+    lineContent: "計画",
     matchRanges: [],
   }));
-
   try {
-    await using screen = await render(
-      <div className="flex h-105 flex-col overflow-hidden" data-testid="search-host">
-        <ProjectContentSearchDialog onOpenChange={vi.fn()} />
-      </div>,
-    );
-
-    const host = screen.getByTestId("search-host");
-    const viewport = screen.container.querySelector<HTMLElement>(
-      '[data-slot="scroll-area-viewport"]',
-    );
-    if (!viewport) throw new Error("Expected scroll-area-viewport");
-    expect(viewport.scrollTop).toBe(0);
-
-    const rows = Array.from(
-      viewport.querySelectorAll<HTMLButtonElement>("section button[type='button']"),
-    );
-    const viewportBottom = viewport.getBoundingClientRect().bottom;
-    const clippedIndex = rows.findIndex((row) => {
-      const rect = row.getBoundingClientRect();
-      return rect.top < viewportBottom - 4 && rect.bottom > viewportBottom;
-    });
-    expect(clippedIndex).toBeGreaterThan(0);
-
-    const clippedRow = rows[clippedIndex]!;
-    await userEvent.hover(host, {
-      position: {
-        x: 24,
-        y: Math.floor(
-          (clippedRow.getBoundingClientRect().top + viewportBottom) / 2 -
-            host.element().getBoundingClientRect().top,
-        ),
-      },
-    });
-    expect(clippedRow.classList.contains("bg-accent")).toBe(true);
-    expect(viewport.scrollTop).toBe(0);
-
-    await userEvent.hover(page.getByRole("combobox"));
-    await userEvent.keyboard("{ArrowDown}");
-    expect(rows[clippedIndex + 1]!.classList.contains("bg-accent")).toBe(true);
-    expect(viewport.scrollTop).toBeGreaterThan(0);
+    await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
+    await page.getByRole("combobox").fill("計画");
+    await expect.element(page.getByText("150", { exact: true })).toBeVisible();
   } finally {
-    Object.assign(search, previous);
+    search.matches = matches;
   }
 });

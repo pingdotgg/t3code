@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
@@ -9,6 +10,7 @@ import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
+import { hasMcpFailuresAtom } from "~/state/presentation";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
@@ -23,6 +25,22 @@ export function useHasSecretProvidersEnvironment() {
   const { environments } = useEnvironments();
   return environments.some((environment) =>
     hasFeatureFlag(environment.serverConfig, "secretProviders"),
+  );
+}
+
+/** Keep Tools reachable after removal so the user can turn an agent's server back on. */
+export function useHasMcpGatewayEnvironment() {
+  const { environments } = useEnvironments();
+  const hasFailures = useAtomValue(hasMcpFailuresAtom);
+  return (
+    hasFailures ||
+    environments.some(
+      ({ serverConfig }) =>
+        serverConfig !== null &&
+        (serverConfig.settings.mcpGatewayEnabled ||
+          serverConfig.settings.disabledAgentMcpServers.length > 0 ||
+          Object.keys(serverConfig.settings.mcpServers).length > 0),
+    )
   );
 }
 
@@ -58,6 +76,7 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
+  const hasMcpGatewayEnvironment = useHasMcpGatewayEnvironment();
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -93,5 +112,6 @@ export function useAvailableSettingsSearchItems() {
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
+    hasMcpGatewayEnvironment,
   });
 }

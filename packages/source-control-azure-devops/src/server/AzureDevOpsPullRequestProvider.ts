@@ -44,7 +44,7 @@ const DIFF_FILE_CONCURRENCY = 4;
 /** Readers share a spawn budget across requests. */
 export const MAX_DIFF_SPAWNS = 2 * DIFF_FILE_CONCURRENCY;
 
-export const LOCATION_CACHE_CAPACITY = 128;
+const LOCATION_CACHE_CAPACITY = 128;
 
 /** A version's change list can run to thousands of paths. */
 const CHANGES_CACHE_CAPACITY = 32;
@@ -53,7 +53,7 @@ const CHANGES_CACHE_CAPACITY = 32;
  * Files whose contents one `az` run fetches. The run costs about the same for 10 blobs as for
  * 100, and a slice rarely spends this many before its budgets close it.
  */
-export const BLOB_BATCH_FILES = 100;
+const BLOB_BATCH_FILES = 100;
 
 /** Least recently used goes first. */
 function remember<V>(cache: Map<string, V>, capacity: number, key: string, value: V): V {
@@ -72,8 +72,19 @@ function recall<V>(cache: Map<string, V>, key: string): V | undefined {
   return held;
 }
 
+/** Equal Git blob IDs prove a pure rename has no changed bytes, even for binary files. */
+function isIdenticalRename(change: AzureDevOpsChangeEntry): boolean {
+  return (
+    change.changeKind === "rename-pure" &&
+    change.originalObjectId !== null &&
+    change.originalObjectId.length > 0 &&
+    change.originalObjectId === change.objectId
+  );
+}
+
 /** The blobs a file's two sides need, as the change list names them. */
 function blobIdsOf(change: AzureDevOpsChangeEntry): ReadonlyArray<string> {
+  if (isIdenticalRename(change)) return [];
   const ids: string[] = [];
   if (change.changeKind !== "new" && change.originalObjectId !== null) {
     ids.push(change.originalObjectId);
@@ -570,6 +581,7 @@ export const make = Effect.gen(function* () {
         let blobs: ReadonlyMap<string, AzureDevOpsItemContent> = new Map();
         let blobsUntil = index;
         const fromBlobs = (change: AzureDevOpsChangeEntry): AzureDevOpsFileTexts | null => {
+          if (isIdenticalRename(change)) return { oldContents: "", newContents: "", binary: false };
           const side = (id: string | null) =>
             id === null ? undefined : blobs.get(id.toLowerCase());
           const oldItem = change.changeKind === "new" ? EMPTY_ITEM : side(change.originalObjectId);

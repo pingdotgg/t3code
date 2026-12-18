@@ -1,6 +1,8 @@
 import { type PointerEvent as ReactPointerEvent } from "react";
+import { flushSync } from "react-dom";
 import { type SensorProps } from "@dnd-kit/core";
 import { getOwnerDocument, getWindow } from "@dnd-kit/utilities";
+import { isPressMove } from "../lib/pressPointer";
 
 type Options = {
   distance: number;
@@ -10,6 +12,7 @@ type Options = {
   onMove?: (point: { x: number; y: number }) => boolean;
   /** Return true to consume the release and cancel sorting. */
   onDrop?: (point: { x: number; y: number }) => boolean;
+  commitReleasePosition?: boolean;
 };
 
 export class SidebarPointerSensor {
@@ -57,12 +60,12 @@ export class SidebarPointerSensor {
   private clearSelection = () => this.document.getSelection()?.removeAllRanges();
 
   private move = (event: PointerEvent) => {
-    if (this.phase === "finished" || event.pointerId !== this.pointer.pointerId) return;
+    if (this.phase === "finished" || !isPressMove(this.pointer, event)) return;
     const coordinates = { x: event.clientX, y: event.clientY };
-    // Desktop may report buttons=0 before pointerup: a pending press is released like pointerup so its
-    // click lands; an active drag drops context before cancelling sort.
+    // Desktop can report release on the final move. A missed release must not apply a sweep.
     if ((event.buttons & 1) === 0) {
-      if (this.phase === "pending") return this.finish(false);
+      if (this.phase === "pending" || this.props.options.commitReleasePosition)
+        return this.end(event);
       this.props.options.onDrop?.(coordinates);
       return this.cancel();
     }
@@ -95,10 +98,13 @@ export class SidebarPointerSensor {
 
   private end = (event: PointerEvent) => {
     if (event.pointerId !== this.pointer.pointerId) return;
-    const dropped =
-      this.phase === "dragging" &&
-      this.props.options.onDrop?.({ x: event.clientX, y: event.clientY }) === true;
-    this.finish(dropped);
+    if (this.phase === "dragging") {
+      const point = { x: event.clientX, y: event.clientY };
+      if (this.props.options.onDrop?.(point)) return this.cancel();
+      // A fast release can beat React's last pointermove commit. Measure the release before dnd-kit ends.
+      if (this.props.options.commitReleasePosition) flushSync(() => this.props.onMove(point));
+    }
+    this.finish(false);
   };
   private pointerCancel = (event: PointerEvent) => {
     if (event.pointerId === this.pointer.pointerId) this.cancel();
