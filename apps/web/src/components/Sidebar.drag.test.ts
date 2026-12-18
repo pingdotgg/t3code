@@ -40,13 +40,15 @@ function layout(
       item.kind === "marker" &&
       (item.marker === "pinned-header" || item.marker === "pinned-divider");
     const height =
-      item.kind === "group" || (item.kind === "thread" && item.group !== undefined)
-        ? 36 * scale
-        : item.kind === "thread"
-          ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
-          : boundary
-            ? 24 * scale
-            : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
+      item.kind === "group-end"
+        ? 0
+        : item.kind === "group" || (item.kind === "thread" && item.group !== undefined)
+          ? 36 * scale
+          : item.kind === "thread"
+            ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
+            : boundary
+              ? 24 * scale
+              : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
     const rect = { top, height, bottom: top + height, left: 0, right: 260, width: 260 };
     top += height + (boundary || height === 0 ? 0 : 1);
     return rect;
@@ -162,6 +164,60 @@ describe("sidebar collision detection", () => {
     // The bottom edge passes the middle of the row below the last member.
     expect(over(home.top + 42)).toBe("c");
     expect(checked).not.toContain("g1");
+  });
+
+  // `at` is the middle of the dragged row, measured down from the line under the last member.
+  it.each([
+    { name: "the last member, still on its own row", source: "g2", at: -7, over: "g2" },
+    { name: "the last member, past the line", source: "g2", at: 4, over: "end" },
+    { name: "the row below, still under the line", source: "p", at: 12, over: "p" },
+    { name: "the row below, on the last member's lower half", source: "p", at: -12, over: "end" },
+    { name: "the row below, on the last member's upper half", source: "p", at: -24, over: "g2" },
+    { name: "a member, on the label under the group", source: "g1", at: 10, over: "end" },
+  ])("gives a group's end line no room on the side of $name", ({ source, at, over }) => {
+    const member = (key: string): SidebarListItem => ({
+      kind: "thread",
+      key,
+      section: "pinned",
+      group: "G",
+    });
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      { kind: "group", key: "heading", section: "pinned", group: "G" },
+      member("g1"),
+      member("g2"),
+      { kind: "group-end", key: "end", section: "pinned", group: "G" },
+      ...(source === "p" ? [thread("p", "pinned")] : []),
+      divider,
+      settledHeader,
+    ];
+    const { rects, activeIndex } = layout(items, source, source);
+    const home = rects[activeIndex]!;
+    const top = rects[items.findIndex((item) => sidebarListItemId(item) === "end")]!.top + at;
+    const collisionRect = { ...home, top: top - home.height / 2, bottom: top + home.height / 2 };
+    const detect = createSidebarCollisionDetection(() => true, { items });
+    expect(
+      detect({
+        active: {
+          id: source,
+          data: { current: {} },
+          rect: { current: { initial: home, translated: collisionRect } },
+        },
+        collisionRect,
+        droppableRects: new Map(
+          items.map((item, index) => [sidebarListItemId(item), rects[index]!]),
+        ),
+        droppableContainers: items.map((item, index) => ({
+          id: sidebarListItemId(item),
+          key: sidebarListItemId(item),
+          disabled: false,
+          data: { current: {} },
+          node: { current: null },
+          rect: { current: rects[index]! },
+        })),
+        pointerCoordinates: null,
+      })[0]?.id,
+    ).toBe(over);
   });
 
   it.each([
