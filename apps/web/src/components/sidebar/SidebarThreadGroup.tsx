@@ -194,6 +194,8 @@ const NO_COLLAPSED_GROUPS: ReadonlyArray<string> = [];
 export function useSidebarOutlines(input: {
   readonly sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[]]>;
   readonly routeKey: string | null;
+  /** The open thread's row while the main pane shows it. */
+  readonly activeKey: string | null;
   /** Every thread key the sections list, in order. */
   readonly threadKeys: readonly string[];
   /** Every loaded settled thread, to tell a group the Settled page shows in part. */
@@ -219,7 +221,7 @@ export function useSidebarOutlines(input: {
   const outlines = sidebarOutlines(
     input.sections,
     new Set(stored),
-    routeKey,
+    input.activeKey,
     input.settledThreads,
     input.loadedThreads,
   );

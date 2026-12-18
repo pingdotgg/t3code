@@ -145,7 +145,7 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
-import { closeBotPane, isBotPaneOpen } from "../botPane";
+import { closeBotPane, isBotPaneOpen, useBotPaneStore } from "../botPane";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
@@ -1300,6 +1300,9 @@ export default function Sidebar({
     routeThreadRef === null
       ? null
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
+  // The bot pane covers the route's page without changing the route, so no row is on screen under it.
+  const botPaneOpen = useBotPaneStore((store) => store.open);
+  const shownRowThreadKey = botPaneOpen ? null : routeRowThreadKey;
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
@@ -1674,6 +1677,7 @@ export default function Sidebar({
         ["settled", settledShelfExpanded ? renderedSettledThreads : []],
       ],
       routeKey: routeRowThreadKey,
+      activeKey: shownRowThreadKey,
       threadKeys: allOrderedThreadKeys,
       settledThreads,
       loadedThreads: threads,
@@ -4197,7 +4201,7 @@ export default function Sidebar({
                         isHighlighted={isHighlighted}
                         isKeyboardHighlighted={isHighlighted && isKeyboardSearchHighlight}
                         scrollIntoView={isHighlighted && scrollActiveSearchResult}
-                        isRouteActive={routeRowThreadKey === threadKey}
+                        isRouteActive={shownRowThreadKey === threadKey}
                         resultId={threadSearchResultId(index)}
                         searchMatch={
                           threadSearchMatchByKey.get(
@@ -4408,7 +4412,7 @@ export default function Sidebar({
                               : null
                           }
                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}
-                          isActive={routeRowThreadKey === threadKey}
+                          isActive={shownRowThreadKey === threadKey}
                           revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
                           isRouteThread={routeThreadKey === threadKey}
                           readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
@@ -4466,6 +4470,7 @@ export default function Sidebar({
                         projectIconFallbacksByKey={projectIconFallbacksByKey}
                         projectDisplayNameByKey={projectDisplayNameByKey}
                         routeDraftId={routeDraftIdForRows}
+                        activeDraftId={botPaneOpen ? null : routeDraftIdForRows}
                         layout={rowLayout}
                         onNavigateToDraft={navigateToDraftStable}
                         onDraftContextMenu={handleDraftContextMenu}
