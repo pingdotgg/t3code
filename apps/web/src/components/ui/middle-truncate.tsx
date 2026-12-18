@@ -1,7 +1,8 @@
-import { type ComponentProps, useLayoutEffect, useRef } from "react";
+import { type ClipboardEvent, type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 
 export function MiddleTruncate({
   value,
@@ -16,7 +17,9 @@ export function MiddleTruncate({
   showTitle?: boolean;
   variant?: "default" | "cap-aligned";
 }) {
-  const raw = splitForMiddleTruncate(value, tail);
+  const direction = textDirection(value);
+  // A head/tail split lays out left to right, so right-to-left text keeps one end-cut span.
+  const raw = direction === "rtl" ? null : splitForMiddleTruncate(value, tail);
   const split = raw && collapseSegments(raw);
   const headRef = useRef<HTMLSpanElement>(null);
   const head = split?.head;
@@ -30,6 +33,7 @@ export function MiddleTruncate({
   }, [head]);
   return (
     <span
+      onCopy={copyWithoutSegmentBreak}
       {...(showTitle ? { title: value } : {})}
       className={cn(
         "inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
@@ -52,12 +56,25 @@ export function MiddleTruncate({
         </>
       ) : (
         // Keyed so React does not reuse the head node and its imperative clip.
-        <span key="whole" className="min-w-0 truncate">
+        <span key="whole" className="min-w-0 truncate" dir={direction}>
           {value}
         </span>
       )}
     </span>
   );
+}
+
+// The head and tail are flex items, so Chromium copies a line break between them. A
+// selection wholly inside the value has no other text to keep, so copy its text as one run.
+function copyWithoutSegmentBreak(event: ClipboardEvent<HTMLElement>) {
+  const selection = event.currentTarget.ownerDocument.getSelection();
+  if (selection?.rangeCount !== 1) return;
+  const range = selection.getRangeAt(0);
+  if (!event.currentTarget.contains(range.commonAncestorContainer)) return;
+  const text = range.toString();
+  if (!text) return;
+  event.clipboardData.setData("text/plain", text);
+  event.preventDefault();
 }
 
 // Fitting heads one by one forces a layout per row, since each read follows the previous

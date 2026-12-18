@@ -286,6 +286,53 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
   expect(composerImagesRef.current).toHaveLength(2);
 });
 
+it("keeps a file whose bytes differ from a held file with the same name, type and size", async () => {
+  const target = DraftId.make("intake-distinct-files");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={{
+        activeThreadId: ThreadId.make("thread"),
+        activePendingProgress: null,
+        activePendingIsResponding: false,
+        pendingUserInputs: [],
+        supportsQuestionAttachments: false,
+        isLiteralPendingAnswer: false,
+        projectSelectionRequired: false,
+        questionAttachmentTarget: null,
+        attachmentTargetKey: target,
+        attachmentDraftTarget: target,
+        fileStagingLimit: 1024 * 1024,
+        promptRef: { current: "" },
+        composerImagesRef: { current: [] },
+        composerFilesRef: { current: [] },
+        composerEditorRef: { current: null },
+        isRevertingCheckpointRef: { current: false },
+        setThreadError: () => {},
+        countReservedAttachments: () => 0,
+        addComposerImage: (image) => [image.id],
+        addComposerImagesToDraft: () => [],
+        addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
+        removeComposerImageFromDraft: () => {},
+        insertAttachmentReferences: () => false,
+      }}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+  const notes = (text: string) => new File([text], "notes.txt", { type: "text/plain" });
+  await act(() => intake.addComposerAttachments([notes("abc")]));
+  await act(() => intake.addComposerAttachments([notes("abc")]));
+  await act(() => intake.addComposerAttachments([notes("xyz")]));
+  await act(() => intake.addComposerAttachments([notes("def"), notes("def")]));
+
+  const files = store.getComposerDraft(target)?.files ?? [];
+  expect(await Promise.all(files.map((file) => file.file?.text()))).toEqual(["abc", "xyz", "def"]);
+});
+
 it("names folded pastes from the draft's current files", async () => {
   const target = DraftId.make("intake-folded-paste-names");
   const store = useComposerDraftStore.getState();
@@ -352,6 +399,21 @@ it("names folded pastes from the draft's current files", async () => {
   store.clearComposerContent(target);
   await fold();
   expect(added).toEqual(["pasted-text.txt", "pasted-text.txt", "pasted-text.txt"]);
+
+  // A queued message being edited keeps its attachments outside the draft.
+  store.clearComposerContent(target);
+  added.length = 0;
+  let editIntake!: Intake;
+  await using _editScreen = await render(
+    <Harness
+      input={{ ...input, existingAttachmentNames: ["pasted-text.txt"] }}
+      ready={(value) => {
+        editIntake = value;
+      }}
+    />,
+  );
+  await act(async () => void editIntake.foldPastedText(largeText, false));
+  expect(added).toEqual(["pasted-text-2.txt"]);
 });
 
 function oversizedFile(name: string, sizeBytes: number, type = "application/x-7z-compressed") {

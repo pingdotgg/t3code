@@ -29,58 +29,38 @@ it("copies a fenced command without the fence's closing newline", async () => {
   await vi.waitFor(() => expect(write).toHaveBeenCalledWith("sudo pacman -S patchelf"));
 });
 
-it("disposes the stream tokenizer when streaming finishes without clearing an active selection", async () => {
-  await ensureClientSettingsHydrated();
+it("keeps completed lines through streaming and releases the tokenizer on completion", async () => {
   const highlighter = await getSyntaxHighlighterPromise("ts");
-  const disposeSpies: Array<ReturnType<typeof vi.fn>> = [];
-  const originalCreateStreamTokenizer = highlighter.createStreamTokenizer.bind(highlighter);
-  using _tokenizerSpy = vi
-    .spyOn(highlighter, "createStreamTokenizer")
-    .mockImplementation((...args) => {
-      const tokenizer = originalCreateStreamTokenizer(...args);
-      disposeSpies.push(vi.spyOn(tokenizer, "dispose"));
-      return tokenizer;
-    });
-
-  const fenceLanguage = "ts";
-  const renderBlock = (code: string, isStreaming: boolean) => (
-    <Suspense fallback={null}>
+  using create = vi.spyOn(highlighter, "createStreamTokenizer");
+  const block = (code: string, isStreaming = true) => (
+    <Suspense>
       <SuspenseShikiCodeBlock
-        className={`language-${fenceLanguage}`}
+        // oxlint-disable-next-line shadcn/no-unknown-classes -- the Markdown fence class that names the language
+        className="language-ts"
         code={code}
         themeName="pierre-light"
         isStreaming={isStreaming}
       />
     </Suspense>
   );
+  await using screen = await render(block("const a = 1;\nconst b = 2;"), { router: false });
+  const code = () => screen.container.querySelector(".chat-markdown-shiki code");
+  await vi.waitFor(() => expect(code()?.textContent).toBe("const a = 1;\nconst b = 2;"));
+  const firstLine = code()?.querySelector(".line");
+  const tokenizer = create.mock.results[0];
+  if (tokenizer?.type !== "return") throw new Error("Expected a stream tokenizer");
+  using dispose = vi.spyOn(tokenizer.value, "dispose");
 
-  await using screen = await render(renderBlock("const x = foo\n", true), {
-    router: false, // The code block reads no route state.
-  });
+  await screen.rerender(block("const a = 1;\nconst b = 2;\nconst c = 3;"));
+  expect(code()?.textContent).toBe("const a = 1;\nconst b = 2;\nconst c = 3;");
+  expect(code()?.querySelector(".line")).toBe(firstLine);
+  expect(dispose).not.toHaveBeenCalled();
 
-  await vi.waitFor(() => {
-    expect(document.querySelector(".chat-markdown-shiki")?.textContent).toContain("const x = foo");
-  });
-  expect(disposeSpies).toHaveLength(1);
-  expect(disposeSpies[0]).not.toHaveBeenCalled();
-
-  const selectedText = document
-    .createTreeWalker(document.querySelector(".chat-markdown-shiki")!, NodeFilter.SHOW_TEXT)
-    .nextNode()!;
-  const range = document.createRange();
-  range.selectNodeContents(selectedText);
   const selection = window.getSelection()!;
-  selection.removeAllRanges();
-  selection.addRange(range);
-  const selected = selection.toString();
-  expect(selected).not.toBe("");
-
-  await screen.rerender(renderBlock("const x = foo\n();\n", false));
-
-  await vi.waitFor(() => {
-    expect(document.querySelector(".chat-markdown-shiki")?.textContent).toContain("();");
-    expect(disposeSpies[0]).toHaveBeenCalled();
-  });
-  expect(selectedText.isConnected).toBe(true);
-  expect(window.getSelection()?.toString()).toBe(selected);
+  selection.selectAllChildren(firstLine!);
+  expect(selection.toString()).toBe("const a = 1;");
+  await screen.rerender(block("const a = 1;\nconst b = 2;\nconst c = 3;\n", false));
+  expect(code()?.querySelector(".line")).toBe(firstLine);
+  expect(selection.toString()).toBe("const a = 1;");
+  expect(dispose).toHaveBeenCalledOnce();
 });

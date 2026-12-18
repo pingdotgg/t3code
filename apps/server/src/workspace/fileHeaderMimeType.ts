@@ -30,11 +30,13 @@ export function fileHeaderMimeType(bytes: Uint8Array): string | undefined {
         index += /^(?:-[iv0]*[uaCP]|--argv0|--unset|--chdir)$/.test(word) ? 2 : 1;
       else break;
     }
-    interpreter = words[index] ?? "";
+    const program = words[index] ?? "";
+    interpreter = program.slice(program.lastIndexOf("/") + 1);
   }
   if (/\bpython[\d.]*\b/.test(interpreter)) return "text/x-python";
   if (/\b(?:node|nodejs)\b/.test(interpreter)) return "text/javascript";
   if (/\bruby\b/.test(interpreter)) return "text/x-ruby";
-  if (/\b(?:sh|bash|zsh|fish)\b/.test(interpreter)) return "text/x-shellscript";
+  if (/\b(?:sh|bash|zsh|fish)\b|^(?:ash|dash|ksh(?:88|93)?|mksh)$/.test(interpreter))
+    return "text/x-shellscript";
   return undefined;
 }

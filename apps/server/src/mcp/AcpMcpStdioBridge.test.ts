@@ -126,6 +126,50 @@ describe("AcpMcpStdioBridge", () => {
     ]);
   });
 
+  it("reports a failed tool call as one stderr line and a nonzero exit, not a thrown stack", async () => {
+    const originalEnvironment = process.env;
+    const originalExitCode = process.exitCode;
+    using _environment = {
+      [Symbol.dispose]: () => {
+        process.env = originalEnvironment;
+        process.exitCode = originalExitCode;
+      },
+    };
+    process.env = {
+      ...originalEnvironment,
+      T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
+      T3_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
+    };
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      const message = JSON.parse(String(init?.body)) as { id?: string; method: string };
+      if (message.method === "notifications/initialized") {
+        return new Response(null, { status: 202 });
+      }
+      return Response.json(
+        message.method === "initialize"
+          ? { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18" } }
+          : {
+              jsonrpc: "2.0",
+              id: message.id,
+              error: { code: -32602, message: "Tool 'memory_retain' not found" },
+            },
+      );
+    });
+    using _output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    using errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
+    await expect(
+      runAcpMcpCliFastPath("acp-mcp-call", ["memory_retain", "{}"]),
+    ).resolves.toBeUndefined();
+
+    expect(process.exitCode).toBe(1);
+    expect(errors).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("Tool 'memory_retain' not found"),
+    );
+    expect(errors.mock.calls[0]?.[0]).toContain("tools of other MCP servers are not served here");
+  });
+
   it.effect("forwards requests and replays the session id and protocol version", () =>
     Effect.gen(function* () {
       const { input, written, requests, bridge } = makeHarness((request) => {
@@ -156,6 +200,109 @@ describe("AcpMcpStdioBridge", () => {
       expect(requests[0]?.headers.get("authorization")).toBe("Bearer bridge-test");
       expect(requests[1]?.headers.get("mcp-session-id")).toBe("session-42");
       expect(requests[1]?.headers.get("mcp-protocol-version")).toBe("2025-06-18");
+    }),
+  );
+
+  it.effect(
+    "sends a 2026-07-28 client's protocol version and method headers from its first request",
+    () =>
+      Effect.gen(function* () {
+        const { input, requests, bridge } = makeHarness((request) => {
+          const body = JSON.parse(String(requests.at(-1)?.body ?? "{}")) as { id?: number };
+          void request;
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id ?? null, result: {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        });
+        const fiber = yield* Effect.forkChild(bridge);
+        const _meta = {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities": {},
+          "io.modelcontextprotocol/clientInfo": { name: "agent", version: "1.0.0" },
+        };
+
+        input.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta } })}\n`,
+        );
+        input.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta } })}\n`,
+        );
+        input.end();
+        yield* Fiber.join(fiber);
+
+        expect(
+          requests.map(({ headers }) => [
+            headers.get("mcp-protocol-version"),
+            headers.get("mcp-method"),
+          ]),
+        ).toEqual([
+          ["2026-07-28", "server/discover"],
+          ["2026-07-28", "tools/list"],
+        ]);
+      }),
+  );
+
+  it.effect("keeps a failed 2026-07-28 discovery's version off a legacy initialize", () =>
+    Effect.gen(function* () {
+      const { input, requests, bridge } = makeHarness(() => new Response(null, { status: 400 }));
+      const fiber = yield* Effect.forkChild(bridge);
+      const _meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { name: "agent", version: "1.0.0" },
+      };
+
+      input.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta } })}\n`,
+      );
+      input.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agent", version: "1.0.0" } } })}\n`,
+      );
+      input.end();
+      yield* Fiber.join(fiber);
+
+      expect(requests.map(({ headers }) => headers.get("mcp-protocol-version"))).toEqual([
+        "2026-07-28",
+        null,
+      ]);
+    }),
+  );
+
+  it.effect("cancels a 2026-07-28 request by closing its HTTP request", () =>
+    Effect.gen(function* () {
+      const aborted: Array<string> = [];
+      const sent = Promise.withResolvers<void>();
+      const { input, written, requests, bridge } = makeHarness(
+        (request) =>
+          new Promise<Response>((_resolve, reject) => {
+            sent.resolve();
+            request.signal.addEventListener("abort", () => {
+              aborted.push(request.headers.get("mcp-method") ?? "");
+              reject(request.signal.reason);
+            });
+          }),
+      );
+      const fiber = yield* Effect.forkChild(bridge);
+      const _meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { name: "agent", version: "1.0.0" },
+      };
+
+      input.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "slow", arguments: {}, _meta } })}\n`,
+      );
+      yield* Effect.promise(() => sent.promise);
+      input.write(
+        `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } })}\n`,
+      );
+      input.end();
+      yield* Fiber.join(fiber);
+
+      expect(requests.map(({ headers }) => headers.get("mcp-name"))).toEqual(["slow"]);
+      expect(aborted).toEqual(["tools/call"]);
+      expect(written).toEqual([]);
     }),
   );
 
