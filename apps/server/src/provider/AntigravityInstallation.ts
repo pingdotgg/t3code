@@ -263,15 +263,22 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     shouldRetry: (probed) => probed?.retryable === true,
   });
   // Windows briefly keeps handles on fresh runtime files after taskkill or an antivirus scan; retry for up to 10 seconds.
-  const retryWhileWindowsHoldsHandles = <A, R>(effect: Effect.Effect<A, PlatformError, R>) =>
+  const retryWhileWindowsHoldsHandles = <
+    A,
+    E extends PlatformError | AntigravityInstallationError,
+    R,
+  >(
+    effect: Effect.Effect<A, E, R>,
+  ) =>
     effect.pipe(
       Effect.retry({
         times: platform === "win32" ? 40 : 0,
         schedule: Schedule.spaced("250 millis"),
         while: (error) =>
-          error.reason._tag === "PermissionDenied" ||
-          error.reason._tag === "Busy" ||
-          error.reason._tag === "Unknown",
+          error._tag === "PlatformError" &&
+          (error.reason._tag === "PermissionDenied" ||
+            error.reason._tag === "Busy" ||
+            error.reason._tag === "Unknown"),
       }),
     );
   const gate = yield* Semaphore.make(1);
@@ -511,11 +518,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   });
 
   const removeReleaseDirectory = Effect.fn("AntigravityInstallation.removeReleaseDirectory")(
-    function* (directory: string) {
+    function* (
+      directory: string,
+      ensureLockHeld: Effect.Effect<void, AntigravityInstallationError>,
+    ) {
       yield* unlockDirectoryTree(directory);
-      yield* fs
-        .remove(directory, { recursive: true, force: true })
-        .pipe(retryWhileWindowsHoldsHandles);
+      yield* ensureLockHeld.pipe(
+        Effect.andThen(fs.remove(directory, { recursive: true, force: true })),
+        retryWhileWindowsHoldsHandles,
+      );
     },
   );
 
@@ -1177,7 +1188,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         const directory = path.join(versionsDirectory, entry);
         if (leases.has(directory)) continue;
         yield* ensureLockHeld;
-        yield* removeReleaseDirectory(directory).pipe(Effect.ignore);
+        yield* removeReleaseDirectory(directory, ensureLockHeld).pipe(Effect.ignore);
       }
     },
   );
@@ -1462,8 +1473,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 const destinationExisted =
                   (yield* fs.exists(destination)) || (yield* isSymlink(destination));
                 if (!destinationExisted) {
-                  yield* ensureLockHeld;
-                  const renameError = yield* fs.rename(pairDirectory, destination).pipe(
+                  const renameError = yield* ensureLockHeld.pipe(
+                    Effect.andThen(fs.rename(pairDirectory, destination)),
                     retryWhileWindowsHoldsHandles,
                     Effect.as(null),
                     Effect.catch((cause) => Effect.succeed(cause)),
@@ -1478,13 +1489,14 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                     );
                     if (activateError !== null) {
                       yield* ensureLockHeld.pipe(
-                        Effect.andThen(removeReleaseDirectory(destination)),
+                        Effect.andThen(removeReleaseDirectory(destination, ensureLockHeld)),
                         Effect.ignore,
                       );
                       return yield* activateError;
                     }
                     return { _tag: "published" as const };
                   }
+                  if (isInstallationError(renameError)) return yield* renameError;
                   if (!(yield* fs.exists(destination)) && !(yield* isSymlink(destination))) {
                     return yield* installationError(
                       "activate",
@@ -1514,28 +1526,30 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 const displaced = path.join(staging, "displaced");
                 yield* ensureLockHeld;
                 yield* unlockDirectoryTree(destination);
-                yield* ensureLockHeld;
-                yield* fs.rename(destination, displaced).pipe(
+                yield* ensureLockHeld.pipe(
+                  Effect.andThen(fs.rename(destination, displaced)),
                   retryWhileWindowsHoldsHandles,
                   Effect.mapError((cause) =>
-                    installationError(
-                      "activate",
-                      "Could not replace the damaged Antigravity runtime. Check for open processes and try again.",
-                      cause,
-                    ),
+                    isInstallationError(cause)
+                      ? cause
+                      : installationError(
+                          "activate",
+                          "Could not replace the damaged Antigravity runtime. Check for open processes and try again.",
+                          cause,
+                        ),
                   ),
                 );
-                yield* ensureLockHeld;
-                const publishError = yield* fs.rename(pairDirectory, destination).pipe(
+                const publishError = yield* ensureLockHeld.pipe(
+                  Effect.andThen(fs.rename(pairDirectory, destination)),
                   retryWhileWindowsHoldsHandles,
                   Effect.as(null),
                   Effect.catch((cause) => Effect.succeed(cause)),
                 );
                 if (publishError !== null) {
+                  if (isInstallationError(publishError)) return yield* publishError;
                   const restored = yield* ensureLockHeld.pipe(
-                    Effect.andThen(
-                      fs.rename(displaced, destination).pipe(retryWhileWindowsHoldsHandles),
-                    ),
+                    Effect.andThen(fs.rename(displaced, destination)),
+                    retryWhileWindowsHoldsHandles,
                     Effect.as(true),
                     Effect.orElseSucceed(() => false),
                   );
@@ -1557,8 +1571,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 if (activateError !== null) {
                   yield* ensureLockHeld;
                   const rolledBack = yield* Effect.gen(function* () {
-                    yield* removeReleaseDirectory(destination);
-                    yield* fs.rename(displaced, destination).pipe(retryWhileWindowsHoldsHandles);
+                    yield* removeReleaseDirectory(destination, ensureLockHeld);
+                    yield* ensureLockHeld.pipe(
+                      Effect.andThen(fs.rename(displaced, destination)),
+                      retryWhileWindowsHoldsHandles,
+                    );
                   }).pipe(
                     Effect.as(true),
                     Effect.orElseSucceed(() => false),
@@ -1879,10 +1896,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                     yield* unlockDirectoryTree(versionsDirectory);
                   }
                 }
-                yield* ensureLockHeld;
-                yield* fs
-                  .remove(managedDirectory, { recursive: true, force: true })
-                  .pipe(retryWhileWindowsHoldsHandles);
+                yield* ensureLockHeld.pipe(
+                  Effect.andThen(fs.remove(managedDirectory, { recursive: true, force: true })),
+                  retryWhileWindowsHoldsHandles,
+                );
               }),
             );
           }
