@@ -7,7 +7,7 @@ import {
   idleCompactionPatch,
   isNullableProjectSettingsOverride,
   isProviderCheckoutInvestigationCapable,
-  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   readsIdleCompactionModes,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectId,
@@ -381,8 +381,7 @@ export function planScopedSettingsPatch(
         );
         if (
           !local ||
-          (settings.providerInstances[local.instanceId] &&
-            !resolveProjectProviderInstanceEnabled(settings, projectId, local.instanceId)) ||
+          !resolveReportedProviderEnabled(settings, projectId, local) ||
           (needsTextGeneration &&
             (local.supportsTextGeneration === false ||
               local.models.some(

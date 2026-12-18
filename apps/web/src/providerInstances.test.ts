@@ -52,6 +52,34 @@ const model = (slug: string, isCustom = false, isDefault = false) => ({
 });
 
 describe("matchingProviderInstance", () => {
+  it("counts a project-enabled Pi default as a catalog but skips a disabled placeholder", () => {
+    const driver = ProviderDriverKind.make("pi");
+    const slug = "anthropic/sonnet";
+    const active = (instanceId: string): ServerProvider => ({
+      ...provider({ provider: driver, instanceId, models: [model(slug)] }),
+      auth: { status: "authenticated", type: "pi" },
+    });
+    const implicit = active("pi");
+    const named = active("pi_remote");
+    const placeholder: ServerProvider = {
+      ...provider({ provider: driver, instanceId: "pi", enabled: false, status: "warning" }),
+      installed: false,
+      auth: { status: "unknown" },
+    };
+    const project = { providers: [implicit], settings: { providerInstances: {} } };
+    const remote = {
+      providers: [placeholder, named],
+      settings: { providerInstances: { [named.instanceId]: { driver, enabled: true } } },
+    };
+    const selection = { instanceId: named.instanceId, model: slug };
+    expect(matchingProviderInstance(selection, remote, project)).toBe(implicit);
+    expect(
+      matchingProviderInstance({ instanceId: implicit.instanceId, model: slug }, project, remote),
+    ).toBe(named);
+    const ambiguous = { ...remote, providers: [implicit, named] };
+    expect(matchingProviderInstance(selection, ambiguous, project)).toBeUndefined();
+  });
+
   it("only shares a registry model with the same agent, even when other agents list its slug", () => {
     const driver = ProviderDriverKind.make("acpRegistry");
     const target = (instanceId: string, agentId: string, source = "registry") => {

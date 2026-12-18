@@ -51,14 +51,26 @@ export interface ScopedModelTarget {
   readonly settings: Pick<ServerSettings, "providerInstances">;
 }
 
+// Registry hydration creates default instances even without a settings entry.
+function isImplicitDefault(provider: ServerProvider, target: ScopedModelTarget) {
+  const client = getProviderClient(provider.driver);
+  return (
+    client !== undefined &&
+    client.hasDefaultInstance !== false &&
+    provider.instanceId === defaultInstanceIdForDriver(provider.driver) &&
+    !target.settings.providerInstances[provider.instanceId]
+  );
+}
+
 function sharedModelScope(provider: ServerProvider, target: ScopedModelTarget, model: string) {
   const instance = target.settings.providerInstances[provider.instanceId];
   const { auth } = provider;
   if (auth.endpoint || auth.status === "unauthenticated") return undefined;
   if (auth.workspaceId) {
     if (auth.status !== "authenticated" || !auth.email?.trim() || !auth.type) return undefined;
-  } else if (!instance || instance.environment?.length || auth.profileId) {
-    return undefined;
+  } else {
+    if (!instance && !isImplicitDefault(provider, target)) return undefined;
+    if (instance?.environment?.length || auth.profileId) return undefined;
   }
   if (instance && instance.driver !== provider.driver) return undefined;
   const config = instance?.config ?? {};
@@ -75,7 +87,11 @@ export function matchingProviderInstance(
   const source = from.providers.find((provider) => provider.instanceId === selection.instanceId);
   if (!source) return undefined;
   const exact = to.providers.find((provider) => provider.instanceId === source.instanceId);
-  if (exact) return exact.driver === source.driver ? exact : undefined;
+  if (exact) {
+    if (exact.driver !== source.driver) return undefined;
+    // A disabled registry placeholder must not mask the one active catalog.
+    if (exact.enabled || source.auth.workspaceId || !isImplicitDefault(exact, to)) return exact;
+  }
   const scope = sharedModelScope(source, from, selection.model);
   if (!scope) return undefined;
   const { auth } = source;

@@ -923,9 +923,19 @@ describe("model selections across environments", () => {
     options: [{ id: "reasoningEffort", value: "medium" }],
   };
   const onServer = { ...selection, instanceId: remote.instanceId };
+  const accountSettings = (account: ServerProvider) => ({
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: { [account.instanceId]: { driver: account.driver } },
+  });
+  const localSettings = accountSettings(local);
+  const remoteSettings = accountSettings(remote);
+  const configured = [
+    environment("Laptop", { settings: localSettings }),
+    environment("Server", { settings: remoteSettings }),
+  ];
   const options = (providers: readonly ServerProvider[]) => ({
     modelSource: {
-      settings: DEFAULT_SERVER_SETTINGS,
+      settings: localSettings,
       providers: [local],
       providersFor: (id: EnvironmentId) => (id === laptop.environmentId ? [local] : providers),
     },
@@ -933,7 +943,7 @@ describe("model selections across environments", () => {
 
   it("writes the destination account's instance id and preserves options", () => {
     const patch = { defaultModelSelection: selection, textGenerationModelSelection: selection };
-    const plan = planScopedSettingsPatch(all, environments, patch, options([remote]));
+    const plan = planScopedSettingsPatch(all, configured, patch, options([remote]));
     expect(plan.serverWrites.map((write) => write.patch)).toEqual([
       patch,
       { defaultModelSelection: onServer, textGenerationModelSelection: onServer },
@@ -941,10 +951,12 @@ describe("model selections across environments", () => {
   });
 
   it("does not send a queued model choice after the destination account disappears", async () => {
-    const write = createScopedSettingsWriter(() => DEFAULT_SERVER_SETTINGS);
+    const write = createScopedSettingsWriter((id) =>
+      id === laptop.environmentId ? localSettings : remoteSettings,
+    );
     const blocked = Promise.withResolvers<{ _tag: "Success" }>();
     const first = write(
-      environments,
+      configured,
       (current) => planScopedSettingsPatch(named, current, { defaultAutoPull: true }),
       () => blocked.promise,
       vi.fn(),
@@ -953,7 +965,7 @@ describe("model selections across environments", () => {
     const patch = { defaultModelSelection: selection };
     const sent: EnvironmentId[] = [];
     const result = await write(
-      environments,
+      configured,
       (current) => planScopedSettingsPatch(all, current, patch, options(providers)),
       async ({ environmentId }) => {
         sent.push(environmentId);
@@ -978,7 +990,7 @@ describe("model selections across environments", () => {
   it("maps each project member even when the representative is not the first member", () => {
     const plan = planScopedSettingsPatch(
       project,
-      environments,
+      configured,
       { defaultModelSelection: selection },
       options([remote]),
     );
@@ -1003,7 +1015,7 @@ describe("model selections across environments", () => {
     for (const providers of invalid) {
       const plan = planScopedSettingsPatch(
         all,
-        environments,
+        configured,
         { defaultModelSelection: selection },
         options(providers),
       );
