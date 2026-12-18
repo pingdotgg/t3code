@@ -1,5 +1,6 @@
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import { useRender } from "@base-ui/react/use-render";
+import { use, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import {
@@ -50,15 +51,27 @@ function AlertDialogViewport({ className, ...props }: AlertDialogPrimitive.Viewp
   );
 }
 
-function AlertDialogPopup({
+type AlertDialogPopupProps = AlertDialogPrimitive.Popup.Props & {
+  bottomStickOnMobile?: boolean;
+  portalContainer?: AlertDialogPrimitive.Portal.Props["container"];
+};
+
+function AlertDialogPopup(props: AlertDialogPopupProps) {
+  const controlledOpen = use(ControlledOpenContext);
+  const [everOpened, setEverOpened] = useState(controlledOpen !== false);
+  if (controlledOpen !== false && !everOpened) {
+    setEverOpened(true);
+  }
+  if (!everOpened) return null;
+  return <AlertDialogPopupContent {...props} />;
+}
+
+function AlertDialogPopupContent({
   className,
   bottomStickOnMobile = true,
   portalContainer,
   ...props
-}: AlertDialogPrimitive.Popup.Props & {
-  bottomStickOnMobile?: boolean;
-  portalContainer?: AlertDialogPrimitive.Portal.Props["container"];
-}) {
+}: AlertDialogPopupProps) {
   const inheritedContainer = usePortalContainer();
   const { popupRef, initialFocus } = useDialogActionInitialFocus();
   const popup = useRender({
