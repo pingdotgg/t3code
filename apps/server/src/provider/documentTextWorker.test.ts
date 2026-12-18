@@ -701,3 +701,25 @@ it("keeps raised and lowered numbers in Excel attachments", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("reads IPython JSON display values instead of the placeholder in notebook text", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ipynb-json-"));
+  try {
+    const path = NodePath.join(folder, "results.ipynb");
+    const plain = "<IPython.core.display.JSON object>";
+    const outputs = [
+      { "text/plain": plain, "application/json": { results: [1, 2] } },
+      { "text/plain": "Better summary", "application/json": { ignored: true } },
+      { "application/json": false },
+    ].map((data) => ({ output_type: "display_data", data, metadata: {} }));
+    await NodeFSP.writeFile(
+      path,
+      JSON.stringify({ cells: [{ cell_type: "code", source: "display(results)", outputs }] }),
+    );
+    const extracted = await extractDocumentText(path, ".ipynb");
+    expect(extracted).toContain('{"results":[1,2]}\nBetter summary\nfalse');
+    expect(extracted).not.toContain(plain);
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
