@@ -11,18 +11,21 @@ interface Move extends Pointer {
 // Pens that dispatched their own pointerdown are real contacts, never a mouse press's moves.
 const pressedPens = new Set<number>();
 
-if (typeof document !== "undefined") {
+/** Records pen contacts in a document; a thread pop-out's must be tracked as well as this page's. */
+export function trackPenPresses(doc: Document) {
   const lift = (event: PointerEvent) => pressedPens.delete(event.pointerId);
-  document.addEventListener(
+  doc.addEventListener(
     "pointerdown",
     (event) => {
       if (event.pointerType === "pen") pressedPens.add(event.pointerId);
     },
     { capture: true },
   );
-  document.addEventListener("pointerup", lift, { capture: true });
-  document.addEventListener("pointercancel", lift, { capture: true });
+  doc.addEventListener("pointerup", lift, { capture: true });
+  doc.addEventListener("pointercancel", lift, { capture: true });
 }
+
+if (typeof document !== "undefined") trackPenPresses(document);
 
 /**
  * Whether a move belongs to the press. WSLg's X11 reports a mouse press and release as `mouse` but
