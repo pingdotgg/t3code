@@ -15,6 +15,13 @@ describe("resolveFileLinkPath", () => {
     expect(resolveFileLinkPath(cwd, path)).toBe(expected);
     expect(fileRoutePathSegments(expected).join("/")).toBe(expected);
   });
+
+  it("resolves a ../ link above the workspace root like web, but not above /", () => {
+    expect(resolveFileLinkPath("/repo/apps/web", "../../packages/shared/src/x.ts")).toBe(
+      "/repo/packages/shared/src/x.ts",
+    );
+    expect(resolveFileLinkPath("/repo/apps/web", "../../../../x.ts")).toBeNull();
+  });
 });
 
 describe("resolveMarkdownFileLinkPath", () => {

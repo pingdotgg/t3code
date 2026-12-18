@@ -133,7 +133,15 @@ function McpServerForm({
     setAttempted(true);
     if (removed || draftProblem(draft, taken) !== undefined) return;
     const name = draft.name.trim();
-    const config = configOf(draft, mode.kind === "edit" ? mode.config : undefined);
+    // An import is off only when every agent that names it has it switched off.
+    const config = configOf(
+      draft,
+      mode.kind === "edit"
+        ? mode.config
+        : mode.kind === "import"
+          ? { enabled: mode.server.sources.some((source) => source.disabled !== true) }
+          : undefined,
+    );
     setSaving(true);
     setFailure(null);
     // T3's sign-in belongs to the server's address: a new one would strand the old grant, out of

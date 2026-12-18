@@ -1,4 +1,5 @@
 import type { PreviewAnnotationPoint, PreviewAnnotationRect } from "@t3tools/contracts";
+import { resolveEventKeys } from "./keybindingMatching.ts";
 import {
   addStrokePoint,
   openStrokePath,
@@ -20,7 +21,9 @@ export const DRAWING_ICONS = {
   redo: "m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h2",
 };
 
-const shortcuts = new Map<string, DrawingTool>([
+const shortcuts = new Map<string, DrawingTool | "select" | "marquee">([
+  ["v", "select"],
+  ["m", "marquee"],
   ["d", "draw"],
   ["a", "arrow"],
   ["r", "rectangle"],
@@ -29,14 +32,19 @@ const shortcuts = new Map<string, DrawingTool>([
 ]);
 export function drawingShortcut(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229 || event.altKey) return;
-  const key = event.key.toLowerCase();
+  if (!/^\p{L}$/u.test(event.key)) return;
+  const keys = resolveEventKeys(event);
   if (event.metaKey || event.ctrlKey) {
     if (event.metaKey && event.ctrlKey) return;
-    if (key === "z") return event.shiftKey ? "redo" : "undo";
-    if (key === "y" && event.ctrlKey && !event.shiftKey) return "redo";
+    if (keys.has("z")) return event.shiftKey ? "redo" : "undo";
+    if (keys.has("y") && event.ctrlKey && !event.shiftKey) return "redo";
     return;
   }
-  if (!event.shiftKey) return shortcuts.get(key);
+  if (event.shiftKey) return;
+  for (const key of keys) {
+    const tool = shortcuts.get(key);
+    if (tool) return tool;
+  }
 }
 
 export function drawingHistory<Mark>() {
@@ -89,6 +97,7 @@ export interface LabelDraft {
 export interface ActiveStroke {
   readonly kind: "draw" | "arrow" | "rectangle";
   readonly pointerId: number;
+  readonly pointerType: string;
   readonly color: string;
   readonly width: number;
   readonly geometry: StrokeGeometry;
@@ -212,7 +221,7 @@ export function positionLabel(
 export function beginStroke(
   layer: SVGElement,
   kind: ActiveStroke["kind"],
-  pointerId: number,
+  { pointerId, pointerType }: Pick<PointerEvent, "pointerId" | "pointerType">,
   point: PreviewAnnotationPoint,
   color: string,
   scale = 1,
@@ -226,6 +235,7 @@ export function beginStroke(
   return {
     kind,
     pointerId,
+    pointerType,
     color,
     width,
     geometry: startStroke(point),

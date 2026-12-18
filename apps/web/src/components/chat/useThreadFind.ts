@@ -278,8 +278,7 @@ export function useThreadFind({
       onQueryChange: (query: string) => {
         if (threadKey !== null) setThreadFindQuery(threadKey, query);
       },
-      onNext: () => step(1),
-      onPrevious: () => step(-1),
+      onStep: step,
       onClose: () => {
         if (threadKey !== null) closeThreadFindIn(threadKey);
       },

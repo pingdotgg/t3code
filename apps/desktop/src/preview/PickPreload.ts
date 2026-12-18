@@ -1650,7 +1650,7 @@ function startAnnotation(
     }
     const point = { x: event.clientX, y: event.clientY };
     if (drawing.tool === "marquee") dragStart = point;
-    else drawing.begin(event.pointerId, point);
+    else drawing.begin(event, point);
   };
 
   const onPointerUp = (event: PointerEvent): void => {

@@ -3,6 +3,7 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import {
   escapeAsterisksOutsideMath,
+  markdownMathRanges,
   markdownReferenceDefinitions,
   wordsHast,
   type WordsHastOptions,
@@ -111,6 +112,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
   [
     'Open <a href="docs/safe.md" HREF="/etc/passwd">the guide</a>',
     '<p dir="ltr">Open <a href="docs/safe.md">the guide</a></p>',
+  ],
+  [
+    "<dl><dt>Name</dt><dt>الاسم</dt><dt>العمر</dt><dd>ID</dd><dd>السن</dd><dd>المدينة</dd></dl>",
+    '<dl dir="rtl"><dt>Name</dt><dt>الاسم</dt><dt>العمر</dt><dd>ID</dd><dd>السن</dd><dd>المدينة</dd></dl>',
   ],
 ];
 
@@ -455,6 +460,56 @@ describe("wordsHast", () => {
       expect(userHtml).toBe(expected);
       expect(userHtml).toBe(wordsHtml(source, { extensions: { userMessage: true } }));
     }
+  });
+
+  it.each([
+    "Edit [$verify-pr](/skills/verify-pr/SKILL.md:6) and [$fixup-external](/skills/fixup-external/SKILL.md:6).",
+    "Pay $5 for [page.ts](src/(app)/$id/page.ts).",
+    "Pay $5 for [\\_app.$id.tsx](/repo/_app.%24id.tsx).",
+    "Open [route.$org.{-$tab}.tsx](/repo/route.$org.{-$tab}.tsx).",
+    "Open [$org-$repo.ts](/repo/%24org-%24repo.ts:6).",
+    "| Skill | Route |\n| --- | --- |\n| [$deploy](/deploy/SKILL.md) | [page.ts](/r/$id/page.ts) |",
+  ])("keeps links identical with math on or off in %s", (source) => {
+    const plain = wordsHtml(source);
+    expect(plain).toContain("<a href=");
+    expect(wordsHtml(source, { math: true })).toBe(plain);
+    expect(markdownMathRanges(source)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "Pay $5 for [routes/$id/[slug].tsx](/r/routes/$id/[slug].tsx).",
+      '<a href="/r/routes/$id/%5Bslug%5D.tsx">routes/$id/[slug].tsx</a>',
+    ],
+    [
+      "Pay $5 for [src/$org/[draft(v2].md](<src/$org/[draft(v2].md>).",
+      '<a href="src/$org/%5Bdraft(v2%5D.md">src/$org/[draft(v2].md</a>',
+    ],
+  ])("preserves the nested file link in %s", (source, link) => {
+    const html = wordsHtml(source, { math: true });
+    expect(html).toContain(link);
+    expect(html).toBe(wordsHtml(source));
+    expect(markdownMathRanges(source)).toEqual([]);
+  });
+
+  it("keeps a long inline file link after a price", () => {
+    const path = `src/$org/${"segment/".repeat(150)}page.ts`;
+    const source = `Pay $5 for [${path}](${path})`;
+    expect(wordsHtml(source, { math: true })).toContain(`Pay $5 for <a href="${path}">${path}</a>`);
+    expect(markdownMathRanges(source)).toEqual([]);
+  });
+
+  it("preserves linked and adjacent formulas after a price and a file link", () => {
+    const source =
+      "Pay $5 for [$org-$repo.ts](/r/$org-$repo.ts), then see [$[0,1)$](/r/$id.ts) and $[a,b](x)$.";
+    const html = wordsHtml(source, { math: true });
+    expect(html).toContain('<a href="/r/$org-$repo.ts">$org-$repo.ts</a>');
+    expect(html).toContain('<a href="/r/$id.ts">');
+    expect(html.match(/<svg /g)).toHaveLength(2);
+    expect(markdownMathRanges(source).map(({ start, end }) => source.slice(start, end))).toEqual([
+      "$[0,1)$",
+      "$[a,b](x)$",
+    ]);
   });
 
   it("keeps prose direction separate from inline math", () => {

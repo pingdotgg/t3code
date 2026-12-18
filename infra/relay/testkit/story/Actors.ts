@@ -195,13 +195,14 @@ export const reap = (
           }
           result = yield* Fiber.join(fiber);
         }
-        state.lastSweep = result;
-        if (expected !== undefined && !Match.partial(expected, result)) {
+        const released = yield* state.ctx.drainTunnelReleaseQueue().pipe(Effect.orDie);
+        state.lastSweep = { ...result, ...released };
+        if (expected !== undefined && !Match.partial(expected, state.lastSweep)) {
           return yield* Runner.failStep({
             label: "reaper sweep",
             message: "reaper sweep result did not match",
             expected: Match.summarize(expected),
-            actual: Match.summarize(result),
+            actual: Match.summarize(state.lastSweep),
           });
         }
       }),

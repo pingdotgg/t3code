@@ -33,6 +33,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { ZoomableImageNaturalSize } from "./ZoomableImage";
+import { isPressMove } from "~/lib/pressPointer";
 
 function DrawingIcon({ name }: { readonly name: keyof typeof DRAWING_ICONS }) {
   return (
@@ -267,7 +268,7 @@ export function ImageAnnotationOverlay({
     const targetTag = isElementOfAnyWindow(event.target) ? event.target.tagName : null;
     if (targetTag === "INPUT") return;
     const shortcut = drawingShortcut(event);
-    if (shortcut) {
+    if (shortcut && shortcut !== "select" && shortcut !== "marquee") {
       event.preventDefault();
       if (shortcut === "undo" || shortcut === "redo") stepHistory(shortcut);
       else selectTool(shortcut);
@@ -331,20 +332,13 @@ export function ImageAnnotationOverlay({
     const layer = liveLayerRef.current;
     if (!layer) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    activeStrokeRef.current = beginStroke(
-      layer,
-      tool,
-      event.pointerId,
-      { x, y },
-      resolveColor(color),
-      scale,
-    );
+    activeStrokeRef.current = beginStroke(layer, tool, event, { x, y }, resolveColor(color), scale);
     onStatusChange({ dirty: true, saving });
   };
 
   const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
     const active = activeStrokeRef.current;
-    if (active?.pointerId === event.pointerId) moveStroke(active, toViewPoint(event), naturalSize);
+    if (active && isPressMove(active, event)) moveStroke(active, toViewPoint(event), naturalSize);
   };
 
   const finishStroke = (event: PointerEvent<SVGSVGElement>) => {

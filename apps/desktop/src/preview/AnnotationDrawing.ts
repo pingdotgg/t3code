@@ -251,10 +251,7 @@ export function createAnnotationDrawing(options: {
       }
       const shortcut = drawingShortcut(event);
       if (shortcut === "undo" || shortcut === "redo") step(shortcut);
-      else if (shortcut) choose(shortcut);
-      else if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
-      else if (event.key === "v" && buttons.has("select")) choose("select");
-      else if (event.key === "m") choose("marquee");
+      else if (shortcut && buttons.has(shortcut)) choose(shortcut);
       else return false;
       return true;
     },
@@ -268,7 +265,7 @@ export function createAnnotationDrawing(options: {
       commit(history.present.filter((_, candidate) => candidate !== index));
       return true;
     },
-    begin(pointerId: number, point: PreviewAnnotationPoint) {
+    begin(event: PointerEvent, point: PreviewAnnotationPoint) {
       finishLabel(true);
       if (tool === "text") {
         draft = {
@@ -288,7 +285,7 @@ export function createAnnotationDrawing(options: {
         active = beginStroke(
           svg,
           tool,
-          pointerId,
+          event,
           point,
           color === PRIMARY_COLOR ? options.primary() : color,
         );
