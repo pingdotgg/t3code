@@ -8391,6 +8391,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* Ref.get(pendingBackgroundTasksByNativeThread),
             nativeThreadId,
           );
+          // The process took its background commands along; no task_notification will end their tails.
+          yield* Effect.forEach(roster.keys(), stopTaskOutputTailOfTask, { discard: true });
           const hadRoster = roster.size > 0;
           const remembered = (yield* Ref.get(lastProviderThreadByNativeThread)).get(nativeThreadId);
           const hadPersistedRoster = (remembered?.pendingBackgroundTasks?.length ?? 0) > 0;
@@ -12499,11 +12501,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly replayed?: boolean;
         }) {
           const liveQuery = yield* Ref.get(queryContext);
+          const message = input.message;
+          // Before the replaced-query check: a replaced process's task still ends its tail here.
+          if (message.type === "system" && message.subtype === "task_notification") {
+            yield* stopTaskOutputTailOfTask(message.task_id);
+          }
           if (liveQuery?.query !== input.query) {
             return;
           }
 
-          const message = input.message;
           if (message.type === "prompt_suggestion") {
             // Arrives after `result`; offer it only while the completed turn is still the latest.
             // A continuation can settle from buffered frames first, so its suggestion may be a user turn's.
@@ -12526,9 +12532,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               });
             }
             return;
-          }
-          if (message.type === "system" && message.subtype === "task_notification") {
-            yield* stopTaskOutputTailOfTask(message.task_id);
           }
           // Track before routing: idle-wake Monitors report tasks before replaying their tool calls.
           yield* trackClaudeMonitorCalls(message);
