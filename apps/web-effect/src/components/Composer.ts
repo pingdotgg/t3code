@@ -113,6 +113,9 @@ import {
 } from "lucide";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Exit from "effect/Exit";
+import * as Redacted from "effect/Redacted";
+import * as ThreadApi from "../services/ThreadApi.ts";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -366,6 +369,22 @@ import {
 } from "./composer/environmentMentions.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewComments.ts";
+import {
+  appendPendingKeys,
+  type DetectedKey,
+  DraftPendingKeys,
+  hasDuplicateKeyNames,
+  type PendingKey,
+  PendingKeys,
+  samePendingKey,
+} from "./composer/pendingKeys.ts";
+import { PastedSecretChip } from "./composer/PastedSecretChip.ts";
+import { fillPendingSecretRequest, secretRequestScope } from "./thread/secretRequestFill.ts";
+import {
+  detectPastedSecrets,
+  pastedSecretReference,
+  pastedSecretReferenceFiles,
+} from "@t3tools/client-runtime/secret-request";
 import { LazyPullRequestLinkCard } from "./pullRequest/lazyPullRequestLinkCard.ts";
 import { LazyThreadChipCard } from "./thread/lazyThreadChipCard.ts";
 import { addRemark, appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
@@ -502,6 +521,45 @@ class ReadSkillText extends Command.Service<ReadSkillText>()("t3/ComposerReadSki
               onFailure: () => ComposerMessage.ReadSkillText({ instructions: null }),
             }),
           );
+    }),
+  );
+}
+
+/**
+ * apps/web's saveKeys: each pending key goes to the server's secret files in turn, stopping at the
+ * first it does not keep. The failure is not reported further: its cause can quote the key.
+ */
+class StorePendingKeys extends Command.Service<StorePendingKeys>()("t3/ComposerStorePendingKeys", {
+  args: {
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    owner: Schema.String,
+    keys: PendingKeys,
+  },
+  success: ComposerMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const route = yield* environmentRouter<ThreadApi.ThreadApi>();
+      return ({ environmentId, threadId, owner, keys }) =>
+        Effect.gen(function* () {
+          const saved: Array<{ readonly key: PendingKey; readonly file: string }> = [];
+          for (const key of keys) {
+            const stored = yield* route
+              .effect(
+                environmentId,
+                Effect.flatMap(ThreadApi.ThreadApi, (api) =>
+                  api.storePastedSecret({ threadId, value: Redacted.value(key.value) }),
+                ),
+              )
+              .pipe(Effect.exit);
+            if (Exit.isFailure(stored)) {
+              return ComposerMessage.StoredKeys({ owner, saved, failed: true });
+            }
+            saved.push({ key, file: stored.value.file });
+          }
+          return ComposerMessage.StoredKeys({ owner, saved, failed: false });
+        });
     }),
   );
 }
@@ -1870,6 +1928,8 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
       return ComposerMessage.PastedTooLarge({ reason: event.reason });
     case "PastedUnreadyImage":
       return ComposerMessage.PastedUnreadyImage();
+    case "PastedSecrets":
+      return ComposerMessage.PastedSecrets({ keys: [...event.keys] });
     case "PastedContext":
       return ComposerMessage.PastedContext({
         text: event.text,
@@ -2219,8 +2279,11 @@ const sendBlockReason = (
   props: ComposerProps,
   /** Files the draft lost, which the footer gets apart from the prompt text. */
   reattachCount: number,
+  /** The draft's pending keys' reason, from `pendingKeysBlockReason`. */
+  keysBlock: string | null,
 ) =>
   props.sendDisabledReason ??
+  keysBlock ??
   projectCloneSendBlockReason(model.projectClone) ??
   reattachBlockReason(reattachCount);
 
@@ -2665,6 +2728,7 @@ const promptEditorArgs = (
     records: draftContextRecords(model, props.environmentId, reviewComments),
   },
   appFormattingChords: appFormattingChords(model, props),
+  secretPaste: secretPasteOf(props),
   submitRequest: model.pendingSend?.seq ?? 0,
 });
 
@@ -3007,6 +3071,43 @@ function AttachButton(
   });
 }
 
+/** apps/web's PastedSecretChips: each pending key's chip, a repeated name marked. */
+function PendingKeyChips(
+  h: Html.H<ComposerMessage>,
+  keys: PendingKeys,
+  draft: string,
+  busy: boolean,
+) {
+  const savedNames = savedKeyNames(draft);
+  const takenNames = [...savedNames, ...keys.map((key) => key.name)];
+  const seen = new Set(savedNames);
+  return h.div
+    .key("pending-keys")
+    .class("flex flex-wrap gap-1.5 pt-2")
+    .children(
+      keys.map((item) => {
+        const duplicate = seen.has(item.name);
+        seen.add(item.name);
+        return PastedSecretChip(h, {
+          key: `pending-key:${item.id}`,
+          props: { item, duplicate, takenNames, busy },
+          onEmit: (event) => {
+            switch (event._tag) {
+              case "Removed":
+                return ComposerMessage.PressedRemoveKey({ id: item.id });
+              case "PastedAsIs":
+                return ComposerMessage.PressedPasteKeyAsIs({ id: item.id });
+              case "Renamed":
+                return ComposerMessage.RenamedKey({ id: item.id, name: event.name });
+              case "Replaced":
+                return ComposerMessage.PressedReplaceKey({ id: item.id });
+            }
+          },
+        });
+      }),
+    );
+}
+
 /**
  * apps/web's collapsed mobile prompt row: the prompt (or its placeholder) in one line, which
  * opens the composer, beside Send, or Stop while a turn runs with nothing to send.
@@ -3034,7 +3135,8 @@ function RestingRow(
     props.isRunning ||
     props.isSending ||
     held ||
-    sendBlockReason(model, props, lostFiles(model).length) !== null ||
+    // The prompt never rests while pending keys wait, so they never hold this row's send.
+    sendBlockReason(model, props, lostFiles(model).length, null) !== null ||
     noProvider ||
     model.notices.connection !== null ||
     (!hasContent && !showResume);
@@ -3231,6 +3333,11 @@ function ComposerFooter(
   resting: boolean,
   /** The modes the provider cannot run in this folder, from the server. */
   runtimeModeLimits: ReadonlyArray<ProviderRuntimeModeLimit>,
+  /** Why the draft's pending keys hold its send, from `pendingKeysBlockReason`. */
+  keysBlock: string | null,
+  /** The draft's pending keys, which Secure key / Secure all stores. */
+  pendingKeyCount: number,
+  secureKeysDisabled: boolean,
   ...inputs: ReadonlyArray<unknown>
 ) {
   const model = footerModelFrom(inputs);
@@ -3251,7 +3358,7 @@ function ComposerFooter(
   // Settings can enable a provider when the catalog lists any; with none, there is nothing to set up.
   const setupAvailable = noProvider && enabledProviders(model.catalog).length > 0;
   const runtimeMode = effectiveRuntimeMode(model, props);
-  const sendBlock = sendBlockReason(model, props, reattachCount);
+  const sendBlock = sendBlockReason(model, props, reattachCount, keysBlock);
   // apps/web: the environment's connection is down, so nothing can be sent.
   const environmentUnavailable = model.notices.connection !== null;
   // apps/web holds a send while its images are prepared.
@@ -3509,6 +3616,17 @@ function ComposerFooter(
               model.catalog === null ? undefined : model.catalog.fileAttachmentMaxBytes,
             ) !== null &&
             h.div.class("me-2").children(AttachButton(h, model, m)),
+          pendingKeyCount > 0 &&
+            Button(h, {
+              type: "button",
+              size: "xs",
+              disabled: secureKeysDisabled,
+              onPress: ComposerMessage.PressedSecureKeys(),
+            }).children(
+              pendingKeyCount === 1
+                ? m(msg("Secure key"))
+                : m(msg`Secure all (${{ count: pendingKeyCount }})`),
+            ),
           h.div
             .attr("data-chat-composer-actions", "right")
             .class("relative flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2")
@@ -4497,6 +4615,7 @@ type ComposerStep = Component.Update<
   readonly queries: ComposerDataResults;
   readonly reads: {
     readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
+    readonly pendingKeys: PendingKeys;
     readonly feedback: ReadonlyArray<CodexFeedbackSubmission>;
     readonly uploads: QueuedAttachmentUploadStates;
     readonly heldFailures: ReadonlyArray<HeldSendFailure>;
@@ -4540,6 +4659,11 @@ const ComposerDef = Html.component({
     uploads: {
       owner: AttachmentUploads.DraftUploads,
       select: (_model, props) => uploadOwner(props),
+    },
+    // apps/web's pending keys, which outlive a remount but are never saved with the draft.
+    pendingKeys: {
+      owner: DraftPendingKeys,
+      select: (_model, props) => pendingKeysOwner(props),
     },
     // A draft without a storage key holds no comments; "" is that empty member.
     reviewComments: {
@@ -6217,6 +6341,10 @@ const pasteAttachLimit = (
 /** apps/web's pasteTextAtEnd: a paste from outside the prompt goes at its end, folded when long. */
 const pasteAtEnd = ($: ComposerStep, m: Messages, text: string, asText: boolean) => {
   if (text.length === 0) return $.model;
+  if (!asText) {
+    const taken = takeKeysPastedAtEnd($, m, text);
+    if (taken !== null) return taken;
+  }
   const end = $.model.draft.length;
   switch (
     pasteDecision({
@@ -6238,6 +6366,230 @@ const pasteAtEnd = ($: ComposerStep, m: Messages, text: string, asText: boolean)
       return writeDraft($, next, next.length, { placeCaret: true });
     }
   }
+};
+
+/** The thread pasted keys are kept for: the composer's, or the draft's minted one. */
+const secretThreadOf = (props: ComposerProps) => props.threadId ?? props.previewFiles?.threadId;
+
+/** apps/web's canStorePastedSecrets and the secret request a lone pasted key can fill. */
+const secretPasteOf = (props: ComposerProps) => {
+  const threadId = secretThreadOf(props);
+  const operate = props.previewFiles?.operate === true && threadId !== undefined;
+  return {
+    store: operate && props.storesPastedSecrets === true,
+    requestScope: operate ? secretRequestScope(props.environmentId, threadId) : null,
+  };
+};
+
+const pendingKeysOwner = (props: ComposerProps) => storageKeyOf(props) ?? "";
+
+const savedKeyNames = (text: string) => pastedSecretReferenceFiles(text).map((ref) => ref.name);
+
+const DUPLICATE_KEYS_BLOCK = msg("Resolve duplicate key names before sending.");
+const PENDING_KEYS_BLOCK = msg("Secure or remove pending keys before sending.");
+
+/** apps/web's attachmentBlockReason for pending keys. */
+const pendingKeysBlockReason = (keys: PendingKeys, draft: string) =>
+  keys.length === 0
+    ? null
+    : hasDuplicateKeyNames(keys, savedKeyNames(draft))
+      ? DUPLICATE_KEYS_BLOCK
+      : PENDING_KEYS_BLOCK;
+
+const setPendingKeys = ($: ComposerStep, next: PendingKeys) =>
+  DraftPendingKeys.set(pendingKeysOwner($.props), next);
+
+/** apps/web's offerToStorePastedSecret toast while a question needs its options picked first. */
+const keysNeedSelection = ($: ComposerStep) => {
+  const question = openQuestion($.model, $.props);
+  return (
+    question !== null &&
+    question.question.multiSelect === true &&
+    question.question.required === true &&
+    question.question.minSelections !== undefined
+  );
+};
+
+const keysNeedSelectionToast = (m: Messages) =>
+  Toast.add({
+    id: "composer-pending-keys-need-selection",
+    variant: "info",
+    title: m(
+      msg(
+        "This answer requires a selection. Review the pasted keys in your draft after answering.",
+      ),
+    ),
+  });
+
+/**
+ * apps/web's offerToStorePastedSecret: keys join the draft's list, out of its text, and `rest`
+ * (the paste without them) goes at the end of the draft.
+ */
+const addPastedKeys = (
+  $: ComposerStep,
+  keys: ReadonlyArray<DetectedKey>,
+  rest: string,
+  m: Messages,
+) => {
+  const step = (
+    rest ? appendWithBoundary($, rest) : writeDraft($, $.model.draft, $.model.draft.length, {})
+  ).run(setPendingKeys($, appendPendingKeys($.reads.pendingKeys, keys)));
+  return keysNeedSelection($) ? step.send(Toast.Owner, keysNeedSelectionToast(m)) : step;
+};
+
+/** A paste from outside the prompt: keys leave it as for a paste into it; null when it holds none. */
+const takeKeysPastedAtEnd = ($: ComposerStep, m: Messages, text: string) => {
+  const detected = detectPastedSecrets(text);
+  if (detected === null) return null;
+  const { store, requestScope } = secretPasteOf($.props);
+  const [first] = detected.secrets;
+  if (
+    requestScope !== null &&
+    first !== undefined &&
+    detected.secrets.length === 1 &&
+    !detected.text &&
+    fillPendingSecretRequest(requestScope, first.value)
+  ) {
+    return $.model;
+  }
+  if (!store) return null;
+  const keys = detected.secrets.map((key) => ({
+    name: key.name,
+    value: Redacted.make(key.value),
+    text: Redacted.make(key.text),
+  }));
+  return addPastedKeys($, keys, detected.text, m).run(focusPrompt());
+};
+
+/** apps/web's insertComposerTextAtEnd with `ensureLeadingBoundary`. */
+const appendWithBoundary = ($: ComposerStep, text: string) => {
+  const draft = $.model.draft;
+  const next = `${draft}${draft.length > 0 && !/\s$/.test(draft) ? " " : ""}${text}`;
+  return writeDraft($, next, next.length, { placeCaret: true });
+};
+
+const pendingKeyMessages = {
+  // A paste into the prompt inserts its own rest.
+  PastedSecrets: ($: ComposerStep, { keys }: { readonly keys: ReadonlyArray<DetectedKey> }) => {
+    const step = $.run(setPendingKeys($, appendPendingKeys($.reads.pendingKeys, keys)));
+    return keysNeedSelection($)
+      ? step.send(Toast.Owner, keysNeedSelectionToast(messagesFor($.reads.i18n.locale)))
+      : step;
+  },
+  PressedRemoveKey: ($: ComposerStep, { id }: { readonly id: number }) =>
+    $.run(
+      setPendingKeys(
+        $,
+        $.reads.pendingKeys.filter((key) => key.id !== id),
+      ),
+    ),
+  PressedPasteKeyAsIs: ($: ComposerStep, { id }: { readonly id: number }) => {
+    const keys = $.reads.pendingKeys;
+    const item = keys.find((key) => key.id === id);
+    if (item === undefined) return $.model;
+    return appendWithBoundary($, Redacted.value(item.text)).run(
+      setPendingKeys(
+        $,
+        keys.filter((key) => key.id !== id),
+      ),
+    );
+  },
+  RenamedKey: ($: ComposerStep, { id, name }: { readonly id: number; readonly name: string }) =>
+    $.run(
+      setPendingKeys(
+        $,
+        $.reads.pendingKeys.map((key) => (key.id === id ? { ...key, name } : key)),
+      ),
+    ),
+  // The saved reference, or the earlier pending key, of the same name gives way to this one.
+  PressedReplaceKey: ($: ComposerStep, { id }: { readonly id: number }) => {
+    const keys = $.reads.pendingKeys;
+    const item = keys.find((key) => key.id === id);
+    if (item === undefined) return $.model;
+    const saved = pastedSecretReferenceFiles($.model.draft).find((ref) => ref.name === item.name);
+    if (saved !== undefined) {
+      const next = $.model.draft.slice(0, saved.start) + $.model.draft.slice(saved.end);
+      return writeDraft($, next, saved.start, { placeCaret: true });
+    }
+    const original = keys.find((key) => key.name === item.name);
+    return original !== undefined && original.id !== id
+      ? $.run(
+          setPendingKeys(
+            $,
+            keys.filter((key) => key.id !== original.id),
+          ),
+        )
+      : $.model;
+  },
+  PressedSecureKeys: ($: ComposerStep) => {
+    const keys = $.reads.pendingKeys;
+    const threadId = secretThreadOf($.props);
+    if (
+      keys.length === 0 ||
+      threadId === undefined ||
+      $.model.securingKeys ||
+      !secretPasteOf($.props).store ||
+      hasDuplicateKeyNames(keys, savedKeyNames($.model.draft))
+    ) {
+      return $.model;
+    }
+    return $.evolve({ securingKeys: true }).run(
+      StorePendingKeys.make({
+        environmentId: $.props.environmentId,
+        threadId,
+        owner: pendingKeysOwner($.props),
+        keys,
+      }),
+    );
+  },
+  StoredKeys: (
+    $: ComposerStep,
+    {
+      owner,
+      saved,
+      failed,
+    }: {
+      readonly owner: string;
+      readonly saved: ReadonlyArray<{ readonly key: PendingKey; readonly file: string }>;
+      readonly failed: boolean;
+    },
+  ) => {
+    // The draft moved on (another draft, a renamed or removed key): nothing lands.
+    const current = $.reads.pendingKeys;
+    if (
+      owner !== pendingKeysOwner($.props) ||
+      saved.some(({ key }) => !current.some((entry) => samePendingKey(entry, key)))
+    ) {
+      return $.evolve({ securingKeys: false });
+    }
+    const live = new Set(savedKeyNames($.model.draft));
+    const ready = saved.filter(({ key }) => !live.has(key.name));
+    const inserted = new Set(ready.map(({ key }) => key.id));
+    const step =
+      ready.length === 0
+        ? $.evolve({ securingKeys: false })
+        : appendWithBoundary(
+            $,
+            `${ready.map(({ key, file }) => pastedSecretReference(key.name, file)).join(" ")} `,
+          )
+            .evolve({ securingKeys: false })
+            .run(
+              setPendingKeys(
+                $,
+                current.filter((key) => !inserted.has(key.id)),
+              ),
+            );
+    return failed
+      ? step.send(
+          Toast.Owner,
+          Toast.add({
+            id: "composer-secure-keys-failed",
+            variant: "error",
+            title: messagesFor($.reads.i18n.locale)(msg("Could not secure all keys. Try again.")),
+          }),
+        )
+      : step;
+  },
 };
 
 /** A desktop capture's upload, which lands as soon as it finishes. */
@@ -7350,7 +7702,16 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
           }),
         );
   }
-  if (sendBlockReason($.model, $.props, lostFiles($.model).length) !== null) return $.model;
+  if (
+    sendBlockReason(
+      $.model,
+      $.props,
+      lostFiles($.model).length,
+      pendingKeysBlockReason($.reads.pendingKeys, $.model.draft),
+    ) !== null
+  ) {
+    return $.model;
+  }
   // apps/web: sending retries failed uploads first, once, and never sends without them.
   const failed = $.model.pending.filter((entry) => entry.status === "failed");
   // apps/web's held send: the draft clears now and the message goes once its files land, even
@@ -8316,6 +8677,7 @@ export const ComposerNoDeps = ComposerDef.make({
       voiceSetup: null,
       stash: [],
       stashPulse: 0,
+      securingKeys: false,
       dragActive: false,
       historyIndex: null,
       historyLoading: null,
@@ -8904,6 +9266,7 @@ export const ComposerNoDeps = ComposerDef.make({
     PastedLongText: ($, { text, selection }) =>
       attachLongPaste($, messagesFor($.reads.i18n.locale), text, selection),
     PastedTooLarge: ($, { reason }) => pasteTooLarge($, messagesFor($.reads.i18n.locale), reason),
+    ...pendingKeyMessages,
     PastedUnreadyImage: ($) =>
       $.evolve({
         uploadError: messagesFor($.reads.i18n.locale)(
@@ -11219,8 +11582,11 @@ export const ComposerNoDeps = ComposerDef.make({
         : contextDetailsOf(model, h.reads.reviewComments, model.contextDetails.contextId);
     // apps/web's isComposerCollapsedMobile: a question, an open panel or popover, or a multi-line
     // prompt keeps it open.
+    const pendingKeys = h.reads.pendingKeys;
+    const keysBlock = pendingKeysBlockReason(pendingKeys, model.draft);
     const resting =
       model.mobileViewport &&
+      pendingKeys.length === 0 &&
       props.forceExpandedOnMobile !== true &&
       !model.composerFocused &&
       !promptText.includes("\n") &&
@@ -11604,6 +11970,8 @@ export const ComposerNoDeps = ComposerDef.make({
                                 ),
                           ),
                     ),
+                    pendingKeys.length > 0 &&
+                      PendingKeyChips(h, pendingKeys, model.draft, model.securingKeys),
                     contextDetails !== null &&
                       model.contextDetails !== null &&
                       h.span
@@ -11696,6 +12064,11 @@ export const ComposerNoDeps = ComposerDef.make({
                   isClaudeUltrathinkPrompt(model.draft),
                   resting && !voiceShown(model),
                   Option.getOrElse(AsyncResult.value(h.queries.runtimeModeLimits), () => NO_LIMITS),
+                  keysBlock,
+                  h.reads.pendingKeys.length,
+                  keysBlock === DUPLICATE_KEYS_BLOCK ||
+                    !secretPasteOf(props).store ||
+                    model.securingKeys,
                   ...footerInputs(model),
                 ),
               ),
@@ -11750,6 +12123,7 @@ export const Composer = ComposerNoDeps.pipe(
       ForgetUploads.layer,
       ReadDraftImage.layer,
       ReadSkillText.layer,
+      StorePendingKeys.layer,
       LoadComposerState.layer,
       PersistDraft.layer,
       SaveStash.layer,

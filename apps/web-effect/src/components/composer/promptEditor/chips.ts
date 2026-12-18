@@ -6,6 +6,7 @@ import type {
   EnvironmentMachineKind,
   PullRequestContextMetadata,
 } from "@t3tools/contracts";
+import { secretRequestPrivacyNote } from "@t3tools/client-runtime/secret-request";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { textDirection } from "@t3tools/shared/textDirection";
@@ -16,6 +17,7 @@ import {
   Film,
   createElement,
   File as FileIcon,
+  Lock,
   Image as ImageIcon,
   MessageCircle,
   MessagesSquare,
@@ -144,6 +146,7 @@ export interface ChipContext {
 
 export const CHIP_NODE_NAMES = [
   "composer-mention",
+  "composer-secret",
   "composer-skill",
   "composer-model",
   "composer-citation",
@@ -289,6 +292,7 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
   let voice: HTMLElement | null = null;
   const drawByName: Record<string, (current: ProseMirrorNode) => HTMLElement> = {
     "composer-mention": drawMention,
+    "composer-secret": drawSecret,
     "composer-skill": drawSkill,
     "composer-model": drawModel,
     "composer-citation": drawCitation,
@@ -313,6 +317,19 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     glyph.setAttribute("style", fileTypeIconStyle(path, 14) ?? "");
     chip.append(glyph, el("span", CHIP_LABEL, fileDisplayName(path)));
     chip.addEventListener("click", () => context.emit({ _tag: "PressedMention", path }));
+    return chip;
+  }
+
+  /** apps/web's SavedSecretChip: a key kept in a file, named but never shown. */
+  function drawSecret(current: ProseMirrorNode): HTMLElement {
+    const chip = chipShell("span", "neutral");
+    chip.title = secretRequestPrivacyNote(
+      { delivery: "file" },
+      messagesFor(context.state().locale),
+    );
+    const lock = icon(Lock);
+    lock.setAttribute("class", "text-success");
+    chip.append(lock, el("span", CHIP_LABEL, String(current.attrs.name ?? "")));
     return chip;
   }
 

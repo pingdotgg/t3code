@@ -1,3 +1,4 @@
+import { storesPastedSecretsOf } from "./composer/pendingKeys.ts";
 import { Command, Component, Mount, Router, Subscription, UiSchema, type View } from "effect/ui";
 import { lastUsedProjectOf } from "./newThread/lastUsedProject.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
@@ -4917,6 +4918,7 @@ export const NewThreadViewNoDeps = Html.component({
                               h.queries.config,
                               true,
                             ),
+                            storesPastedSecrets: storesPastedSecretsOf(h.queries.config),
                           }),
                       modelFallback: modelFallbackOf(model, h.props, facts, h.reads.now),
                       ...draftAutoUpdateEnvironments(model, h.props, h.queries),

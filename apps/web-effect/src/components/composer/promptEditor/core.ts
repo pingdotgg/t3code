@@ -88,6 +88,8 @@ import {
   markAsCompositionReplace,
 } from "@t3tools/client-runtime/composer-editor/undo-grouping";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
+import { detectPastedSecrets } from "@t3tools/client-runtime/secret-request";
+import * as Redacted from "effect/Redacted";
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -101,6 +103,8 @@ import { richTextFormattingChord, type RichTextFormattingChord } from "../../../
 import { clipboardImageNotReady, pasteDecision } from "../attachmentFiles.ts";
 import { copiedContextFragment, type CopyContext, planComposerPaste } from "../contextPaste.ts";
 import { citationBeforeCaret, citationCommentAnchorId } from "./citationAnchor.ts";
+import { fillPendingSecretRequest } from "../../thread/secretRequestFill.ts";
+import type { DetectedKey } from "../pendingKeys.ts";
 import { reconcileControlledValue, type PromptSnapshot } from "./controlledValue.ts";
 import { markdownMathRanges } from "../../../lib/wordsMarkdown.ts";
 import {
@@ -138,6 +142,11 @@ export interface PromptEditorState {
   readonly copyContext: CopyContext;
   /** Mark chords the user's keymap gives an app command here; the editor lets those through. */
   readonly appFormattingChords: ReadonlyArray<RichTextFormattingChord>;
+  /**
+   * apps/web's offerToStorePastedSecret: whether pasted API keys wait as chips to be secured, and
+   * the thread whose open secret request a key pasted alone fills.
+   */
+  readonly secretPaste: { readonly store: boolean; readonly requestScope: string | null };
 }
 
 export type PromptEditorEvent =
@@ -157,6 +166,8 @@ export type PromptEditorEvent =
     }
   /** A pasted image whose bytes have not arrived yet, as a Universal Clipboard photo. */
   | { readonly _tag: "PastedUnreadyImage" }
+  /** API keys taken out of a paste; the rest of it is inserted as usual. */
+  | { readonly _tag: "PastedSecrets"; readonly keys: ReadonlyArray<DetectedKey> }
   /** Long text to attach as a file in place of `selection` (offsets into the value). */
   | {
       readonly _tag: "PastedLongText";
@@ -251,6 +262,12 @@ const chipNodes = (context: ChipContext) => [
     "composer-mention",
     { path: { default: "" }, source: { default: "" } },
     "data-composer-mention",
+    context,
+  ),
+  chipNode(
+    "composer-secret",
+    { name: { default: "" }, source: { default: "" } },
+    "data-composer-secret",
     context,
   ),
   chipNode(
@@ -925,6 +942,7 @@ export function createPromptEditor(
     }
     const tokens = collectComposerPromptInlineTokens(`${text}\n`);
     const isChip = (token: (typeof tokens)[number] | undefined) =>
+      token?.type === "secret" ||
       token?.type === "mention" ||
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
       (token?.type === "model" && isKnownModel(token.instanceId, token.model));
@@ -1004,6 +1022,50 @@ export function createPromptEditor(
       })
       .scrollIntoView()
       .run();
+    return true;
+  };
+
+  /**
+   * apps/web's offerToStorePastedSecret: a key pasted alone fills the thread's open secret
+   * request; otherwise the keys leave the paste as chips and the rest is inserted. False when the
+   * paste holds no key, or keys cannot be kept here, so it pastes as it is.
+   */
+  const takePastedSecrets = (
+    view: EditorView,
+    paste: { readonly text: string; readonly context: ComposerContextClipboardFragment | null },
+    plain: string,
+    selection: { readonly start: number; readonly end: number },
+  ): boolean => {
+    const detected = detectPastedSecrets(plain, paste.text);
+    if (detected === null) return false;
+    const { requestScope, store } = state.secretPaste;
+    const [first] = detected.secrets;
+    if (
+      requestScope !== null &&
+      first !== undefined &&
+      detected.secrets.length === 1 &&
+      !detected.text &&
+      fillPendingSecretRequest(requestScope, first.value)
+    ) {
+      return true;
+    }
+    if (!store) return false;
+    emit({
+      _tag: "PastedSecrets",
+      keys: detected.secrets.map((key) => ({
+        name: key.name,
+        value: Redacted.make(key.value),
+        text: Redacted.make(key.text),
+      })),
+    });
+    const rest = detected.text;
+    if (rest && paste.context !== null && paste.context.records.length > 0) {
+      emit({ _tag: "PastedContext", text: rest, context: paste.context, selection });
+    } else if (rest) {
+      insertClipboardText(view, rest);
+    } else if (!view.state.selection.empty) {
+      view.dispatch(markAsClipboardEdit(view.state.tr.deleteSelection(), "paste"));
+    }
     return true;
   };
 
@@ -1159,6 +1221,11 @@ export function createPromptEditor(
         if (attachFiles) {
           event.preventDefault();
           emit({ _tag: "PastedFiles", files, selection });
+          return true;
+        }
+        if (!asText && takePastedSecrets(view, paste, pastedText(data, true), selection)) {
+          event.preventDefault();
+          if (besideText.length > 0) emit({ _tag: "PastedFiles", files: besideText });
           return true;
         }
         if (besideText.length > 0) emit({ _tag: "PastedFiles", files: besideText });

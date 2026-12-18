@@ -31,6 +31,7 @@ import {
   UploadedAttachment,
 } from "../../model.ts";
 import { HeldSendFailure } from "./heldSends.ts";
+import { PendingKey } from "./pendingKeys.ts";
 import { QuestionDraft } from "../../domain/composer/pendingQuestion.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { PullRequestHandoff } from "../pullRequest/pullRequestHandoff.ts";
@@ -194,6 +195,11 @@ export const ComposerProps = Schema.Struct({
   autoFocus: Schema.optional(Schema.Boolean),
   /** Why sending is blocked, shown in place of the send action. */
   sendDisabledReason: Schema.optional(Schema.String),
+  /**
+   * The server keeps pasted API keys in files (`pastedSecretFiles`): a paste holding one waits as
+   * a chip to be secured. Only with `previewFiles.operate` and a thread to keep them for.
+   */
+  storesPastedSecrets: Schema.optional(Schema.Boolean),
   /**
    * With a `threadId`, the composer dispatches sends itself (provider options, queue or steer,
    * fresh sessions, side chats, compaction) instead of emitting `SubmittedPrompt`.
@@ -722,6 +728,8 @@ export const ComposerModel = Schema.Struct({
   stash: Schema.Array(StashEntry),
   /** Bumped per stash; the stash badge replays its pulse for each new value. 0: never pulsed. */
   stashPulse: Schema.Number,
+  /** Secure key / Secure all is storing the draft's pending keys. */
+  securingKeys: Schema.Boolean,
   dragActive: Schema.Boolean,
   historyIndex: Schema.NullOr(Schema.Number),
   /** The older page recall asked for, and how many prompts it had already gone back past. */
@@ -991,6 +999,27 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PastedTooLarge: { reason: Schema.Literals(["message", "attachment"]) },
   /** A pasted image whose bytes have not arrived yet, as a Universal Clipboard photo. */
   PastedUnreadyImage: {},
+  /** API keys a paste held, which wait as chips until secured, removed or pasted as is. */
+  PastedSecrets: {
+    keys: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        value: Schema.Redacted(Schema.String),
+        text: Schema.Redacted(Schema.String),
+      }),
+    ),
+  },
+  PressedRemoveKey: { id: Schema.Number },
+  PressedPasteKeyAsIs: { id: Schema.Number },
+  RenamedKey: { id: Schema.Number, name: Schema.String },
+  PressedReplaceKey: { id: Schema.Number },
+  PressedSecureKeys: {},
+  /** The keys the server kept, in order, up to the first it did not. */
+  StoredKeys: {
+    owner: Schema.String,
+    saved: Schema.Array(Schema.Struct({ key: PendingKey, file: Schema.String })),
+    failed: Schema.Boolean,
+  },
   /** Text a T3 copy made, with the records its chips name, pasted in place of `selection`. */
   PastedContext: {
     text: Schema.String,

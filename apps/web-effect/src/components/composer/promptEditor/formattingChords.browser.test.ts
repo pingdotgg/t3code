@@ -21,6 +21,7 @@ const stateFor = (
   pasteAttachLimit: null,
   copyContext: { environmentId: EnvironmentId.make("env"), threadId: null, records: [] },
   appFormattingChords,
+  secretPaste: { store: false, requestScope: null },
 });
 
 /** Selects the whole draft, presses the chord, and reports the draft and whether it was claimed. */

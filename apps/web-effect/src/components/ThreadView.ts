@@ -1,3 +1,4 @@
+import { storesPastedSecretsOf } from "./composer/pendingKeys.ts";
 import { bidiTitle } from "../lib/bidi.ts";
 import {
   type ChatAttachment,
@@ -4959,6 +4960,7 @@ const ThreadViewBase = Html.component({
                               h.queries.config,
                               snapshot !== null,
                             ),
+                            storesPastedSecrets: storesPastedSecretsOf(h.queries.config),
                             threadId: h.props.threadId,
                             environmentId: h.props.environmentId,
                             cwd: h.props.cwd,

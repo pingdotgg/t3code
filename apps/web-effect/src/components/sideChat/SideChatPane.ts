@@ -1,3 +1,4 @@
+import { storesPastedSecretsOf } from "../composer/pendingKeys.ts";
 import {
   AssistantCitation,
   AuthOrchestrationOperateScope,
@@ -1389,6 +1390,7 @@ const SideChatPaneBase = Html.component({
                   h.queries.config,
                   true,
                 ),
+                storesPastedSecrets: storesPastedSecretsOf(h.queries.config),
                 ...(props.embedded === true
                   ? {}
                   : { sideChatDisabledReason: m(msg("Side chats cannot start side chats.")) }),

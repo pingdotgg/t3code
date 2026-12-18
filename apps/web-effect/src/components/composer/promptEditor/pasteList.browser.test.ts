@@ -1,7 +1,9 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 
-import { createPromptEditor, type PromptEditorState } from "./core.ts";
+import * as Redacted from "effect/Redacted";
+
+import { createPromptEditor, type PromptEditorEvent, type PromptEditorState } from "./core.ts";
 
 const stateFor = (value: string): PromptEditorState => ({
   draftKey: "paste-list",
@@ -18,6 +20,7 @@ const stateFor = (value: string): PromptEditorState => ({
   pasteAttachLimit: null,
   copyContext: { environmentId: EnvironmentId.make("env"), threadId: null, records: [] },
   appFormattingChords: [],
+  secretPaste: { store: false, requestScope: null },
 });
 
 const pasteAt = (value: string, cursor: number, pasted: string) => {
@@ -89,4 +92,48 @@ it("leaves an unused Escape in the prompt to app commands such as stopping a tur
     controller.destroy();
     host.remove();
   }
+});
+
+const OPENROUTER_KEY = `sk-or-v1-${"0123456789abcdef".repeat(4)}`;
+
+const pasteKeys = (pasted: string, secretPaste: PromptEditorState["secretPaste"]) => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const events: Array<PromptEditorEvent> = [];
+  const controller = createPromptEditor(
+    host,
+    { ...stateFor(""), secretPaste },
+    (event) => void events.push(event),
+  );
+  try {
+    controller.focusAt(0);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", pasted);
+    host
+      .querySelector("[contenteditable]")
+      ?.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+    const keys = events.flatMap((event) => (event._tag === "PastedSecrets" ? event.keys : []));
+    return { value: controller.current().value, keys };
+  } finally {
+    controller.destroy();
+    host.remove();
+  }
+};
+
+it("takes a pasted API key out of the text and keeps the other lines, as apps/web", () => {
+  const { value, keys } = pasteKeys(`Use this key\n${OPENROUTER_KEY}`, {
+    store: true,
+    requestScope: null,
+  });
+  assert.strictEqual(value, "Use this key\n");
+  assert.deepStrictEqual(
+    keys.map((key) => [key.name, Redacted.value(key.value)]),
+    [["OPENROUTER_API_KEY", OPENROUTER_KEY]],
+  );
+});
+
+it("pastes a key as text where the server keeps no pasted keys, as apps/web", () => {
+  const { value, keys } = pasteKeys(OPENROUTER_KEY, { store: false, requestScope: null });
+  assert.strictEqual(value, OPENROUTER_KEY);
+  assert.deepStrictEqual(keys, []);
 });

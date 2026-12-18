@@ -26,6 +26,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -88,6 +90,7 @@ import * as AttachmentUploadsFixtures from "./services/AttachmentUploads.test-fi
 import { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
+import type * as ThreadApi from "./services/ThreadApi.ts";
 import * as LinkedEnvironmentsFixtures from "./services/LinkedEnvironments.test-fixtures.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 
@@ -3113,4 +3116,62 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect(
+  "Secure key stores a pasted key and puts only its file reference in the draft, as apps/web",
+  () => {
+    const key = `sk-or-v1-${"0123456789abcdef".repeat(4)}`;
+    return Effect.gen(function* () {
+      const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(HostedComposer, {
+          ...threadComposerProps,
+          previewFiles: {
+            threadId: ThreadId.make("thread-1"),
+            offered: false,
+            operate: true,
+            ready: true,
+          },
+          storesPastedSecrets: true,
+        });
+        yield* play.mounted(MountPromptEditor, edited("Use it"));
+        yield* play.mounted(MountPromptEditor, {
+          _tag: "PastedSecrets",
+          keys: [
+            { name: "OPENROUTER_API_KEY", value: Redacted.make(key), text: Redacted.make(key) },
+          ],
+        });
+        yield* play.expect(HtmlLocator.role("button", { name: "OPENROUTER_API_KEY" })).toExist();
+        yield* play
+          .expect(
+            HtmlLocator.role("button", { name: "Secure or remove pending keys before sending." }),
+          )
+          .toBeDisabled();
+        yield* play.click(HtmlLocator.role("button", { name: "Secure key" }));
+        yield* play.expect(HtmlLocator.role("button", { name: "Secure key" })).toBeAbsent();
+        yield* play
+          .expect(
+            Locator.text(
+              `Use it OPENROUTER_API_KEY (saved in \`/state/secrets/files/${"1".padStart(32, "0")}\`; read it inside commands and never print it)`,
+            ),
+          )
+          .toExist();
+        yield* play.expect(Locator.text(key)).toBeAbsent();
+        assert.deepStrictEqual(yield* Ref.get(calls), [
+          { _tag: "storePastedSecret", threadId: ThreadId.make("thread-1") },
+        ]);
+      }).pipe(
+        Effect.provide(
+          LayersFixtures.makeTestWith(
+            { url: "/threads/thread-1" },
+            Layer.mergeAll(
+              ComposerApiFixtures.makeMemory({}),
+              ThreadApiFixtures.makeMemory({ calls }),
+            ),
+          ),
+        ),
+      );
+    });
+  },
 );
