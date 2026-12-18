@@ -1627,10 +1627,9 @@ export const layer = Layer.effect(
           const [row] = yield* getRows(task.id);
           const current = row === undefined ? null : yield* decodeRow(row, origin);
           const scheduleSource = current ?? task;
-          // Run now normally starts a fresh interval, but an edit during dispatch set a new slot.
+          // An unscheduled run starts a fresh interval, unless an edit during dispatch saved a new slot.
           const keepIntervalSlot =
-            trigger === "scheduled" ||
-            (trigger === "manual" && !isSameSchedule(active.schedule, scheduleSource.schedule));
+            trigger === "scheduled" || !isSameSchedule(active.schedule, scheduleSource.schedule);
           // A save that pointed the task at another thread mid-run is not refused by this move.
           const movedOff = moved && scheduleSource.threadId === active.threadId;
           const completed: ScheduledTask = {
