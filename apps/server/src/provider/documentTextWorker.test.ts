@@ -436,6 +436,10 @@ it("preserves MathML fractions in EPUB attachments", async () => {
           '<p>Length: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt></math>.</p>' +
           '<p>Side: <math xmlns="http://www.w3.org/1998/Math/MathML"><mroot><mn>125</mn><mn>3</mn></mroot></math>.</p>' +
           '<p>Sequence: <math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>a</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>a</mi><mi>i</mi></msub><mo>+</mo><mn>1</mn></math>.</p>' +
+          '<p>Series: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+          "<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mn>234</mn></munderover><mi>i</mi>" +
+          "<mo>+</mo><munder><mo>∏</mo><mi>k</mi></munder><mover><mi>x</mi><mo>→</mo></mover>" +
+          '<mo>+</mo><mover accent="TRUE"><mo>∫</mo><mo>¯</mo></mover></math>.</p>' +
           '<p>Terms: <math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>x</mi><msup><mi>i</mi><mn>2</mn></msup></msub></math>.</p>' +
           "</body></html>",
       }),
@@ -457,6 +461,7 @@ it("preserves MathML fractions in EPUB attachments", async () => {
     expect(extracted).toContain("Length: 2 sqrt(x+1).");
     expect(extracted).toContain("Side: root[3](125).");
     expect(extracted).toContain("Sequence: a_(i+1)=a_i+1.");
+    expect(extracted).toContain("Series: ∑_(i=1)^234 i+∏_k x→+∫¯.");
     expect(extracted).toContain("Terms: x_i^2+x_(i^2).");
     expect(extracted).not.toContain("\\frac{1}{2}");
   } finally {
