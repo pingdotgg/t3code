@@ -27,6 +27,14 @@ const ATX_HEADING_PATTERN =
 const SETEXT_UNDERLINE_PATTERN =
   /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/;
 
+interface OpenFenceScanState {
+  /** Scanned prefix of the open fence from `prefix.length` through its last `\n`. */
+  readonly tailPrefix: string;
+  readonly fence: string;
+  readonly info: string;
+  readonly bodyOffset: number;
+}
+
 // The finished blocks of a streamed reply, so the next chunk only rescans from the last block start.
 interface StreamBlockCheckpoint {
   readonly prefix: string;
@@ -34,6 +42,7 @@ interface StreamBlockCheckpoint {
   readonly headingKeys: ReadonlySet<string>;
   readonly hadFormattedHeading: boolean;
   readonly mayHaveHtml: boolean;
+  readonly openFence: OpenFenceScanState | null;
 }
 
 const MAX_CACHED_STREAMS = 8;
@@ -43,6 +52,15 @@ const EMPTY_HEADING_KEYS: ReadonlySet<string> = new Set();
 const streamCheckpoints: Array<StreamBlockCheckpoint> = [];
 let cachedPrefixChars = 0;
 
+export interface OpenCodeFenceTail {
+  /** Opening fence marker, e.g. "```" or "~~~". */
+  readonly fence: string;
+  /** Info string on the opening line after the fence marker. */
+  readonly info: string;
+  /** Character offset within `tail` where the code body begins (after the opening `\n`). */
+  readonly bodyOffset: number;
+}
+
 export interface MarkdownStreamBlocks {
   /** Completed prefix blocks; keeps its array identity across ticks until another block closes. */
   readonly finished: ReadonlyArray<string>;
@@ -50,21 +68,32 @@ export interface MarkdownStreamBlocks {
   readonly finishedLength: number;
   /** The active tail block still receiving streamed text. */
   readonly tail: string;
+  /** Present when `tail` is a column-0 unclosed code fence with a complete opening line. */
+  readonly openCodeFence?: OpenCodeFenceTail | undefined;
+}
+
+function checkpointSize(checkpoint: StreamBlockCheckpoint): number {
+  return checkpoint.prefix.length + (checkpoint.openFence?.tailPrefix.length ?? 0);
 }
 
 function saveStreamCheckpoint(replacedIndex: number, next: StreamBlockCheckpoint) {
   if (replacedIndex !== -1) {
-    cachedPrefixChars -= streamCheckpoints.splice(replacedIndex, 1)[0]!.prefix.length;
+    cachedPrefixChars -= checkpointSize(streamCheckpoints.splice(replacedIndex, 1)[0]!);
   }
-  if (next.prefix.length > MAX_CACHED_PREFIX_CHARS) return;
+  const stored =
+    checkpointSize(next) > MAX_CACHED_PREFIX_CHARS && next.openFence !== null
+      ? { ...next, openFence: null }
+      : next;
+  const size = checkpointSize(stored);
+  if (size === 0 || size > MAX_CACHED_PREFIX_CHARS) return;
   while (
     streamCheckpoints.length >= MAX_CACHED_STREAMS ||
-    cachedPrefixChars + next.prefix.length > MAX_CACHED_PREFIX_CHARS
+    cachedPrefixChars + size > MAX_CACHED_PREFIX_CHARS
   ) {
-    cachedPrefixChars -= streamCheckpoints.shift()!.prefix.length;
+    cachedPrefixChars -= checkpointSize(streamCheckpoints.shift()!);
   }
-  streamCheckpoints.push(next);
-  cachedPrefixChars += next.prefix.length;
+  streamCheckpoints.push(stored);
+  cachedPrefixChars += size;
 }
 
 // An odd run of backslashes escapes one backtick of an opening run; a closing run is never escaped.
@@ -113,6 +142,9 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   const hasFences = source.includes("```") || source.includes("~~~");
   let fence: string | null = null;
   let fenceIndent = 0;
+  let openFenceBlockStart = -1;
+  let openFenceInfo = "";
+  let openFenceBodyOffset = 0;
   let list: "item" | "fence" | null = null;
   let afterBlankLine = false;
   let insightIndent: string | null = null;
@@ -233,7 +265,22 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       // The renderer skips an opener that isn't a quote's first line and may open this one instead.
       else if (insightOpener !== undefined && insightOpener !== insightIndent) return null;
       fence = opener ?? null;
-      if (opener) fenceIndent = line.indexOf(opener);
+      if (opener) {
+        fenceIndent = line.indexOf(opener);
+        if (
+          fenceIndent === 0 &&
+          insightIndent === null &&
+          list === null &&
+          lineStart === blockStart &&
+          lineStart + line.length < source.length
+        ) {
+          openFenceBlockStart = blockStart;
+          openFenceInfo = line.slice(opener.length);
+          openFenceBodyOffset = line.length + 1;
+        } else {
+          openFenceBlockStart = -1;
+        }
+      }
     }
     if (!isFencedCode && line.includes("<")) {
       if (HTML_BLOCK_PATTERN.test(line)) return null;
@@ -254,6 +301,25 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   // Raw HTML can supply its own ids, which renumber the slugs the formatted headings were given.
   if (hadFormattedHeading && mayHaveHtml) return null;
   const tail = blockStart === 0 ? source : source.slice(blockStart);
+  const openCodeFence: OpenCodeFenceTail | undefined =
+    fence !== null &&
+    fenceIndent === 0 &&
+    insightIndent === null &&
+    list === null &&
+    openFenceBlockStart === blockStart &&
+    openFenceBodyOffset > 0 &&
+    !tail.includes("\0")
+      ? { fence, info: openFenceInfo, bodyOffset: openFenceBodyOffset }
+      : undefined;
+  const openFenceState: OpenFenceScanState | null =
+    openCodeFence !== undefined
+      ? {
+          tailPrefix: tail.slice(0, tail.lastIndexOf("\n") + 1),
+          fence: openCodeFence.fence,
+          info: openCodeFence.info,
+          bodyOffset: openCodeFence.bodyOffset,
+        }
+      : null;
 
   if (checkpointStart > 0 && finishedBlocks !== null) {
     const clonedHeadingKeys = getClonedHeadingKeys();
@@ -269,19 +335,101 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       headingKeys: clonedHeadingKeys ?? base?.headingKeys ?? EMPTY_HEADING_KEYS,
       hadFormattedHeading: checkpointHadFormattedHeading,
       mayHaveHtml: checkpointMayHaveHtml,
+      openFence: openFenceState,
     };
     return {
-      blocks: { finished: finishedBlocks, finishedLength: newBlockStart, tail },
+      blocks: {
+        finished: finishedBlocks,
+        finishedLength: newBlockStart,
+        tail,
+        ...(openCodeFence !== undefined ? { openCodeFence } : {}),
+      },
       checkpoint,
     };
   }
+  const checkpoint: StreamBlockCheckpoint | null =
+    openFenceState !== null
+      ? {
+          prefix: base?.prefix ?? "",
+          finishedBlocks: base?.finishedBlocks ?? EMPTY_FINISHED_BLOCKS,
+          headingKeys: base?.headingKeys ?? EMPTY_HEADING_KEYS,
+          hadFormattedHeading: base?.hadFormattedHeading ?? false,
+          mayHaveHtml: base?.mayHaveHtml ?? false,
+          openFence: openFenceState,
+        }
+      : base;
   return {
     blocks: {
       finished: base?.finishedBlocks ?? EMPTY_FINISHED_BLOCKS,
       finishedLength: startOffset,
       tail,
+      ...(openCodeFence !== undefined ? { openCodeFence } : {}),
     },
-    checkpoint: base,
+    checkpoint,
+  };
+}
+
+function tryExtendOpenFence(text: string, matched: StreamBlockCheckpoint): ScanResult | null {
+  const open = matched.openFence;
+  if (open === null) return null;
+  const startOffset = matched.prefix.length;
+  const scannedEnd = startOffset + open.tailPrefix.length;
+  if (
+    text.length < scannedEnd ||
+    open.tailPrefix.length === 0 ||
+    text.charCodeAt(startOffset) !== open.tailPrefix.charCodeAt(0) ||
+    text.charCodeAt(scannedEnd - 1) !== open.tailPrefix.charCodeAt(open.tailPrefix.length - 1) ||
+    text.slice(startOffset, scannedEnd) !== open.tailPrefix
+  ) {
+    return null;
+  }
+  const delta = text.slice(scannedEnd);
+  if (
+    delta.includes("\r") ||
+    delta.includes("\0") ||
+    delta.includes("]:") ||
+    DOCUMENT_WIDE_SYNTAX.test(delta) ||
+    REFERENCE_DEFINITION_PATTERN.test(delta)
+  ) {
+    return null;
+  }
+  if (delta.includes(open.fence)) {
+    for (const line of delta.split("\n")) {
+      if (!line.includes(open.fence)) continue;
+      const match = FENCE_PATTERN.exec(line);
+      if (
+        match &&
+        /^ {0,3}$/.test(match[1]!) &&
+        match[2]!.startsWith(open.fence) &&
+        BLANK_LINE_PATTERN.test(line.slice(match[0].length))
+      ) {
+        return null;
+      }
+    }
+  }
+  const lastNewline = delta.lastIndexOf("\n");
+  const checkpoint =
+    lastNewline === -1
+      ? matched
+      : {
+          ...matched,
+          openFence: {
+            ...open,
+            tailPrefix: text.slice(startOffset, scannedEnd + lastNewline + 1),
+          },
+        };
+  return {
+    blocks: {
+      finished: matched.finishedBlocks,
+      finishedLength: startOffset,
+      tail: startOffset === 0 ? text : text.slice(startOffset),
+      openCodeFence: {
+        fence: open.fence,
+        info: open.info,
+        bodyOffset: open.bodyOffset,
+      },
+    },
+    checkpoint,
   };
 }
 
@@ -290,9 +438,25 @@ function findMatchingCheckpoint(text: string): number {
   let bestIndex = -1;
   let bestLength = 0;
   for (let index = streamCheckpoints.length - 1; index >= 0; index--) {
-    const { prefix } = streamCheckpoints[index]!;
+    const { prefix, openFence } = streamCheckpoints[index]!;
+    if (prefix.length === 0) {
+      if (
+        openFence !== null &&
+        openFence.tailPrefix.length > bestLength &&
+        text.length >= openFence.tailPrefix.length &&
+        text.charCodeAt(0) === openFence.tailPrefix.charCodeAt(0) &&
+        text.charCodeAt(openFence.tailPrefix.length - 1) ===
+          openFence.tailPrefix.charCodeAt(openFence.tailPrefix.length - 1) &&
+        text.slice(0, openFence.tailPrefix.length) === openFence.tailPrefix
+      ) {
+        bestIndex = index;
+        bestLength = openFence.tailPrefix.length;
+      }
+      continue;
+    }
+    const effectiveLength = prefix.length + (openFence?.tailPrefix.length ?? 0);
     if (
-      prefix.length > bestLength &&
+      effectiveLength > bestLength &&
       text.length > prefix.length &&
       text.charCodeAt(0) === prefix.charCodeAt(0) &&
       text.charCodeAt(prefix.length - 1) === prefix.charCodeAt(prefix.length - 1) &&
@@ -307,7 +471,7 @@ function findMatchingCheckpoint(text: string): number {
         !firstLine.startsWith("\ufeff")
       ) {
         bestIndex = index;
-        bestLength = prefix.length;
+        bestLength = effectiveLength;
       }
     }
   }
@@ -321,7 +485,9 @@ function findMatchingCheckpoint(text: string): number {
 export function splitMarkdownStreamBlocks(text: string): MarkdownStreamBlocks | null {
   const matchIndex = findMatchingCheckpoint(text);
   const matched = matchIndex === -1 ? null : streamCheckpoints[matchIndex]!;
-  const result = scanMarkdownBlocks(text, matched);
+  const result =
+    (matched !== null ? tryExtendOpenFence(text, matched) : null) ??
+    scanMarkdownBlocks(text, matched);
   if (result === null) return null;
   if (result.checkpoint !== null && result.checkpoint !== matched) {
     saveStreamCheckpoint(matchIndex, result.checkpoint);

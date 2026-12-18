@@ -171,7 +171,7 @@ export function MarkdownCodeBlock({
   const wrapped = wrapOverride ?? defaultWrapped;
   const wrapLabel = wrapped ? gt`Disable line wrap` : gt`Wrap lines`;
   const copyLabel = copied ? gt`Copied` : gt`Copy code`;
-  const command = code.trim();
+  const command = onRunShellCommand !== undefined && !isStreaming ? code.trim() : "";
   const canRun =
     onRunShellCommand !== undefined &&
     !isStreaming &&
@@ -286,11 +286,11 @@ export function SuspenseShikiCodeBlock({
   const [hasStreamed, setHasStreamed] = useState(isStreaming);
   if (isStreaming && !hasStreamed) setHasStreamed(true);
   const language = highlighterLanguageOf(extractFenceLanguage(className));
-  const cacheKey = createHighlightCacheKey(code, language, themeName);
+  const cacheKey = isStreaming ? null : createHighlightCacheKey(code, language, themeName);
   // Once lines are mounted individually, keep that renderer when streaming
   // finishes so switching to cached HTML cannot clear an existing selection.
   const cachedHighlightedHtml =
-    !isStreaming && !hasStreamed ? highlightedCodeCache.get(cacheKey) : null;
+    cacheKey !== null && !hasStreamed ? highlightedCodeCache.get(cacheKey) : null;
 
   if (cachedHighlightedHtml != null) {
     return (
@@ -317,7 +317,7 @@ interface UncachedShikiCodeBlockProps {
   code: string;
   language: string;
   themeName: DiffThemeName;
-  cacheKey: string;
+  cacheKey: string | null;
   isStreaming: boolean;
   preserveLines: boolean;
 }
@@ -354,7 +354,7 @@ function UncachedShikiCodeBlock({
       }
     })();
     // A finished block is cached for the next mount; a streaming one is still changing.
-    if (!isStreaming) {
+    if (!isStreaming && cacheKey !== null) {
       const highlightedHtml = typeof result === "string" ? result : toHtml(result);
       highlightedCodeCache.set(
         cacheKey,

@@ -140,6 +140,32 @@ describe("splitMarkdownBlocks", () => {
     },
   );
 
+  it("tracks a streaming open code fence incrementally until it closes", () => {
+    const prefix = "# Heading\n\nIntro paragraph.\n\n";
+    const open1 = '```ts title="app.ts"\nconst a = 1;\n';
+    const open2 = `${open1}const b = 2;\nconst c = "<tag>";`;
+    const first = splitMarkdownStreamBlocks(prefix + open1);
+    const second = splitMarkdownStreamBlocks(prefix + open2);
+    expect(first?.finished).toEqual(["# Heading\n\n", "Intro paragraph.\n\n"]);
+    expect(first?.openCodeFence).toEqual({
+      fence: "```",
+      info: 'ts title="app.ts"',
+      bodyOffset: '```ts title="app.ts"\n'.length,
+    });
+    expect(second?.finished).toBe(first?.finished);
+    expect(second?.openCodeFence).toEqual(first?.openCodeFence);
+    expect(second?.tail).toBe(open2);
+
+    const closed = splitMarkdownStreamBlocks(`${prefix + open2}\n\`\`\`\n\nDone.`);
+    expect(closed?.openCodeFence).toBeUndefined();
+    expect(closed?.finished).toEqual([
+      "# Heading\n\n",
+      "Intro paragraph.\n\n",
+      `${open2}\n\`\`\`\n\n`,
+    ]);
+    expect(closed?.tail).toBe("Done.");
+  });
+
   it.each(["[ref]\n\n[ref]: /later", "<details>\n\nbody\n\n</details>", "$$\na\n\nb\n$$"])(
     "keeps text with document-wide syntax whole: %j",
     (text) => {

@@ -777,6 +777,54 @@ describe("ChatMarkdown streaming", () => {
     expect(checkboxes()[1]).toBe(original);
     expect(checkboxes()[1]!.checked).toBe(false);
   });
+
+  it("keeps finished blocks mounted and toggles exact task offsets while streaming", async () => {
+    setup();
+    let currentText = "# Plan\n\n- [ ] First task\n\nIntro paragraph.\n\n- [ ] Second";
+    let streaming = true;
+    let rerender: (next: ReactElement) => Promise<void> = async () => {};
+    const message = (text: string, isStreaming: boolean): ReactElement => (
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text={text}
+        streamingId="task-stream"
+        isStreaming={isStreaming}
+        onTaskListChange={({ markerOffset, checked }) => {
+          currentText = setMarkdownTaskChecked(text, markerOffset, checked);
+          void rerender(message(currentText, streaming));
+        }}
+      />
+    );
+    await using rendered = await render(message(currentText, true));
+    rerender = rendered.rerender;
+    const { container } = rendered;
+    const checkboxes = () => container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    const firstHeading = container.querySelector("h1");
+    const firstCheckbox = checkboxes()[0]!;
+
+    currentText =
+      "# Plan\n\n- [ ] First task\n\nIntro paragraph.\n\n- [ ] Second task\n- [ ] Third task";
+    await rerender(message(currentText, true));
+    expect(container.querySelector("h1")).toBe(firstHeading);
+    expect(checkboxes()[0]).toBe(firstCheckbox);
+
+    // Toggle a task in the streaming tail block.
+    await act(async () => checkboxes()[2]!.click());
+    expect(currentText).toBe(
+      "# Plan\n\n- [ ] First task\n\nIntro paragraph.\n\n- [ ] Second task\n- [x] Third task",
+    );
+    await vi.waitFor(() => expect(checkboxes()[2]!.checked).toBe(true));
+
+    // Finish streaming (blocks stay split) and toggle a task in an earlier finished block.
+    streaming = false;
+    await rerender(message(currentText, false));
+    expect(container.querySelector("h1")).toBe(firstHeading);
+    await act(async () => checkboxes()[0]!.click());
+    expect(currentText).toBe(
+      "# Plan\n\n- [x] First task\n\nIntro paragraph.\n\n- [ ] Second task\n- [x] Third task",
+    );
+    await vi.waitFor(() => expect(checkboxes()[0]!.checked).toBe(true));
+  });
 });
 
 describe("ChatMarkdown workspace file opens", () => {

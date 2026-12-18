@@ -229,7 +229,11 @@ import {
 import type { Element as HastElement } from "hast";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import { splitMarkdownStreamBlocks, type MarkdownStreamBlocks } from "./chat/markdownStreamBlocks";
+import {
+  splitMarkdownStreamBlocks,
+  type MarkdownStreamBlocks,
+  type OpenCodeFenceTail,
+} from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
@@ -547,6 +551,10 @@ interface PrefixTextFlags {
 
 const EMPTY_STRINGS: ReadonlyArray<string> = [];
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const EMPTY_BLOCK_FILE_LINK_SOURCES: BlockFileLinkSources = {
+  hrefs: EMPTY_STRINGS,
+  spans: EMPTY_STRINGS,
+};
 const EMPTY_PREFIX_FILE_LINK_SOURCES: PrefixFileLinkSources = {
   hrefs: EMPTY_STRING_SET,
   spans: EMPTY_STRING_SET,
@@ -684,7 +692,11 @@ function fileLinkSourcesKey(
     homeDirectory,
   );
   // The tail block still grows; caching each of its prefixes would only fill the cache.
-  const tailSources = blockFileLinkSources(streamingBlocks.tail, cwd, imageBaseDir, homeDirectory);
+  // An open code fence contains only code, never markdown links or inline code spans.
+  const tailSources =
+    streamingBlocks.openCodeFence !== undefined
+      ? EMPTY_BLOCK_FILE_LINK_SOURCES
+      : blockFileLinkSources(streamingBlocks.tail, cwd, imageBaseDir, homeDirectory);
   let hasNewHref = false;
   for (let index = 0; index < tailSources.hrefs.length; index += 1) {
     if (!prefix.hrefs.has(tailSources.hrefs[index]!)) {
@@ -937,7 +949,8 @@ function useChatMarkdownState(
     environmentId !== null &&
     (resolvedStreamingBlocks !== null
       ? getPrefixTextFlags(resolvedStreamingBlocks.finished).mayHaveIssueLink ||
-        mayContainStandaloneIssueLink(resolvedStreamingBlocks.tail)
+        (resolvedStreamingBlocks.openCodeFence === undefined &&
+          mayContainStandaloneIssueLink(resolvedStreamingBlocks.tail))
       : mayContainStandaloneIssueLink(text));
   const issueTrackers =
     useEnvironmentQuery(
@@ -1431,6 +1444,7 @@ const ChatMarkdownRendererContext = React.createContext<
 
 // Isolate streamed source text from the renderer context; only offset-based renderers need it.
 const ChatMarkdownTextContext = React.createContext("");
+const ChatMarkdownOffsetContext = React.createContext(0);
 
 // A quote card is a block. These say nothing else shares its paragraph or list item on that side.
 const LIST_MARKER = String.raw`(?:[-*+]|\d+[.)])[ \t]+`;
@@ -1585,7 +1599,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
   input: function MarkdownInput({ node, type, checked, disabled: _disabled, ...props }) {
     const gt = useGT();
     const { onTaskListChange } = use(ChatMarkdownRendererContext);
-    const markerOffset = node?.position?.start.offset;
+    const sourceOffset = use(ChatMarkdownOffsetContext);
+    const localOffset = node?.position?.start.offset;
+    const markerOffset = localOffset !== undefined ? sourceOffset + localOffset : undefined;
     if (type !== "checkbox" || !onTaskListChange || markerOffset === undefined) {
       return (
         <input
@@ -2515,15 +2531,17 @@ const MarkdownSource = memo(function MarkdownSource({
   offset,
   markdown,
   cache,
+  openCodeFence,
 }: {
   text: string;
   offset: number;
   markdown: WordsHastOptions;
   /** The text will not change again; streamed text would only fill the cache with prefixes. */
   cache: boolean;
+  openCodeFence?: OpenCodeFenceTail | undefined;
 }) {
   const render = markdownRenderer(markdown);
-  const entry = render.parse(text, offset);
+  const entry = render.parse(text, offset, openCodeFence);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Caching during render would make React Compiler rebuild the element when `cache` flips.
   useEffect(() => {
     if (cache) render.remember(entry);
@@ -2531,9 +2549,11 @@ const MarkdownSource = memo(function MarkdownSource({
   const islandState = use(ChatMarkdownRendererContext);
   return (
     <ChatMarkdownTextContext value={text}>
-      {islandState
-        ? renderHastWithIslands(entry.tree, markdownIslandOptions(islandState))
-        : render.element(entry)}
+      <ChatMarkdownOffsetContext value={offset}>
+        {islandState
+          ? renderHastWithIslands(entry.tree, markdownIslandOptions(islandState))
+          : render.element(entry)}
+      </ChatMarkdownOffsetContext>
     </ChatMarkdownTextContext>
   );
 });
@@ -2600,10 +2620,8 @@ function ChatMarkdown({
   useEffect(() => {
     if (isStreaming && streamingId !== undefined) shownStreamingIds.add(streamingId);
   }, [isStreaming, streamingId]);
-  // Streaming re-renders only the last block; offsets for task edits, and extensions that read
-  // the whole message, need the whole text.
-  const canSplitStreamingBlocks =
-    keepBlocks && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange;
+  // Streaming re-renders only the last block; extensions that read the whole message need the whole text.
+  const canSplitStreamingBlocks = keepBlocks && !inline && extensions === NO_EXTENSIONS;
   const streamingBlocks = canSplitStreamingBlocks ? splitMarkdownStreamBlocks(text) : null;
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
     useChatMarkdownState(
@@ -2622,7 +2640,8 @@ function ChatMarkdown({
       renderInsights &&
       (streamingBlocks !== null
         ? getPrefixTextFlags(streamingBlocks.finished).hasInsight ||
-          streamingBlocks.tail.includes("★ Insight")
+          (streamingBlocks.openCodeFence === undefined &&
+            streamingBlocks.tail.includes("★ Insight"))
         : text.includes("★ Insight")),
   });
   const sources =
@@ -2645,6 +2664,7 @@ function ChatMarkdown({
             markdown={markdown}
             // Every block before the last is finished, so its parse can be reused.
             cache={!props.isStreaming}
+            openCodeFence={props.isStreaming ? streamingBlocks.openCodeFence : undefined}
           />,
         ];
 
