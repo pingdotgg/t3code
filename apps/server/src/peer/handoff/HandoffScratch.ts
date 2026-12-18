@@ -106,39 +106,46 @@ export const unpack = Effect.fn("HandoffScratch.unpack")(function* (file: string
     code: "invalid_request",
     message: "The No project folder could not be unpacked safely.",
   });
-  yield* Effect.tryPromise({
-    try: () =>
-      Tar.extract({
-        file,
-        cwd,
-        strict: true,
-        preserveOwner: false,
-        maxDecompressionRatio: 1,
-        filter: (name, entry) => {
-          const relative = name.replace(/^\.\//, "").replace(/\/$/, "");
-          if (name === "./" && "type" in entry && entry.type === "Directory") return false;
-          bytes += entry.size;
-          entries++;
-          if (
-            !("type" in entry) ||
-            (entry.type !== "File" && entry.type !== "Directory") ||
-            ((entry.mode ?? 0) & 0o7000) !== 0 ||
-            relative.includes("\\") ||
-            relative.includes(":") ||
-            relative
-              .split("/")
-              .some(
-                (part) => !part || part === "." || part === ".." || part.toLowerCase() === ".git",
-              ) ||
-            entries > MAX_ENTRIES ||
-            bytes > MAX_HANDOFF_BUNDLE_BYTES
-          ) {
-            refused = true;
-          }
-          return !refused;
-        },
-      }),
-    catch: () => invalid,
+  const fs = yield* FileSystem.FileSystem;
+  const archive = yield* fs.readFile(file).pipe(Effect.mapError(() => invalid));
+  // pack always starts with the "./" directory. Reject compression before tar can auto-detect it.
+  if (archive.byteLength > MAX_HANDOFF_BUNDLE_BYTES || archive[0] !== 0x2e || archive[1] !== 0x2f) {
+    return yield* invalid;
+  }
+  yield* Effect.callback<void, OrchestratorMcpFailure>((resume) => {
+    const extractor = Tar.extract({
+      cwd,
+      strict: true,
+      preserveOwner: false,
+      zstd: false,
+      brotli: false,
+      filter: (name, entry) => {
+        const relative = name.replace(/^\.\//, "").replace(/\/$/, "");
+        if (name === "./" && "type" in entry && entry.type === "Directory") return false;
+        bytes += entry.size;
+        entries++;
+        if (
+          !("type" in entry) ||
+          (entry.type !== "File" && entry.type !== "Directory") ||
+          ((entry.mode ?? 0) & 0o7000) !== 0 ||
+          relative.includes("\\") ||
+          relative.includes(":") ||
+          relative
+            .split("/")
+            .some(
+              (part) => !part || part === "." || part === ".." || part.toLowerCase() === ".git",
+            ) ||
+          entries > MAX_ENTRIES ||
+          bytes > MAX_HANDOFF_BUNDLE_BYTES
+        ) {
+          refused = true;
+        }
+        return !refused;
+      },
+    });
+    extractor.on("error", () => resume(Effect.fail(invalid)));
+    extractor.once("close", () => resume(Effect.void));
+    extractor.end(Buffer.from(archive.buffer, archive.byteOffset, archive.byteLength));
   });
   if (refused) return yield* invalid;
 });

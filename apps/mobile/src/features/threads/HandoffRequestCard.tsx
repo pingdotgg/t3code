@@ -120,13 +120,15 @@ function PendingHandoffRequest(props: {
   const target = toLink ?? chosen;
   const suggestedProject =
     target?.environmentId === item.environmentId ? item.projectId : undefined;
-  const selectionRequired =
+  const needsProject =
     suggestedProject === undefined &&
-    (toLink !== undefined ? "linking" : chosen?.projectSelectionRequired === true);
+    (toLink !== undefined
+      ? targets.data?.scratch !== true
+      : chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
-    selectionRequired,
+    needsProject,
     busy !== null || !canMove,
     chosen?.projectChoices,
     item.id,
@@ -287,7 +289,7 @@ function PendingHandoffRequest(props: {
         </>
       ) : null}
       {project.picker}
-      {project.needsProject && project.picker === null && project.clone === undefined ? (
+      {needsProject && project.picker === null && project.clone === undefined ? (
         <Text className="font-sans text-xs text-foreground-muted">
           {chosen?.reason ?? gt`No project is available on this machine.`}
         </Text>
@@ -308,7 +310,7 @@ function PendingHandoffRequest(props: {
           outboxWaiting ||
           !canMove ||
           target === undefined ||
-          (project.needsProject && !project.projectId && !project.clone)
+          (needsProject && !project.projectId && !project.clone)
         }
         onPress={() => {
           if (toLink !== undefined) void linkAndMove(toLink);

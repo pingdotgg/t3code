@@ -109,13 +109,15 @@ function PendingHandoffRequest(props: {
   const target = toLink ?? chosen;
   const suggestedProject =
     target?.environmentId === item.environmentId ? item.projectId : undefined;
-  const selectionRequired =
+  const needsProject =
     suggestedProject === undefined &&
-    (toLink !== undefined ? "linking" : chosen?.projectSelectionRequired === true);
+    (toLink !== undefined
+      ? targets.data?.scratch !== true
+      : chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
-    selectionRequired,
+    needsProject,
     submitting || !canMove,
     chosen?.projectChoices,
   );
@@ -251,7 +253,7 @@ function PendingHandoffRequest(props: {
           </div>
         ) : null}
         {project.picker}
-        {project.needsProject && project.picker === null && project.clone === undefined ? (
+        {needsProject && project.picker === null && project.clone === undefined ? (
           <p className="px-1 text-xs text-muted-foreground">
             {chosen?.reason ?? gt`No project is available on this machine.`}
           </p>
@@ -271,7 +273,7 @@ function PendingHandoffRequest(props: {
             disabled={
               disabled ||
               target === undefined ||
-              (project.needsProject && !project.projectId && !project.clone)
+              (needsProject && !project.projectId && !project.clone)
             }
             onClick={() => {
               if (project.clone) project.clone(moveToTarget);

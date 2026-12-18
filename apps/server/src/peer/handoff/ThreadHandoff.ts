@@ -72,7 +72,10 @@ export class ThreadHandoff extends Context.Service<
     /** Where the thread can go: linked environments that can accept the move. */
     readonly options: (
       threadId: ThreadId,
-    ) => Effect.Effect<ReadonlyArray<ThreadHandoffOption>, ThreadHandoffError>;
+    ) => Effect.Effect<
+      { readonly options: ReadonlyArray<ThreadHandoffOption>; readonly scratch: boolean },
+      ThreadHandoffError
+    >;
     /**
      * Shows a card in the calling agent's thread asking its user to move it. Nothing moves
      * until a client answers with `start`; `environmentId` is a suggestion the user may change.
@@ -908,7 +911,7 @@ const make = Effect.gen(function* () {
         notGit &&
         records.thread.worktreePath !== null &&
         (yield* managedFolders.isScratchProject(records.thread.projectId));
-      return yield* Effect.forEach(
+      const options = yield* Effect.forEach(
         listed,
         (link) =>
           Effect.gen(function* () {
@@ -947,6 +950,7 @@ const make = Effect.gen(function* () {
           }),
         { concurrency: 4 },
       );
+      return { options, scratch };
     },
   );
 

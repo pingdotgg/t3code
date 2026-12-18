@@ -139,7 +139,10 @@ const make = Effect.gen(function* () {
             message: "Could not create a No project folder.",
           });
         const undo = fileSystem.remove(folder.value, { recursive: true }).pipe(Effect.ignore);
-        yield* HandoffScratch.unpack(bundlePath, folder.value).pipe(Effect.onError(() => undo));
+        yield* HandoffScratch.unpack(bundlePath, folder.value).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.onError(() => undo),
+        );
         return { worktreePath: folder.value, branch: null, undo };
       }).pipe(Effect.ensuring(cleanupPendingUpload));
     });

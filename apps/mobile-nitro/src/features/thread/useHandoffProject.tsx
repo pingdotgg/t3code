@@ -81,7 +81,7 @@ function ProjectChoiceRow(props: {
 export function useHandoffProject(
   threadRef: ScopedThreadRef,
   targetId: EnvironmentId | undefined,
-  selectionRequired: boolean | "linking",
+  needsProject: boolean,
   disabled: boolean,
   projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
   turnItemId?: TurnItemId,
@@ -94,7 +94,6 @@ export function useHandoffProject(
   const mayClone = useEnvironmentScope(targetId ?? null, AuthSourceControlWriteScope);
   const mayCreate = useEnvironmentScope(targetId ?? null, AuthOrchestrationOperateScope);
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
-  const needsProject = selectionRequired === "linking" ? !source?.isScratch : selectionRequired;
   const synced = needsProject
     ? projects.filter((project) => project.environmentId === targetId)
     : [];
@@ -121,7 +120,6 @@ export function useHandoffProject(
   );
 
   return {
-    needsProject,
     projectId: project?.id,
     clone:
       needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
