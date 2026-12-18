@@ -151,8 +151,60 @@ describe("AddProviderInstanceDialog environment routing", () => {
         driver: "codex",
         enabled: true,
         displayName: "Codex",
-        config: { setupMode: "existing" },
+        config: {
+          setupMode: "existing",
+          homePath: "",
+          shadowHomePath: expect.stringMatching(/^~\/\.codex-t3\/[\da-f-]+$/),
+          launchArgs: '-c cli_auth_credentials_store="file"',
+        },
       },
+    });
+  });
+
+  it("starts a new Codex sign-in with private credentials and the primary session home", async () => {
+    setup();
+    settingsHooks.read.mockReturnValue({
+      providerInstances: {
+        codex: { driver: "codex", enabled: true, config: { homePath: "~/work-codex" } },
+        codex_2: { driver: "codex", enabled: true },
+      },
+    });
+    await using _screen = await render(dialog());
+    await click("Sign in to Codex");
+
+    expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith({
+      operation: "create",
+      instanceId: "codex_3",
+      instance: {
+        driver: "codex",
+        enabled: true,
+        displayName: "Codex",
+        config: {
+          setupMode: "existing",
+          homePath: "~/work-codex",
+          shadowHomePath: expect.stringMatching(/^~\/\.codex-t3\/[\da-f-]+$/),
+          launchArgs: '-c cli_auth_credentials_store="file"',
+        },
+      },
+    });
+    expect(signInStep()?.textContent).toContain("remote-device/codex_3");
+  });
+
+  it("creates a Claude instance with a separate Claude configuration directory", async () => {
+    setup();
+    await using screen = await render(dialog());
+    await screen.getByRole("radio", { name: /Claude/ }).click();
+    await click("Next");
+    await click("Next");
+    await click("Add instance");
+
+    expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith({
+      operation: "create",
+      instanceId: expect.any(String),
+      instance: expect.objectContaining({
+        driver: "claudeAgent",
+        config: { homePath: expect.stringMatching(/^~\/\.claude-t3\/[\da-f-]+$/) },
+      }),
     });
   });
 

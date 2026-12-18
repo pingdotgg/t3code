@@ -15,7 +15,9 @@ If provider status checks time out on a slower machine, set `T3CODE_CODEX_PROBE_
 
 ## Use multiple accounts
 
-Configure multiple CLI logins with a **shadow home** so work and personal accounts can continue the same threads:
+Use **Add provider → Codex → Sign in to Codex** for each account. T3 Code gives each new provider its own credential directory and shares session history with the default Codex provider. In the browser, choose the ChatGPT account you want to connect.
+
+To attach a CLI login you already manage yourself, configure a **shadow home** manually:
 
 ```bash
 mkdir -p ~/.codex_personal

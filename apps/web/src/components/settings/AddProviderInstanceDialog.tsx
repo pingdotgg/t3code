@@ -29,7 +29,7 @@ import {
   usePersistEnvironmentProviderInstanceMutation,
 } from "../../hooks/useSettings";
 
-import { cn } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -390,10 +390,30 @@ export function AddProviderInstanceDialog({
     setHasAttemptedSubmit(true);
     if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
 
+    const primaryCodexConfig = settings.providerInstances[ProviderInstanceId.make("codex")]?.config;
+    const primaryCodexHome =
+      typeof primaryCodexConfig === "object" &&
+      primaryCodexConfig !== null &&
+      "homePath" in primaryCodexConfig &&
+      typeof primaryCodexConfig.homePath === "string"
+        ? primaryCodexConfig.homePath
+        : "";
     const config =
       driver === "codex"
-        ? { ...configByDriver[driver], setupMode: "existing" }
-        : (configByDriver[driver] ?? {});
+        ? {
+            ...configDraft,
+            setupMode: "existing",
+            homePath: configDraft.homePath ?? primaryCodexHome,
+            ...(!configDraft.shadowHomePath && {
+              shadowHomePath: `~/.codex-t3/${randomUUID()}`,
+              launchArgs: [configDraft.launchArgs, '-c cli_auth_credentials_store="file"']
+                .filter(Boolean)
+                .join(" "),
+            }),
+          }
+        : driver === "claudeAgent" && !configDraft.homePath
+          ? { ...configDraft, homePath: `~/.claude-t3/${randomUUID()}` }
+          : configDraft;
     const hasConfig = Object.keys(config).length > 0;
     const normalizedAccentColor = normalizeProviderAccentColor(accentColor);
 
