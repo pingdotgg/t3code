@@ -175,8 +175,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ),
     reviewPullRequest: Schema.optional(
       Schema.String.annotate({
-        description:
-          "PR URL only for a dedicated review thread. Links it and allows auto-settlement on merge.",
+        description: "Dedicated review thread's PR URL; it settles on merge.",
       }),
     ),
     title: TrimmedNonEmptyString,
@@ -187,7 +186,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     workspaceStrategy: Schema.optional(
       ThreadLaunchWorkspaceStrategy.annotate({
         description:
-          "worktree: honor requested baseRef. Otherwise independent work uses remote default (e.g. origin/main), startFromOrigin true, or local default without remote. Stacked/unpublished: local base, startFromOrigin false. root (default): project checkout. New worktrees omit uncommitted edits.",
+          "worktree: from baseRef. Honor a requested base; else independent work: remote/branch (e.g. origin/main), startFromOrigin true; no remote: local default. Stacked/unpublished: local base, startFromOrigin false. existing_worktree: bind worktreePath. root (default): project checkout, not yours. Uncommitted edits not copied.",
       }),
     ),
     message: Schema.optional(
