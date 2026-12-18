@@ -262,28 +262,53 @@ function ProviderVersionUpdateAction(props: {
   readonly problem: string | null;
   readonly stretch: boolean;
   readonly onRun: () => void;
+  readonly onCancel?: (() => void) | undefined;
+  readonly isCancelling?: boolean | undefined;
 }) {
-  const { advisory, isReinstall, isUpdating, progress, problem, stretch, onRun } = props;
+  const {
+    advisory,
+    isReinstall,
+    isUpdating,
+    progress,
+    problem,
+    stretch,
+    onRun,
+    onCancel,
+    isCancelling = false,
+  } = props;
   const gt = useGT();
   return (
     <>
-      <Button
-        type="button"
-        size="xs"
-        variant="outline"
-        className={cn(stretch ? "w-full" : "w-fit")}
-        disabled={isUpdating}
-        onClick={onRun}
-      >
-        {isUpdating ? <Spinner /> : <DownloadIcon />}
-        {isUpdating
-          ? gt`Updating`
-          : advisory.targetVersion
-            ? gt`Install ${{ version: getProviderVersionLabel(advisory.targetVersion) }}`
-            : isReinstall
-              ? gt`Reinstall`
-              : gt`Update now`}
-      </Button>
+      <div className={cn("flex items-center gap-1.5", stretch && "w-full")}>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          className={cn(stretch ? "flex-1" : "w-fit")}
+          disabled={isUpdating}
+          onClick={onRun}
+        >
+          {isUpdating ? <Spinner /> : <DownloadIcon />}
+          {isUpdating
+            ? gt`Updating`
+            : advisory.targetVersion
+              ? gt`Install ${{ version: getProviderVersionLabel(advisory.targetVersion) }}`
+              : isReinstall
+                ? gt`Reinstall`
+                : gt`Update now`}
+        </Button>
+        {isUpdating && onCancel ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost-muted"
+            disabled={isCancelling}
+            onClick={onCancel}
+          >
+            <T>Cancel</T>
+          </Button>
+        ) : null}
+      </div>
       {progress || problem ? (
         <p
           aria-live="polite"
@@ -789,8 +814,10 @@ interface ProviderInstanceCardProps {
   readonly onToggleFavorite: (model: string) => void;
   readonly onModelOrderChange: (next: ReadonlyArray<string>) => void;
   readonly onRunUpdate?: (() => void) | undefined;
+  readonly onCancelUpdate?: (() => void) | undefined;
   readonly onInstallRecommended?: (() => void) | undefined;
   readonly isUpdating?: boolean | undefined;
+  readonly isCancellingUpdate?: boolean | undefined;
   readonly onAcceptUrlAuth?: ((action: AcpRegistryUrlAuthAction) => void) | undefined;
   readonly environmentId?: EnvironmentId | undefined;
   readonly secretSources?: ReadonlyArray<SecretSource>;
@@ -860,8 +887,10 @@ export function ProviderInstanceCard({
   onToggleFavorite,
   onModelOrderChange,
   onRunUpdate,
+  onCancelUpdate,
   onInstallRecommended,
   isUpdating = false,
+  isCancellingUpdate = false,
   onAcceptUrlAuth,
   environmentId,
   acpProjects = EMPTY_ACP_PROJECTS,
@@ -1186,6 +1215,8 @@ export function ProviderInstanceCard({
               problem={updateProblem}
               stretch
               onRun={onRunVersionAction}
+              onCancel={onCancelUpdate}
+              isCancelling={isCancellingUpdate}
             />
           ) : null}
           {onRunVersionAction && updateCommand ? (
@@ -1377,7 +1408,29 @@ export function ProviderInstanceCard({
             problem={updateProblem}
             stretch={false}
             onRun={onRunVersionAction}
+            onCancel={onCancelUpdate}
+            isCancelling={isCancellingUpdate}
           />
+        </div>
+      ) : isUpdating && updateProgress ? (
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <p
+            aria-live="polite"
+            className="text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]"
+          >
+            {updateProgress}
+          </p>
+          {onCancelUpdate ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost-muted"
+              disabled={isCancellingUpdate}
+              onClick={onCancelUpdate}
+            >
+              <T>Cancel</T>
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {urlAuthAction && onAcceptUrlAuth ? (

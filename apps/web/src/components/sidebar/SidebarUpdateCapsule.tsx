@@ -1,11 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  AuthProvidersManageScope,
+  isProviderUpdateCancellable,
+  PROVIDER_DISPLAY_NAMES,
+  type EnvironmentId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { type ReactNode, useSyncExternalStore } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { environmentIdsKey } from "~/state/environmentAtomList";
-import { environmentUpdateStatesAtom } from "~/state/server";
+import {
+  environmentProvidersListAtom,
+  environmentUpdateStatesAtom,
+  serverEnvironment,
+} from "~/state/server";
+import { readEnvironmentScope, useEnvironmentsWithScope } from "~/state/session";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { collectWaitingUpdateProviders } from "../ProviderUpdateLaunchNotification.logic";
 import { useServerUpdate } from "../ServerUpdateAction";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -36,20 +50,23 @@ function useNow(intervalMs: number | null): number {
   return useSyncExternalStore(subscribe, () => Math.floor(Date.now() / step) * step);
 }
 
+interface UpdateRunMachineRowView extends UpdateRunMachineView {
+  readonly waitingProviders: ReadonlyArray<ServerProvider>;
+}
+
 function useUpdateRunMachineViews(
   run: UpdateEverythingRun,
   current: ReadonlyArray<UpdateEverythingMachine>,
-): ReadonlyArray<UpdateRunMachineView> {
+): ReadonlyArray<UpdateRunMachineRowView> {
   const m = useMessages();
-  const updateStates = useAtomValue(
-    environmentUpdateStatesAtom(
-      environmentIdsKey(run.machines.map(({ environmentId }) => environmentId)),
-    ),
-  );
+  const idsKey = environmentIdsKey(run.machines.map(({ environmentId }) => environmentId));
+  const updateStates = useAtomValue(environmentUpdateStatesAtom(idsKey));
+  const providersByMachine = useAtomValue(environmentProvidersListAtom(idsKey));
   return run.machines.map((machine, index) => ({
     machine,
     status: resolveUpdateRunMachineStatus(machine, run.phase, updateStates[index]!),
     restoredRetry: resolveRestoredRetry(machine, current, m),
+    waitingProviders: collectWaitingUpdateProviders(providersByMachine[index] ?? []),
   }));
 }
 
@@ -99,10 +116,36 @@ export function SidebarUpdateCapsule({
   const m = useMessages();
   const view = describeUpdateCapsule(run, machines, local, now, m);
   const updateServer = useServerUpdate();
+  const manageableIds = useEnvironmentsWithScope(run.machines, AuthProvidersManageScope);
+  const cancelProviderUpdate = useAtomCommand(serverEnvironment.cancelProviderUpdate, {
+    reportFailure: false,
+  });
+  const [cancellingKeys, setCancellingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const failed = machines.some(({ status }) => status === "failed");
   const settled = !hasActiveMachine && run.localVersion === null;
   const restartSeconds = restartSecondsLeft(run, now);
   const compactCountdown = restartSeconds === null ? null : m(msg`${{ seconds: restartSeconds }}s`);
+
+  const handleCancelProviderUpdate = async (
+    environmentId: EnvironmentId,
+    provider: ServerProvider,
+  ) => {
+    const key = `${environmentId}:${provider.instanceId}`;
+    if (cancellingKeys.has(key) || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) {
+      return;
+    }
+    setCancellingKeys((previous) => new Set(previous).add(key));
+    await cancelProviderUpdate({
+      environmentId,
+      input: { provider: provider.driver, instanceId: provider.instanceId },
+    });
+    setCancellingKeys((previous) => {
+      if (!previous.has(key)) return previous;
+      const next = new Set(previous);
+      next.delete(key);
+      return next;
+    });
+  };
 
   const actionLabel =
     view.action === "later" ? gt`Later` : view.action === "retry" ? gt`Retry` : gt`Dismiss`;
@@ -204,8 +247,8 @@ export function SidebarUpdateCapsule({
               </Button>
             </div>
           ) : null}
-          {machines.map(({ machine, status }) => (
-            <div key={machine.environmentId} className="flex min-w-0 flex-col">
+          {machines.map(({ machine, status, waitingProviders }) => (
+            <div key={machine.environmentId} className="flex min-w-0 flex-col gap-1">
               <div className="flex items-center justify-between gap-3">
                 <span className="truncate">{machine.label}</span>
                 <span
@@ -220,6 +263,41 @@ export function SidebarUpdateCapsule({
                     : ""}
                 </span>
               </div>
+              {status === "providers"
+                ? waitingProviders.map((provider) => {
+                    const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+                    const canCancel =
+                      isProviderUpdateCancellable(provider.updateState) &&
+                      manageableIds.has(machine.environmentId);
+                    const cancelKey = `${machine.environmentId}:${provider.instanceId}`;
+                    return (
+                      <div
+                        key={provider.instanceId}
+                        className="flex items-start justify-between gap-2 text-muted-foreground"
+                      >
+                        <span className="min-w-0 break-words">
+                          {provider.updateState?.message
+                            ? `${providerName}: ${provider.updateState.message}`
+                            : providerName}
+                        </span>
+                        {canCancel ? (
+                          <Button
+                            type="button"
+                            size="micro"
+                            variant="outline"
+                            aria-label={gt`Skip ${{ provider: providerName }} update`}
+                            disabled={cancellingKeys.has(cancelKey)}
+                            onClick={() =>
+                              void handleCancelProviderUpdate(machine.environmentId, provider)
+                            }
+                          >
+                            <T>Skip</T>
+                          </Button>
+                        ) : null}
+                      </div>
+                    );
+                  })
+                : null}
               {machine.failure !== null ? (
                 <span className="break-words text-muted-foreground">{machine.failure}</span>
               ) : null}

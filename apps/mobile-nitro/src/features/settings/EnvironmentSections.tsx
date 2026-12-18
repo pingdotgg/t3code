@@ -24,6 +24,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
+  isProviderUpdateCancellable,
   type EnvironmentId,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -393,6 +394,10 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
     ReadonlySet<ServerProvider["instanceId"]>
   >(() => new Set());
   const updatingProvidersRef = useRef(new Set<ServerProvider["instanceId"]>());
+  const [cancellingProviders, setCancellingProviders] = useState<
+    ReadonlySet<ServerProvider["instanceId"]>
+  >(() => new Set());
+  const cancellingProvidersRef = useRef(new Set<ServerProvider["instanceId"]>());
   const [error, setError] = useState<string | null>(null);
   if (config === null) return null;
   const providerBusy = config.providers.some(
@@ -425,6 +430,30 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
     }).then((result) => {
       updatingProvidersRef.current.delete(instanceId);
       setUpdatingProviders((previous) => {
+        const next = new Set(previous);
+        next.delete(instanceId);
+        return next;
+      });
+      setError(failureText(result, mNow));
+    });
+  };
+  const runCancelProviderUpdate = (provider: ServerProvider) => {
+    const instanceId = provider.instanceId;
+    if (
+      cancellingProvidersRef.current.has(instanceId) ||
+      !canManage ||
+      !isProviderUpdateCancellable(provider.updateState)
+    )
+      return;
+    cancellingProvidersRef.current.add(instanceId);
+    setCancellingProviders((previous) => new Set(previous).add(instanceId));
+    setError(null);
+    void runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderUpdate, {
+      environmentId: props.environmentId,
+      input: { provider: provider.driver, instanceId },
+    }).then((result) => {
+      cancellingProvidersRef.current.delete(instanceId);
+      setCancellingProviders((previous) => {
         const next = new Set(previous);
         next.delete(instanceId);
         return next;
@@ -479,6 +508,15 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
                   busy={providerUpdating}
                   disabled={!canManage || refreshing || providerUpdating}
                   onPress={() => runProviderUpdate(provider)}
+                />
+              ) : null}
+              {isProviderUpdateCancellable(provider.updateState) ? (
+                <ActionRow
+                  icon="xmark.circle"
+                  title={m(msg`Cancel ${{ provider: name }} update`)}
+                  busy={cancellingProviders.has(provider.instanceId)}
+                  disabled={!canManage || cancellingProviders.has(provider.instanceId)}
+                  onPress={() => runCancelProviderUpdate(provider)}
                 />
               ) : null}
             </View>

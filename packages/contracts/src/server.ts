@@ -262,14 +262,32 @@ export const ServerProviderUpdateStatus = Schema.Literals([
 ]);
 export type ServerProviderUpdateStatus = typeof ServerProviderUpdateStatus.Type;
 
+export const ServerProviderUpdateWaitReason = Schema.Literals([
+  "active_turns",
+  "background_work",
+  "listening_server",
+  "in_flight_work",
+]);
+export type ServerProviderUpdateWaitReason = typeof ServerProviderUpdateWaitReason.Type;
+
 export const ServerProviderUpdateState = Schema.Struct({
   status: ServerProviderUpdateStatus,
   startedAt: Schema.NullOr(IsoDateTime),
   finishedAt: Schema.NullOr(IsoDateTime),
   message: Schema.NullOr(TrimmedNonEmptyString),
   output: Schema.NullOr(Schema.String.check(Schema.isMaxLength(10_000))),
+  /** True only while waiting before the installer command begins, so clients may offer Cancel. */
+  canCancel: Schema.optionalKey(Schema.Boolean),
+  /** Specific reason the update is waiting to acquire the installation gate, when observable. */
+  waitReason: Schema.optionalKey(ServerProviderUpdateWaitReason),
 });
 export type ServerProviderUpdateState = typeof ServerProviderUpdateState.Type;
+
+export function isProviderUpdateCancellable(
+  state: Pick<ServerProviderUpdateState, "status" | "canCancel"> | undefined,
+): boolean {
+  return state?.status === "running" && state.canCancel === true;
+}
 
 export const McpStartupFailure = Schema.Struct({
   name: Schema.String,
@@ -1509,6 +1527,7 @@ export type ServerLifecycleStreamEvent = typeof ServerLifecycleStreamEvent.Type;
 
 export const ServerProviderUpdatedPayload = Schema.Struct({
   providers: ServerProviders,
+  cancelled: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerProviderUpdatedPayload = typeof ServerProviderUpdatedPayload.Type;
 
@@ -1518,6 +1537,18 @@ export const ServerProviderUpdateInput = Schema.Struct({
   instanceId: Schema.optionalKey(ProviderInstanceId),
 });
 export type ServerProviderUpdateInput = typeof ServerProviderUpdateInput.Type;
+
+export const ServerProviderUpdateCancelInput = Schema.Struct({
+  provider: ProviderDriverKind,
+  instanceId: Schema.optionalKey(ProviderInstanceId),
+});
+export type ServerProviderUpdateCancelInput = typeof ServerProviderUpdateCancelInput.Type;
+
+export const ServerProviderUpdateCancelResult = Schema.Struct({
+  cancelled: Schema.Boolean,
+  providers: ServerProviders,
+});
+export type ServerProviderUpdateCancelResult = typeof ServerProviderUpdateCancelResult.Type;
 
 export class ServerProviderUpdateError extends Schema.TaggedError<ServerProviderUpdateError>()(
   "ServerProviderUpdateError",

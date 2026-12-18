@@ -1,4 +1,5 @@
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -11,6 +12,8 @@ import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
 const DAY_MS = 86_400_000;
+// Auto-updates must not hold the installation gate indefinitely when a session is busy or pinned.
+const AUTO_UPDATE_DRAIN_TIMEOUT = Duration.seconds(5);
 
 /** Per installation: its latest release, when it may next be installed, and attempts so far. */
 export type SeenReleases = Map<string, { version: string; installAt: number; attempts: number }>;
@@ -75,6 +78,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       .updateProvider({
         provider: next.driver,
         instanceId,
+        drainTimeout: AUTO_UPDATE_DRAIN_TIMEOUT,
         // Only the release that waited out its day. An installer that names no version before
         // installing is trusted with the one checked here.
         canStart: (version) =>

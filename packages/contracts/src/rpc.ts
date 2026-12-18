@@ -408,6 +408,8 @@ import {
   ServerPrepareTriageResult,
   OtlpEndpointCheckResult,
   ServerConfig,
+  ServerProviderUpdateCancelInput,
+  ServerProviderUpdateCancelResult,
   ServerProviderUpdateError,
   ServerProviderUpdateInput,
   ServerLifecycleStreamEvent,
@@ -651,6 +653,7 @@ export const WS_METHODS = {
   toolsAgentMcpServers: "tools.agentMcpServers",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
+  serverCancelProviderUpdate: "server.cancelProviderUpdate",
   serverUpdateServer: "server.updateServer",
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
@@ -902,6 +905,12 @@ const WsServerGetProviderRuntimeModeLimitsRpc = Rpc.make(
 const WsServerUpdateProviderRpc = Rpc.make(WS_METHODS.serverUpdateProvider, {
   payload: ServerProviderUpdateInput,
   success: ServerProviderUpdatedPayload,
+  error: Schema.Union([ServerProviderUpdateError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCancelProviderUpdateRpc = Rpc.make(WS_METHODS.serverCancelProviderUpdate, {
+  payload: ServerProviderUpdateCancelInput,
+  success: ServerProviderUpdateCancelResult,
   error: Schema.Union([ServerProviderUpdateError, EnvironmentAuthorizationError]),
 });
 
@@ -2793,6 +2802,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,
+  WsServerCancelProviderUpdateRpc,
   WsProviderConsumeResetCreditRpc,
   WsProviderAuthStartRpc,
   WsProviderAuthCompleteRpc,

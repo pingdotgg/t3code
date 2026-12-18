@@ -1142,16 +1142,19 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         const fileSystem = yield* FileSystem.FileSystem;
         const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-gate-cwd-" });
         const log: Array<string> = [];
+        const baseGate = ProviderInstallationGate.make({
+          isInstalling: () => Effect.succeed(false),
+          hold: () => Effect.void,
+        });
         const h = yield* makeClaudeHarness({
           runtimePolicy: { cwd },
           installationGate: ProviderInstallationGate.ProviderInstallationGate.of({
+            ...baseGate,
             execute: (gatedInstanceId, effect) =>
               Effect.sync(() => log.push(`enter ${gatedInstanceId}`)).pipe(
                 Effect.andThen(effect),
                 Effect.ensuring(Effect.sync(() => log.push("exit"))),
               ),
-            update: () => Effect.die("unused"),
-            setInstallationResolver: () => Effect.void,
           }),
           query: {
             onOpen: (input) =>

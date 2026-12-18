@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import {
   defaultInstanceIdForDriver,
+  isProviderUpdateCancellable,
   PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
   type ProviderDriverKind,
@@ -33,14 +34,22 @@ export type ProviderSettingsUpdateCandidate = ServerProvider & {
 
 export type ProviderUpdateSidebarPillTone = "loading" | "warning" | "error" | "success";
 
+export interface ProviderUpdateSidebarPillCancelTarget {
+  readonly driver: ProviderDriverKind;
+  readonly instanceId: ProviderInstanceId;
+  readonly providerName: string;
+}
+
 export interface ProviderUpdateSidebarPillView {
   readonly key: string;
   readonly tone: ProviderUpdateSidebarPillTone;
   readonly title: string;
+  readonly detail?: string;
   readonly description: string;
   readonly dismissible?: boolean;
   readonly dismissAfterVisibleMs?: number;
   readonly dismissKeys?: ReadonlyArray<string>;
+  readonly cancelTargets?: ReadonlyArray<ProviderUpdateSidebarPillCancelTarget>;
 }
 
 interface ProviderUpdateSidebarPillOptions {
@@ -142,6 +151,19 @@ export function isProviderUpdateActive(provider: Pick<ServerProvider, "updateSta
   return provider.updateState?.status === "queued" || provider.updateState?.status === "running";
 }
 
+function isProviderUpdateWaiting(provider: Pick<ServerProvider, "updateState">): boolean {
+  const state = provider.updateState;
+  return (
+    state?.status === "running" && (state.waitReason !== undefined || state.canCancel === true)
+  );
+}
+
+export function collectWaitingUpdateProviders(
+  providers: ReadonlyArray<ServerProvider>,
+): ReadonlyArray<ServerProvider> {
+  return dedupeProvidersByDriver(providers.filter(isProviderUpdateWaiting));
+}
+
 function collectProviderUpdateCandidates(
   providers: ReadonlyArray<ServerProvider>,
 ): ProviderUpdateCandidate[] {
@@ -225,13 +247,14 @@ export interface ProviderUpdateRun {
   readonly driver: ProviderDriverKind;
   readonly instanceId: ProviderInstanceId;
   readonly result: AtomCommandResult<
-    { readonly providers: ReadonlyArray<ServerProvider> },
+    { readonly providers: ReadonlyArray<ServerProvider>; readonly cancelled?: boolean },
     unknown
   >;
 }
 
 export type ProviderUpdateRunOutcome =
   | { readonly status: "interrupted" }
+  | { readonly status: "cancelled" }
   | {
       readonly status: "updated";
       readonly driver: ProviderDriverKind;
@@ -252,6 +275,7 @@ export function getProviderUpdateRunOutcome(
       line: `${label}: ${thrownErrorMessage(error, resolve) ?? resolve(msg("Provider update failed."))}`,
     };
   }
+  if (run.result.value.cancelled === true) return { status: "cancelled" };
   const provider = run.result.value.providers.find(
     (candidate) => candidate.instanceId === run.instanceId,
   );
@@ -285,7 +309,7 @@ export function getProviderUpdateRunToastView(
 } | null {
   const settled = runs
     .map((run) => getProviderUpdateRunOutcome(run, resolve))
-    .filter((outcome) => outcome.status !== "interrupted");
+    .filter((outcome) => outcome.status !== "interrupted" && outcome.status !== "cancelled");
   if (settled.length === 0) {
     return null;
   }
@@ -401,6 +425,43 @@ export function getProviderUpdateSidebarPillView(
     const activeProvider = activeProviders[0]!;
     const activeProviderName =
       PROVIDER_DISPLAY_NAMES[activeProvider.driver] ?? activeProvider.driver;
+    const waitingProviders = activeProviders.filter(isProviderUpdateWaiting);
+    const waitingMessages = waitingProviders.flatMap((provider) => {
+      const message = provider.updateState?.message;
+      if (!message) return [];
+      const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+      return [
+        {
+          providerName,
+          message,
+          formatted: `${providerName}: ${message}`,
+        },
+      ];
+    });
+    const detail =
+      activeProviders.length === 1 ? waitingMessages[0]?.message : waitingMessages[0]?.formatted;
+    const description =
+      waitingMessages.length > 0
+        ? waitingMessages.map((entry) => entry.formatted).join("\n")
+        : activeProviders.length === 1
+          ? resolve(
+              msg`${{ providers: formatProviderList(activeProviders, resolve) }} update in progress.`,
+            )
+          : resolve(
+              msg`${{ providers: formatProviderList(activeProviders, resolve) }} updates are in progress.`,
+            );
+    const cancelTargets: ProviderUpdateSidebarPillCancelTarget[] = activeProviders.flatMap(
+      (provider) =>
+        isProviderUpdateCancellable(provider.updateState)
+          ? [
+              {
+                driver: provider.driver,
+                instanceId: provider.instanceId,
+                providerName: PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver,
+              },
+            ]
+          : [],
+    );
     return {
       key: `loading:${activeProviders
         .map((provider) => `${provider.driver}:${provider.updateState?.status ?? "idle"}`)
@@ -419,14 +480,9 @@ export function getProviderUpdateSidebarPillView(
                 },
               )}`,
             ),
-      description:
-        activeProviders.length === 1
-          ? resolve(
-              msg`${{ providers: formatProviderList(activeProviders, resolve) }} update in progress.`,
-            )
-          : resolve(
-              msg`${{ providers: formatProviderList(activeProviders, resolve) }} updates are in progress.`,
-            ),
+      ...(detail !== undefined ? { detail } : {}),
+      description,
+      ...(cancelTargets.length > 0 ? { cancelTargets } : {}),
     };
   }
 

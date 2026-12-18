@@ -1,16 +1,20 @@
 import { Spinner } from "~/components/ui/spinner";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
-import type { ServerProvider } from "@t3tools/contracts";
+import { AuthProvidersManageScope, type ServerProvider } from "@t3tools/contracts";
 import { CircleCheckIcon, DownloadIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
 
-import { primaryServerProvidersAtom } from "../../state/server";
+import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { primaryServerProvidersAtom, serverEnvironment } from "../../state/server";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import {
   getProviderUpdateSidebarPillView,
   type ProviderUpdateSidebarPillView,
 } from "../ProviderUpdateLaunchNotification.logic";
+import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 // Matches the pill's `duration-180` class.
@@ -47,7 +51,13 @@ export function SidebarProviderUpdatePill() {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   const providers = useAtomValue(primaryServerProvidersAtom);
+  const canManageProviders = useEnvironmentScope(primaryEnvironmentId, AuthProvidersManageScope);
+  const cancelProviderUpdate = useAtomCommand(serverEnvironment.cancelProviderUpdate, {
+    reportFailure: false,
+  });
+  const [isCancelling, setIsCancelling] = useState(false);
   const [dismissedKeys, setDismissedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [renderedView, setRenderedView] = useState<ProviderUpdateSidebarPillView | null>(null);
   const [pendingView, setPendingView] = useState<ProviderUpdateSidebarPillView | null>(null);
@@ -74,6 +84,33 @@ export function SidebarProviderUpdatePill() {
     void navigate({ to: "/settings/providers" });
   };
   const displayedView = renderedView?.key === view?.key ? view : (renderedView ?? view);
+  const cancelTargets = displayedView?.cancelTargets;
+  const canCancel =
+    cancelTargets !== undefined &&
+    cancelTargets.length > 0 &&
+    primaryEnvironmentId !== null &&
+    canManageProviders;
+  const handleCancelUpdate = async () => {
+    if (
+      isCancelling ||
+      primaryEnvironmentId === null ||
+      !cancelTargets ||
+      cancelTargets.length === 0 ||
+      !readEnvironmentScope(primaryEnvironmentId, AuthProvidersManageScope)
+    ) {
+      return;
+    }
+    setIsCancelling(true);
+    await Promise.all(
+      cancelTargets.map((target) =>
+        cancelProviderUpdate({
+          environmentId: primaryEnvironmentId,
+          input: { provider: target.driver, instanceId: target.instanceId },
+        }),
+      ),
+    );
+    setIsCancelling(false);
+  };
   const dismissAfterVisibleMs = displayedView?.dismissAfterVisibleMs;
   const viewKey = displayedView?.key ?? null;
   const showDismissProgress =
@@ -190,11 +227,39 @@ export function SidebarProviderUpdatePill() {
             ) : (
               <DownloadIcon className="size-3.5 shrink-0" />
             )}
-            <span className="min-w-0 wrap-break-word">{displayedView.title}</span>
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="min-w-0 wrap-break-word">{displayedView.title}</span>
+              {displayedView.detail ? (
+                <span className="min-w-0 text-3xs leading-3.5 font-normal text-muted-foreground wrap-break-word">
+                  {displayedView.detail}
+                </span>
+              ) : null}
+            </span>
           </button>
         }
         label={displayedView.description}
       />
+      {canCancel ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              size="micro"
+              variant="ghost-muted"
+              className="relative z-[1] mr-1 shrink-0"
+              disabled={isCancelling}
+              onClick={() => void handleCancelUpdate()}
+            >
+              <T>Cancel</T>
+            </Button>
+          }
+          label={
+            <>
+              <T>Cancel waiting provider update</T>
+            </>
+          }
+        />
+      ) : null}
       {displayedView.dismissible && (
         <SharedTooltipTrigger
           render={

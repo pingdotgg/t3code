@@ -22,6 +22,7 @@ import {
   defaultInstanceIdForDriver,
   type EnvironmentId,
   type AcpRegistryUrlAuthAction,
+  isProviderUpdateCancellable,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   type ProjectId,
@@ -606,6 +607,9 @@ export function EnvironmentProviderSettings({
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
     reportFailure: false,
   });
+  const cancelProviderUpdate = useAtomCommand(serverEnvironment.cancelProviderUpdate, {
+    reportFailure: false,
+  });
   const uninstallAcpRegistryManagedBinary = useAtomCommand(
     serverEnvironment.uninstallAcpRegistryManagedBinary,
     { reportFailure: false },
@@ -621,8 +625,12 @@ export function EnvironmentProviderSettings({
   const [updatingProviderInstanceIds, setUpdatingProviderInstanceIds] = useState<
     ReadonlySet<ProviderInstanceId>
   >(() => new Set());
+  const [cancellingProviderInstanceIds, setCancellingProviderInstanceIds] = useState<
+    ReadonlySet<ProviderInstanceId>
+  >(() => new Set());
   const refreshingRef = useRef(false);
   const updatingInstanceIdsRef = useRef<Set<ProviderInstanceId>>(new Set());
+  const cancellingInstanceIdsRef = useRef<Set<ProviderInstanceId>>(new Set());
 
   const acceptUrlAuthentication = useStableCallback(
     (instanceId: ProviderInstanceId, action: AcpRegistryUrlAuthAction) => {
@@ -738,6 +746,47 @@ export function EnvironmentProviderSettings({
       }
       updatingInstanceIdsRef.current.delete(candidate.instanceId);
       setUpdatingProviderInstanceIds((previous) => {
+        if (!previous.has(candidate.instanceId)) {
+          return previous;
+        }
+        const next = new Set(previous);
+        next.delete(candidate.instanceId);
+        return next;
+      });
+    },
+  );
+
+  const runCancelProviderUpdate = useStableCallback(
+    async (candidate: Pick<ProviderSettingsUpdateCandidate, "driver" | "instanceId">) => {
+      if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+      if (cancellingInstanceIdsRef.current.has(candidate.instanceId)) {
+        return;
+      }
+      cancellingInstanceIdsRef.current.add(candidate.instanceId);
+      setCancellingProviderInstanceIds((previous) => new Set(previous).add(candidate.instanceId));
+
+      const result = await cancelProviderUpdate({
+        environmentId,
+        input: {
+          provider: candidate.driver,
+          instanceId: candidate.instanceId,
+        },
+      });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not cancel ${{ provider: PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver }} update`,
+            description:
+              error instanceof Error
+                ? (errorDisplayMessage(error, resolveNow) ?? error.message)
+                : gt`The provider update could not be cancelled.`,
+          }),
+        );
+      }
+      cancellingInstanceIdsRef.current.delete(candidate.instanceId);
+      setCancellingProviderInstanceIds((previous) => {
         if (!previous.has(candidate.instanceId)) {
           return previous;
         }
@@ -986,6 +1035,7 @@ export function EnvironmentProviderSettings({
   const actions: ProviderInstanceRowActions = {
     acceptUrlAuthentication,
     runProviderUpdate,
+    cancelProviderUpdate: runCancelProviderUpdate,
     updateInstance,
     enableInstance,
     deleteInstance,
@@ -1018,6 +1068,8 @@ export function EnvironmentProviderSettings({
         canWriteSettings={canWriteSettings}
         liveProvider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
         isUpdateDispatching={updatingProviderInstanceIds.has(row.instanceId)}
+        isCancelDispatching={cancellingProviderInstanceIds.has(row.instanceId)}
+        canManageProviders={canManageProviders}
         showProjectOverride={showProjectOverride}
         projectOverrideValue={
           showProjectOverride
@@ -1292,6 +1344,9 @@ interface ProviderInstanceRowActions {
     candidate: Pick<ProviderSettingsUpdateCandidate, "driver" | "instanceId">,
     targetVersion?: string,
   ) => Promise<void>;
+  readonly cancelProviderUpdate: (
+    candidate: Pick<ProviderSettingsUpdateCandidate, "driver" | "instanceId">,
+  ) => Promise<void>;
   readonly updateInstance: (
     instanceId: ProviderInstanceId,
     previous: ProviderInstanceConfig,
@@ -1332,6 +1387,8 @@ function ProviderInstanceRow({
   canWriteSettings,
   liveProvider,
   isUpdateDispatching,
+  isCancelDispatching,
+  canManageProviders,
   showProjectOverride,
   projectOverrideValue,
   projectOverrideEffectiveEnabled,
@@ -1352,6 +1409,8 @@ function ProviderInstanceRow({
   readonly canWriteSettings: boolean;
   readonly liveProvider: ServerProvider | undefined;
   readonly isUpdateDispatching: boolean;
+  readonly isCancelDispatching: boolean;
+  readonly canManageProviders: boolean;
   readonly showProjectOverride: boolean;
   readonly projectOverrideValue: boolean | undefined;
   readonly projectOverrideEffectiveEnabled: boolean;
@@ -1558,7 +1617,18 @@ function ProviderInstanceRow({
             }
           : undefined
       }
+      onCancelUpdate={
+        !readOnly &&
+        canManageProviders &&
+        liveProvider !== undefined &&
+        isProviderUpdateCancellable(liveProvider.updateState)
+          ? () => {
+              void actions.cancelProviderUpdate(liveProvider);
+            }
+          : undefined
+      }
       isUpdating={isInstanceUpdateRunning}
+      isCancellingUpdate={isCancelDispatching}
     />
   );
 }

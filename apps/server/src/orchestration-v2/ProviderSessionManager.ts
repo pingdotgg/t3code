@@ -3790,7 +3790,34 @@ export const layerWithOptions = (
                         }),
                   }),
                   requestIdleRelease && adapter.requiresInstallationWhileRunning
-                    ? { scope: sessionScope, requestIdleRelease, closed: sessionClosed }
+                    ? {
+                        scope: sessionScope,
+                        requestIdleRelease,
+                        closed: sessionClosed,
+                        // Read-only drain wait probe called inside ProviderInstallationGate's span.
+                        getWaitReason: Effect.fnUntraced(function* () {
+                          const currentEntry = (yield* Ref.get(sessions)).get(key);
+                          if (currentEntry === undefined) return null;
+                          if (currentEntry.busyTurns.size > 0) return "active_turns" as const;
+                          if (yield* hasListeningAgentServerFor(currentEntry.attachedThreadIds)) {
+                            return "listening_server" as const;
+                          }
+                          const hasPendingRuntimeWork =
+                            currentEntry.runtime.hasPendingBackgroundWork === undefined
+                              ? false
+                              : yield* currentEntry.runtime.hasPendingBackgroundWork.pipe(
+                                  Effect.catchCause(() => Effect.succeed(false)),
+                                );
+                          if (
+                            hasPendingRuntimeWork ||
+                            (yield* Ref.get(currentEntry.preparingCompactions)) > 0 ||
+                            (yield* Ref.get(currentEntry.readyCompactions)).size > 0
+                          ) {
+                            return "background_work" as const;
+                          }
+                          return null;
+                        }),
+                      }
                     : undefined,
                 )
                 .pipe(

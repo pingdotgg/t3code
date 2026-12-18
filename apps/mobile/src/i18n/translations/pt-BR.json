@@ -2441,6 +2441,7 @@
   "bae722e02c33e562": [["version"], " · Mais recente ", ["latest"]],
   "02d00026151dc9b2": "Atualize este provedor na máquina do ambiente.",
   "028bf979f151d2a6": ["Atualizar ", ["provider"]],
+  "825f47bfebf80aae": ["Cancelar atualização de ", ["provider"]],
   "8a8ff278f0e01f14": "Atualizar ambientes na nuvem",
   "27c4ea0622dd8d08": "Nenhum ambiente conectado ainda.",
   "20fb17df3ae85930": "Toque em + para adicionar um.",
