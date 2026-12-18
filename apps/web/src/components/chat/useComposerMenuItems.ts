@@ -221,8 +221,8 @@ export function useComposerMenuItems({
     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
   }));
 
-  // Late thread search and file results only add rows below the shown ones, so the row the
-  // keyboard targets (arrowed to, or the top row) stays put and Enter inserts it.
+  // Older threads the thread search mounts late join below the shown threads instead of
+  // displacing them, so the row the keyboard targets stays put and Enter inserts it.
   const rankedThreadItems = isPathTrigger
     ? matchComposerThreadItems(
         {
@@ -250,7 +250,7 @@ export function useComposerMenuItems({
     .slice(0, threadOrder.shown)
     .flatMap((id) => threadItemById.get(id) ?? []);
 
-  const rankedItems = ((): ComposerCommandItem[] => {
+  const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
@@ -458,18 +458,6 @@ export function useComposerMenuItems({
     }
     return [];
   })();
-  const [shownPathOrder, setShownPathOrder] = useState<ShownOrder | null>(null);
-  const pathOrder = nextShownOrder(
-    shownPathOrder,
-    pathTriggerQuery,
-    isPathTrigger ? rankedItems.map((item) => item.id) : [],
-    Number.POSITIVE_INFINITY,
-  );
-  if (pathOrder !== shownPathOrder) setShownPathOrder(pathOrder);
-  const rankedItemById = new Map(rankedItems.map((item) => [item.id, item]));
-  const items = isPathTrigger
-    ? pathOrder.keys.flatMap((id) => rankedItemById.get(id) ?? [])
-    : rankedItems;
   const isLoading =
     (composerTriggerKind === "path" && workspaceEntries.isPending) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
