@@ -3157,6 +3157,46 @@ describe("AntigravityAdapter runtime restart", () => {
   );
 });
 
+// regression: #58400 agy ignores the cwd sent with session/resume
+describe("AntigravityAdapter workspace change", () => {
+  const NATIVE_SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
+  const openAfterMove = Effect.fn("openAfterMove")(function* (recordedCwd: "old" | "new") {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const profile = yield* makeAgyProfile("t3-agy-move-");
+    const checkout = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-checkout-" });
+    const worktree = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-worktree-" });
+    yield* fileSystem.writeFileString(
+      path.join(profile.dir, "antigravity-acp", "conversations", `${NATIVE_SESSION_ID}.meta`),
+      JSON.stringify({ cwd: recordedCwd === "old" ? checkout : worktree }),
+    );
+    const resumeSessionIds: Array<string | undefined> = [];
+    yield* openAgyHarness({
+      profileDirectory: profile.dir,
+      cwd: worktree,
+      initialNativeThreadId: NATIVE_SESSION_ID,
+      ensureThread: false,
+      runtime: (_index, input) => {
+        resumeSessionIds.push(input.resumeSessionId);
+        return {};
+      },
+    });
+    return resumeSessionIds;
+  });
+
+  it.effect("starts a fresh session when the native session belongs to another checkout", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* openAfterMove("old"), [NATIVE_SESSION_ID, undefined]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("resumes the native session recorded for the same checkout", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* openAfterMove("new"), [NATIVE_SESSION_ID]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapter session system prompt", () => {
   it.effect(
     "carries PR linking once per turn on 1.5.1, which does not advertise a system prompt append",
