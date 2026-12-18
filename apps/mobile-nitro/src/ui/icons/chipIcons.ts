@@ -105,7 +105,7 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
   },
   "provider-vibe": {
     image: chip_provider_vibe,
-    asset: "nitro_image_baa5f5e0341f888bcfdbdb2486a241df1a02dcc2a32415de01aca79a1f6c0312",
+    asset: "nitro_image_8e1112d134b8143792e830056d97dbe446e5622658c0fd8a5d70d01ff89a6854",
   },
   server: {
     image: chip_server,

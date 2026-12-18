@@ -65,7 +65,7 @@ export const PROVIDER_CHIP_ICONS: Readonly<
   vibe: {
     source: require("../../assets/context-chip-icons/provider-vibe.png"),
     tintsIcon: false,
-    accent: "#FF7000",
+    accent: "#FA500F",
   },
   antigravity: {
     source: require("../../assets/antigravity.png"),

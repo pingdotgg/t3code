@@ -22,11 +22,11 @@ export const vibeClient = defineProviderClient({
     },
   ],
   icon: {
-    viewBox: "0 0 24 24",
-    fill: { light: "#FF7000", dark: "#FF7000" },
+    viewBox: "0 0 32 32",
+    fill: { light: "#FA500F", dark: "#FA500F" },
     paths: [
       {
-        d: "M3 3h4v4H3V3Zm14 0h4v4h-4V3ZM3 7h8v4H3V7Zm10 0h8v4h-8V7ZM3 11h18v10h-4v-6h-3v4h-4v-4H7v6H3V11Z",
+        d: "M6 6h4v4h4v4h4v-4h4V6h4v16h4v4H18v-4h4v-4h-4v4h-4v-4h-4v4h4v4H2v-4h4V6Z",
       },
     ],
   },
