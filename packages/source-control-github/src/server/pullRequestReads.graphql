@@ -171,6 +171,17 @@ fragment PullRequestCoreFields on PullRequest {
   commits(last: 1) {
     nodes {
       commit {
+        deployments(first: 100, orderBy: { field: CREATED_AT, direction: DESC }) {
+          nodes {
+            environment
+            createdAt
+            latestStatus {
+              state
+              environmentUrl
+              logUrl
+            }
+          }
+        }
         statusCheckRollup {
           contexts(first: 100) {
             nodes {

@@ -18,6 +18,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   HammerIcon,
+  GlobeIcon,
   ListFilterIcon,
   MessageSquarePlusIcon,
   TagIcon,
@@ -72,6 +73,7 @@ import {
   pullRequestReviewOutcomeRingClassName,
   pullRequestReviewOutcomeStaleLabel,
 } from "./pullRequestPresentation";
+import { PullRequestDeployments } from "./PullRequestDeployments";
 import { PullRequestLabelPicker } from "./PullRequestLabelPicker";
 import { PullRequestReviewerPicker } from "./PullRequestReviewerPicker";
 import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
@@ -993,6 +995,14 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     >
       <section className="px-4 pt-2.5 pb-1">
         <div className="space-y-2">
+          {detail.deployments?.some((deployment) => deployment.url !== null) ? (
+            <PullRequestMetaRow
+              icon={<GlobeIcon aria-hidden className="size-3.5" />}
+              label={gt`Deployments`}
+            >
+              <PullRequestDeployments deployments={detail.deployments} threadRef={threadRef} />
+            </PullRequestMetaRow>
+          ) : null}
           <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt`Reviewers`}>
             <span className="flex min-w-0 flex-wrap items-center gap-1.5">
               {reviewerEntries.length === 0 && !detail.reviewDecision ? (

@@ -10,6 +10,7 @@ import type {
   PullRequestReferenceCandidate,
   PullRequestPreview,
   PullRequestCheck,
+  PullRequestDeployment,
   PullRequestCheckStatus,
   PullRequestChecksState,
   PullRequestComment,
@@ -1130,6 +1131,7 @@ export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
   };
   readonly comparison: GitHubBaseComparison | null;
   readonly checksTruncated: boolean;
+  readonly deployments: ReadonlyArray<PullRequestDeployment>;
 }
 
 type CoreRequestedReviewer = NonNullable<
@@ -1137,6 +1139,17 @@ type CoreRequestedReviewer = NonNullable<
     NonNullable<NonNullable<PullRequestCore.Result["repository"]>["pullRequest"]>["reviewRequests"]
   >["nodes"]
 >[number];
+
+function deploymentUrl(value: string | null | undefined): string | null {
+  const url = trimmed(value);
+  if (url === null) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? url : null;
+  } catch {
+    return null;
+  }
+}
 
 export function applyPullRequestMergeRules(
   capabilities: PullRequestMergeCapabilities,
@@ -1171,6 +1184,32 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
   if (repository == null || pr == null) return null;
   const contexts = nodesOf(pr.commits)[0]?.commit.statusCheckRollup?.contexts;
   const removal = nodesOf(pr.mergeQueueRemovals).at(-1);
+  const deployments = new Map<string, PullRequestDeployment>();
+  for (const deployment of nodesOf(nodesOf(pr.commits)[0]?.commit.deployments)) {
+    const environment = trimmed(deployment.environment);
+    if (environment === null || deployments.has(environment)) continue;
+    const status = deployment.latestStatus;
+    deployments.set(environment, {
+      environment,
+      state:
+        status === null || status === undefined
+          ? "unknown"
+          : (
+              {
+                PENDING: "pending",
+                QUEUED: "queued",
+                WAITING: "waiting",
+                IN_PROGRESS: "in-progress",
+                SUCCESS: "success",
+                FAILURE: "failure",
+                ERROR: "error",
+                INACTIVE: "inactive",
+              } as const
+            )[status.state],
+      url: deploymentUrl(status?.environmentUrl),
+      logUrl: deploymentUrl(status?.logUrl),
+    });
+  }
   return {
     ...(removal === undefined || !("id" in removal)
       ? {}
@@ -1181,6 +1220,7 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
             reason: trimmed(removal.reason),
           },
         }),
+    deployments: [...deployments.values()],
     reviewRequestTeams: nodesOf(pr.reviewRequests).flatMap(
       ({ requestedReviewer }) => toRequestedTeam(requestedReviewer) ?? [],
     ),

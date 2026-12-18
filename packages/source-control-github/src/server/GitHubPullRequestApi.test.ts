@@ -589,6 +589,7 @@ const checkContextsPage = (
             nodes: [
               {
                 commit: {
+                  deployments: { nodes: [] },
                   statusCheckRollup: {
                     contexts: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } },
                   },
@@ -3075,6 +3076,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   nodes: [
                     {
                       commit: {
+                        deployments: { nodes: [] },
                         statusCheckRollup: {
                           contexts: {
                             nodes: [
@@ -3139,6 +3141,84 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(detail.checks).toHaveLength(2);
       expect(detail.checksState).toBe("failing");
     }),
+  );
+
+  it.effect.each(["github.com", "ghe.example.com"])(
+    "keeps PR details and checks when only deployment fields are refused (%s)",
+    (host) =>
+      Effect.gen(function* () {
+        const input = { ...pullRequestInput, host };
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const answer = coreResponse({
+          baseRef: { compare: null },
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  deployments: null,
+                  statusCheckRollup: {
+                    contexts: {
+                      nodes: [
+                        checkRun({ name: "build", status: "COMPLETED", conclusion: "SUCCESS" }),
+                      ],
+                      pageInfo: lastPage,
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        });
+        for (const type of ["FORBIDDEN", "NOT_FOUND"]) {
+          mockedExecute.mockReturnValueOnce(
+            Effect.succeed(
+              output(
+                encodeJson({
+                  ...answer,
+                  errors: [
+                    unresolvedPullRef,
+                    {
+                      type,
+                      message: "Deployment unavailable",
+                      path: [
+                        "repository",
+                        "pullRequest",
+                        "commits",
+                        "nodes",
+                        0,
+                        "commit",
+                        "deployments",
+                      ],
+                    },
+                  ],
+                }),
+              ),
+            ),
+          );
+          const detail = yield* cli.getPullRequestDetail(input);
+          expect(detail.number).toBe(7);
+          expect(detail.deployments).toEqual([]);
+          expect(detail.checks[0]?.status).toBe("success");
+        }
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              encodeJson({
+                ...answer,
+                errors: [
+                  {
+                    type: "FORBIDDEN",
+                    message: "Core field unavailable",
+                    path: ["repository", "pullRequest", "body"],
+                  },
+                ],
+              }),
+            ),
+          ),
+        );
+        const refused = yield* cli.getPullRequestDetail(input).pipe(Effect.result);
+        expect(Result.isFailure(refused)).toBe(true);
+      }),
   );
 
   it.effect("intersects merge methods from all rules on the PR's base branch", () =>
@@ -3236,6 +3316,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                     nodes: [
                       {
                         commit: {
+                          deployments: { nodes: [] },
                           statusCheckRollup: {
                             contexts: {
                               nodes: [checkRun({ name: "first", conclusion: "SUCCESS" })],
