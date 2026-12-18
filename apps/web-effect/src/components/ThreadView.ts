@@ -284,6 +284,7 @@ import {
 import { LiveEnvironmentTurnedOff } from "../queries/LiveEnvironmentTurnedOff.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { LiveSkillMentions } from "../queries/LiveSkillMentions.ts";
 import { projectDefaultProviderSelection } from "../lib/projectDefaultModel.ts";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThreadInputs.ts";
@@ -2277,6 +2278,12 @@ const ThreadViewBase = Html.component({
     },
     config: {
       query: LiveServerConfig,
+      args: ({ props }) =>
+        props.onScreen === false ? undefined : { environmentId: props.environmentId },
+      restore: false,
+    },
+    skillMentions: {
+      query: LiveSkillMentions,
       args: ({ props }) =>
         props.onScreen === false ? undefined : { environmentId: props.environmentId },
       restore: false,
@@ -4780,6 +4787,9 @@ const ThreadViewBase = Html.component({
                                             Option.getOrNull(AsyncResult.value(h.queries.config)),
                                             detail?.provider ?? h.props.fallbackThread?.provider,
                                             workspaceCwd,
+                                            Option.getOrUndefined(
+                                              AsyncResult.value(h.queries.skillMentions),
+                                            ),
                                           ),
                                         },
                                         view: () =>
@@ -5416,6 +5426,7 @@ export const ThreadViewInEnv = ThreadViewBase.pipe(
   Component.provide([
     LiveThreadSnapshot.layer,
     LiveServerConfig.layer,
+    LiveSkillMentions.layer,
     LiveEnvironmentOrigin.layer,
     LiveClientSettings.layer,
     LiveWorktreeSetup.layer,
@@ -5438,6 +5449,7 @@ export const ThreadView = Component.provide(ThreadViewBase, {
     Layer.mergeAll(
       LiveThreadSnapshot.layer,
       LiveServerConfig.layer,
+      LiveSkillMentions.layer,
       LiveEnvironmentOrigin.layer,
       LiveClientSettings.layer,
       LiveWorktreeSetup.layer,

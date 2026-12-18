@@ -1,5 +1,5 @@
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
+import { resolveProviderMentionSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
   type ProviderInstanceId,
   resolveOfficialAcpRegistryIconUrl,
@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import { Html } from "effect/ui/html";
 
 import { providerLogoColor } from "../../components/composer/providerIcons.ts";
+import type { RetainedSkillMentions } from "../../queries/LiveSkillMentions.ts";
 
 const linearizeSrgb = (channel: number) =>
   channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
@@ -119,9 +120,11 @@ export function markdownMentionsOf(
   config: ServerConfig | null,
   provider: ProviderInstanceId | undefined,
   cwd: string,
+  retained: RetainedSkillMentions = [],
 ): MarkdownMentions {
   if (config === null) return NO_MENTIONS;
-  const key = `${provider ?? ""}\u0000${cwd}`;
+  const held = retained.find((entry) => entry.instanceId === provider);
+  const key = `${provider ?? ""}\u0000${cwd}\u0000${held?.checkedAt ?? ""}`;
   const byKey = catalogs.get(config) ?? new Map<string, MarkdownMentions>();
   catalogs.set(config, byKey);
   const cached = byKey.get(key);
@@ -129,11 +132,15 @@ export function markdownMentionsOf(
   const active = config.providers.find((candidate) => candidate.instanceId === provider);
   const mentions: MarkdownMentions = {
     models: modelMentionsOf(config.providers),
-    skills: (active === undefined ? [] : resolveProviderSkillsForCwd(active, cwd)).map((skill) => ({
+    skills: (active === undefined
+      ? []
+      : resolveProviderMentionSkillsForCwd(active, cwd, held === undefined ? [] : [held])
+    ).map((skill) => ({
       name: skill.name,
       label: formatProviderSkillDisplayName(skill),
       description: skill.description?.trim() || skill.shortDescription?.trim() || null,
-      path: skill.path,
+      // A kept name has no file until its folder is scanned; "" opens nothing.
+      path: skill.path ?? "",
     })),
   };
   const json = JSON.stringify(mentions);

@@ -42,6 +42,7 @@ import {
 } from "../../model.ts";
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import { LiveSkillMentions } from "../../queries/LiveSkillMentions.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import { LiveThreadSnapshot, liveThreadSnapshotArgs } from "../../queries/LiveThreadSnapshot.ts";
 import { UnlistedThread, unlistedThreadStates } from "../app/appRouting.ts";
@@ -554,6 +555,11 @@ const SideChatPaneBase = Html.component({
     },
     config: {
       query: LiveServerConfig,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+    },
+    skillMentions: {
+      query: LiveSkillMentions,
       args: ({ props }) => ({ environmentId: props.environmentId }),
       restore: false,
     },
@@ -1277,6 +1283,7 @@ const SideChatPaneBase = Html.component({
                           Option.getOrNull(AsyncResult.value(h.queries.config)),
                           snapshot.detail.provider,
                           snapshot.meta.worktreePath ?? props.cwd,
+                          Option.getOrUndefined(AsyncResult.value(h.queries.skillMentions)),
                         ),
                       },
                       view: () =>
@@ -1606,6 +1613,7 @@ export const SideChatPane = SideChatPaneBase.pipe(
   Component.provide([
     LiveThreadSnapshot.layer,
     LiveServerConfig.layer,
+    LiveSkillMentions.layer,
     LiveClientSettings.layer,
     LiveShells.layer,
   ]),
