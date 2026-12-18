@@ -836,6 +836,60 @@ describe("Working shelf (beta)", () => {
         ).toBeNull();
       });
 
+      it("joins a pinned group last when nothing in Pinned has a saved key", () => {
+        // The pin button saves no key. `a` is older than the members it lands under.
+        const pin = (id: string, day: number, group?: string) => ({
+          id,
+          createdAt: `2026-01-0${day}T00:00:00.000Z`,
+          pinOrderKey: null as string | null,
+          group: group === undefined ? null : { id: group, name: group },
+        });
+        const rows = [pin("h1", 6, "H"), pin("h2", 7, "H"), pin("g1", 3, "G"), pin("g2", 4, "G")];
+        const listed = (threads: typeof rows) =>
+          adjacentGroupMembers(sortPinnedThreadsByOrderKey(threads), true).map(({ id }) => id);
+        const all = [...rows, pin("a", 1)];
+        const order = ["h1", "h2", "g1", "g2", "a"];
+        expect(listed(all)).toEqual(order);
+        const member = (key: string, group: string) =>
+          ({ kind: "thread", key, section: "pinned", group }) as const;
+        const list: readonly SidebarListItem[] = [
+          marker("pinned-header"),
+          { kind: "group", key: "heading:H", section: "pinned", group: "H" },
+          member("h1", "H"),
+          member("h2", "H"),
+          { kind: "group-end", key: "end:H", section: "pinned", group: "H" },
+          { kind: "group", key: "heading:G", section: "pinned", group: "G" },
+          member("g1", "G"),
+          member("g2", "G"),
+          { kind: "group-end", key: "end:G", section: "pinned", group: "G" },
+          row("a", "pinned"),
+          marker("pinned-divider"),
+        ];
+        const plan = planSidebarThreadDrop({
+          activeKey: "a",
+          activeSection: "pinned",
+          changesGroup: true,
+          target: resolveSidebarDropTarget(list, "a", "end:G")!,
+          pinnedOrder: order,
+          activeOrder: [],
+          pinnedKeysById: new Map(order.map((id) => [id, null])),
+          activeKeysById: new Map(),
+          reorderableKeys: new Set(order),
+        });
+        const saved = new Map(
+          (plan.kind === "reorder-pinned" ? plan.assignments : []).map((x) => [x.id, x.orderKey]),
+        );
+        expect(
+          listed(
+            all.map((thread) => ({
+              ...thread,
+              group: thread.id === "a" ? { id: "G", name: "G" } : thread.group,
+              pinOrderKey: saved.get(thread.id) ?? null,
+            })),
+          ),
+        ).toEqual(order);
+      });
+
       // regression: a pinned group also lists its unpinned members, which hold no pin key. A drop
       // beside one did nothing, and a drop of one on its own row pinned it and the members above.
       it("moves threads in a pinned group that has unpinned members", () => {

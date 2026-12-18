@@ -675,25 +675,27 @@ export function planSidebarThreadDrop(input: {
         }
       }
       const placed = heir ? new Map([...keysById, [heir.id, heir.orderKey]]) : keysById;
-      // A pinned group lists its members with no key last, oldest first. Each one above the
-      // drop takes a key, so the thread can list below it.
-      const above = target.section === "pinned" ? target.above : undefined;
-      const from = above?.findIndex((id) => placed.get(id) == null) ?? -1;
-      const run = above && from !== -1 ? [...above.slice(from), activeKey] : [activeKey];
+      // Pinned rows with no key list after the keyed ones, by age, and a group's keyless members
+      // list oldest first. So every keyless row straight above the drop takes a key with the
+      // thread, in the listed order: the members above it, and with a group nobody arranged, the
+      // keyless rows above that group too.
+      const above = target.section === "pinned" && target.above?.length ? target.above : undefined;
+      const at = order.indexOf(activeKey);
+      let start = at;
+      if (above) while (start > 0 && placed.get(order[start - 1]!) == null) start -= 1;
+      const run = order.slice(start, at + 1);
       const { before, after } = target.bounds;
-      const open = from > 0 || (above && after !== null && placed.get(after) == null);
-      const keys =
-        from === 0 || run.some((id) => !writable.has(id))
-          ? null
-          : orderKeysWithin(
-              {
-                before: above && from > 0 ? above[from - 1]! : before,
-                after: open ? null : after,
-              },
-              placed,
-              run.length,
-              target.section,
-            );
+      const keys = run.some((id) => !writable.has(id))
+        ? null
+        : orderKeysWithin(
+            {
+              before: start < at ? (order[start - 1] ?? null) : before,
+              after: above && after !== null && placed.get(after) == null ? null : after,
+            },
+            placed,
+            run.length,
+            target.section,
+          );
       if (keys) {
         const moved = run.map((id, index) => ({ id, orderKey: keys[index]! }));
         // An Active group sits at its oldest member, and members with no key list after that
