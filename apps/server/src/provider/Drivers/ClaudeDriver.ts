@@ -215,6 +215,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             config,
           },
           {
+            cliVersion: snapshot.getSnapshot.pipe(Effect.map((provider) => provider.version)),
             scopedLimitNames,
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),

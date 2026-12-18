@@ -1227,7 +1227,9 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
                 response: {
                   subtype: "success",
                   request_id: frame.request_id,
-                  response: setServers ? { added: [], removed: [], errors: {} } : {},
+                  response: setServers
+                    ? { added: [], removed: [], errors: {} }
+                    : { mcp_servers_applied: true },
                 },
               })}\n`,
             );
@@ -1244,8 +1246,14 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         url: "http://127.0.0.1:43123/mcp",
         headers: { Authorization: "Bearer dummy-mcp-credential" },
       };
+      const retry = {
+        type: "stdio" as const,
+        command: "tracker",
+        env: { KEY: "dummy-tracker-key" },
+      };
       const runner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner;
       const session = yield* runner.open({
+        retryMcpInBackground: (name) => name === "tracker",
         threadId: ThreadId.make("thread-claude-mcp-channel"),
         providerSessionId: ProviderSessionId.make("provider-session-claude-mcp-channel"),
         options: {
@@ -1256,7 +1264,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
             resume: false,
             cwd: null,
             environment: { PATH: "/usr/bin" },
-            mcpServers: { "t3-code": t3McpServer },
+            mcpServers: { "t3-code": t3McpServer, tracker: retry },
           }),
           pathToClaudeCodeExecutable: "/opt/claude/cli.js",
           spawnClaudeCodeProcess: spawn,
@@ -1269,12 +1277,13 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       });
       assert.deepInclude(
         controlRequests.find((r) => Reflect.get(r, "subtype") === "initialize"),
-        { title: "Existing T3 title" },
+        { title: "Existing T3 title", mcpServers: { tracker: retry } },
       );
       const spawned = encodeJsonString(spawns);
       assert.notInclude(spawned, "--title");
       assert.notInclude(spawned, "--mcp-config");
       assert.notInclude(spawned, "dummy-mcp-credential");
+      assert.notInclude(spawned, "dummy-tracker-key");
     }).pipe(
       Effect.provide(ClaudeAdapter.layerQueryRunner.pipe(Layer.provide(PortScanner.layerTest))),
       Effect.provideService(
