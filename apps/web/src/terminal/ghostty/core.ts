@@ -903,14 +903,15 @@ export class GhosttyTerminalCore {
     }
     this.runtime.call("ghostty_mouse_event_set_mods", this.mouseEvent, input.mods);
     const positionLayout = this.runtime.layout("GhosttyMousePosition");
-    const position = this.runtime.alloc(positionLayout.size);
+    // GhosttyMousePosition is two floats. Keep the wasm32 output length in the final word.
+    const position = this.scratch;
     const positionView = this.runtime.view(position, positionLayout.size);
     positionView.setFloat32(positionLayout.fields.x!.offset, x.position, true);
     positionView.setFloat32(positionLayout.fields.y!.offset, y.position, true);
     this.runtime.call("ghostty_mouse_event_set_position", this.mouseEvent, position);
-    this.runtime.free(position, positionLayout.size);
 
-    const written = this.runtime.alloc(USIZE_BYTES);
+    const written = this.scratch + 12;
+    this.runtime.memoryDataView().setUint32(written, 0, true);
     const encoded = this.encodeOutput(written, (output, outputSize) =>
       this.runtime.call(
         "ghostty_mouse_encoder_encode",
@@ -921,7 +922,6 @@ export class GhosttyTerminalCore {
         written,
       ),
     );
-    this.runtime.free(written, USIZE_BYTES);
     return mouseReport(encoded);
   }
 
