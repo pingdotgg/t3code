@@ -62,6 +62,12 @@ export function Pressable(
       const longPress = new LongPressGestureRecognizer();
       longPress.isEnabled = recognizersEnabled;
       longPress.minimumPressDuration = LONG_PRESS_SECONDS;
+      // Android dispatches release to the tap first, even after the long press has fired.
+      if (Platform.OS === "android") {
+        tap.gestureRecognizerShouldBegin = () =>
+          longPress.state !== GestureRecognizerState.Began &&
+          longPress.state !== GestureRecognizerState.Changed;
+      }
       longPress.onLongPress = (recognizer) => {
         if (recognizer.state === GestureRecognizerState.Began && handlers.current.enabled) {
           handlers.current.onLongPress?.();
