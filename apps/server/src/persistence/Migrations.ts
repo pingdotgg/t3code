@@ -1,9 +1,12 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Migrator from "effect/sql/Migrator";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as Option from "effect/Option";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import {
@@ -317,6 +320,32 @@ const migrationEntries = [
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
+// On cold APFS files, skipping overflow pages defeats read-ahead during the item and event scans.
+// Read sequentially alongside SQLite. Closing a second descriptor in this process would release
+// SQLite's POSIX locks, so a scoped child does the read and discards the bytes.
+const prefetchMigrationPages = Effect.fn("prefetchMigrationPages")(function* () {
+  if ((yield* HostProcess.Platform) !== "darwin") return;
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  if (Option.isNone(spawner)) return;
+  const sql = yield* SqlClient.SqlClient;
+  const [db] = yield* sql<{ file: string; bytes: number }>`
+    SELECT file, page_count * page_size AS bytes
+    FROM pragma_database_list, pragma_page_count, pragma_page_size
+    WHERE name = 'main'
+  `;
+  const MiB = 1024 * 1024;
+  if (!db?.file || db.bytes < 128 * MiB) return;
+  const totalMemory = yield* HostProcess.TotalMemoryBytes;
+  const blocks = Math.floor(totalMemory() / 2 / MiB);
+  yield* spawner.value.spawn(
+    ChildProcess.make("/bin/dd", [`if=${db.file}`, "of=/dev/null", "bs=1m", `count=${blocks}`], {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    }),
+  );
+}, Effect.ignore);
+
 const makeMigrationLoader = (throughId?: number) =>
   Migrator.fromRecord(
     Object.fromEntries(
@@ -431,6 +460,9 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   // restart then resumes after the last finished migration instead of rolling all of them back.
   const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
   yield* Effect.gen(function* () {
+    if (latestRecordedId > 0 && pending.some(([id]) => id === 125 || id === 126 || id === 131)) {
+      yield* prefetchMigrationPages();
+    }
     for (const [index, [id, name]] of pending.entries()) {
       if (Option.isSome(progress)) {
         yield* Ref.set(progress.value.current, { current: index + 1, total: pending.length });
@@ -448,6 +480,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
       executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
     }
   }).pipe(
+    Effect.scoped,
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
   const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);

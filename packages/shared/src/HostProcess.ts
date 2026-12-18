@@ -145,4 +145,11 @@ export const UserId = Context.Reference<number | undefined>("@t3tools/shared/Hos
   defaultValue: () => process.getuid?.(),
 });
 
+export const TotalMemoryBytes = Context.Reference<() => number>(
+  "@t3tools/shared/HostProcess/TotalMemoryBytes",
+  {
+    defaultValue: () => NodeOS.totalmem,
+  },
+);
+
 export const isWindows = Effect.map(Platform, (platform) => platform === "win32");
