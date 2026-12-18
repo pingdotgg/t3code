@@ -110,6 +110,8 @@ import { environmentServerConfigsAtom, serverEnvironment } from "../../state/ser
 import { useAtomCommand } from "../../state/use-atom-command";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
+import { readFirstBranchRefsPage } from "../../state/queries";
+import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -1089,29 +1091,60 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
     const plainProjectBaseBranch = readWorktreeBaseBranch(activeProject);
+    const planTurn = (branch: string | null) =>
+      planComposerTurn({
+        messageText: messageTextForSend,
+        sendQueuesBehindSetup,
+        isServerThread,
+        activeMessageCount,
+        sendEnvMode,
+        worktreePath: activeThread.worktreePath,
+        activeThreadBranch: branch,
+        projectIsGitRepo,
+        plainProjectBaseBranch,
+        isScratchProject: activeProjectIsScratch,
+        resumeCompactionTokens,
+        keepFullHistory,
+        phase,
+        dispatchMode,
+        freshContext: freshArm !== undefined,
+      });
+    let sendBranch = activeThreadBranch;
+    let turnPlan = planTurn(sendBranch);
+    if (turnPlan.missingWorktreeBaseBranch) {
+      // The branch picker fills in the default base only once refs load; a send before that waits for the same list.
+      const draftBeforeRefs = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      sendInFlightRef.current = true;
+      const refs = await readFirstBranchRefsPage(
+        environmentId,
+        activeProject.workspaceRoot,
+      ).finally(() => {
+        sendInFlightRef.current = false;
+      });
+      if (
+        composerDraftContentChanged(
+          draftBeforeRefs,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        )
+      ) {
+        setThreadError(
+          threadIdForSend,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        return;
+      }
+      sendBranch = resolveDefaultWorktreeBaseBranch(refs);
+      turnPlan = planTurn(sendBranch);
+    }
     const {
       missingWorktreeBaseBranch,
       baseBranchForWorktree,
       compactBeforeSend,
       turnDispatchMode,
       shouldQueueBehindActiveRun,
-    } = planComposerTurn({
-      messageText: messageTextForSend,
-      sendQueuesBehindSetup,
-      isServerThread,
-      activeMessageCount,
-      sendEnvMode,
-      worktreePath: activeThread.worktreePath,
-      activeThreadBranch,
-      projectIsGitRepo,
-      plainProjectBaseBranch,
-      isScratchProject: activeProjectIsScratch,
-      resumeCompactionTokens,
-      keepFullHistory,
-      phase,
-      dispatchMode,
-      freshContext: freshArm !== undefined,
-    });
+    } = turnPlan;
     if (missingWorktreeBaseBranch) {
       setThreadError(
         threadIdForSend,
@@ -1494,7 +1527,7 @@ export function useComposerSend(input: ComposerSendInput) {
       await sendToMultipleModels({
         threadId: threadIdForSend,
         project: activeProject,
-        branch: activeThreadBranch!,
+        branch: sendBranch!,
         selections: multipleModelSelections,
         targets: multipleTargets,
         sendSnapshot,
@@ -1645,7 +1678,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       modelSelection: threadCreateModelSelection,
                       runtimeMode,
                       interactionMode: DEFAULT_INTERACTION_MODE,
-                      branch: activeThreadBranch,
+                      branch: sendBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
                       ...(sendGroup ? { group: sendGroup } : {}),
@@ -1721,7 +1754,7 @@ export function useComposerSend(input: ComposerSendInput) {
               scopeProjectRef(activeProject.environmentId, activeProject.id),
               resolveBackgroundDraftWorkspaceOptions({
                 envMode: sendEnvMode,
-                branch: activeThreadBranch,
+                branch: sendBranch,
                 startFromOrigin,
               }),
             ),

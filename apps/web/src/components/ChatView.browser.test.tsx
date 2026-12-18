@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
   ThreadId,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
@@ -22,6 +23,7 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import { rememberCheckoutIsRepo } from "~/components/ChatView.logic";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -187,6 +189,64 @@ it("a first New worktree send reaches launch while Git status is pending", async
   launch.release();
   await expect.element(projectCheck).not.toBeInTheDocument();
   await expect.element(editor).toHaveTextContent("Start without waiting for status");
+});
+
+it("a first New worktree send waits for the default base branch while refs load", async () => {
+  // Its own checkout, so no earlier test's unanswered ref list is shared.
+  const projectId = ProjectId.make("project-slow-refs");
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [{ id: projectId, title: "slow-refs" }],
+  });
+  using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
+    Effect.succeed({ commands: [] }),
+  );
+  let releaseRefs = () => {};
+  const refsHeld = new Promise<void>((resolve) => {
+    releaseRefs = resolve;
+  });
+  using _refs = answerRpc(WS_METHODS.vcsListRefs, () =>
+    Effect.promise(() => refsHeld).pipe(
+      Effect.as({
+        refs: [{ name: "main", current: true, isDefault: true, worktreePath: null }],
+        isRepo: true,
+        hasPrimaryRemote: false,
+        nextCursor: null,
+        totalCount: 1,
+      }),
+    ),
+  );
+  using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    Effect.fail(new LaunchRefused()),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  rememberCheckoutIsRepo(ENVIRONMENT_ID, "/workspace/slow-refs", true);
+  const draftId = DraftId.make("draft-refs-pending");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, projectId), draftId, {
+      threadId: ThreadId.make("thread-refs-pending"),
+      envMode: "worktree",
+      workspaceExplicit: true,
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("Start before refs load");
+  await userEvent.keyboard("{Enter}");
+  releaseRefs();
+  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  expect(launch.calls[0]?.workspaceStrategy).toMatchObject({ type: "worktree", baseRef: "main" });
+  await expect
+    .element(page.getByText("Select a base branch before sending in New worktree mode."))
+    .not.toBeInTheDocument();
+  launch.release();
 });
 
 it.each(["image only", "text with an image"] as const)(

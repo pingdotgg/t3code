@@ -35,8 +35,9 @@ import type {
   VcsRef,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { useEffect, useState } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -251,6 +252,23 @@ const vcsRefPagesAtom = Atom.family((pagesKey: string) => {
     Atom.withLabel(`web:vcs-ref-pages:${pagesKey}`),
   );
 });
+
+/** The first page of a checkout's refs, as the branch picker lists them before any search. */
+export function readFirstBranchRefsPage(
+  environmentId: EnvironmentId,
+  cwd: string,
+): Promise<ReadonlyArray<VcsRef>> {
+  return Effect.runPromise(
+    AtomRegistry.getResult(
+      appAtomRegistry,
+      vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined),
+    ).pipe(
+      Effect.map((result) => result.refs),
+      Effect.timeout("30 seconds"),
+      Effect.orElseSucceed(() => []),
+    ),
+  );
+}
 
 export function usePaginatedBranches(target: VcsRefTarget, providedResolve?: MessageResolver) {
   const currentMessages = useMessages();
