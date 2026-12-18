@@ -4,13 +4,19 @@ Multiplayer T3 fork without sub sharing
 
 **Unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code).** Independent of T3 Tools, Inc., which does not maintain or endorse this project.
 
-## Windows installer
+## Windows desktop app
+
+Run the unsigned `T-Infinity-<version>-x64.exe` installer. Open **T-Infinity** from the Start menu or desktop. The Electron app runs its own local server and uses `%USERPROFILE%\.t-infinity` for its data. Your existing T3 Code projects and browser launcher profile stay separate.
+
+To build the desktop installer from a configured development checkout, run `vp run dist:desktop:win:x64`.
+
+## Optional browser launcher
 
 Install Git for Windows and Node.js with npm. Run the unsigned T-Infinity installer, then start T-Infinity from the Start menu. The first launch needs internet access and can take several minutes. Keep the terminal open and use your own pairing URL in Chrome or Edge. Keep projects outside the app directory. Upgrades replace that directory. The profile in `%LOCALAPPDATA%\T-Infinity\profile` survives upgrades and uninstall.
 
 To build the installer on Windows with 7-Zip on PATH, run `powershell.exe -NoProfile -File packaging/windows/build.ps1` in the checkout. The output is `.t3\winpkg\T-Infinity-Setup.exe`.
 
-## Join from chat
+## Start the browser version from source
 
 Everyone runs their own copy of T-Infinity. On Windows, install [Git](https://git-scm.com/download/win) and [Node.js with npm](https://nodejs.org/), then run this in PowerShell once.
 

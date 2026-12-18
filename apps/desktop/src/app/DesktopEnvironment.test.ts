@@ -47,6 +47,10 @@ describe("DesktopEnvironment", () => {
         resourcesPath: "/install/resources",
       });
 
+      assert.equal(environment.displayName, "T-Infinity");
+      assert.equal(environment.appUserModelId, "com.gorskiz.tinfinity");
+      assert.equal(environment.stateDir, "/Users/alice/.t-infinity/userdata");
+      assert.equal(environment.appDataDirectory, "/Users/alice/AppData/Roaming/T-Infinity");
       assert.equal(environment.appRoot, "/install/resources/app.asar");
       assert.equal(environment.serverRoot, "/install/resources/server.asar");
       assert.equal(
