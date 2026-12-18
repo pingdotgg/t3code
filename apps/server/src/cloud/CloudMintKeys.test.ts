@@ -15,7 +15,6 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import { HttpClient, HttpClientResponse, UrlParams } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -94,12 +93,11 @@ const makeHost = () => {
       relay.fetches += 1;
       expect(request.url).toBe(`${ISSUER}${RELAY_CLOUD_MINT_KEYS_PATH}`);
       relay.after = Option.getOrUndefined(UrlParams.getFirst(request.urlParams, "after"));
+      // Answer with what the relay served when the request arrived, even if held at the gate.
+      const { manifests, status, gate } = relay;
       yield* signal(relay.fetchStarted);
-      if (relay.gate !== undefined) yield* Deferred.await(relay.gate);
-      return HttpClientResponse.fromWeb(
-        request,
-        Response.json({ manifests: relay.manifests }, { status: relay.status }),
-      );
+      if (gate !== undefined) yield* Deferred.await(gate);
+      return HttpClientResponse.fromWeb(request, Response.json({ manifests }, { status }));
     }),
   );
   // A fresh layer per call models a server restart over the same secret store.
@@ -326,31 +324,35 @@ describe("CloudMintKeys", () => {
       host.relay.manifests = [yield* manifest(a, keyA.kid, 1, [keyA, keyB])];
       expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
 
-      // Generation 2 trusts C; while that fetch is in flight, the same key A is linked again.
-      yield* TestClock.adjust("1 minute");
+      // A day later B's token starts a background check that finds generation 2 trusting C. While
+      // that fetch is in flight, the same key A is linked again.
+      yield* TestClock.adjust("25 hours");
       host.relay.manifests = [
         ...host.relay.manifests,
         yield* manifest(b, keyB.kid, 2, [keyB, keyC]),
       ];
       const gate = yield* Deferred.make<void>();
       host.relay.gate = gate;
-      const pending = yield* awaitSignal(
-        host.relay,
-        "fetchStarted",
-        Effect.forkChild(proof(c.privateKey, keyC.kid)),
+      expect(yield* awaitSignal(host.relay, "fetchStarted", accepts(b.privateKey, keyB.kid))).toBe(
+        true,
       );
       yield* keys.replaceLink(
         host.pin(a.publicKey).pipe(Effect.andThen(host.secrets.remove(CLOUD_MINT_KEY_MANIFEST))),
       );
       host.relay.gate = undefined;
-      yield* Deferred.succeed(gate, undefined);
-      expect(yield* Fiber.join(pending)).not.toBe("Verified");
-
+      host.relay.manifests = [];
+      // The new link's first verified token starts its own check even though the old one is still
+      // running; that check runs once the old one, which must not persist, releases the lock.
+      const releaseOldFetch = Deferred.succeed(gate, undefined);
+      expect(
+        yield* awaitSignal(
+          host.relay,
+          "fetchStarted",
+          accepts(a.privateKey, keyA.kid).pipe(Effect.tap(() => releaseOldFetch)),
+        ),
+      ).toBe(true);
       expect(host.stored.has(CLOUD_MINT_KEY_MANIFEST)).toBe(false);
-      // The new link's first verified token checks for successors despite the old link's timers.
-      expect(yield* awaitSignal(host.relay, "fetchStarted", accepts(a.privateKey, keyA.kid))).toBe(
-        true,
-      );
+      expect(yield* proof(c.privateKey, keyC.kid)).not.toBe("Verified");
     }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
   });
 });

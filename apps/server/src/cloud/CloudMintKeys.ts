@@ -79,7 +79,8 @@ interface RefreshState {
   readonly nextAttemptAt: number;
   readonly failures: number;
   readonly lastSuccessAt: number | undefined;
-  readonly inFlight: boolean;
+  // The link epoch a background refresh is running for, so an old link's run never blocks a new one.
+  readonly inFlight: number | undefined;
 }
 
 const initialRefreshState = (
@@ -93,7 +94,7 @@ const initialRefreshState = (
   nextAttemptAt: 0,
   failures: 0,
   lastSuccessAt: undefined,
-  inFlight: false,
+  inFlight: undefined,
 });
 
 /**
@@ -396,18 +397,22 @@ const make = Effect.gen(function* () {
     const epoch = yield* Ref.get(linkEpoch);
     // A new link has not been checked yet, whatever the previous link's timers say.
     const start = yield* Ref.modify(refreshState, (current) =>
-      current.inFlight ||
+      current.inFlight === epoch ||
       (current.epoch === epoch &&
         (now < current.nextAttemptAt ||
           (current.lastSuccessAt !== undefined &&
             now - current.lastSuccessAt <= PROACTIVE_REFRESH_MS)))
         ? [false, current]
-        : [true, { ...current, inFlight: true }],
+        : [true, { ...current, inFlight: epoch }],
     );
     if (!start) return;
     yield* Effect.forkIn(
       refresh(issuer).pipe(
-        Effect.ensuring(Ref.update(refreshState, (current) => ({ ...current, inFlight: false }))),
+        Effect.ensuring(
+          Ref.update(refreshState, (current) =>
+            current.inFlight === epoch ? { ...current, inFlight: undefined } : current,
+          ),
+        ),
       ),
       scope,
     );
