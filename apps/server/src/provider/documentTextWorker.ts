@@ -2409,7 +2409,8 @@ function* notebook(source: string): Generator<TextPart, void> {
         typeof output.data === "object" &&
         ("text/plain" in output.data ||
           "text/markdown" in output.data ||
-          "text/latex" in output.data)
+          "text/latex" in output.data ||
+          "application/json" in output.data)
       ) {
         const plain = outputText(
           "text/plain" in output.data ? output.data["text/plain"] : undefined,
@@ -2431,6 +2432,16 @@ function* notebook(source: string): Generator<TextPart, void> {
         ) {
           const latex = outputText(output.data["text/latex"]);
           if (NOTEBOOK_OUTPUT_TEXT.test(latex)) text = latex;
+        }
+        if (
+          "application/json" in output.data &&
+          (!NOTEBOOK_OUTPUT_TEXT.test(text) || text.trim() === "<IPython.core.display.JSON object>")
+        ) {
+          try {
+            text = JSON.stringify(output.data["application/json"]);
+          } catch {
+            // Extremely nested display data need not hide the rest of the notebook.
+          }
         }
         yield* line(text);
       } else if ("output_type" in output && output.output_type === "error") {
