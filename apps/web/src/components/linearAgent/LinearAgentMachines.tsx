@@ -89,8 +89,11 @@ export function LinearAgentMachines({
               ? linearAgentMachineStatusText(option.status, m)
               : linearAgentMachineBlockedText(option.blocked, m);
           return (
-            <li key={option.environmentId} className="flex items-center gap-2 px-3 py-1.5">
-              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 has-data-disabled:cursor-default">
+            <li
+              key={option.environmentId}
+              className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1.5"
+            >
+              <label className="flex min-w-0 flex-auto cursor-pointer items-center gap-2 has-data-disabled:cursor-default">
                 <Checkbox
                   checked={option.selected && option.blocked === null}
                   disabled={disabled || option.blocked !== null}
@@ -98,9 +101,7 @@ export function LinearAgentMachines({
                 />
                 <span className="min-w-0 truncate font-medium">{option.label}</span>
               </label>
-              {note === null ? null : (
-                <span className="shrink-0 text-muted-foreground">{note}</span>
-              )}
+              {note === null ? null : <span className="ml-auto text-muted-foreground">{note}</span>}
             </li>
           );
         })}
@@ -109,7 +110,7 @@ export function LinearAgentMachines({
         <ul className="space-y-1">
           {remoteSessions.slice(0, 5).map((session) => (
             <li key={session.sessionId} className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate">
+              <span className="min-w-0 break-words">
                 <span className="font-medium">{session.issueIdentifier}</span>
                 <span className="text-muted-foreground">
                   {" · "}

@@ -501,7 +501,7 @@ const makeLinearApi = (client: RpcClientOf, http: HttpClient, baseDir: Option.Op
       ),
     ).pipe(Effect.orElseSucceed(() => [])),
     /** Linked environments by label, to name the machines that take Linear work. */
-    environments: call(client[WS_METHODS.peerLinksList]({})).pipe(
+    environments: call(client[WS_METHODS.peerLinksNames]({})).pipe(
       Effect.map((listed) => listed.links),
       Effect.orElseSucceed(() => []),
     ),
