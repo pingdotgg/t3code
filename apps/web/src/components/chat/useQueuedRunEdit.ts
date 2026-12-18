@@ -6,7 +6,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
@@ -474,17 +476,24 @@ export function useQueuedRunEdit(input: {
       : undefined,
   );
   const savedEditMessage = savedEditRun && findMessage(savedEditRun);
+  // Edit refuses to open while a question owns the composer, so the resume waits for its answer.
+  const resumeBlocked =
+    savedEditRun !== undefined &&
+    serverProjection !== null &&
+    queuedRunEditBlockedReason({
+      openQuestionCount: derivePendingThreadRequests(serverProjection).userInputs.length,
+    }) !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the saved draft and its message load from outside React
   useEffect(() => {
     if (savedEditRun === undefined || savedEditMessage === undefined) return;
-    if (activeThreadId === null) return;
+    if (activeThreadId === null || resumeBlocked) return;
     resumeEdit({
       runId: savedEditRun.id,
       messageId: savedEditMessage.id,
       text: savedEditMessage.text,
       attachments: savedEditMessage.attachments,
     });
-  }, [savedEditRun, savedEditMessage, activeThreadId, resumeEdit]);
+  }, [savedEditRun, savedEditMessage, activeThreadId, resumeBlocked, resumeEdit]);
 
   const cancelEdit = useStableCallback(() => {
     if (editing === null) return;

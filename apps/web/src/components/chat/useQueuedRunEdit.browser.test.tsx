@@ -131,6 +131,8 @@ function projection(runs: ReadonlyArray<RunStatus>, messages: ReadonlyArray<unkn
   return {
     runs,
     messages,
+    runtimeRequests: [],
+    turnItems: [],
     thread: {
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "current-model" },
     },
