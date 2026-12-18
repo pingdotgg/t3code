@@ -737,21 +737,22 @@ function toggle(model: Model, id: string, fallback: boolean) {
   return { open, onPress: TimelineRowMessage.ToggledItem({ disclosure: id, open: !open }) };
 }
 
-/** apps/web MessageCopyButton: the label stays put, and it rests on a check while copied. */
+/** apps/web MessageCopyButton: it rests on a check while copied, and its label says so. */
 function copyButton(
   h: H,
   model: Model,
   id: string,
   text: string,
-  label: string,
+  idleLabel: string,
+  copiedLabel: string,
   icon: "copy" | "link" = "copy",
   renderDirectives = false,
 ) {
   const copied = model.copiedId === id;
+  const label = copied ? copiedLabel : idleLabel;
   return Button(h, {
     variant: "ghost-muted",
     size: "icon-xs",
-    disabled: copied,
     onPress: TimelineRowMessage.PressedCopy({
       id,
       text,
@@ -1688,7 +1689,7 @@ function renderUserMessage(
               .attr("aria-label", m(msg("Edit from here")))
               .attr("title", m(msg("Edit from here")))
               .children(ThreadIcons.pencil(h, 12)),
-          copyButton(h, model, row.id, row.text, m(msg("Copy message"))),
+          copyButton(h, model, row.id, row.text, m(msg("Copy message")), m(msg("Copied"))),
           promptLink !== null &&
             copyButton(
               h,
@@ -1696,6 +1697,7 @@ function renderUserMessage(
               `${row.id}:prompt-link`,
               promptLink,
               m(msg("Copy prompt link")),
+              m(msg("Copied")),
               "link",
             ),
         ),
@@ -2032,6 +2034,7 @@ function assistantMeta(
           // apps/web: a citation copies as its link, a follow-up as its label, a template as its name.
           row.text,
           m(msg("Copy message")),
+          m(msg("Copied")),
           "copy",
           true,
         ),
