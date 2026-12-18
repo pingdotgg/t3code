@@ -627,7 +627,7 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
     case "SUP":
     case "SUB": {
       const content = serializeChildren(element, inTableCell, following);
-      return scriptNumber(element, content) ?? content;
+      return elementScriptNumber(element, content) ?? content;
     }
     case "STRONG":
     case "B":
@@ -957,17 +957,21 @@ const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
 
 /**
  * A plain number in <sup> or <sub> as Unicode script digits, so 10<sup>9</sup> stays
- * distinct from 109 in plain text. Linked footnotes and other markup are left alone.
+ * distinct from 109 in plain text. Anything else returns null.
  */
-function scriptNumber(element: Element, text: string): string | null {
-  if (element.tagName !== "SUP" && element.tagName !== "SUB") return null;
-  if (element.children.length || !/^[+−-]?\d+$/.test(text)) return null;
-  const [digits, plus, minus] =
-    element.tagName === "SUP" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
+export function scriptNumber(tagName: string, text: string): string | null {
+  const tag = tagName.toLowerCase();
+  if ((tag !== "sup" && tag !== "sub") || !/^[+−-]?\d+$/u.test(text)) return null;
+  const [digits, plus, minus] = tag === "sup" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
   return text
     .replace("+", plus)
-    .replace(/[−-]/, minus)
-    .replace(/\d/g, (digit) => digits[Number(digit)]!);
+    .replace(/[−-]/u, minus)
+    .replace(/\d/gu, (digit) => digits[Number(digit)]!);
+}
+
+/** Linked footnotes and other markup inside <sup> or <sub> are left alone. */
+function elementScriptNumber(element: Element, text: string): string | null {
+  return element.children.length ? null : scriptNumber(element.tagName, text);
 }
 
 /** Preformatted text keeps its lines and spacing as breaks and nonbreaking spaces. */
@@ -1004,7 +1008,7 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       parts.push(element.getAttribute("data-markdown-copy")?.trim() ?? "");
       continue;
     }
-    const scripted = scriptNumber(element, element.textContent ?? "");
+    const scripted = elementScriptNumber(element, element.textContent ?? "");
     if (scripted !== null) {
       parts.push(scripted);
       continue;
