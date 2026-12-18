@@ -25,11 +25,14 @@ model.
   bearer auth. Plain paired DPoP sessions renew in place so live sockets and Sharing & access rows
   stay stable; T3 Connect, CLI, and desktop sessions never self-renew so revoking/unlinking cuts
   them off.
-- **WebSocket upgrades and per-RPC authorization.** Native clients can send a DPoP token and a
-  fresh proof in upgrade headers to a [known HTTPS host](./05_remote.md#identity-is-independent-of-the-route).
-  Browsers use short-lived tickets minted over authenticated HTTP. DPoP tickets stay proof-key bound
-  at upgrade. Long-lived tokens never appear in socket URLs. A successful handshake grants no extra authority: every RPC declares
-  and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
+- **WebSocket upgrades and per-RPC authorization.** React Native on Android and Nitro on both
+  platforms can send a DPoP token and a fresh proof in upgrade headers to a
+  [known HTTPS host](./05_remote.md#identity-is-independent-of-the-route).
+  React Native on iOS checks for `connectWithHeaders` in the installed native module. An
+  over-the-air update cannot add that method. Until a store build provides it, iPhones use
+  short-lived tickets over authenticated HTTP, as browsers do. DPoP tickets stay proof-key
+  bound at upgrade. Long-lived tokens never appear in socket URLs. Every RPC still checks its
+  required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only
