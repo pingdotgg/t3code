@@ -104,8 +104,11 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
   return segments.join("/");
 }
 
-const IMPORT_SPECIFIER =
-  /(?:\bfrom|\bimport|\brequire\s*\()\s*(?:\/\*(?:[^*]|\*(?!\/))*\*\/\s*)*(?:\(\s*)?(?:"([^"]+)"|'([^']+)')/g;
+const BLOCK_COMMENTS = String.raw`(?:\/\*(?:[^*]|\*(?!\/))*\*\/\s*)*`;
+const IMPORT_SPECIFIER = new RegExp(
+  String.raw`(?:\bfrom|\bimport|\brequire\s*\()\s*${BLOCK_COMMENTS}(?:\(\s*${BLOCK_COMMENTS})?(?:"([^"]+)"|'([^']+)')`,
+  "g",
+);
 
 function importedPaths(
   path: string,
