@@ -33,6 +33,8 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
       readonly projections: ProjectionStoreV2["Service"];
       readonly projects: ProjectStore.ProjectStoreV2["Service"];
       readonly path: Path.Path;
+      /** Whether a worktree lives under T3's managed worktrees directory. */
+      readonly isManagedWorktreePath: (worktreePath: string) => Effect.Effect<boolean>;
     },
   ) {
     const { fileSystem, projections, projects, path } = dependencies;
@@ -72,6 +74,7 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
       const worktreeCwd = yield* resolve(worktreePath);
       shared = cwd !== worktreeCwd;
       if (!shared) {
+        const managedWorktree = yield* dependencies.isManagedWorktreePath(worktreePath);
         const restored = [
           cwd,
           ...(yield* Effect.forEach(taskFolder?.repositories ?? [], (repository) =>
@@ -199,22 +202,46 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
               }
             }
           }
-          const paths = [
-            otherThread.worktreePath,
-            ...(scopeCwds.get(otherThread.id) ?? []).map((scope) => scope.cwd),
+          const paths: Array<{ readonly value: string; readonly worktree: boolean }> = [
+            { value: otherThread.worktreePath, worktree: true },
+            ...(scopeCwds.get(otherThread.id) ?? []).map((scope) => ({
+              value: scope.cwd,
+              worktree: false,
+            })),
             // Errored sessions can still stream. Shared sessions retain another thread's opening cwd;
             // turn worktrees and project roots are already covered here.
-            ...(sessionCwds.get(otherThread.id) ?? []).map((session) => session.cwd),
-          ].filter((value): value is string => value !== null);
+            ...(sessionCwds.get(otherThread.id) ?? []).map((session) => ({
+              value: session.cwd,
+              worktree: false,
+            })),
+          ].filter(
+            (entry): entry is { readonly value: string; readonly worktree: boolean } =>
+              entry.value !== null,
+          );
           if (otherThread.worktreePath === null) {
             const project = yield* projects.get(otherThread.projectId, { includeDeleted: true });
             if (Option.isNone(project)) return false;
-            paths.push(project.value.workspaceRoot);
+            paths.push({ value: project.value.workspaceRoot, worktree: false });
           }
           for (const candidate of paths) {
-            if (checkedPaths.has(candidate)) continue;
-            checkedPaths.add(candidate);
-            const otherCwd = yield* resolve(candidate);
+            const checkedKey = `${candidate.worktree ? "worktree" : "cwd"}:${candidate.value}`;
+            if (checkedPaths.has(checkedKey)) continue;
+            checkedPaths.add(checkedKey);
+            const otherCwd = yield* resolve(candidate.value);
+            const strictlyEncloses = restored.some(
+              (folder) => folder !== otherCwd && contains(otherCwd, folder),
+            );
+            const equalsOrNestsInside = restored.some((folder) => contains(folder, otherCwd));
+            // A cwd that only encloses a managed worktree does not own it: the worktree is a
+            // separate checkout, and real overlap shows up as an exact or nested path.
+            if (
+              managedWorktree &&
+              !candidate.worktree &&
+              strictlyEncloses &&
+              !equalsOrNestsInside
+            ) {
+              continue;
+            }
             if (
               restored.some((folder) => contains(folder, otherCwd) || contains(otherCwd, folder))
             ) {
