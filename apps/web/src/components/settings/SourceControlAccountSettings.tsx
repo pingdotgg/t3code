@@ -273,9 +273,8 @@ export function SourceControlAccountSettings({
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const scopedProjects =
     credentials.accountRules &&
-    groups.some(
-      (group) => group.selectable.length > 1 || accountOverrides(hosts[group.host]).length > 0,
-    )
+    writable &&
+    groups.some((group) => group.selectable.length > 1 && hosts[group.host]?.enabled !== false)
       ? projects.filter((project) => project.environmentId === environmentId)
       : [];
   const paths = scopedProjects.flatMap((project) =>

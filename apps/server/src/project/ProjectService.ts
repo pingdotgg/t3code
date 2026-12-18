@@ -45,6 +45,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import type { RepositoryIdentityResolver } from "./RepositoryIdentityResolver.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
@@ -207,6 +208,29 @@ export class ProjectService extends Context.Service<
 >()("t3/project/ProjectService") {}
 
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
+
+export const listTrackedRepositories = Effect.fn("ProjectService.listTrackedRepositories")(
+  function* (
+    projects: ProjectStore.ProjectStoreV2["Service"],
+    resolver: RepositoryIdentityResolver["Service"],
+    paths: readonly string[],
+  ) {
+    const shells = yield* Effect.result(projects.listShells());
+    if (Result.isFailure(shells)) {
+      yield* Effect.logWarning("Could not list projects for account overrides", shells.failure);
+      return [];
+    }
+    const tracked = new Set(
+      shells.success.flatMap(({ trackedFolders }) => trackedFolders?.map((f) => f.path) ?? []),
+    );
+    const identities = yield* Effect.forEach(
+      new Set(paths.filter((path) => tracked.has(path))),
+      (path) => resolver.resolve(path).pipe(Effect.orElseSucceed(() => null)),
+      { concurrency: 4 },
+    );
+    return identities.filter((identity) => identity !== null);
+  },
+);
 
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
