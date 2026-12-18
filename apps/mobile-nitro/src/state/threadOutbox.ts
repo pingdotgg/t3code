@@ -202,12 +202,19 @@ function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
   appAtomRegistry.set(threadOutboxAtom, chats);
 }
 
-function setOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
-  publishOutbox(chats);
-  writes = writes
+function writeOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
+  const write = writes
     .catch(() => undefined)
     .then(() => t3Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats })));
-  return writes;
+  writes = write;
+  return write;
+}
+
+function setOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
+  // Queue the write before publishing so a synchronous drain -> finish write lands after it.
+  const write = writeOutbox(chats);
+  publishOutbox(chats);
+  return write;
 }
 
 const readOutbox = () => appAtomRegistry.get(threadOutboxAtom);
@@ -492,8 +499,15 @@ export async function enqueueNewChat(
 ): Promise<{ readonly queued: boolean } | null> {
   if (!(await startThreadOutbox())) return null;
   const queued = !readEnvironmentReady(chat.environmentId);
-  await setOutbox([...readOutbox(), chat]);
-  return { queued };
+  while (true) {
+    const before = readOutbox();
+    const next = [...before, chat];
+    await writeOutbox(next);
+    if (readOutbox() === before) {
+      publishOutbox(next);
+      return { queued };
+    }
+  }
 }
 
 /** Sends a refused chat again. */
