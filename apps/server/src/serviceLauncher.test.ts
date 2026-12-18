@@ -1939,18 +1939,23 @@ process.exit(context.update?.status === "pending" ? 1 : 0);
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-metadata-" });
       const databasePath = path.join(root, "state.sqlite");
       yield* writeSparseFile(databasePath, 8 * 1024 ** 3);
-      const check = (metadataFree: number | undefined) =>
+      const check = (
+        metadata: { readonly free: number; readonly needed: number } | undefined,
+        cloneable = true,
+      ) =>
         Effect.promise(() =>
           databaseBackupBlocker(root, databasePath, {
             readFreeBytes: () => Promise.resolve(1024 ** 4),
-            canClone: () => Promise.resolve(true),
-            readMetadataFreeBytes: () => Promise.resolve(metadataFree),
+            canClone: () => Promise.resolve(cloneable),
+            readCloneMetadataSpace: () => Promise.resolve(metadata),
           }),
         );
 
+      const tight = { free: 256 * 1024 ** 2, needed: 512 * 1024 ** 2 };
       assert.isUndefined(yield* check(undefined));
-      assert.isUndefined(yield* check(1024 ** 3));
-      const blocker = yield* check(0.25 * 1024 ** 3);
+      assert.isUndefined(yield* check({ free: 1024 ** 3, needed: 512 * 1024 ** 2 }));
+      assert.isUndefined(yield* check(tight, false));
+      const blocker = yield* check(tight);
       assert.include(blocker ?? "", "metadata");
       assert.include(blocker ?? "", "512 MB needed, 256 MB free");
       assert.include(blocker ?? "", "The server was not stopped");

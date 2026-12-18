@@ -446,9 +446,8 @@ const GIB = 1024 ** 3;
 // Cloned backups still need headroom for trial writes and migrations to diverge.
 const CLONED_BACKUP_MIN_HEADROOM_BYTES = GIB;
 const CLONED_BACKUP_HEADROOM_FRACTION = 0.1;
-// A btrfs reflink adds about 110 bytes of metadata per extent, and SQLite can leave one extent per
-// 4 KiB page; allow more than twice that.
-const CLONED_BACKUP_METADATA_FRACTION = 1 / 16;
+// A btrfs reflink was measured to add about 110 bytes of metadata per extent of the source file.
+const REFLINK_METADATA_BYTES_PER_EXTENT = 144;
 // While the online backup holds its snapshot, the live WAL and its copy can each reach the server's 128 MiB gate.
 const ONLINE_BACKUP_WAL_HEADROOM_BYTES = 2 * 128 * 1024 ** 2;
 
@@ -567,11 +566,42 @@ async function readBtrfsMetadataFreeBytes(directory: string): Promise<number | u
   return undefined;
 }
 
+async function countExtents(file: string): Promise<number> {
+  const output = await new Promise<string | undefined>((resolve) => {
+    NodeChildProcess.execFile("filefrag", [file], (error, stdout) =>
+      resolve(error === null ? stdout : undefined),
+    );
+  });
+  const found = output?.match(/: (\d+) extents? found\s*$/)?.[1];
+  if (found !== undefined) return Number(found);
+  // Without filefrag, assume SQLite's worst case of one extent per 4 KiB page.
+  return Math.ceil((await NodeFSP.stat(file)).size / 4096);
+}
+
+async function readCloneMetadataSpace(
+  dbPath: string,
+  backupRoot: string,
+): Promise<{ readonly free: number; readonly needed: number } | undefined> {
+  const free = await readBtrfsMetadataFreeBytes(backupRoot);
+  if (free === undefined) return undefined;
+  const resolved = await NodeFSP.realpath(dbPath);
+  let extents = 0;
+  for (const suffix of DB_FILE_SUFFIXES) {
+    const file = `${resolved}${suffix}`;
+    if (suffix !== "" && !(await pathExists(file))) continue;
+    extents += await countExtents(file);
+  }
+  return { free, needed: extents * REFLINK_METADATA_BYTES_PER_EXTENT };
+}
+
 export interface BackupSpaceProbe {
   readonly readFreeBytes: (directory: string) => Promise<number>;
   readonly canClone: (dbPath: string, backupRoot: string) => Promise<boolean>;
   /** Undefined when the filesystem keeps no separate metadata space the check can read. */
-  readonly readMetadataFreeBytes: (directory: string) => Promise<number | undefined>;
+  readonly readCloneMetadataSpace: (
+    dbPath: string,
+    backupRoot: string,
+  ) => Promise<{ readonly free: number; readonly needed: number } | undefined>;
 }
 
 const filesystemBackupSpaceProbe: BackupSpaceProbe = {
@@ -580,8 +610,8 @@ const filesystemBackupSpaceProbe: BackupSpaceProbe = {
     return stats.bavail * stats.bsize;
   },
   canClone: backupCanClone,
-  readMetadataFreeBytes: (directory) =>
-    readBtrfsMetadataFreeBytes(directory).catch(() => undefined),
+  readCloneMetadataSpace: (dbPath, backupRoot) =>
+    readCloneMetadataSpace(dbPath, backupRoot).catch(() => undefined),
 };
 
 // A new update request means the previous server got through startup. A local install can
@@ -601,7 +631,7 @@ export async function databaseBackupBlocker(
   dbPath: string,
   probe: Partial<BackupSpaceProbe> = {},
 ): Promise<string | undefined> {
-  const { readFreeBytes, canClone, readMetadataFreeBytes } = {
+  const { readFreeBytes, canClone, readCloneMetadataSpace } = {
     ...filesystemBackupSpaceProbe,
     ...probe,
   };
@@ -609,17 +639,21 @@ export async function databaseBackupBlocker(
   await NodeFSP.mkdir(backupRoot, { recursive: true, mode: 0o700 });
   if (await isNoCopyOnWrite(dbPath)) await markNoCopyOnWrite(backupRoot);
   await removeAbandonedBackupCopies(backupRoot);
-  const [files, free, metadataFree] = await Promise.all([
+  const [files, free, metadata] = await Promise.all([
     statDatabaseFiles(dbPath),
     readFreeBytes(backupRoot),
-    readMetadataFreeBytes(backupRoot),
+    readCloneMetadataSpace(dbPath, backupRoot),
   ]);
   const size = files.reduce((total, file) => total + file.size, 0);
   const gb = (bytes: number) => (bytes / GIB).toFixed(1);
-  const mb = (bytes: number) => Math.ceil(bytes / 1024 ** 2);
-  const metadataNeeded = size * CLONED_BACKUP_METADATA_FRACTION;
-  if (metadataFree !== undefined && metadataFree < metadataNeeded) {
-    return `Not enough free filesystem metadata space to back up the database before updating: ${mb(metadataNeeded)} MB needed, ${mb(metadataFree)} MB free. Free up disk space and try again. The server was not stopped.`;
+  // Only a reflink copies every extent reference; a full copy writes few, large extents.
+  if (
+    metadata !== undefined &&
+    metadata.free < metadata.needed &&
+    (await canClone(dbPath, backupRoot))
+  ) {
+    const mb = (bytes: number) => Math.ceil(bytes / 1024 ** 2);
+    return `Not enough free filesystem metadata space to back up the database before updating: ${mb(metadata.needed)} MB needed, ${mb(metadata.free)} MB free. Free up disk space and try again. The server was not stopped.`;
   }
   const fullCopyBytes = size * 1.05 + ONLINE_BACKUP_WAL_HEADROOM_BYTES;
   if (free >= fullCopyBytes) return undefined;
