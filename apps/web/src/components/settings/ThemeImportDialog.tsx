@@ -8,7 +8,6 @@ import { cn } from "../../lib/utils";
 import {
   getCustomThemes,
   installCustomTheme,
-  isReservedThemeId,
   removeCustomTheme,
   renameTheme,
   themeIdFromName,
@@ -23,7 +22,8 @@ import {
   parseThemeImport,
   resolveThemeLabelCollisions,
   truncateThemeName,
-} from "../../vscodeThemeImport";
+} from "@t3tools/shared/vscodeThemeImport";
+import { isReservedThemeId } from "@t3tools/shared/themeFile";
 import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
