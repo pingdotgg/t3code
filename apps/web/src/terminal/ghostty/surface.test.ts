@@ -561,15 +561,21 @@ describe("GhosttyTerminalSurface visibility", () => {
     },
   );
 
-  it("does not send a pending paste into the next prompt after Ctrl+C", async () => {
+  it.each([
+    { name: "Ctrl+C", key: "c", code: "KeyC", kitty: false, sent: "\x03" },
+    { name: "Ctrl+D", key: "d", code: "KeyD", kitty: false, sent: "\x04" },
+    // Kitty mode sends CSI u instead of a control byte; Caps Lock makes the key uppercase.
+    { name: "Kitty Ctrl+D", key: "D", code: "KeyD", kitty: true, sent: "\x1b[100;5u" },
+  ])("does not send a pending paste into the next prompt after $name", async (press) => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
     const surface = await harness.create({ beforeKey: () => true });
+    if (press.kitty) surface.write("\x1b[>1u");
     const pending = surface.pasteFromClipboard(() => Promise.resolve("stale"));
-    key(surface, "c", "KeyC", { ctrlKey: true });
+    key(surface, press.key, press.code, { ctrlKey: true });
     await pending;
     await surface.pasteFromClipboard(() => Promise.resolve("fresh"));
-    expect(harness.onData.mock.calls).toEqual([["\x03"], ["fresh"]]);
+    expect(harness.onData.mock.calls).toEqual([[press.sent], ["fresh"]]);
   });
 
   it.each(["hidden", "blurred"])(
@@ -901,6 +907,30 @@ const cell = (text: string): GhosttyCell => ({
 });
 
 describe("terminalLinkAtPositionWithRange", () => {
+  it("keeps a wrap placeholder before a wide filename outside the link", async () => {
+    const core = await GhosttyTerminalCore.create(
+      8,
+      3,
+      8,
+      16,
+      {
+        foreground: { r: 255, g: 255, b: 255 },
+        background: { r: 0, g: 0, b: 0 },
+        cursor: { r: 255, g: 255, b: 255 },
+      },
+      () => {},
+    );
+    try {
+      core.write("       界/a.ts");
+      const rows = core.snapshot().rowData;
+      expect(terminalLinkAtPositionWithRange(rows, 0, 7)).toBeNull();
+      expect(terminalLinkAtPositionWithRange(rows, 1, 0)?.text).toBe("界/a.ts");
+      expect(terminalLinkAtPositionWithRange(rows, 1, 1)?.text).toBe("界/a.ts");
+    } finally {
+      core.dispose();
+    }
+  });
+
   it("uses shared path matching and reconstructs soft-wrapped links", () => {
     const row = (text: string, isWrapContinuation: boolean, wrapsToNext = false): GhosttyRow => ({
       cells: Array.from(text.padEnd(16), (character) => cell(character)),
