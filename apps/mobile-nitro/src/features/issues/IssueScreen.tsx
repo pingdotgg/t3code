@@ -918,7 +918,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     return failure;
   };
 
-  const url = detail?.url;
+  const url = detail?.url ?? params.url;
   const menuItems: MenuItem[] = [
     ...(access?.edit
       ? [
