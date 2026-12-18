@@ -171,13 +171,26 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
   });
 
   describe("resolveModePortOffsets", () => {
+    it.effect("skips a web port reserved by the same dev server even before it binds", () =>
+      Effect.gen(function* () {
+        const offsets = yield* resolveModePortOffsets({
+          mode: "dev",
+          startOffset: 0,
+          explicitServerPort: 5733,
+          hasExplicitDevUrl: false,
+          checkPortAvailability: () => Effect.succeed(true),
+        });
+        assert.equal(offsets.webOffset, 1);
+      }),
+    );
+
     it.effect("uses a shared fallback offset for dev mode", () =>
       Effect.gen(function* () {
         const taken = new Set([13773, 5733]);
         const offsets = yield* resolveModePortOffsets({
           mode: "dev",
           startOffset: 0,
-          hasExplicitServerPort: false,
+          explicitServerPort: undefined,
           hasExplicitDevUrl: false,
           checkPortAvailability: (port) => Effect.succeed(!taken.has(port)),
         });
