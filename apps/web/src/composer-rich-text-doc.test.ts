@@ -316,8 +316,14 @@ describe("composer rich text document model", () => {
     expect(roundTrip(value).value).toBe(value);
   });
 
-  it("round-trips a rich comment's list continuation without adding a blank line", () => {
-    const source = "- first\n**second**";
+  it.each([
+    "- first\n**second**",
+    "> a\nb\n\n\nc",
+    "- [X] done",
+    "text\n3. a",
+    "before\n---",
+    "```\n\n```",
+  ])("preserves the Markdown of a rich comment: %s", (source) => {
     const doc = ProseMirrorNode.fromJSON(
       schema,
       buildDocJson(source, () => null, { literalText: true, styling: true }),

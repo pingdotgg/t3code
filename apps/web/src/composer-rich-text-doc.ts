@@ -402,6 +402,7 @@ export const ComposerTaskItemExtension = TaskItem.extend({
       indent: { default: "" },
       markerSpace: { default: " " },
       contentSpace: { default: null },
+      checkedMarker: { default: "x", rendered: false },
     };
   },
   addKeyboardShortcuts() {
@@ -416,6 +417,7 @@ export const ComposerCodeBlockExtension = CodeBlock.extend({
       language: { default: "" },
       fence: { default: "```" },
       close: { default: "\n```" },
+      emptyBodyLine: { default: false, rendered: false },
     };
   },
   addKeyboardShortcuts() {
@@ -467,7 +469,11 @@ function codeBlockSource(
   }
   // Close before a following block so rebuilding does not absorb it as code.
   if (!close && followed) close = `\n${fence}`;
-  return { open: `${fence}${language}${content ? "\n" : ""}`, content, close };
+  return {
+    open: `${fence}${language}${content || attrs.emptyBodyLine ? "\n" : ""}`,
+    content,
+    close,
+  };
 }
 
 const ComposerListItemExtension = ListItem.extend({
@@ -603,6 +609,7 @@ function randomNodeKey(): string {
 interface TaskLinePrefix {
   indent: string;
   checked: boolean;
+  checkedMarker: "x" | "X";
   markerSpace: string;
   contentSpace: string;
 }
@@ -615,7 +622,8 @@ function parseTaskPrefix(head: string): { prefix: TaskLinePrefix; markerLength: 
   return {
     prefix: {
       indent: match[1] ?? "",
-      checked: (match[3] ?? " ").toLowerCase() === "x",
+      checked: match[3] !== " ",
+      checkedMarker: match[3] === "X" ? "X" : "x",
       markerSpace: match[2]!,
       contentSpace: match[4]!,
     },
@@ -766,18 +774,8 @@ function listNormalizationPlugin(isComposing: () => boolean) {
         const wrapping = range && findWrapping(range, listType, attrs);
         if (!range || !wrapping) continue;
         tr.wrap(range, wrapping);
-        tr.setNodeMarkup(
-          pos + 1,
-          undefined,
-          prefix.kind === "task"
-            ? {
-                checked: prefix.checked,
-                indent: prefix.indent,
-                markerSpace: prefix.markerSpace,
-                contentSpace: prefix.contentSpace,
-              }
-            : { indent: prefix.indent, marker: prefix.marker, space: prefix.space },
-        );
+        const { kind: _kind, ...itemAttrs } = prefix;
+        tr.setNodeMarkup(pos + 1, undefined, itemAttrs);
         tr.delete(pos + 3, pos + 3 + markerLength);
         joinCompatibleLists(tr, pos + tr.doc.nodeAt(pos)!.nodeSize);
         joinCompatibleLists(tr, pos);
@@ -898,23 +896,8 @@ function listJson(list: PendingList): InlineJson {
       { type: "paragraph", content: item.content },
       ...item.children.map((child) => listJson(child)),
     ];
-    if (item.prefix.kind === "task") {
-      return {
-        type: "taskItem",
-        attrs: {
-          checked: item.prefix.checked,
-          indent: item.prefix.indent,
-          markerSpace: item.prefix.markerSpace,
-          contentSpace: item.prefix.contentSpace,
-        },
-        content,
-      };
-    }
-    return {
-      type: "listItem",
-      attrs: { indent: item.prefix.indent, marker: item.prefix.marker, space: item.prefix.space },
-      content,
-    };
+    const { kind, ...attrs } = item.prefix;
+    return { type: kind === "task" ? "taskItem" : "listItem", attrs, content };
   });
   if (first.kind === "task") return { type: "taskList", content: items };
   if (first.kind === "ordered") {
@@ -1018,12 +1001,6 @@ export function buildTiptapContent(
     }
     return inline;
   };
-  const buildDocLine = (line: string): DocLine => {
-    const parsed = blockSyntax ? parseListPrefix(line) : null;
-    const content = parsed ? line.slice(parsed.markerLength) : line;
-    return { list: parsed?.prefix ?? null, inline: buildInline(content) };
-  };
-
   const sourceLines = text.split("\n");
   const entries: (
     | { code: Record<string, unknown> }
@@ -1049,7 +1026,16 @@ export function buildTiptapContent(
     }
     const opening = blockSyntax ? parseOpeningFence(line) : null;
     if (!opening) {
+      // Resolve continuations before looking for block separators. A separate paragraph
+      // would change the saved Markdown and could become a list on paste.
+      const previous = options?.literalText && blockSyntax ? entries.at(-1) : undefined;
+      const prevLine = previous && "line" in previous ? previous.line : undefined;
+      const prose = prevLine?.inline.length && !prevLine.list ? prevLine.inline : null;
       if (blockSyntax && /^([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/.test(line)) {
+        if (prose && /^-+[ \t]*\r?$/.test(line)) {
+          prose.push({ type: "hardBreak" }, textJsonForSpan(line, []));
+          continue;
+        }
         entries.push({ rule: line });
         continue;
       }
@@ -1065,8 +1051,24 @@ export function buildTiptapContent(
         continue;
       }
       const quote = blockSyntax ? /^(>[ \t]*)([^\n]*)$/.exec(line) : null;
-      if (quote) entries.push({ quote: { prefix: quote[1]!, inline: buildInline(quote[2]!) } });
-      else entries.push({ line: buildDocLine(line) });
+      if (quote) {
+        entries.push({ quote: { prefix: quote[1]!, inline: buildInline(quote[2]!) } });
+        continue;
+      }
+      const parsed = blockSyntax ? parseListPrefix(line) : null;
+      const list = parsed?.prefix ?? null;
+      if (prose && list?.kind === "ordered" && Number.parseInt(list.marker, 10) !== 1) {
+        prose.push({ type: "hardBreak" }, ...buildInline(line));
+        continue;
+      }
+      if (!list && line && previous) {
+        const parent = "quote" in previous ? previous.quote : prevLine?.list && prevLine;
+        if (parent) {
+          parent.inline.push({ type: "hardBreak" }, ...buildInline(line));
+          continue;
+        }
+      }
+      entries.push({ line: { list, inline: buildInline(line.slice(parsed?.markerLength ?? 0)) } });
       continue;
     }
     const language = restoreSources(opening.language);
@@ -1087,7 +1089,12 @@ export function buildTiptapContent(
     entries.push({
       code: {
         type: "codeBlock",
-        attrs: { language, fence: opening.fence, close },
+        attrs: {
+          language,
+          fence: opening.fence,
+          close,
+          emptyBodyLine: body.length === 1 && !content,
+        },
         ...(content ? { content: [{ type: "text", text: content }] } : {}),
       },
     });
@@ -1129,15 +1136,6 @@ export function buildTiptapContent(
       openQuote ??= { prefix: entry.quote.prefix, content: [] };
       openQuote.content.push(entry.quote.inline);
       continue;
-    }
-    // Keep a comment's lazy continuation inside the preceding item. A separate
-    // paragraph would add a blank line to the saved Markdown even without an edit.
-    if (options?.literalText && "line" in entry && !entry.line.list && entry.line.inline.length) {
-      const previous = openQuote?.content.at(-1) ?? stack.at(-1)?.list.items.at(-1)?.content;
-      if (previous) {
-        previous.push({ type: "hardBreak" }, ...entry.line.inline);
-        continue;
-      }
     }
     // The serializer separates a quote or list from the prose after it with one blank line; it is not an empty paragraph.
     // After a list it precedes any empty paragraphs the user left, so those survive.
@@ -1757,7 +1755,8 @@ function listItemPrefix(item: ProseMirrorNode, empty: boolean): string {
         : empty
           ? ""
           : " ";
-    return `${indent}-${markerSpace}[${attrs.checked === true ? "x" : " "}]${contentSpace}`;
+    const marker = attrs.checkedMarker === "X" ? "X" : "x";
+    return `${indent}-${markerSpace}[${attrs.checked === true ? marker : " "}]${contentSpace}`;
   }
   const marker = typeof attrs.marker === "string" && attrs.marker ? attrs.marker : "-";
   const space =
