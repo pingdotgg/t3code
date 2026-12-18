@@ -22937,7 +22937,15 @@
   "4b10b048759cd8be": "标签和 /j4 评论会开始工作。",
   "07becc1a32761f88": ["流水线 ", ["name"]],
   "4eb68668eeebbd95": "任何有访问权限的人",
-  "7ea7b6848c9920e7": [["count", "plural", { "other": ["允许的用户 ", ["count"], " 人"] }]],
+  "7ea7b6848c9920e7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["允许的用户 ", ["count"], " 人"]
+      }
+    ]
+  ],
   "abb5036bc705eb5c": "通过 webhook 收到事件",
   "2b55694364fab898": "通过轮询收到事件",
   "7e246e484c2ad0f7": "已收到事件",
@@ -23067,5 +23075,17 @@
   "df8a1f86c43a54a2": "缺少流水线",
   "2fbaf386b1d597c8": "未找到 Linear 项目。",
   "86eed957246f2147": "镜像已关联的线程",
-  "3b2d876ab0bc8151": "你关联到此团队问题的线程也会在 Linear 中显示为会话。"
+  "3b2d876ab0bc8151": "你关联到此团队问题的线程也会在 Linear 中显示为会话。",
+  "02e4d73e7835d2a1": "Voice updates allowed",
+  "4e140fa96c902798": "Voice updates off in this chat",
+  "79c76abeed1d8415": "Waiting…",
+  "e28e89af443a9896": ["Spoken on ", ["device"]],
+  "3c5aaa3bed593e41": "Not spoken",
+  "02ceb550be1aa901": ["Not spoken: ", ["reason"]],
+  "b16d92729ae8f775": "Voice updates",
+  "6a9680efb98fd345": "Turn voice updates off for this chat",
+  "0e12dd03ea5d112a": "Turn voice updates on for this chat",
+  "2f5746b886ebb347": "Let the agent talk to you out loud in this chat?",
+  "0215c586c453ee8e": "It speaks short lines on the device you used last, and always shows them as text too. You can turn this off again from the chat menu.",
+  "d02b7a846fcf843b": "Speak agent voice updates on this device"
 }

@@ -24566,7 +24566,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " pessoa permitida"], "other": [["count"], " pessoas permitidas"] }
+      {
+        "one": [["count"], " pessoa permitida"],
+        "other": [["count"], " pessoas permitidas"]
+      }
     ]
   ],
   "abb5036bc705eb5c": "Evento recebido via webhook",
@@ -24698,5 +24701,17 @@
   "df8a1f86c43a54a2": "Pipeline ausente",
   "2fbaf386b1d597c8": "Nenhum projeto do Linear encontrado.",
   "86eed957246f2147": "Espelhar conversas vinculadas",
-  "3b2d876ab0bc8151": "Uma thread que você vincular a uma issue desta equipe também aparece como sessão no Linear."
+  "3b2d876ab0bc8151": "Uma thread que você vincular a uma issue desta equipe também aparece como sessão no Linear.",
+  "02e4d73e7835d2a1": "Voice updates allowed",
+  "4e140fa96c902798": "Voice updates off in this chat",
+  "79c76abeed1d8415": "Waiting…",
+  "e28e89af443a9896": ["Spoken on ", ["device"]],
+  "3c5aaa3bed593e41": "Not spoken",
+  "02ceb550be1aa901": ["Not spoken: ", ["reason"]],
+  "b16d92729ae8f775": "Voice updates",
+  "6a9680efb98fd345": "Turn voice updates off for this chat",
+  "0e12dd03ea5d112a": "Turn voice updates on for this chat",
+  "2f5746b886ebb347": "Let the agent talk to you out loud in this chat?",
+  "0215c586c453ee8e": "It speaks short lines on the device you used last, and always shows them as text too. You can turn this off again from the chat menu.",
+  "d02b7a846fcf843b": "Speak agent voice updates on this device"
 }

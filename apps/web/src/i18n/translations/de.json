@@ -24619,7 +24619,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " erlaubte Person"], "other": [["count"], " erlaubte Personen"] }
+      {
+        "one": [["count"], " erlaubte Person"],
+        "other": [["count"], " erlaubte Personen"]
+      }
     ]
   ],
   "abb5036bc705eb5c": "Ereignis per Webhook empfangen",
@@ -24750,5 +24753,17 @@
   "df8a1f86c43a54a2": "Pipeline fehlt",
   "2fbaf386b1d597c8": "Keine Linear-Projekte gefunden.",
   "86eed957246f2147": "Verknüpfte Threads spiegeln",
-  "3b2d876ab0bc8151": "Ein Thread, den du mit einem Issue dieses Teams verknüpfst, erscheint auch als Session in Linear."
+  "3b2d876ab0bc8151": "Ein Thread, den du mit einem Issue dieses Teams verknüpfst, erscheint auch als Session in Linear.",
+  "02e4d73e7835d2a1": "Sprachupdates erlaubt",
+  "4e140fa96c902798": "Sprachupdates in diesem Chat aus",
+  "79c76abeed1d8415": "Warte …",
+  "e28e89af443a9896": ["Gesprochen auf ", ["device"]],
+  "3c5aaa3bed593e41": "Nicht gesprochen",
+  "02ceb550be1aa901": ["Nicht gesprochen: ", ["reason"]],
+  "b16d92729ae8f775": "Sprachupdates",
+  "6a9680efb98fd345": "Sprachupdates für diesen Chat ausschalten",
+  "0e12dd03ea5d112a": "Sprachupdates für diesen Chat einschalten",
+  "2f5746b886ebb347": "Soll der Agent in diesem Chat laut mit dir sprechen?",
+  "0215c586c453ee8e": "Er spricht kurze Sätze auf dem Gerät, das du zuletzt benutzt hast, und zeigt sie immer auch als Text. Im Chat-Menü kannst du das wieder ausschalten.",
+  "d02b7a846fcf843b": "Sprachupdates von Agenten auf diesem Gerät sprechen"
 }

@@ -15101,7 +15101,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " persona permitida"], "other": [["count"], " personas permitidas"] }
+      {
+        "one": [["count"], " persona permitida"],
+        "other": [["count"], " personas permitidas"]
+      }
     ]
   ],
   "abb5036bc705eb5c": "Evento recibido por webhook",
@@ -15141,5 +15144,17 @@
   "c75072179cc91384": ["Reflejado en ", ["identifier"]],
   "8257d584347b0e28": "No se pudo reflejar en Linear",
   "e72ec8d2f83c42ef": "Cargando proyectos…",
-  "59ef708803b96dda": "Elige un pipeline"
+  "59ef708803b96dda": "Elige un pipeline",
+  "02e4d73e7835d2a1": "Voice updates allowed",
+  "4e140fa96c902798": "Voice updates off in this chat",
+  "79c76abeed1d8415": "Waiting…",
+  "e28e89af443a9896": ["Spoken on ", ["device"]],
+  "3c5aaa3bed593e41": "Not spoken",
+  "02ceb550be1aa901": ["Not spoken: ", ["reason"]],
+  "b16d92729ae8f775": "Voice updates",
+  "d02b7a846fcf843b": "Speak agent voice updates on this device",
+  "d2fab71abc33a305": "Turn voice updates off",
+  "03885126447a7174": "Turn voice updates on",
+  "2f5746b886ebb347": "Let the agent talk to you out loud in this chat?",
+  "0215c586c453ee8e": "It speaks short lines on the device you used last, and always shows them as text too. You can turn this off again from the chat menu."
 }

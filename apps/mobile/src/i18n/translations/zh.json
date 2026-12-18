@@ -13930,7 +13930,15 @@
   "4b10b048759cd8be": "标签和 /j4 评论会启动工作。",
   "07becc1a32761f88": ["流水线 ", ["name"]],
   "4eb68668eeebbd95": "有访问权限的所有人",
-  "7ea7b6848c9920e7": [["count", "plural", { "other": ["允许的用户 ", ["count"], " 人"] }]],
+  "7ea7b6848c9920e7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["允许的用户 ", ["count"], " 人"]
+      }
+    ]
+  ],
   "abb5036bc705eb5c": "通过 webhook 收到事件",
   "2b55694364fab898": "通过轮询收到事件",
   "7e246e484c2ad0f7": "已收到事件",
@@ -13968,5 +13976,17 @@
   "c75072179cc91384": ["已镜像到 ", ["identifier"]],
   "8257d584347b0e28": "无法镜像到 Linear",
   "e72ec8d2f83c42ef": "正在加载项目…",
-  "59ef708803b96dda": "选择流水线"
+  "59ef708803b96dda": "选择流水线",
+  "02e4d73e7835d2a1": "Voice updates allowed",
+  "4e140fa96c902798": "Voice updates off in this chat",
+  "79c76abeed1d8415": "Waiting…",
+  "e28e89af443a9896": ["Spoken on ", ["device"]],
+  "3c5aaa3bed593e41": "Not spoken",
+  "02ceb550be1aa901": ["Not spoken: ", ["reason"]],
+  "b16d92729ae8f775": "Voice updates",
+  "d02b7a846fcf843b": "Speak agent voice updates on this device",
+  "d2fab71abc33a305": "Turn voice updates off",
+  "03885126447a7174": "Turn voice updates on",
+  "2f5746b886ebb347": "Let the agent talk to you out loud in this chat?",
+  "0215c586c453ee8e": "It speaks short lines on the device you used last, and always shows them as text too. You can turn this off again from the chat menu."
 }
