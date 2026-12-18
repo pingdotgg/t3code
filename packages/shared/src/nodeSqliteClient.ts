@@ -37,6 +37,10 @@ export interface SqliteClientConfig {
   readonly readerWorker?: boolean | undefined;
   /** Runs the writer and WAL checkpoints off the event loop. Ignored for in-memory databases. */
   readonly writerWorker?: boolean | undefined;
+  /** Optional per-reader SQLite page cache size in KiB (`PRAGMA cache_size = -N`). */
+  readonly readerCacheSizeKiB?: number | undefined;
+  /** Enables `PRAGMA temp_store = MEMORY` on reader workers. */
+  readonly readerTempStoreMemory?: boolean | undefined;
 }
 
 // SqlClient masks transaction acquisition, so readOnly carries the caller's interruption policy.
@@ -218,6 +222,12 @@ try {
     allowExtension: workerData.allowExtension,
   });
   next.exec("PRAGMA busy_timeout = 5000;");
+  if (typeof workerData.cacheSizeKiB === "number" && workerData.cacheSizeKiB > 0) {
+    next.exec("PRAGMA cache_size = -" + Math.trunc(workerData.cacheSizeKiB) + ";");
+  }
+  if (workerData.tempStoreMemory === true) {
+    next.exec("PRAGMA temp_store = MEMORY;");
+  }
   // Reads the header, so a file that is not a database fails here rather than on first use.
   const mode = String(next.prepare("PRAGMA journal_mode").get().journal_mode).toLowerCase();
   // Without WAL a reader's shared lock blocks the writer's commits, so refuse.
@@ -443,6 +453,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   readonly filename: string;
   readonly role: "reader" | "writer";
   readonly readOnly: boolean;
+  readonly cacheSizeKiB?: number | undefined;
+  readonly tempStoreMemory?: boolean | undefined;
   readonly onReply?: () => void;
 }) {
   const label = options.role === "reader" ? "Database reader" : "Database writer";
@@ -469,6 +481,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         requireWal: options.role === "reader",
         allowExtension: false,
         prepareCacheSize: 200,
+        cacheSizeKiB: options.cacheSizeKiB,
+        tempStoreMemory: options.tempStoreMemory === true,
       },
     });
     let announce: (startup: WorkerStartup) => void = () => {};
@@ -744,8 +758,21 @@ const startFailure = (error: SqlError) => {
 
 // A reader that cannot start turns off the whole pool, so routing never picks a dead slot, until
 // one background retry starts it again.
-const makeReader = Effect.fnUntraced(function* (filename: string, pool: { unavailable: boolean }) {
-  const acquire = yield* makeWorkerConnection({ filename, role: "reader", readOnly: true });
+const makeReader = Effect.fnUntraced(function* (
+  filename: string,
+  pool: { unavailable: boolean },
+  pragmas: {
+    readonly cacheSizeKiB?: number | undefined;
+    readonly tempStoreMemory?: boolean | undefined;
+  },
+) {
+  const acquire = yield* makeWorkerConnection({
+    filename,
+    role: "reader",
+    readOnly: true,
+    cacheSizeKiB: pragmas.cacheSizeKiB,
+    tempStoreMemory: pragmas.tempStoreMemory,
+  });
   const scope = yield* Effect.scope;
   const context = yield* Effect.context<never>();
 
@@ -1104,7 +1131,13 @@ const make = Effect.fn("makeWithDatabase")(function* (
     options.readerWorker && isFileDatabase
       ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () =>
           Effect.map(
-            Effect.all([makeReader(options.filename, readerPool), Semaphore.make(1)]),
+            Effect.all([
+              makeReader(options.filename, readerPool, {
+                cacheSizeKiB: options.readerCacheSizeKiB,
+                tempStoreMemory: options.readerTempStoreMemory,
+              }),
+              Semaphore.make(1),
+            ]),
             ([acquire, lock]) => ({
               acquire,
               lock,

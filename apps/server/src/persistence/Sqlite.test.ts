@@ -193,4 +193,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
       yield* Effect.void.pipe(Effect.provide(SqlitePersistence.layerCliConfig));
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
+
+  it.effect(
+    "configures bounded cache_size and MEMORY temp_store on writer and reader workers",
+    () =>
+      Effect.gen(function* () {
+        const { dbPath } = yield* ServerConfig.ServerConfig;
+        const sql = yield* SqlClient.SqlClient;
+        const writerCache = yield* sql<{ readonly cache_size: number }>`PRAGMA cache_size`;
+        const writerTemp = yield* sql<{ readonly temp_store: number }>`PRAGMA temp_store`;
+        assert.equal(writerCache[0]?.cache_size, -16_384);
+        assert.equal(writerTemp[0]?.temp_store, 2);
+
+        const reader = yield* sql
+          .withTransaction(
+            Effect.all({
+              cache: sql<{ readonly cache_size: number }>`PRAGMA cache_size`,
+              temp: sql<{ readonly temp_store: number }>`PRAGMA temp_store`,
+            }),
+          )
+          .pipe(NodeSqliteClient.readOnly);
+        assert.equal(reader.cache[0]?.cache_size, -8_192);
+        assert.equal(reader.temp[0]?.temp_store, 2);
+        assert.isTrue(dbPath.length > 0);
+      }).pipe(Effect.provide(SqlitePersistence.layerConfig.pipe(Layer.provideMerge(layerT3Home)))),
+  );
 });

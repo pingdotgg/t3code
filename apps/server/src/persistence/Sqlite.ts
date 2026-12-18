@@ -22,6 +22,9 @@ import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
 const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
+// Bounded page caches above SQLite's 2 MiB default to cut repeated disk reads on large DBs.
+const WRITER_CACHE_SIZE_KIB = 16_384;
+const READER_CACHE_SIZE_KIB = 8_192;
 
 export const SqliteClientLayer = Context.Reference<typeof NodeSqliteClient.layer>(
   "t3/persistence/Sqlite/SqliteClientLayer",
@@ -102,6 +105,7 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
         yield* migrate;
       }
       yield* sql`PRAGMA temp_store = MEMORY;`;
+      yield* sql.unsafe(`PRAGMA cache_size = -${WRITER_CACHE_SIZE_KIB};`);
       // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
       // Connections cache stats; reload after deleting them.
       const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
@@ -150,6 +154,8 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
         readerWorker: true,
         // A slow disk then delays writes instead of freezing every client.
         writerWorker: true,
+        readerCacheSizeKiB: READER_CACHE_SIZE_KIB,
+        readerTempStoreMemory: true,
         spanAttributes: {
           "db.name": path.basename(dbPath),
           "service.name": "t3code-server",
