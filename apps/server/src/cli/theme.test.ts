@@ -11,16 +11,16 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
+import { resolveHostCliCommand } from "./invocation.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 // Windows chmod cannot force these directory or file permission failures.
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 
 const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(cli, { version: "0.0.0" })(args).pipe(
+  runCliWith(args, { version: "0.0.0" }).pipe(
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
@@ -88,6 +88,19 @@ describe("t3 theme", () => {
       );
       assert.deepEqual(residue, []);
     }),
+  );
+
+  it.effect("names the clear command for the same home when no theme is given", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+
+      const failure = yield* runCli(["theme", "set", "  ", "--base-dir", baseDir]).pipe(
+        Effect.flip,
+      );
+
+      const { command } = yield* resolveHostCliCommand("theme clear", ["--base-dir", baseDir]);
+      assert.include(String(failure), `run \`${command}\` to remove the theme`);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("rejects a file that is not a theme and sets nothing", () =>
