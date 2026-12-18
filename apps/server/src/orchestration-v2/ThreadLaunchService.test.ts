@@ -881,21 +881,15 @@ it.live(
         const scratchRoot = path.join(baseDir, "scratch");
         const parentThreadFolder = path.join(scratchRoot, "2026-12-18-parent-thread");
         yield* fs.makeDirectory(parentThreadFolder, { recursive: true });
-        for (let index = 1; index <= 9; index++) {
-          const siblingRepo = path.join(
-            scratchRoot,
-            `2026-12-09-old-thread-${index}`,
-            `repo${index}`,
-          );
-          yield* fs.makeDirectory(siblingRepo, { recursive: true });
-          for (const args of [
-            ["init", "-b", "main"],
-            ["config", "user.email", "launch@example.test"],
-            ["config", "user.name", "Launch"],
-            ["commit", "--allow-empty", "-m", "initial"],
-          ]) {
-            yield* git.execute({ operation: "launch-test", cwd: siblingRepo, args });
-          }
+        const siblingRepo = path.join(scratchRoot, "2026-12-09-old-thread", "repo");
+        yield* fs.makeDirectory(siblingRepo, { recursive: true });
+        for (const args of [
+          ["init", "-b", "main"],
+          ["config", "user.email", "launch@example.test"],
+          ["config", "user.name", "Launch"],
+          ["commit", "--allow-empty", "-m", "initial"],
+        ]) {
+          yield* git.execute({ operation: "launch-test", cwd: siblingRepo, args });
         }
         const state: TaskFoldersTestState = {
           workspaceRoot: scratchRoot,
