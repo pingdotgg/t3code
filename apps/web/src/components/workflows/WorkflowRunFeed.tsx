@@ -42,11 +42,10 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { useQuietThreadShellSelector } from "../../state/entities";
-import { useEnvironmentProviders } from "../../state/environments";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { type MessageResolver } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
@@ -1304,9 +1303,11 @@ function WorkflowBeatRow({
     under ? threadRef : null,
     selectWorkflowAgentLiveStatus,
   );
-  const provider = useEnvironmentProviders()
-    .get(threadEnvironmentId)
-    ?.find((candidate) => candidate.instanceId === modelInstanceId);
+  const provider = useAtomValue(providersIgnoringCheckedAtAtom(threadEnvironmentId), (providers) =>
+    modelInstanceId === null
+      ? undefined
+      : providers.find((candidate) => candidate.instanceId === modelInstanceId),
+  );
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const sessionId = useEnvironmentSessionId(environmentId);
   const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
@@ -1785,9 +1786,11 @@ function WorkflowAgentCard({
     under ? threadRef : null,
     selectWorkflowAgentLiveStatus,
   );
-  const provider = useEnvironmentProviders()
-    .get(threadEnvironmentId)
-    ?.find((candidate) => candidate.instanceId === modelInstanceId);
+  const provider = useAtomValue(providersIgnoringCheckedAtAtom(threadEnvironmentId), (providers) =>
+    modelInstanceId === null
+      ? undefined
+      : providers.find((candidate) => candidate.instanceId === modelInstanceId),
+  );
   const length = formatDuration(elapsedOf(beat), m);
   const summary = workflowAgentSummary(beat);
   const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
