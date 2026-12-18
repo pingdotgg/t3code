@@ -89,11 +89,16 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
     ),
   );
   let file = Option.none<string>();
-  for (let attempt = 0; Option.isNone(file); attempt += 1) {
+  for (let attempt = 0; ; attempt += 1) {
     file = yield* locate(input);
-    if (Option.isSome(file)) break;
-    if (attempt + 1 >= MAX_LOCATE_ATTEMPTS || (yield* pause)) return;
+    if (Option.isSome(file) || attempt + 1 >= MAX_LOCATE_ATTEMPTS) break;
+    // A task can write its file and finish within one wait; look once more before giving up.
+    if (yield* pause) {
+      file = yield* locate(input);
+      break;
+    }
   }
+  if (Option.isNone(file)) return;
   const filePath = file.value;
   let decoder = new TextDecoder("utf-8", { fatal: false });
   let offset = 0;

@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -43,6 +44,29 @@ describe("tailClaudeTaskOutput", () => {
 
         yield* fileSystem.writeFile(file, encoded);
         assert.equal(yield* Queue.take(chunks), "é 1\n");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("reads a file that appears and finishes while discovery waits", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const { root, tasks, file } = yield* makeTaskFile;
+        const stop = yield* Deferred.make<void>();
+        const chunks: Array<string> = [];
+        const tail = yield* tailClaudeTaskOutput({
+          root,
+          sessionId: SESSION_ID,
+          taskId: TASK_ID,
+          stop,
+          onChunk: (chunk) => Effect.sync(() => chunks.push(chunk)),
+        }).pipe(Effect.forkScoped);
+        yield* fileSystem.makeDirectory(tasks, { recursive: true });
+        yield* fileSystem.writeFileString(file, "done\n");
+        yield* Deferred.succeed(stop, undefined);
+        yield* Fiber.join(tail);
+        assert.equal(chunks.join(""), "done\n");
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
