@@ -6,7 +6,7 @@ import {
   isTerminalUrl,
   resolveTerminalLinkTarget,
   type TerminalBufferLineLike,
-} from "./terminal-links";
+} from "@t3tools/terminal-ghostty/links";
 
 function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLike {
   return {
@@ -296,6 +296,26 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["==12==    at 0x4018D5: g (w.c:2)", "w.c:2", 26],
+    ["==12==    by 0x4018FA: main (w.c:3)", "w.c:3", 29],
+    ["==12==    at 0x401136: Shape::area() const (shape.cpp:14)", "shape.cpp:14", 44],
+  ])("opens the source of a valgrind frame in %j at its line", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("leaves a bare name in brackets that is not a valgrind frame unlinked", () => {
+    expect(extractTerminalLinks("see the notes (notes.md:3)")).toEqual([]);
+  });
+
+  it("keeps the single path link of a valgrind frame", () => {
+    expect(extractTerminalLinks("==12==    at 0x401136: f (src/w.c:3)")).toEqual([
+      { kind: "path", text: "src/w.c:3", start: 26, end: 35 },
+    ]);
+  });
+
   it("leaves a bare name after an at that is not a gdb frame unlinked", () => {
     expect(extractTerminalLinks("failed at notes.md:3")).toEqual([]);
   });
@@ -411,6 +431,66 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["bad.cc:1:  Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
+    ["bad.cc:1: warning: Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
+  ])("opens the file of the cpplint error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toContainEqual({
+      kind: "path",
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it("links no file for a cpplint error on standard input", () => {
+    const line = "-:1:  Missing space after ,  [whitespace/comma] [3]";
+    expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "README.rst:4: (WARNING/2) Inline interpreted text or phrase reference start-string without end-string.",
+      "README.rst:4",
+    ],
+    [
+      'notes.txt:3: (ERROR/3) Content block expected for the "note" directive; none found.',
+      "notes.txt:3",
+    ],
+  ])("opens the file of the Docutils message %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toContainEqual({
+      kind: "path",
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it.each([
+    ["README.rst:4: D001 Line too long", "README.rst:4"],
+    ["notes.txt:5: D005 No newline at end of file", "notes.txt:5"],
+  ])("opens the file of the doc8 error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
+    ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
+    ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
+  ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:3`, start, end: start + path.length },
+    ]);
+  });
+
+  it("opens the source file of a flawfinder hit at its line", () => {
+    expect(extractTerminalLinks("bad.c:2:  [5] (buffer) gets:")).toEqual([
+      { kind: "path", text: "bad.c:2", start: 0, end: 7 },
+    ]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
@@ -461,6 +541,26 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["a.texi:6: unknown command `foo'", "a.texi:6"],
+    ["manual.texinfo:3: @xref reference to nonexistent node `Nowhere'", "manual.texinfo:3"],
+    ["a.txi:4: unmatched `@end itemize'", "a.txi:4"],
+  ])("opens the Texinfo manual in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("leaves a Texinfo manual name without a line message unlinked", () => {
+    expect(extractTerminalLinks("see a.texi:6 for details")).toEqual([]);
+  });
+
+  it("opens the ninja build file at its line", () => {
+    expect(
+      extractTerminalLinks("ninja: error: build.ninja:4: expected '=', got identifier"),
+    ).toEqual([{ kind: "path", text: "build.ninja:4", start: 14, end: 27 }]);
+  });
+
+  it.each([
     [
       'README.md:3 error MD022/blanks-around-headings Headings should be surrounded by blank lines [Expected: 1; Actual: 0; Above] [Context: "## H"]',
       "README.md:3",
@@ -469,6 +569,7 @@ describe("extractTerminalLinks", () => {
       'guide.markdown:1 MD041/first-line-heading/first-line-h1 First line in a file should be a top-level heading [Context: "Text"]',
       "guide.markdown:1",
     ],
+    ["bad.md:3: MD001 Header levels should only increment by one level at a time", "bad.md:3"],
   ])("opens the Markdown file in markdownlint's %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)[0]).toEqual({
       kind: "path",
@@ -549,6 +650,8 @@ describe("extractTerminalLinks", () => {
     ["app.rb:12:in 'Object#greet': undefined local variable or method 'x'", "app.rb:12"],
     ["\tfrom deploy.rake:3:in 'block in <top (required)>'", "deploy.rake:3"],
     ["app.rb:12: warning: assigned but unused variable - x", "app.rb:12"],
+    ["page.erb:2:in '<main>': undefined local variable or method 'nosuch' for main", "page.erb:2"],
+    ["page.erb:2: syntax error found (SyntaxError)", "page.erb:2"],
   ])("opens the Ruby file in %j at its line", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
@@ -719,6 +822,34 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["\t", "/tmp/my app/internal/store.go:7", " +0x1d"],
+    ["        ", "/tmp/my app/internal/store.go:7", ""],
+    ["\t", "C:/Program Files/Go/src/runtime/panic.go:770", " +0x132"],
+  ])("opens the Go stack frame %j%s%s at its line", (prefix, frame, suffix) => {
+    const links = extractTerminalLinks(`${prefix}${frame}${suffix}`, "/tmp/my app/cmd/server");
+    expect(links.map(({ text, start, end }) => ({ text, start, end }))).toEqual([
+      { text: frame, start: prefix.length, end: prefix.length + frame.length },
+    ]);
+  });
+
+  it.each([["    /tmp/old.go -> /tmp/new.go:7", ["/tmp/old.go", "/tmp/new.go:7"]]])(
+    "keeps the paths inside the Go frame candidate %j as fallbacks",
+    (line, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => (link.inner ?? []).map((path) => path.text)),
+      ).toEqual([inner]);
+    },
+  );
+
+  it("keeps a quoted path whole on an indented line that ends like a Go frame", () => {
+    expect(
+      extractTerminalLinks('    /usr/bin/code -g "/tmp/my app/a.go" /tmp/b.go:7', "/repo").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["/usr/bin/code", "/tmp/my app/a.go", "/tmp/b.go:7"]);
+  });
+
+  it.each([
     "src/app/[id]/page.tsx:3:10",
     "node_modules/.pnpm/react@18.3.1/node_modules/react/index.js:12:5",
     "main.c:1:25",
@@ -771,6 +902,13 @@ describe("extractTerminalLinks", () => {
       "web typecheck src/a.ts:3:7",
       ["src/a.ts:3:7"],
     ],
+    ["Found 1 error in src/my file.ts:3", "src/my file.ts:3", ["src/my"]],
+    [
+      "Found 2 errors in the same file, starting at: src/my file.ts:3",
+      "src/my file.ts:3",
+      ["src/my"],
+    ],
+    ["     2  src/my file.ts:3", "src/my file.ts:3", ["src/my"]],
   ])(
     "links the spaced tsc path in %j whole and keeps the paths inside it as fallbacks",
     (line, text, inner) => {
@@ -1080,6 +1218,33 @@ describe("extractTerminalLinks", () => {
         start: 0,
         end: text.length,
         fallback: { text: "/repo/src/Main.hs:10:5", end: text.length },
+      },
+    ]);
+  });
+
+  it.each([
+    ["./deploy.fish (line 12): ", "./deploy.fish:12"],
+    ["~/.config/fish/config.fish (line 12): ", "~/.config/fish/config.fish:12"],
+    ["see ./deploy.fish (line 12", "./deploy.fish"],
+  ])("reads the line from fish's parenthesized line after a path in %j", (line, text) => {
+    const path = text.replace(/:\d+$/u, "");
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["./deploy.ksh[4]: f: line 2: foo: not found", "./deploy.ksh[4]", "./deploy.ksh:4"],
+    ["/opt/app/run.ksh[12]: foo: not found", "/opt/app/run.ksh[12]", "/opt/app/run.ksh:12"],
+  ])("offers the line in ksh's bracketed location %j as the fallback", (line, text, fallback) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: fallback, end: text.length },
       },
     ]);
   });
