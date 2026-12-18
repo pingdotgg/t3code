@@ -274,6 +274,9 @@ const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "propos
 const ACTIVE_HISTORICAL_STATUSES = new Set(["pending", "running", "waiting"]);
 const MAX_HANDOFF_BACKGROUND_TASKS = 10;
 const MAX_HANDOFF_BACKGROUND_TASK_DESCRIPTION_CHARS = 200;
+const MAX_HANDOFF_BACKGROUND_TASKS_BYTES = 1_200;
+const ACTIVE_BACKGROUND_TASKS_HEADING =
+  "Active background tasks still running from earlier runs in this thread (owned by this thread; T3 will deliver completion notifications here when they finish):";
 
 function compactBackgroundDescription(text: string): string {
   const compacted = text.replace(/\s+/g, " ").trim();
@@ -290,25 +293,42 @@ function formatActiveBackgroundTasks(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
 ): string | null {
   if (tasks.length === 0) return null;
-  const listed = tasks.slice(0, MAX_HANDOFF_BACKGROUND_TASKS);
-  const remaining = tasks.length - listed.length;
-  const lines = listed.map((task) => {
+  const lines: Array<string> = [];
+  const summaryLine = (remaining: number) =>
+    `- ... and ${remaining} more active background ${remaining === 1 ? "task" : "tasks"}.`;
+  let usedBytes = Buffer.byteLength(ACTIVE_BACKGROUND_TASKS_HEADING);
+  const reserveSummaryBytes = Buffer.byteLength(`\n${summaryLine(tasks.length)}`);
+  const maxListed = Math.min(tasks.length, MAX_HANDOFF_BACKGROUND_TASKS);
+  for (let index = 0; index < maxListed; index++) {
+    const task = tasks[index]!;
     const description = task.description ? compactBackgroundDescription(task.description) : "";
     const child =
       task.kind === "subagent" && task.childThreadId ? `; child-thread=${task.childThreadId}` : "";
-    return description.length > 0
-      ? `- [${task.kind}] ${description} (task=${task.taskId}${child})`
-      : `- [${task.kind}] task=${task.taskId}${child}`;
-  });
-  if (remaining > 0) {
-    lines.push(
-      `- ... and ${remaining} more active background ${remaining === 1 ? "task" : "tasks"}.`,
-    );
+    const line =
+      description.length > 0
+        ? `- [${task.kind}] ${description} (task=${task.taskId}${child})`
+        : `- [${task.kind}] task=${task.taskId}${child}`;
+    const lineBytes = Buffer.byteLength(`\n${line}`);
+    const hasMoreAfter = index + 1 < tasks.length;
+    const limit = hasMoreAfter
+      ? MAX_HANDOFF_BACKGROUND_TASKS_BYTES - reserveSummaryBytes
+      : MAX_HANDOFF_BACKGROUND_TASKS_BYTES;
+    if (lines.length > 0 && usedBytes + lineBytes > limit) {
+      break;
+    }
+    lines.push(line);
+    usedBytes += lineBytes;
   }
-  return [
-    "Active background tasks still running from earlier runs in this thread (owned by this thread; T3 will deliver completion notifications here when they finish):",
-    ...lines,
-  ].join("\n");
+  const remaining = tasks.length - lines.length;
+  if (remaining > 0) {
+    lines.push(summaryLine(remaining));
+  }
+  return [ACTIVE_BACKGROUND_TASKS_HEADING, ...lines].join("\n");
+}
+
+export function extractActiveBackgroundTasksSection(coverage: string): string | null {
+  const index = coverage.indexOf(ACTIVE_BACKGROUND_TASKS_HEADING);
+  return index === -1 ? null : coverage.slice(index).trimEnd();
 }
 
 export function selectHistory(input: {
@@ -369,11 +389,11 @@ export function selectHistory(input: {
   const isInstruction = (message: OrchestrationV2HistoricalMessage) =>
     message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
   tryAdd(messages.findLastIndex(isInstruction));
-  tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));
   for (let index = messages.length - 1; index >= 0; index--) {
     if (ACTIVE_HISTORICAL_STATUSES.has(messages[index]!.status)) tryAdd(index);
   }
+  tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findLastIndex((message) => !isTurn(message)));
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
   for (let index = messages.length - 1; index >= 0; index--) {

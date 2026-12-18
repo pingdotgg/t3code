@@ -855,35 +855,69 @@ describe("handoff delivery", () => {
     }),
   );
 
-  // regression: #59116 active background commands must not be evicted by budget pressure.
-  it("pins active command items in selectHistory under budget pressure", () => {
-    const filler = "x".repeat(900);
-    const selected = selectHistory({
-      coverage: handoff.history!.coverage,
-      budget: 3_000,
-      messages: [
-        message("item:u1", "user", "Start server"),
-        {
-          ...message("item:bg-server", "assistant", "Command: python3 -m http.server 18765"),
-          status: "running",
-          kind: "command_execution",
-        },
-        message("item:a1", "assistant", filler),
-        message("item:u2", "user", filler),
-        message("item:a2", "assistant", filler),
-        {
-          ...message("item:git-status", "assistant", "Command: git status\nExit code: 0\n"),
-          status: "completed",
-          kind: "command_execution",
-        },
-        message("item:u3", "user", "Continue"),
-        message("item:a3", "assistant", "Done"),
-      ],
-    });
-    assert.include(
-      selected.messages.map((item) => item.itemId),
-      TurnItemId.make("item:bg-server"),
-    );
-    assert.notInclude(selected.omittedItemIds, TurnItemId.make("item:bg-server"));
-  });
+  // regression: #59116 active background commands must not be evicted by budget pressure or coverage compaction.
+  it.effect(
+    "pins active command items under budget pressure and keeps active tasks across coverage compaction",
+    () =>
+      Effect.gen(function* () {
+        const filler = "x".repeat(1_800);
+        const selected = selectHistory({
+          coverage: handoff.history!.coverage,
+          budget: 3_000,
+          messages: [
+            message("item:u1", "user", "Start server"),
+            {
+              ...message("item:bg-server", "assistant", "Command: python3 -m http.server 18765"),
+              status: "running",
+              kind: "command_execution",
+            },
+            {
+              ...message("item:git-status", "assistant", "Command: git status\nExit code: 0\n"),
+              status: "completed",
+              kind: "command_execution",
+            },
+            message("item:u3", "user", "Continue"),
+            message("item:a3", "assistant", filler),
+          ],
+        });
+        assert.include(
+          selected.messages.map((item) => item.itemId),
+          TurnItemId.make("item:bg-server"),
+        );
+        assert.notInclude(selected.omittedItemIds, TurnItemId.make("item:bg-server"));
+
+        const cjkTasks = Array.from({ length: 10 }, (_, index) => ({
+          taskId: `bg-${index}`,
+          kind: "monitor" as const,
+          description: `監視タスク${index} ${"日本語の説明".repeat(30)}`,
+        }));
+        const coverage = handoffCoverage({
+          threadId,
+          coveredRunOrdinals: { from: 1, to: 5 },
+          items: [{ id: "item:u1" }, { id: "item:bg-server" }],
+          activeBackgroundTasks: cjkTasks,
+        });
+        const compacted = yield* deliverContextHandoffs({
+          handoffs: [
+            {
+              ...handoff,
+              id: ContextHandoffId.make("handoff:bg-1"),
+              history: { ...handoff.history!, coverage: `${coverage}\n${"r".repeat(1_500)}` },
+            },
+            {
+              ...handoff,
+              id: ContextHandoffId.make("handoff:bg-2"),
+              history: { ...handoff.history!, coverage },
+            },
+          ],
+          providerThread,
+          budget: 4_096,
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+        assert.include(compacted.context, "detailed coverage references omitted");
+        assert.include(compacted.context, "Active background tasks still running");
+        assert.include(compacted.context, "task=bg-0");
+      }),
+  );
 });

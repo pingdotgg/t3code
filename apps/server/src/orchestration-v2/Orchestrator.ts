@@ -2206,7 +2206,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     return derivePendingBackgroundWork({
-      latestRun: latestRun ?? null,
+      // Restart handoffs run while the replaced run is still marked "running", so treat it as
+      // interrupted here rather than letting the shell's settled-run gate drop active work.
+      latestRun:
+        latestRun === undefined
+          ? null
+          : latestRun.status === "running"
+            ? { ...latestRun, status: "interrupted" as const }
+            : latestRun,
       providerThreads: projection.providerThreads,
       turnItems,
       activeProviderThreadId: null,

@@ -9,6 +9,7 @@ import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
+  extractActiveBackgroundTasksSection,
   historyCost,
   renderHistory,
   selectHistory,
@@ -76,7 +77,24 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       .join("\n");
     if (historyCost([], coverage) > Math.min(4_000, budget / 2)) {
       const strategies = Array.from(new Set(pending.map((handoff) => handoff.strategy)));
-      coverage = `Context handoff (${strategies.join(", ")}). ${pending.length} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.providerThread.appThreadId ?? pending[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
+      const compactCoverage = `Context handoff (${strategies.join(", ")}). ${pending.length} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.providerThread.appThreadId ?? pending[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
+      let activeTasks: string | null = null;
+      for (let index = pending.length - 1; index >= 0; index--) {
+        const section =
+          pending[index]!.history?.coverage === undefined
+            ? null
+            : extractActiveBackgroundTasksSection(pending[index]!.history!.coverage);
+        if (section !== null) {
+          activeTasks = quoteSlashCommands(section);
+          break;
+        }
+      }
+      const withActiveTasks =
+        activeTasks === null ? compactCoverage : `${compactCoverage}\n${activeTasks}`;
+      coverage =
+        activeTasks !== null && historyCost([], withActiveTasks) <= Math.min(4_000, budget / 2)
+          ? withActiveTasks
+          : compactCoverage;
     }
     const seen = new Set(input.alreadyDeliveredItemIds);
     const messages = pending
