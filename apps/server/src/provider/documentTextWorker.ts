@@ -2435,7 +2435,7 @@ function* notebook(source: string): Generator<TextPart, void> {
         }
         if (
           "application/json" in output.data &&
-          (!NOTEBOOK_OUTPUT_TEXT.test(text) || text === "<IPython.core.display.JSON object>")
+          (!NOTEBOOK_OUTPUT_TEXT.test(text) || text.trim() === "<IPython.core.display.JSON object>")
         ) {
           try {
             text = JSON.stringify(output.data["application/json"]);
