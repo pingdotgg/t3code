@@ -1351,6 +1351,21 @@ function savedStringTerminator(text: string, start: number, osc: boolean) {
   return end.exec(text);
 }
 
+// Removing a title must not let the next character finish a command its ESC canceled.
+function beforeCanceledEscapes(text: string): string {
+  let end = text.length;
+  for (let at = end - 1; at >= 0 && text[at] !== "\n"; at -= 1) {
+    if (text[at] !== ESC && text[at] !== "\u009b") continue;
+    const command =
+      text[at] === "\u009b"
+        ? ESC + "[" + text.slice(at + 1, end)
+        : text.slice(at, end).replace(/^\u001b\0+/u, ESC);
+    if (escapeLength(command, 0) !== -1) break;
+    end = at;
+  }
+  return text.slice(0, end);
+}
+
 export function stripSavedOsc(text: string): string {
   const start = /\u001b\0*[\]PX^_]|[\u0090\u0098\u009d-\u009f]/gu;
   let result = "";
@@ -1370,8 +1385,7 @@ export function stripSavedOsc(text: string): string {
     interrupted = undefined;
     start.lastIndex = terminator.index + terminator[0].length;
     if (!osc) continue;
-    // The title cancels an unfinished CSI. Its next character must not complete that command.
-    result += text.slice(cursor, from).replace(/(?:\u001b\0*\[|\u009b)[\0 -?]*$/u, "");
+    result += beforeCanceledEscapes(text.slice(cursor, from));
     cursor = start.lastIndex;
   }
   return result + text.slice(cursor);
