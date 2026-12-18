@@ -949,4 +949,28 @@ describe("Regressions: Steering & Stop Safety", () => {
       );
     },
   );
+
+  it.effect(
+    "[#59277] a launched thread's completion notice reaches the caller's running turn",
+    () => {
+      const t1 = Thread.ref("launch-notice-caller");
+      return story(
+        Story.runningTurn(t1, "long task"),
+        Story.when(
+          Thread.queue(t1, "launch-ended", {
+            createdBy: "agent",
+            creationSource: "server",
+            notification: {
+              source: { kind: "system" },
+              outcome: "completed",
+              summary: "Launched thread completed",
+            },
+          }),
+        ),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "launch-ended" }),
+        Story.succeed(Provider.steerTurn),
+        Story.runs(t1, ["running"]),
+      );
+    },
+  );
 });
