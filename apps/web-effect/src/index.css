@@ -1514,6 +1514,12 @@ body {
   -webkit-app-region: initial;
 }
 
+/* A fullscreen window cannot move, and drag regions there trigger stray pointermove
+   events on no-drag controls (electron/electron#55100). */
+[data-window-fullscreen] :is(.drag-region, .workspace-titlebar) {
+  -webkit-app-region: initial;
+}
+
 pre,
 code {
   font-family: var(--font-mono);

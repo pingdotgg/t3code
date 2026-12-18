@@ -93,9 +93,13 @@ export const windowChrome: Stream.Stream<never> = Stream.callback(() =>
   ),
 );
 
-/** Clears the macOS traffic lights while windowed; fullscreen hides them. */
+/**
+ * Clears the macOS traffic lights while windowed; fullscreen hides them. A fullscreen window
+ * also gets `data-window-fullscreen`, which switches its drag regions off.
+ */
 export function applyTrafficLightInset(fullscreen: boolean): void {
   if (!isMacDesktop) return;
+  document.documentElement.toggleAttribute("data-window-fullscreen", fullscreen);
   const style = document.documentElement.style;
   if (fullscreen) style.removeProperty("--workspace-controls-left");
   else style.setProperty("--workspace-controls-left", "var(--desktop-window-controls-inset, 90px)");
