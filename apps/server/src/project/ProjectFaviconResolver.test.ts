@@ -1,10 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -400,4 +402,55 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
       }),
     );
   });
+});
+
+// A network mount whose remote stopped answering: the folder itself is there, but every call
+// for a path inside it never returns.
+const STALLED_ROOT = "/t3code-stalled-network-folder";
+
+const StallingFileSystem = Layer.effect(
+  FileSystem.FileSystem,
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const directoryInfo = yield* fileSystem.stat(process.cwd()).pipe(Effect.orDie);
+    const isStalled = (target: string) => target.startsWith(`${STALLED_ROOT}/`);
+    return {
+      ...fileSystem,
+      stat: (target) =>
+        target === STALLED_ROOT
+          ? Effect.succeed(directoryInfo)
+          : isStalled(target)
+            ? Effect.never
+            : fileSystem.stat(target),
+      readFileString: (target, encoding) =>
+        isStalled(target) ? Effect.never : fileSystem.readFileString(target, encoding),
+      open: (target, options) =>
+        isStalled(target) ? Effect.never : fileSystem.open(target, options),
+    } satisfies FileSystem.FileSystem;
+  }),
+);
+
+const layerStalled = Layer.empty.pipe(
+  Layer.provideMerge(
+    ProjectFaviconResolver.layer.pipe(
+      Layer.provide(WorkspacePaths.layer),
+      Layer.provide(T3ProjectFileLoader.layer),
+    ),
+  ),
+  Layer.provideMerge(StallingFileSystem),
+  Layer.provideMerge(NodeServices.layer),
+);
+
+it.layer(layerStalled)("ProjectFaviconResolver on a folder that stops answering", (it) => {
+  it.effect("gives up instead of waiting on the folder forever", () =>
+    Effect.gen(function* () {
+      const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+
+      const fiber = yield* resolver.resolvePath(STALLED_ROOT).pipe(Effect.exit, Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.minutes(5));
+
+      expect(fiber.pollUnsafe()).toBeDefined();
+    }),
+  );
 });
