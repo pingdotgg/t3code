@@ -3162,6 +3162,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           context: ActiveCodexTurnContext,
           updatedAt: DateTime.Utc,
         ) {
+          // Late output from a failed turn must not cancel its replacement's retry timer.
+          if (context.turnRetryPending !== undefined) return;
           // A native goal follow-up can make progress after its retry row has closed.
           context.modelOutputSinceLateInterrupt ??= true;
           const providerRetry = yield* Ref.modify(providerRetries, (current) => {

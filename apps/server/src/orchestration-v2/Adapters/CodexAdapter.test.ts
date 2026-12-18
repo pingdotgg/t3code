@@ -3724,15 +3724,25 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                   status: "failed",
                   error: capacityError,
                 });
+                yield* controller.emitNotification("item/agentMessage/delta", {
+                  threadId,
+                  turnId,
+                  itemId: "late-output",
+                  delta: "Late output",
+                });
                 return;
               }
               yield* Deferred.await(steered);
               yield* controller.completeTurn({ threadId, turnId, status: "completed" });
             }),
-          onRequest: (method, _params, _ctrl, fallback) =>
-            method === "turn/steer"
+          onRequest: (method, _params, _ctrl, fallback) => {
+            // Let the retry deadline race an in-flight config read.
+            if (method === "config/read" && attempts === 1)
+              return Effect.delay(fallback(), "1 second");
+            return method === "turn/steer"
               ? Deferred.succeed(steered, undefined).pipe(Effect.andThen(fallback()))
-              : fallback(),
+              : fallback();
+          },
         },
       });
       const turn = yield* thread.startTurn("Continue.");
@@ -3743,7 +3753,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       const steerFiber = yield* turn
         .steer("Use the smaller change.", { providerTurnId: retryEvent.turnItem.providerTurnId! })
         .pipe(Effect.forkScoped);
-      yield* TestClock.adjust("2 seconds");
+      yield* TestClock.adjust("3 seconds");
+      assert.equal(attempts, 2);
       yield* Fiber.join(steerFiber);
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.isTrue(controller.requests().some((r) => r.method === "turn/steer"));
