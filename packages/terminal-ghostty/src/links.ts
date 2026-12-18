@@ -52,6 +52,8 @@ const NODE_FRAME_PATTERN = new RegExp(
   String.raw`^\s*at (?:[^(]+ \((${NODE_LOCATION})\)|(?:async )?(${NODE_LOCATION}))$`,
   "du",
 );
+// Go prints each stack frame as a tab, an absolute path with its line and maybe a `+0x1d` offset.
+const GO_FRAME_PATTERN = /^\s+((?:\/(?!\/)|[A-Za-z]:\/)[^:]+\.go:\d+)(?: \+0x[0-9a-f]+)?$/du;
 // The zero width (non-)joiner a word may hold between letters, as Persian `گزارش‌ها` does.
 const JOINER = /(?<=[\p{L}\p{M}])[\u200C\u200D](?=[\p{L}\p{M}])/u.source;
 // A bare path keeps ’ between letters or digits, as in `docs/team’s-notes.md`.
@@ -623,12 +625,18 @@ export function extractTerminalLinks(
   const isPath = (match: TerminalLinkMatch) =>
     !nonPathRanges.some((range) => overlaps(match, range)) &&
     !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
-  const tsc = TSC_SPACED_LOCATION_PATTERN.exec(line) ?? TSC_SUMMARY_LOCATION_PATTERN.exec(line);
-  const quoted = quotedPathCandidates(line);
-  // Any space in a tsc path may instead separate a build prefix, so its bare paths stay fallbacks.
+  const quoted = [...quotedPathCandidates(line)];
+  // A quoted name inside an indented line keeps its own link rather than one Go frame around it.
+  const goFrame = continues || quoted.length > 0 ? undefined : GO_FRAME_PATTERN.exec(line)?.indices;
+  const spaced =
+    TSC_SPACED_LOCATION_PATTERN.exec(line) ??
+    TSC_SUMMARY_LOCATION_PATTERN.exec(line) ??
+    (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
+  // Any space in a tsc path or Go frame may instead separate a build prefix or other paths, so
+  // its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
-    match.start === tsc?.index || QUOTED_PROSE_PATTERN.test(match.text);
-  const delimitedMatches = collectMatches(line, "path", tsc ? [tsc, ...quoted] : quoted, [
+    match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
+  const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
     ...promptMatches,
     ...urlMatches,
   ]).filter((match) => !mayIncludeProse(match) || isPath(match));
