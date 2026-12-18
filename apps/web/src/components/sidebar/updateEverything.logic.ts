@@ -471,7 +471,7 @@ export interface UpdateEverythingSteps<
   ServerResult,
 > {
   readonly prepareLocal: () => Promise<string | null>;
-  readonly providerMachineIds?: ReadonlyArray<EnvironmentId>;
+  readonly providerMachineIds: ReadonlyArray<EnvironmentId>;
   readonly updateProviders: (
     onMachineFinished: (environmentId: EnvironmentId) => void,
   ) => Promise<Providers>;
@@ -502,25 +502,31 @@ export async function runUpdateEverything<
     Array.from(steps.stageServers?.() ?? [], ([id, stage]) => [id, stage.catch(() => undefined)]),
   );
   const providerGates = new Map(
-    (steps.providerMachineIds ?? []).map((id) => [id, Promise.withResolvers<boolean>()] as const),
+    steps.providerMachineIds.map((id) => [id, Promise.withResolvers<boolean>()] as const),
   );
-  const serverCompletions: Array<Promise<ServerResult>> = [];
-  const serverHandoffs = steps.servers.map(async (server, index) => {
+  const serverRuns = steps.servers.map((server) => {
     const gate = providerGates.get(server.environmentId);
-    if (gate !== undefined && !(await gate.promise)) return;
-    await staged.get(server.environmentId);
-    const finished = steps.updateServer(server);
-    serverCompletions[index] = finished;
-    if (steps.waitForServerHandoff) {
-      await steps.waitForServerHandoff(server, finished);
-    } else {
-      await finished;
-    }
+    const started = (async (): Promise<{ readonly finished: Promise<ServerResult> } | null> => {
+      if (gate !== undefined && !(await gate.promise)) return null;
+      await staged.get(server.environmentId);
+      return { finished: Promise.resolve().then(() => steps.updateServer(server)) };
+    })();
+    const handoff = started.then(async (run) => {
+      if (run === null) return;
+      if (steps.waitForServerHandoff) {
+        await steps.waitForServerHandoff(server, run.finished);
+      } else {
+        await run.finished;
+      }
+    });
+    return { started, handoff };
   });
-  const providersPromise = steps
-    .updateProviders((environmentId) => {
-      providerGates.get(environmentId)?.resolve(true);
-    })
+  const providersPromise = Promise.resolve()
+    .then(() =>
+      steps.updateProviders((environmentId) => {
+        providerGates.get(environmentId)?.resolve(true);
+      }),
+    )
     .then(
       (providers) => {
         for (const gate of providerGates.values()) gate.resolve(true);
@@ -531,12 +537,28 @@ export async function runUpdateEverything<
         throw error;
       },
     );
-  const [localVersion, providers] = await Promise.all([
-    steps.prepareLocal(),
+  const localPromise = Promise.resolve().then(() => steps.prepareLocal());
+  const [localOutcome, providersOutcome, handoffsOutcome] = await Promise.allSettled([
+    localPromise,
     providersPromise,
-    Promise.all(serverHandoffs),
+    Promise.all(serverRuns.map(({ handoff }) => handoff)),
   ]);
-  return { localVersion, providers, servers: serverCompletions };
+  if (
+    localOutcome.status === "rejected" ||
+    providersOutcome.status === "rejected" ||
+    handoffsOutcome.status === "rejected"
+  ) {
+    await Promise.allSettled(serverRuns.map(({ started }) => started.then((run) => run?.finished)));
+    if (localOutcome.status === "rejected") throw localOutcome.reason;
+    if (providersOutcome.status === "rejected") throw providersOutcome.reason;
+    if (handoffsOutcome.status === "rejected") throw handoffsOutcome.reason;
+  }
+  const startedServers = await Promise.all(serverRuns.map(({ started }) => started));
+  return {
+    localVersion: localOutcome.value,
+    providers: providersOutcome.value,
+    servers: startedServers.flatMap((run) => (run === null ? [] : [run.finished])),
+  };
 }
 
 export type UpdateRunMachineStatus =
