@@ -199,11 +199,13 @@ export const make = Effect.gen(function* () {
       const at = entry.lastOutputAt ?? now;
       entry.etaSeconds = undefined;
       entry.rate = undefined;
+      // A climb that began before the tool printed a count (rsync's `0B 0%`) has no rate base.
       if (
         fraction === undefined ||
         climb === undefined ||
         fraction < (entry.lastFraction ?? 0) ||
-        recognizer !== climb.recognizer
+        recognizer !== climb.recognizer ||
+        (climb.current === undefined && current !== undefined)
       ) {
         entry.climb =
           fraction === undefined
