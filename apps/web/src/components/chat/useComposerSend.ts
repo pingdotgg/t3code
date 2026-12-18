@@ -1111,8 +1111,9 @@ export function useComposerSend(input: ComposerSendInput) {
       });
     let sendBranch = activeThreadBranch;
     let turnPlan = planTurn(sendBranch);
-    if (turnPlan.missingWorktreeBaseBranch) {
-      // The branch picker fills in the default base only once refs load; a send before that waits for the same list.
+    // The branch picker fills in the default base only once refs load, and the server refuses a
+    // Git worktree launch without one, so a send before that waits for the same list.
+    if (turnPlan.missingWorktreeBaseBranch || turnPlan.baseBranchForWorktree === undefined) {
       const draftBeforeRefs = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
@@ -1135,7 +1136,10 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         return;
       }
-      sendBranch = resolveDefaultWorktreeBaseBranch(refs);
+      if (refs !== null) {
+        projectIsGitRepo = refs.isRepo;
+        sendBranch = refs.isRepo ? resolveDefaultWorktreeBaseBranch(refs.refs) : null;
+      }
       turnPlan = planTurn(sendBranch);
     }
     const {

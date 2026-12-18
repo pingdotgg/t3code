@@ -23,7 +23,6 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
-import { rememberCheckoutIsRepo } from "~/components/ChatView.logic";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -147,10 +146,20 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-it("a first New worktree send reaches launch while Git status is pending", async () => {
+it("a first New worktree send in a plain folder reaches launch while Git status is pending", async () => {
   using _environment = installFakeEnvironment([]);
   using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
     Effect.succeed({ commands: [] }),
+  );
+  // The ref list answers before Git status and says the project is a plain folder.
+  using _refs = answerRpc(WS_METHODS.vcsListRefs, () =>
+    Effect.succeed({
+      refs: [],
+      isRepo: false,
+      hasPrimaryRemote: false,
+      nextCursor: null,
+      totalCount: 0,
+    }),
   );
   using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
     ORCHESTRATION_V2_WS_METHODS.launchThread,
@@ -178,21 +187,13 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await insertText("Start without waiting for status");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
-  expect(launch.calls[0]?.workspaceStrategy).toEqual({ type: "worktree" });
-  const projectCheck = page.getByText("Check project and base branch", { exact: true }).first();
-  await expect.element(projectCheck).toBeVisible();
-  const setup = page.getByRole("region", { name: "Worktree setup" });
-  await expect.element(setup.getByText("Check out files")).toBeVisible();
-  await expect.element(setup.getByText("Start agent")).toBeVisible();
-  await userEvent.click(setup.getByRole("button", { name: "Details" }));
-  await expect.element(setup.getByText("Project", { exact: true })).toBeVisible();
+  expect(launch.calls[0]?.workspaceStrategy).toEqual({ type: "worktree", baseRef: "HEAD" });
   launch.release();
-  await expect.element(projectCheck).not.toBeInTheDocument();
   await expect.element(editor).toHaveTextContent("Start without waiting for status");
 });
 
-it("a first New worktree send waits for the default base branch while refs load", async () => {
-  // Its own checkout, so no earlier test's unanswered ref list is shared.
+it("a first New worktree send waits for Git status and the default base branch", async () => {
+  // Its own checkout, so no earlier test's cached ref list is reused.
   const projectId = ProjectId.make("project-slow-refs");
   using _environment = installFakeEnvironment([], {
     extraProjects: [{ id: projectId, title: "slow-refs" }],
@@ -223,7 +224,6 @@ it("a first New worktree send waits for the default base branch while refs load"
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  rememberCheckoutIsRepo(ENVIRONMENT_ID, "/workspace/slow-refs", true);
   const draftId = DraftId.make("draft-refs-pending");
   useComposerDraftStore
     .getState()

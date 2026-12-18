@@ -257,15 +257,14 @@ const vcsRefPagesAtom = Atom.family((pagesKey: string) => {
 export function readFirstBranchRefsPage(
   environmentId: EnvironmentId,
   cwd: string,
-): Promise<ReadonlyArray<VcsRef>> {
+): Promise<VcsListRefsResult | null> {
   return Effect.runPromise(
     AtomRegistry.getResult(
       appAtomRegistry,
       vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined),
     ).pipe(
-      Effect.map((result) => result.refs),
       Effect.timeout("30 seconds"),
-      Effect.orElseSucceed(() => []),
+      Effect.orElseSucceed(() => null),
     ),
   );
 }
