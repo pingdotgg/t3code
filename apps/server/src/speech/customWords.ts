@@ -13,52 +13,72 @@ export function makeSpeechTextCorrector(
 ) {
   const MATCH_THRESHOLD = 0.18;
 
+  const ASCII_SIMPLE = /^[a-z0-9]+$/i;
+  const NON_ALNUM = /[^\p{L}\p{N}]+/gu;
   const matchKey = (value: string) =>
-    [...value]
-      .filter((character) => /[\p{L}\p{N}]/u.test(character))
-      .join("")
-      .toLocaleLowerCase();
+    ASCII_SIMPLE.test(value)
+      ? value.toLocaleLowerCase()
+      : value.replace(NON_ALNUM, "").toLocaleLowerCase();
 
-  const isAsciiKey = (value: string) => /^[a-z0-9]+$/i.test(value);
+  const isAsciiKey = (value: string) => ASCII_SIMPLE.test(value);
 
+  const SOUNDEX_MAP: Readonly<Record<string, string>> = {
+    B: "1",
+    F: "1",
+    P: "1",
+    V: "1",
+    C: "2",
+    G: "2",
+    J: "2",
+    K: "2",
+    Q: "2",
+    S: "2",
+    X: "2",
+    Z: "2",
+    D: "3",
+    T: "3",
+    L: "4",
+    M: "5",
+    N: "5",
+    R: "6",
+  };
   const soundex = (value: string) => {
     const upper = value.toUpperCase();
     const first = upper[0] ?? "";
-    const code = (character: string) => {
-      if ("BFPV".includes(character)) return "1";
-      if ("CGJKQSXZ".includes(character)) return "2";
-      if ("DT".includes(character)) return "3";
-      if (character === "L") return "4";
-      if ("MN".includes(character)) return "5";
-      if (character === "R") return "6";
-      return "0";
-    };
-    let previous = code(first);
+    let previous = SOUNDEX_MAP[first] ?? "0";
     let result = first;
-    for (const character of upper.slice(1)) {
-      const next = code(character);
+    for (let i = 1; i < upper.length && result.length < 4; i += 1) {
+      const next = SOUNDEX_MAP[upper[i]!] ?? "0";
       if (next !== "0" && next !== previous) result += next;
       previous = next;
     }
     return `${result}000`.slice(0, 4);
   };
 
+  // Reuse two flat Int32Array rows across editDistance calls (inputs are capped at 50 chars).
+  let prevRow = new Int32Array(64);
+  let currRow = new Int32Array(64);
   const editDistance = (left: string, right: string) => {
-    let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
-    for (let leftIndex = 0; leftIndex < left.length; leftIndex += 1) {
-      const current = [leftIndex + 1];
-      for (let rightIndex = 0; rightIndex < right.length; rightIndex += 1) {
-        current.push(
-          Math.min(
-            current[rightIndex]! + 1,
-            previous[rightIndex + 1]! + 1,
-            previous[rightIndex]! + (left[leftIndex] === right[rightIndex] ? 0 : 1),
-          ),
-        );
-      }
-      previous = current;
+    const rightLen = right.length;
+    if (rightLen + 1 > prevRow.length) {
+      prevRow = new Int32Array(rightLen + 1);
+      currRow = new Int32Array(rightLen + 1);
     }
-    return previous[right.length]!;
+    for (let j = 0; j <= rightLen; j += 1) prevRow[j] = j;
+    for (let i = 0; i < left.length; i += 1) {
+      currRow[0] = i + 1;
+      const leftChar = left.charCodeAt(i);
+      for (let j = 0; j < rightLen; j += 1) {
+        const sub = prevRow[j]! + (leftChar === right.charCodeAt(j) ? 0 : 1);
+        const ins = currRow[j]! + 1;
+        const del = prevRow[j + 1]! + 1;
+        currRow[j + 1] = sub < ins ? (sub < del ? sub : del) : ins < del ? ins : del;
+      }
+      const swap = prevRow;
+      prevRow = currRow;
+      currRow = swap;
+    }
+    return prevRow[rightLen]!;
   };
 
   const preserveCase = (original: string, replacement: string) => {
@@ -78,7 +98,24 @@ export function makeSpeechTextCorrector(
     return replacement;
   };
 
-  type CustomWordKey = { readonly word: string; readonly key: string };
+  type CustomWordKey = {
+    readonly word: string;
+    readonly key: string;
+    readonly innerPossessives: number;
+    readonly hasPossessive: boolean;
+    readonly isAlpha: boolean;
+    readonly soundex: string;
+  };
+
+  const possessive = /['’]s$/iu;
+  const innerPossessivePattern = /['’]s(?=\s)/giu;
+  const alphaOnly = /^[a-z]+$/i;
+  const horizontalSpace = /^[\t\p{Zs}]+$/u;
+  const validToken = /^[\p{L}\p{M}\p{N}'’-]+$/u;
+  const innerPossessives = (value: string) => {
+    if (!value.includes("'") && !value.includes("’")) return 0;
+    return value.match(innerPossessivePattern)?.length ?? 0;
+  };
 
   const customWordKeys = (words: readonly string[]): CustomWordKey[] =>
     words.flatMap((word) => {
@@ -90,30 +127,59 @@ export function makeSpeechTextCorrector(
         const lostSymbols = key !== source.replace(/\s+/gu, "").toLocaleLowerCase();
         return key.length < 2 && lostSymbols ? [] : [key];
       });
-      return [...new Set(keys)].filter(isAsciiKey).map((key) => ({ word, key }));
+      const wordInner = innerPossessives(word);
+      const wordPossessive = possessive.test(word);
+      return [...new Set(keys)].filter(isAsciiKey).map((key) => {
+        const isAlpha = alphaOnly.test(key);
+        return {
+          word,
+          key,
+          innerPossessives: wordInner,
+          hasPossessive: wordPossessive,
+          isAlpha,
+          soundex: isAlpha ? soundex(key) : "",
+        };
+      });
     });
 
-  const possessive = /['’]s$/iu;
-  const innerPossessives = (value: string) => value.match(/['’]s(?=\s)/giu)?.length ?? 0;
   type Match = { readonly word: string; readonly score: number; readonly suffix: string };
   const bestMatch = (phrase: string, keys: readonly CustomWordKey[]) => {
     const key = matchKey(phrase);
-    const suffix = phrase.match(possessive)?.[0] ?? "";
+    const hasApostrophe = phrase.includes("'") || phrase.includes("’");
+    const suffix = hasApostrophe ? (phrase.match(possessive)?.[0] ?? "") : "";
     const stem = suffix ? key.slice(0, -1) : key;
     if (!isAsciiKey(stem) || stem.length > 50) return undefined;
-    const inner = innerPossessives(phrase);
+    const inner = hasApostrophe ? innerPossessives(phrase) : 0;
+    const keyIsAlpha = alphaOnly.test(key);
+    const stemIsAlpha = suffix ? alphaOnly.test(stem) : keyIsAlpha;
+    let keySoundex: string | undefined;
+    let stemSoundex: string | undefined;
     let best: Match | undefined;
-    for (const custom of keys) {
-      if (inner > 0 && inner > innerPossessives(custom.word)) continue;
-      const keepSuffix = suffix !== "" && !possessive.test(custom.word);
+    for (let i = 0; i < keys.length; i += 1) {
+      const custom = keys[i]!;
+      if (inner > 0 && inner > custom.innerPossessives) continue;
+      const keepSuffix = suffix !== "" && !custom.hasPossessive;
       const candidate = keepSuffix ? stem : key;
-      if (Math.min(candidate.length, custom.key.length) < 4 && candidate !== custom.key) continue;
-      const longest = Math.max(candidate.length, custom.key.length);
-      if (Math.abs(candidate.length - custom.key.length) > Math.max(longest * 0.25, 2)) continue;
+      const candLen = candidate.length;
+      const custLen = custom.key.length;
+      if (candLen === custLen && candidate === custom.key) {
+        best = { word: custom.word, score: 0, suffix: keepSuffix ? suffix : "" };
+        break;
+      }
+      if (candLen < 4 || custLen < 4) continue;
+      const longest = candLen > custLen ? candLen : custLen;
+      const lenDiff = candLen > custLen ? candLen - custLen : custLen - candLen;
+      if (lenDiff > (longest * 0.25 > 2 ? longest * 0.25 : 2)) continue;
       const distance = editDistance(candidate, custom.key) / longest;
-      const phonetic = /^[a-z]+$/i.test(candidate) && /^[a-z]+$/i.test(custom.key);
-      const score =
-        phonetic && soundex(candidate) === soundex(custom.key) ? distance * 0.3 : distance;
+      // Even with a 0.3x phonetic discount, distances >= 0.6 can never beat MATCH_THRESHOLD (0.18).
+      if (distance >= 0.6) continue;
+      let score = distance;
+      if (custom.isAlpha && (keepSuffix ? stemIsAlpha : keyIsAlpha)) {
+        const candSoundex = keepSuffix
+          ? (stemSoundex ??= soundex(stem))
+          : (keySoundex ??= soundex(key));
+        if (candSoundex === custom.soundex) score = distance * 0.3;
+      }
       if (score < MATCH_THRESHOLD && (!best || score < best.score))
         best = { word: custom.word, score, suffix: keepSuffix ? suffix : "" };
     }
@@ -123,28 +189,29 @@ export function makeSpeechTextCorrector(
   const apply = (text: string): string => {
     if (keys.length === 0) return text;
     // Leave surrounding punctuation in the source; only horizontal whitespace can join words.
-    const tokens = [...text.matchAll(TOKEN)]
-      .filter(([word]) => /^[\p{L}\p{M}\p{N}'’-]+$/u.test(word))
-      .map((match) => ({
-        start: match.index,
-        end: match.index + match[0].length,
-      }));
+    const tokens: { start: number; end: number }[] = [];
+    for (const match of text.matchAll(TOKEN)) {
+      if (validToken.test(match[0])) {
+        tokens.push({ start: match.index, end: match.index + match[0].length });
+      }
+    }
+    if (tokens.length === 0) return text;
+    const joined = new Uint8Array(tokens.length);
+    for (let i = 0; i + 1 < tokens.length; i += 1) {
+      if (horizontalSpace.test(text.slice(tokens[i]!.end, tokens[i + 1]!.start))) joined[i] = 1;
+    }
     const output: string[] = [];
     let cursor = 0;
     for (let index = 0; index < tokens.length;) {
+      let maxCount = 1;
+      const limit = Math.min(4, tokens.length - index);
+      while (maxCount < limit && joined[index + maxCount - 1] === 1) maxCount += 1;
       let best: (Match & { readonly count: number }) | undefined;
-      for (let count = Math.min(4, tokens.length - index); count >= 1; count -= 1) {
-        const slice = tokens.slice(index, index + count);
-        if (
-          slice
-            .slice(0, -1)
-            .some(
-              (token, offset) =>
-                !/^[\t\p{Zs}]+$/u.test(text.slice(token.end, slice[offset + 1]!.start)),
-            )
-        )
-          continue;
-        const match = bestMatch(text.slice(slice[0]!.start, slice[count - 1]!.end), keys);
+      for (let count = maxCount; count >= 1; count -= 1) {
+        const match = bestMatch(
+          text.slice(tokens[index]!.start, tokens[index + count - 1]!.end),
+          keys,
+        );
         if (
           match &&
           (!best || match.score < best.score || (match.score === best.score && count < best.count))
@@ -171,6 +238,8 @@ export function makeSpeechTextCorrector(
 
   const keys = customWordKeys(words);
   const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const foldApostrophes = (value: string) => value.replaceAll("’", "'");
+  const escapeSpelling = (value: string) => escapePattern(value).replace(/['’]/g, "['’]");
 
   const spellings = dictionary
     .flatMap(({ term, aliases }) => [term, ...aliases].map((spelling) => ({ spelling, term })))
@@ -179,8 +248,14 @@ export function makeSpeechTextCorrector(
   const lookup = new Map(
     spellings.map(({ spelling, term }) => [spelling.toLocaleLowerCase(), term]),
   );
+  const foldedLookup = new Map<string, string>();
+  for (const { spelling, term } of spellings) {
+    const key = foldApostrophes(spelling).toLocaleLowerCase();
+    if (!foldedLookup.has(key)) foldedLookup.set(key, term);
+  }
+  const branches = [...new Set(spellings.map(({ spelling }) => escapeSpelling(spelling)))];
   const pattern = new RegExp(
-    `(?<!${WORD_CHARACTER})(?:${spellings.map(({ spelling }) => escapePattern(spelling)).join("|")})(?!${WORD_CHARACTER})`,
+    `(?<!${WORD_CHARACTER})(?:${branches.join("|")})(?!${WORD_CHARACTER})`,
     "giv",
   );
   return (text: string) => {
@@ -188,22 +263,34 @@ export function makeSpeechTextCorrector(
     let cursor = 0;
     for (const match of text.matchAll(pattern)) {
       output += apply(text.slice(cursor, match.index));
-      output += lookup.get(match[0].toLocaleLowerCase()) ?? match[0];
+      const matched = match[0].toLocaleLowerCase();
+      output += lookup.get(matched) ?? foldedLookup.get(foldApostrophes(matched)) ?? match[0];
       cursor = match.index + match[0].length;
     }
     return output + apply(text.slice(cursor));
   };
 }
 
+const ALIAS_CACHE_MAX = 64;
+const aliasCorrectorCache = new Map<string, (text: string) => string>();
+
 export function applySpeechAliases(text: string, words: SpeechCustomWords): string {
-  return makeSpeechTextCorrector([], words)(text);
+  if (words.length === 0) return text;
+  const cacheKey = JSON.stringify(words);
+  let corrector = aliasCorrectorCache.get(cacheKey);
+  if (!corrector) {
+    corrector = makeSpeechTextCorrector([], words);
+    if (aliasCorrectorCache.size >= ALIAS_CACHE_MAX) aliasCorrectorCache.clear();
+    aliasCorrectorCache.set(cacheKey, corrector);
+  }
+  return corrector(text);
 }
 
 /** Hints first, so they survive the 100-term cap that cloud providers such as xAI enforce. */
 export const speechRecognitionWords = (
   hints: readonly string[] | undefined,
   terms: readonly string[],
-): string[] => [...(hints ?? []), ...terms].slice(0, 100);
+): string[] => [...new Set([...(hints ?? []), ...terms])].slice(0, 100);
 
 const normalizeWord = (word: string) => word.replace(/\s+/g, " ").trim();
 

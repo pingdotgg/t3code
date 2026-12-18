@@ -5,6 +5,7 @@ import {
   ProviderThreadId,
   ProviderSessionId,
   ProviderDriverKind,
+  ProviderInstanceId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
@@ -23,6 +24,7 @@ import {
   deriveResumableRunId,
   deriveThreadActivityRun,
   deriveThreadRuntime,
+  formatSelectedEffort,
   isBackgroundWorkStopPending,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
@@ -370,6 +372,44 @@ describe("thread execution presentation", () => {
       activeRunId: null,
     });
     expect(threadRuntimeHasInterruptibleRun(runtime)).toBe(false);
+  });
+
+  it("names a starting provider by its instance display name, falling back to the driver label", () => {
+    const startingRun = run("run-starting", 1, "starting");
+    const projection = { ...v2Projection, runs: [startingRun], updatedAt: now };
+    const instanceId = startingRun.providerInstanceId;
+    const driver = ProviderDriverKind.make("acpRegistry");
+
+    expect(
+      deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: "OMP" }])
+        ?.providerStartingLabel,
+    ).toBe("Starting OMP");
+    expect(
+      deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: undefined }])
+        ?.providerStartingLabel,
+    ).toBe("Starting ACP Registry");
+  });
+});
+
+describe("formatSelectedEffort", () => {
+  const selection = (id: string, value: string) => ({
+    instanceId: ProviderInstanceId.make("pi"),
+    model: "pi-model",
+    options: [{ id, value }],
+  });
+
+  it("shows the picker's label for an explicit effort and keeps unknown values", () => {
+    const descriptors = [
+      {
+        id: "effort",
+        label: "Effort",
+        type: "select" as const,
+        options: [{ id: "xhigh", label: "Extra High" }],
+      },
+    ];
+    expect(formatSelectedEffort(selection("effort", "xhigh"), descriptors)).toBe("Extra High");
+    expect(formatSelectedEffort(selection("effort", "legacy"), descriptors)).toBe("legacy");
+    expect(formatSelectedEffort(selection("thinking", "high"))).toBe("high");
   });
 });
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- lays out fake launcher scripts and symlinks synchronously for the resolver to find
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -91,6 +91,58 @@ describe("resolveClaudeSdkExecutablePath", () => {
         ).toBe(packageExe);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "follows a third-party npm Claude wrapper to its own entry beside stock Claude Code",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const npmDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "npm-global-" });
+          const shim = NodePath.join(npmDir, "codemie-claude.cmd");
+          NodeFS.writeFileSync(
+            shim,
+            [
+              "@ECHO off",
+              "GOTO start",
+              ":find_dp0",
+              "SET dp0=%~dp0",
+              "EXIT /b",
+              ":start",
+              "SETLOCAL",
+              "CALL :find_dp0",
+              "",
+              'IF EXIST "%dp0%\\node.exe" (',
+              '  SET "_prog=%dp0%\\node.exe"',
+              ") ELSE (",
+              '  SET "_prog=node"',
+              "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+              ")",
+              "",
+              'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@codemieai\\code\\bin\\codemie-claude.js" %*',
+              "",
+            ].join("\r\n"),
+          );
+          const scriptEntry = NodePath.win32.join(
+            npmDir,
+            "node_modules\\@codemieai\\code\\bin\\codemie-claude.js",
+          );
+          const stockClaudeExe = NodePath.win32.join(
+            npmDir,
+            "node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+          );
+
+          expect(
+            yield* resolveClaudeSdkExecutablePath("codemie-claude", {}).pipe(
+              withWindowsResolution({
+                resolvedCommand: shim,
+                existingFiles: [stockClaudeExe, scriptEntry],
+              }),
+            ),
+          ).toBe(scriptEntry);
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 
