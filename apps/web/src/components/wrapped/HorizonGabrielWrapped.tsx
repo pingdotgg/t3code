@@ -2377,7 +2377,14 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
   const rawRatio = hasToolCalls && model.prompts > 0 ? model.toolCalls / model.prompts : 0;
   const showRatio = hasToolCalls && rawRatio >= 1.5;
   const ratioRounded = Math.round(rawRatio);
-  const copyBottom = top + heroSize + statement * (portrait ? 2.5 : 1.5) + 20;
+  const portraitStatementLines = hasMergedPrs
+    ? hasLines && model.netDeletingPullRequests > 0
+      ? 5.6
+      : hasLines
+        ? 3.8
+        : 2.5
+    : 3.0;
+  const copyBottom = top + heroSize + statement * (portrait ? portraitStatementLines : 1.5) + 24;
 
   const mergeRatePct =
     hasMergedPrs && model.linkedPullRequests >= model.mergedPullRequests
@@ -2430,7 +2437,7 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
 
   const monthChartW = Math.round(portrait ? iw : clamp(340, iw * 0.44, 620));
   const monthChartH = Math.round(
-    portrait ? clamp(150, hy - copyBottom - 62, 240) : clamp(220, hy - top - 78, 380),
+    portrait ? clamp(72, hy - copyBottom - 54, 210) : clamp(220, hy - top - 78, 380),
   );
   const monthChartX = w - m - monthChartW;
   const monthChartTop = hy - monthChartH;
