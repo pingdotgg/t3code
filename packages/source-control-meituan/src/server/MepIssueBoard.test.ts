@@ -650,4 +650,59 @@ describe("MEP issue board", () => {
         expect(timeouts.get("workitem-create")).toBe(30_000);
       }),
   );
+
+  it.effect("caches workflow transitions per work item state and refreshes on state change", () =>
+    Effect.gen(function* () {
+      let currentState = "DOING";
+      let transitionQueries = 0;
+      const board = yield* Board.make.pipe(
+        Effect.provide(
+          TestHost.layer({
+            process: {
+              run: (input) => {
+                if (input.args[0] === "field-opt") {
+                  transitionQueries += 1;
+                  return Effect.succeed(
+                    TestHost.processOutput(
+                      JSON.stringify([
+                        {
+                          value: currentState === "DOING" ? "DONE" : "REOPEN",
+                          displayValue: currentState === "DOING" ? "完成" : "重新打开",
+                          extra: { category: currentState === "DOING" ? "DONE" : "TODO" },
+                        },
+                      ]),
+                    ),
+                  );
+                }
+                return Effect.succeed(
+                  TestHost.processOutput(
+                    JSON.stringify({
+                      ...row,
+                      state: {
+                        value: currentState,
+                        displayValue: currentState,
+                        extra: { category: currentState },
+                      },
+                    }),
+                  ),
+                );
+              },
+            },
+          }),
+        ),
+      );
+      const first = yield* board.read({ cwd: "/repo", source, id: "1" });
+      const second = yield* board.read({ cwd: "/repo", source, id: "1" });
+      expect(first.transitions).toEqual([{ value: "DONE", label: "完成", category: "DONE" }]);
+      expect(second.transitions).toEqual(first.transitions);
+      expect(transitionQueries).toBe(1);
+
+      currentState = "DONE";
+      const afterStateChange = yield* board.read({ cwd: "/repo", source, id: "1" });
+      expect(afterStateChange.transitions).toEqual([
+        { value: "REOPEN", label: "重新打开", category: "TODO" },
+      ]);
+      expect(transitionQueries).toBe(2);
+    }),
+  );
 });

@@ -77,6 +77,7 @@ type RefreshOutcome =
 // few times. A plan that stays missing or forbidden is unlikely to recover without a new version
 // or an explicit refresh, so this version is parked once the threshold is reached.
 const MAX_TERMINAL_MCM_FAILURE_ATTEMPTS = 3;
+const MISSING_COMPLETION_STATE_SYNC_ERROR = "Choose the completed state for this ONES workflow.";
 
 const isConfirmableTerminalMcmFailure = (cause: unknown): boolean =>
   isMcmError(cause) && (cause.reason === "not-found" || cause.reason === "forbidden");
@@ -415,7 +416,7 @@ export const layer = Layer.effect(
         externalState: detail.state,
         externalStateCategory: detail.stateCategory,
         syncError: missingCompletionState
-          ? "Choose the completed state for this ONES workflow."
+          ? MISSING_COMPLETION_STATE_SYNC_ERROR
           : missingPlanSyncError !== null
             ? missingPlanSyncError
             : decision.nextAction !== "none" && delivery.syncedRevision === undefined
@@ -575,16 +576,27 @@ export const layer = Layer.effect(
 
     const recordSteadyPoll = Effect.fnUntraced(function* (latest: WorkItem) {
       const delivery = latest.delivery;
-      if (
-        delivery === undefined ||
-        latest.archived ||
-        delivery.reopenRequest !== undefined ||
-        Boolean(delivery.syncError)
-      ) {
+      if (delivery === undefined || latest.archived || delivery.reopenRequest !== undefined) {
+        return;
+      }
+      const awaitingCompletionState = delivery.syncError === MISSING_COMPLETION_STATE_SYNC_ERROR;
+      if (Boolean(delivery.syncError) && !awaitingCompletionState) {
         return;
       }
       const scope = delivery.scope;
       const now = yield* Clock.currentTimeMillis;
+      if (awaitingCompletionState) {
+        // Waiting for the user to choose a workflow completion state: check back on the slow
+        // settled cadence to catch an external close, while any local edit bumps `version` and
+        // wakes the next drain immediately.
+        steadyPollByItemId.set(latest.id, {
+          version: latest.version,
+          kind: "settled",
+          prKey: "",
+          nextPollAtMs: now + STEADY_SETTLED_POLL_INTERVAL_MS,
+        });
+        return;
+      }
       if (scope.confirmedRevision !== scope.revision) {
         if (scope.requiredPullRequests.length === 0) return;
         steadyPollByItemId.set(latest.id, {

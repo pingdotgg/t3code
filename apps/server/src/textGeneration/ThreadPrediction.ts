@@ -17,6 +17,7 @@ import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -39,6 +40,10 @@ export class ThreadPrediction extends Context.Service<
 
 // Predictions are a best-effort hint: a slow model answer loses its value once the user types.
 const PREDICTION_GENERATION_TIMEOUT = Duration.seconds(4);
+// Native prompt suggestions arrive soon after turn end when emitted; waiting longer starves
+// the fallback text-generation budget within the 5s hard timeout.
+const NATIVE_SUGGESTION_HEAD_START = Duration.millis(1_500);
+const NATIVE_SUGGESTION_TIMEOUT = Duration.seconds(4);
 const PREDICTION_HARD_TIMEOUT = Duration.seconds(5);
 // Short-lived so an edited message or changed run re-predicts soon while repeated polls reuse work.
 const PREDICTION_CACHE_TTL = Duration.seconds(30);
@@ -169,7 +174,7 @@ const make = Effect.gen(function* () {
         const suggestion = yield* providerSessions.subscribePromptSuggestion(input.threadId).pipe(
           Stream.filter((value) => value !== null && value.runId === input.sourceRunId),
           Stream.runHead,
-          Effect.timeoutOption("4 seconds"),
+          Effect.timeoutOption(NATIVE_SUGGESTION_TIMEOUT),
         );
         return (
           Option.getOrNull(Option.flatten(suggestion))?.text.slice(
@@ -179,9 +184,42 @@ const make = Effect.gen(function* () {
         );
       }).pipe(Effect.orElseSucceed(() => null));
       const modelBestEffort = model.pipe(Effect.orElseSucceed(() => null));
-      const [first, second] =
-        preference?.source === "native" ? [native, modelBestEffort] : [modelBestEffort, native];
-      text = (yield* first) ?? (yield* second);
+      if (preference?.source === "native") {
+        // Give native a short head start so healthy native suggestions never invoke the model,
+        // then start the model in parallel while keeping native subscribed so a slow silent
+        // provider does not consume the whole hard-timeout budget.
+        text = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const nativeFiber = yield* Effect.forkScoped(native, { startImmediately: true });
+            const early = yield* Fiber.join(nativeFiber).pipe(
+              Effect.timeoutOption(NATIVE_SUGGESTION_HEAD_START),
+            );
+            if (Option.isSome(early)) {
+              return early.value ?? (yield* modelBestEffort);
+            }
+            const modelFiber = yield* Effect.forkScoped(modelBestEffort, {
+              startImmediately: true,
+            });
+            const first = yield* Effect.raceFirst(
+              Fiber.join(nativeFiber).pipe(
+                Effect.map((value) => ({ source: "native" as const, value })),
+              ),
+              Fiber.join(modelFiber).pipe(
+                Effect.map((value) => ({ source: "model" as const, value })),
+              ),
+            );
+            if (first.value !== null) return first.value;
+            return yield* Fiber.join(first.source === "native" ? modelFiber : nativeFiber);
+          }),
+        );
+      } else {
+        text =
+          (yield* modelBestEffort) ??
+          (yield* native.pipe(
+            Effect.timeoutOption(NATIVE_SUGGESTION_HEAD_START),
+            Effect.map(Option.getOrNull),
+          ));
+      }
     } else {
       text = yield* model;
     }

@@ -26,6 +26,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -114,11 +115,12 @@ const RELAY_RESTART_BACKOFF_MAX_MS = 60_000;
 // Newly created tunnels can fail authorization briefly while Cloudflare propagates their token.
 const TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY = 4;
 // Unknown rejection wording can leave a dead tunnel unconnected; periodically request recovery.
-const CONNECTOR_REGISTRATION_TIMEOUT = Duration.minutes(3);
+const CONNECTOR_REGISTRATION_TIMEOUT = Duration.seconds(90);
 // cloudflared resolves edges only at startup and can keep dialing stale addresses after a network change.
 const CONNECTOR_READINESS_INTERVAL = Duration.seconds(30);
+const CONNECTOR_RESUME_READINESS_SETTLE_DELAY = Duration.seconds(5);
 const CONNECTOR_READINESS_REQUEST_TIMEOUT = Duration.seconds(5);
-const CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART = 6;
+const CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART = 3;
 const CONNECTOR_NOT_READY_CHECKS_MAX = 60;
 // cloudflared stuck on a dead HTTP/2 socket can ignore SIGTERM for minutes.
 const RELAY_CLIENT_FORCE_KILL_AFTER = Duration.seconds(5);
@@ -268,6 +270,23 @@ export const make = Effect.gen(function* () {
   const recoveryRequests = yield* Queue.sliding<RelayManagedEndpointRuntimeConfig>(1);
   const tunnelConnections = yield* Queue.sliding<void>(1);
   const readinessChanges = yield* Queue.sliding<void>(1);
+  const readinessWakes = yield* Queue.sliding<void>(1);
+  const hostPower = yield* Effect.serviceOption(HostPowerMonitor.HostPowerMonitor);
+  if (Option.isSome(hostPower)) {
+    let wasSuspended = (yield* hostPower.value.snapshot).suspended;
+    yield* hostPower.value.streamChanges.pipe(
+      Stream.runForEach((snapshot) =>
+        Effect.gen(function* () {
+          const resumed = wasSuspended && !snapshot.suspended;
+          wasSuspended = snapshot.suspended;
+          if (!resumed) return;
+          yield* Effect.sleep(CONNECTOR_RESUME_READINESS_SETTLE_DELAY);
+          yield* Queue.offer(readinessWakes, undefined);
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  }
   const reconcileSemaphore = yield* Semaphore.make(1);
   const restartDelayRef = yield* Ref.make(0);
   const linkStateSemaphore = yield* Semaphore.make(1);
@@ -631,7 +650,7 @@ export const make = Effect.gen(function* () {
     let notReadyChecks = 0;
     let lastReady: boolean | null = null;
     while (true) {
-      yield* Effect.sleep(CONNECTOR_READINESS_INTERVAL);
+      yield* Queue.take(readinessWakes).pipe(Effect.timeoutOption(CONNECTOR_READINESS_INTERVAL));
       const status = yield* httpClient.get(readyUrl).pipe(
         Effect.map((response) => response.status),
         Effect.scoped,

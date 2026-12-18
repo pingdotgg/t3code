@@ -341,11 +341,11 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
         ? {}
         : { passwordDestination: input.passwordDestination }),
     }),
-    // Cold installs need a long command budget; a lost connection must fail sooner.
+    // Cold installs need a long command budget; a lost connection must fail sooner (~20s).
     "-o",
-    "ServerAliveInterval=15",
+    "ServerAliveInterval=10",
     "-o",
-    "ServerAliveCountMax=3",
+    "ServerAliveCountMax=2",
     ...(input.preHostArgs ?? []),
     "--",
     hostSpec,

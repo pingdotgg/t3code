@@ -640,4 +640,25 @@ describe("ConnectionDriver", () => {
       ).toBe(false);
     }),
   );
+
+  it.effect("returns None on probe timeout even when fetch ignores abort", () =>
+    Effect.gen(function* () {
+      const stalledFetch: typeof fetch = () => new Promise(() => {});
+      const fiber = yield* probeRemoteEnvironmentDescriptor({
+        httpBaseUrl: "http://192.168.31.58:3773",
+        timeoutMs: 2_500,
+      }).pipe(
+        Effect.provide(
+          FetchHttpClient.layer.pipe(
+            Layer.provide(Layer.succeed(FetchHttpClient.Fetch, stalledFetch)),
+          ),
+        ),
+        Effect.forkChild,
+      );
+
+      yield* TestClock.adjust("2500 millis");
+      const result = yield* Fiber.await(fiber);
+      expect(Exit.isSuccess(result) && Option.isNone(result.value)).toBe(true);
+    }),
+  );
 });

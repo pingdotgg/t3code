@@ -372,17 +372,29 @@ export const make = Effect.gen(function* () {
     variable: string,
     issueType: string,
     extra: ReadonlyArray<string> = [],
+    cacheTag?: string,
   ) =>
     Cache.get(
       fieldOptionsCache,
-      new MepMetadataKey(encodeCacheKey([cwd, scope, type, variable, issueType, extra]), {
-        cwd,
-        scope,
-        type,
-        variable,
-        issueType,
-        extra,
-      }),
+      new MepMetadataKey(
+        encodeCacheKey([
+          cwd,
+          scope,
+          type,
+          variable,
+          issueType,
+          extra,
+          ...(cacheTag === undefined ? [] : [cacheTag]),
+        ]),
+        {
+          cwd,
+          scope,
+          type,
+          variable,
+          issueType,
+          extra,
+        },
+      ),
     );
   const readRow = Effect.fn("MepIssueBoard.readRow")(function* ({
     source,
@@ -406,13 +418,19 @@ export const make = Effect.gen(function* () {
     Effect.fn("MepIssueBoard.read")(function* ({ cwd, source, id, includeTransitions = true }) {
       const row = yield* readRow({ cwd, source, id });
       // Callers that only need the issue fields skip the extra workflow transition query.
+      // Key transition options by the current state so state changes always refresh allowed targets.
       const transitions =
         includeTransitions === false
           ? []
-          : yield* options(cwd, source.scope, "component_state", "state", String(row.type.value), [
-              "--workitem-id",
-              id,
-            ]);
+          : yield* cachedOptions(
+              cwd,
+              source.scope,
+              "component_state",
+              "state",
+              String(row.type.value),
+              ["--workitem-id", id],
+              String(row.state.value ?? ""),
+            );
       return {
         ...fromRow(row, source.scope),
         body: row.description?.displayValue ?? "",
