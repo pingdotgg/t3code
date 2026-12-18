@@ -825,6 +825,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
             NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
             NodeFS.writeFileSync(path + "-v4.txt", "log₂16 = 4; H₂O; Ca2+");
+            NodeFS.writeFileSync(path + "-v5.txt", "Report\n\nchart.png");
           }
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
@@ -835,7 +836,10 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "xlsx")
             NodeFS.writeFileSync(path + "-v2.txt", "## Sheet: Inventory\nWest\t9");
-          if (item.ext === "ods") NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
+          if (item.ext === "ods") {
+            NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
+            NodeFS.writeFileSync(path + "-v3.txt", "Sheet text\n\nchart.png");
+          }
           if (item.ext === "pptx") {
             NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
             NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
@@ -866,7 +870,7 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v5.txt"
+              ? path + "-v6.txt"
               : item.ext === "docx"
                 ? path + "-v16.txt"
                 : item.ext === "pptx"
