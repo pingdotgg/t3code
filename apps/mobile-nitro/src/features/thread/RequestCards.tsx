@@ -197,7 +197,10 @@ export function PendingApprovalCard(props: {
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = approval.responseCapability === "live";
   const { pushHooks } = approval;
-  const detail = !pushHooks && approval.detail ? approvalTextParts(approval.detail) : null;
+  const detail =
+    !pushHooks && approval.detail
+      ? approvalTextParts(approval.detail, { requestKind: approval.requestKind })
+      : null;
   const detailText = (parts: ReadonlyArray<{ readonly text: string }>) =>
     parts.map((part) => part.text).join("");
   return (

@@ -11,6 +11,7 @@ import {
   RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
+  type ProviderRequestKind,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
@@ -526,6 +527,27 @@ it("names the characters of an approval that a screen would not draw", () => {
     hiddenLength: 0,
     length: 0,
   });
+
+  // An MCP elicitation drops a word joiner between two drawn characters and draws `**` pairs bold.
+  const message = (text: string, requestKind: ProviderRequestKind = "mcp-elicitation") =>
+    approvalTextParts(text, { requestKind })
+      .parts.map((part) => {
+        const shown = part.named ? `<${part.text}>` : part.text;
+        return part.bold ? `[${shown}]` : shown;
+      })
+      .join("");
+  expect(message("read **HW2-Script.\u2060mp4** from **a@example.com**?")).toBe(
+    "read [HW2-Script.mp4] from [a@example.com]?",
+  );
+  expect(message("a.\u2060\u2060b \u2060c d\u2060 \u2060e f\u2060")).toBe(
+    "a.<U+2060U+2060>b <U+2060>c d<U+2060> <U+2060>e f<U+2060>",
+  );
+  expect(message("a\u200Bb\u2060\u202Ec")).toBe("a<U+200B>b<U+2060U+202E>c");
+  expect(message("**a\u200Bb** **c")).toBe("[a][<U+200B>][b] **c");
+  expect(message("a ** b")).toBe("a ** b");
+  for (const requestKind of ["command", "file-change", "file-read", "permission"] as const) {
+    expect(message("**a.\u2060b**", requestKind)).toBe("**a.<U+2060>b**");
+  }
 });
 
 it("shows the beginning and the end of approval text that passes its limit", () => {
@@ -533,7 +555,7 @@ it("shows the beginning and the end of approval text that passes its limit", () 
   const read = (parts: ReadonlyArray<{ text: string; named?: true }>) =>
     parts.map((part) => (part.named ? `<${part.text}>` : part.text)).join("");
   const scan = (text: string) => {
-    const { parts, tail, hiddenLength } = approvalTextParts(text, limit);
+    const { parts, tail, hiddenLength } = approvalTextParts(text, { limit });
     return [read(parts), hiddenLength, read(tail)];
   };
   // Under the limit or at it, all of the text.
@@ -562,7 +584,7 @@ it("shows the beginning and the end of approval text that passes its limit", () 
       .repeat(3)
       .slice(0, length)
       .replace(/[\uD800-\uDBFF]$/, "");
-    const { parts, tail, shownLength, hiddenLength } = approvalTextParts(text, limit);
+    const { parts, tail, shownLength, hiddenLength } = approvalTextParts(text, { limit });
     expect(read(parts)).toBe(text.slice(0, shownLength));
     expect(read(tail)).toBe(hiddenLength > 0 ? text.slice(shownLength + hiddenLength) : "");
     expect(hiddenLength > 0).toBe(text.length > limit.length);

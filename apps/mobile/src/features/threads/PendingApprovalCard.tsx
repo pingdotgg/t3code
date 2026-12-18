@@ -55,7 +55,9 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
   const detail =
-    !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
+    !pushHooks && props.approval.detail
+      ? approvalTextParts(props.approval.detail, { requestKind: props.approval.requestKind })
+      : null;
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
       <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
@@ -187,11 +189,11 @@ function ApprovalTextParts(props: { readonly parts: ReadonlyArray<ApprovalTextPa
   return (
     <Text className="font-sans text-sm leading-normal text-foreground-secondary">
       {props.parts.map((part, index) =>
-        part.named ? (
-          // Tinted only: a second font inside wrapped lines makes Android lay the text out shorter
-          // than it draws, which cuts off its last lines.
+        part.named || part.bold ? (
+          // Tinted only, bold too: a second font inside wrapped lines makes Android lay the text out
+          // shorter than it draws, which cuts off its last lines.
           // oxlint-disable-next-line react/no-array-index-key -- parts never reorder and two may read alike
-          <Text key={index} className="text-warning-foreground">
+          <Text key={index} className={part.named ? "text-warning-foreground" : "text-foreground"}>
             {part.text}
           </Text>
         ) : (

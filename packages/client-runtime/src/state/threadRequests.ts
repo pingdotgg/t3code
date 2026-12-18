@@ -76,11 +76,15 @@ export interface ApprovalTextPart {
   readonly text: string;
   /** Set when `text` names a character a screen would not draw. */
   readonly named?: true;
+  /** Set when the provider's message marks `text` as bold with `**`. */
+  readonly bold?: true;
 }
 
 // Control, format, separator and ignorable characters draw as nothing or as a blank box, and some
 // reorder the text beside them. A line feed and a tab draw as themselves and are not in the set.
 const UNDRAWN = /[\0-\x08\x0B-\x1F\x7F-\x9F\p{Zl}\p{Zp}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+const UNDRAWN_CHARACTER = new RegExp(UNDRAWN.source, "u");
+const WORD_JOINER = 0x2060;
 const UNDRAWN_NAMES: Readonly<Record<string, string>> = {
   "\r": "\\r",
   "\b": "\\b",
@@ -186,12 +190,27 @@ const splitsCodePoint = (text: string, index: number) =>
   isLowSurrogate(text.charCodeAt(index)) &&
   isHighSurrogate(text.charCodeAt(index - 1));
 
+const isVisible = (codePoint: number) => {
+  if (codePoint < 0) return false;
+  const character = String.fromCodePoint(codePoint);
+  return !/\s/u.test(character) && !UNDRAWN_CHARACTER.test(character);
+};
+
+// MCP servers put a word joiner inside names, such as after a file name's dot, to stop autolinks.
+function isLoneWordJoiner(text: string, index: number, codePoint: number): boolean {
+  return (
+    codePoint === WORD_JOINER &&
+    isVisible(codePointBefore(text, index)) &&
+    isVisible(text.codePointAt(index + 1) ?? -1)
+  );
+}
+
 /**
  * `shown` in parts, each character a screen would not draw replaced by its name, up to
  * `namedRuns` runs. `starts[i]` is where part `i` begins in `shown` and `stop` where the parts
  * end. One pass: the work per character does not depend on what surrounds it.
  */
-function scanApprovalText(shown: string, namedRuns: number) {
+function scanApprovalText(shown: string, namedRuns: number, dropLoneWordJoiners: boolean) {
   const parts: ApprovalTextPart[] = [];
   const starts: number[] = [];
   let stop = shown.length;
@@ -203,6 +222,17 @@ function scanApprovalText(shown: string, namedRuns: number) {
     const [character] = match;
     const codePoint = character.codePointAt(0) ?? 0;
     if (isInsideEmoji(shown, match.index, codePoint)) continue;
+    if (dropLoneWordJoiners && isLoneWordJoiner(shown, match.index, codePoint)) {
+      if (names !== "") {
+        parts.push({ text: names, named: true });
+        starts.push(namesStart);
+      }
+      parts.push({ text: shown.slice(end, match.index) });
+      starts.push(end);
+      names = "";
+      end = match.index + character.length;
+      continue;
+    }
     if (match.index > end || names === "") {
       if (runs === namedRuns) {
         stop = match.index;
@@ -243,20 +273,80 @@ function scanApprovalText(shown: string, namedRuns: number) {
  */
 export function approvalTextParts(
   text: string,
-  limit: ApprovalTextLimit = APPROVAL_TEXT_LIMIT,
+  options: { readonly limit?: ApprovalTextLimit; readonly requestKind?: ProviderRequestKind } = {},
+): ApprovalTextScan {
+  const scan = cutApprovalText(
+    text,
+    options.limit ?? APPROVAL_TEXT_LIMIT,
+    options.requestKind === "mcp-elicitation",
+  );
+  if (options.requestKind !== "mcp-elicitation") return scan;
+  return { ...scan, parts: boldMarkedParts(scan.parts), tail: boldMarkedParts(scan.tail) };
+}
+
+function boldMarkedParts(parts: ReadonlyArray<ApprovalTextPart>): ApprovalTextPart[] {
+  let markers = 0;
+  for (const part of parts) if (!part.named) markers += part.text.split("**").length - 1;
+  let paired = markers - (markers % 2);
+  let bold = false;
+  const result: ApprovalTextPart[] = [];
+  const push = (text: string, named: boolean) => {
+    if (text === "") return;
+    const last = result.at(-1);
+    // A dropped word joiner splits the text around it in two parts.
+    if (!named && last && !last.named && Boolean(last.bold) === bold) {
+      result[result.length - 1] = { ...last, text: last.text + text };
+    } else {
+      result.push({ text, ...(named && { named }), ...(bold && { bold }) });
+    }
+  };
+  for (const part of parts) {
+    if (part.named) {
+      push(part.text, true);
+      continue;
+    }
+    let text = "";
+    for (const [index, piece] of part.text.split("**").entries()) {
+      if (index > 0 && paired > 0) {
+        push(text, false);
+        text = "";
+        paired -= 1;
+        bold = !bold;
+      } else if (index > 0) {
+        text += "**";
+      }
+      text += piece;
+    }
+    push(text, false);
+  }
+  return result;
+}
+
+function cutApprovalText(
+  text: string,
+  limit: ApprovalTextLimit,
+  dropLoneWordJoiners: boolean,
 ): ApprovalTextScan {
   const { length } = text;
   const tailLength = Math.max(0, Math.min(limit.tailLength, limit.length));
   let headEnd = length > limit.length ? Math.max(0, limit.length - tailLength) : length;
   if (splitsCodePoint(text, headEnd)) headEnd -= 1;
-  const head = scanApprovalText(headEnd < length ? text.slice(0, headEnd) : text, limit.namedRuns);
+  const head = scanApprovalText(
+    headEnd < length ? text.slice(0, headEnd) : text,
+    limit.namedRuns,
+    dropLoneWordJoiners,
+  );
   if (head.stop === length) {
     return { parts: head.parts, tail: [], shownLength: length, hiddenLength: 0, length };
   }
 
   let tailStart = Math.max(head.stop, length - tailLength);
   if (splitsCodePoint(text, tailStart)) tailStart += 1;
-  const end = scanApprovalText(text.slice(tailStart), Number.POSITIVE_INFINITY);
+  const end = scanApprovalText(
+    text.slice(tailStart),
+    Number.POSITIVE_INFINITY,
+    dropLoneWordJoiners,
+  );
   // Past its runs the end keeps the last of them: it starts after the run before those.
   let first = 0;
   for (let index = end.parts.length - 1, runs = 0; index >= 0; index -= 1) {
