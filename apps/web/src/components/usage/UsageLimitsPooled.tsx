@@ -15,7 +15,10 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
-import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  normalizeProviderAccentColor,
+  resolveProviderInstanceInitials,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
@@ -104,14 +107,42 @@ function AccountAvatar({
   return account.email ? <AccountChip email={account.email} /> : null;
 }
 
+export function accountShortLabel(
+  account: LimitAccount,
+  accounts: readonly LimitAccount[],
+): string | null {
+  if (!account.displayName) return null;
+  const entries = accounts.flatMap((candidate) =>
+    candidate.displayName
+      ? [
+          {
+            instanceId: candidate.key,
+            driverKind: candidate.driver,
+            displayName: candidate.displayName,
+          },
+        ]
+      : [],
+  );
+  const entry = entries.find((candidate) => candidate.instanceId === account.key);
+  return entry ? resolveProviderInstanceInitials(entry, entries) || null : null;
+}
+
 function AccountName({
   account,
+  shortName,
   className,
 }: {
   readonly account: LimitAccount;
+  readonly shortName?: string | null;
   readonly className?: string;
 }) {
-  if (account.displayName) return <span className={className}>{account.displayName}</span>;
+  if (account.displayName) {
+    return (
+      <span className={className} title={shortName ? account.displayName : undefined}>
+        {shortName ?? account.displayName}
+      </span>
+    );
+  }
   if (account.email) {
     return (
       <span className={cn("inline-flex min-w-0 items-center", className)}>
@@ -327,6 +358,7 @@ function PoolSegment({
   readonly now: number;
   readonly index: number;
   readonly showAccountName: boolean;
+  readonly shortName: string | null;
 }) {
   return account.redeem ? (
     <RedeemableSegment account={account} redeemAt={account.redeem} {...props} />
@@ -374,12 +406,14 @@ function SegmentTriggers({
   now,
   index,
   showAccountName,
+  shortName,
 }: SegmentPayload & {
   readonly refillPercent: number;
   readonly color: string;
   readonly now: number;
   readonly index: number;
   readonly showAccountName: boolean;
+  readonly shortName: string | null;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const popover = use(SegmentPopoverContext) ?? undefined;
@@ -487,7 +521,11 @@ function SegmentTriggers({
           {showAccountName ? (
             <AccountName
               account={account}
-              className="min-w-0 truncate font-medium text-foreground"
+              shortName={shortName}
+              className={cn(
+                "font-medium text-foreground",
+                shortName ? "shrink-0" : "min-w-0 truncate",
+              )}
             />
           ) : null}
           {/* A single-account bar repeats the headline percentage. */}
@@ -599,6 +637,8 @@ function PoolBar({
   readonly now: number;
 }) {
   const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
+  const accounts = pool.columns.map((member) => member.account);
+  const compactNames = pool.columns.length > 3;
   const gt = useGT();
   return (
     <div className="@container/pool min-w-0">
@@ -618,6 +658,7 @@ function PoolBar({
               now={now}
               index={position + 1}
               showAccountName={pool.columns.length > 1}
+              shortName={compactNames ? accountShortLabel(member.account, accounts) : null}
             />
           ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
             <div
@@ -627,7 +668,11 @@ function PoolBar({
             >
               <AccountName
                 account={member.account}
-                className="hidden min-w-0 truncate @2xl/pool:inline-flex"
+                shortName={compactNames ? accountShortLabel(member.account, accounts) : null}
+                className={cn(
+                  "hidden @2xl/pool:inline-flex",
+                  compactNames ? "shrink-0" : "min-w-0 truncate",
+                )}
               />
               {gt`$0 cap`}
             </div>
