@@ -1718,6 +1718,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         const environment = McpProviderSession.withAgentDeviceEnvironment(
           {
             ...options.environment,
+            ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             T3CODE_THREAD_ID: input.threadId,
           },
