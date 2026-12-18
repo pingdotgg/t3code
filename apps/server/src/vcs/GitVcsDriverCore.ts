@@ -4657,6 +4657,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   // A linked worktree replaced at the same path keeps its `.git` path but not its gitfile target.
+  // Untraced: a per-poll helper covered by the readStatusDetailsLocal span.
   const findNearestGitEntry = Effect.fnUntraced(function* (cwd: string) {
     let directory = yield* fileSystem.realPath(cwd);
     while (true) {
@@ -4722,34 +4723,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Pin the parallel diff to the commit we may compare against the merge base.
     const pinHead = options?.includeBranchChanges === true;
     const includeNumstat = pinHead || options?.includeNumstat !== false;
-    const readNowMs = yield* Clock.currentTimeMillis;
-    const statusPathsKey = normalizeRepositoryPathsCacheKey(cwd);
-    const gitEntry = pinHead
-      ? null
-      : yield* findNearestGitEntry(cwd).pipe(Effect.orElseSucceed(() => null));
-    const cachedPaths = gitEntry === null ? undefined : statusPathsCache.get(statusPathsKey);
-    let index: string | undefined;
-    let indexPath: string | undefined;
-    let commonDir: string | undefined;
-    let root: string | undefined;
-    let pinnedHead: string | undefined;
-    const configStamp =
-      gitEntry !== null && cachedPaths !== undefined
-        ? yield* readStatusConfigStamp(cwd, cachedPaths.commonDir, gitEntry.gitDir).pipe(
-            Effect.orElseSucceed(() => null),
-          )
-        : null;
-    if (
-      gitEntry !== null &&
-      cachedPaths !== undefined &&
-      cachedPaths.gitEntry === gitEntry.key &&
-      cachedPaths.expiresAt > readNowMs &&
-      configStamp !== null &&
-      configStamp === cachedPaths.configStamp
-    ) {
-      ({ index, commonDir, root } = cachedPaths);
-      indexPath = index;
-    } else {
+    const readUncachedPaths = Effect.fnUntraced(function* () {
       const paths = yield* readPaths(
         "--path-format=absolute",
         "--git-path",
@@ -4759,52 +4733,68 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ...(pinHead ? ["--verify", "--quiet", "HEAD"] : []),
       );
       if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
-        return NON_REPOSITORY_STATUS_DETAILS;
+        return null;
       }
       const fields = paths.stdout.replace(/\n$/, "").split("\n");
-      pinnedHead =
+      const pinnedHead =
         pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
           ? fields.pop()
           : undefined;
       // --verify exits 1 after printing the paths on an unborn branch. Old Git may echo
       // --path-format, and paths can contain newlines, so keep the separate lookups.
-      const parsedPaths =
+      const [index, commonDir, root] =
         (paths.exitCode === 0 || (pinHead && paths.exitCode === 1)) &&
         fields.length === 3 &&
         fields.every(path.isAbsolute)
           ? fields
           : [];
-      index = parsedPaths[0];
-      commonDir = parsedPaths[1];
-      root = parsedPaths[2];
       const indexResult = index === undefined ? yield* readPaths("--git-path", "index") : undefined;
-      if (indexResult === null) return NON_REPOSITORY_STATUS_DETAILS;
-      indexPath =
+      if (indexResult === null) return null;
+      const indexPath =
         index ?? (indexResult?.exitCode === 0 ? indexResult.stdout.replace(/\n$/, "") : undefined);
-      // Only a successful absolute triple is structural; errors and unborn branches stay fresh.
-      if (
-        gitEntry !== null &&
-        index !== undefined &&
-        commonDir !== undefined &&
-        root !== undefined
-      ) {
-        const configStamp = yield* readStatusConfigStamp(cwd, commonDir, gitEntry.gitDir).pipe(
-          Effect.orElseSucceed(() => null),
-        );
-        statusPathsCache.delete(statusPathsKey);
-        if (configStamp !== null) {
-          statusPathsCache.set(statusPathsKey, {
-            gitEntry: gitEntry.key,
-            configStamp,
-            index,
-            commonDir,
-            root,
-            expiresAt: readNowMs + STATUS_PATHS_CACHE_TTL_MS,
-          });
-          if (statusPathsCache.size > STATUS_PATHS_CACHE_CAPACITY) {
-            const oldest = statusPathsCache.keys().next().value;
-            if (oldest !== undefined) statusPathsCache.delete(oldest);
-          }
+      return { index, indexPath, commonDir, root, pinnedHead };
+    });
+    const nowMs = yield* Clock.currentTimeMillis;
+    const statusPathsKey = normalizeRepositoryPathsCacheKey(cwd);
+    const gitEntry = pinHead
+      ? null
+      : yield* findNearestGitEntry(cwd).pipe(Effect.orElseSucceed(() => null));
+    const cachedPaths = gitEntry === null ? undefined : statusPathsCache.get(statusPathsKey);
+    const reuseCachedPaths =
+      gitEntry !== null &&
+      cachedPaths !== undefined &&
+      cachedPaths.gitEntry === gitEntry.key &&
+      cachedPaths.expiresAt > nowMs &&
+      (yield* readStatusConfigStamp(cwd, cachedPaths.commonDir, gitEntry.gitDir)) ===
+        cachedPaths.configStamp;
+    const statusPaths =
+      reuseCachedPaths && cachedPaths !== undefined
+        ? { ...cachedPaths, indexPath: cachedPaths.index, pinnedHead: undefined }
+        : yield* readUncachedPaths();
+    if (statusPaths === null) return NON_REPOSITORY_STATUS_DETAILS;
+    const { index, indexPath, commonDir, root, pinnedHead } = statusPaths;
+    // Only a successful absolute triple is structural; errors and unborn branches stay fresh.
+    if (
+      !reuseCachedPaths &&
+      gitEntry !== null &&
+      index !== undefined &&
+      commonDir !== undefined &&
+      root !== undefined
+    ) {
+      const configStamp = yield* readStatusConfigStamp(cwd, commonDir, gitEntry.gitDir);
+      statusPathsCache.delete(statusPathsKey);
+      if (configStamp !== null) {
+        statusPathsCache.set(statusPathsKey, {
+          gitEntry: gitEntry.key,
+          configStamp,
+          index,
+          commonDir,
+          root,
+          expiresAt: nowMs + STATUS_PATHS_CACHE_TTL_MS,
+        });
+        if (statusPathsCache.size > STATUS_PATHS_CACHE_CAPACITY) {
+          const oldest = statusPathsCache.keys().next().value;
+          if (oldest !== undefined) statusPathsCache.delete(oldest);
         }
       }
     }

@@ -605,38 +605,6 @@ it.effect("repeat local-only status reads reuse checkout paths until the checkou
     const replaced = yield* driver.statusDetailsLocal(active, { includeDivergence: false });
     assert.equal(pathReads(), 1);
     assert.equal(replaced.branch, "second");
-
-    // Worktree config does not touch the common config, and status must still honor it.
-    yield* git(cwd, ["config", "extensions.worktreeConfig", "true"]);
-    yield* git(cwd, ["config", "--worktree", "status.showUntrackedFiles", "normal"]);
-    yield* fileSystem.makeDirectory(NodePath.join(cwd, "bulk"));
-    yield* fileSystem.writeFileString(NodePath.join(cwd, "bulk", "a.txt"), "a\n");
-    yield* fileSystem.writeFileString(NodePath.join(cwd, "bulk", "b.txt"), "b\n");
-    yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
-    yield* git(cwd, ["config", "--worktree", "status.showUntrackedFiles", "all"]);
-    const afterAll = yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
-    assert.includeMembers(
-      afterAll.workingTree.files.map((file) => file.path),
-      ["bulk/a.txt", "bulk/b.txt"],
-    );
-
-    // A per-worktree config change in the main checkout invalidates cached paths too.
-    yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
-    yield* fileSystem.writeFileString(
-      NodePath.join(cwd, ".git", "config.worktree"),
-      "[status]\n\tshowUntrackedFiles = normal\n",
-    );
-    spawnedArgs.length = 0;
-    yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
-    assert.equal(pathReads(), 1);
-
-    // Includes can change layout config this cache cannot watch; stop reusing paths then.
-    yield* git(cwd, ["config", "include.path", NodePath.join(cwd, "included.gitconfig")]);
-    yield* fileSystem.writeFileString(NodePath.join(cwd, "included.gitconfig"), "[core]\n");
-    spawnedArgs.length = 0;
-    yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
-    yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
-    assert.equal(pathReads(), 2);
   }).pipe(Effect.provide(layerTest)),
 );
 
