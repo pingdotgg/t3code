@@ -4,7 +4,6 @@ import {
   ThreadId,
   type AuthSessionState,
 } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -14,6 +13,7 @@ const state = vi.hoisted(() => ({
   assetAtom: {},
   mint: vi.fn(),
   assetQuery: vi.fn(),
+  executeQuery: vi.fn(),
   preparedConnectionAtom: null as unknown,
 }));
 
@@ -51,14 +51,17 @@ vi.mock("@t3tools/client-runtime/state/assets", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/state/assets")>()),
   createAssetEnvironmentAtoms: () => ({ createUrl: state.assetQuery }),
 }));
+vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
+  executeAtomQuery: state.executeQuery,
+}));
 vi.mock("./use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.mint }));
 vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
   return { ...gt, useMessages: () => gt.mSource };
 });
 
-import { getPlayableAssetUrl, prefetchAssetUrl, useAssetUrlState } from "./assets";
-import { appAtomRegistry } from "./atom-registry";
+import { startTapPlaybackAssetUrl, takeTapPlaybackAssetUrl, useAssetUrlState } from "./assets";
 
 const environmentId = EnvironmentId.make("asset-environment");
 const threadId = ThreadId.make("asset-thread");
@@ -99,90 +102,22 @@ it("hides host assets with a denied grant while preserving attachments", () => {
   });
 });
 
-it("shares a video mint, reuses it on the current route, and renews once if it expires in flight", async () => {
-  using now = vi.spyOn(Date, "now").mockReturnValue(0);
-  const connection = Atom.make({ _tag: "Some", value: { httpBaseUrl: "https://first.test" } });
-  state.preparedConnectionAtom = connection;
-  const first = Promise.withResolvers<void>();
-  const renewal = Promise.withResolvers<void>();
-  let mints = 0;
-  const atom = Atom.make(
-    Effect.promise(async () => {
-      const id = ++mints;
-      // Each mint lives an hour from when this test's clock starts it.
-      const expiresAt = [0, 300_000, 300_000, 1_800_000, 2_400_000][id - 1]! + 3_600_000;
-      if (id === 1) await first.promise;
-      if (id === 4) await renewal.promise;
-      return { relativeUrl: `/signed/${id}`, expiresAt };
-    }),
-  );
-  state.assetQuery.mockReturnValue(atom);
-  const unmount = appAtomRegistry.mount(connection);
-  try {
-    const { signal } = new AbortController();
-    const prefetch = prefetchAssetUrl(environmentId, resource, signal);
-    expect(mints).toBe(1);
-    const opening = getPlayableAssetUrl(environmentId, resource);
-    first.resolve();
-    await prefetch;
-    expect(await opening).toEqual({ url: "https://first.test/signed/1", fromCache: false });
-    appAtomRegistry.set(connection, { _tag: "Some", value: { httpBaseUrl: "https://next.test" } });
-    // Reused only while minted under five minutes ago.
-    now.mockReturnValue(299_999);
-    await prefetchAssetUrl(environmentId, resource, signal);
-    expect(await getPlayableAssetUrl(environmentId, resource)).toEqual({
-      url: "https://next.test/signed/1",
-      fromCache: true,
-    });
-    expect(mints).toBe(1);
-    now.mockReturnValue(300_000);
-    expect(await getPlayableAssetUrl(environmentId, resource)).toEqual({
-      url: "https://next.test/signed/2",
-      fromCache: false,
-    });
-    expect(await getPlayableAssetUrl(environmentId, resource, { force: true })).toEqual({
-      url: "https://next.test/signed/3",
-      fromCache: false,
-    });
-    // A 25-minute-old link is not pinned for playback.
-    now.mockReturnValue(1_800_000);
-    const prefetched = prefetchAssetUrl(environmentId, resource, signal);
-    expect(mints).toBe(4);
-    const reopened = getPlayableAssetUrl(environmentId, resource);
-    now.mockReturnValue(2_400_000);
-    renewal.resolve();
-    await prefetched;
-    expect(await reopened).toEqual({ url: "https://next.test/signed/5", fromCache: false });
-    expect(mints).toBe(5);
-  } finally {
-    unmount();
-  }
-});
-
-it("prefetches again after a failed signature once the connection recovers", async () => {
+it("hands a tap's playback signature to the open it starts, once", async () => {
   state.preparedConnectionAtom = Atom.make({
     _tag: "Some",
     value: { httpBaseUrl: "https://host.test" },
   });
-  let connected = false;
-  const atom = Atom.make(
-    Effect.suspend(() =>
-      connected
-        ? Effect.succeed({ relativeUrl: "/signed/recovered", expiresAt: Number.MAX_SAFE_INTEGER })
-        : Effect.fail({ _tag: "Disconnected" } as const),
-    ),
+  state.executeQuery.mockResolvedValue(
+    AsyncResult.success({ relativeUrl: "/signed/tap", expiresAt: 1 }),
   );
-  state.assetQuery.mockReturnValue(atom);
-  const unmount = appAtomRegistry.mount(atom);
-  try {
-    expect(appAtomRegistry.get(atom)._tag).toBe("Failure");
-    connected = true;
-    await prefetchAssetUrl(environmentId, resource, new AbortController().signal);
-    expect(await getPlayableAssetUrl(environmentId, resource)).toEqual({
-      url: "https://host.test/signed/recovered",
-      fromCache: true,
-    });
-  } finally {
-    unmount();
-  }
+  startTapPlaybackAssetUrl(environmentId, resource, new AbortController().signal);
+  expect(await takeTapPlaybackAssetUrl(environmentId, resource)).toBe(
+    "https://host.test/signed/tap",
+  );
+  // A later open signs again: the path may point at another file by then.
+  expect(takeTapPlaybackAssetUrl(environmentId, resource)).toBeNull();
+  const tap = new AbortController();
+  startTapPlaybackAssetUrl(environmentId, resource, tap.signal);
+  tap.abort();
+  expect(takeTapPlaybackAssetUrl(environmentId, resource)).toBeNull();
 });

@@ -38,7 +38,6 @@ export function ThreadMarkdownVideo(props: {
     <MediaVideoPlayer
       key={thumbnailKey}
       uri={uri}
-      uriExpiresAt={asset._tag === "Success" ? asset.expiresAt : undefined}
       resolvePlaybackUri={
         "resource" in source
           ? async () => mediaVideoPreviewUri(source, await refreshAssetUrl())

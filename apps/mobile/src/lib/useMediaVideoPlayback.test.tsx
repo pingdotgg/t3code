@@ -13,16 +13,8 @@ const mocks = vi.hoisted(() => ({
   appState: "active" as AppStateStatus,
   appStateListeners: new Set<(state: AppStateStatus) => void>(),
   players: [] as ReturnType<typeof createPlayer>[],
-  expiresAt: 0,
   refresh: vi.fn<() => Promise<string | null>>(),
-  playable:
-    vi.fn<
-      (
-        env: EnvironmentId,
-        resource: { path: string },
-        options: { force: boolean },
-      ) => Promise<{ url: string; fromCache: boolean }>
-    >(),
+  sign: vi.fn<(env: EnvironmentId, resource: { path: string }) => Promise<string | null>>(),
   present:
     vi.fn<(uri: string, title: string, source: string, identifier: string) => Promise<void>>(),
   playbackListeners: new Set<(event: NativePlaybackEvent) => void>(),
@@ -131,14 +123,10 @@ vi.mock("../state/presentation", () => ({ useEnvironmentPresentation: vi.fn() })
 vi.mock("../state/projectClones", () => ({ environmentProjectCloneListAtom: vi.fn() }));
 vi.mock("../state/assets", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../state/assets")>()),
-  useAssetUrlState: () => ({
-    _tag: "Success",
-    url: "https://media.example/clip.mp4",
-    expiresAt: mocks.expiresAt,
-  }),
+  useAssetUrlState: () => ({ _tag: "Success", url: "https://media.example/clip.mp4" }),
   useRefreshAssetUrl: () => mocks.refresh,
-  getPlayableAssetUrl: mocks.playable,
-  refreshAssetUrl: mocks.refresh,
+  refreshAssetUrl: mocks.sign,
+  takeTapPlaybackAssetUrl: () => null,
 }));
 vi.mock("../state/session", () => ({
   usePreparedConnection: () => ({ _tag: "Some" }),
@@ -166,7 +154,6 @@ import {
 } from "../features/pull-requests/PullRequestMedia";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
 import { VideoPreviewModal } from "../components/ui/VideoPreviewModal";
-import { acquireAudioSession, isAudioSessionOwner, releaseAudioSession } from "./audioSession";
 
 function createPlayer() {
   let playing = false;
@@ -250,16 +237,14 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
   mocks.players = [];
   mocks.appStateListeners.clear();
   mocks.playbackListeners.clear();
-  mocks.expiresAt = Number.MAX_SAFE_INTEGER;
   mocks.refresh.mockReset().mockResolvedValue("https://media.example/new.mp4");
   mocks.replace.mockReset().mockResolvedValue("readyToPlay");
   mocks.alert.mockReset();
   mocks.present.mockReset().mockResolvedValue();
   mocks.dismiss.mockReset().mockResolvedValue();
-  mocks.playable.mockReset().mockImplementation(async (_, resource, { force }) => ({
-    url: `https://media.example/${resource.path}${force ? "?fresh" : ""}`,
-    fromCache: !force,
-  }));
+  mocks.sign
+    .mockReset()
+    .mockImplementation(async (_, resource) => `https://media.example/${resource.path}`);
   mocks.thumbnail.mockReset().mockResolvedValue(null);
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -368,7 +353,8 @@ it.each(["thread"] as const)(
     screen.render();
     const player = await screen.open();
     expect(player.playing).toBe(true);
-    expect(mocks.refresh).not.toHaveBeenCalled();
+    // Play signs the path again: it may point at another file than the poster's URL.
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
     player.currentTime = 37;
     screen.render(false);
     expect(player.playing).toBe(false);
@@ -380,66 +366,16 @@ it.each(["thread"] as const)(
   },
 );
 
-it("recovers from a cached startup error after Expo accepts the source but before it is ready", async () => {
-  using screen = setup("thread");
-  mocks.replace.mockResolvedValueOnce("loading");
-  screen.render();
-  const player = await screen.open();
-  await act(async () => player.fail());
-  expect(mocks.refresh).toHaveBeenCalledTimes(1);
-  expect(player.replaceAsync).toHaveBeenLastCalledWith({
-    uri: "https://media.example/new.mp4",
-    contentType: "progressive",
-  });
-  expect(player.playing).toBe(true);
-});
-
-it("keeps a deliberate pause and the playhead when playback fails after startup", async () => {
-  using screen = setup("thread");
-  screen.render();
-  const player = await screen.open();
-  expect(player.status).toBe("readyToPlay");
-  expect(player.playing).toBe(true);
-  player.currentTime = 37;
-  act(() => player.pause());
-  await act(async () => player.fail());
-  expect(mocks.refresh).not.toHaveBeenCalled();
-  expect(player.replaceAsync).toHaveBeenCalledTimes(1);
-  expect(player.play).toHaveBeenCalledTimes(1);
-  expect(player.playing).toBe(false);
-  expect(player.currentTime).toBe(37);
-  expect(screen.container.querySelector('[aria-label="Retry video"]')).not.toBeNull();
-});
-
-it("does not take back audio when another player interrupts a buffering inline video", async () => {
-  using screen = setup("thread");
-  mocks.replace.mockResolvedValueOnce("loading");
-  screen.render();
-  const player = await screen.open();
-  const newer = await act(async () => acquireAudioSession("playback"));
-  try {
-    await act(async () => player.fail());
-    expect(isAudioSessionOwner(newer)).toBe(true);
-    expect(player.playing).toBe(false);
-  } finally {
-    await releaseAudioSession(newer);
-  }
-});
-
-it("drops a late same-name preview and retries only the replacement's cached URL", async () => {
+it("drops a late same-name preview once a newer one is chosen", async () => {
   using screen = setup("thread");
   const close = vi.fn();
-  const first = Promise.withResolvers<{ url: string; fromCache: boolean }>();
-  mocks.present.mockRejectedValueOnce(new Error("File replaced"));
-  mocks.playable.mockReturnValueOnce(first.promise);
+  const first = Promise.withResolvers<string | null>();
+  mocks.sign.mockReturnValueOnce(first.promise);
   await screen.renderPreview("a/clip.mp4", close);
   await screen.renderPreview("b/clip.mp4", close);
-  await act(async () => {
-    first.resolve({ url: "https://media.example/a", fromCache: true });
-  });
+  await act(async () => first.resolve("https://media.example/a/clip.mp4"));
   expect(mocks.present.mock.calls.map(([url]) => url)).toEqual([
     "https://media.example/b/clip.mp4",
-    "https://media.example/b/clip.mp4?fresh",
   ]);
   expect(mocks.alert).not.toHaveBeenCalled();
   expect(close).toHaveBeenCalledTimes(1);
@@ -460,25 +396,8 @@ it("waits for native dismissal to finish before opening the next same-name previ
     "https://media.example/a/clip.mp4",
     "https://media.example/b/clip.mp4",
   ]);
-  expect(mocks.playable).toHaveBeenCalledTimes(2);
-  expect(mocks.refresh).not.toHaveBeenCalled();
+  expect(mocks.sign).toHaveBeenCalledTimes(2);
   expect(mocks.alert).not.toHaveBeenCalled();
-  expect(close).toHaveBeenCalledTimes(1);
-});
-
-it.each([
-  { events: [false], when: "while it loads" },
-  { events: [true, false], when: "after playback" },
-])("does not reopen a cached native preview paused $when", async ({ events }) => {
-  using screen = setup("thread");
-  const close = vi.fn();
-  const dismissed = Promise.withResolvers<void>();
-  mocks.present.mockReturnValueOnce(dismissed.promise);
-  await screen.renderPreview("a/clip.mp4", close);
-  for (const isPlaying of events) screen.videoPlaybackChange(isPlaying);
-  await act(async () => dismissed.reject(new Error("Playback failed")));
-  expect(mocks.present).toHaveBeenCalledTimes(1);
-  expect(mocks.playable).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalledTimes(1);
 });
 

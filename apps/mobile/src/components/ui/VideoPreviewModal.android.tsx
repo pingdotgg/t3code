@@ -16,7 +16,7 @@ import {
   type MediaVideoPreviewSource,
   type VideoPreviewSource,
 } from "../../lib/videoPreviewSource";
-import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { takeTapPlaybackAssetUrl, useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
 import { AppText } from "./AppText";
 import { MediaPreviewHeader } from "../MediaPreviewHeader";
@@ -26,7 +26,6 @@ export type { VideoPreviewSource } from "../../lib/videoPreviewSource";
 
 interface PlaybackState {
   readonly uri: string | null;
-  readonly uriExpiresAt?: number | undefined;
   readonly resolvePlaybackUri?: () => Promise<string | null>;
   readonly unavailable: boolean;
   readonly unavailableDetail?: string | undefined;
@@ -44,9 +43,15 @@ function useMediaPlayback(source: MediaVideoPreviewSource): PlaybackState {
   const uri = mediaVideoPreviewUri(source, asset._tag === "Success" ? asset.url : null);
   return {
     uri,
-    uriExpiresAt: asset._tag === "Success" ? asset.expiresAt : undefined,
     ...(resource !== null
-      ? { resolvePlaybackUri: async () => mediaVideoPreviewUri(source, await refreshAssetUrl()) }
+      ? {
+          resolvePlaybackUri: async () =>
+            mediaVideoPreviewUri(
+              source,
+              await ((environmentId && takeTapPlaybackAssetUrl(environmentId, resource)) ??
+                refreshAssetUrl()),
+            ),
+        }
       : {}),
     unavailable:
       uri === null &&
@@ -153,7 +158,6 @@ function OpenVideoPreviewModal(props: {
         ) : (
           <MediaVideoPlayer
             uri={playback.uri}
-            uriExpiresAt={playback.uriExpiresAt}
             resolvePlaybackUri={playback.resolvePlaybackUri}
             name={props.name}
             thumbnailKey={props.thumbnailKey}

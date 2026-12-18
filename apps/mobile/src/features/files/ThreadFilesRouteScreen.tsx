@@ -239,7 +239,6 @@ function FileContent(props: {
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
   readonly previewUri: string | null;
-  readonly uriExpiresAt?: number | undefined;
   readonly previewFailure: AssetUrlFailureReason | null;
   readonly onRetryPreview: () => void;
   readonly videoSource: MediaVideoPreviewSource | null;
@@ -294,7 +293,6 @@ function FileContent(props: {
         name={basename(props.relativePath)}
         thumbnailKey={`workspace-video:${thumbnailInstanceId}`}
         uri={props.previewUri}
-        uriExpiresAt={props.uriExpiresAt}
         source={props.videoSource}
         resolvePlaybackUri={props.resolveVideoUri}
       />
@@ -1211,7 +1209,6 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           cwd={cwd}
           environmentId={environmentId}
           previewUri={previewUri}
-          uriExpiresAt={assetPreview._tag === "Success" ? assetPreview.expiresAt : undefined}
           previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
           onRetryPreview={handleRetryPreview}
           videoSource={videoSource}

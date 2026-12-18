@@ -1,5 +1,5 @@
 import { useEvent } from "expo";
-import { useVideoPlayer, type VideoPlayer, type VideoPlayerStatus, VideoView } from "expo-video";
+import { useVideoPlayer, VideoView } from "expo-video";
 import { useIsFocused } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -9,53 +9,16 @@ import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { AppText } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { VideoThumbnailImage } from "./VideoThumbnailImage";
-import { isPlayableAssetUrlFresh } from "../state/assets";
 import { useMediaActions } from "../state/mediaActions";
 import { fitVideoFrame } from "../lib/videoFrameFit";
 import { loadVideoThumbnail } from "../lib/videoThumbnails";
 import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
-import { useStableCallback } from "../lib/useStableCallback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
-import { createAudioPlaybackSession, getAudioSessionEpoch } from "../lib/audioSession";
-
-async function startCachedVideo(
-  player: VideoPlayer,
-  uri: string,
-  signal: AbortSignal,
-  play: () => Promise<unknown> | undefined,
-) {
-  const startup = Promise.withResolvers<VideoPlayerStatus>();
-  const subscription = player.addListener("statusChange", ({ status }) => {
-    if (status === "readyToPlay" || status === "error") startup.resolve(status);
-  });
-  const cancel = () => {
-    subscription.remove();
-    startup.resolve("idle");
-  };
-  signal.addEventListener("abort", cancel);
-  try {
-    // Expo can accept a source before the first request fails. Start playback as
-    // soon as it accepts, but keep watching only until the first ready or error.
-    const status = await Promise.race([
-      startup.promise,
-      player.replaceAsync({ uri, contentType: "progressive" }).then(
-        () => (signal.aborted ? "idle" : player.status),
-        () => "error" as const,
-      ),
-    ]);
-    if (signal.aborted || status === "error") return false;
-    await play();
-    return status === "readyToPlay" || (await startup.promise) === "readyToPlay";
-  } finally {
-    signal.removeEventListener("abort", cancel);
-    subscription.remove();
-  }
-}
+import { createAudioPlaybackSession } from "../lib/audioSession";
 
 function LoadedMediaVideo(props: {
-  readonly uri: string | null;
-  readonly uriExpiresAt?: number | undefined;
+  readonly uri: string;
   readonly resolvePlaybackUri?: () => Promise<string | null>;
   readonly onShowPoster: (show: boolean) => void;
   readonly playRequested: boolean;
@@ -72,15 +35,10 @@ function LoadedMediaVideo(props: {
     player.preservesPitch = true;
     player.bufferOptions = { preferredForwardBufferDuration: 5 };
   });
-  const onAcquire = useRef<(() => void) | null>(null);
-  const onRequestedChange = useStableCallback((requested: boolean) => {
-    if (requested) onAcquire.current?.();
-  });
-  const playback = createAudioPlaybackSession(player, true, onRequestedChange);
+  const playback = createAudioPlaybackSession(player, true);
   const { active, fullscreen, createPlayRequest, onFullscreenEnter, onFullscreenExit } =
     useMediaVideoPlayback(player, props, playback);
   const previousPlaybackRequested = useRef(false);
-  const pauseGeneration = useRef(0);
   const onPlaybackStart = useEffectEvent(() => props.onPlaybackStart?.());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native video player events to keep the shared audio session in step
   useEffect(() => {
@@ -92,10 +50,7 @@ function LoadedMediaVideo(props: {
       const wasPlaybackRequested = previousPlaybackRequested.current;
       previousPlaybackRequested.current = isPlaybackRequested;
       if (!isPlaybackRequested) {
-        if (playback.requested) {
-          if (player.status !== "error") pauseGeneration.current += 1;
-          playback.pause();
-        }
+        if (playback.requested) playback.pause();
       } else if (!active.current && !fullscreen.current) playback.pause();
       else {
         if (!wasPlaybackRequested) onPlaybackStart();
@@ -116,41 +71,16 @@ function LoadedMediaVideo(props: {
     };
   }, [active, fullscreen, player, playback]);
   const { status } = useEvent(player, "statusChange", { status: player.status });
-  const failed = loadState === "error" || (loadState === "complete" && status === "error");
-  const resolveFreshPlaybackUri = useEffectEvent(
-    () => props.resolvePlaybackUri?.() ?? Promise.resolve(null),
-  );
   const loadSource = useEffectEvent(async (signal: AbortSignal) => {
-    const expectedEpoch = { current: getAudioSessionEpoch() };
-    onAcquire.current = () => {
-      expectedEpoch.current = getAudioSessionEpoch();
-    };
-    const pausesAtRequest = pauseGeneration.current;
     const playIfUninterrupted = createPlayRequest();
-    const play = () =>
-      props.playRequested &&
-      getAudioSessionEpoch() === expectedEpoch.current &&
-      pauseGeneration.current === pausesAtRequest
-        ? playIfUninterrupted()
-        : undefined;
     props.onShowPoster(true);
-    const { uri, uriExpiresAt } = props;
-    const cachedUri =
-      uriExpiresAt === undefined || isPlayableAssetUrlFresh(uriExpiresAt) ? uri : null;
+    const uri = props.resolvePlaybackUri ? await props.resolvePlaybackUri() : props.uri;
+    if (signal.aborted) return;
+    if (uri === null) throw new Error("Video unavailable");
     playback.pause();
     previousPlaybackRequested.current = false;
-    let nextUri = cachedUri;
-    if (props.resolvePlaybackUri) {
-      if (attempt === 0 && cachedUri !== null) {
-        const started = await startCachedVideo(player, cachedUri, signal, play);
-        if (started || signal.aborted) return;
-      }
-      nextUri = await resolveFreshPlaybackUri();
-    }
-    if (signal.aborted) return;
-    if (nextUri === null) throw new Error("Video unavailable");
-    await player.replaceAsync({ uri: nextUri, contentType: "progressive" });
-    if (!signal.aborted) await play();
+    await player.replaceAsync({ uri, contentType: "progressive" });
+    if (!signal.aborted && props.playRequested) await playIfUninterrupted();
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the video source into the native player and aborts the load on cleanup
@@ -167,10 +97,7 @@ function LoadedMediaVideo(props: {
         if (!controller.signal.aborted) setLoadState("error");
       },
     );
-    return () => {
-      controller.abort();
-      onAcquire.current = null;
-    };
+    return () => controller.abort();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A play request or Retry (attempt) reloads the source into the same player.
   }, [player, props.playRequested, attempt]);
 
@@ -188,7 +115,7 @@ function LoadedMediaVideo(props: {
         onFullscreenExit={onFullscreenExit}
         allowsPictureInPicture={false}
       />
-      {failed ? (
+      {loadState === "error" || (loadState === "complete" && status === "error") ? (
         <View className="absolute inset-0 items-center justify-center gap-2 bg-black px-4">
           <AppText className="text-center text-sm text-white/80">
             <T>Video unavailable</T>
@@ -215,7 +142,6 @@ function LoadedMediaVideo(props: {
 
 interface MediaVideoPlayerProps {
   readonly uri: string | null;
-  readonly uriExpiresAt?: number | undefined;
   readonly resolvePlaybackUri?: () => Promise<string | null>;
   readonly name: string;
   readonly thumbnailKey: string;
@@ -386,9 +312,9 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const mediaActions = useMediaActions(props.actionsSource);
   const isFocused = useIsFocused();
   const [playbackUri, setPlaybackUri] = useState<string | null>(props.expanded ? props.uri : null);
-  const [showPoster, setShowPoster] = useState(true);
   // Keep an opened player mounted while signing or reconnecting temporarily has no usable URL.
   if (playbackUri === null && props.expanded && props.uri !== null) setPlaybackUri(props.uri);
+  const [showPoster, setShowPoster] = useState(true);
   const unavailableText = props.unavailableDetail
     ? gt`Video unavailable. ${{ detail: props.unavailableDetail }}`
     : gt`Video unavailable`;
@@ -439,8 +365,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       ) : null}
       {playbackUri ? (
         <LoadedMediaVideo
-          uri={props.uri}
-          uriExpiresAt={props.uriExpiresAt}
+          uri={props.uri ?? playbackUri}
           onShowPoster={setShowPoster}
           resolvePlaybackUri={props.resolvePlaybackUri}
           playRequested={!props.expanded || props.autoPlay === true}

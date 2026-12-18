@@ -9,7 +9,6 @@ export function WorkspaceFileVideoPreview(props: {
   readonly name: string;
   readonly thumbnailKey: string;
   readonly uri: string | null;
-  readonly uriExpiresAt?: number | undefined;
   readonly source: MediaVideoPreviewSource | null;
   readonly resolvePlaybackUri: () => Promise<string | null>;
 }) {
@@ -24,7 +23,6 @@ export function WorkspaceFileVideoPreview(props: {
     >
       <MediaVideoPlayer
         uri={uri}
-        uriExpiresAt={props.uriExpiresAt}
         resolvePlaybackUri={props.resolvePlaybackUri}
         name={props.name}
         thumbnailKey={props.thumbnailKey}

@@ -42,14 +42,6 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
 });
 
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
-// Asset URLs live an hour, and a player pins its URL for every later range request (seeks
-// included). Reuse only a link minted in the last five minutes, so a pinned one is barely
-// older than a link minted at Play.
-const PLAYBACK_URL_MIN_LIFE_MS = 55 * 60_000;
-
-export function isPlayableAssetUrlFresh(expiresAt: number): boolean {
-  return expiresAt - Date.now() > PLAYBACK_URL_MIN_LIFE_MS;
-}
 
 /**
  * Pass `revision` for a host file whose bytes can change under the same path; each new
@@ -136,7 +128,7 @@ export function useAssetUrl(
   return state._tag === "Success" ? state.url : null;
 }
 
-/** Retry and sharing must reauthorize files that may have been replaced on disk. */
+/** Explicit playback and sharing must reauthorize files that may have been replaced on disk. */
 export function useRefreshAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
@@ -175,80 +167,55 @@ export async function refreshAssetUrl(
   resource: AssetResource,
   signal?: AbortSignal,
 ): Promise<string | null> {
-  return (await getPlayableAssetUrl(environmentId, resource, { force: true, signal }))?.url ?? null;
-}
-
-function preparePlaybackQuery(
-  environmentId: EnvironmentId,
-  resource: AssetResource,
-  signal: AbortSignal | undefined,
-  force = false,
-) {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
-  const current = appAtomRegistry.get(connectionAtom);
-  if (current._tag === "None" || signal?.aborted) return null;
+  if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
-  if (!force) {
-    const result = appAtomRegistry.get(atom);
-    const cached = assetUrlStateFromResult(result, current.value.httpBaseUrl);
-    if (cached._tag === "Success" && isPlayableAssetUrlFresh(cached.expiresAt)) {
-      return { atom, connectionAtom, cachedUrl: cached.url };
-    }
-    // A suspended app can miss interval renewal. A non-refreshing read would return the
-    // same expired URL (or cached failure); invalidate only a settled, unusable value.
-    if (result._tag !== "Initial" && !result.waiting) appAtomRegistry.refresh(atom);
-  }
-  return { atom, connectionAtom, cachedUrl: null };
+  const result = await executeAtomQuery(appAtomRegistry, atom, {
+    label: atom.label?.[0] ?? "asset url",
+    refresh: true,
+    reportFailure: false,
+    ...(signal ? { signal } : {}),
+  });
+  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+  // A route can change while the query runs; resolve against the connection now current.
+  const connection = appAtomRegistry.get(connectionAtom);
+  if (connection._tag === "None") return null;
+  const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
+  return state._tag === "Success" ? state.url : null;
 }
 
-export async function prefetchAssetUrl(
+const tapPlaybackUrls = new Map<string, Promise<string | null>>();
+const tapPlaybackKey = (environmentId: EnvironmentId, resource: AssetResource) =>
+  JSON.stringify([environmentId, resource]);
+
+/**
+ * Signs a video's URL at the tap that opens it, so signing overlaps the file lookup. The
+ * open that tap starts takes it once ({@link takeTapPlaybackAssetUrl}); every other
+ * playback still signs at Play, since a path can point at another file by then.
+ */
+export function startTapPlaybackAssetUrl(
   environmentId: EnvironmentId,
   resource: AssetResource,
   signal: AbortSignal,
-) {
-  const query = preparePlaybackQuery(environmentId, resource, signal);
-  if (!query || query.cachedUrl !== null) return;
-  await executeAtomQuery(appAtomRegistry, query.atom, {
-    refresh: false,
-    reportFailure: false,
-    reportDefect: false,
-    signal,
-  });
+): () => void {
+  const key = tapPlaybackKey(environmentId, resource);
+  const url = refreshAssetUrl(environmentId, resource, signal).catch(() => null);
+  tapPlaybackUrls.set(key, url);
+  const forget = () => {
+    if (tapPlaybackUrls.get(key) === url) tapPlaybackUrls.delete(key);
+  };
+  signal.addEventListener("abort", forget, { once: true });
+  return forget;
 }
 
-export async function getPlayableAssetUrl(
+export function takeTapPlaybackAssetUrl(
   environmentId: EnvironmentId,
   resource: AssetResource,
-  { force = false, signal }: { force?: boolean; signal?: AbortSignal | undefined } = {},
-): Promise<{ url: string; fromCache: boolean } | null> {
-  const query = preparePlaybackQuery(environmentId, resource, signal, force);
-  if (!query) return null;
-  const { atom, connectionAtom, cachedUrl } = query;
-  if (cachedUrl !== null) return { url: cachedUrl, fromCache: true };
-  const resolve = async (refresh: boolean) => {
-    const result = await executeAtomQuery(appAtomRegistry, atom, {
-      label: atom.label?.[0] ?? "asset url",
-      refresh,
-      reportFailure: false,
-      ...(signal ? { signal } : {}),
-    });
-    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-    // A route can change while the query runs; resolve against the connection now current.
-    const connection = appAtomRegistry.get(connectionAtom);
-    if (connection._tag === "None" || signal?.aborted) return null;
-    const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-    return state._tag === "Success" ? state : null;
-  };
-  // Even a forced query can join a mint already in flight when the app was suspended.
-  let remainingRefreshes = 1;
-  let state = await resolve(force);
-  while (state && !isPlayableAssetUrlFresh(state.expiresAt) && remainingRefreshes > 0) {
-    if (signal?.aborted) return null;
-    remainingRefreshes--;
-    state = await resolve(true);
-  }
-  if (!state || state.expiresAt <= Date.now()) return null;
-  return { url: state.url, fromCache: false };
+): Promise<string | null> | null {
+  const key = tapPlaybackKey(environmentId, resource);
+  const url = tapPlaybackUrls.get(key) ?? null;
+  tapPlaybackUrls.delete(key);
+  return url;
 }
 
 export interface AuthorizedAssetUrl {

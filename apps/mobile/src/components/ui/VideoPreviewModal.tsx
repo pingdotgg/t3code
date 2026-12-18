@@ -1,6 +1,8 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "./Dialog";
 import { requireNativeModule } from "expo";
+import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { AsyncResult } from "effect/reactivity";
 import { useMessages, msg } from "gt-react-native";
 import { useEffect, useEffectEvent, useId } from "react";
 
@@ -9,12 +11,11 @@ import { usePreviewPresentation, videoPreviewKey } from "../../lib/previewPresen
 import { fullscreenVideoClosed, fullscreenVideoOpened } from "../../lib/videoAudioSession";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { mediaVideoPreviewUri, type VideoPreviewSource } from "../../lib/videoPreviewSource";
-import { getPlayableAssetUrl, refreshAssetUrl } from "../../state/assets";
+import { refreshAssetUrl, takeTapPlaybackAssetUrl } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
 import {
   acquireAudioSession,
   activateAudioSession,
-  getAudioSessionEpoch,
   isAudioSessionOwner,
   releaseAudioSession,
 } from "../../lib/audioSession";
@@ -38,19 +39,13 @@ const NativeControls = requireNativeModule<{
 // dismissVideo only requests dismissal. presentVideo settles once UIKit frees the presenter.
 let activeNativePresentation: Promise<void> = Promise.resolve();
 
-function enqueuePresentation(present: () => Promise<void>) {
+function enqueuePresentation<A>(present: () => Promise<A>) {
   const result = activeNativePresentation.then(present);
-  activeNativePresentation = result.catch(() => {});
-  return result;
-}
-
-function isPreviewUnavailable(error: unknown) {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    (("message" in error && error.message === "The video preview is no longer available.") ||
-      ("code" in error && (error.code === 2 || error.code === "2")))
+  activeNativePresentation = result.then(
+    () => {},
+    () => {},
   );
+  return result;
 }
 
 function NativeVideoPreview(props: {
@@ -67,15 +62,17 @@ function NativeVideoPreview(props: {
     source.type === "media" && "environmentId" in source ? source.environmentId : null;
   const preparedConnection = usePreparedConnection(environmentId);
   const name = source.type === "media" ? source.name : source.attachment.name;
-  const resolvePlaybackUrl = useEffectEvent(async (signal: AbortSignal, force = false) => {
+  // Mints a fresh URL for each presentation: AVKit retains the URL and offers no retry,
+  // so a cached link that expired while the app was suspended would fail to play.
+  const resolvePlaybackUrl = useEffectEvent(async (): Promise<string> => {
     if (source.type !== "media") throw new Error(m(msg("Could not load this video.")));
-    if (!("resource" in source)) return { uri: source.uri, fromCache: false };
-    const asset = await getPlayableAssetUrl(source.environmentId, source.resource, {
-      signal,
-      force,
-    }).catch(() => null);
-    const uri = mediaVideoPreviewUri(source, asset?.url ?? null);
-    if (uri !== null && asset) return { uri, fromCache: asset.fromCache };
+    if (!("resource" in source)) return source.uri;
+    const url = await (
+      takeTapPlaybackAssetUrl(source.environmentId, source.resource) ??
+      refreshAssetUrl(source.environmentId, source.resource)
+    ).catch(() => null);
+    const playbackUrl = mediaVideoPreviewUri(source, url);
+    if (playbackUrl !== null) return playbackUrl;
     throw new Error(
       preparedConnection._tag === "None"
         ? m(msg("Reconnect to this environment and open the video again."))
@@ -91,59 +88,30 @@ function NativeVideoPreview(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- presents the native fullscreen video and owns its audio session and file lease until cleanup
   useEffect(() => {
     const controller = new AbortController();
-    let expectedAudioEpoch = getAudioSessionEpoch();
-    let interrupted = false;
-    // A pause while AVKit still loads is the user's too; a retry would autoplay over it.
-    let playbackChanged = false;
     let token: ReturnType<typeof acquireAudioSession> | null = null;
     const release = () => {
       if (token) void releaseAudioSession(token).catch(() => {});
       token = null;
     };
-    const onInterrupt = () => {
-      interrupted = true;
-      release();
-      void NativeControls.dismissVideo(identifier).catch(() => {});
-    };
     const acquire = () => {
-      const next = acquireAudioSession("playback", onInterrupt);
+      const next = acquireAudioSession("playback", () => {
+        release();
+        void NativeControls.dismissVideo(identifier).catch(() => {});
+      });
       if (!isAudioSessionOwner(next)) {
-        onInterrupt();
+        void NativeControls.dismissVideo(identifier).catch(() => {});
         return null;
       }
       token = next;
       return next;
     };
     const subscription = NativeControls.addListener("videoPlaybackChange", (event) => {
-      if (event.identifier !== identifier || controller.signal.aborted || interrupted) return;
-      playbackChanged = true;
+      if (event.identifier !== identifier || controller.signal.aborted) return;
       if (event.isPlaying) {
         if (!token) acquire();
       } else release();
     });
     let ready = false;
-    const present = async (uri: string) => {
-      if (controller.signal.aborted || interrupted) return;
-      await enqueuePresentation(async () => {
-        if (controller.signal.aborted || interrupted) return;
-        if (getAudioSessionEpoch() !== expectedAudioEpoch) {
-          interrupted = true;
-          return;
-        }
-        const current = acquire();
-        if (!current) return;
-        expectedAudioEpoch = getAudioSessionEpoch();
-        if (
-          !(await activateAudioSession(current, { nativePlayback: true })) ||
-          controller.signal.aborted ||
-          interrupted
-        ) {
-          return;
-        }
-        ready = true;
-        await NativeControls.presentVideo(uri, name, source.sourceIdentifier ?? "", identifier);
-      }).finally(release);
-    };
     fullscreenVideoOpened();
     void (async () => {
       const file =
@@ -151,41 +119,40 @@ function NativeVideoPreview(props: {
           ? await loadLocalAttachmentPreview(localAttachment, controller.signal)
           : null;
       if (localAttachment !== null && !file) return;
-      if (file) {
-        // Native completion follows dismissal, so local playback keeps its file lease.
-        await present(file.uri).finally(() => file.dispose());
-      } else {
-        const initial = await resolvePlaybackUrl(controller.signal);
-        try {
-          await present(initial.uri);
-        } catch (error) {
-          if (
-            !ready ||
-            !initial.fromCache ||
-            playbackChanged ||
-            controller.signal.aborted ||
-            interrupted ||
-            isPreviewUnavailable(error)
-          ) {
-            throw error;
-          }
-          // A valid signature can still refer to an inode replaced since the poster loaded.
-          ready = false;
-          const fresh = await resolvePlaybackUrl(controller.signal, true);
-          if (fresh.fromCache) throw error;
-          await present(fresh.uri);
-        }
+      const uri = file?.uri ?? (await resolvePlaybackUrl());
+      if (controller.signal.aborted) {
+        file?.dispose();
+        return;
       }
+      const presented = await enqueuePresentation(async () => {
+        if (controller.signal.aborted) return null;
+        const current = acquire();
+        if (
+          !current ||
+          !(await activateAudioSession(current, { nativePlayback: true })) ||
+          controller.signal.aborted
+        ) {
+          return null;
+        }
+        ready = true;
+        return settlePromise(() =>
+          NativeControls.presentVideo(uri, name, source.sourceIdentifier ?? "", identifier),
+        );
+      });
+      // Native completion follows dismissal, so local playback keeps its file lease.
+      file?.dispose();
+      release();
+      if (presented === null) {
+        if (!controller.signal.aborted) onRequestClose();
+        return;
+      }
+      if (AsyncResult.isFailure(presented)) throw squashAtomCommandFailure(presented);
       if (!controller.signal.aborted) onRequestClose();
     })().catch((error: unknown) => {
       release();
       if (controller.signal.aborted) return;
-      if (interrupted) {
-        onRequestClose();
-        return;
-      }
       // AVKit gives no retry, so re-mint now; the minted URL may already be unusable.
-      if (ready && !isPreviewUnavailable(error)) reauthorize();
+      if (ready) reauthorize();
       Dialog.alert(
         readMessages()(msg("Could not open video")),
         ready

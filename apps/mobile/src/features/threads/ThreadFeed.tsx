@@ -342,7 +342,7 @@ import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
 import {
   assetEnvironment,
-  prefetchAssetUrl,
+  startTapPlaybackAssetUrl,
   useAssetUrl,
   useRefreshAssetUrl,
 } from "../../state/assets";
@@ -3978,13 +3978,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         typeof mediaPath === "string" &&
         readEnvironmentScope(props.environmentId, AuthFilesystemReadScope)
       ) {
-        if (media.kind === "video" && "resource" in media.source) {
-          void prefetchAssetUrl(
-            media.source.environmentId,
-            media.source.resource,
-            request.signal,
-          ).catch(() => {});
-        }
+        const forgetPlaybackUrl =
+          media.kind === "video" && "resource" in media.source
+            ? startTapPlaybackAssetUrl(
+                media.source.environmentId,
+                media.source.resource,
+                request.signal,
+              )
+            : () => {};
         void executeAtomQuery(
           appAtomRegistry,
           projectEnvironment.fileMetadata({
@@ -3996,6 +3997,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           .then(async (result) => {
             if (request.signal.aborted) return;
             if (result._tag === "Success" && result.value?.kind === "directory") {
+              forgetPlaybackUrl();
               navigation.navigate("ThreadFile", {
                 environmentId: String(props.environmentId),
                 threadId: String(props.threadId),
@@ -4018,6 +4020,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                     ? resolveWorkspaceFilePath(props.workspaceRoot, target)
                     : target;
                 if (fullPath !== mediaPath) {
+                  forgetPlaybackUrl();
                   openMediaPreview(
                     retargetMarkdownMediaPreview(media, fullPath, props.workspaceRoot),
                   );
