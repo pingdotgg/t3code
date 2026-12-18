@@ -352,11 +352,12 @@ export function SidebarThreadGroup(props: {
         "group/thread-group relative flex h-9 shrink-0 list-none items-center pt-1",
         props.tint &&
           cn(
-            "isolate before:absolute before:inset-x-0 before:top-1 before:bottom-0 before:-z-10 before:rounded-t-md",
-            collapsed && "before:rounded-b-md",
+            "isolate before:absolute before:inset-x-0 before:top-1 before:bottom-0 before:-z-10 before:rounded-t-(--control-radius)",
+            collapsed && "before:rounded-b-(--control-radius)",
             projectIconTintClassName(props.tint),
           ),
-        dragging && "z-20 rounded-md bg-sidebar shadow-lg",
+        dragging &&
+          "z-20 rounded-(--control-radius) bg-sidebar shadow-lg ring-1 ring-inset ring-sidebar-border/60",
       )}
       style={{
         transform: props.contextDrag ? undefined : CSS.Translate.toString(transform),
@@ -391,14 +392,17 @@ export function SidebarThreadGroup(props: {
         onClick={props.onToggle}
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
-          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-(--control-radius) ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           active
             ? "text-sidebar-foreground"
             : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
         )}
       >
         <ChevronDownIcon
-          className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
+          className={cn(
+            "size-3 shrink-0 text-icon-muted transition-transform",
+            collapsed && "-rotate-90",
+          )}
         />
         {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
         <SharedTooltipTrigger
@@ -421,13 +425,13 @@ export function SidebarThreadGroup(props: {
           {group.name}
         </SharedTooltipTrigger>
         {sharedWake ? (
-          <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-info/10 px-1.5 py-0.5 text-2xs font-medium leading-none text-info-foreground tabular-nums">
             <ClockIcon className="size-3" />
             <SnoozeWakeLabel snoozedUntil={sharedWake} />
           </span>
         ) : null}
         {pullRequestCount > 0 ? (
-          <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sidebar-control-surface px-1.5 py-0.5 text-2xs font-medium leading-none text-secondary-label tabular-nums">
             <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
             <span aria-hidden>{pullRequestLabel}</span>
             <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
@@ -435,7 +439,7 @@ export function SidebarThreadGroup(props: {
         ) : null}
         <span
           className={cn(
-            "flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
+            "flex min-w-3 items-center justify-center transition-opacity not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
             menuOpen && "not-any-pointer-coarse:opacity-0",
           )}
         >
@@ -448,10 +452,10 @@ export function SidebarThreadGroup(props: {
               <span className="sr-only">{status.label}</span>
             </>
           ) : (
-            <>
+            <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-sidebar-control-surface px-1.5 py-0.5 text-2xs font-medium leading-none text-secondary-label tabular-nums">
               {members.length}
               {props.outline.partial ? "+" : null}
-            </>
+            </span>
           )}
         </span>
       </button>
@@ -468,7 +472,7 @@ export function SidebarThreadGroup(props: {
         {/* Sits over the count, which hides while this shows. The open menu takes the hover. */}
         <span
           className={cn(
-            "absolute top-1 right-0.5 bottom-0 flex items-center opacity-0 group-any-hover/thread-group:opacity-100 has-[:focus-visible]:opacity-100 any-pointer-coarse:opacity-100 sm:right-1",
+            "absolute top-1 right-0.5 bottom-0 flex items-center opacity-0 transition-opacity group-any-hover/thread-group:opacity-100 has-[:focus-visible]:opacity-100 any-pointer-coarse:opacity-100 sm:right-1",
             menuOpen && "opacity-100",
           )}
         >

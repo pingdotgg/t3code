@@ -658,9 +658,9 @@ function RightPanelEmptyState(props: {
                   onFocus={"onPreload" in action ? action.onPreload : undefined}
                   onClick={action.onClick}
                   className={cn(
-                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
+                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-foreground/5",
                     isHighlighted(action) &&
-                      "bg-accent/60 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
+                      "bg-foreground/5 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                   )}
                 >
                   {actionIcon(action, "size-4")}
@@ -1273,7 +1273,7 @@ function RightPanelTab(
           render={
             <button
               type="button"
-              className="cursor-pointer flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted"
+              className="cursor-pointer flex size-4 shrink-0 items-center justify-center rounded-sm transition-colors hover:bg-foreground/10"
               aria-label={audio === "muted" ? gt`Unmute ${{ title }}` : gt`Mute ${{ title }}`}
               onClick={(event) => {
                 event.stopPropagation();
@@ -1325,7 +1325,7 @@ function RightPanelTab(
                   onStartRename(surface.id);
                 }
               }}
-              className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-md"
+              className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-(--control-radius)"
               aria-pressed={props.active || props.selected}
               aria-label={
                 tabActivityState === null
@@ -1378,13 +1378,13 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-8 max-w-48 shrink-0 items-center gap-1 rounded-(--control-radius) pr-2.5 pl-1.5 text-sm",
+        "cursor-pointer group/tab relative isolate flex h-8 max-w-48 shrink-0 items-center gap-1 rounded-(--control-radius) border border-transparent pr-2.5 pl-1.5 text-sm transition-colors",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active
-          ? "bg-accent text-foreground"
-          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+          ? "border-border/35 bg-card font-semibold text-foreground shadow-xs dark:border-border/50"
+          : "font-medium text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
         props.selected &&
-          "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/50 hover:bg-primary/20",
+          "border-transparent bg-primary/15 text-foreground shadow-none ring-1 ring-inset ring-primary/50 hover:bg-primary/20 dark:border-transparent",
         props.selected &&
           !isDragging &&
           "in-data-dragging-selection:relative in-data-dragging-selection:z-10 in-data-dragging-selection:transform-(--selected-tab-drag-transform)! in-data-dragging-selection:transition-none!",

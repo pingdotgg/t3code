@@ -29,12 +29,19 @@ import {
   workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
+import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import {
+  fileReadExcerpt,
   threadReadTarget,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
-import { claudeSkillInvocation, commandNotificationLabel } from "@t3tools/shared/toolActivity";
+import {
+  claudeSkillInvocation,
+  collectToolFilePaths,
+  commandNotificationLabel,
+  searchToolLabelParts,
+} from "@t3tools/shared/toolActivity";
 import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
@@ -73,6 +80,7 @@ import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.l
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import type { MessageResolver } from "~/i18n/messages";
+import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
@@ -215,7 +223,7 @@ export function ThreadReadLabel({
   const dir = textDirection(label.title);
   const linkProps = {
     className:
-      "min-w-0 truncate rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+      "min-w-0 truncate rounded-md font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     onClick: stopRowToggle,
     onKeyDown: stopRowToggle,
     dir,
@@ -224,7 +232,7 @@ export function ThreadReadLabel({
   const title = !linked ? (
     // Not `truncate`: the live row's `background-clip: text` shine paints a right-to-left
     // scroll container's text at the wrong offset, so this clips without scrolling.
-    <span className="min-w-0 overflow-clip text-ellipsis whitespace-nowrap" dir={dir}>
+    <span className="min-w-0 overflow-clip text-ellipsis whitespace-nowrap font-medium" dir={dir}>
       {label.title}
     </span>
   ) : label.useLinkedRoute || links.has(label.environmentId) ? (
@@ -282,7 +290,146 @@ export function ThreadReadLabel({
 }
 
 const toolCallExpandedBodyClassName =
-  "max-h-64 cursor-text overflow-auto whitespace-pre-wrap break-words font-mono text-secondary-label text-(length:--font-size-code,var(--text-2xs)) leading-relaxed select-text";
+  "max-h-64 cursor-text overflow-auto whitespace-pre-wrap break-words font-mono text-foreground/85 text-(length:--font-size-code,var(--text-2xs)) leading-relaxed select-text";
+
+type ToolLabelHighlight =
+  | { readonly kind: "full" }
+  | {
+      readonly kind: "slice";
+      readonly before: string;
+      readonly target: string;
+      readonly after: string;
+    };
+
+const LABEL_BOUNDARY_RE = /[\s"'“”‘’`·:()[\],]/;
+
+function sliceTargetInLabel(
+  label: string,
+  candidate: string | null | undefined,
+): ToolLabelHighlight | null {
+  const target = candidate?.trim();
+  if (!target) return null;
+  if (label === target) return { kind: "full" };
+  let searchFrom = 0;
+  while (searchFrom < label.length) {
+    const index = label.indexOf(target, searchFrom);
+    if (index < 0) break;
+    const prev = index > 0 ? label[index - 1] : undefined;
+    const next = index + target.length < label.length ? label[index + target.length] : undefined;
+    if (
+      (prev === undefined || LABEL_BOUNDARY_RE.test(prev)) &&
+      (next === undefined || LABEL_BOUNDARY_RE.test(next))
+    ) {
+      return {
+        kind: "slice",
+        before: label.slice(0, index),
+        target: label.slice(index, index + target.length),
+        after: label.slice(index + target.length),
+      };
+    }
+    searchFrom = index + 1;
+  }
+  if (target.length >= 3) {
+    const index = label.indexOf(target);
+    if (index >= 0) {
+      return {
+        kind: "slice",
+        before: label.slice(0, index),
+        target: label.slice(index, index + target.length),
+        after: label.slice(index + target.length),
+      };
+    }
+  }
+  return null;
+}
+
+function asToolDataRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function resolveToolLabelHighlight(
+  workEntry: TimelineWorkEntry,
+  previewText: string,
+  workspaceRoot: string | undefined,
+  skillName: string | undefined,
+  fileRead: boolean,
+): ToolLabelHighlight | null {
+  if (!previewText) return null;
+  const item = workEntry.structuredPayload ?? workEntry.projectedItem?.item;
+  if (item?.type === "command_execution" && item.description?.trim()) {
+    const matched = sliceTargetInLabel(previewText, item.description);
+    if (matched) return matched;
+  }
+  const command = workEntry.command?.trim();
+  if (command) {
+    const matched =
+      sliceTargetInLabel(previewText, commandDisplayText(command)) ??
+      sliceTargetInLabel(previewText, command);
+    if (matched) return matched;
+  }
+  if (fileRead) {
+    const rawReadPath =
+      workEntry.changedFiles?.[0] ??
+      (item?.type === "dynamic_tool"
+        ? collectToolFilePaths({ input: item.input })[0]
+        : undefined) ??
+      collectToolFilePaths(asToolDataRecord(workEntry.toolData))[0];
+    if (rawReadPath) {
+      const matched = sliceTargetInLabel(
+        previewText,
+        formatWorkspaceRelativePath(rawReadPath, workspaceRoot),
+      );
+      if (matched) return matched;
+    }
+  }
+  const firstChangedPath =
+    workEntry.changedFiles?.[0] ?? (item?.type === "file_change" ? item.fileName : undefined);
+  if (firstChangedPath) {
+    const matched = sliceTargetInLabel(
+      previewText,
+      formatWorkspaceRelativePath(firstChangedPath, workspaceRoot),
+    );
+    if (matched) return matched;
+  }
+  if (item?.type === "file_search" && item.pattern?.trim()) {
+    const matched = sliceTargetInLabel(previewText, item.pattern);
+    if (matched) return matched;
+  }
+  if (item?.type === "web_search" && item.patterns?.[0]?.trim()) {
+    const matched = sliceTargetInLabel(previewText, item.patterns[0]);
+    if (matched) return matched;
+  }
+  if (skillName) {
+    const matched = sliceTargetInLabel(previewText, skillName);
+    if (matched) return matched;
+  }
+  const searchParts = searchToolLabelParts(asToolDataRecord(workEntry.toolData));
+  for (const partValue of [searchParts.query, searchParts.glob, searchParts.target]) {
+    const matched = sliceTargetInLabel(previewText, partValue);
+    if (matched) return matched;
+  }
+  const dotIndex = previewText.indexOf(" · ");
+  if (dotIndex > 0 && dotIndex + 3 < previewText.length) {
+    return {
+      kind: "slice",
+      before: previewText.slice(0, dotIndex + 3),
+      target: previewText.slice(dotIndex + 3),
+      after: "",
+    };
+  }
+  const colonIndex = previewText.indexOf(": ");
+  if (colonIndex > 0 && colonIndex + 2 < previewText.length) {
+    return {
+      kind: "slice",
+      before: previewText.slice(0, colonIndex + 2),
+      target: previewText.slice(colonIndex + 2),
+      after: "",
+    };
+  }
+  return null;
+}
 
 const stopRowToggle = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
@@ -749,14 +896,45 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             ? "text-icon-muted"
             : iconConfig.className,
   );
+  const threadLabel = isReasoning ? null : threadReadLabel(previewText, workEntry, threadTarget, m);
+  const isToolLike = workLogEntryIsToolLike(workEntry);
+  const toolLabelHighlight =
+    !showWarningIndicator &&
+    !showDestructiveRowStyle &&
+    !isReasoning &&
+    !questionHeading &&
+    !commandNotice &&
+    !threadLabel &&
+    isToolLike
+      ? resolveToolLabelHighlight(workEntry, previewText, workspaceRoot, skill?.name, fileRead)
+      : null;
   const headingClass = showWarningIndicator
     ? "font-medium text-warning-foreground"
     : showDestructiveRowStyle
       ? "font-medium text-destructive-foreground"
-      : workLogEntryIsToolLike(workEntry)
-        ? "text-secondary-label"
-        : "text-foreground/80";
-  const threadLabel = isReasoning ? null : threadReadLabel(previewText, workEntry, threadTarget, m);
+      : toolLabelHighlight !== null || threadLabel !== null || commandNotice !== undefined
+        ? "text-muted-foreground"
+        : isToolLike
+          ? "text-secondary-label"
+          : "text-foreground/80";
+  const rendersInspector = Boolean(workEntry.projectedItem && plainOutput === undefined);
+  const detailsSelfFramed = Boolean(
+    (rendersInspector &&
+      (item?.type === "command_execution" ||
+        (item?.type === "file_search" &&
+          item.status !== "failed" &&
+          item.results?.some(
+            (result) => result.line !== undefined || Boolean(result.preview?.trim()),
+          )))) ||
+    (!rendersInspector &&
+      showsPlainToolOutput &&
+      workEntry.projectedItem &&
+      fileRead &&
+      !viewedImage &&
+      item?.type === "dynamic_tool" &&
+      item.status === "completed" &&
+      (item.outputOmitted === true || fileReadExcerpt(item) !== null)),
+  );
   const accessiblePreview = [threadLabel?.text ?? previewText, answerPreview]
     .filter(Boolean)
     .join(": ");
@@ -848,13 +1026,21 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 />
               ) : commandNotice ? (
                 <>
-                  <span ref={labelRef} className="truncate">
+                  <span ref={labelRef} className="truncate font-medium text-foreground">
                     {commandNotice.label}
                   </span>
-                  <span className="shrink-0">{commandNotice.suffix}</span>
+                  <span className="shrink-0 text-muted-foreground">{commandNotice.suffix}</span>
                 </>
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
+              ) : toolLabelHighlight?.kind === "full" ? (
+                <span className="font-medium text-foreground">{previewText}</span>
+              ) : toolLabelHighlight?.kind === "slice" ? (
+                <>
+                  {toolLabelHighlight.before}
+                  <span className="font-medium text-foreground">{toolLabelHighlight.target}</span>
+                  {toolLabelHighlight.after}
+                </>
               ) : (
                 previewText
               )}
@@ -885,7 +1071,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           {createdThread ? (
             <button
               type="button"
-              className="shrink-0 rounded-sm text-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="shrink-0 rounded-md text-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               aria-label={
                 createdThread.title != null
                   ? gt`Open ${{ title: createdThread.title }}`
@@ -961,7 +1147,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       (expandedBody ||
         showsPlainToolOutput ||
         (workEntry.projectedItem && plainOutput === undefined)) ? (
-        <WorkLogDetails kind={item?.type === "file_change" ? "compact-panel" : "panel"}>
+        <WorkLogDetails
+          kind={item?.type === "file_change" ? "compact-panel" : "panel"}
+          framed={!detailsSelfFramed}
+        >
           {workEntry.projectedItem && plainOutput === undefined ? (
             <V2ItemInspector
               projectedItem={workEntry.projectedItem}
@@ -1010,7 +1199,10 @@ function QuestionAnswerHistory({
   }));
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
   return (
-    <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
+    <div
+      className="ms-7 mt-1.5 mb-2 space-y-2 rounded-xl border border-border/45 bg-card/65 px-3.5 py-2.5 shadow-xs/5"
+      onClick={stopRowToggle}
+    >
       {entries.map((entry) => {
         return (
           <div key={entry.id} className="space-y-1">
@@ -1020,7 +1212,9 @@ function QuestionAnswerHistory({
               </p>
             ) : null}
             {entry.text ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
+              <p className="ms-3 whitespace-pre-wrap text-sm font-medium text-foreground">
+                {entry.text}
+              </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
               {entry.attachments.map((attachment) => {
@@ -1037,7 +1231,7 @@ function QuestionAnswerHistory({
                       <img
                         src={url}
                         alt={attachment.name}
-                        className="h-20 max-w-32 rounded object-contain"
+                        className="h-20 max-w-32 rounded-lg object-contain"
                       />
                     ) : (
                       attachment.name

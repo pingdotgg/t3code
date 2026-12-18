@@ -164,6 +164,52 @@ const DIFF_FILE_TREE_STORAGE_KEY = "t3code.diffFileTreeOpen";
 
 const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
 
+const DIFF_PANEL_SURFACE_CSS = `
+:host {
+  --code-background: color-mix(in srgb, var(--card) 70%, var(--background));
+}
+
+[data-diffs-header] {
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--border) 45%, transparent);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+[data-diffs-header]:hover {
+  background-color: color-mix(in srgb, var(--muted) 50%, var(--code-background)) !important;
+  box-shadow:
+    inset 0 -1px color-mix(in srgb, var(--border) 50%, transparent),
+    inset 2px 0 color-mix(in srgb, var(--code-foreground) 24%, transparent);
+}
+
+[data-diffs-header] [data-title] {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+[data-diffs-header] [data-title]:hover {
+  color: color-mix(in srgb, var(--foreground) 80%, var(--primary)) !important;
+}
+
+[data-diffs-header] [data-prev-name] {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+
+[data-diffs-header] [data-additions-count],
+[data-diffs-header] [data-deletions-count] {
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-diffs-header] {
+    transition: none;
+  }
+}
+`;
+
+const DIFF_PANEL_LAZY_SURFACE_CSS = `${DIFF_PANEL_SURFACE_CSS}
+[data-additions-count], [data-deletions-count] { display: none; }`;
+
 // The diff view calls its header slots again for every file whenever the panel renders;
 // memo keeps a file's header from rendering again while its own props are unchanged.
 const DiffFileCollapseToggle = memo(function DiffFileCollapseToggle({
@@ -1360,7 +1406,7 @@ export default function DiffPanel({
                     href={selectedCommitUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="shrink-0 font-mono text-xs text-muted-foreground underline underline-offset-4"
+                    className="shrink-0 font-mono text-xs text-muted-foreground underline underline-offset-4 transition-colors hover:text-foreground"
                     onClick={(event) => openCommitUrl(event, selectedCommitUrl)}
                   />
                 }
@@ -1454,8 +1500,8 @@ export default function DiffPanel({
                         <div
                           key={commit.sha}
                           className={cn(
-                            "flex items-center rounded-sm hover:bg-accent has-data-highlighted:bg-accent has-focus-visible:bg-accent [&_[data-checked]]:bg-transparent [&_[data-highlighted]]:bg-transparent",
-                            selectedCommitSha === commit.sha && "bg-foreground/[0.08]",
+                            "flex items-center rounded-sm transition-colors hover:bg-accent has-data-highlighted:bg-accent has-focus-visible:bg-accent [&_[data-checked]]:bg-transparent [&_[data-highlighted]]:bg-transparent",
+                            selectedCommitSha === commit.sha && "bg-foreground/10",
                           )}
                         >
                           <SharedTooltipTrigger
@@ -1596,7 +1642,9 @@ export default function DiffPanel({
                 {repositorySections.map((section) => (
                   <DropdownMenuRadioItem key={section.key} value={section.key} closeOnClick>
                     <span className="flex min-w-0 items-center gap-3">
-                      <span className="min-w-0 truncate">{section.name}</span>
+                      <span className="min-w-0 truncate font-medium text-foreground">
+                        {section.name}
+                      </span>
                       {section.relativePath !== "" && section.relativePath !== section.name ? (
                         <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground">
                           {section.relativePath}
@@ -1666,7 +1714,7 @@ export default function DiffPanel({
                   value={baseRefQuery}
                   onChange={(event) => setBaseRefQuery(event.target.value)}
                 />
-                <div className="grid shrink-0 grid-cols-[1rem_minmax(0,1fr)] items-center gap-2 border-b border-border/70 ps-3 pe-6.5 pt-2 pb-1.5 font-medium text-3xs text-muted-foreground uppercase tracking-wide">
+                <div className="grid shrink-0 grid-cols-[1rem_minmax(0,1fr)] items-center gap-2 border-b border-border/45 ps-3 pe-6.5 pt-2 pb-1.5 font-medium text-3xs text-muted-foreground uppercase tracking-wide">
                   <span aria-hidden="true" />
                   <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_2rem] items-center">
                     <span>
@@ -1764,7 +1812,7 @@ export default function DiffPanel({
             <DiffStatLabel
               additions={diffLineStat.additions}
               deletions={diffLineStat.deletions}
-              className="mr-1 text-2xs"
+              className="mr-1 font-medium text-2xs"
               layout="inline"
             />
           </span>
@@ -1930,23 +1978,23 @@ export default function DiffPanel({
         )
       ) : (
         <>
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background pt-2 in-data-[preview-panel-mode=inline]:pt-0">
             {preview?.incomplete && (selectedPatchError || !isLoadingSelectedPatch) && (
-              <p className="shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
+              <p className="mx-2 mb-2 shrink-0 rounded-lg border border-border/45 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
                 {selectedPatchError
                   ? gt`Showing tracked changes. Untracked changes could not be loaded. Refresh to retry.`
                   : gt`Showing tracked changes. Checking untracked files...`}
               </p>
             )}
             {isSelectedPatchTruncated && !lazySource && (
-              <p className="shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
+              <p className="mx-2 mb-2 shrink-0 rounded-lg border border-border/45 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
                 {isGitSelection && selectedGitSource?.files && !preview?.incomplete
                   ? gt`This preview exceeds the size limit. Changes shown are incomplete. Totals include all changes.`
                   : gt`This preview exceeds the size limit. Changes shown are incomplete.`}
               </p>
             )}
             {omittedToolCallFiles > 0 && (
-              <p className="shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
+              <p className="mx-2 mb-2 shrink-0 rounded-lg border border-border/45 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
                 {gt`This tool call changed ${{ recorded: recordedToolCallFileCount }} files. The recorded patch omits ${{ omitted: omittedToolCallFiles }} of them.`}
               </p>
             )}
@@ -1956,16 +2004,21 @@ export default function DiffPanel({
               </div>
             )}
             {!renderablePatch && toolCallPreview && toolCallPreview.content.length > 0 ? (
-              <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-xs">
-                <p className="text-muted-foreground">
+              <div className="min-h-0 flex-1 space-y-3 overflow-auto px-2 pb-2 text-xs">
+                <p className="px-1 text-muted-foreground">
                   <T>The provider recorded file content without a diff.</T>
                 </p>
                 {toolCallPreview.content.map(({ label, text }) => (
-                  <div key={label} className="space-y-1">
-                    <p className="text-muted-foreground">{label}</p>
+                  <div
+                    key={label}
+                    className="overflow-hidden rounded-xl border border-border/50 bg-card/70 shadow-xs"
+                  >
+                    <p className="border-b border-border/45 bg-muted/35 px-3 py-1.5 font-medium text-xs text-muted-foreground">
+                      {label}
+                    </p>
                     <pre
                       className={cn(
-                        "overflow-auto font-mono text-2xs",
+                        "overflow-auto p-3 font-mono text-2xs leading-relaxed",
                         wordWrap && "whitespace-pre-wrap wrap-break-word",
                       )}
                     >
@@ -2006,7 +2059,7 @@ export default function DiffPanel({
             ) : lazySource || renderablePatch?.kind === "files" ? (
               <div className="flex min-h-0 flex-1 overflow-hidden">
                 <div
-                  className="min-h-0 min-w-0 flex-1"
+                  className="mx-2 mb-2 min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-border/50 bg-card/70 shadow-xs"
                   aria-keyshortcuts="Space Shift+Space"
                   onWheelCapture={codeViewReveal.cancel}
                   onTouchStartCapture={codeViewReveal.cancel}
@@ -2072,10 +2125,11 @@ export default function DiffPanel({
                         />
                       );
                     }}
+                    unsafeCSSExtra={
+                      lazySource ? DIFF_PANEL_LAZY_SURFACE_CSS : DIFF_PANEL_SURFACE_CSS
+                    }
                     {...(lazySource
                       ? {
-                          unsafeCSSExtra:
-                            "[data-additions-count], [data-deletions-count] { display: none; }",
                           renderHeaderMetadata: (fileDiff: FileDiffMetadata) => {
                             const path = resolveFileDiffPath(fileDiff);
                             const stat = repeatedStatPaths.has(path)
@@ -2146,7 +2200,7 @@ export default function DiffPanel({
                   </p>
                   <pre
                     className={cn(
-                      "max-h-[72vh] rounded-md border border-border/70 bg-background/70 p-3 font-mono text-2xs leading-relaxed text-muted-foreground/90",
+                      "max-h-[72vh] rounded-xl border border-border/50 bg-card/70 p-3 font-mono text-2xs leading-relaxed text-muted-foreground/90 shadow-xs",
                       wordWrap
                         ? "overflow-auto whitespace-pre-wrap wrap-break-word"
                         : "overflow-auto",

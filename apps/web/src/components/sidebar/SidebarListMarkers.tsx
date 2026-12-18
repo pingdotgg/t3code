@@ -65,8 +65,8 @@ export function SidebarSectionPlaceholder(props: {
       {props.showHint ? (
         <div
           className={cn(
-            "absolute inset-x-0 top-0 flex h-9 items-center justify-center rounded-md border border-dashed border-sidebar-foreground/25 text-xs text-sidebar-foreground/80",
-            props.isDropTarget && "border-primary/40 bg-primary/5 text-primary",
+            "absolute inset-x-0 top-0 flex h-9 items-center justify-center rounded-xl border border-dashed border-sidebar-border/80 bg-sidebar-control-surface/40 px-3 text-xs font-medium text-sidebar-muted-foreground transition-colors",
+            props.isDropTarget && "border-primary/50 bg-primary/10 text-primary",
           )}
         >
           {props.label}
@@ -92,7 +92,7 @@ export function SidebarDragBoundary(props: {
         <div className="sidebar-drag-boundary-label absolute inset-x-2 top-1 flex h-4 items-center gap-2">
           <span
             className={cn(
-              "shrink-0 text-xs font-medium",
+              "shrink-0 text-xs font-medium tracking-tight transition-colors",
               props.isDropTarget ? "text-primary" : "text-sidebar-foreground/80",
             )}
           >
@@ -101,8 +101,8 @@ export function SidebarDragBoundary(props: {
           <span
             aria-hidden
             className={cn(
-              "h-px flex-1",
-              props.isDropTarget ? "bg-primary/50" : "bg-sidebar-foreground/25",
+              "h-px flex-1 rounded-full transition-colors",
+              props.isDropTarget ? "bg-primary/50" : "bg-sidebar-foreground/20",
             )}
           />
         </div>
@@ -158,7 +158,18 @@ export function SidebarSectionHeader(props: {
         expanded={props.toggle.expanded}
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
         data-testid={`sidebar-${shelf}-shelf-toggle`}
-        accessory={<span className="font-normal tabular-nums">{props.count}</span>}
+        accessory={
+          <span
+            className={cn(
+              "inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-2xs font-medium leading-none tabular-nums transition-colors",
+              props.isDropTarget
+                ? "bg-primary/12 text-primary"
+                : "bg-sidebar-control-surface text-sidebar-muted-foreground",
+            )}
+          >
+            {props.count}
+          </span>
+        }
       >
         {props.label}
       </CollapsibleSectionHeader>

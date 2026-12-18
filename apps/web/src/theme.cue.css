@@ -127,15 +127,64 @@ html[data-theme-id="cue"] [data-slot="alert"][data-variant="error"] {
   border-color: var(--alert-border);
 }
 
-/* Inline code and filename pills sit on the subtle highlight. */
+/* Inline code and filename pills sit on a subtle tactile pill. */
 html[data-theme-id="cue"] .chat-markdown :not(pre) > code {
   background: var(--bg-inline-code);
+  border-radius: 0.4rem;
+  padding: 0.12em 0.42em;
+  font-size: 0.9em;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 
 /* Side panels sit one step below the canvas, so panes separate by tone. */
 html[data-theme-id="cue"] [data-side-panel] {
   --background: var(--bg-right-panel);
   background-color: var(--background);
+  border-color: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+
+/* Frosted glass top chrome for the chat header and right-panel tab bar.
+ * `:root` outranks index.css's `html[data-theme-id] [data-chat-header]`, declared later. */
+html:root[data-theme-id="cue"] :is([data-chat-header], [data-right-panel-tabbar]) {
+  background-color: color-mix(in srgb, var(--background) 80%, transparent);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 12px) * 1.4)) saturate(1.45);
+  backdrop-filter: blur(calc(var(--glass-blur, 12px) * 1.4)) saturate(1.45);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--foreground) 6%, transparent);
+
+  @variant dark {
+    box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--foreground) 8%, transparent);
+  }
+
+  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    background-color: var(--background);
+  }
+}
+
+html:root[data-theme-id="cue"][data-glass-solid="true"]
+  :is([data-chat-header], [data-right-panel-tabbar]) {
+  background-color: var(--background);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html:root[data-theme-id="cue"] [data-chat-header]:has([data-chat-header-hidden]) {
+  background-color: transparent !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+/* Sculpted tactile user message bubbles with subtle top specular highlight. */
+html[data-theme-id="cue"] [data-user-message-bubble]:is(.bg-message, .bg-guest-surface) {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 55%),
+    0 1px 2px rgb(27 34 30 / 5%);
+
+  @variant dark {
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 8%),
+      0 2px 8px -2px rgb(0 0 0 / 25%);
+  }
 }
 
 /* The send button uses the primary accent in light and dark; in dark the card is
@@ -165,36 +214,106 @@ html[data-theme-id="cue"] {
     line-height: 1.6;
   }
   & [data-timeline-row-id] .chat-markdown {
-    & :is(h1, h2, h3) {
-      font-weight: 600;
-      letter-spacing: -0.02em;
+    & h1 {
+      font-size: 1.3125rem;
+      font-weight: 650;
+      letter-spacing: -0.025em;
+      line-height: 1.3;
       color: var(--foreground);
     }
-    & :not(pre) > code {
-      border-radius: 0.375rem;
-      padding: 0.12em 0.42em;
+    & h2 {
+      font-size: 1.125rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.35;
+      color: var(--foreground);
+    }
+    & h3 {
+      font-size: 1rem;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      line-height: 1.4;
+      color: var(--foreground);
     }
   }
   & [data-timeline-row-id] .chat-markdown.text-sm {
     font-size: 0.9375rem;
 
-    & h3 {
-      font-size: 1.0625rem;
-    }
     & :is(h4, h5, h6) {
       font-size: 0.9375rem;
     }
   }
-  & .chat-markdown :not(pre) > code {
-    font-size: 0.9em;
+  & .chat-markdown blockquote {
+    border-radius: 0.75rem;
+    background-color: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+    border-inline-start: 2.5px solid color-mix(in srgb, var(--accent-primary) 55%, transparent);
+    padding: 0.625rem 0.9rem;
+
+    & > :first-child {
+      margin-top: 0;
+    }
+    & > :last-child {
+      margin-bottom: 0;
+    }
   }
-  & :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock,
+  & .chat-markdown .chat-markdown-table-container {
+    border-radius: var(--radius-xl);
+    border: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
+    overflow: hidden;
+
+    & :is(th, td):first-child {
+      padding-inline-start: 0.875rem;
+    }
+    & :is(th, td):last-child {
+      padding-inline-end: 0.875rem;
+    }
+    & thead th {
+      background-color: color-mix(in srgb, var(--foreground) 3%, transparent);
+    }
+    & > div:last-child:not([data-slot="scroll-area"]) {
+      margin-inline: 0;
+      padding: 0.2rem 0.5rem;
+    }
+  }
+}
+
+/* Two-tone code cards and tactile headers. `:root` outranks index.css's
+ * `html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock`, declared later. */
+html:root[data-theme-id="cue"] {
+  & :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock {
+    border-radius: var(--radius-xl);
+    border-color: color-mix(in srgb, var(--foreground) 8%, transparent);
+    box-shadow: 0 1px 3px rgb(27 34 30 / 4%);
+
+    @variant dark {
+      border-color: color-mix(in srgb, var(--foreground) 10%, transparent);
+      box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 5%),
+        0 2px 10px -4px rgb(0 0 0 / 35%);
+    }
+  }
   & .chat-markdown pre {
     border-radius: var(--radius-xl);
-    border-color: color-mix(in srgb, var(--foreground) 7%, transparent);
+    border-color: color-mix(in srgb, var(--foreground) 8%, transparent);
+
+    @variant dark {
+      border-color: color-mix(in srgb, var(--foreground) 10%, transparent);
+    }
   }
   & :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock pre {
+    border: none;
     border-radius: 0;
+    box-shadow: none;
+  }
+  & :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
+    background-color: color-mix(in srgb, var(--foreground) 3%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--foreground) 6%, transparent);
+    padding-bottom: 0.375rem;
+
+    @variant dark {
+      background-color: color-mix(in srgb, var(--foreground) 4%, transparent);
+      border-bottom-color: color-mix(in srgb, var(--foreground) 7%, transparent);
+    }
   }
 }
 
@@ -228,6 +347,21 @@ html[data-theme-id="cue"] {
 html[data-theme-id="cue"]:not(.dark) [data-app-sidebar] {
   --sidebar-border: var(--sidebar-divider);
   border-color: var(--sidebar-divider);
+}
+
+/* Tactile specular highlight on active sidebar rows, preserving keyboard focus rings and drag elevation. */
+html[data-theme-id="cue"]
+  [data-app-sidebar]
+  :is([aria-current="page"], [data-active="true"]):not(:focus-visible, .shadow-lg) {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 45%),
+    0 1px 2px rgb(27 34 30 / 4%);
+
+  @variant dark {
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 8%),
+      0 1px 3px rgb(0 0 0 / 25%);
+  }
 }
 
 /* Sidebar vibrancy for the macOS desktop app. The window paints native vibrancy
@@ -359,14 +493,51 @@ html[data-theme-id="cue"].dark
   color: var(--bg-sidebar);
 }
 
+/* Unified specular glass rims and layered elevation for floating surfaces. */
+html[data-theme-id="cue"] .dropdown-glass:not(:has([data-model-picker-effort])) {
+  -webkit-backdrop-filter: blur(var(--glass-blur, 12px)) saturate(1.5);
+  backdrop-filter: blur(var(--glass-blur, 12px)) saturate(1.5);
+}
+
+html[data-theme-id="cue"][data-glass-solid="true"]
+  .dropdown-glass:not(:has([data-model-picker-effort])) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 html[data-theme-id="cue"]:not(.dark)
-  :is(.dropdown-glass, [data-slot="popover-popup"]):not(
+  :is(.dropdown-glass, .dialog-glass, [data-slot="popover-popup"]):not(
     :has([data-model-picker-effort]),
     .shadow-none
   ) {
+  border-color: color-mix(in srgb, var(--foreground) 8%, transparent);
   box-shadow:
-    0 1px 2px rgb(27 34 30 / 4%),
-    0 12px 32px -14px rgb(27 34 30 / 13%);
+    inset 0 1px 0 rgb(255 255 255 / 70%),
+    0 2px 6px -2px rgb(27 34 30 / 6%),
+    0 16px 40px -16px rgb(27 34 30 / 16%);
+}
+
+html[data-theme-id="cue"]:not(.dark) [data-app-modal] {
+  border-color: color-mix(in srgb, var(--foreground) 8%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 60%),
+    0 28px 72px -24px rgb(27 34 30 / 26%),
+    0 8px 20px -10px rgb(27 34 30 / 10%);
+}
+
+html[data-theme-id="cue"].dark
+  :is(
+    .dropdown-glass,
+    .dialog-glass,
+    [data-slot="popover-popup"],
+    [data-thread-details-card],
+    [data-app-modal]
+  ):not(:has([data-model-picker-effort]), .shadow-none) {
+  border-color: color-mix(in srgb, var(--foreground) 11%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 10%),
+    0 20px 56px -16px rgb(0 0 0 / 68%),
+    0 6px 18px -6px rgb(0 0 0 / 35%);
 }
 
 /* Composer docked model picker: frosted glass drop-up matching the sidebar's

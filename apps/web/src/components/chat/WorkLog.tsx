@@ -52,18 +52,29 @@ type RowContent = {
 };
 
 const focusRingClassName =
-  "rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+  "rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
 
 type LineProps = Omit<ComponentProps<"div">, "className" | "style" | "children">;
 
-function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowContent & LineProps) {
+function WorkLogLine({
+  icon,
+  label,
+  trailing,
+  wrapLabel,
+  interactiveHeader = false,
+  ...lineProps
+}: RowContent & LineProps & { interactiveHeader?: boolean }) {
+  const isButtonHeader = lineProps.role === "button";
   return (
     <div
       {...lineProps}
       className={cn(
         "flex min-h-6 min-w-0 gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none",
         wrapLabel ? "items-start" : "items-center",
-        lineProps.role === "button" && focusRingClassName,
+        isButtonHeader && "-mx-1.5 px-1.5",
+        isButtonHeader && focusRingClassName,
+        interactiveHeader &&
+          "rounded-xl transition-colors hover:bg-foreground/4 dark:hover:bg-foreground/6",
       )}
     >
       <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
@@ -89,12 +100,13 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
   );
 }
 
-function useRowClassName(interactive: boolean, focusable = interactive) {
+function useRowClassName(interactive: boolean, focusable = interactive, hoverable = interactive) {
   const grouped = use(GroupedRows);
   return cn(
-    "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-left transition-colors",
+    "group/timeline-row relative w-full min-w-0 rounded-xl px-1.5 text-left transition-colors",
     grouped ? "py-0" : "py-0.5",
     interactive && "cursor-pointer",
+    hoverable && "hover:bg-foreground/4 dark:hover:bg-foreground/6",
     focusable && focusRingClassName,
   );
 }
@@ -131,13 +143,16 @@ export function WorkLogRow({
   children,
   ...rowProps
 }: RowContent & RowProps) {
-  const className = useRowClassName(rowProps.onClick !== undefined, false);
+  const interactive = rowProps.onClick !== undefined;
+  const expanded = toggle?.["aria-expanded"] === true || toggle?.["aria-expanded"] === "true";
+  const className = useRowClassName(interactive, false, interactive && !expanded);
   const detailsId = useId();
   return (
     <div {...rowProps} className={className}>
       <WorkLogLine
         aria-controls={toggle ? detailsId : undefined}
         {...toggle}
+        interactiveHeader={interactive && expanded}
         icon={icon}
         label={label}
         trailing={trailing}
@@ -153,11 +168,12 @@ const LIVE_EDGE_PX = 4;
 export function WorkLogDetails({
   children,
   kind = "text",
+  framed = true,
   followLive = false,
 }: {
   children: ReactNode;
   kind?: "text" | "panel" | "compact-panel" | "media";
-
+  framed?: boolean;
   followLive?: boolean;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -179,12 +195,16 @@ export function WorkLogDetails({
       className={cn(
         "cursor-auto",
         kind === "text"
-          ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
+          ? "ms-7 mt-1.5 mb-2 flex max-h-96 flex-col gap-3 overflow-auto rounded-xl border border-border/45 bg-card/65 px-3.5 py-2.5 select-text shadow-xs/5"
           : kind === "panel"
-            ? "ms-1 mt-0.5 mb-1.5 pb-2"
+            ? framed
+              ? "ms-2 mt-1.5 mb-2.5 overflow-hidden rounded-xl border border-border/50 bg-card/80 p-3 shadow-xs/5"
+              : "ms-2 mt-1.5 mb-2.5"
             : kind === "compact-panel"
-              ? "ms-1 my-0.5"
-              : "ms-1 mt-1",
+              ? framed
+                ? "ms-2 my-1.5 overflow-hidden rounded-xl border border-border/45 bg-card/70 px-3 py-2 shadow-xs/5"
+                : "ms-2 my-1.5"
+              : "ms-2 mt-1.5",
       )}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}

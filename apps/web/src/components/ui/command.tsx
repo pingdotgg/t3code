@@ -46,7 +46,8 @@ function CommandDialogBackdrop({ className, ...props }: CommandDialogPrimitive.B
   );
 }
 
-const COMMAND_POPUP_CLASS = "pointer-events-auto max-h-105 max-w-xl text-foreground";
+const COMMAND_POPUP_CLASS =
+  "pointer-events-auto max-h-105 max-w-xl overflow-hidden rounded-2xl border-border/50 shadow-2xl/20 text-foreground sm:rounded-3xl dark:shadow-2xl/60";
 
 const COMMAND_VIEWPORT_CLASS =
   "pointer-events-none fixed inset-0 z-50 flex flex-col items-center px-4 [-webkit-app-region:no-drag] pt-[max(--spacing(4),4vh,calc(var(--command-titlebar-height)+--spacing(2)))] pb-[max(--spacing(4),4vh)] sm:pt-[max(min(25vh,calc(90vh-26.25rem)),10vh,calc(var(--command-titlebar-height)+--spacing(2)))] sm:pb-[10vh]";
@@ -160,7 +161,6 @@ function CommandOverlayPopup({ className, ...props }: React.ComponentProps<"div"
           DIALOG_SURFACE_CLASS,
           DIALOG_POPUP_LAYOUT_CLASS,
           COMMAND_POPUP_CLASS,
-          "overflow-hidden",
           className,
         )}
         data-slot="command-overlay-popup"
@@ -192,7 +192,7 @@ function CommandInput({
   ...props
 }: React.ComponentProps<typeof AutocompleteInput>) {
   return (
-    <div className="px-[var(--command-shell-inset)] py-1.5 [&_[data-slot=autocomplete-start-addon]]:ps-[calc(var(--command-shell-inset)+0.0625rem)]">
+    <div className="border-b border-border/45 px-(--command-shell-inset) py-2 [&_[data-slot=autocomplete-start-addon]]:ps-[calc(var(--command-shell-inset)+0.0625rem)]">
       <AutocompleteInput
         autoFocus
         className={cn(
@@ -231,12 +231,18 @@ function CommandListVirtualized({
   );
 }
 
+const COMMAND_GROUP_LABEL_CLASS = "px-2.5 py-1.5 text-xs font-semibold text-muted-foreground";
+
 function CommandListHeading({
   className,
   ...props
 }: React.ComponentProps<typeof AutocompleteListHeading>) {
   return (
-    <AutocompleteListHeading className={className} data-slot="command-group-label" {...props} />
+    <AutocompleteListHeading
+      className={cn(COMMAND_GROUP_LABEL_CLASS, className)}
+      data-slot="command-group-label"
+      {...props}
+    />
   );
 }
 
@@ -244,7 +250,7 @@ function CommandPanel({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "relative min-h-0 overflow-hidden rounded-t-xl not-has-[+[data-slot=command-footer]]:rounded-b-2xl bg-transparent **:data-[slot=scroll-area-scrollbar]:mt-2 [touch-action:pan-y]",
+        "relative min-h-0 overflow-hidden rounded-t-xl not-has-[+[data-slot=command-footer]]:rounded-b-2xl sm:not-has-[+[data-slot=command-footer]]:rounded-b-3xl bg-transparent **:data-[slot=scroll-area-scrollbar]:mt-2 [touch-action:pan-y]",
         className,
       )}
       {...props}
@@ -261,7 +267,11 @@ function CommandGroupLabel({
   ...props
 }: React.ComponentProps<typeof AutocompleteGroupLabel>) {
   return (
-    <AutocompleteGroupLabel className={className} data-slot="command-group-label" {...props} />
+    <AutocompleteGroupLabel
+      className={cn(COMMAND_GROUP_LABEL_CLASS, className)}
+      data-slot="command-group-label"
+      {...props}
+    />
   );
 }
 
@@ -278,7 +288,7 @@ function CommandItem({
   return (
     <AutocompleteItem
       className={cn(
-        "rounded-lg py-1.5 data-selected:bg-(--contrast-command-selected) data-highlighted:bg-(--contrast-command-highlight) data-highlighted:text-foreground [&[data-highlighted][data-selected]]:bg-(--contrast-command-highlight) [&[data-highlighted][data-selected]]:text-foreground",
+        "rounded-xl px-2.5 py-1.5 font-medium transition-colors data-selected:bg-(--contrast-command-selected) data-highlighted:bg-(--contrast-command-highlight) data-highlighted:text-foreground [&[data-highlighted][data-selected]]:bg-(--contrast-command-highlight) [&[data-highlighted][data-selected]]:text-foreground",
         active &&
           "forced-colors:bg-[Highlight]! forced-colors:text-[HighlightText]! forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]! forced-colors:[&_[data-slot=kbd]]:bg-transparent!",
         active !== undefined &&
@@ -297,7 +307,11 @@ function CommandShortcut({ className, children, ...props }: React.ComponentProps
   // "Ctrl+Shift+N" and "⌘⇧N" become one key each; a trailing "+" is the plus key itself.
   const keys = typeof children === "string" ? children.split(/\+(?!$)|(?<=[⌃⌥⇧⌘])/) : null;
   return (
-    <KbdGroup className={cn("ms-auto", className)} data-slot="command-shortcut" {...props}>
+    <KbdGroup
+      className={cn("ms-auto font-normal text-muted-foreground", className)}
+      data-slot="command-shortcut"
+      {...props}
+    >
       {keys
         ? keys.map((key, index) => <Kbd key={index === keys.length - 1 ? "key" : key}>{key}</Kbd>)
         : children}
@@ -309,7 +323,7 @@ function CommandFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "relative flex items-center justify-between gap-2 rounded-b-[calc(var(--radius-2xl)-1px)] border-t border-foreground/[0.07] bg-foreground/[0.025] px-[var(--command-content-inset)] py-2.5 font-medium text-sm text-muted-foreground [&_[data-slot=kbd-group]]:font-sans [&_[data-slot=kbd]]:bg-foreground/[0.08] [&_[data-slot=kbd]]:text-foreground [&_[data-slot=kbd]]:ring-0",
+        "relative flex items-center justify-between gap-2 rounded-b-[calc(var(--radius-2xl)-1px)] border-t border-border/45 bg-foreground/3 px-(--command-content-inset) py-2.5 text-xs font-medium text-muted-foreground sm:rounded-b-[calc(var(--radius-3xl)-1px)] [&_[data-slot=kbd-group]]:font-sans [&_[data-slot=kbd]]:bg-foreground/8 [&_[data-slot=kbd]]:text-foreground [&_[data-slot=kbd]]:ring-0",
         className,
       )}
       data-slot="command-footer"

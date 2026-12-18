@@ -195,7 +195,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
     <Link
       aria-label={gt`Cue home`}
       className={cn(
-        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
+        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-(--control-radius) outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
       )}
       to="/"
@@ -354,9 +354,13 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
       ) : (
         <SidebarUpdateArchitectureWarning />
       )}
-      <div className={cn(isElectron && "drag-region")}>
+      {isElectron ? (
+        <div className="drag-region">
+          <SidebarUtilityMenu />
+        </div>
+      ) : (
         <SidebarUtilityMenu />
-      </div>
+      )}
     </SidebarFooter>
   );
 });

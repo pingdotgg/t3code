@@ -344,7 +344,7 @@ function ExpandedWorkGroupEntries({
             maxHeight: `calc(min(18rem, 50dvh) + ${expandedContentHeight}px + var(${workGroupOverflowAllowanceVar}, 0px))`,
           }}
           className={cn(
-            "scrollbar-gutter-stable scroll-py-6 overflow-x-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+            "scrollbar-gutter-stable scroll-py-6 overflow-x-hidden rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
             getVirtualizedScrollFadeClassName(fades),
           )}
         />
@@ -378,7 +378,7 @@ export function WorkDisclosure({
       data-scroll-anchor-ignore
       onClick={onToggle}
       aria-busy={loading}
-      className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className="flex min-w-0 cursor-pointer select-none items-center gap-1.5 rounded-xl px-2 py-1 text-sm leading-relaxed font-medium text-muted-foreground tabular-nums transition-colors hover:bg-foreground/4 hover:text-foreground dark:hover:bg-foreground/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
     >
       <span>
         {label}
@@ -390,7 +390,7 @@ export function WorkDisclosure({
           </>
         ) : null}
       </span>
-      <Chevron className="size-3.5 shrink-0" />
+      <Chevron className="size-3.5 shrink-0 opacity-70" />
     </button>
   );
 }
@@ -414,11 +414,11 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   );
   const agents = row.agents;
   return (
-    <div className="border-b border-border/60 pb-2 pt-1">
+    <div className="border-b border-border/45 pb-2 pt-1">
       <div
         className={cn(
           "flex min-w-0 gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums",
-          agents ? "min-h-6 items-center" : "h-6 items-baseline px-1",
+          agents ? "min-h-6 items-center" : "h-6 items-baseline px-1.5 font-medium",
         )}
       >
         {agents ? (
@@ -540,7 +540,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   return (
     <button
       type="button"
-      className="group/live-work flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className="group/live-work flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-xl text-left transition-colors hover:bg-foreground/4 dark:hover:bg-foreground/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       aria-expanded={row.expanded === true}
       onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
     >
@@ -572,7 +572,7 @@ function LiveActivityRow({
   return (
     <div
       ref={animated ? observeVisibleAnimation : undefined}
-      className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed"
+      className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-xl text-sm leading-relaxed"
     >
       <LiveActivityContent
         label={label}
@@ -582,6 +582,7 @@ function LiveActivityRow({
         failed={failed}
         announceFailure={failed}
         active={animated && !shimmer}
+        emphasized={animated}
       />
       {showShimmer ? (
         <ActivityShimmerOverlay>
@@ -590,6 +591,7 @@ function LiveActivityRow({
             iconName={iconName}
             iconNode={iconNode}
             toolIcon={toolIcon}
+            emphasized={animated}
             highlighted
           />
         </ActivityShimmerOverlay>
@@ -606,6 +608,7 @@ function LiveActivityContent({
   failed = false,
   announceFailure = false,
   active = false,
+  emphasized = false,
   highlighted = false,
 }: {
   label: ReactNode;
@@ -615,6 +618,7 @@ function LiveActivityContent({
   failed?: boolean;
   announceFailure?: boolean;
   active?: boolean;
+  emphasized?: boolean;
   highlighted?: boolean;
 }) {
   const gt = useGT();
@@ -654,6 +658,7 @@ function LiveActivityContent({
         <span
           className={cn(
             "block truncate",
+            emphasized && "font-medium",
             highlighted && "text-foreground",
             active && "relative motion-safe:text-secondary-label",
           )}
@@ -706,7 +711,7 @@ export function LiveWorkEntryTimelineRow({
     <button
       type="button"
       className={cn(
-        "group/live-work flex w-full max-w-full cursor-pointer rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        "group/live-work flex w-full max-w-full cursor-pointer rounded-xl text-left transition-colors hover:bg-foreground/4 dark:hover:bg-foreground/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
         thoughtLine ? "flex-col items-start" : "min-h-6 items-center",
       )}
       aria-label={
@@ -823,7 +828,18 @@ function WorkGroupHeader(props: {
           muted
         />
       }
-      label={<span className="block truncate">{props.label}</span>}
+      label={
+        <span
+          className={cn(
+            "block truncate transition-colors",
+            props.expanded
+              ? "font-medium text-foreground"
+              : "group-hover/timeline-row:text-foreground",
+          )}
+        >
+          {props.label}
+        </span>
+      }
       trailing={
         <TimelineRowTimestamp createdAt={props.createdAt} timestampFormat={props.timestampFormat} />
       }

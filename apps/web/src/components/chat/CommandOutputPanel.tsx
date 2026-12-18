@@ -63,7 +63,7 @@ export function CommandOutputPanel(props: {
   if (text.length === 0) {
     if (error) {
       return (
-        <div className="text-destructive">
+        <div className="py-0.5 text-destructive">
           <T>
             Couldn&apos;t load output: <Var>{error}</Var>
           </T>
@@ -72,13 +72,13 @@ export function CommandOutputPanel(props: {
     }
     if (data === null) {
       return (
-        <div className="text-muted-foreground italic">
+        <div className="py-0.5 text-muted-foreground italic">
           <T>Loading output…</T>
         </div>
       );
     }
     return data.running ? null : (
-      <div className="text-muted-foreground italic">
+      <div className="py-0.5 text-muted-foreground italic">
         <T>No output.</T>
       </div>
     );
@@ -95,14 +95,14 @@ export function CommandOutputPanel(props: {
             element.scrollHeight - element.scrollTop - element.clientHeight <= FOLLOW_SLACK_PX;
         }}
         className={cn(
-          "overflow-auto text-muted-foreground",
+          "overflow-auto rounded-lg bg-code py-1 font-mono leading-relaxed text-foreground/90",
           props.resizable === "compact" ? "max-h-16 whitespace-pre" : "max-h-80",
           height !== undefined && "max-h-[60dvh]",
         )}
         style={{ height }}
       >
         {data?.output.truncated ? (
-          <div className="italic">
+          <div className="mb-1 text-muted-foreground italic">
             <T>Earlier output not shown</T>
           </div>
         ) : null}
@@ -162,7 +162,7 @@ function OutputResizeHandle({
       aria-valuemax={Math.max(height, maxHeight)}
       aria-valuenow={height}
       tabIndex={0}
-      className="group -mx-3 -mb-1.5 flex h-3 cursor-row-resize touch-none items-center justify-center outline-none select-none any-pointer-coarse:h-5"
+      className="group -mx-3 -mb-1.5 flex h-3 cursor-row-resize touch-none items-center justify-center rounded-b-lg outline-none transition-colors hover:bg-foreground/4 dark:hover:bg-foreground/6 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 select-none any-pointer-coarse:h-5"
       onPointerDown={(event) => {
         if (event.button !== 0 || drag.current || !output.current) return;
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -201,7 +201,7 @@ function OutputResizeHandle({
     >
       <span
         aria-hidden
-        className="h-0.5 w-8 rounded-full bg-muted-foreground/35 group-hover:bg-muted-foreground group-focus-visible:bg-primary group-active:bg-primary"
+        className="h-1 w-9 rounded-full bg-muted-foreground/30 transition-colors group-hover:bg-muted-foreground/75 group-focus-visible:bg-primary group-active:bg-primary"
       />
     </div>
   );
