@@ -1016,10 +1016,13 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       const repo = path.join(base, "repo");
       yield* fileSystem.makeDirectory(path.join(repo, "src"), { recursive: true });
       yield* fileSystem.symlink(repo, path.join(base, "link"));
+      // Dangling until a write through it creates the file in the checkout.
+      yield* fileSystem.symlink(path.join(repo, "src", "later.ts"), path.join(base, "pending.ts"));
       const outside = path.join(base, "memory", "note.md");
       for (const [checkout, target, inside] of [
         [path.join(base, "link"), path.join(repo, "src", "a.ts"), true],
         [repo, path.join(base, "link", "src", "new", "b.ts"), true],
+        [repo, path.join(base, "pending.ts"), true],
         [path.join(base, "link"), outside, false],
       ] as const) {
         assert.equal(yield* ClaudeAdapter.claudeEditInCheckout(checkout, target), inside, target);

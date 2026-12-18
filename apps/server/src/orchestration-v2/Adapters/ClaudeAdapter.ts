@@ -2727,10 +2727,19 @@ export const claudeEditInCheckout = Effect.fnUntraced(function* (
   const path = yield* Path.Path;
   const realPathOf = Effect.fnUntraced(function* (target: string) {
     let existing = target;
+    let links = 0;
     const rest: Array<string> = [];
     for (;;) {
       const real = yield* fileSystem.realPath(existing).pipe(Effect.option);
       if (Option.isSome(real)) return path.join(real.value, ...rest.toReversed());
+      // A dangling symlink resolves through its target, which a write would create.
+      const link =
+        links < 40 ? yield* fileSystem.readLink(existing).pipe(Effect.option) : Option.none();
+      if (Option.isSome(link)) {
+        links += 1;
+        existing = path.resolve(path.dirname(existing), link.value);
+        continue;
+      }
       const parent = path.dirname(existing);
       if (parent === existing) return target;
       rest.push(path.basename(existing));
