@@ -103,9 +103,13 @@ else
 fi
 node scripts/update-release-package-versions.ts "$VERSION" >/dev/null
 
-OUT="$HOME/slop3-release-out/$VERSION"
+OUT_ROOT="$HOME/slop3-release-out"
+OUT="$OUT_ROOT/$VERSION"
 rm -rf "$OUT"
 mkdir -p "$OUT/cli" "$OUT/desktop" "$OUT/ios" "$OUT/logs" "$CACHE"
+# Each release leaves about 1.2 GB here, and everything it publishes is already on R2, so keep
+# only the newest few folders (this one included) for debugging.
+ls -1dt "$OUT_ROOT"/*/ | tail -n +4 | while IFS= read -r old; do rm -rf "$old"; done
 log "Releasing S3 Code $VERSION ($([ $DRY_RUN = 1 ] && echo 'dry run' || echo 'for real')) -> $OUT"
 PREVIOUS="$(curl -fsS "$FEED_URL/latest-mac.yml" | sed -n 's/^releaseCommit: //p' || true)"
 
