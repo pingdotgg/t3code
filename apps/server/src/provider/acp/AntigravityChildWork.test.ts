@@ -1223,6 +1223,23 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     expect(entries.filter((entry) => entry.kind === "user_message")).toEqual([]);
   });
 
+  it("does not project a runtime notice mid-transcript as a follow-up user message", () => {
+    const transcript = [
+      { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Working." },
+      {
+        step_index: 2,
+        type: "SYSTEM_MESSAGE",
+        content:
+          "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-18T09:40:00Z sender=system priority=MESSAGE_PRIORITY_HIGH content=[Notice] All your subagents and background tasks have been stopped due to server restart\n</SYSTEM_MESSAGE>",
+      },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n");
+
+    const entries = transcriptToSubagentEntries(transcript, { prompt: "Go.", finalize: true });
+    expect(entries.map((entry) => entry.kind)).toEqual(["assistant_message"]);
+  });
+
   it("skips a swarm worker's assignment that orders the task before the brief", () => {
     const brief = "Do not read or modify any files.";
     const task = "Reply ONE.";

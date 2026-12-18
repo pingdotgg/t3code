@@ -442,7 +442,11 @@ function deliveredSystemMessageBody(content: string): string | undefined {
   return undefined;
 }
 
-/** Extracts the delivered body from an inter-agent `<SYSTEM_MESSAGE>[Message] ... content=...</SYSTEM_MESSAGE>`. */
+/**
+ * Extracts the delivered body from an inter-agent `<SYSTEM_MESSAGE>[Message] ... content=...</SYSTEM_MESSAGE>`.
+ * Runtime notices (`sender=system`) and the child's own background task finish notices are not
+ * messages another agent sent, so they yield nothing.
+ */
 function extractDeliveredSystemMessage(content: string | undefined): string | undefined {
   if (content === undefined) return undefined;
   const inner =
@@ -452,6 +456,8 @@ function extractDeliveredSystemMessage(content: string | undefined): string | un
   const contentMarker = " content=";
   const contentIndex = inner.indexOf(contentMarker);
   if (contentIndex === -1) return undefined;
+  if (messageSender(inner.slice(0, contentIndex)) === "system") return undefined;
+  if (finishedBackgroundTask(inner) !== undefined) return undefined;
   const text = inner.slice(contentIndex + contentMarker.length).trim();
   return text.length > 0 ? text : undefined;
 }
@@ -1489,6 +1495,13 @@ const recordedSince = (step: TranscriptStep, agentStartedAt: number) => {
   return createdAt !== undefined && DateTime.toEpochMillis(createdAt) >= agentStartedAt;
 };
 
+/** The `sender=` field of a `[Message]` header, given the header up to its ` content=`. */
+const messageSender = (fields: string) =>
+  fields
+    .split(" ")
+    .find((field) => field.startsWith("sender="))
+    ?.slice("sender=".length);
+
 /**
  * The task a system finish notice is from. The notice's header is its first `[Message] ` line,
  * and the task sends it itself, so the sender is the task id. The result text after it can quote
@@ -1501,11 +1514,7 @@ function finishedBackgroundTask(content: string) {
   const header = content.slice(start, end === -1 ? undefined : end);
   const contentAt = header.indexOf(" content=");
   if (contentAt === -1) return undefined;
-  const sender = header
-    .slice(0, contentAt)
-    .split(" ")
-    .find((field) => field.startsWith("sender="))
-    ?.slice("sender=".length);
+  const sender = messageSender(header.slice(0, contentAt));
   const taskId = BACKGROUND_TASK_FINISHED.exec(header.slice(contentAt + " content=".length))?.[1];
   return taskId !== undefined && taskId === sender ? taskId : undefined;
 }
