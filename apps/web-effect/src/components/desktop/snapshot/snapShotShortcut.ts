@@ -81,6 +81,7 @@ export type RecorderStep =
   | { readonly _tag: "Cancel" }
   | { readonly _tag: "Hold"; readonly held: ReadonlyArray<string> }
   | { readonly _tag: "NeedsKey" }
+  | { readonly _tag: "NeedsModifier" }
   | { readonly _tag: "Record"; readonly shortcut: SnapShotShortcut };
 
 export function recorderStep(
@@ -103,7 +104,7 @@ export function recorderStep(
     };
   }
   // A global shortcut without a modifier would take that key from every app.
-  if (!press.meta && !press.ctrl && !press.alt && !press.shift) return { _tag: "Ignore" };
+  if (!press.meta && !press.ctrl && !press.alt && !press.shift) return { _tag: "NeedsModifier" };
   const input = keybindingFromKeyPress(press, platform);
   const shortcut = input === null ? null : parseKeybindingShortcut(input);
   return shortcut === null ? { _tag: "Ignore" } : { _tag: "Record", shortcut };

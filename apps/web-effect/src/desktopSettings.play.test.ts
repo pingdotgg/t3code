@@ -256,6 +256,46 @@ it.effect("the shortcut recorder checks a new shortcut with the desktop before s
   );
 });
 
+it.effect("the shortcut recorder hints at a plain key and stops on a second press (#58557)", () => {
+  const calls: Array<string> = [];
+  const bridge: Partial<DesktopBridge> = {
+    getSnapShotState: async () => ({
+      mode: "direct",
+      shortcut: { kind: "both-shift-keys" },
+      shortcutRegistered: true,
+      shortcutMessage: null,
+      message: null,
+    }),
+    onSnapShotEvent: () => () => undefined,
+    setSnapShotShortcutSuppressed: async (suppressed) => {
+      calls.push(`suppress ${suppressed}`);
+    },
+  };
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SnapShotHarness, {});
+    const recorder = HtmlLocator.role("button", { name: /^Record snapshot shortcut/ });
+    yield* play.click(recorder);
+    yield* play.keydown(recorder, "a");
+    yield* play
+      .expect(Locator.text("Try a shortcut such as Ctrl+Shift+2."))
+      .toHaveAttribute("role", "status");
+    yield* play.click(recorder);
+    yield* play.expect(Locator.attr("data-keybinding-capture")).toHaveCount(0);
+    yield* play.expect(Locator.text("Try a shortcut such as Ctrl+Shift+2.")).toBeAbsent();
+    assert.deepStrictEqual(calls, ["suppress true", "suppress false"]);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/settings/snapshots" },
+        Layer.mergeAll(
+          SettingsCoreApiFixtures.makeMemory({ client: { snapShotEnabled: true } }),
+          SnapShots.layerFor(DesktopHostFixtures.fakeDesktopBridge(bridge)),
+        ),
+      ),
+    ),
+  );
+});
+
 const NetworkAccessHarness = Html.component({
   name: "NetworkAccessHarness",
   model: Schema.Null,

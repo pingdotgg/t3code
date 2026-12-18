@@ -9,7 +9,13 @@ import type { M } from "gt-i18n";
 
 import { Button } from "../../../ui/index.ts";
 import { currentPlatform } from "../../settings/CoreKeybindingsLogic.ts";
-import { type H, Message, type Model, type RecorderTarget } from "./snapShotModel.ts";
+import {
+  type H,
+  Message,
+  type Model,
+  type RecorderTarget,
+  recordingStatusText,
+} from "./snapShotModel.ts";
 import { MountPierreDiff } from "../../../lib/pierreDiff.ts";
 import { formatSnapShotShortcutLabel } from "./snapShotShortcut.ts";
 
@@ -114,12 +120,11 @@ export function CaptureShortcutConfig(
           }),
         )
       : null,
-    model.recording === "config"
-      ? text("text-xs text-muted-foreground", m(msg("Press your shortcut. Esc cancels."))).attr(
-          "role",
-          "status",
-        )
-      : null,
+    // Always drawn, so screen readers hear a hint from the first press.
+    h.p
+      .attr("role", "status")
+      .class(model.recording === "config" ? "text-xs text-muted-foreground" : "sr-only")
+      .children(model.recording === "config" ? recordingStatusText(model, m) : null),
     result !== null
       ? text(
           "",
