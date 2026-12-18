@@ -191,7 +191,7 @@ function UserFileCard({
     gt({ context: "file type badge when the name has no extension" })`File`;
   const identity = (
     <>
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-background/60">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-background/60">
         <PierreEntryIcon pathValue={file.name} kind="file" theme={ctx.resolvedTheme} />
       </span>
       <span className="min-w-0 flex-1">
@@ -345,7 +345,7 @@ function UserVideoAttachment({
           "flex aspect-[4/3] w-full items-center justify-center bg-black px-2 py-3 text-center text-2xs text-white/70",
           standalone
             ? cn(MEDIA_EDGE_CLASS_NAME, "rounded-2xl", cornerClassName)
-            : "rounded-lg border border-border/80",
+            : "rounded-xl border border-border/50",
         )}
       >
         {file.name}
@@ -368,11 +368,11 @@ function UserVideoAttachment({
       className="block aspect-[4/3] w-full"
       videoClassName={cn(
         "aspect-auto size-full",
-        !standalone && "rounded-lg border border-border/80",
+        !standalone && "rounded-xl border border-border/50",
       )}
       stateClassName={cn(
         "aspect-auto min-h-full bg-black text-white",
-        !standalone && "rounded-lg border border-border/80",
+        !standalone && "rounded-xl border border-border/50",
       )}
       onRetry={asset ? refreshAssetUrl : undefined}
       actionsSource={asset ? { kind: "video", name: file.name, src, asset } : undefined}
@@ -988,7 +988,7 @@ function UserTimelineRow({
                       )
                     : standaloneMedia
                       ? cn(MEDIA_EDGE_CLASS_NAME, "aspect-[4/3] overflow-hidden rounded-2xl")
-                      : "aspect-[4/3] overflow-hidden rounded-lg border border-border/80",
+                      : "aspect-[4/3] overflow-hidden rounded-xl border border-border/50",
             )}
           >
             {image.previewUrl ? (
@@ -1191,7 +1191,7 @@ function UserTimelineRow({
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
             : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
-          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
+          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "px-3.5 py-2.5",
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""

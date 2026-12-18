@@ -133,44 +133,44 @@ describe("Cue theme", () => {
     expect(themeAllowsSidebarArtwork(CUE_THEME.id)).toBe(false);
   });
 
-  it("keeps the Warm Linen & Botanical Jade light and Anti-Halation Charcoal & Sage Jade dark surfaces", () => {
+  it("keeps the Calm Paper Linen & Botanical Jade light and Deep Velvet Charcoal & Sage Jade dark surfaces", () => {
     const light = CUE_THEME.colors;
     const dark = CUE_THEME.variants!.dark!;
     const expectations = [
       [
         light,
         {
-          canvas: "#ede9e1",
-          sidebar: "#e1dcd2",
-          surface: "#f8f5ef",
-          sidebarRowHover: "#d8d3c8",
-          sidebarRowSelected: "#c5d0c7",
+          canvas: "#f1eee8",
+          sidebar: "#e7e3db",
+          surface: "#faf8f4",
+          sidebarRowHover: "#ded9cf",
+          sidebarRowSelected: "#ced8d0",
           codeBackground: "#f5f2ec",
-          border: "#dcd6cb",
-          input: "#d0cabf",
-          text: "#232a26",
-          mutedForeground: "#58625c",
+          border: "#e2ddd3",
+          input: "#d5cfc4",
+          text: "#1b221e",
+          mutedForeground: "#555f59",
           messageAction: "#17604c",
-          messageSurface: "#d9e0d8",
+          messageSurface: "#dfe7e0",
         },
       ],
       [
         dark,
         {
-          canvas: "#212224",
-          sidebar: "#1c1c1f",
-          surface: "#2a2b2e",
-          surfaceRaised: "#2d2e32",
-          surfaceOverlay: "#323337",
-          border: "#2f3034",
-          muted: "#303135",
-          sidebarBorder: "#2b2c30",
-          sidebarRowHover: "#27282b",
-          sidebarRowSelected: "#2f3a37",
-          codeBackground: "#1c1c1f",
-          text: "#d8dadf",
+          canvas: "#1b1c1f",
+          sidebar: "#16171a",
+          surface: "#242529",
+          surfaceRaised: "#28292e",
+          surfaceOverlay: "#2d2f35",
+          border: "#2c2e33",
+          muted: "#2b2d32",
+          sidebarBorder: "#25262b",
+          sidebarRowHover: "#222328",
+          sidebarRowSelected: "#293632",
+          codeBackground: "#16171a",
+          text: "#e4e6eb",
           messageAction: "#74b8a1",
-          sidebarMutedForeground: "#a3a7af",
+          sidebarMutedForeground: "#9ea3ad",
         },
       ],
     ] as const;

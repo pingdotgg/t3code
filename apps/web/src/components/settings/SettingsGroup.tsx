@@ -18,7 +18,7 @@ export function SettingsGroup({
       className={cn(
         "relative overflow-visible text-foreground",
         variant === "grouped"
-          ? "rounded-2xl border border-border/50 bg-card/75 shadow-xs/5"
+          ? "rounded-2xl border border-border/45 bg-card shadow-xs dark:border-border/60"
           : "space-y-1",
         variant === "grouped" &&
           divided &&

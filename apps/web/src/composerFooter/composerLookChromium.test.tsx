@@ -491,7 +491,8 @@ describe.skipIf(browser === null)("composer colors follow the theme", () => {
     expectRgbaClose(light.card, rgbaOf(cueLight.surface, Math.round(0.8 * 255)));
     expect(light.cardBackdropFilter).toContain("blur(12px)");
     expect(light.cardBackdropFilter).toContain("saturate(1.14)");
-    expect(light.cardShadow).toContain("rgba(31, 42, 36, 0.04) 0px 4px 14.4px 0px");
+    expect(light.cardShadow).toContain("rgba(27, 34, 30, 0.05) 0px 2px 10px -2px");
+    expect(light.cardShadow).toContain("rgba(27, 34, 30, 0.08) 0px 8px 24px -12px");
     expectRgbaClose(light.send, rgbaOf(cueLight.messageAction));
     expectRgbaClose(light.sendIdle, rgbaOf(cueLight.placeholder));
     expectRgbaClose(light.sendForeground, rgbaOf(cueLight.messageActionForeground));
@@ -593,7 +594,7 @@ describe.skipIf(browser === null)("composer colors follow the theme", () => {
       expect(glass.listAlpha).toBe(0);
       expect(glass.backdropFilter).toContain("blur(28px)");
       expect(glass.backdropFilter).toContain("saturate(1.6)");
-      expect(glass.borderRadius).toBe(theme.id === CUE_THEME.id ? "18px" : "16px");
+      expect(glass.borderRadius).toBe(theme.id === CUE_THEME.id ? "20px" : "16px");
       expect(glass.translate).toBe("0px -4px");
     }
 

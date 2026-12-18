@@ -40,12 +40,14 @@
   }
 }
 
-/* Cue semantic tokens (Warm Linen & Botanical Jade light, Anti-Halation Charcoal & Sage Jade dark).
+/* Cue semantic tokens (Calm Paper Linen & Botanical Jade light, Deep Velvet Charcoal & Sage Jade dark).
  * Palette roles alias packages/shared/src/cueTheme.ts so the theme editor stays
  * the one place to change them; the rest are set per mode below. */
 html[data-theme-id="cue"] {
-  --radius: 0.625rem;
-  --control-radius: 0.625rem;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  --radius: 0.75rem;
+  --control-radius: 0.6875rem;
   --bg-canvas: var(--app-theme-canvas);
   --bg-sidebar: var(--app-theme-sidebar);
   --bg-elevated: var(--app-theme-surface);
@@ -71,8 +73,8 @@ html[data-theme-id="cue"] {
 }
 
 html[data-theme-id="cue"]:not(.dark) {
-  --sidebar-divider: color-mix(in srgb, var(--text-primary) 6%, transparent);
-  --bg-right-panel: #e1dcd2;
+  --sidebar-divider: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  --bg-right-panel: #e7e3db;
   --status-active: #2a5984;
   --status-done: #326134;
   --link: #29557f;
@@ -86,7 +88,7 @@ html[data-theme-id="cue"]:not(.dark) {
 }
 
 html[data-theme-id="cue"].dark {
-  --bg-right-panel: #1c1c1f;
+  --bg-right-panel: #16171a;
   --status-active: #85aedb;
   --status-done: #93c08c;
   --link: #95b9e2;
@@ -95,7 +97,7 @@ html[data-theme-id="cue"].dark {
   --scrollbar-thumb-hover: #5c5f68;
 
   /* In dark, white is soft anti-halation off-white ink. */
-  --color-white: #d8dadf;
+  --color-white: #e4e6eb;
   --color-black: var(--bg-sidebar);
 }
 
@@ -140,7 +142,7 @@ html[data-theme-id="cue"] [data-side-panel] {
  * the raised surface. Explicit dark overrides match `:root`'s `@variant dark`
  * specificity so the accent send button is not shadowed in dark mode. */
 html[data-theme-id="cue"] {
-  --composer-shadow: 0 4px 14.4px rgb(31 42 36 / 4%);
+  --composer-shadow: 0 2px 10px -2px rgb(27 34 30 / 5%), 0 8px 24px -12px rgb(27 34 30 / 8%);
   --composer-send: var(--accent-primary);
   --composer-send-idle: var(--text-muted);
   --composer-send-foreground: var(--accent-on-primary);
@@ -162,6 +164,17 @@ html[data-theme-id="cue"] {
   & .chat-markdown.text-sm {
     line-height: 1.6;
   }
+  & [data-timeline-row-id] .chat-markdown {
+    & :is(h1, h2, h3) {
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--foreground);
+    }
+    & :not(pre) > code {
+      border-radius: 0.375rem;
+      padding: 0.12em 0.42em;
+    }
+  }
   & [data-timeline-row-id] .chat-markdown.text-sm {
     font-size: 0.9375rem;
 
@@ -174,6 +187,14 @@ html[data-theme-id="cue"] {
   }
   & .chat-markdown :not(pre) > code {
     font-size: 0.9em;
+  }
+  & :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock,
+  & .chat-markdown pre {
+    border-radius: var(--radius-xl);
+    border-color: color-mix(in srgb, var(--foreground) 7%, transparent);
+  }
+  & :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock pre {
+    border-radius: 0;
   }
 }
 
@@ -198,9 +219,9 @@ html[data-theme-id="cue"] {
   --sidebar-icon-color: var(--sidebar-text-muted);
 
   @variant dark {
-    --sidebar-foreground: rgb(216 218 223 / 96%);
-    --sidebar-muted-foreground: rgb(216 218 223 / 78%);
-    --sidebar-icon-color: rgb(216 218 223 / 70%);
+    --sidebar-foreground: rgb(228 230 235 / 96%);
+    --sidebar-muted-foreground: rgb(228 230 235 / 78%);
+    --sidebar-icon-color: rgb(228 230 235 / 70%);
   }
 }
 
@@ -232,12 +253,12 @@ html.electron[data-cue-sidebar-vibrancy][data-theme-id="cue"] [data-app-sidebar]
   border-color: var(--sidebar-divider);
 
   @variant dark {
-    --sidebar-border: rgb(216 218 223 / 10%);
-    --sidebar-row-hover: rgb(216 218 223 / 6%);
+    --sidebar-border: rgb(228 230 235 / 10%);
+    --sidebar-row-hover: rgb(228 230 235 / 6%);
     --sidebar-row-active: rgb(116 184 161 / 18%);
     --sidebar-row-selected: rgb(116 184 161 / 18%);
-    --sidebar-control-surface: rgb(216 218 223 / 6%);
-    border-color: rgb(216 218 223 / 8%);
+    --sidebar-control-surface: rgb(228 230 235 / 6%);
+    border-color: rgb(228 230 235 / 8%);
   }
 }
 
@@ -344,8 +365,8 @@ html[data-theme-id="cue"]:not(.dark)
     .shadow-none
   ) {
   box-shadow:
-    0 10px 28px -12px rgb(35 42 38 / 14%),
-    0 2px 6px -2px rgb(35 42 38 / 6%);
+    0 1px 2px rgb(27 34 30 / 4%),
+    0 12px 32px -14px rgb(27 34 30 / 13%);
 }
 
 /* Composer docked model picker: frosted glass drop-up matching the sidebar's
