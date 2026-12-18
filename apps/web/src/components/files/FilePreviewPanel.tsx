@@ -1951,6 +1951,11 @@ function FilePreviewPanelContent({
               onPress={() => {
                 const pressed = !rendered;
                 setRenderedPreferred(pressed);
+                if (pressed && relativePath !== null && attachment === undefined) {
+                  useRightPanelStore
+                    .getState()
+                    .settleFileReveal(threadRef, relativePath, revealRequestId);
+                }
                 setHandledReveal(
                   pressed && relativePath !== null
                     ? { path: relativePath, requestId: revealRequestId }
