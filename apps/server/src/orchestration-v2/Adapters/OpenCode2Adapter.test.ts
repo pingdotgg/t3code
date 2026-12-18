@@ -1786,6 +1786,28 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("shows the reason a permission request gives on the approval card", () =>
+    Effect.gen(function* () {
+      const reason = "Pushes to a remote, and the conversation never asked for a push.";
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          ev("permission.asked", { ...shellAsk, message: reason }),
+          ...permReply(shellAsk.id),
+        ],
+        { supervised: true },
+      );
+      const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+      const r = yield* turn.awaitRequest();
+      const shown = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "approval_request",
+      );
+      assert.deepInclude(shown.turnItem, { prompt: "echo FIRST", reason });
+      yield* turn.respond({ requestId: r.id, decision: "accept" });
+    }),
+  );
+
   it.effect(
     "cancels unsupported forms, routes subagent approvals, and keeps session-scoped allows in rules",
     () =>
