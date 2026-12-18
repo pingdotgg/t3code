@@ -10,7 +10,7 @@
     "packages/client-runtime/src/state/threadListLayout.ts": ["exports"],
   },
   // These executables are supplied by the OS or installed separately from npm.
-  "ignoreBinaries": ["eas", "file", "mkfifo", "pkill", "pkg-config", "plutil", "sips"],
+  "ignoreBinaries": ["eas", "file", "pkg-config", "sips"],
   "workspaces": {
     ".": {
       // Keep vendored reference repositories outside the root project.
@@ -127,8 +127,7 @@
     },
     "apps/marketing": {
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
-      // The build task in vite.config.ts depends on @t3tools/docs#build and copies its output.
-      "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
+      "ignoreDependencies": ["@astrojs/check"],
     },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
@@ -164,7 +163,6 @@
         "scripts/install.ts",
         "scripts/install-ci.ts",
         "src/runHook.ts",
-        "src/flush.ts",
         "src/nativeRunHook.js",
         "src/preload.mjs",
       ],

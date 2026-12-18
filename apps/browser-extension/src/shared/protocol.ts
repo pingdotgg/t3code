@@ -140,5 +140,3 @@ export type ServerMessage =
   | ViewerStateMessage
   | { readonly type: "bridge.turn"; readonly threadId: string; readonly active: boolean }
   | { readonly type: "bridge.ping" };
-
-export const MAX_BRIDGE_MESSAGE_BYTES = 8 * 1024 * 1024;

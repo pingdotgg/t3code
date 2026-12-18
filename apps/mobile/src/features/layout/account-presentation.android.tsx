@@ -1,4 +1,3 @@
-import { Atom } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
 
 import { rootNavigationRef } from "../../lib/rootNavigation";
@@ -9,8 +8,6 @@ import { hasCloudPublicConfig } from "../cloud/publicConfig";
 export function openAccount() {
   rootNavigationRef.navigate("SettingsAuth");
 }
-
-export const accountSheetPresentedAtom = Atom.make(false);
 
 export function AccountSheetHost() {
   return null;
