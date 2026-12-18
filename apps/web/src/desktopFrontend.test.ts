@@ -8,6 +8,7 @@ import {
   DESKTOP_FRONTEND_HEADER,
   DESKTOP_FRONTEND_KEY,
   DESKTOP_FRONTEND_PROOF,
+  DESKTOP_FRONTEND_VERSION_EVENT,
   DESKTOP_FRONTEND_WATCH_PATH,
   desktopViteClient,
   frontendProof,
@@ -84,6 +85,37 @@ it.each([
       const rewritten = desktopViteClient(client.toString(), target);
       expect(rewritten).toContain(`new URL("${target.href}")`);
       expect(rewritten).toContain("const directSocketHost = socketHost;");
+      // Rolldown starts a new client session on every reconnect, so bundled dev keeps Vite's reload.
+      expect(rewritten.includes("desktopResuming = true")).toBe(!bundledDev);
+
+      const messages: Array<{ type: string; event?: string; data?: unknown }> = [];
+      const waiters: Array<() => void> = [];
+      const next = async () => {
+        if (!messages.length) await new Promise<void>((resolve) => waiters.push(resolve));
+        return messages.shift();
+      };
+      const socket = new WebSocket(
+        `${origin.replace("http", "ws")}?token=${server.config.webSocketToken}`,
+        "vite-hmr",
+      );
+      socket.addEventListener("message", ({ data }) => {
+        messages.push(JSON.parse(String(data)));
+        waiters.shift()?.();
+      });
+      try {
+        const version = (data: number) => ({
+          type: "custom",
+          event: DESKTOP_FRONTEND_VERSION_EVENT,
+          data,
+        });
+        expect(await next()).toEqual(version(0));
+        expect(await next()).toEqual({ type: "connected" });
+        server.environments.client.hot.send({ type: "full-reload", path: "*" });
+        expect(await next()).toEqual({ type: "full-reload", path: "*" });
+        expect(await next()).toEqual(version(1));
+      } finally {
+        socket.close();
+      }
       // Bundled dev builds in the background and reads its state when done. Closing mid-read
       // rejects that unawaited read ("Failed to get bundle state"), so let the first build finish.
       const bundled = server.environments.client.bundledDev;

@@ -119,7 +119,7 @@ const make = Effect.gen(function* () {
 
   // The watch can drop without Vite restarting. Only a new signed instance or
   // an unavailable document needs a reload here: if the HMR socket dropped too,
-  // Vite's client reloads itself, since the server replays no missed updates.
+  // Vite's client reloads itself when it missed updates (see desktopViteClient).
   // Untraced: it lives as long as the frontend; each reconnect gets its own span.
   const follow = Effect.fnUntraced(function* (opened: Opened) {
     let next = opened;
