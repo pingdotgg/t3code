@@ -24,6 +24,46 @@ describe("mapCloudSessionTokenError", () => {
     });
     expect(error).toMatchObject({ reason, httpStatus: status, hop: "relay" });
   });
+
+  it("maps local keychain storage failures to device hop and fetch timeouts to relay timeout", () => {
+    const storageError = mapCloudSessionTokenError({
+      message: "Timed out obtaining the T3 Connect session token (storage).",
+      cause: {
+        stage: "storage",
+        message: "Timed out during Clerk token storage getItem after 3500ms",
+      },
+    });
+    expect(storageError).toMatchObject({
+      _tag: "ConnectionTransientError",
+      reason: "timeout",
+      hop: "device",
+    });
+
+    const rawIpcStorageError = mapCloudSessionTokenError({
+      message: "Could not obtain the T3 Connect session token.",
+      cause: new Error(
+        "Error invoking remote method 'clerk:token-cache:get': Error: Timed out during Clerk token storage getItem after 3500ms.",
+      ),
+    });
+    expect(rawIpcStorageError).toMatchObject({
+      _tag: "ConnectionTransientError",
+      reason: "timeout",
+      hop: "device",
+    });
+
+    const timeoutError = mapCloudSessionTokenError({
+      message: "Timed out obtaining the T3 Connect session token (timeout).",
+      cause: {
+        stage: "timeout",
+        message: "Clerk session token request timed out after 10000ms",
+      },
+    });
+    expect(timeoutError).toMatchObject({
+      _tag: "ConnectionTransientError",
+      reason: "timeout",
+      hop: "relay",
+    });
+  });
 });
 
 describe("mapManagedRelayError", () => {

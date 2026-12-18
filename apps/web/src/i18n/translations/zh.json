@@ -2758,6 +2758,7 @@
   "5f452876d6f22e93": "无法创建中继 token 的 DPoP 证明。",
   "5ccb5d6ac62fb4c4": "无法创建中继请求的 DPoP 证明。",
   "6901989f53524711": "无法获取 T3 Connect 登录 token。",
+  "533dc4383434bc67": ["获取 T3 Connect 登录 token 超时（", ["detail"], "）。"],
   "33a1468c910c1c59": "获取 T3 Connect 登录 token 超时。",
   "8d8c6560ae7c6983": "T3 Connect 登录 token 不可用。",
   "5dcd1920bf4390e5": "请先登录 T3 Connect，再注销环境。",

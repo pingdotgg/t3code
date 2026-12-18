@@ -243,4 +243,187 @@ describe("createManagedRelayQueryManager", () => {
       expect(readClerkToken).toHaveBeenCalledTimes(2);
     }),
   );
+
+  it.effect(
+    "uses monotonic time so a backward wall-clock jump does not rejoin a timed-out token read",
+    () =>
+      Effect.gen(function* () {
+        const token = clerkToken(4_102_444_800);
+        let wallTimeMs = 1_000_000;
+        const readClerkToken = vi
+          .fn<() => Promise<string | null>>()
+          .mockReturnValueOnce(new Promise(() => {}))
+          .mockResolvedValue(token);
+        const session = createManagedRelaySession({ accountId: "account-1", readClerkToken });
+
+        const baseClock = yield* Clock.Clock;
+        const jitterClock: Clock.Clock = {
+          ...baseClock,
+          currentTimeMillisUnsafe: () => wallTimeMs,
+          currentTimeMillis: Effect.sync(() => wallTimeMs),
+        };
+
+        const fiber = yield* session
+          .readClerkToken()
+          .pipe(Effect.provideService(Clock.Clock, jitterClock), Effect.forkChild);
+        yield* Effect.yieldNow;
+        expect(readClerkToken).toHaveBeenCalledTimes(1);
+
+        // Simulate an NTP step backwards right before the 4 s timeout fires.
+        wallTimeMs = 990_000;
+        yield* TestClock.adjust("4 seconds");
+        expect(yield* Fiber.join(fiber)).toBe(token);
+        expect(readClerkToken).toHaveBeenCalledTimes(2);
+      }),
+  );
+
+  it.effect(
+    "waits only the remaining budget of a stalled background renewal instead of a full extra 4 seconds",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(100_000);
+        const firstToken = clerkToken(107); // 7 s remaining: valid (>5 s), inside 30 s renewal window.
+        const secondToken = clerkToken(400);
+        const readClerkToken = vi
+          .fn<() => Promise<string | null>>()
+          .mockResolvedValueOnce(firstToken)
+          .mockReturnValueOnce(new Promise(() => {}))
+          .mockResolvedValueOnce(secondToken);
+        const session = createManagedRelaySession({ accountId: "account-1", readClerkToken });
+
+        expect(yield* session.readClerkToken()).toBe(firstToken);
+        expect(readClerkToken).toHaveBeenCalledTimes(1);
+
+        // Triggers the background renewal at t=100s while returning the still-valid cached token.
+        expect(yield* session.readClerkToken()).toBe(firstToken);
+        expect(readClerkToken).toHaveBeenCalledTimes(2);
+
+        // Advance 2.5 s: cached token now has 4.5 s left (<=5 s skew), so caller must wait for renewal.
+        yield* TestClock.adjust("2500 millis");
+        const fiber = yield* session.readClerkToken().pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        expect(readClerkToken).toHaveBeenCalledTimes(2);
+
+        // Only 1.5 s remain on the background renewal's 4 s monotonic budget.
+        yield* TestClock.adjust("1499 millis");
+        expect(readClerkToken).toHaveBeenCalledTimes(2);
+
+        yield* TestClock.adjust("1 millis");
+        expect(yield* Fiber.join(fiber)).toBe(secondToken);
+        expect(readClerkToken).toHaveBeenCalledTimes(3);
+      }),
+  );
+
+  it.effect(
+    "caps concurrent unsettled token reads to prevent orphan retry storms and resolves when an earlier read succeeds",
+    () =>
+      Effect.gen(function* () {
+        const firstPending = Promise.withResolvers<string | null>();
+        const secondPending = Promise.withResolvers<string | null>();
+        const readClerkToken = vi
+          .fn<() => Promise<string | null>>()
+          .mockReturnValueOnce(firstPending.promise)
+          .mockReturnValueOnce(secondPending.promise)
+          .mockResolvedValue(clerkToken(4_102_444_800));
+        const session = createManagedRelaySession({ accountId: "account-1", readClerkToken });
+
+        const firstCall = yield* session.readClerkToken().pipe(Effect.flip, Effect.forkChild);
+        yield* TestClock.adjust("4 seconds");
+        expect(readClerkToken).toHaveBeenCalledTimes(2);
+        // Attempt 3 hits the cap of 2 unsettled reads and waits on them instead of spawning a 3rd.
+        yield* TestClock.adjust("8 seconds");
+        const timeoutError = yield* Fiber.join(firstCall);
+        expect(timeoutError).toBeInstanceOf(ManagedRelaySessionError);
+        expect(readClerkToken).toHaveBeenCalledTimes(2);
+
+        // A later caller while both reads are still unsettled also does not spawn more orphans,
+        // and immediately resolves when the first read finally answers.
+        const recoveredToken = clerkToken(4_102_444_800);
+        const secondCall = yield* session.readClerkToken().pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        expect(readClerkToken).toHaveBeenCalledTimes(2);
+
+        firstPending.resolve(recoveredToken);
+        expect(yield* Fiber.join(secondCall)).toBe(recoveredToken);
+        expect(readClerkToken).toHaveBeenCalledTimes(2);
+      }),
+  );
+
+  it.effect(
+    "limits concurrent reads to 1 on HTTP 429 and surfaces the last observed failure on timeout",
+    () =>
+      Effect.gen(function* () {
+        let observedFailure: {
+          readonly stage: "http";
+          readonly status: number;
+          readonly retryAfterSeconds: number;
+          readonly message: string;
+        } | null = null;
+        const firstRead = Promise.withResolvers<string | null>();
+        const readClerkToken = vi.fn<() => Promise<string | null>>(() => {
+          observedFailure = {
+            stage: "http",
+            status: 429,
+            retryAfterSeconds: 20,
+            message: "HTTP 429 (retry after 20s)",
+          };
+          return firstRead.promise;
+        });
+        const session = createManagedRelaySession({
+          accountId: "account-1",
+          readClerkToken,
+          lastClerkTokenFailure: () => observedFailure,
+        });
+
+        const fiber = yield* session.readClerkToken().pipe(Effect.flip, Effect.forkChild);
+        yield* TestClock.adjust("12 seconds");
+        const error = yield* Fiber.join(fiber);
+
+        expect(readClerkToken).toHaveBeenCalledTimes(1);
+        expect(error).toBeInstanceOf(ManagedRelaySessionError);
+        expect(error.message).toBe(
+          "Timed out obtaining the T3 Connect session token (HTTP 429 (retry after 20s)).",
+        );
+        expect(error.cause).toEqual(observedFailure);
+
+        // Once the failed read settles, a brand-new read that hangs silently must not blame
+        // the stale failure object from the previous batch.
+        firstRead.reject(new Error("exhausted"));
+        yield* Effect.yieldNow;
+        readClerkToken.mockImplementation(() => new Promise(() => {}));
+        const nextFiber = yield* session.readClerkToken().pipe(Effect.flip, Effect.forkChild);
+        yield* TestClock.adjust("12 seconds");
+        const nextError = yield* Fiber.join(nextFiber);
+        expect(nextError.message).toBe("Timed out obtaining the T3 Connect session token.");
+        expect(nextError.cause).toBeUndefined();
+      }),
+  );
+
+  it.effect("limits concurrent reads to 1 when desktop keychain token storage times out", () =>
+    Effect.gen(function* () {
+      let observedFailure: {
+        readonly stage: "storage";
+        readonly message: string;
+      } | null = null;
+      const readClerkToken = vi.fn<() => Promise<string | null>>(() => {
+        observedFailure = {
+          stage: "storage",
+          message: "Timed out during Clerk token storage getItem after 3500ms",
+        };
+        return new Promise(() => {});
+      });
+      const session = createManagedRelaySession({
+        accountId: "account-1",
+        readClerkToken,
+        lastClerkTokenFailure: () => observedFailure,
+      });
+
+      const fiber = yield* session.readClerkToken().pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("12 seconds");
+      const error = yield* Fiber.join(fiber);
+
+      expect(readClerkToken).toHaveBeenCalledTimes(1);
+      expect(error.cause).toEqual(observedFailure);
+    }),
+  );
 });

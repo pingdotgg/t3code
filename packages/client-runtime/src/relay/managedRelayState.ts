@@ -6,6 +6,7 @@ import { hostKeyThumbprint, hostRequestCode } from "@t3tools/shared/hostRequest"
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -13,6 +14,11 @@ import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { findErrorTraceId } from "../errors/errorTrace.ts";
+import {
+  classifyClerkTokenFailure,
+  formatClerkTokenFailureDetail,
+  type ClerkTokenFailureInfo,
+} from "./clerkTokenObserver.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import { relayProtectedErrorText } from "./errorPresentation.ts";
 
@@ -30,7 +36,13 @@ const CLERK_TOKEN_RENEWAL_SKEW_MS = 30_000;
 // retry and longer before each next one. A fresh request usually answers at
 // once, so a slow read is replaced instead of waited out.
 const CLERK_TOKEN_READ_TIMEOUT_MS = 4_000;
+const CLERK_TOKEN_READ_TIMEOUT_NANOS = BigInt(CLERK_TOKEN_READ_TIMEOUT_MS) * 1_000_000n;
 const CLERK_TOKEN_READ_ATTEMPTS = 3;
+// Clerk's getToken() runs an un-cancellable 8-retry loop (~160 s) on network,
+// 5xx, and 429 failures. Cap concurrent unsettled reads so repeated timeouts
+// cannot accumulate an orphan retry storm.
+const MAX_IN_FLIGHT_CLERK_TOKEN_READS = 2;
+const MIN_TOKEN_WAIT_NANOS = 1_000_000n;
 const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
 
 export interface ManagedRelaySession {
@@ -41,11 +53,16 @@ export interface ManagedRelaySession {
 export interface ManagedRelaySessionInput {
   readonly accountId: string;
   readonly readClerkToken: () => Promise<string | null>;
+  /**
+   * Optional observer returning the latest underlying failure seen while an
+   * in-flight token fetch is still retrying inside Clerk.
+   */
+  readonly lastClerkTokenFailure?: () => ClerkTokenFailureInfo | null;
 }
 
 interface ManagedRelaySessionControl {
   readonly updateReadClerkToken: (
-    readClerkToken: ManagedRelaySessionInput["readClerkToken"],
+    input: Pick<ManagedRelaySessionInput, "readClerkToken" | "lastClerkTokenFailure">,
   ) => void;
 }
 
@@ -84,62 +101,251 @@ export const managedRelaySessionAtom = Atom.make<ManagedRelaySession | null>(nul
 
 const managedRelaySessionControls = new WeakMap<ManagedRelaySession, ManagedRelaySessionControl>();
 
+interface PendingTokenRead {
+  readonly operation: Promise<string | null>;
+  readonly startedAtNanos: bigint;
+  timedOut: boolean;
+}
+
 export function createManagedRelaySession(input: ManagedRelaySessionInput): ManagedRelaySession {
   let cachedToken: { readonly token: string; readonly expiresAtMillis: number } | null = null;
-  let pendingToken: {
-    readonly operation: Promise<string | null>;
-    readonly startedAtMillis: number;
-  } | null = null;
+  let pendingToken: PendingTokenRead | null = null;
+  const inFlightReads = new Set<PendingTokenRead>();
+  const successListeners = new Set<(token: string) => void>();
   let readClerkToken = input.readClerkToken;
+  let lastClerkTokenFailure = input.lastClerkTokenFailure;
   let tokenProviderGeneration = 0;
+  let lastRejectedCause: unknown = undefined;
+  let staleObservedFailure: ClerkTokenFailureInfo | null = null;
 
-  // Concurrent readers share one Clerk token request. A read that outlived its
-  // timeout is left running, since it still fills the cache, but later readers
-  // start a fresh one instead of joining it.
-  const startClerkTokenRead = (nowMillis: number): Promise<string | null> => {
-    if (pendingToken && nowMillis - pendingToken.startedAtMillis < CLERK_TOKEN_READ_TIMEOUT_MS) {
-      return pendingToken.operation;
-    }
-    const operationGeneration = tokenProviderGeneration;
-    const operation = readClerkToken().then((token) => {
-      if (operationGeneration !== tokenProviderGeneration) {
-        return token;
-      }
-      if (!token) {
-        cachedToken = null;
-        return null;
-      }
-      const expiresAtSeconds = Effect.runSync(
-        decodeRelayJwt(token).pipe(
-          Effect.map((claims) => claims.exp),
-          Effect.orElseSucceed(() => undefined),
-        ),
-      );
-      cachedToken =
-        typeof expiresAtSeconds === "number"
-          ? { token, expiresAtMillis: expiresAtSeconds * 1_000 }
-          : null;
-      return token;
-    });
-    const pending = { operation, startedAtMillis: nowMillis };
-    pendingToken = pending;
-    const clearPending = () => {
-      if (pendingToken === pending) pendingToken = null;
-    };
-    operation.then(clearPending, clearPending);
-    return operation;
+  const getFreshObservedFailure = (): ClerkTokenFailureInfo | null => {
+    const observed = lastClerkTokenFailure?.() ?? null;
+    return observed !== null && observed !== staleObservedFailure ? observed : null;
   };
 
-  const readCachedClerkToken = async (nowMillis: number): Promise<string | null> => {
-    if (cachedToken && cachedToken.expiresAtMillis > nowMillis + CLERK_TOKEN_EXPIRY_SKEW_MS) {
-      if (cachedToken.expiresAtMillis - nowMillis <= CLERK_TOKEN_RENEWAL_SKEW_MS) {
-        // Silently renew before expiry; a slow Clerk read must not stall callers
-        // while the cached token still has enough lifetime to survive transit.
-        void startClerkTokenRead(nowMillis).catch(() => undefined);
-      }
-      return cachedToken.token;
+  const resolveTimeoutFailure = (): ClerkTokenFailureInfo | null => {
+    const observed = getFreshObservedFailure();
+    if (observed !== null) return observed;
+    if (lastRejectedCause !== undefined) {
+      return classifyClerkTokenFailure(lastRejectedCause);
     }
-    return await startClerkTokenRead(nowMillis);
+    return null;
+  };
+
+  const currentMaxInFlightReads = (): number => {
+    const failure = getFreshObservedFailure();
+    return failure?.status === 429 || failure?.stage === "storage"
+      ? 1
+      : MAX_IN_FLIGHT_CLERK_TOKEN_READS;
+  };
+
+  const isJoinablePending = (
+    read: PendingTokenRead | null,
+    nowNanos: bigint,
+  ): read is PendingTokenRead =>
+    read !== null &&
+    !read.timedOut &&
+    nowNanos - read.startedAtNanos < CLERK_TOKEN_READ_TIMEOUT_NANOS;
+
+  // Concurrent readers share one Clerk token request. A read that outlived its
+  // monotonic timeout is left running, since it still fills the cache, while
+  // concurrent unsettled reads stay capped so retries cannot snowball.
+  const beginTokenRead = (nowNanos: bigint): PendingTokenRead => {
+    if (inFlightReads.size === 0) {
+      lastRejectedCause = undefined;
+      staleObservedFailure = lastClerkTokenFailure?.() ?? null;
+    }
+    const operationGeneration = tokenProviderGeneration;
+    let rawOperation: Promise<string | null>;
+    try {
+      rawOperation = Promise.resolve(readClerkToken());
+    } catch (error) {
+      rawOperation = Promise.reject(error);
+    }
+    let pending!: PendingTokenRead;
+    const clearPending = () => {
+      inFlightReads.delete(pending);
+      if (pendingToken === pending) pendingToken = null;
+    };
+    const operation = rawOperation.then(
+      (token) => {
+        clearPending();
+        if (operationGeneration !== tokenProviderGeneration) {
+          return token;
+        }
+        lastRejectedCause = undefined;
+        staleObservedFailure = null;
+        if (!token) {
+          cachedToken = null;
+          return null;
+        }
+        const expiresAtSeconds = Effect.runSync(
+          decodeRelayJwt(token).pipe(
+            Effect.map((claims) => claims.exp),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        );
+        cachedToken =
+          typeof expiresAtSeconds === "number"
+            ? { token, expiresAtMillis: expiresAtSeconds * 1_000 }
+            : null;
+        for (const listener of successListeners) {
+          listener(token);
+        }
+        return token;
+      },
+      (error) => {
+        clearPending();
+        if (operationGeneration === tokenProviderGeneration) {
+          lastRejectedCause = error;
+        }
+        throw error;
+      },
+    );
+    // Ensure late rejections on timed-out or aborted reads never escape as unhandled.
+    void operation.catch(() => undefined);
+    pending = {
+      operation,
+      startedAtNanos: nowNanos,
+      timedOut: false,
+    };
+    pendingToken = pending;
+    inFlightReads.add(pending);
+    return pending;
+  };
+
+  const triggerBackgroundRenewal = (nowNanos: bigint): void => {
+    if (isJoinablePending(pendingToken, nowNanos)) return;
+    if (inFlightReads.size >= currentMaxInFlightReads()) return;
+    void beginTokenRead(nowNanos).operation.catch(() => undefined);
+  };
+
+  const waitForPrimaryRead = (
+    primary: PendingTokenRead,
+    signal: AbortSignal,
+  ): Promise<string | null> =>
+    new Promise<string | null>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        successListeners.delete(onSuccess);
+        signal.removeEventListener("abort", onAbort);
+      };
+      const finish = (cb: () => void) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        cb();
+      };
+      const onSuccess = (token: string) => {
+        finish(() => resolve(token));
+      };
+      const onAbort = () => {
+        settled = true;
+        cleanup();
+      };
+      if (signal.aborted) return;
+      successListeners.add(onSuccess);
+      signal.addEventListener("abort", onAbort, { once: true });
+      primary.operation.then(
+        (token) => finish(() => resolve(token)),
+        (error) => finish(() => reject(error)),
+      );
+    });
+
+  const waitForExistingReads = (
+    existing: ReadonlyArray<PendingTokenRead>,
+    signal: AbortSignal,
+  ): Promise<string | null> =>
+    new Promise<string | null>((resolve, reject) => {
+      if (existing.length === 0) {
+        resolve(null);
+        return;
+      }
+      let settled = false;
+      let remaining = existing.length;
+      let lastError: unknown = undefined;
+      let sawNull = false;
+
+      const cleanup = () => {
+        successListeners.delete(onSuccess);
+        signal.removeEventListener("abort", onAbort);
+      };
+      const finish = (cb: () => void) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        cb();
+      };
+      const onSuccess = (token: string) => {
+        finish(() => resolve(token));
+      };
+      const onAbort = () => {
+        settled = true;
+        cleanup();
+      };
+      if (signal.aborted) return;
+      successListeners.add(onSuccess);
+      signal.addEventListener("abort", onAbort, { once: true });
+
+      const onOneDone = () => {
+        remaining -= 1;
+        if (remaining > 0) return;
+        if (sawNull) {
+          finish(() => resolve(null));
+        } else {
+          finish(() => reject(lastError));
+        }
+      };
+
+      for (const read of existing) {
+        read.operation.then(
+          (token) => {
+            if (token !== null) {
+              finish(() => resolve(token));
+              return;
+            }
+            sawNull = true;
+            onOneDone();
+          },
+          (error) => {
+            lastError = error;
+            onOneDone();
+          },
+        );
+      }
+    });
+
+  const acquireTokenRead = (
+    nowNanos: bigint,
+  ): {
+    readonly read: PendingTokenRead | null;
+    readonly wait: (signal: AbortSignal) => Promise<string | null>;
+    readonly timeoutNanos: bigint;
+  } => {
+    if (isJoinablePending(pendingToken, nowNanos)) {
+      const joined = pendingToken;
+      const elapsedNanos = nowNanos > joined.startedAtNanos ? nowNanos - joined.startedAtNanos : 0n;
+      const remainingNanos = CLERK_TOKEN_READ_TIMEOUT_NANOS - elapsedNanos;
+      return {
+        read: joined,
+        wait: (signal) => waitForPrimaryRead(joined, signal),
+        timeoutNanos: remainingNanos > MIN_TOKEN_WAIT_NANOS ? remainingNanos : MIN_TOKEN_WAIT_NANOS,
+      };
+    }
+    if (inFlightReads.size < currentMaxInFlightReads()) {
+      const started = beginTokenRead(nowNanos);
+      return {
+        read: started,
+        wait: (signal) => waitForPrimaryRead(started, signal),
+        timeoutNanos: CLERK_TOKEN_READ_TIMEOUT_NANOS,
+      };
+    }
+    const existing = [...inFlightReads];
+    return {
+      read: null,
+      wait: (signal) => waitForExistingReads(existing, signal),
+      timeoutNanos: CLERK_TOKEN_READ_TIMEOUT_NANOS,
+    };
   };
 
   const session: ManagedRelaySession = {
@@ -147,26 +353,75 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
     readClerkToken: Effect.fn("clientRuntime.managedRelaySession.readClerkToken")(function* () {
       for (let attempt = 0; attempt < CLERK_TOKEN_READ_ATTEMPTS; attempt += 1) {
         const nowMillis = yield* Clock.currentTimeMillis;
+        const nowNanos = yield* Clock.monotonicTimeNanos;
+        if (cachedToken && cachedToken.expiresAtMillis > nowMillis + CLERK_TOKEN_EXPIRY_SKEW_MS) {
+          if (cachedToken.expiresAtMillis - nowMillis <= CLERK_TOKEN_RENEWAL_SKEW_MS) {
+            // Silently renew before expiry; a slow Clerk read must not stall callers
+            // while the cached token still has enough lifetime to survive transit.
+            triggerBackgroundRenewal(nowNanos);
+          }
+          return cachedToken.token;
+        }
+
+        const acquired = acquireTokenRead(nowNanos);
         const token = yield* Effect.tryPromise({
-          try: () => readCachedClerkToken(nowMillis),
+          try: (signal) => acquired.wait(signal),
           catch: (cause) =>
             new ManagedRelaySessionError({
               ...translatableMessage(msg("Could not obtain the T3 Connect session token.")),
               cause,
             }),
-        }).pipe(Effect.timeoutOption(CLERK_TOKEN_READ_TIMEOUT_MS));
+        }).pipe(Effect.timeoutOption(Duration.nanos(acquired.timeoutNanos)));
         if (Option.isSome(token)) return token.value;
+        if (acquired.read !== null) {
+          acquired.read.timedOut = true;
+          if (pendingToken === acquired.read) pendingToken = null;
+        }
       }
+
+      const lastFailure = resolveTimeoutFailure();
+      yield* Effect.logWarning("Timed out obtaining the T3 Connect session token", {
+        accountId: input.accountId,
+        attempts: CLERK_TOKEN_READ_ATTEMPTS,
+        inFlightReads: inFlightReads.size,
+        ...(lastFailure
+          ? {
+              lastFailureStage: lastFailure.stage,
+              lastFailureMessage: lastFailure.message,
+              ...(lastFailure.status !== undefined
+                ? { lastFailureStatus: lastFailure.status }
+                : {}),
+              ...(lastFailure.retryAfterSeconds !== undefined
+                ? { retryAfterSeconds: lastFailure.retryAfterSeconds }
+                : {}),
+            }
+          : {}),
+      });
+
+      if (lastFailure !== null) {
+        const detail = formatClerkTokenFailureDetail(lastFailure);
+        return yield* new ManagedRelaySessionError({
+          ...translatableMessage(
+            msg`Timed out obtaining the T3 Connect session token (${{ detail }}).`,
+          ),
+          cause: lastFailure,
+        });
+      }
+
       return yield* new ManagedRelaySessionError(
         translatableMessage(msg("Timed out obtaining the T3 Connect session token.")),
       );
     }),
   };
   managedRelaySessionControls.set(session, {
-    updateReadClerkToken: (nextReadClerkToken) => {
-      readClerkToken = nextReadClerkToken;
+    updateReadClerkToken: (next) => {
+      readClerkToken = next.readClerkToken;
+      lastClerkTokenFailure = next.lastClerkTokenFailure;
       tokenProviderGeneration += 1;
       pendingToken = null;
+      inFlightReads.clear();
+      lastRejectedCause = undefined;
+      staleObservedFailure = null;
     },
   });
   return session;
@@ -188,7 +443,12 @@ export function setManagedRelaySession(
     if (control) {
       // Clerk can replace its token reader during routine same-account refreshes.
       // Keep the session stable so those refreshes do not invalidate queries or reconnect leases.
-      control.updateReadClerkToken(input.readClerkToken);
+      control.updateReadClerkToken({
+        readClerkToken: input.readClerkToken,
+        ...(input.lastClerkTokenFailure !== undefined
+          ? { lastClerkTokenFailure: input.lastClerkTokenFailure }
+          : {}),
+      });
       return;
     }
   }
