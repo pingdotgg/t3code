@@ -31,6 +31,7 @@ import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   AssistantCitationCommentEditor,
+  type AssistantCitationAudioAttachment,
   type AssistantCitationCommentEditorHandle,
   type AssistantCitationSpeechTarget,
 } from "./AssistantCitationCommentEditor";
@@ -229,8 +230,11 @@ export function AssistantCitationChip({
     open: boolean;
     sourceAnchor?: AssistantCitationSourceAnchor | undefined;
     speechTarget?: AssistantCitationSpeechTarget | undefined;
+    audioAttachments?: ReadonlyArray<AssistantCitationAudioAttachment> | undefined;
+    onRemoveAudio?: ((contextId: string) => void) | undefined;
+    onDiscardAudio?: ((contextIds: ReadonlyArray<string>) => void) | undefined;
     onOpenChange: (open: boolean) => void;
-    onCancel?: () => void;
+    onCancel?: (addedAudioContextIds: ReadonlyArray<string>) => void;
     onSave: (comment: string) => boolean;
     onSaveAndSend?: (comment: string) => boolean;
     onDraftChange?: (comment: string) => void;
@@ -416,6 +420,8 @@ export function AssistantCitationChip({
                 inputRef={commentInputRef}
                 editorRef={editorRef}
                 speechTarget={commentEditor.speechTarget}
+                audioAttachments={commentEditor.audioAttachments}
+                onRemoveAudio={commentEditor.onRemoveAudio}
                 onVoiceSetupOpenChange={setVoiceSetupOpen}
                 onDraftChange={(comment) => {
                   draftCommentRef.current = comment;
@@ -435,10 +441,13 @@ export function AssistantCitationChip({
                       },
                     }
                   : {})}
-                onCancel={() => {
+                onCancel={(addedAudioContextIds) => {
                   if (commentEditor.onCancel) {
-                    commentEditor.onCancel();
+                    commentEditor.onCancel(addedAudioContextIds);
                   } else {
+                    if (addedAudioContextIds.length > 0) {
+                      commentEditor.onDiscardAudio?.(addedAudioContextIds);
+                    }
                     commentEditor.onOpenChange(false);
                   }
                 }}
