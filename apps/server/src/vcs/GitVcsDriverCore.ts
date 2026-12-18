@@ -127,10 +127,14 @@ const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 // Without these, curl waits on a dead HTTP(S) socket until the fetch timeout.
 const FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND = "1000";
 const FETCH_REMOTE_LOW_SPEED_SECONDS = "30";
-/** `copyPath` is a refreshed copy to read in place of an index it could not replace. */
+/**
+ * `copyPath` is a refreshed copy to read in place of an index it could not replace. `failed` is a
+ * refresh that did not finish, which leaves nothing but Git's full checks on the index itself.
+ */
 interface IndexRefreshOutcome {
   readonly stamp: string;
   readonly copyPath?: string;
+  readonly failed?: true;
 }
 
 const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
@@ -1439,6 +1443,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ),
   );
   const provisionalStatusReads = new Map<string, Set<string>>();
+  // Index paths with a refresh that has not settled: the only time a read may relax its checks.
+  const liveDriveIndexRefreshes = new Set<string>();
   const statusRevalidations = yield* PubSub.unbounded<string>();
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   type StatusFetchState = {
@@ -4790,41 +4796,58 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let driveIndex: IndexRefreshOutcome | "refreshing" | undefined;
     if (driveIndexPath !== undefined && repositoryPaths?.worktreeRoot) {
       const refreshKey = path.resolve(repositoryPaths.worktreeRoot);
-      const known = () => {
-        const outcome = driveIndexes.get(driveIndexPath);
+      const currentStamp = () => {
         try {
-          // Git reads a missing index file as an empty index.
-          return outcome?.stamp === indexFileStamp(driveIndexPath).key &&
-            (outcome.copyPath === undefined || NodeFS.existsSync(outcome.copyPath))
-            ? outcome
-            : undefined;
+          return indexFileStamp(driveIndexPath).key;
         } catch {
           return undefined;
         }
       };
-      if (known() === undefined && !(yield* FiberMap.has(driveIndexRefreshes, refreshKey))) {
+      const known = () => {
+        const outcome = driveIndexes.get(driveIndexPath);
+        // Git reads a missing index file as an empty index.
+        return outcome !== undefined &&
+          outcome.stamp === currentStamp() &&
+          (outcome.copyPath === undefined || NodeFS.existsSync(outcome.copyPath))
+          ? outcome
+          : undefined;
+      };
+      const before = known();
+      const stamp = currentStamp();
+      if (
+        stamp !== undefined &&
+        (before === undefined || before.failed) &&
+        !liveDriveIndexRefreshes.has(driveIndexPath)
+      ) {
+        liveDriveIndexRefreshes.add(driveIndexPath);
         // No timeout: the refresh blocks no read, and one that is cut short has to start over.
         const refresh = yield* withPrivateLfs((env) =>
           saveIndexRefresh(cwd, driveIndexPath, env, true),
         ).pipe(
-          Effect.tap((outcome) =>
+          Effect.flatMap((outcome) =>
+            // Settled in one step, and readers hear of a failure too: their result was relaxed.
             Effect.suspend(() => {
+              liveDriveIndexRefreshes.delete(driveIndexPath);
               const readers = provisionalStatusReads.get(driveIndexPath);
               provisionalStatusReads.delete(driveIndexPath);
-              if (outcome === null) return Effect.void;
-              driveIndexes.set(driveIndexPath, outcome);
+              driveIndexes.set(driveIndexPath, outcome ?? { stamp, failed: true });
               return readers === undefined
                 ? Effect.void
                 : PubSub.publishAll(statusRevalidations, readers);
             }),
           ),
+          Effect.ensuring(Effect.sync(() => liveDriveIndexRefreshes.delete(driveIndexPath))),
           FiberMap.run(driveIndexRefreshes, refreshKey),
         );
-        yield* Fiber.await(refresh).pipe(Effect.timeoutOption(DRIVE_INDEX_REFRESH_GRACE));
+        // A retry after a failure is not waited for: this read uses the full checks either way.
+        if (before === undefined) {
+          yield* Fiber.await(refresh).pipe(Effect.timeoutOption(DRIVE_INDEX_REFRESH_GRACE));
+        }
       }
       // Decided and recorded in one step, so a refresh that ends now still reaches this reader.
-      driveIndex = known() ?? "refreshing";
-      if (driveIndex === "refreshing") {
+      driveIndex = known();
+      if (driveIndex === undefined && liveDriveIndexRefreshes.has(driveIndexPath)) {
+        driveIndex = "refreshing";
         const readers = provisionalStatusReads.get(driveIndexPath) ?? new Set();
         provisionalStatusReads.set(driveIndexPath, readers.add(cwd));
       }

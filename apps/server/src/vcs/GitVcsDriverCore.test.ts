@@ -6199,18 +6199,61 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         ),
       );
 
-      it.effect("refreshes again after a refresh that failed", () =>
+      it.effect("reads with Git's full checks after a refresh that failed", () =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
+          const fileSystem = yield* FileSystem.FileSystem;
+          const pathService = yield* Path.Path;
+          const readme = pathService.join(cwd, "README.md");
           yield* initRepoWithCommit(cwd);
-          const { poll, revalidations } = yield* makeDriveMountDriver(cwd, () =>
-            Effect.succeed(makeNonRepositoryHandle()),
+          // Older than the index, so Git does not compare its content as a racy entry.
+          yield* fileSystem.writeFileString(readme, "abc\n");
+          yield* fileSystem.utimes(readme, 1_000_000_000, 1_000_000_000);
+          yield* git(cwd, ["commit", "-qam", "readme"]);
+          // Same size and mtime, as a timestamp-preserving copy leaves it: only the full check sees it.
+          const replacement = `${readme}.new`;
+          yield* fileSystem.writeFileString(replacement, "def\n");
+          yield* fileSystem.utimes(replacement, 1_000_000_000, 1_000_000_000);
+          yield* fileSystem.rename(replacement, readme);
+          const refreshing = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          let refreshes = 0;
+          // The first refresh fails late, after a read gave up waiting for it; the rest fail at once.
+          const { driver, reads, revalidations } = yield* makeDriveMountDriver(cwd, () =>
+            (++refreshes === 1
+              ? Deferred.succeed(refreshing, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                )
+              : Effect.void
+            ).pipe(Effect.as(makeNonRepositoryHandle())),
           );
+          const changedFiles = driver
+            .statusDetailsLocal(cwd, { provisional: true })
+            .pipe(Effect.map((status) => status.workingTree.files));
 
-          assert.deepStrictEqual(yield* poll, ["refresh", "relaxed"]);
-          assert.deepStrictEqual(yield* poll, ["refresh", "relaxed"]);
-          assert.equal(yield* Queue.size(revalidations), 0);
-        }),
+          const relaxed = yield* changedFiles.pipe(Effect.forkScoped);
+          yield* Deferred.await(refreshing);
+          yield* TestClock.adjust("3 seconds");
+          assert.deepStrictEqual(yield* Fiber.join(relaxed), []);
+          assert.deepStrictEqual(reads, ["refresh", "relaxed", "relaxed"]);
+
+          yield* Deferred.succeed(release, undefined);
+          assert.equal(yield* Queue.take(revalidations), cwd);
+          for (const _ of [1, 2]) {
+            reads.length = 0;
+            assert.deepStrictEqual(yield* changedFiles, [
+              { path: "README.md", insertions: 1, deletions: 1 },
+            ]);
+            // Each read retries the refresh off to the side and does not wait for it.
+            assert.deepStrictEqual([...reads].sort(), ["full", "full", "refresh"]);
+          }
+        }).pipe(
+          // A machine-wide core.checkStat would decide what the full check compares.
+          Effect.provideServiceEffect(
+            HostProcess.Environment,
+            Effect.map(HostProcess.Environment, (env) => ({ ...env, GIT_CONFIG_NOSYSTEM: "1" })),
+          ),
+        ),
       );
 
       it.effect("keeps Git's full checks for a read that guards an action", () =>
