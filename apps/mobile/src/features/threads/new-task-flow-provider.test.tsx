@@ -71,6 +71,7 @@ vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: mocks.session },
 }));
 vi.mock("../../state/presentation", () => ({
+  connectedEnvironmentIdsAtom: Atom.make([]),
   useEnvironmentPresentation: mocks.presentation,
 }));
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));

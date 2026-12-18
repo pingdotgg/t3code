@@ -94,37 +94,6 @@ function pickExplicitWorkspaceOptions(options: NewThreadWorkspaceOptions | undef
   };
 }
 
-export function useOpenPhoneDraft() {
-  const router = useRouter();
-  return (project: EnvironmentProject, draft: DraftHandoff) => {
-    // Always give the handoff its own composer, even if this project's draft looks empty.
-    const id = newDraftId();
-    const store = useComposerDraftStore.getState();
-    store.setLogicalProjectDraftThreadId(
-      deriveLogicalProjectKeyFromSettings(
-        project,
-        selectProjectGroupingSettings(getClientSettings()),
-      ),
-      scopeProjectRef(project.environmentId, project.id),
-      id,
-      {
-        threadId: newThreadId(),
-        environmentSelection: "manual",
-        workspaceExplicit: true,
-        envMode: draft.envMode,
-        branch: draft.branch,
-        startFromOrigin: draft.startFromOrigin,
-        runtimeMode: draft.runtimeMode,
-      },
-    );
-    if (draft.repositories)
-      store.setDraftThreadContext(id, { worktreeRepositories: draft.repositories });
-    store.setModelSelection(id, draft.modelSelection, { explicit: true, replaceOptions: true });
-    store.setPrompt(id, draft.text);
-    return router.navigate({ to: "/draft/$draftId", params: { draftId: id } });
-  };
-}
-
 export function useNewThreadHandler() {
   return createNewThreadHandler(useRouter());
 }
@@ -147,6 +116,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      phoneDraft?: DraftHandoff;
       /**
        * Opens the project's draft for this thread group, which joins the group when sent. It is
        * never the project's ordinary draft, and an ordinary call never opens or changes it.
@@ -169,15 +139,31 @@ export function createNewThreadHandler(router: AnyRouter) {
       setDraftThreadContext,
       setLogicalProjectDraftThreadId,
       setModelSelection,
+      setRuntimeMode,
+      setInteractionMode,
       setPrompt,
     } = useComposerDraftStore.getState();
     const hasContent = (id: DraftId) =>
       hasPendingKeys(id) || composerDraftHasUserContent(getComposerDraft(id));
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedPrompt = (draftId: DraftId) => {
-      if (options?.prompt === undefined) return;
-      if (hasContent(draftId)) return;
-      setPrompt(draftId, options.prompt);
+      const phone = options?.phoneDraft;
+      const prompt = phone?.text ?? options?.prompt;
+      if (prompt === undefined || hasContent(draftId)) return;
+      if (phone) {
+        setDraftThreadContext(draftId, {
+          environmentSelection: "manual",
+          ignoreWorktreeHistory: true,
+          worktreeRepositories: phone.repositories ?? null,
+          checkoutPullRequest: null,
+          runtimeMode: phone.runtimeMode,
+          interactionMode: "default",
+        });
+        setModelSelection(draftId, phone.modelSelection, { explicit: true, replaceOptions: true });
+        setRuntimeMode(draftId, phone.runtimeMode);
+        setInteractionMode(draftId, "default");
+      }
+      setPrompt(draftId, prompt);
     };
     const currentRouteTarget = getCurrentRouteTarget();
     const carrySourceShell =

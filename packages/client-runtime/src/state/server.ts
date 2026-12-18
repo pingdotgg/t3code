@@ -44,6 +44,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -71,6 +72,7 @@ import {
 } from "../workflows.ts";
 import {
   currentSession,
+  isAuthorizationFailure,
   isRpcClientError,
   request,
   requestGuarded,
@@ -2271,22 +2273,55 @@ export function createDraftHandoffPublisher(
     ReturnType<typeof createServerEnvironmentAtoms>,
     "publishDraftHandoff" | "takeDraftHandoff"
   >,
+  connectedEnvironmentIds: Atom.Atom<ReadonlyArray<EnvironmentId>>,
 ) {
   let pending: PhoneDraft | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let published: { environmentId: EnvironmentId; projectId: ProjectId; id: string } | undefined;
 
-  const withdraw = (environmentId: EnvironmentId, id: string) =>
-    runAtomCommand(registry, server.takeDraftHandoff, {
-      environmentId,
-      input: { id, discard: true },
-    });
+  // A withdrawal can outlive the composer. Only the matching revision can be discarded.
+  const withdraw = (environmentId: EnvironmentId, id: string) => {
+    const discard = AtomRegistry.toStream(registry, connectedEnvironmentIds).pipe(
+      Stream.filter((ids) => ids.includes(environmentId)),
+      Stream.runHead,
+      Effect.andThen(
+        Effect.promise((signal) =>
+          runAtomCommand(
+            registry,
+            server.takeDraftHandoff,
+            {
+              environmentId,
+              input: { id, discard: true },
+            },
+            { signal },
+          ),
+        ),
+      ),
+    );
+    Effect.runFork(
+      discard.pipe(
+        Effect.repeat({
+          while: (result) => result._tag === "Failure" && !isAuthorizationFailure(result.cause),
+          schedule: Schedule.exponential("1 second"),
+          times: 3,
+        }),
+        Effect.timeoutOption("10 minutes"),
+      ),
+    );
+  };
 
+  let retries = 0;
   const publish = async (offer: PhoneDraft) => {
     const result = await runAtomCommand(registry, server.publishDraftHandoff, offer);
-    if (result._tag !== "Success") return;
+    if (result._tag === "Failure") {
+      if (pending === offer && !isAuthorizationFailure(result.cause) && retries < 3) {
+        // oxlint-disable-next-line effecttsgo/global-timers -- A newer edit or unmount cancels this composer's retry.
+        timer = setTimeout(flush, 1000 * 2 ** retries++);
+      }
+      return;
+    }
     if (pending !== offer) {
-      await withdraw(offer.environmentId, result.value);
+      withdraw(offer.environmentId, result.value);
       return;
     }
     published = {
@@ -2309,13 +2344,14 @@ export function createDraftHandoffPublisher(
         : null;
     if (sameData(pending, offer)) return;
     pending = offer;
+    retries = 0;
     clearTimeout(timer);
     if (
       published &&
       (offer?.environmentId !== published.environmentId ||
         offer.input.projectId !== published.projectId)
     ) {
-      void withdraw(published.environmentId, published.id);
+      withdraw(published.environmentId, published.id);
       published = undefined;
     }
     // oxlint-disable-next-line effecttsgo/global-timers -- The React composer owns the debounce outside the Effect runtime.

@@ -4,7 +4,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { ChevronRightIcon, SmartphoneIcon, XIcon } from "lucide-react";
 import { useState } from "react";
-import { useOpenPhoneDraft } from "../hooks/useHandleNewThread";
+import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useProject } from "../state/entities";
 import { environmentSummaries } from "../state/presentation";
 import { useEnvironmentQueryData } from "../state/query";
@@ -32,7 +32,7 @@ function PhoneDraftCard({ environmentId }: { environmentId: EnvironmentId }) {
     preview ? providers?.find((entry) => entry.instanceId === preview.instanceId) : null,
   );
   const take = useAtomCommand(serverEnvironment.takeDraftHandoff);
-  const openDraft = useOpenPhoneDraft();
+  const openDraft = useNewThreadHandler();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const [busy, setBusy] = useState(false);
   if (!preview || !project || project.archivedAt != null) return null;
@@ -46,7 +46,14 @@ function PhoneDraftCard({ environmentId }: { environmentId: EnvironmentId }) {
     if (result._tag === "Failure") {
       toastManager.add({ type: "error", title: gt`Could not update the phone draft` });
     } else if (!discard && result.value) {
-      await openDraft(project, result.value);
+      const phoneDraft = result.value;
+      await openDraft(scopeProjectRef(environmentId, phoneDraft.projectId), {
+        phoneDraft,
+        branch: phoneDraft.branch,
+        envMode: phoneDraft.envMode,
+        worktreePath: null,
+        startFromOrigin: phoneDraft.startFromOrigin,
+      });
       if (isMobile) setOpenMobile(false);
     } else if (!discard) {
       toastManager.add({ type: "info", title: gt`This draft is no longer available.` });

@@ -1,5 +1,6 @@
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
+import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { createDraftHandoffPublisher } from "@t3tools/client-runtime/state/server";
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
@@ -994,7 +995,9 @@ export function NewTaskFlowProvider(
   const canPublish = useAtomValue(
     serverEnvironment.publishDraftHandoff.permissionAtom(selectedProject?.environmentId ?? null),
   );
-  const [handoff] = useState(() => createDraftHandoffPublisher(appAtomRegistry, serverEnvironment));
+  const [handoff] = useState(() =>
+    createDraftHandoffPublisher(appAtomRegistry, serverEnvironment, connectedEnvironmentIdsAtom),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- backgrounding can suspend the timer before the last edit reaches the server
   useEffect(() => {
     if (!handoffEnabled) return;

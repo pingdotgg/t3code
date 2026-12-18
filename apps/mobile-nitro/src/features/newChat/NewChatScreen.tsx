@@ -1,4 +1,5 @@
 import { preferencesAtom } from "../../state/preferences.ts";
+import { connectedEnvironmentIdsAtom } from "../../state/threadList.ts";
 import { createDraftHandoffPublisher } from "@t3tools/client-runtime/state/server";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -11,6 +12,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import {
   AuthFilesystemReadScope,
   type OrchestrationMessageContext,
+  type ScopedThreadRef,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { truncate } from "@t3tools/shared/String";
@@ -31,6 +33,7 @@ import {
   useDraftImportsPending,
 } from "../../state/composerAttachments.ts";
 import {
+  composerDraftContext,
   composerDraftsAtom,
   forgetNewChatTarget,
   setNewChatTarget,
@@ -49,6 +52,7 @@ import {
 } from "../../state/newChat.ts";
 import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
+import { pendingReviewCommentsAtom } from "../../state/reviewComments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
@@ -137,11 +141,13 @@ function WorkspaceIcon(props: { readonly worktree: boolean }) {
 }
 
 function PhoneDraftHandoff({
+  threadRef,
   draftKey,
   context,
   settings,
   draft,
 }: {
+  readonly threadRef: ScopedThreadRef;
   readonly draftKey: string;
   readonly context: ReturnType<typeof useNewChatContext>;
   readonly settings: ComposerSettings;
@@ -157,10 +163,16 @@ function PhoneDraftHandoff({
     startFromOrigin,
   } = context;
   const composer = useAtomValue(composerDraftsAtom, (drafts) => drafts[draftKey]);
+  const hasReviewComments = useAtomValue(
+    pendingReviewCommentsAtom(threadRef),
+    (comments) => comments.length > 0,
+  );
   const canPublish = useAtomValue(
     serverEnvironment.publishDraftHandoff.permissionAtom(environmentId),
   );
-  const [handoff] = useState(() => createDraftHandoffPublisher(appAtomRegistry, serverEnvironment));
+  const [handoff] = useState(() =>
+    createDraftHandoffPublisher(appAtomRegistry, serverEnvironment, connectedEnvironmentIdsAtom),
+  );
   useEffect(() => {
     const unsubscribe = onAppStateChange((state) => {
       if (state !== "active") handoff.flush();
@@ -178,7 +190,8 @@ function PhoneDraftHandoff({
         project &&
         modelSelection &&
         composer &&
-        !composer.records.length
+        !hasReviewComments &&
+        (!composer.records.length || composerDraftContext(draftKey, composer.text).length === 0)
         ? {
             environmentId,
             input: {
@@ -577,12 +590,15 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       {handoffEnabled &&
       context.config?.draftHandoff &&
       target?.connected &&
+      threadRef &&
+      (isScratchDraft || branchesResult._tag !== "Initial") &&
       draftReady &&
       !submitting &&
       !importsPending &&
       !attachments.length &&
       !draft.pullRequestReference ? (
         <PhoneDraftHandoff
+          threadRef={threadRef}
           draftKey={draftKey}
           context={context}
           draft={draft}
