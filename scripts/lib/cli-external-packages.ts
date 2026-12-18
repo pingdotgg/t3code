@@ -82,7 +82,7 @@ export function findInlinedExternalPackages(modulePaths: Iterable<string>): {
   const inlinedPackages = new Set<string>();
   for (const modulePath of modulePaths) {
     moduleCount += 1;
-    for (const candidate of modulePath.matchAll(packagePattern)) {
+    for (const candidate of modulePath.replaceAll("\\", "/").matchAll(packagePattern)) {
       const name = candidate[1];
       if (name === undefined || name === ".pnpm" || inlinedPackages.has(name)) continue;
       inlinedPackages.add(name);

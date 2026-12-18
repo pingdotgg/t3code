@@ -174,6 +174,17 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
 });
 
 describe("findInlinedExternalPackages", () => {
+  it("detects Windows source paths in nested pnpm installations", () => {
+    const result = findInlinedExternalPackages([
+      String.raw`C:\repo\node_modules\.pnpm\@ff-labs+fff-node@1.0.0\node_modules\@ff-labs\fff-node\index.js`,
+      String.raw`C:\repo\node_modules\node-pty\lib\index.js`,
+      String.raw`C:\repo\src\cli.ts`,
+    ]);
+    assert.deepStrictEqual(result.inlined, ["@ff-labs/fff-node", "node-pty"]);
+    assert.deepStrictEqual(result.inlinedPackages, result.inlined);
+    assert.strictEqual(result.moduleCount, 3);
+  });
+
   it("flags an external package that was inlined", () => {
     const result = findInlinedExternalPackages([
       "\0rolldown/runtime.js",
