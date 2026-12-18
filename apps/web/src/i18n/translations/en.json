@@ -13776,27 +13776,7 @@
   "21143872c444ccc5": "Could not load artifacts",
   "8a1f9bbe21d7c3c8": "Previous",
   "5eb8c8980296dbfb": "Next",
-  "a1bf6d612ebc74ab": "Run command",
-  "0c03bc558e0e0f29": ["Edit ", ["file"]],
-  "0cc140a123ea5c1b": ["Search ", ["query"]],
-  "25a594c87ff100fb": ["Web: ", ["query"]],
-  "3f079e71439d3133": ["Subagent · ", ["task"]],
-  "97f541fa4de53640": ["Thinking · ", ["detail"]],
-  "acf0bf2c4a2b3ad0": ["Plan (", ["completed"], "/", ["total"], ")"],
-  "2bd9fbecc76dfad7": [
-    [
-      "_gt_1",
-      "plural",
-      {
-        "one": [["count"], " step"],
-        "other": [["count"], " steps"]
-      }
-    ],
-    " · ",
-    ["label"]
-  ],
   "0402a1eb52686023": "Turn failed",
-  "8b92e3db780d1b72": "Conversation compacted",
   "c317fa79a76d4963": "Source",
   "552a619e54d5a384": "No artifacts for this revision",
   "92bb23bf0e906311": ["This branch is out-of-date with ", ["baseBranch"], "."],
@@ -17932,7 +17912,6 @@
   "47b57c49cb008997": "Retry loading earlier",
   "8dcb6743dc763353": "Latest",
   "c934da5324458f35": "Thinking…",
-  "103fb47ac30e6467": "Open in main",
   "ca65868d3737f6b9": "Compact height",
   "a5c3c7ae846ce34d": "Expand height",
   "3ff3dc70aa94787d": "Model for new threads in this project.",

@@ -958,8 +958,8 @@ function FloatingBotAirFloatShell({
               open={open}
               desktopPanel={desktopPanel}
               optimisticMessages={optimisticMessages}
+              working={status === "working" || status === "preparing"}
               onPruneOptimisticMessages={pruneOptimisticMessages}
-              onOpenMain={openInMainApp}
               fadeRef={feedFadeRef}
               onGeometryChange={scheduleGeometrySync}
             />
