@@ -99,6 +99,7 @@ import {
   applyAcpAgentTerminalUpdate,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   acpContentBlockDisplayText,
+  acpUserContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
   findModelConfigOption,
@@ -8237,7 +8238,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update.sessionUpdate === "agent_message_chunk" ||
             update.sessionUpdate === "agent_thought_chunk"
           ) {
-            const text = acpContentBlockDisplayText(update.content);
+            const text =
+              update.sessionUpdate === "user_message_chunk"
+                ? acpUserContentBlockDisplayText(update.content)
+                : acpContentBlockDisplayText(update.content);
             if (text === undefined) return;
             const lateBackgroundMutations =
               update.content.type === "text"
@@ -8267,7 +8271,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (update.content === undefined) return;
             const text = (update.content ?? [])
               .flatMap((content) => {
-                const display = acpContentBlockDisplayText(content);
+                const display =
+                  update.sessionUpdate === "user_message"
+                    ? acpUserContentBlockDisplayText(content)
+                    : acpContentBlockDisplayText(content);
                 return display === undefined ? [] : [display];
               })
               .join("\n");
@@ -8692,11 +8699,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (update.content === undefined) break;
               const text = (update.content ?? [])
                 .flatMap((content) => {
-                  const display = acpContentBlockDisplayText(content);
-                  if (display === undefined) return [];
-                  if (update.sessionUpdate !== "user_message") return [display];
-                  const shown = stripT3PromptInstructions(display);
-                  return shown.length === 0 ? [] : [shown];
+                  if (update.sessionUpdate !== "user_message") {
+                    const display = acpContentBlockDisplayText(content);
+                    return display === undefined ? [] : [display];
+                  }
+                  const shown = acpUserContentBlockDisplayText(content);
+                  return shown === undefined || shown.length === 0 ? [] : [shown];
                 })
                 .join("\n");
               yield* replaceText(

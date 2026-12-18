@@ -11,6 +11,7 @@ import {
   mergeToolActivityData,
 } from "@t3tools/shared/toolActivity";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+import { stripT3PromptInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import {
   acpChangedPathsOfToolCall,
   mergeAcpChangedPaths,
@@ -318,12 +319,20 @@ const boundedContentUri = (value: string | null | undefined): string => {
   return uri.toLowerCase().startsWith("data:") ? "" : uri;
 };
 
+/** Like `acpContentBlockDisplayText`, but unwraps T3's prompt envelope before the length cut drops its closing tag. */
+export function acpUserContentBlockDisplayText(
+  content: EffectAcpSchema.ContentBlock,
+): string | undefined {
+  return acpContentBlockDisplayText(content, stripT3PromptInstructions);
+}
+
 export function acpContentBlockDisplayText(
   content: EffectAcpSchema.ContentBlock,
+  prepareText: (text: string) => string = (text) => text,
 ): string | undefined {
   switch (content.type) {
     case "text":
-      return boundedContentText(content.text);
+      return boundedContentText(prepareText(content.text));
     case "resource_link": {
       const label =
         boundedContentMetadata(content.title, 512) ||
@@ -335,7 +344,7 @@ export function acpContentBlockDisplayText(
     }
     case "resource": {
       if ("text" in content.resource) {
-        return boundedContentText(content.resource.text);
+        return boundedContentText(prepareText(content.resource.text));
       }
       const mimeType = boundedContentMetadata(content.resource.mimeType, 256);
       const uri = boundedContentUri(content.resource.uri);
