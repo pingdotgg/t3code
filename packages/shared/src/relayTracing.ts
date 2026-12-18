@@ -144,7 +144,11 @@ export function nonInterferingTracer(
         try {
           // Use the same shift for both ends, including Effect's 0/0 when timing is disabled.
           let safeEnd = (endTime ?? 0n) + shift;
-          const finished = started + (time.monotonicNanos() - ticks);
+          // Monotonic time can pause during suspend, so accept the wall clock when it is later.
+          const ticksNow = time.monotonicNanos();
+          const elapsed = started + (ticksNow - ticks);
+          const wall = time.now(ticksNow);
+          const finished = wall > elapsed ? wall : elapsed;
           if (safeEnd < startTime || safeEnd > finished + MAX_SKEW_NS) {
             safeEnd = finished < startTime ? startTime : finished;
           }

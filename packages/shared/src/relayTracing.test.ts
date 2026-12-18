@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -94,6 +95,36 @@ describe("nonInterferingTracer", () => {
       expect(text).toContain("Caused by: Error");
       expect(text).not.toContain("studio-mac");
       expect(text).not.toContain("private.mjs");
+    }),
+  );
+
+  it.effect("keeps a valid end when monotonic time paused during suspend", () =>
+    Effect.gen(function* () {
+      const ends: Array<[bigint, bigint]> = [];
+      const delegate = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          span.end = (endTime) => void ends.push([options.startTime, endTime]);
+          return span;
+        },
+      });
+      const clock = yield* Clock.Clock;
+      let monotonic = 0n;
+      const time = {
+        monotonicNanos: () => monotonic,
+        now: () => clock.currentTimeNanosUnsafe(),
+        observe: () => {},
+      };
+      yield* TestClock.setTime(Date.UTC(2026, 11, 18, 12));
+      const start = clock.currentTimeNanosUnsafe();
+
+      yield* TestClock.adjust("6 minutes").pipe(
+        Effect.andThen(Effect.sync(() => (monotonic += 50_000_000n))),
+        Effect.withSpan("suspended"),
+        Effect.withTracer(nonInterferingTracer(delegate, time)),
+      );
+
+      expect(ends).toEqual([[start, start + 360_000_000_000n]]);
     }),
   );
 });
