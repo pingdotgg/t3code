@@ -764,6 +764,10 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
       const repository = "acme/secret-repository";
       const pullRequestTitle = "Secret pull request";
       const checkName = "secret-check";
+      const ownerProject = "project:owner-secret";
+      const parentThread = "thread:owner-parent";
+      const rootThread = "thread:owner-root";
+      const parentNode = "node:owner-parent";
       const { orchestrator, guestShares, credential } = yield* shareThread;
       const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
       const eventSink = yield* EventSink.EventSinkV2;
@@ -828,6 +832,13 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
               worktreePath,
               movedSubagentBranches: [branch],
               pullRequests: [pullRequest("open")],
+              projectId: ProjectId.make(ownerProject),
+              lineage: {
+                parentThreadId: ThreadId.make(parentThread),
+                relationshipToParent: "fork",
+                rootThreadId: ThreadId.make(rootThread),
+              },
+              forkedFrom: { type: "node", nodeId: NodeId.make(parentNode) },
             },
           }),
           ownerEvent(`session:${phase}`, {
@@ -987,6 +998,10 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
         repository,
         pullRequestTitle,
         checkName,
+        ownerProject,
+        parentThread,
+        rootThread,
+        parentNode,
       ]) {
         assert.notInclude(wire, hidden);
       }

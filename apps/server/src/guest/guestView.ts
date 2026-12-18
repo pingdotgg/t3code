@@ -1,28 +1,30 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- The projections are synchronous, so the digest must be too.
 import * as NodeCrypto from "node:crypto";
 
-import type {
-  GuestShareView,
-  GuestThreadModel,
-  OrchestrationV2AppThread,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ProviderRef,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2Run,
-  OrchestrationV2RunAttempt,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  OrchestrationV2ThreadProjection,
-  ServerProvider,
-  ThreadPullRequestLink,
-  ThreadPullRequestWatch,
+import {
+  ProjectId,
+  type GuestShareView,
+  type GuestThreadModel,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderRef,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type OrchestrationV2ThreadProjection,
+  type ServerProvider,
+  type ThreadPullRequestLink,
+  type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 
 import { threadPullRequestKeyOf } from "../sourceControl/threadPullRequests.ts";
 
 // Stands in for paths and refs the schema requires but the guest page never reads.
 const HIDDEN = ".";
+const GUEST_PROJECT_ID = ProjectId.make("guest");
 
 const guestPullRequestWatch = (watch: ThreadPullRequestWatch): ThreadPullRequestWatch => ({
   startedAt: watch.startedAt,
@@ -67,11 +69,12 @@ const guestPullRequestLink = (link: ThreadPullRequestLink): ThreadPullRequestLin
 });
 
 // Listed field by field, so a field added to the thread stays the owner's until it is added here.
+// The shared thread is its own root, so it names no project or thread outside the share.
 const guestThread = (thread: OrchestrationV2AppThread): OrchestrationV2AppThread => ({
   createdBy: thread.createdBy,
   creationSource: thread.creationSource,
   id: thread.id,
-  projectId: thread.projectId,
+  projectId: GUEST_PROJECT_ID,
   title: thread.title,
   providerInstanceId: thread.providerInstanceId,
   modelSelection: thread.modelSelection,
@@ -80,8 +83,8 @@ const guestThread = (thread: OrchestrationV2AppThread): OrchestrationV2AppThread
   branch: null,
   worktreePath: null,
   activeProviderThreadId: thread.activeProviderThreadId,
-  lineage: thread.lineage,
-  forkedFrom: thread.forkedFrom,
+  lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: thread.id },
+  forkedFrom: null,
   createdAt: thread.createdAt,
   updatedAt: thread.updatedAt,
   archivedAt: thread.archivedAt,
