@@ -65,6 +65,15 @@ describe("buildProposedPlanMarkdownFilename", () => {
     expect(buildProposedPlanMarkdownFilename(markdown)).toBe(filename);
   });
 
+  it.each([
+    ["# CON\n", "con-plan.md"],
+    ["# LPT1\n", "lpt1-plan.md"],
+    ["# COM³\n", "com³-plan.md"],
+    ["# Console\n", "console.md"],
+  ])("avoids Windows device names for %j", (markdown, filename) => {
+    expect(buildProposedPlanMarkdownFilename(markdown)).toBe(filename);
+  });
+
   it("keeps long English titles whole", () => {
     const title =
       "Improve login security and account recovery with accessible screens and clear validation messages for everyone";
