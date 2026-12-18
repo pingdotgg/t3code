@@ -54,7 +54,7 @@ export function ThreadDetailsItemsMenuItems() {
             updateClientSettings({ branchIssuesPlacement: checked ? "separate" : "inline" })
           }
         >
-          {t("Separate card")}
+          {t("Group issues across repositories")}
         </MenuCheckboxItem>
         <MenuCheckboxItem
           checked={expanded}

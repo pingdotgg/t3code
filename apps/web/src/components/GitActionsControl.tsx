@@ -48,6 +48,7 @@ import {
   GlobeIcon,
 } from "lucide-react";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
+import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { RadioGroup } from "~/components/ui/radio-group";
 import { Spinner } from "~/components/ui/spinner";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
@@ -163,6 +164,7 @@ export interface GitActionsBranchFollower {
 }
 
 interface GitActionsViewProps {
+  inlinePart?: "changes" | "actions";
   compact?: boolean;
   showActions?: boolean;
   showChanges?: boolean;
@@ -1016,6 +1018,136 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   );
 }
 
+function useGitChanges(
+  activeEnvironmentId: ScopedThreadRef["environmentId"] | null,
+  gitCwd: string | null,
+  gitStatusForActions: VcsStatusResult | null,
+  showChanges: boolean,
+  changesBaseRef: string | null,
+  workspaceMutationId: string | null,
+) {
+  const gt = useGT();
+  const messages = useMessages();
+  const isRepo = gitStatusForActions?.isRepo ?? true;
+  const ignoreWhitespaceSetting = useClientSettings((settings) => settings.diffIgnoreWhitespace);
+  const ignoreWhitespace =
+    useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? ignoreWhitespaceSetting;
+  const { canReadFiles } = useFilesystemReadAccess(activeEnvironmentId, messages);
+  // Same input and workspace revision as the Diff panel's branch query, so both read one
+  // cached result, under the same status detail.
+  const changesStatusRevision = branchChangesStatusRevision(gitStatusForActions) ?? null;
+  const changesPreview = useEnvironmentQuery(
+    showChanges &&
+      isRepo &&
+      canReadFiles &&
+      changesStatusRevision !== null &&
+      activeEnvironmentId !== null &&
+      gitCwd !== null
+      ? revisionedQuery(
+          reviewEnvironment.diffPreview({
+            environmentId: activeEnvironmentId,
+            input: {
+              cwd: gitCwd,
+              ...(changesBaseRef ? { baseRef: changesBaseRef } : {}),
+              ignoreWhitespace,
+              metadataOnly: true,
+              sourceKind: "branch-range",
+            },
+          }),
+          workspaceMutationId,
+          { detail: changesStatusRevision },
+        )
+      : null,
+  );
+  const preview = changesPreview.data?.sources.find((source) => source.kind === "branch-range");
+  const resolvedChangesTotals = resolveChangesTotals(gitStatusForActions, preview);
+  const hasChangedFiles = preview?.files
+    ? preview.files.length > 0
+    : gitStatusForActions?.hasWorkingTreeChanges;
+  const changesTotals = resolvedChangesTotals ?? { insertions: 0, deletions: 0 };
+  const changesBreakdown = resolvedChangesTotals?.breakdown ?? null;
+  const changesBaseRefSensitive = isSensitiveBranchName(resolvedChangesTotals?.baseRef);
+  const changesBaseLabel = resolvedChangesTotals
+    ? resolvedChangesTotals.baseRef === null
+      ? gt`Uncommitted`
+      : gt`vs ${{ ref: resolvedChangesTotals.baseRef }}`
+    : null;
+  return {
+    changesTotals,
+    changesBreakdown,
+    changesBaseRefSensitive,
+    changesBaseLabel,
+    hasChangedFiles,
+  };
+}
+
+function InlineGitChanges({
+  gitCwd,
+  threadRef,
+  repositoryTarget,
+  changesBaseRef,
+  workspaceMutationId = null,
+  onOpenChanges,
+  showChanges = true,
+}: GitActionsViewProps & {
+  gitCwd: string | null;
+  threadRef: ScopedThreadRef | null;
+  repositoryTarget?: ThreadRepositoryTarget;
+  changesBaseRef?: string | null;
+}) {
+  const gt = useGT();
+  const t = useUiTranslation();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
+  const environmentId = threadRef?.environmentId ?? null;
+  const selectedBase = useDiffPanelStore((state) =>
+    selectThreadBranchBaseRef(state, threadRef, repositoryTarget?.resourceId),
+  );
+  const { data: status } = useEnvironmentQuery(
+    showChanges && environmentId && gitCwd
+      ? vcsEnvironment.status({ environmentId, input: { cwd: gitCwd } })
+      : null,
+  );
+  const { changesTotals, changesBaseRefSensitive, changesBaseLabel, hasChangedFiles } =
+    useGitChanges(
+      environmentId,
+      gitCwd,
+      status,
+      showChanges,
+      changesBaseRef === undefined ? selectedBase : changesBaseRef,
+      workspaceMutationId,
+    );
+  if (!status?.isRepo) return null;
+  const { insertions, deletions } = changesTotals;
+  return (
+    <SharedTooltipTrigger
+      label={
+        <span data-privacy={changesBaseRefSensitive ? "title" : undefined}>{changesBaseLabel}</span>
+      }
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          disabled={!onOpenChanges}
+          aria-label={`${t("Changes")} ${gt`${{ additions: insertions }} additions, ${{ deletions }} deletions`}`}
+          onClick={onOpenChanges}
+        />
+      }
+    >
+      {insertions || deletions ? (
+        <span className="flex gap-1 font-mono tabular-nums">
+          <span className="text-diff-addition-foreground">+{formatCount(insertions)}</span>
+          <span className="text-diff-deletion-foreground">−{formatCount(deletions)}</span>
+        </span>
+      ) : hasChangedFiles ? (
+        t("Changes")
+      ) : (
+        t("No changes")
+      )}
+    </SharedTooltipTrigger>
+  );
+}
+
 // Local state belongs to one checkout; a new key drops it when the target changes.
 export const GitActionsControl = memo(function GitActionsControl(props: GitActionsControlProps) {
   const checkoutKey = JSON.stringify([
@@ -1024,6 +1156,9 @@ export const GitActionsControl = memo(function GitActionsControl(props: GitActio
     props.target?.cwd ?? null,
     props.repositoryTarget ?? null,
   ]);
+  if (props.inlinePart === "changes") {
+    return <InlineGitChanges {...props} gitCwd={props.target?.cwd ?? null} />;
+  }
   return <CheckoutGitActionsControl key={checkoutKey} {...props} />;
 });
 
@@ -1036,6 +1171,7 @@ function CheckoutGitActionsControl({
   changesBaseRef = null,
   repositoryTarget: requestedRepositoryTarget,
   compact = false,
+  inlinePart,
   showActions = true,
   showChanges = true,
   onOpenChanges,
@@ -1117,48 +1253,15 @@ function CheckoutGitActionsControl({
   const isRepo = gitStatus?.isRepo ?? true;
   const hasPrimaryRemote = gitStatus?.hasPrimaryRemote ?? false;
   const gitStatusForActions = gitStatus;
-  const ignoreWhitespaceSetting = useClientSettings((settings) => settings.diffIgnoreWhitespace);
-  const ignoreWhitespace =
-    useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? ignoreWhitespaceSetting;
-  const { canReadFiles } = useFilesystemReadAccess(activeEnvironmentId, messages);
-  // Same input and workspace revision as the Diff panel's branch query, so both read one
-  // cached result, under the same status detail.
-  const changesStatusRevision = branchChangesStatusRevision(gitStatusForActions) ?? null;
-  const changesPreview = useEnvironmentQuery(
-    showChanges &&
-      isRepo &&
-      canReadFiles &&
-      changesStatusRevision !== null &&
-      activeEnvironmentId !== null &&
-      gitCwd !== null
-      ? revisionedQuery(
-          reviewEnvironment.diffPreview({
-            environmentId: activeEnvironmentId,
-            input: {
-              cwd: gitCwd,
-              ...(changesBaseRef ? { baseRef: changesBaseRef } : {}),
-              ignoreWhitespace,
-              metadataOnly: true,
-              sourceKind: "branch-range",
-            },
-          }),
-          workspaceMutationId,
-          { detail: changesStatusRevision },
-        )
-      : null,
-  );
-  const resolvedChangesTotals = resolveChangesTotals(
-    gitStatusForActions,
-    changesPreview.data?.sources.find((source) => source.kind === "branch-range"),
-  );
-  const changesTotals = resolvedChangesTotals ?? { insertions: 0, deletions: 0 };
-  const changesBreakdown = resolvedChangesTotals?.breakdown ?? null;
-  const changesBaseRefSensitive = isSensitiveBranchName(resolvedChangesTotals?.baseRef);
-  const changesBaseLabel = resolvedChangesTotals
-    ? resolvedChangesTotals.baseRef === null
-      ? gt`Uncommitted`
-      : gt`vs ${{ ref: resolvedChangesTotals.baseRef }}`
-    : null;
+  const { changesTotals, changesBreakdown, changesBaseRefSensitive, changesBaseLabel } =
+    useGitChanges(
+      activeEnvironmentId,
+      gitCwd,
+      gitStatus,
+      showChanges && !inlinePart,
+      changesBaseRef,
+      workspaceMutationId,
+    );
 
   const commitFilesStatusQuery = useEnvironmentQuery(
     isCommitDialogOpen && activeEnvironmentId !== null && gitCwd !== null
@@ -1709,6 +1812,16 @@ function CheckoutGitActionsControl({
 
   if (!gitCwd) return null;
 
+  const createPr = gitActionMenuItems.find(
+    (item) => item.id === "pr" && (!item.disabled || quickAction.action === "commit_push_pr"),
+  );
+  const inlinePr = canWriteSourceControl ? createPr : undefined;
+  const showQuickAction =
+    !quickActionDisabledReason &&
+    (quickAction.kind === "run_pull" ||
+      quickAction.action === "commit_push_pr" ||
+      quickAction.action === "commit_push");
+
   return (
     <>
       {!showActions ? null : !isRepo ? (
@@ -1725,6 +1838,53 @@ function CheckoutGitActionsControl({
             {initAction.isPending ? t("Initializing...") : t("Initialize Git")}
           </span>
         </ThreadDetailsControl>
+      ) : inlinePart === "actions" ? (
+        <>
+          {gitActionProgress ? (
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              disabled
+              aria-label={gitActionProgress.status}
+            >
+              <Spinner />
+            </Button>
+          ) : hasGitMenuContent || showQuickAction ? (
+            <Menu
+              onOpenChange={(open) => {
+                if (open) requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
+              }}
+            >
+              <MenuTrigger
+                disabled={isGitActionRunning}
+                aria-label={inlinePr ? undefined : gt`Git actions`}
+                title={inlinePr ? undefined : gt`Git actions`}
+                render={<Button size={inlinePr ? "xs" : "icon-xs"} variant="ghost-muted" />}
+              >
+                {inlinePr ? (
+                  <>
+                    <PullRequestGlyph.pullRequest aria-hidden />
+                    {t(inlinePr.label)}
+                  </>
+                ) : (
+                  <GitCommitIcon aria-hidden />
+                )}
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {showQuickAction ? (
+                  <MenuItem onClick={runQuickAction}>
+                    <GitQuickActionIcon
+                      quickAction={quickAction}
+                      SourceControlIcon={SourceControlIcon}
+                    />
+                    <MenuItemLabel>{t(quickAction.label)}</MenuItemLabel>
+                  </MenuItem>
+                ) : null}
+                {gitItems}
+              </MenuPopup>
+            </Menu>
+          ) : null}
+        </>
       ) : quietEmptyDraft || (compact && !gitActionProgress && !visibleInlineSuccess) ? null : (
         <div
           role="group"
@@ -1862,7 +2022,7 @@ function CheckoutGitActionsControl({
         </div>
       )}
 
-      {showChanges && isRepo && !quietEmptyDraft ? (
+      {showChanges && !inlinePart && isRepo && !quietEmptyDraft ? (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -2230,7 +2390,14 @@ function CheckoutGitActionsControl({
 }
 
 /** Git actions for a thread's own folder, whose branch the thread or its draft records. */
-export default function ThreadGitActionsControl({
+export default function ThreadGitActionsControl(props: ThreadGitActionsControlProps) {
+  if (props.inlinePart === "changes") {
+    return <InlineGitChanges {...props} threadRef={props.activeThreadRef} />;
+  }
+  return <ThreadGitActionsWithBranchSync {...props} />;
+}
+
+function ThreadGitActionsWithBranchSync({
   gitCwd,
   repositoryTarget,
   name,

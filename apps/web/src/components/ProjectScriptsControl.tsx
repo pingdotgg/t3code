@@ -2,6 +2,7 @@ import { useUiTranslation } from "../hooks/useUiTranslation";
 
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
+import { ProjectOverflowMenu } from "./chat/ProjectOverflowMenu";
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
@@ -15,7 +16,14 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
-import { ChevronDownIcon, DownloadIcon, PlusIcon, SettingsIcon, WrenchIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  DownloadIcon,
+  PlusIcon,
+  SettingsIcon,
+  WrenchIcon,
+} from "lucide-react";
 import React, { useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -66,6 +74,7 @@ export type { NewProjectScriptInput, ProjectScriptActionResult };
 const NO_FILE_SCRIPTS: ReadonlyArray<T3ProjectFileScript> = [];
 
 interface ProjectScriptsControlProps {
+  overflow?: boolean;
   displayMode?: "toolbar" | "panel";
   presentation?: "toolbar" | "menu";
   onRequestMenuClose?: () => void;
@@ -89,6 +98,7 @@ interface ProjectScriptsControlProps {
 }
 
 export default function ProjectScriptsControl({
+  overflow = false,
   displayMode = "toolbar",
   presentation = "toolbar",
   onRequestMenuClose,
@@ -246,6 +256,7 @@ export default function ProjectScriptsControl({
                 </>
               )}
             </MenuItemLabel>
+            {overflow && primaryScript?.id === script.id && <CheckIcon aria-hidden />}
             <span className="relative ms-auto flex h-6 min-w-6 items-center justify-end">
               {shortcutLabel &&
                 (presentation === "menu" ? (
@@ -282,16 +293,40 @@ export default function ProjectScriptsControl({
         );
       })}
       {importMenuItems}
+      {overflow && (scripts.length > 0 || importableScripts.length > 0) && <MenuSeparator />}
       <MenuItem density={presentation === "menu" ? "touch" : "default"} onClick={openAddDialog}>
         <PlusIcon className="size-4" />
-        <MenuItemLabel>{isPanel ? t("Add project script") : t("Add action")}</MenuItemLabel>
+        <MenuItemLabel>
+          {isPanel || overflow ? t("Add project script") : t("Add action")}
+        </MenuItemLabel>
       </MenuItem>
     </>
   );
 
   return (
     <>
-      {presentation === "menu" ? (
+      {overflow ? (
+        <ProjectOverflowMenu
+          label={t("Project scripts")}
+          chooseLabel={t("Script actions")}
+          open={actionsMenuOpen.scripts}
+          onOpenChange={(open) => openActionsMenu({ scripts: open, imports: false })}
+          primary={
+            primaryScript && (
+              <MenuItem
+                aria-label={t("Run {name}", { name: primaryScript.name })}
+                disabled={!onRunScript}
+                onClick={() => onRunScript?.(primaryScript)}
+              >
+                <ScriptIcon icon={primaryScript.icon} className="size-4" />
+                <MenuItemLabel>{primaryScriptLabel}</MenuItemLabel>
+              </MenuItem>
+            )
+          }
+        >
+          {scriptItems}
+        </ProjectOverflowMenu>
+      ) : presentation === "menu" ? (
         <>
           {primaryScript && (
             <MenuItem

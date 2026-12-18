@@ -17,9 +17,9 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import {
   ChevronDownIcon,
   ExternalLinkIcon,
-  GitBranchIcon,
+  EllipsisIcon,
   Link2Icon,
-  PlusIcon,
+  TicketIcon,
   RefreshCwIcon,
   UnlinkIcon,
 } from "lucide-react";
@@ -35,7 +35,16 @@ import { vcsEnvironment } from "../../state/vcs";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { MiddleTruncate } from "../ui/middle-truncate";
+import ChatMarkdown from "../ChatMarkdown";
+import {
+  Dialog,
+  DialogTrigger,
+  DialogPopup,
+  DialogHeader,
+  DialogTitle,
+  DialogPanel,
+} from "../ui/dialog";
+import { Menu, MenuTrigger, MenuPopup, MenuItem } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
@@ -49,18 +58,54 @@ import { useEnvironmentQuery } from "../../state/query";
 import { RequirementsLink } from "../RequirementsLink";
 import { ThreadIssueCreationButton } from "../requirements/ThreadIssueCreationButton";
 
+type Target = { environmentId: EnvironmentId; cwd: string; branch: string };
+
+function IssueBody({ target, issue }: { target: Target; issue: BranchIssue }) {
+  const t = useUiTranslation();
+  const detail = useEnvironmentQuery(
+    sourceControlEnvironment.branchIssueDetail({
+      environmentId: target.environmentId,
+      input: { cwd: target.cwd, branch: target.branch, url: issue.url },
+    }),
+  );
+  if (detail.error)
+    return (
+      <div role="alert" className="text-xs text-destructive">
+        {t("Could not load issue details.")}{" "}
+        <Button variant="ghost" size="xs" onClick={detail.refresh}>
+          {t("Retry")}
+        </Button>
+      </div>
+    );
+  if (!detail.data) return <p className="text-xs text-muted-foreground">{t("Loading...")}</p>;
+  return (
+    <div className="max-h-80 overflow-auto text-xs wrap-anywhere">
+      {detail.data.body ? (
+        <div data-privacy="message">
+          <ChatMarkdown
+            className="text-xs leading-5 [&_p]:my-2 [&_ul]:my-2 [&_ol]:my-2"
+            text={detail.data.body}
+            cwd={undefined}
+            environmentId={target.environmentId}
+          />
+        </div>
+      ) : (
+        <p className="text-muted-foreground">{t("No description.")}</p>
+      )}
+    </div>
+  );
+}
+
 function BranchRow({
   target,
   issue,
-  current,
+  name,
   refresh,
-  inset = false,
 }: {
   target: IssueBranch;
   issue?: BranchIssue;
-  current: boolean;
+  name?: string | undefined;
   refresh: () => void;
-  inset?: boolean;
 }) {
   const t = useUiTranslation();
   const allowed = useAtomValue(
@@ -69,6 +114,7 @@ function BranchRow({
   const update = useAtomCommand(sourceControlEnvironment.updateBranchIssues);
   const association = useContext(BranchIssueAssociationContext);
   const adding =
+    !issue &&
     association?.target?.environmentId === target.environmentId &&
     association.target.cwd === target.cwd &&
     association.target.branch === target.branch;
@@ -112,30 +158,22 @@ function BranchRow({
     }
   }
   return (
-    <div className={cn(inset ? "border-t border-border/50 px-2.5 py-1" : "py-0.5")}>
-      <div className={cn("flex min-h-7 items-center gap-2", !inset && "pl-2.5 pr-1")}>
-        <GitBranchIcon
-          className={
-            current ? "size-3.5 shrink-0 text-primary" : "size-3.5 shrink-0 text-muted-foreground"
-          }
-        />
+    <div className="py-0.5">
+      <div className="flex min-h-7 items-center gap-2 text-xs text-muted-foreground">
         <Tooltip>
           <TooltipTrigger
             render={
-              <div
-                className={
-                  current
-                    ? "min-w-0 flex-1 text-xs font-medium text-primary"
-                    : "min-w-0 flex-1 text-xs text-muted-foreground"
-                }
+              <span
+                className="min-w-0 flex-1 truncate"
+                data-privacy={name ? "project" : undefined}
               />
             }
           >
-            <MiddleTruncate
-              data-privacy={isSensitiveBranchName(target.branch) ? "title" : undefined}
-              value={target.branch}
-              showTitle={false}
-            />
+            {issue
+              ? name
+              : name
+                ? t("{name} not linked", { name })
+                : t("Current branch not linked")}
           </TooltipTrigger>
           <TooltipPopup>
             <div data-privacy={isSensitiveBranchName(target.branch) ? "title" : undefined}>
@@ -144,36 +182,37 @@ function BranchRow({
             <div data-privacy="project">{target.cwd}</div>
           </TooltipPopup>
         </Tooltip>
-        {!issue && !target.published ? (
-          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
-            {t("Not pushed")}
-          </span>
-        ) : null}
-        {issue || target.published ? (
+        {issue ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={!allowed || busy}
+            onClick={() => void mutate()}
+          >
+            <UnlinkIcon />
+            {t("Unlink issue")}
+          </Button>
+        ) : target.published ? (
+          <ThreadDetailsControl
+            part="meta"
+            disabled={!allowed || busy}
+            aria-expanded={adding}
+            onClick={() => setAdding(!adding)}
+          >
+            {t("Link")}
+          </ThreadDetailsControl>
+        ) : (
           <Tooltip>
-            <TooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  part="icon"
-                  disabled={!allowed || busy}
-                  aria-label={t(issue ? "Unlink issue" : "Link issues")}
-                  onClick={() => (issue ? void mutate() : setAdding(!adding))}
-                />
-              }
-            >
-              {issue ? (
-                <UnlinkIcon className="size-3.5 text-muted-foreground" />
-              ) : (
-                <PlusIcon className="size-3.5 text-muted-foreground" />
-              )}
+            <TooltipTrigger render={<span className="rounded bg-muted px-1.5 py-0.5 text-2xs" />}>
+              {t("Not pushed")}
             </TooltipTrigger>
-            <TooltipPopup>{t(issue ? "Unlink issue" : "Link issues")}</TooltipPopup>
+            <TooltipPopup>{t("Push this branch before linking an issue.")}</TooltipPopup>
           </Tooltip>
-        ) : null}
+        )}
       </div>
       {adding ? (
         <form
-          className={cn("mt-1 space-y-2 rounded-lg bg-muted/40 p-2", !inset && "mx-1.5")}
+          className={"mt-1 space-y-2 rounded-lg bg-muted/40 p-2"}
           onSubmit={(event) => {
             event.preventDefault();
             void mutate();
@@ -206,7 +245,7 @@ function BranchRow({
         </form>
       ) : null}
       {error ? (
-        <p role="alert" className={cn("py-1 text-xs text-destructive", !inset && "px-2.5")}>
+        <p role="alert" className={"py-1 text-xs text-destructive"}>
           {error}
         </p>
       ) : null}
@@ -214,96 +253,11 @@ function BranchRow({
   );
 }
 
-function IssueCard({
-  issue,
-  branches,
-  currentCwd,
-  refresh,
-}: {
-  issue: BranchIssue;
-  branches: readonly IssueBranch[];
-  currentCwd: string | null;
-  refresh: () => void;
-}) {
-  const t = useUiTranslation();
-  const [expanded, setExpanded] = useLocalStorage(
-    `branch-issue-expanded:${branches[0]?.environmentId}:${issue.url}`,
-    branches.some((branch) => branch.cwd === currentCwd),
-    Schema.Boolean,
-  );
-  return (
-    <article className="overflow-hidden rounded-lg border border-border/60 bg-background/35">
-      <div className="px-2.5 py-2">
-        <div className="mb-0.5 flex flex-wrap items-center gap-x-2 text-2xs text-muted-foreground">
-          <span data-privacy="title" className="truncate">
-            {issue.provider === "meituan" ? "MEP" : issue.repository} · #{issue.id}
-          </span>
-          {issue.state ? <span>{issue.state}</span> : null}
-          <span className="ml-auto shrink-0 tabular-nums">
-            {t("{count} branches", { count: branches.length })}
-          </span>
-        </div>
-        <div className="flex items-start gap-1">
-          <button
-            type="button"
-            className="min-w-0 flex-1 cursor-pointer text-left text-xs font-medium leading-snug text-foreground/90 wrap-anywhere hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
-          >
-            <span data-privacy="title">{issue.title}</span>
-          </button>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <ThreadDetailsControl
-                    part="icon"
-                    aria-label={t("View original")}
-                    render={<a href={issue.url} target="_blank" rel="noopener noreferrer" />}
-                  />
-                }
-              >
-                <ExternalLinkIcon className="size-3.5 text-muted-foreground" />
-              </TooltipTrigger>
-              <TooltipPopup>{t("View original")}</TooltipPopup>
-            </Tooltip>
-            <ThreadDetailsControl
-              part="icon"
-              aria-label={t(expanded ? "Collapse issue" : "Expand issue")}
-              aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
-            >
-              <ChevronDownIcon
-                className={cn(
-                  "size-4 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
-                  expanded && "rotate-180",
-                )}
-              />
-            </ThreadDetailsControl>
-          </div>
-        </div>
-      </div>
-      {expanded ? (
-        <div>
-          {branches.map((branch) => (
-            <BranchRow
-              key={JSON.stringify([branch.cwd, branch.branch])}
-              target={branch}
-              issue={issue}
-              current={branch.cwd === currentCwd}
-              refresh={refresh}
-              inset
-            />
-          ))}
-        </div>
-      ) : null}
-    </article>
-  );
-}
-
 export function GroupedBranchIssuesPanel({
   environmentId,
   cwds,
+  repositoryNames,
+  separate = false,
   currentCwd,
   creationControl,
   projectId,
@@ -311,10 +265,12 @@ export function GroupedBranchIssuesPanel({
 }: {
   environmentId: EnvironmentId;
   cwds: readonly string[];
+  repositoryNames?: ReadonlyMap<string, string>;
+  separate?: boolean;
   currentCwd: string | null;
   creationControl?: ReactNode;
-  projectId?: ProjectId;
-  threadId?: ThreadId;
+  projectId?: ProjectId | undefined;
+  threadId?: ThreadId | undefined;
 }) {
   const t = useUiTranslation();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
@@ -347,6 +303,7 @@ export function GroupedBranchIssuesPanel({
   const threadIssues = (linked.data?.items ?? []).filter((item) => item.issue);
   const registry = useContext(RegistryContext);
   const showEmpty = useClientSettings((settings) => settings.branchIssuesShowEmpty);
+  const expandDescriptions = useClientSettings((settings) => settings.branchIssuesExpanded);
   const canUpdateBranchIssues = useAtomValue(
     sourceControlEnvironment.updateBranchIssues.permissionAtom(environmentId),
   );
@@ -372,12 +329,9 @@ export function GroupedBranchIssuesPanel({
     setUnlinkingId(null);
   }
   const [expanded, setExpanded] = useLocalStorage(
-    `branch-issues-expanded:${environmentId}`,
-    true,
-    Schema.Boolean,
-  );
-  const [unlinkedExpanded, setUnlinkedExpanded] = useLocalStorage(
-    `branch-issues-unlinked-expanded:${environmentId}`,
+    !repositoryNames && cwds.length === 1
+      ? `branch-issues-expanded:${environmentId}:${cwds[0]}`
+      : `branch-issues-expanded:${environmentId}`,
     true,
     Schema.Boolean,
   );
@@ -412,6 +366,7 @@ export function GroupedBranchIssuesPanel({
   const pending = entries.some((entry) => entry.pending);
   const failed = entries.some((entry) => entry.failed);
   function refresh() {
+    linked.refresh();
     for (const entry of entries) {
       registry.refresh(entry.statusAtom);
       if (entry.issueAtom) registry.refresh(entry.issueAtom);
@@ -451,17 +406,36 @@ export function GroupedBranchIssuesPanel({
         onIssueCreated={handleIssueCreated}
       />
     ) : null);
-  const ungroupedThreadIssues = threadIssues.filter(
-    (item) => !groups.some((group) => group.issue.url === item.issue?.url),
-  );
-  const totalCount = new Set([
-    ...groups.map((group) => group.issue.url),
-    ...threadIssues.map((item) => item.issue!.url),
-  ]).size;
+  function repositoryName(branch: IssueBranch) {
+    return (
+      repositoryNames?.get(branch.cwd) ??
+      branch.cwd.split(/[\\/]/).filter(Boolean).at(-1) ??
+      branch.cwd
+    );
+  }
+  const tickets = new Map<
+    string,
+    {
+      issue: NonNullable<WorkItemSummary["issue"]>;
+      title: string;
+      group?: (typeof groups)[number];
+      item?: WorkItemSummary;
+    }
+  >();
+  for (const group of groups) {
+    tickets.set(group.issue.url, { issue: group.issue, title: group.issue.title, group });
+  }
+  for (const item of threadIssues) {
+    if (!item.issue) continue;
+    const existing = tickets.get(item.issue.url);
+    tickets.set(item.issue.url, {
+      ...(existing ?? { issue: item.issue, title: item.title }),
+      item,
+    });
+  }
   if (
     !resolvedCreationControl &&
-    !groups.length &&
-    !ungroupedThreadIssues.length &&
+    !tickets.size &&
     !pending &&
     !failed &&
     (!showEmpty || !unlinked.length)
@@ -471,7 +445,7 @@ export function GroupedBranchIssuesPanel({
     <section
       aria-label={t("Linked issues")}
       data-branch-issues-panel
-      className="dropdown-glass shrink-0 overflow-hidden rounded-2xl p-2"
+      className={cn("min-w-0", separate && "dropdown-glass shrink-0 rounded-2xl p-2")}
     >
       <div className="flex items-center gap-1">
         <ThreadDetailsControl
@@ -484,155 +458,141 @@ export function GroupedBranchIssuesPanel({
           <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 truncate")}>
             {t("Linked issues")}
           </span>
-          <span className="text-xs font-normal tabular-nums text-muted-foreground">
-            {totalCount}
-          </span>
+          {tickets.size > 0 ? (
+            <span className="rounded bg-muted px-1.5 text-2xs tabular-nums text-muted-foreground">
+              {tickets.size}
+            </span>
+          ) : null}
+          <ChevronDownIcon
+            className={cn("size-3.5 text-muted-foreground", expanded && "rotate-180")}
+          />
         </ThreadDetailsControl>
-        <div className="flex shrink-0 items-center gap-0.5 pr-1">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  part="icon"
-                  aria-label={t("Refresh issues")}
-                  disabled={pending}
-                  onClick={refresh}
-                />
-              }
-            >
-              <RefreshCwIcon className="size-3.5 text-muted-foreground" />
-            </TooltipTrigger>
-            <TooltipPopup>{t("Refresh issues")}</TooltipPopup>
-          </Tooltip>
-          <ThreadDetailsControl
-            part="icon"
-            aria-label={t(expanded ? "Collapse linked issues" : "Expand linked issues")}
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
-          >
-            <ChevronDownIcon
-              className={cn(
-                "size-4 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
-                expanded && "rotate-180",
-              )}
-            />
-          </ThreadDetailsControl>
-        </div>
-      </div>
-      <div hidden={!expanded} className="mt-1 space-y-1.5">
-        {ungroupedThreadIssues.map((item) => (
-          <article
-            key={item.id}
-            className="rounded-lg border border-border/60 bg-background/35 px-2.5 py-2"
-          >
-            <div className="mb-0.5 flex items-center gap-x-1.5 text-2xs text-muted-foreground">
-              <span data-privacy="title" className="truncate">
-                {item.issue!.provider === "meituan" ? "MEP" : item.issue!.repository} · #
-                {item.issue!.id}
-              </span>
-            </div>
-            <div className="flex items-start gap-1">
-              <RequirementsLink
-                className="min-w-0 flex-1 text-left text-xs font-medium leading-snug text-foreground/90 wrap-anywhere hover:text-primary"
-                search={{
-                  environmentId,
-                  provider: item.issue!.provider,
-                  issueId: item.issue!.id,
-                  issueProjectId: item.projectId,
-                  issueScope: item.issue!.repository,
-                }}
-              >
-                <span data-privacy="title">{item.title}</span>
-              </RequirementsLink>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <ThreadDetailsControl
-                      part="icon"
-                      aria-label={t("View original")}
-                      render={
-                        <a href={item.issue!.url} target="_blank" rel="noopener noreferrer" />
-                      }
-                    />
-                  }
-                >
-                  <ExternalLinkIcon className="size-3.5 text-muted-foreground" />
-                </TooltipTrigger>
-                <TooltipPopup>{t("View original")}</TooltipPopup>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <ThreadDetailsControl
-                      part="icon"
-                      disabled={!canMutateWorkItems || unlinkingId === item.id}
-                      aria-label={t("Unlink from this thread")}
-                      onClick={() => void unlinkThreadIssue(item)}
-                    />
-                  }
-                >
-                  <UnlinkIcon className="size-3.5 text-muted-foreground" />
-                </TooltipTrigger>
-                <TooltipPopup>{t("Unlink from this thread")}</TooltipPopup>
-              </Tooltip>
-            </div>
-          </article>
-        ))}
-        {groups.map((group) => (
-          <IssueCard key={group.issue.url} {...group} currentCwd={currentCwd} refresh={refresh} />
-        ))}
         {resolvedCreationControl}
-        {pending ? <p className="px-2.5 text-xs text-muted-foreground">{t("Loading...")}</p> : null}
+        <Menu>
+          <MenuTrigger
+            render={<ThreadDetailsControl part="icon" aria-label={t("Issue actions")} />}
+          >
+            <EllipsisIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuItem disabled={pending} onClick={refresh}>
+              <RefreshCwIcon />
+              {t("Refresh issues")}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </div>
+      <div hidden={!expanded} className="space-y-0.5 px-2.5">
+        {[...tickets.values()].map(({ issue, title, group, item }) => {
+          const firstBranch = group?.branches[0];
+          return (
+            <Dialog key={issue.url}>
+              <DialogTrigger
+                render={
+                  <button
+                    type="button"
+                    className="flex w-full min-w-0 cursor-pointer items-start gap-1.5 rounded-lg py-1 text-left text-xs hover:bg-accent/40"
+                  />
+                }
+              >
+                <TicketIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium" data-privacy="title">
+                    {title}
+                  </span>
+                  <span
+                    data-privacy="project"
+                    className="block truncate text-2xs text-muted-foreground"
+                  >
+                    {group ? group.branches.map(repositoryName).join(" · ") : t("Current thread")}
+                  </span>
+                </span>
+                <span data-privacy="title" className="text-2xs text-muted-foreground">
+                  #{issue.id}
+                </span>
+              </DialogTrigger>
+              <DialogPopup>
+                <DialogHeader>
+                  <DialogTitle data-privacy="title">{title}</DialogTitle>
+                  <a
+                    href={issue.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-1 text-xs text-muted-foreground hover:text-primary"
+                  >
+                    <span data-privacy="title">
+                      {issue.provider === "meituan" ? "MEP" : issue.repository} #{issue.id}
+                    </span>
+                    {group?.issue.state} · {t("View original")}{" "}
+                    <ExternalLinkIcon className="size-3" />
+                  </a>
+                </DialogHeader>
+                <DialogPanel>
+                  {group && firstBranch ? (
+                    <details open={expandDescriptions}>
+                      <summary className="cursor-pointer text-xs text-muted-foreground">
+                        {t("Description")}
+                      </summary>
+                      <IssueBody target={firstBranch} issue={group.issue} />
+                    </details>
+                  ) : null}
+                  {group?.branches.map((branch) => (
+                    <BranchRow
+                      key={branch.cwd}
+                      name={repositoryName(branch)}
+                      target={branch}
+                      issue={group.issue}
+                      refresh={refresh}
+                    />
+                  ))}
+                  {item ? (
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <RequirementsLink
+                        className="truncate hover:text-primary"
+                        search={{
+                          environmentId,
+                          provider: issue.provider,
+                          issueId: issue.id,
+                          issueProjectId: item.projectId,
+                          issueScope: issue.repository,
+                        }}
+                      >
+                        <span data-privacy="title">{item.title}</span>
+                      </RequirementsLink>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={!canMutateWorkItems || !!unlinkingId}
+                        onClick={() => void unlinkThreadIssue(item)}
+                      >
+                        {t("Unlink from this thread")}
+                      </Button>
+                    </div>
+                  ) : null}
+                </DialogPanel>
+              </DialogPopup>
+            </Dialog>
+          );
+        })}
+        {pending ? <p className="text-xs text-muted-foreground">{t("Loading...")}</p> : null}
         {failed ? (
-          <div role="alert" className="flex items-center gap-1 px-2.5 text-xs text-destructive">
-            <span>{t("Could not load linked issues.")}</span>
+          <div role="alert" className="flex items-center gap-1 text-xs text-destructive">
+            {t("Could not load linked issues.")}
             <Button variant="ghost" size="xs" onClick={refresh}>
               {t("Retry")}
             </Button>
           </div>
         ) : null}
-        {unlinked.length && showEmpty ? (
-          <section aria-label={t("Unlinked branches")} className="border-t border-border/50 pt-1.5">
-            <div className="flex min-h-7 items-center gap-1">
-              <button
-                type="button"
-                className="flex min-h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-left text-2xs font-medium text-muted-foreground hover:text-foreground/80 focus-visible:outline-2 focus-visible:outline-ring"
-                aria-expanded={unlinkedExpanded}
-                onClick={() => setUnlinkedExpanded(!unlinkedExpanded)}
-              >
-                <span className="truncate">{t("Unlinked branches")}</span>
-                <span className="tabular-nums">{unlinked.length}</span>
-              </button>
-              <div className="flex shrink-0 items-center pr-1">
-                <ThreadDetailsControl
-                  part="icon"
-                  aria-label={t(
-                    unlinkedExpanded ? "Collapse unlinked branches" : "Expand unlinked branches",
-                  )}
-                  aria-expanded={unlinkedExpanded}
-                  onClick={() => setUnlinkedExpanded(!unlinkedExpanded)}
-                >
-                  <ChevronDownIcon
-                    className={cn(
-                      "size-4 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
-                      unlinkedExpanded && "rotate-180",
-                    )}
-                  />
-                </ThreadDetailsControl>
-              </div>
-            </div>
-            <div hidden={!unlinkedExpanded} className="mt-0.5 space-y-0.5">
-              {unlinked.map((target) => (
-                <BranchRow
-                  key={JSON.stringify([target.cwd, target.branch])}
-                  target={target}
-                  current={target.cwd === currentCwd}
-                  refresh={refresh}
-                />
-              ))}
-            </div>
-          </section>
-        ) : null}
+        {showEmpty
+          ? unlinked.map((target) => (
+              <BranchRow
+                key={JSON.stringify([target.cwd, target.branch])}
+                target={target}
+                name={repositoryNames || cwds.length > 1 ? repositoryName(target) : undefined}
+                refresh={refresh}
+              />
+            ))
+          : null}
       </div>
     </section>
   );

@@ -29,7 +29,6 @@ export function ThreadDetailsCard({
   wide = false,
   onContextMenu,
   children,
-  supplementary,
 }: {
   threadRef: ScopedThreadRef;
   anchor: RefObject<Element | null>;
@@ -39,7 +38,6 @@ export function ThreadDetailsCard({
   wide?: boolean;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
   children: (density: "full" | "compact" | "essential") => ReactNode;
-  supplementary?: ReactNode;
 }) {
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
@@ -92,7 +90,7 @@ export function ThreadDetailsCard({
       // PR and issue lists, servers, repositories, tasks, lineage, side chats and automations scroll as they grow.
       // Counting them toward density would hide the section and workspace controls when the user asks to see more.
       const lists = element.querySelectorAll<HTMLElement>(
-        "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-workspace-repository-content], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list], [data-bot-supervised-threads-panel], [data-bot-inbox-panel], [data-bot-instructions-panel], [data-bot-memory-panel], [data-bot-mission-panel]",
+        "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-branch-issues-panel], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list], [data-bot-supervised-threads-panel], [data-bot-inbox-panel], [data-bot-instructions-panel], [data-bot-memory-panel], [data-bot-mission-panel]",
       );
       const fittingHeight =
         next - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);
@@ -138,17 +136,6 @@ export function ThreadDetailsCard({
         <div ref={setContentElement}>{children(density)}</div>
       </ScrollArea>
     </div>
-  );
-  const contents = supplementary ? (
-    <div
-      className="flex max-h-full flex-col gap-2 overflow-auto"
-      style={height > 0 ? { maxHeight: height } : undefined}
-    >
-      <div className="min-h-0 shrink-0">{card}</div>
-      {supplementary}
-    </div>
-  ) : (
-    card
   );
   return (
     <Popover
@@ -201,7 +188,7 @@ export function ThreadDetailsCard({
           data-density={density}
           data-thread-details-panel="inline"
         >
-          {contents}
+          {card}
         </aside>
       ) : null}
       {/* Rendered in both modes: base-ui keeps a popup that unmounts mid-open
@@ -228,7 +215,7 @@ export function ThreadDetailsCard({
       >
         {mode === "popover" ? (
           <div data-density={density} data-thread-details-panel="popover">
-            {contents}
+            {card}
           </div>
         ) : null}
       </PopoverPopup>
