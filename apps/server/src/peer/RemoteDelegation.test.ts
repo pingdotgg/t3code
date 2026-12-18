@@ -1503,6 +1503,48 @@ it.effect("follows an open task again after the laptop restarts", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect(
+  "a task the box accepted is known here after the laptop restarts before hearing back",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+        const accepted = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        // The box takes the task, but its answer never reaches the laptop.
+        yield* Ref.set(
+          thread.afterLaunch,
+          Deferred.succeed(accepted, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        );
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const before = yield* makeLaptop(database, offers, linking);
+            yield* linkTo(before.links, b, "full-access");
+            yield* seedParent(before);
+            yield* delegateToBox(before).pipe(Effect.forkScoped);
+            yield* Deferred.await(accepted);
+          }),
+        );
+        const launchedThere = yield* Ref.get(thread.launched);
+        expect(launchedThere).not.toBeNull();
+
+        const after = yield* makeLaptop(database, offers, linking);
+        const parent = yield* after.projections.getThreadRecords(parentThreadId, ["subagents"]);
+        // The thread there runs; this side must have a task to follow, stop or report it.
+        expect(
+          parent.subagents.filter((task) => task.remoteChild?.environmentId === box.environmentId),
+        ).toHaveLength(1);
+        yield* Deferred.succeed(release, undefined);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("fails the task when the box revokes the link, and cancel interrupts it there", () =>
   Effect.scoped(
     Effect.gen(function* () {
