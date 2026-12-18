@@ -1379,6 +1379,37 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("declines a local Auto thread's write permission requests in Supervised too", () =>
+    Effect.gen(function* () {
+      const replies: Array<unknown> = [];
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "auto-worktree-write-permission",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              replies.push(
+                yield* controller.sendServerRequest("item/permissions/requestApproval", {
+                  threadId,
+                  turnId,
+                  itemId: "write-src",
+                  cwd: "/w",
+                  startedAtMs: 0,
+                  permissions: { fileSystem: { write: ["/w/src"] } },
+                }),
+              );
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Edit src.", {
+        runtimePolicy: { runtimeMode: "approval-required", autoWorktree: true },
+      });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isEmpty(harness.requests());
+      assert.deepEqual(replies, [{ permissions: {}, scope: "turn" }]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { name: "composer", options: { creationSource: "web" }, expected: "user" },
     {

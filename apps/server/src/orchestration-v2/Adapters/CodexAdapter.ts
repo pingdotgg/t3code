@@ -7239,14 +7239,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 payload,
               );
             }
-            if (codexAutoWorktreeDeclines(context.input.runtimePolicy)) {
+            const requestKind = providerRequestKindFromPermissions(payload.permissions);
+            // Write access would let a later edit land in the checkout, so no mode grants it.
+            if (
+              codexAutoWorktreeDeclines(context.input.runtimePolicy) ||
+              (context.input.runtimePolicy.autoWorktree === true && requestKind === "file-change")
+            ) {
               return permissionsResponseFromDecision({
                 decision: "decline",
                 permissions: payload.permissions,
               });
             }
 
-            const requestKind = providerRequestKindFromPermissions(payload.permissions);
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: payload.itemId,
