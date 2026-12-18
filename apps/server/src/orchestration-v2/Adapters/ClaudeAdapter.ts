@@ -12707,7 +12707,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return;
           }
-          if (context === (yield* Ref.get(activeTurn))) {
+          if (message.type === "stream_event") {
+            if (
+              !message.parent_tool_use_id &&
+              (context.unansweredRequestWatch !== undefined ||
+                context.unansweredRequestSince !== undefined ||
+                reportedStartupPhase !== undefined) &&
+              context === (yield* Ref.get(activeTurn))
+            ) {
+              context.unansweredRequestSince = undefined;
+              if (context.unansweredRequestWatch !== undefined) {
+                yield* clearUnansweredRequestWatch(context);
+              }
+              if (reportedStartupPhase !== undefined) yield* reportStartupPhase(undefined);
+            }
+          } else if (context === (yield* Ref.get(activeTurn))) {
             // The next tool round's request carries every notice held so far.
             if (
               message.type === "user" &&
@@ -12751,12 +12765,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 !(message.subtype === "task_started" && (message.spawn_depth ?? 1) <= 1)
               )
             ) {
-              context.unansweredRequestSince = undefined;
-              yield* clearUnansweredRequestWatch(context);
+              if (context.unansweredRequestWatch !== undefined) {
+                context.unansweredRequestSince = undefined;
+                yield* clearUnansweredRequestWatch(context);
+              } else {
+                context.unansweredRequestSince = undefined;
+              }
               if (reportedStartupPhase !== undefined) yield* reportStartupPhase(undefined);
             }
           }
-          const focusedPlugin = claudeFocusRequestedPanePlugin(message);
+          const focusedPlugin =
+            message.type === "system" ? claudeFocusRequestedPanePlugin(message) : null;
           if (focusedPlugin !== null && context === (yield* Ref.get(activeTurn))) {
             yield* Effect.logWarning("orchestration-v2.claude-mod-pane-focus-unsupported", {
               providerTurnId: context.providerTurnId,
@@ -12778,7 +12797,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* liveQuery.query.close.pipe(Effect.ignore);
             return;
           }
-          const stopHookFeedback = claudeStopHookFeedback(message);
+          const stopHookFeedback =
+            message.type === "user" ? claudeStopHookFeedback(message) : undefined;
           if (
             message.type === "user" &&
             stopHookFeedback !== undefined &&
@@ -12833,7 +12853,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               },
             });
           }
-          yield* trackClaudeGoal({ nativeThreadId: liveQuery.nativeThreadId, context, message });
+          if (message.type !== "stream_event") {
+            yield* trackClaudeGoal({ nativeThreadId: liveQuery.nativeThreadId, context, message });
+          }
 
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
             const event = message.event;
@@ -12949,8 +12971,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               const block = context.streamToolBlocks.get(event.index);
               if (block !== undefined) {
-                block.partialJson += event.delta.partial_json;
-                const fields = extractStreamedToolField(block.partialJson);
+                const chunk = event.delta.partial_json;
+                block.partialJson += chunk;
+                const fields = chunk.includes('"')
+                  ? extractStreamedToolField(block.partialJson)
+                  : null;
                 if (fields !== null) {
                   context.streamToolBlocks.delete(event.index);
                   yield* ensureToolCallStarted({

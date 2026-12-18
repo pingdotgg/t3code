@@ -2621,8 +2621,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (deltaType === "toolcall_delta") {
               const block = turn.streamToolBlocks.get(contentIndex);
               if (block === undefined) return;
-              block.partialJson += recordString(delta, "delta") ?? "";
-              const fields = extractStreamedToolField(block.partialJson);
+              const chunk = recordString(delta, "delta") ?? "";
+              block.partialJson += chunk;
+              const fields = chunk.includes('"')
+                ? extractStreamedToolField(block.partialJson)
+                : null;
               if (fields !== null) {
                 turn.streamToolBlocks.delete(contentIndex);
                 yield* emitToolItem(
