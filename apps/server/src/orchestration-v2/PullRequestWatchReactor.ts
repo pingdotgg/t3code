@@ -162,6 +162,7 @@ interface HeldWake {
   readonly endedWatch?: ThreadPullRequestWatch;
   readonly wake: Wake;
   readonly reason?: WatchEndReason;
+  readonly outageWarning?: boolean;
 }
 
 const watchKey = ({ thread, watch }: WatchTarget) => `${thread.id} ${watch.startedAt}`;
@@ -185,6 +186,7 @@ interface WatchLife {
   readonly longestQuietMs: number;
   readonly wakes: number;
   readonly reads: number;
+  readonly hostFailures: number | "warned";
 }
 
 const lifeKeyOf = (threadId: string, link: ThreadPullRequestLink, watch: ThreadPullRequestWatch) =>
@@ -321,14 +323,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       longestQuietMs: 0,
       wakes: 0,
       reads: 0,
+      hostFailures: 0,
     };
     lives.set(lifeKey(target), life);
     return life;
   };
-  const woke = (target: WatchTarget) =>
+  const woke = (target: WatchTarget, outageWarning = false) =>
     Effect.sync(() => {
       const life = lifeOf(target);
-      lives.set(lifeKey(target), { ...life, wakes: life.wakes + 1 });
+      lives.set(lifeKey(target), {
+        ...life,
+        wakes: life.wakes + 1,
+        hostFailures: outageWarning ? "warned" : life.hostFailures,
+      });
     });
 
   const reportEnd = Effect.fn("PullRequestWatchReactor.reportEnd")(function* (
@@ -529,7 +536,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
 
   const sendOne = (item: HeldWake) =>
     record(item.target, item.next, item.wake, item.endedWatch).pipe(
-      Effect.tap(() => woke(item.target)),
+      Effect.tap(() => woke(item.target, item.outageWarning)),
       Effect.tap(() => (item.reason === undefined ? Effect.void : ended(item.target, item.reason))),
       Effect.catchCause((cause) => {
         lastReads.delete(item.groupKey);
@@ -576,7 +583,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     yield* Effect.forEach(
       items,
       (item) =>
-        woke(item.target).pipe(
+        woke(item.target, item.outageWarning).pipe(
           Effect.andThen(item.reason === undefined ? Effect.void : ended(item.target, item.reason)),
         ),
       { discard: true },
@@ -728,6 +735,29 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       // Transport and host failures can outlast the failure limit; keep the watch for recovery.
       if (reason === "failed") {
         readFailures.delete(group.key);
+        // Threads can start watching the same PR at different times during an outage.
+        // Only a successful dispatch consumes the warning. A handoff can reject a queued wake.
+        for (const target of unended.targets) {
+          const life = lifeOf(target);
+          if (life.hostFailures === "warned") continue;
+          const hostFailures = life.hostFailures + 1;
+          lives.set(lifeKey(target), { ...life, hostFailures });
+          if (hostFailures < READ_FAILURE_LIMIT) continue;
+          yield* hold({
+            groupKey: group.key,
+            target,
+            next: target.watch,
+            outageWarning: true,
+            wake: {
+              text: `T3 Code could not read pull request #${target.link.number} (${target.link.url}) from the host on ${hostFailures} attempts. Its status may be stale. Check the server's access to the host. The watch is still active and will keep retrying.`,
+              notification: {
+                source: { kind: "monitor" },
+                outcome: "failed",
+                summary: `#${target.link.number}: cannot read pull request, still watching`,
+              },
+            },
+          });
+        }
         return yield* Effect.failCause(detailRead.cause);
       }
       const failures = (readFailures.get(group.key) ?? 0) + 1;
@@ -750,6 +780,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         ...life,
         headSha,
         reads: life.reads + 1,
+        hostFailures: 0,
         ...(pushed
           ? { pushedAt: now, longestQuietMs: Math.max(life.longestQuietMs, now - life.pushedAt) }
           : {}),
