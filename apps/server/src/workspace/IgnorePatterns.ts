@@ -14,6 +14,7 @@ type Token =
   | { readonly type: "folders" };
 
 interface Pattern {
+  readonly prefix: string;
   readonly tokens: ReadonlyArray<Token>;
   readonly fast: ((relativePath: string) => boolean) | undefined;
   readonly negated: boolean;
@@ -22,13 +23,10 @@ interface Pattern {
 
 export type IgnoreDecision = "ignored" | "included";
 
-const utf8 = new TextEncoder();
-
 // Git wildcards consume UTF-8 bytes, including inside character classes.
-const globBytes = (value: string) =>
-  Array.from(utf8.encode(value), (byte) => String.fromCharCode(byte));
+const globBytes = (value: string) => Buffer.from(value).toString("latin1");
 
-function parseClass(chars: ReadonlyArray<string>, start: number) {
+function parseClass(chars: string, start: number) {
   let index = start + 1;
   const negated = chars[index] === "!" || chars[index] === "^";
   if (negated) index += 1;
@@ -119,14 +117,23 @@ function parseLine(rawLine: string): Pattern | undefined {
       tokens.push({ type: "char", char: chars[++index]! });
     } else tokens.push({ type: "char", char });
   }
-  return { tokens, fast: compileFastMatcher(tokens), negated, folderOnly };
+  const fast = compileFastMatcher(tokens);
+  let prefix = "";
+  if (!fast) {
+    // Only leading ASCII literals compare identically before UTF-8 encoding.
+    for (const token of tokens) {
+      if (token.type !== "char" || token.char.charCodeAt(0) > 0x7f) break;
+      prefix += token.char;
+    }
+  }
+  return { tokens, fast, prefix, negated, folderOnly };
 }
 
 /**
  * States are token positions. A `folders` token that has consumed part of a segment is `~position`
  * instead: it may only finish after the next `/`, so an inner globstar never matches `xbar` as `bar`.
  */
-function matches(tokens: ReadonlyArray<Token>, path: ReadonlyArray<string>): boolean {
+function matches(tokens: ReadonlyArray<Token>, path: string): boolean {
   let states = new Set<number>();
   const add = (set: Set<number>, position: number) => {
     // Wildcards also match nothing, so reaching one reaches the token after it.
@@ -185,10 +192,11 @@ export function parseIgnoreFile(contents: string): IgnoreFile {
   const patterns = contents.split("\n").flatMap((line) => parseLine(line) ?? []);
   return {
     decide: (relativePath, isFolder) => {
-      let path: ReadonlyArray<string> | undefined;
+      let path: string | undefined;
       for (let index = patterns.length - 1; index >= 0; index -= 1) {
         const pattern = patterns[index]!;
         if (pattern.folderOnly && !isFolder) continue;
+        if (pattern.prefix && !relativePath.startsWith(pattern.prefix)) continue;
         const matched = pattern.fast
           ? pattern.fast(relativePath)
           : matches(pattern.tokens, (path ??= globBytes(relativePath)));
