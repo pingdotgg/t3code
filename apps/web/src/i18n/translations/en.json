@@ -8261,7 +8261,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8270,7 +8274,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13415,7 +13423,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -15095,7 +15113,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -15127,10 +15152,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15821,7 +15860,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -23415,8 +23463,23 @@
   "a0a40e4f3b7652dd": [["label"], " entries"],
   "6bfbb7478e35f0f6": "dictionary",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" ", "via", " ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "via",
+        " ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "c626556267b04869": "Dictation wasn’t sent. Secure or remove the keys in the original draft, then send again.",
@@ -23426,5 +23489,75 @@
   "73002d07c97d5cdf": "Reset shared panel width to default",
   "7617d40445b3d64c": "Use the same right panel width in every thread",
   "1774ab1bf4f8947d": "Shared panel width",
-  "0a29678f5952bd2d": "right side panel diff changes browser resize size every all threads"
+  "0a29678f5952bd2d": "right side panel diff changes browser resize size every all threads",
+  "df03e96932a67f0d": "Customize working animation",
+  "4ded69266072369e": "Working…",
+  "73a7456b4121a0a5": "Particle Sphere",
+  "a710bd6f812981ef": "Morphing Blobs",
+  "1951bb24db8700c9": "Chibi Cat",
+  "77f6c47de4296718": "Spiral Wave",
+  "ee4e326523d32d53": "Companion",
+  "91c93901c0c910c1": "Orbit",
+  "012bf46af0213474": "Equalizer",
+  "31091949d3f4d29a": "Pulse dots",
+  "237aca40f39ca834": "Spark",
+  "bf18c783108b1aeb": "Custom",
+  "65670d750899cdfb": "Shimmer only",
+  "6587abfd5fa1870e": "S",
+  "f7f470d577dbedd1": "Small",
+  "9c59b4f644a8e424": "M",
+  "77ef0a2ec98a1441": "Medium",
+  "45a729509c8ee56e": "L",
+  "43677d9d3169f100": "Large",
+  "9a7803d769ac2c92": "XL",
+  "03ecc8228bbebf13": "Extra large",
+  "0435373f5018ee7d": "Theme accent",
+  "2f5c064658464fc1": "Coral",
+  "5ed429e3c8e4dcaa": "Blue",
+  "c024e734cb7f35b8": "Emerald",
+  "e5b440e0a7da6b92": "Violet",
+  "0704017cd3672901": "Amber",
+  "4c4da9950e6d7e1c": "Rose",
+  "c5c801e53b8c4ab7": "Neutral",
+  "e25a7a45eabb4287": "Custom color",
+  "23598d003f4d6926": "Choose custom animation color",
+  "850bb97a4a551b98": "Reset to theme accent",
+  "725f9782a97efda5": "Working animation color",
+  "8b0501412ad21e4a": "Working animation hue",
+  "41bfe014bbe006c7": "Working animation hex color",
+  "dd91745f1e021bcf": "Working animation style",
+  "598d50dbbc542b2d": "Remove custom animation",
+  "7c0f0c709a42d7ab": "https://example.com/avatar.gif or animation.json",
+  "1f37092e43014c32": "Custom GIF, image, or Lottie URL",
+  "0f4c0e707241fbe8": "Working animation size presets",
+  "9d9f0f141a348712": "Working animation size in pixels",
+  "25106bc58cb38679": "Click to customize or hide working animation",
+  "8b4fe0dac0acc693": "Agent is working. Click to customize or hide the working animation.",
+  "e26e9c4998bca8d1": "File is too large. Choose a GIF, image, or Lottie JSON under 2 MB.",
+  "fe31055a715bfc7e": "That JSON is not a valid Lottie animation.",
+  "82edf44715e5589e": "Enter an http:// or https:// URL to a GIF, image, or Lottie .json file, or paste Lottie JSON.",
+  "552a708f9562adea": "Unsupported file type. Upload a GIF, WebP, PNG, JPG, AVIF, or Lottie .json file.",
+  "306aa1374210d11b": "Could not read that file. Try another file.",
+  "043755c54838623b": "Custom color",
+  "20529ca475e73f99": "Theme",
+  "35a8ac3b8eba3acc": "Hex",
+  "4cb63141f317417a": "Working animation",
+  "0daf36ad1892388e": "Customize the icon shown while an agent works, pick an example GIF, or upload your own GIF or Lottie JSON.",
+  "76c7db717571ae61": "Thinking…",
+  "a8c15905b376135b": "Example GIFs",
+  "8d7223ea0fd3efb7": "Your own GIF, image, or Lottie JSON",
+  "6a0c560217a987a7": "Upload a file (up to 2 MB) or paste an image/Lottie URL.",
+  "1bf12f147c9f43b7": "Upload file",
+  "dbc89be871663f92": "Use",
+  "a8be41b9de3db0b0": "Size",
+  "0ac13ea8b9928624": "Hide (shimmer only)",
+  "72539d944a005558": "Typing Chibi",
+  "d5dcbaa53c785dd0": "Bongo Cat",
+  "15c621809160c2a5": "Hyper Duck",
+  "b1821e7dfda730c7": "Fun",
+  "a0f38900de1e1ad8": "Show a customizable icon, GIF, or Lottie beside active steps, or keep the shimmer only.",
+  "01b329f228199b9e": "Reset working animation to default",
+  "5e62dd9bf1be96d7": "Customize…",
+  "debca639033d7f65": "Working animation",
+  "9ba77f739b6b8eae": "running indicator spinner mascot avatar shimmer loading gif lottie color size custom"
 }

@@ -11,6 +11,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import { WorkingAnimationModal } from "./chat/WorkingAnimation";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import {
@@ -270,6 +271,7 @@ import {
   shouldShowInstanceBadge,
 } from "../providerInstances";
 import {
+  persistClientSettingsPatch,
   useClientSettings,
   useClientSettingsHydrated,
   useEnvironmentSettings,
@@ -795,6 +797,14 @@ export default function ChatView(props: ChatViewProps) {
   })();
   const settings = useEnvironmentSettings(environmentId);
   const clientSettingsHydrated = useClientSettingsHydrated();
+  const workingAnimation = useClientSettings((settings) => settings.workingAnimation);
+  const workingAnimationColor = useClientSettings((settings) => settings.workingAnimationColor);
+  const workingAnimationSize = useClientSettings((settings) => settings.workingAnimationSize);
+  const workingAnimationCustom = useClientSettings((settings) => settings.workingAnimationCustom);
+  const [workingAnimationModalOpen, setWorkingAnimationModalOpen] = useState(false);
+  const handleCustomizeWorkingAnimationStable = useStableCallback(() => {
+    setWorkingAnimationModalOpen(true);
+  });
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
   // Selects a quote link's location only: any other navigation would render the outgoing
@@ -4283,6 +4293,7 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                     : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
+                  onCustomizeWorkingAnimation={handleCustomizeWorkingAnimationStable}
                   isPreparingWorktree={isPreparingWorktree}
                   footer={timelineFooter}
                   footerStatus={
@@ -4350,6 +4361,13 @@ export default function ChatView(props: ChatViewProps) {
                   bottom={scrollToEndClearance + 4}
                   summary={scrollToEndSummary}
                   onScrollToEnd={() => scrollToEnd(true)}
+                  isWorking={
+                    isWorking &&
+                    activePendingApproval === null &&
+                    activePendingUserInput === null &&
+                    activeThreadShell?.hasPendingUserInput !== true
+                  }
+                  onCustomizeWorkingAnimation={handleCustomizeWorkingAnimationStable}
                 />
               )}
             </div>
@@ -4927,6 +4945,19 @@ export default function ChatView(props: ChatViewProps) {
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
+      />
+      <WorkingAnimationModal
+        open={workingAnimationModalOpen}
+        onOpenChange={setWorkingAnimationModalOpen}
+        config={{
+          style: workingAnimation,
+          color: workingAnimationColor,
+          size: workingAnimationSize,
+          custom: workingAnimationCustom,
+        }}
+        onUpdate={(patch) => {
+          void persistClientSettingsPatch(patch);
+        }}
       />
     </div>
   );

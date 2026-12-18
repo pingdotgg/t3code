@@ -8338,7 +8338,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8347,7 +8351,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13562,7 +13570,17 @@
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
   "2fa87a620c5db1e0": "Länka pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " vill merga in i ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "0132728080519974": [
     "Kunde inte kopiera länken till ",
@@ -15220,7 +15238,14 @@
   "90084d8fffa782d8": "Länkad av dig",
   "d7ed527e069220cf": "Skapad från den här tråden",
   "8f6d43742110dd63": "Länkad av agenten",
-  "a3d03da7c8b9912e": ["länkad", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Hittad i stacken",
   "edd5611a96a67013": "Avfärdad",
   "3d6039f3e56f6448": "Väntar på värdens status",
@@ -15252,10 +15277,24 @@
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " länkad"], "other": [["count"], " länkade"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " öppen"], "other": [["count"], " öppna"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
@@ -15937,7 +15976,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -23556,8 +23604,21 @@
   "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
   "6bfbb7478e35f0f6": "ordlistan",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "c626556267b04869": "Dikteringen skickades inte. Spara nycklarna säkert eller ta bort dem från det ursprungliga utkastet och skicka igen.",
@@ -23567,5 +23628,75 @@
   "0a29678f5952bd2d": "höger sida panel diff ändringar webbläsare ändra storlek storlek varje alla trådar",
   "b782e83d7a9d58a7": "Använd samma bredd för högerpanelen i varje tråd. När avstängt behåller varje tråd sin egen bredd.",
   "73002d07c97d5cdf": "Återställ delad panelbredd till standard",
-  "7617d40445b3d64c": "Använd samma bredd för högerpanelen i varje tråd"
+  "7617d40445b3d64c": "Använd samma bredd för högerpanelen i varje tråd",
+  "df03e96932a67f0d": "Anpassa arbetsanimation",
+  "4ded69266072369e": "Arbetar…",
+  "73a7456b4121a0a5": "Partikelsfär",
+  "a710bd6f812981ef": "Formbara blobbar",
+  "1951bb24db8700c9": "Chibi-katt",
+  "77f6c47de4296718": "Spiralvåg",
+  "ee4e326523d32d53": "Följeslagare",
+  "91c93901c0c910c1": "Omloppsbana",
+  "012bf46af0213474": "Equalizer",
+  "31091949d3f4d29a": "Pulserande prickar",
+  "237aca40f39ca834": "Gnista",
+  "bf18c783108b1aeb": "Anpassad",
+  "65670d750899cdfb": "Endast skimmer",
+  "6587abfd5fa1870e": "S",
+  "f7f470d577dbedd1": "Liten",
+  "9c59b4f644a8e424": "M",
+  "77ef0a2ec98a1441": "Medel",
+  "45a729509c8ee56e": "L",
+  "43677d9d3169f100": "Stor",
+  "9a7803d769ac2c92": "XL",
+  "03ecc8228bbebf13": "Extra stor",
+  "0435373f5018ee7d": "Temaaccent",
+  "2f5c064658464fc1": "Korall",
+  "5ed429e3c8e4dcaa": "Blå",
+  "c024e734cb7f35b8": "Smaragd",
+  "e5b440e0a7da6b92": "Violett",
+  "0704017cd3672901": "Bärnsten",
+  "4c4da9950e6d7e1c": "Ros",
+  "c5c801e53b8c4ab7": "Neutral",
+  "e25a7a45eabb4287": "Anpassad färg",
+  "23598d003f4d6926": "Välj anpassad animationsfärg",
+  "850bb97a4a551b98": "Återställ till temaaccent",
+  "725f9782a97efda5": "Färg på arbetsanimation",
+  "8b0501412ad21e4a": "Nyans på arbetsanimation",
+  "41bfe014bbe006c7": "Hex-färg för arbetsanimation",
+  "dd91745f1e021bcf": "Stil på arbetsanimation",
+  "598d50dbbc542b2d": "Ta bort anpassad animation",
+  "7c0f0c709a42d7ab": "https://example.com/avatar.gif eller animation.json",
+  "1f37092e43014c32": "Anpassad GIF-, bild- eller Lottie-URL",
+  "0f4c0e707241fbe8": "Storleksförval för arbetsanimation",
+  "9d9f0f141a348712": "Storlek på arbetsanimation i pixlar",
+  "25106bc58cb38679": "Klicka för att anpassa eller dölja arbetsanimationen",
+  "8b4fe0dac0acc693": "Agenten arbetar. Klicka för att anpassa eller dölja arbetsanimationen.",
+  "e26e9c4998bca8d1": "Filen är för stor. Välj en GIF, bild eller Lottie JSON under 2 MB.",
+  "fe31055a715bfc7e": "Den JSON-filen är inte en giltig Lottie-animation.",
+  "82edf44715e5589e": "Ange en http://- eller https://-URL till en GIF, bild eller Lottie .json-fil, eller klistra in Lottie JSON.",
+  "552a708f9562adea": "Filtypen stöds inte. Ladda upp en GIF-, WebP-, PNG-, JPG-, AVIF- eller Lottie .json-fil.",
+  "306aa1374210d11b": "Kunde inte läsa filen. Försök med en annan fil.",
+  "043755c54838623b": "Anpassad färg",
+  "20529ca475e73f99": "Tema",
+  "35a8ac3b8eba3acc": "Hex",
+  "4cb63141f317417a": "Arbetsanimation",
+  "0daf36ad1892388e": "Anpassa ikonen som visas medan en agent arbetar, välj en exempel-GIF eller ladda upp din egen GIF eller Lottie JSON.",
+  "76c7db717571ae61": "Tänker…",
+  "a8c15905b376135b": "Exempel-GIF:ar",
+  "8d7223ea0fd3efb7": "Din egen GIF, bild eller Lottie JSON",
+  "6a0c560217a987a7": "Ladda upp en fil (upp till 2 MB) eller klistra in en bild-/Lottie-URL.",
+  "1bf12f147c9f43b7": "Ladda upp fil",
+  "dbc89be871663f92": "Använd",
+  "a8be41b9de3db0b0": "Storlek",
+  "0ac13ea8b9928624": "Dölj (endast skimmer)",
+  "72539d944a005558": "Skrivande chibi",
+  "d5dcbaa53c785dd0": "Bongo Cat",
+  "15c621809160c2a5": "Hyperanka",
+  "b1821e7dfda730c7": "Kul",
+  "a0f38900de1e1ad8": "Visa en anpassningsbar ikon, GIF eller Lottie bredvid aktiva steg, eller behåll bara skimret.",
+  "01b329f228199b9e": "Återställ arbetsanimation till standard",
+  "5e62dd9bf1be96d7": "Anpassa…",
+  "debca639033d7f65": "Arbetsanimation",
+  "9ba77f739b6b8eae": "indikator körs laddar maskot avatar skimmer gif lottie färg storlek anpassad animation"
 }

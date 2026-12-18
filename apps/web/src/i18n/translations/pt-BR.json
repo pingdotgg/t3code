@@ -8432,7 +8432,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitação de alteração", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8441,7 +8445,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitações de alteração", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13664,7 +13672,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quer mesclar em ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quer mesclar em ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "0132728080519974": [
     "Falha ao copiar o link ",
@@ -15323,7 +15341,14 @@
   "90084d8fffa782d8": "Vinculado por você",
   "d7ed527e069220cf": "Criado a partir desta thread",
   "8f6d43742110dd63": "Vinculado pelo agente",
-  "a3d03da7c8b9912e": ["vinculado", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrado na pilha",
   "edd5611a96a67013": "Dispensado",
   "3d6039f3e56f6448": "Aguardando o estado do host",
@@ -15356,10 +15381,24 @@
   "5f029a6440de2840": "Itens vinculados indisponíveis",
   "f4c3f09d10b451b3": "O ambiente da thread não está disponível.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculado"], "other": [["count"], " vinculados"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculado"],
+        "other": [["count"], " vinculados"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " aberto"], "other": [["count"], " abertos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aberto"],
+        "other": [["count"], " abertos"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
   "15a560968264b0ed": "Abrir",
@@ -16052,7 +16091,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -23732,8 +23780,21 @@
   "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
   "6bfbb7478e35f0f6": "dicionário",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
@@ -23743,5 +23804,75 @@
   "0a29678f5952bd2d": "direito lateral painel diff alterações navegador redimensionar tamanho cada todas threads",
   "b782e83d7a9d58a7": "Usa uma única largura do painel direito em todas as threads. Quando desativado, cada thread mantém sua própria largura.",
   "73002d07c97d5cdf": "Redefinir a largura de painel compartilhada para o padrão",
-  "7617d40445b3d64c": "Usar a mesma largura do painel direito em todas as threads"
+  "7617d40445b3d64c": "Usar a mesma largura do painel direito em todas as threads",
+  "df03e96932a67f0d": "Personalizar animação de atividade",
+  "4ded69266072369e": "Trabalhando…",
+  "73a7456b4121a0a5": "Esfera de partículas",
+  "a710bd6f812981ef": "Blobs mutantes",
+  "1951bb24db8700c9": "Gato chibi",
+  "77f6c47de4296718": "Onda espiral",
+  "ee4e326523d32d53": "Companheiro",
+  "91c93901c0c910c1": "Órbita",
+  "012bf46af0213474": "Equalizador",
+  "31091949d3f4d29a": "Pontos pulsantes",
+  "237aca40f39ca834": "Faísca",
+  "bf18c783108b1aeb": "Personalizado",
+  "65670d750899cdfb": "Apenas brilho",
+  "6587abfd5fa1870e": "P",
+  "f7f470d577dbedd1": "Pequeno",
+  "9c59b4f644a8e424": "M",
+  "77ef0a2ec98a1441": "Médio",
+  "45a729509c8ee56e": "G",
+  "43677d9d3169f100": "Grande",
+  "9a7803d769ac2c92": "GG",
+  "03ecc8228bbebf13": "Extragrande",
+  "0435373f5018ee7d": "Destaque do tema",
+  "2f5c064658464fc1": "Coral",
+  "5ed429e3c8e4dcaa": "Azul",
+  "c024e734cb7f35b8": "Esmeralda",
+  "e5b440e0a7da6b92": "Violeta",
+  "0704017cd3672901": "Âmbar",
+  "4c4da9950e6d7e1c": "Rosa",
+  "c5c801e53b8c4ab7": "Neutro",
+  "e25a7a45eabb4287": "Cor personalizada",
+  "23598d003f4d6926": "Escolher cor personalizada da animação",
+  "850bb97a4a551b98": "Redefinir para o destaque do tema",
+  "725f9782a97efda5": "Cor da animação de atividade",
+  "8b0501412ad21e4a": "Matiz da animação de atividade",
+  "41bfe014bbe006c7": "Cor hexadecimal da animação de atividade",
+  "dd91745f1e021bcf": "Estilo da animação de atividade",
+  "598d50dbbc542b2d": "Remover animação personalizada",
+  "7c0f0c709a42d7ab": "https://example.com/avatar.gif ou animation.json",
+  "1f37092e43014c32": "URL de GIF, imagem ou Lottie personalizado",
+  "0f4c0e707241fbe8": "Tamanhos predefinidos da animação de atividade",
+  "9d9f0f141a348712": "Tamanho da animação de atividade em pixels",
+  "25106bc58cb38679": "Clique para personalizar ou ocultar a animação de atividade",
+  "8b4fe0dac0acc693": "O agente está trabalhando. Clique para personalizar ou ocultar a animação de atividade.",
+  "e26e9c4998bca8d1": "O arquivo é grande demais. Escolha um GIF, imagem ou JSON Lottie com menos de 2 MB.",
+  "fe31055a715bfc7e": "Esse JSON não é uma animação Lottie válida.",
+  "82edf44715e5589e": "Insira uma URL http:// ou https:// de um GIF, imagem ou arquivo Lottie .json, ou cole um JSON Lottie.",
+  "552a708f9562adea": "Tipo de arquivo não suportado. Envie um arquivo GIF, WebP, PNG, JPG, AVIF ou Lottie .json.",
+  "306aa1374210d11b": "Não foi possível ler esse arquivo. Tente outro arquivo.",
+  "043755c54838623b": "Cor personalizada",
+  "20529ca475e73f99": "Tema",
+  "35a8ac3b8eba3acc": "Hex",
+  "4cb63141f317417a": "Animação de atividade",
+  "0daf36ad1892388e": "Personalize o ícone exibido enquanto um agente trabalha, escolha um GIF de exemplo ou envie seu próprio GIF ou JSON Lottie.",
+  "76c7db717571ae61": "Pensando…",
+  "a8c15905b376135b": "GIFs de exemplo",
+  "8d7223ea0fd3efb7": "Seu próprio GIF, imagem ou JSON Lottie",
+  "6a0c560217a987a7": "Envie um arquivo (até 2 MB) ou cole a URL de uma imagem/Lottie.",
+  "1bf12f147c9f43b7": "Enviar arquivo",
+  "dbc89be871663f92": "Usar",
+  "a8be41b9de3db0b0": "Tamanho",
+  "0ac13ea8b9928624": "Ocultar (apenas brilho)",
+  "72539d944a005558": "Chibi digitando",
+  "d5dcbaa53c785dd0": "Bongo Cat",
+  "15c621809160c2a5": "Pato agitado",
+  "b1821e7dfda730c7": "Diversão",
+  "a0f38900de1e1ad8": "Exiba um ícone, GIF ou Lottie personalizável ao lado das etapas ativas, ou mantenha apenas o brilho.",
+  "01b329f228199b9e": "Redefinir animação de atividade para o padrão",
+  "5e62dd9bf1be96d7": "Personalizar…",
+  "debca639033d7f65": "Animação de atividade",
+  "9ba77f739b6b8eae": "indicador carregando mascote avatar brilho gif lottie cor tamanho personalizado animação"
 }

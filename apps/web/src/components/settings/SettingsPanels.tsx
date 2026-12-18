@@ -508,6 +508,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay
       ? [gt`Effort display`]
       : []),
+    ...(settings.workingAnimation !== DEFAULT_UNIFIED_SETTINGS.workingAnimation ||
+    settings.workingAnimationColor !== DEFAULT_UNIFIED_SETTINGS.workingAnimationColor ||
+    settings.workingAnimationSize !== DEFAULT_UNIFIED_SETTINGS.workingAnimationSize ||
+    settings.workingAnimationCustom !== DEFAULT_UNIFIED_SETTINGS.workingAnimationCustom
+      ? [gt`Working animation`]
+      : []),
     ...(settings.mathRenderingEnabled !== DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled
       ? [gt`Render math`]
       : []),
@@ -720,6 +726,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
       htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth,
       effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
+      workingAnimation: DEFAULT_UNIFIED_SETTINGS.workingAnimation,
+      workingAnimationColor: DEFAULT_UNIFIED_SETTINGS.workingAnimationColor,
+      workingAnimationSize: DEFAULT_UNIFIED_SETTINGS.workingAnimationSize,
+      workingAnimationCustom: DEFAULT_UNIFIED_SETTINGS.workingAnimationCustom,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       language: DEFAULT_UNIFIED_SETTINGS.language,
       usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,

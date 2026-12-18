@@ -446,6 +446,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("reasoning effort thinking bars graph word label level composer")],
   },
   {
+    id: "working-animation",
+    title: msg("Working animation"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg("running indicator spinner mascot avatar shimmer loading gif lottie color size custom"),
+    ],
+  },
+  {
     id: "math-rendering",
     title: msg("Render math"),
     to: "/settings/appearance",

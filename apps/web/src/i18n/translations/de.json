@@ -13775,7 +13775,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -15354,7 +15364,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15383,10 +15400,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16086,7 +16117,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -23794,8 +23834,21 @@
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
@@ -23805,5 +23858,75 @@
   "0a29678f5952bd2d": "rechts Seite Panel Diff Änderungen Browser Größe anpassen alle jeder Threads",
   "b782e83d7a9d58a7": "In jedem Thread dieselbe Breite für das rechte Panel verwenden. Wenn deaktiviert, behält jeder Thread seine eigene Breite.",
   "73002d07c97d5cdf": "Gemeinsame Panelbreite auf Standard zurücksetzen",
-  "7617d40445b3d64c": "In jedem Thread dieselbe Breite für das rechte Panel verwenden"
+  "7617d40445b3d64c": "In jedem Thread dieselbe Breite für das rechte Panel verwenden",
+  "df03e96932a67f0d": "Aktivitätsanimation anpassen",
+  "4ded69266072369e": "Arbeitet…",
+  "73a7456b4121a0a5": "Partikelkugel",
+  "a710bd6f812981ef": "Morphing-Blobs",
+  "1951bb24db8700c9": "Chibi-Katze",
+  "77f6c47de4296718": "Spiralwelle",
+  "ee4e326523d32d53": "Begleiter",
+  "91c93901c0c910c1": "Orbit",
+  "012bf46af0213474": "Equalizer",
+  "31091949d3f4d29a": "Pulspunkte",
+  "237aca40f39ca834": "Funke",
+  "bf18c783108b1aeb": "Benutzerdefiniert",
+  "65670d750899cdfb": "Nur Schimmer",
+  "6587abfd5fa1870e": "S",
+  "f7f470d577dbedd1": "Klein",
+  "9c59b4f644a8e424": "M",
+  "77ef0a2ec98a1441": "Mittel",
+  "45a729509c8ee56e": "L",
+  "43677d9d3169f100": "Groß",
+  "9a7803d769ac2c92": "XL",
+  "03ecc8228bbebf13": "Sehr groß",
+  "0435373f5018ee7d": "Design-Akzent",
+  "2f5c064658464fc1": "Koralle",
+  "5ed429e3c8e4dcaa": "Blau",
+  "c024e734cb7f35b8": "Smaragd",
+  "e5b440e0a7da6b92": "Violett",
+  "0704017cd3672901": "Bernstein",
+  "4c4da9950e6d7e1c": "Rosé",
+  "c5c801e53b8c4ab7": "Neutral",
+  "e25a7a45eabb4287": "Eigene Farbe",
+  "23598d003f4d6926": "Eigene Animationsfarbe wählen",
+  "850bb97a4a551b98": "Auf Design-Akzent zurücksetzen",
+  "725f9782a97efda5": "Farbe der Aktivitätsanimation",
+  "8b0501412ad21e4a": "Farbton der Aktivitätsanimation",
+  "41bfe014bbe006c7": "Hex-Farbe der Aktivitätsanimation",
+  "dd91745f1e021bcf": "Stil der Aktivitätsanimation",
+  "598d50dbbc542b2d": "Eigene Animation entfernen",
+  "7c0f0c709a42d7ab": "https://example.com/avatar.gif oder animation.json",
+  "1f37092e43014c32": "Eigene GIF-, Bild- oder Lottie-URL",
+  "0f4c0e707241fbe8": "Größenvoreinstellungen für Aktivitätsanimation",
+  "9d9f0f141a348712": "Größe der Aktivitätsanimation in Pixeln",
+  "25106bc58cb38679": "Klicken, um die Aktivitätsanimation anzupassen oder auszublenden",
+  "8b4fe0dac0acc693": "Agent arbeitet. Klicken, um die Aktivitätsanimation anzupassen oder auszublenden.",
+  "e26e9c4998bca8d1": "Die Datei ist zu groß. Wähle ein GIF, Bild oder Lottie-JSON unter 2 MB.",
+  "fe31055a715bfc7e": "Dieses JSON ist keine gültige Lottie-Animation.",
+  "82edf44715e5589e": "Gib eine http://- oder https://-URL zu einem GIF, Bild oder einer Lottie-.json-Datei ein oder füge Lottie-JSON ein.",
+  "552a708f9562adea": "Nicht unterstützter Dateityp. Lade eine GIF-, WebP-, PNG-, JPG-, AVIF- oder Lottie-.json-Datei hoch.",
+  "306aa1374210d11b": "Diese Datei konnte nicht gelesen werden. Versuche es mit einer anderen Datei.",
+  "043755c54838623b": "Eigene Farbe",
+  "20529ca475e73f99": "Design",
+  "35a8ac3b8eba3acc": "Hex",
+  "4cb63141f317417a": "Aktivitätsanimation",
+  "0daf36ad1892388e": "Passe das Symbol an, das angezeigt wird, während ein Agent arbeitet, wähle ein Beispiel-GIF oder lade dein eigenes GIF oder Lottie-JSON hoch.",
+  "76c7db717571ae61": "Denkt nach…",
+  "a8c15905b376135b": "Beispiel-GIFs",
+  "8d7223ea0fd3efb7": "Eigenes GIF, Bild oder Lottie-JSON",
+  "6a0c560217a987a7": "Lade eine Datei hoch (bis zu 2 MB) oder füge eine Bild-/Lottie-URL ein.",
+  "1bf12f147c9f43b7": "Datei hochladen",
+  "dbc89be871663f92": "Verwenden",
+  "a8be41b9de3db0b0": "Größe",
+  "0ac13ea8b9928624": "Ausblenden (nur Schimmer)",
+  "72539d944a005558": "Tippender Chibi",
+  "d5dcbaa53c785dd0": "Bongo Cat",
+  "15c621809160c2a5": "Hyper-Ente",
+  "b1821e7dfda730c7": "Spaß",
+  "a0f38900de1e1ad8": "Zeige ein anpassbares Symbol, GIF oder Lottie neben aktiven Schritten oder behalte nur den Schimmer.",
+  "01b329f228199b9e": "Aktivitätsanimation auf Standard zurücksetzen",
+  "5e62dd9bf1be96d7": "Anpassen…",
+  "debca639033d7f65": "Aktivitätsanimation",
+  "9ba77f739b6b8eae": "aktivitätsanzeige spinner maskottchen avatar schimmer laden gif lottie farbe größe benutzerdefiniert animation"
 }

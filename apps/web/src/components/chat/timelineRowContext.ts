@@ -108,6 +108,7 @@ export interface TimelineRowSharedState {
   onRetryWorkspacePreparation: ((runId: RunId) => void) | null;
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
+  onCustomizeWorkingAnimation?: () => void;
   workGroupViewState: WorkGroupViewState;
 }
 

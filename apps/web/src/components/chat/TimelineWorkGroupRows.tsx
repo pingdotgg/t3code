@@ -45,6 +45,8 @@ import {
 } from "./timelineRowContext";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
+import { WorkingAnimationButton, workingAnimationButtonSizePx } from "./WorkingAnimation";
+import { useClientSettings } from "~/hooks/useSettings";
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
@@ -396,11 +398,19 @@ export function WorkDisclosure({
 }
 
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
-  const { onToggleWorkGroup } = use(TimelineRowCtx);
-  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
+  const { onToggleWorkGroup, onCustomizeWorkingAnimation, pendingApprovals } = use(TimelineRowCtx);
+  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup, awaitingUser } =
     use(TimelineRowActivityCtx);
+  const workingAnimation = useClientSettings((settings) => settings.workingAnimation);
+  const workingAnimationColor = useClientSettings((settings) => settings.workingAnimationColor);
+  const workingAnimationSize = useClientSettings((settings) => settings.workingAnimationSize);
+  const workingAnimationCustom = useClientSettings((settings) => settings.workingAnimationCustom);
   const compacting = row.compacting === true || isCompacting;
   const shimmer = isPreparingWorktree || compacting;
+  const showAnimation = workingAnimation !== "none" && !awaitingUser && pendingApprovals.size === 0;
+  const animationMinHeight = showAnimation
+    ? { minHeight: workingAnimationButtonSizePx(workingAnimationSize) }
+    : undefined;
   const label = isPreparingWorktree ? (
     <T>Setting up worktree…</T>
   ) : compacting ? (
@@ -416,11 +426,22 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   return (
     <div className="border-b border-border/60 pb-2 pt-1">
       <div
+        style={animationMinHeight}
         className={cn(
-          "flex min-w-0 gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums",
-          agents ? "min-h-6 items-center" : "h-6 items-baseline px-1",
+          "flex min-w-0 text-sm leading-relaxed text-muted-foreground tabular-nums",
+          showAnimation ? "gap-1.5" : "gap-2",
+          agents || showAnimation ? "min-h-6 items-center" : "h-6 items-baseline px-1",
         )}
       >
+        {showAnimation ? (
+          <WorkingAnimationButton
+            style={workingAnimation}
+            color={workingAnimationColor}
+            size={workingAnimationSize}
+            custom={workingAnimationCustom}
+            onClick={onCustomizeWorkingAnimation}
+          />
+        ) : null}
         {agents ? (
           <WorkDisclosure
             label={label}

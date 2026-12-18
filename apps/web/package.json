@@ -76,6 +76,7 @@
     "jsonc-parser": "3.3.1",
     "jszip": "3.10.1",
     "katex": "^0.18.2",
+    "lottie-web": "^5.13.0",
     "lucide-react": "^0.564.0",
     "parse5": "8.0.1",
     "pdfjs-dist": "6.4.299",

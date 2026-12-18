@@ -9298,7 +9298,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9307,7 +9311,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9316,7 +9324,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9325,7 +9337,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -14770,7 +14786,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16623,7 +16649,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17402,7 +17435,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -25426,8 +25464,21 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
@@ -25437,5 +25488,75 @@
   "0a29678f5952bd2d": "prawy boczny panel diff zmiany przeglądarka zmiana rozmiaru rozmiar każdy wszystkie wątki",
   "b782e83d7a9d58a7": "Używaj jednej szerokości prawego panelu w każdym wątku. Po wyłączeniu każdy wątek zachowuje własną szerokość.",
   "73002d07c97d5cdf": "Przywróć domyślną wspólną szerokość panelu",
-  "7617d40445b3d64c": "Używaj tej samej szerokości prawego panelu w każdym wątku"
+  "7617d40445b3d64c": "Używaj tej samej szerokości prawego panelu w każdym wątku",
+  "df03e96932a67f0d": "Dostosuj animację pracy",
+  "4ded69266072369e": "Praca w toku…",
+  "73a7456b4121a0a5": "Kula cząstek",
+  "a710bd6f812981ef": "Zmienne bloby",
+  "1951bb24db8700c9": "Kot chibi",
+  "77f6c47de4296718": "Fala spiralna",
+  "ee4e326523d32d53": "Towarzysz",
+  "91c93901c0c910c1": "Orbita",
+  "012bf46af0213474": "Korektor",
+  "31091949d3f4d29a": "Pulsujące kropki",
+  "237aca40f39ca834": "Iskra",
+  "bf18c783108b1aeb": "Własna",
+  "65670d750899cdfb": "Tylko połysk",
+  "6587abfd5fa1870e": "S",
+  "f7f470d577dbedd1": "Mały",
+  "9c59b4f644a8e424": "M",
+  "77ef0a2ec98a1441": "Średni",
+  "45a729509c8ee56e": "L",
+  "43677d9d3169f100": "Duży",
+  "9a7803d769ac2c92": "XL",
+  "03ecc8228bbebf13": "Bardzo duży",
+  "0435373f5018ee7d": "Akcent motywu",
+  "2f5c064658464fc1": "Koralowy",
+  "5ed429e3c8e4dcaa": "Niebieski",
+  "c024e734cb7f35b8": "Szmaragdowy",
+  "e5b440e0a7da6b92": "Fioletowy",
+  "0704017cd3672901": "Bursztynowy",
+  "4c4da9950e6d7e1c": "Różany",
+  "c5c801e53b8c4ab7": "Neutralny",
+  "e25a7a45eabb4287": "Własny kolor",
+  "23598d003f4d6926": "Wybierz własny kolor animacji",
+  "850bb97a4a551b98": "Przywróć akcent motywu",
+  "725f9782a97efda5": "Kolor animacji pracy",
+  "8b0501412ad21e4a": "Odcień animacji pracy",
+  "41bfe014bbe006c7": "Kolor hex animacji pracy",
+  "dd91745f1e021bcf": "Styl animacji pracy",
+  "598d50dbbc542b2d": "Usuń własną animację",
+  "7c0f0c709a42d7ab": "https://example.com/avatar.gif lub animation.json",
+  "1f37092e43014c32": "URL własnego GIF-a, obrazu lub Lottie",
+  "0f4c0e707241fbe8": "Predefiniowane rozmiary animacji pracy",
+  "9d9f0f141a348712": "Rozmiar animacji pracy w pikselach",
+  "25106bc58cb38679": "Kliknij, aby dostosować lub ukryć animację pracy",
+  "8b4fe0dac0acc693": "Agent pracuje. Kliknij, aby dostosować lub ukryć animację pracy.",
+  "e26e9c4998bca8d1": "Plik jest za duży. Wybierz GIF, obraz lub JSON Lottie poniżej 2 MB.",
+  "fe31055a715bfc7e": "Ten JSON nie jest prawidłową animacją Lottie.",
+  "82edf44715e5589e": "Wpisz adres URL http:// lub https:// do GIF-a, obrazu lub pliku Lottie .json albo wklej JSON Lottie.",
+  "552a708f9562adea": "Nieobsługiwany typ pliku. Prześlij plik GIF, WebP, PNG, JPG, AVIF lub Lottie .json.",
+  "306aa1374210d11b": "Nie udało się odczytać tego pliku. Spróbuj innego pliku.",
+  "043755c54838623b": "Własny kolor",
+  "20529ca475e73f99": "Motyw",
+  "35a8ac3b8eba3acc": "Hex",
+  "4cb63141f317417a": "Animacja pracy",
+  "0daf36ad1892388e": "Dostosuj ikonę wyświetlaną podczas pracy agenta, wybierz przykładowy GIF lub prześlij własny GIF albo JSON Lottie.",
+  "76c7db717571ae61": "Myślenie…",
+  "a8c15905b376135b": "Przykładowe GIF-y",
+  "8d7223ea0fd3efb7": "Własny GIF, obraz lub JSON Lottie",
+  "6a0c560217a987a7": "Prześlij plik (do 2 MB) lub wklej URL obrazu/Lottie.",
+  "1bf12f147c9f43b7": "Prześlij plik",
+  "dbc89be871663f92": "Użyj",
+  "a8be41b9de3db0b0": "Rozmiar",
+  "0ac13ea8b9928624": "Ukryj (tylko połysk)",
+  "72539d944a005558": "Piszący chibi",
+  "d5dcbaa53c785dd0": "Bongo Cat",
+  "15c621809160c2a5": "Hyper Kaczka",
+  "b1821e7dfda730c7": "Zabawa",
+  "a0f38900de1e1ad8": "Pokazuj dostosowywaną ikonę, GIF lub Lottie obok aktywnych kroków albo pozostaw sam połysk.",
+  "01b329f228199b9e": "Przywróć domyślną animację pracy",
+  "5e62dd9bf1be96d7": "Dostosuj…",
+  "debca639033d7f65": "Animacja pracy",
+  "9ba77f739b6b8eae": "wskaźnik praca ładowanie maskotka awatar połysk gif lottie kolor rozmiar własna animacja"
 }
