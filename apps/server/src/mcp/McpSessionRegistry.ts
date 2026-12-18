@@ -84,7 +84,7 @@ const idleMs = (since: AliveMark, now: AliveMark): number =>
   Math.max(now.wallMs - since.wallMs, now.monotonicMs - since.monotonicMs);
 
 const latestAliveMark = (previous: AliveMark, next: AliveMark): AliveMark => ({
-  wallMs: Math.max(previous.wallMs, next.wallMs),
+  wallMs: next.wallMs,
   monotonicMs: Math.max(previous.monotonicMs, next.monotonicMs),
 });
 
