@@ -520,15 +520,15 @@ export const AntigravityDriver: ProviderDriver<
     );
     const attemptedCatalogModels = new Set<string>();
     const backgroundCatalogRefresh = yield* FiberHandle.make();
+    const forgetCatalog = Effect.sync(() => {
+      knownCatalogModels.clear();
+      modelsWithReasoningDefault.clear();
+      modelsMissingReasoningDefault.clear();
+      attemptedCatalogModels.clear();
+    });
+    // Not for paths the background probe itself runs: clearing the handle interrupts its own fiber.
     const clearCatalogKnowledge = FiberHandle.clear(backgroundCatalogRefresh).pipe(
-      Effect.andThen(
-        Effect.sync(() => {
-          knownCatalogModels.clear();
-          modelsWithReasoningDefault.clear();
-          modelsMissingReasoningDefault.clear();
-          attemptedCatalogModels.clear();
-        }),
-      ),
+      Effect.andThen(forgetCatalog),
     );
     const recordProbedThinkingConfig = (
       configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
@@ -873,7 +873,7 @@ export const AntigravityDriver: ProviderDriver<
             Effect.tapError((cause): Effect.Effect<void> =>
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
-                ? clearCatalogKnowledge.pipe(Effect.andThen(provider.onAuthRequired))
+                ? forgetCatalog.pipe(Effect.andThen(provider.onAuthRequired))
                 : Effect.void,
             ),
           ),
@@ -1310,10 +1310,14 @@ export const AntigravityDriver: ProviderDriver<
         for (const slug of unattempted) {
           attemptedCatalogModels.add(slug);
         }
-        yield* FiberHandle.run(backgroundCatalogRefresh, runCatalogRefresh().pipe(Effect.ignore), {
-          onlyIfMissing: true,
-          startImmediately: false,
-        });
+        yield* FiberHandle.run(
+          backgroundCatalogRefresh,
+          runCatalogRefresh().pipe(Effect.ignore({ log: true })),
+          {
+            onlyIfMissing: true,
+            startImmediately: false,
+          },
+        );
       },
     );
 
@@ -1395,15 +1399,17 @@ export const AntigravityDriver: ProviderDriver<
           supportsNativeGoals,
           profileDirectory,
           onSessionStarted: (started, cwd, session) =>
-            provider.onSessionStarted(started, cwd, session).pipe(
-              Effect.andThen(authFlow.onSignedInElsewhere),
-              Effect.andThen(
-                scheduleMissingSessionDefaults(
-                  started.sessionSetupResult.configOptions,
-                  session?.resumed !== true,
+            provider
+              .onSessionStarted(started, cwd, session)
+              .pipe(
+                Effect.andThen(authFlow.onSignedInElsewhere),
+                Effect.andThen(
+                  scheduleMissingSessionDefaults(
+                    started.sessionSetupResult.configOptions,
+                    session?.resumed !== true,
+                  ),
                 ),
               ),
-            ),
           onSessionEvent: (event, cwd) => {
             if (event._tag === "ConfigOptionsUpdated") {
               return provider
@@ -1449,7 +1455,7 @@ export const AntigravityDriver: ProviderDriver<
       },
       Effect.tapError((cause) =>
         isAntigravitySignInRequiredError(cause)
-          ? clearCatalogKnowledge.pipe(Effect.andThen(provider.onAuthRequired))
+          ? forgetCatalog.pipe(Effect.andThen(provider.onAuthRequired))
           : // The health check reports setup failures too, so re-run it to put this one on the card.
             cause._tag === "ProviderSetupError"
             ? provider.snapshot.refresh
