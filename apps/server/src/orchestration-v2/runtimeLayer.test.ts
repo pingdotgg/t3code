@@ -1189,6 +1189,66 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       );
     }),
   );
+
+  it.effect("a live fork can still fork from a response it inherited from a deleted source", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("inherited-fork-project");
+      const sourceThreadId = ThreadId.make("inherited-fork-source");
+      const forkThreadId = ThreadId.make("inherited-fork-target");
+      const refork = ThreadId.make("inherited-fork-refork");
+      yield* projects.create({
+        commandId: CommandId.make("inherited-fork-project"),
+        projectId,
+        title: "Inherited fork",
+        workspaceRoot: "/work/inherited-fork",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("inherited-fork-create"),
+        threadId: sourceThreadId,
+        projectId,
+        title: "Source",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const inherited = yield* writeHtmlRenderRun({
+        threadId: sourceThreadId,
+        key: "inherited-fork",
+        ordinal: 1,
+      });
+      const fork = (source: ThreadId, target: ThreadId) =>
+        orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make(`inherited-fork:${target}`),
+          sourceThreadId: source,
+          targetThreadId: target,
+          sourcePoint: { type: "run", runId: inherited.runId },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      yield* fork(sourceThreadId, forkThreadId);
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("inherited-fork-delete-source"),
+        threadId: sourceThreadId,
+      });
+
+      const result = yield* fork(forkThreadId, refork).pipe(
+        Effect.match({
+          onSuccess: () => "created",
+          onFailure: (error) => ("cause" in error ? String(error.cause) : error._tag),
+        }),
+      );
+      assert.equal(result, "created");
+    }),
+  );
 });
 
 const layerSharedApplicationDataPlaneTest = Layer.mergeAll(

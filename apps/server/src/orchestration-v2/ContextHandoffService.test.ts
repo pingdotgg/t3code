@@ -564,3 +564,27 @@ it.effect("portable fork history stops at /clear (freshContext) and drops ancest
     assert.deepEqual(texts, ["after clear"]);
   }),
 );
+
+it.layer(layerTest)("ContextHandoffService fork coverage", (it) => {
+  it.effect("points omitted-item recovery at the fork, which keeps its inherited history", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const forkThreadId = ThreadId.make("thread:fork");
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId: forkThreadId,
+        sourceThreadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:fork"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:fork"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("claude"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        strategy: "full_thread_summary",
+        items: [importedItem({ role: "user", id: "request", text: "Write a plan", ordinal: 1 })],
+      });
+      assert.include(handoff.history?.coverage, `t3_thread_read({threadId:"${forkThreadId}"`);
+    }),
+  );
+});
