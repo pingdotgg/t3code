@@ -1188,6 +1188,41 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     expect(entries.filter((entry) => entry.kind === "user_message")).toEqual([]);
   });
 
+  it("does not project a child's own background task finish notice as a follow-up user message", () => {
+    const prompt = "Run `sleep 15 && echo done` and wait for it.";
+    const transcript = [
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-12-18T09:38:09Z",
+        content: "Waiting for the background task to finish.",
+      },
+      {
+        step_index: 2,
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        status: "DONE",
+        created_at: "2026-12-18T09:38:14Z",
+        content: `The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-18T09:38:14Z sender=${CHILD}/task-23 priority=MESSAGE_PRIORITY_HIGH content=Task id "${CHILD}/task-23" finished with result:\nDuration: 15s\nCommand exited with code 0.\ndone\n</SYSTEM_MESSAGE>`,
+      },
+      {
+        step_index: 3,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-12-18T09:38:32Z",
+        content: "The command printed done.",
+      },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n");
+
+    const entries = transcriptToSubagentEntries(transcript, { prompt, finalize: true });
+    expect(entries.filter((entry) => entry.kind === "user_message")).toEqual([]);
+  });
+
   it("skips a swarm worker's assignment that orders the task before the brief", () => {
     const brief = "Do not read or modify any files.";
     const task = "Reply ONE.";
