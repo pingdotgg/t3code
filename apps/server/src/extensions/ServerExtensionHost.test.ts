@@ -20,6 +20,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -419,62 +420,89 @@ describe.runIf(installedExtension() === null)("a runtime add-on in the host", ()
       ),
   );
 
-  it.effect("registers the add-on again only once its old background work has stopped", () =>
-    withDeadlines(["1 second"], (pass) =>
-      Effect.gen(function* () {
-        const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension, {
-          cleanupDeadline: "1 second",
-        });
-        const started = yield* Queue.unbounded<number>();
-        const stopping = yield* Deferred.make<void>();
-        const letGo = yield* Deferred.make<void>();
-        let registrations = 0;
-        // The first registration's worker takes its time to stop once interrupted.
-        const register: RegisterServerExtension = (ctx) => {
-          const mine = ++registrations;
-          return Effect.forkScoped(
-            Queue.offer(started, mine).pipe(
-              Effect.andThen(Effect.never),
-              Effect.onInterrupt(() =>
-                mine === 1
-                  ? Deferred.succeed(stopping, undefined).pipe(
-                      Effect.andThen(Deferred.await(letGo)),
-                    )
-                  : Effect.void,
+  it.effect(
+    "registers the add-on again past a worker that never stops, which reaches nothing after",
+    () =>
+      withDeadlines(["1 second"], (pass) =>
+        Effect.gen(function* () {
+          const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension, {
+            cleanupDeadline: "1 second",
+          });
+          const started = yield* Queue.unbounded<number>();
+          const stopping = yield* Deferred.make<void>();
+          const tryStores = yield* Deferred.make<void>();
+          const tried = yield* Deferred.make<ReadonlyArray<Exit.Exit<unknown, unknown>>>();
+          let registrations = 0;
+          // The first registration's worker never stops once interrupted. Told to, it then tries
+          // the stores its registration was given.
+          const register: RegisterServerExtension = (ctx) => {
+            const mine = ++registrations;
+            return Effect.forkScoped(
+              Queue.offer(started, mine).pipe(
+                Effect.andThen(Effect.never),
+                Effect.onInterrupt(() =>
+                  mine === 1
+                    ? Deferred.succeed(stopping, undefined).pipe(
+                        Effect.andThen(Deferred.await(tryStores)),
+                        Effect.andThen(
+                          Effect.all([
+                            Effect.exit(
+                              Effect.suspend(() => ctx.settings.set("leak", Schema.String, "old")),
+                            ),
+                            Effect.exit(
+                              Effect.suspend(() =>
+                                ctx.secrets.set("leak", new TextEncoder().encode("old")),
+                              ),
+                            ),
+                            Effect.exit(
+                              Effect.suspend(() =>
+                                ctx.http.execute({ method: "GET", path: "/leak" } as never),
+                              ),
+                            ),
+                          ]),
+                        ),
+                        Effect.flatMap((exits) => Deferred.succeed(tried, exits)),
+                        Effect.andThen(Effect.never),
+                      )
+                    : Effect.void,
+                ),
               ),
-            ),
-          ).pipe(
-            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the example's registration, typed as any extension's
-            Effect.andThen(example(ctx)),
-          );
-        };
-        assert.isTrue(yield* extensionHost.install(contracts, register, ADDON));
-        assert.strictEqual(yield* Queue.take(started), 1);
+            ).pipe(
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the example's registration, typed as any extension's
+              Effect.andThen(example(ctx)),
+            );
+          };
+          assert.isTrue(yield* extensionHost.install(contracts, register, ADDON));
+          assert.strictEqual(yield* Queue.take(started), 1);
 
-        const off = yield* Effect.forkChild(extensionHost.setAvailable(false));
-        yield* Deferred.await(stopping);
-        yield* pass("1 second");
-        assert.isFalse(yield* Fiber.join(off));
+          const off = yield* Effect.forkChild(extensionHost.setAvailable(false));
+          yield* Deferred.await(stopping);
+          yield* pass("1 second");
+          assert.isFalse(yield* Fiber.join(off));
 
-        // Access back while the old worker still runs: not registered again, and it stays off.
-        const on = yield* Effect.forkChild(extensionHost.setAvailable(true));
-        yield* pass("1 second");
-        assert.isFalse(yield* Fiber.join(on));
-        assert.strictEqual(registrations, 1);
-        assert.isFalse(isExtensionAvailable());
-        assert.isTrue(Option.isNone((yield* extensionHost.current).activeId));
+          // Access back while the old worker still runs: it is waited for until the deadline, then
+          // left behind, and the add-on registers afresh.
+          const on = yield* Effect.forkChild(extensionHost.setAvailable(true));
+          yield* pass("1 second");
+          assert.isTrue(yield* Fiber.join(on));
+          assert.strictEqual(registrations, 2);
+          assert.strictEqual(yield* Queue.take(started), 2);
+          assert.isTrue(isExtensionAvailable());
 
-        // Once it has stopped, access comes back.
-        yield* Deferred.succeed(letGo, undefined);
-        assert.isTrue(yield* extensionHost.setAvailable(true));
-        assert.strictEqual(yield* Queue.take(started), 2);
-        assert.isTrue(isExtensionAvailable());
-      }),
-    ).pipe(
-      Effect.scoped,
-      Effect.provide(services),
-      Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
-    ),
+          // The old worker reaches none of its registration's services any more.
+          yield* Deferred.succeed(tryStores, undefined);
+          const exits = yield* Deferred.await(tried);
+          assert.lengthOf(exits, 3);
+          for (const exit of exits) assert.isTrue(Exit.isFailure(exit));
+          // What sockets and agent sessions hold reaches the new registration.
+          const tool = (yield* extensionHost.current).tools[0]!;
+          assert.deepStrictEqual(yield* tool.handle({ name: "Lin" }), { greeting: "Hello, Lin" });
+        }),
+      ).pipe(
+        Effect.scoped,
+        Effect.provide(services),
+        Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+      ),
   );
 
   it.effect(

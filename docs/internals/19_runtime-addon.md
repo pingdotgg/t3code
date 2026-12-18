@@ -55,8 +55,11 @@ server's and the web app's full privileges, so its integrity is the whole defenc
   floor. The add-on turns off in memory first; if the cleanup or the state write fails it stays off
   and the cleanup is retried at every later check. Under the cache's lock the refused copy is only
   renamed aside (`.revoked-*`); it is deleted after the lock is released, so a deletion Node could
-  not stop (one past its deadline still runs on disk) never reaches a later download. Startup
-  deletes any `.revoked-*` left behind. The token route (`WorkUpdateToken`) needs the
+  not stop (one past its deadline still runs on disk) never reaches a later download. A call that
+  changes the cache under its lock runs to the end even when its caller is cut short, so the lock
+  is held until Node's call has settled; callers wait for the lock, and for the work, only so long.
+  Every check, and startup, deletes any `.revoked-*` left behind, whatever was granted since. The
+  token route (`WorkUpdateToken`) needs the
   owner's scope like the add-on's RPCs; the loader asks TruSphere itself, never through that route.
 - **The bound person.** Work acts as the TruSphere person bound to this server. `state.json` records
   a fingerprint of the binding the cache was granted to (`KevBinding.account`: TruSphere, relay key,
@@ -64,11 +67,20 @@ server's and the web app's full privileges, so its integrity is the whole defenc
   the key alone). An expired binding counts as none. With no binding, or another one, the cache does
   not load. Access is checked again every 6 hours and within a minute of the binding changing. Any
   change of person, including to none, turns the add-on off before access is asked again, and an
-  answer is dropped if the binding changed while it was being asked. A refusal or a lost binding
+  answer is dropped if the binding changed while it was being asked. The binding is also polled
+  apart from the checks (every minute), so a check stalled on the network or the disk never keeps
+  Work open for another person: the loader's gate opens only for the account bound as it opens,
+  and shuts at the next poll once another is. A check gives up after a deadline of its own. A
+  refusal or a lost binding
   turns the running add-on off: its RPCs and agent tools refuse, what its registration started is
   interrupted (each registration runs in its own scope), the capability disappears so clients hide
   Work, and the web route serves nothing. Modules cannot be unloaded, so its code stays in memory
-  until restart; nothing loads at the next start. A new grant registers it afresh, without a
+  until restart; nothing loads at the next start. Once a registration is released, the context it
+  was given refuses: its secrets, settings and signed requests fail. A fiber of it that never stops
+  (an interrupt handler or finalizer that hangs) is waited for once, up to the cleanup deadline, and
+  then left behind so the add-on can register again; it reaches nothing of the person's, and
+  nothing routes to it, but it can still touch the add-on module's own state, which is shared. A
+  new grant registers it afresh, without a
   restart. Only an owner-level session (`settings:write`) may call its RPCs or fetch its files: never
   a guest, paired read-only client or other narrowed session.
 - **Bounded.** Downloads, the server's and the renderer's, stream with per-file caps

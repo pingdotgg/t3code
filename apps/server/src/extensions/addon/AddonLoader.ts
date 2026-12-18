@@ -1115,6 +1115,16 @@ const SWITCH_DEADLINE = Duration.seconds(15);
 const CACHE_CLEANUP_DEADLINE = Duration.minutes(2);
 /** How long anything waits for the cache's lock, which a stalled disk can hold for good. */
 const CACHE_LOCK_DEADLINE = Duration.minutes(1);
+/**
+ * How long a check may take to resolve the add-on (download, cache reads and writes) before it
+ * gives up with nothing changed: past the download's own deadline, for the disk work around it.
+ */
+const RESOLVE_DEADLINE = Duration.minutes(5);
+/**
+ * How many retired host switches (past their deadline, still running) may be pending before no
+ * new switch is started. The add-on stays off meanwhile; a retired switch that ends brings the next.
+ */
+const MAX_RETIRED_SWITCHES = 3;
 
 export interface LoaderOptions {
   /** How long a check waits for the host's switch; an unanswered one leaves the add-on off. */
@@ -1123,6 +1133,8 @@ export interface LoaderOptions {
   readonly cacheCleanupDeadline?: Duration.Input;
   /** How long a removal or a download waits for the cache's lock before giving up for now. */
   readonly cacheLockDeadline?: Duration.Input;
+  /** How long a check may resolve the add-on before it gives up with nothing changed. */
+  readonly resolveDeadline?: Duration.Input;
 }
 
 /** The loader for `expected`; `layer` passes this build's own. Exported for tests. */
@@ -1133,37 +1145,68 @@ export const makeLoader = Effect.fnUntraced(function* (
   const switchDeadline = options.switchDeadline ?? SWITCH_DEADLINE;
   const cacheCleanupDeadline = options.cacheCleanupDeadline ?? CACHE_CLEANUP_DEADLINE;
   const cacheLockDeadline = options.cacheLockDeadline ?? CACHE_LOCK_DEADLINE;
+  const resolveDeadline = options.resolveDeadline ?? RESOLVE_DEADLINE;
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const binding = yield* KevBinding.KevBinding;
   const host = yield* ServerExtensionHost.ServerExtensionHost;
   const running = yield* Ref.make(Option.none<Omit<RunningAddon, "available">>());
-  // The loader's own switch, and the only one access depends on: the web route, and every RPC and
-  // agent tool of the add-on (see `gateRegistration`), refuse while it is shut, whatever the
-  // host's registration still holds. `shut` completes when an opening ends, stopping what began
-  // during it (open streams included); each opening gets a fresh one.
-  const gate = yield* Ref.make<{ readonly open: boolean; readonly shut: Deferred.Deferred<void> }>({
-    open: false,
-    shut: yield* Deferred.make<void>(),
-  });
+  // The loader's own switch, the only one access depends on: the web route and every entry point
+  // (`gateRegistration`) refuse while it is shut. `shut` completes when an opening ends, stopping
+  // what began during it. It opens only for the account bound then (`account`), and shuts when
+  // another is.
+  const gate = yield* Ref.make<{
+    readonly open: boolean;
+    readonly shut: Deferred.Deferred<void>;
+    readonly account: Option.Option<string>;
+  }>({ open: false, shut: yield* Deferred.make<void>(), account: Option.none() });
   const entry: GateEntry = Effect.map(Ref.get(gate), (now) => (now.open ? now.shut : null));
   const isOpen = Effect.map(Ref.get(gate), (now) => now.open);
-  const closeGate = Effect.uninterruptible(
-    Ref.getAndUpdate(gate, (now) => ({ ...now, open: false })).pipe(
-      Effect.flatMap((before) => Deferred.succeed(before.shut, undefined)),
-      Effect.asVoid,
-    ),
-  );
-  const openGate = Effect.gen(function* () {
+  const sameAccount = (left: Option.Option<string>, right: Option.Option<string>) =>
+    Option.getOrNull(left) === Option.getOrNull(right);
+  /** Shuts the gate when `when` holds for it as it is, in one step; whether it shut. */
+  const closeGateIf = (
+    when: (now: { readonly open: boolean; readonly account: Option.Option<string> }) => boolean,
+  ) =>
+    Effect.uninterruptible(
+      Ref.modify(gate, (now) =>
+        now.open && when(now)
+          ? ([Option.some(now.shut), { ...now, open: false }] as const)
+          : ([Option.none<Deferred.Deferred<void>>(), now] as const),
+      ).pipe(
+        Effect.flatMap((shut) =>
+          Option.match(shut, {
+            onNone: () => Effect.succeed(false),
+            onSome: (signal) => Deferred.succeed(signal, undefined).pipe(Effect.as(true)),
+          }),
+        ),
+      ),
+    );
+  const closeGate = closeGateIf(() => true).pipe(Effect.asVoid);
+  /**
+   * Opens the gate for `account`, the account a decision was made for, only if it is still the
+   * bound one: a decision that outlived a change of binding (a recovery, a slow check) never opens
+   * Work for the person bound before. Whether it is open after.
+   */
+  const openGate = Effect.fn("AddonLoader.openGate")(function* (account: Option.Option<string>) {
+    if (!sameAccount(yield* binding.account, account)) {
+      yield* Effect.logInfo("the binding changed since access was decided; the add-on stays off");
+      return false;
+    }
     const shut = yield* Deferred.make<void>();
-    yield* Ref.update(gate, (now) => (now.open ? now : { open: true, shut }));
+    yield* Ref.update(gate, (now) => (now.open ? now : { open: true, shut, account }));
+    return true;
   });
   // What the host last confirmed: its registration off, or on; "unknown" while a switch failed,
   // was cut short or is unanswered. Every check asks it off again until it confirms, and nothing
   // reopens until it has.
   const hostState = yield* Ref.make<"off" | "on" | "unknown">("off");
-  // What the last decision asked of the host, so a recovery after a late switch asks it again.
-  const wanted = yield* Ref.make(false);
+  // What the last decision asked of the host, and for which account, so a recovery after a late
+  // switch asks it again, and never for an account that is no longer bound.
+  const wanted = yield* Ref.make<{
+    readonly available: boolean;
+    readonly account: Option.Option<string>;
+  }>({ available: false, account: Option.none() });
   // Work that must not hold a check (the host's switch, a cache removal) runs on fibers of its
   // own, outside the check, each with a deadline. Shutdown interrupts whatever is still running
   // and does not wait for it: a host or disk that hangs never holds the server's stop.
@@ -1196,10 +1239,17 @@ export const makeLoader = Effect.fnUntraced(function* (
     deadline: Duration.Input,
   ) {
     const fiber = yield* supervise(effect);
-    const exit = yield* Fiber.await(fiber).pipe(Effect.timeoutOption(deadline));
+    const exit = yield* Fiber.await(fiber).pipe(
+      Effect.timeoutOption(deadline),
+      // Cancelled, it stops the work too, again without waiting for it.
+      Effect.onInterrupt(() => Effect.sync(() => fiber.interruptUnsafe())),
+    );
     if (Option.isNone(exit)) fiber.interruptUnsafe();
     return exit;
   });
+  /** `within` on a supervised fiber of its own: cancelling the caller stops neither the work nor its deadline. */
+  const detachedWithin = <A, E>(effect: Effect.Effect<A, E>, deadline: Duration.Input) =>
+    supervise(within(effect, deadline)).pipe(Effect.flatMap(Fiber.join));
   // Each switch has its own number. One that ends after a later one began (it ran past its
   // deadline and was retired) may have changed the host after that one's answer: it shuts the
   // gate, leaves the host unconfirmed, voids any answer that was pending as it ended, and the
@@ -1235,6 +1285,20 @@ export const makeLoader = Effect.fnUntraced(function* (
   // the check that started it never meets a fresh download. A stalled disk can hold it for good,
   // so it is waited for at most `cacheLockDeadline` (see `withCacheLock`).
   const cacheLock = yield* Semaphore.make(1);
+  // Node cannot stop a filesystem call it began: interrupted, Effect's call ends at once while
+  // Node's goes on. Under the cache's lock, the calls that change the cache run uninterruptibly,
+  // so a holder cut short keeps the lock until Node's call has settled; the caller's wait is
+  // bounded apart (`within`), never by stopping the holder.
+  const realFs = Context.get(services, FileSystem.FileSystem);
+  const settledFs: FileSystem.FileSystem = {
+    ...realFs,
+    rename: (from, to) => Effect.uninterruptible(realFs.rename(from, to)),
+    remove: (file, removeOptions) => Effect.uninterruptible(realFs.remove(file, removeOptions)),
+    writeFile: (file, data, writeOptions) =>
+      Effect.uninterruptible(realFs.writeFile(file, data, writeOptions)),
+    makeDirectory: (dir, makeOptions) =>
+      Effect.uninterruptible(realFs.makeDirectory(dir, makeOptions)),
+  };
   const withCacheLock = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -1251,7 +1315,9 @@ export const makeLoader = Effect.fnUntraced(function* (
           Option.isSome(taken.value) &&
           Exit.isSuccess(taken.value.value)
         ) {
-          return yield* restore(effect).pipe(Effect.ensuring(cacheLock.release(1)));
+          return yield* restore(
+            Effect.provideService(effect, FileSystem.FileSystem, settledFs),
+          ).pipe(Effect.ensuring(cacheLock.release(1)));
         }
         taking.interruptUnsafe();
         yield* Effect.forkDetach(
@@ -1280,8 +1346,20 @@ export const makeLoader = Effect.fnUntraced(function* (
   /**
    * The host's answer to a switch within the deadline; None when it gave none in time. A switch
    * past its deadline is interrupted and retired; the next one goes ahead once the host answers.
+   * While `MAX_RETIRED_SWITCHES` retired ones are still running, none is started: the host is
+   * hung, and the add-on stays off until one of them ends.
    */
+  const retiredSwitches = new Set<Fiber.Fiber<unknown, unknown>>();
   const askHost = Effect.fn("AddonLoader.askHost")(function* (available: boolean) {
+    if (retiredSwitches.size >= MAX_RETIRED_SWITCHES) {
+      yield* Effect.logWarning(
+        "the add-on host has not ended its earlier switches; not asking it",
+        {
+          pending: retiredSwitches.size,
+        },
+      );
+      return Option.none<Exit.Exit<boolean>>();
+    }
     const id = ++switchId;
     const lateBefore = lateEnds;
     const fiber = yield* supervise(
@@ -1293,6 +1371,10 @@ export const makeLoader = Effect.fnUntraced(function* (
     if (Option.isNone(answer)) {
       if (id === switchId) switchId += 1;
       fiber.interruptUnsafe();
+      if (fiber.pollUnsafe() === undefined) {
+        retiredSwitches.add(fiber);
+        fiber.addObserver(() => retiredSwitches.delete(fiber));
+      }
     }
     // An earlier switch ended while this one ran: the host may have changed after this answer.
     if (lateEnds !== lateBefore) return Option.none<Exit.Exit<boolean>>();
@@ -1327,11 +1409,17 @@ export const makeLoader = Effect.fnUntraced(function* (
   });
 
   /**
-   * On: only once the host has confirmed the last registration off, so a registration access was
-   * taken from is never reused, then only once the host confirms a fresh one; the gate opens last.
+   * On, for `account`: only while it is the bound account, only once the host has confirmed the
+   * last registration off, so a registration access was taken from is never reused, then only once
+   * the host confirms a fresh one; the gate opens last, and only if `account` is still bound.
    */
-  const switchOn = Effect.gen(function* () {
+  const switchOn = Effect.fn("AddonLoader.switchOn")(function* (account: Option.Option<string>) {
     if (Option.isNone(yield* Ref.get(running))) return;
+    if (!sameAccount(yield* binding.account, account)) {
+      yield* closeGate;
+      yield* Effect.logInfo("the binding changed since access was decided; the add-on stays off");
+      return;
+    }
     if ((yield* isOpen) && (yield* Ref.get(hostState)) === "on") return;
     if ((yield* Ref.get(hostState)) !== "off") {
       yield* switchOff;
@@ -1344,7 +1432,7 @@ export const makeLoader = Effect.fnUntraced(function* (
     const answer = yield* askHost(true);
     if (Option.isSome(answer) && Exit.isSuccess(answer.value)) {
       yield* Ref.set(hostState, answer.value.value ? "on" : "off");
-      if (answer.value.value) yield* openGate;
+      if (answer.value.value) yield* openGate(account);
       return;
     }
     yield* Effect.logError("the add-on host did not switch it on; it stays off", {
@@ -1352,46 +1440,64 @@ export const makeLoader = Effect.fnUntraced(function* (
     });
   });
 
-  const setAvailable = (available: boolean) =>
-    Ref.set(wanted, available).pipe(
-      Effect.andThen(available ? switchOn : switchOff),
+  const wantOff = Ref.set(wanted, { available: false, account: Option.none() }).pipe(
+    Effect.andThen(switchOff),
+    Effect.withSpan("AddonLoader.setAvailable"),
+  );
+  const wantOn = (account: Option.Option<string>) =>
+    Ref.set(wanted, { available: true, account }).pipe(
+      Effect.andThen(switchOn(account)),
       Effect.withSpan("AddonLoader.setAvailable"),
     );
 
   /**
-   * Removes the refused cache (moved aside under the lock, deleted after it) on its own fiber,
-   * stopped at `cacheCleanupDeadline` and never waited on past it. Owed until an attempt succeeds;
-   * cancelling the check stops neither the removal nor its deadline.
+   * A refusal's step under the cache's lock: the refused cache moved aside (see
+   * `quarantineAddonCache`) on its own fiber, stopped at `cacheCleanupDeadline` and never waited on
+   * past it. Owed until an attempt succeeds; a fresh grant clears it, since what it would move is
+   * then the granted download. Cancelling the check stops neither the step nor its deadline.
    */
-  const revoke = Effect.gen(function* () {
+  const quarantine = Effect.gen(function* () {
     yield* owe;
     const attempt = revokeAttempts;
-    const removal = yield* supervise(
-      within(
-        withCacheLock(quarantineAddonCache(root)).pipe(
-          Effect.andThen(purgeRevoked(root)),
-          Effect.provideContext(services),
-        ),
-        cacheCleanupDeadline,
-      ).pipe(
-        Effect.flatMap((exit) => {
-          if (Option.isSome(exit) && Exit.isSuccess(exit.value)) {
-            return Ref.update(revokePending, (owed) => (owed === attempt ? 0 : owed));
-          }
-          return Effect.logError("the add-on's cache could not be removed; it stays off", {
-            cause: Option.match(exit, {
-              onNone: () => "the removal ran out of time",
-              onSome: (ended) => (Exit.isFailure(ended) ? Cause.pretty(ended.cause) : ""),
-            }),
-          });
-        }),
-      ),
+    const exit = yield* detachedWithin(
+      withCacheLock(quarantineAddonCache(root)).pipe(Effect.provideContext(services)),
+      cacheCleanupDeadline,
     );
-    yield* Fiber.await(removal);
+    if (Option.isSome(exit) && Exit.isSuccess(exit.value)) {
+      return yield* Ref.update(revokePending, (owed) => (owed === attempt ? 0 : owed));
+    }
+    yield* Effect.logError("the add-on's cache could not be moved aside; it stays off", {
+      cause: Option.match(exit, {
+        onNone: () => "ran out of time",
+        onSome: (ended) => (Exit.isFailure(ended) ? Cause.pretty(ended.cause) : ""),
+      }),
+    });
   });
 
-  const sameAccount = (left: Option.Option<string>, right: Option.Option<string>) =>
-    Option.getOrNull(left) === Option.getOrNull(right);
+  /**
+   * Deletes what refusals moved aside, at every check until none is left, whatever was granted
+   * since: a deletion that keeps failing is never forgotten. One at a time, on its own fiber with
+   * `cacheCleanupDeadline`; a check while one still runs leaves it to finish.
+   */
+  let purging = false;
+  const purge = Effect.gen(function* () {
+    if (purging) return;
+    purging = true;
+    const exit = yield* detachedWithin(
+      purgeRevoked(root).pipe(
+        Effect.provideContext(services),
+        Effect.ensuring(Effect.sync(() => (purging = false))),
+      ),
+      cacheCleanupDeadline,
+    );
+    if (Option.isSome(exit) && Exit.isSuccess(exit.value)) return;
+    yield* Effect.logError("what a refusal moved aside could not be deleted; tried again later", {
+      cause: Option.match(exit, {
+        onNone: () => "ran out of time",
+        onSome: (ended) => (Exit.isFailure(ended) ? Cause.pretty(ended.cause) : ""),
+      }),
+    });
+  });
 
   const check = lock
     .withPermit(
@@ -1405,21 +1511,33 @@ export const makeLoader = Effect.fnUntraced(function* (
         const previous = yield* Ref.get(lastCheck);
         yield* Ref.set(lastCheck, { account, at: yield* Clock.currentTimeMillis });
         // Another person, or none: off before asking again, so nothing runs for the wrong person.
-        if (!sameAccount(account, previous.account)) yield* setAvailable(false);
+        if (!sameAccount(account, previous.account)) yield* wantOff;
         // A switch off the host never confirmed is asked again, though the loader has it off.
-        if ((yield* Ref.get(hostState)) === "unknown") yield* setAvailable(false);
-        if ((yield* Ref.get(revokePending)) !== 0) yield* revoke;
+        if ((yield* Ref.get(hostState)) === "unknown") yield* wantOff;
+        if ((yield* Ref.get(revokePending)) !== 0) yield* quarantine;
+        yield* purge;
         // An answer is for the binding it was asked with; a change meanwhile voids a grant.
         const stillBound = Effect.map(binding.account, (now) => sameAccount(now, account));
-        const resolution = yield* withCacheLock(
-          resolveAddon({
-            expected,
-            root,
-            account,
-            channel: liveChannel(expected.truhubVersion).pipe(Effect.provideContext(services)),
-            stillBound,
-          }),
+        // Bounded on its own, on a fiber of its own: a stalled download or disk ends the check
+        // with nothing changed, and never holds the next one or shutdown.
+        const resolved = yield* within(
+          withCacheLock(
+            resolveAddon({
+              expected,
+              root,
+              account,
+              channel: liveChannel(expected.truhubVersion).pipe(Effect.provideContext(services)),
+              stillBound,
+            }),
+          ).pipe(Effect.provideContext(services)),
+          resolveDeadline,
         );
+        if (Option.isNone(resolved)) {
+          yield* Effect.logError("the add-on check ran out of time; nothing changed");
+          return;
+        }
+        if (Exit.isFailure(resolved.value)) return yield* Effect.failCause(resolved.value.cause);
+        const resolution = resolved.value.value;
         if (resolution._tag === "Denied") {
           // Counts even if another person bound meanwhile. The gate shuts and the removal is owed
           // before anything can cut the check short; then the host and the removal run side by
@@ -1427,24 +1545,24 @@ export const makeLoader = Effect.fnUntraced(function* (
           yield* Effect.uninterruptible(
             Ref.set(revoked, true).pipe(
               Effect.andThen(owe),
-              Effect.andThen(Ref.set(wanted, false)),
+              Effect.andThen(Ref.set(wanted, { available: false, account: Option.none() })),
               Effect.andThen(closeGate),
             ),
           );
-          yield* Effect.all([setAvailable(false), revoke], {
+          yield* Effect.all([wantOff, quarantine.pipe(Effect.andThen(purge))], {
             concurrency: "unbounded",
             discard: true,
           });
           return;
         }
         if (!(yield* stillBound)) {
-          yield* setAvailable(false);
+          yield* wantOff;
           yield* Effect.logInfo("the binding changed during the add-on check; it stays off");
           return;
         }
         switch (resolution._tag) {
           case "Unbound":
-            yield* setAvailable(false);
+            yield* wantOff;
             return;
           case "None":
             return;
@@ -1459,15 +1577,16 @@ export const makeLoader = Effect.fnUntraced(function* (
           return;
         }
         if (source === "channel") {
-          // A fresh grant: what an earlier refusal left to clean up no longer applies.
+          // A fresh grant: the cache is this person's again, so nothing is owed to move aside.
+          // What was moved aside is still deleted (`purge`, at every check).
           yield* Ref.set(revoked, false);
           yield* Ref.set(revokePending, 0);
         }
         const current = yield* Ref.get(running);
         if (Option.isSome(current)) {
-          yield* setAvailable(true);
+          yield* wantOn(account);
           if (!(yield* stillBound)) {
-            yield* setAvailable(false);
+            yield* wantOff;
             yield* Effect.logInfo("the binding changed while the add-on came back; it stays off");
             return;
           }
@@ -1479,11 +1598,13 @@ export const makeLoader = Effect.fnUntraced(function* (
           return;
         }
         // Open while it installs, and shut again unless the install succeeds.
-        yield* openGate;
+        if (!(yield* openGate(account))) return;
         const installed = yield* activateAddon(addon, entry).pipe(
           Effect.onExit((exit) =>
             Exit.isSuccess(exit) && exit.value
-              ? Ref.set(hostState, "on").pipe(Effect.andThen(Ref.set(wanted, true)))
+              ? Ref.set(hostState, "on").pipe(
+                  Effect.andThen(Ref.set(wanted, { available: true, account })),
+                )
               : closeGate,
           ),
         );
@@ -1504,7 +1625,7 @@ export const makeLoader = Effect.fnUntraced(function* (
           }),
         );
         if (!(yield* stillBound)) {
-          yield* setAvailable(false);
+          yield* wantOff;
           yield* Effect.logInfo("the binding changed while the add-on installed; it stays off");
           return;
         }
@@ -1538,13 +1659,15 @@ export const makeLoader = Effect.fnUntraced(function* (
 
   /**
    * After a switch ended late: the host is asked again for what the last decision wanted, off
-   * first, as a check would, without asking TruSphere again.
+   * first, as a check would, without asking TruSphere again. On only for the account that
+   * decision was for, and only while it is still bound (see `switchOn`).
    */
   const recover = lock
     .withPermit(
       Effect.gen(function* () {
         if ((yield* Ref.get(hostState)) !== "unknown") return;
-        yield* (yield* Ref.get(wanted)) ? switchOn : switchOff;
+        const last = yield* Ref.get(wanted);
+        yield* last.available ? switchOn(last.account) : switchOff;
       }),
     )
     .pipe(
@@ -1553,14 +1676,19 @@ export const makeLoader = Effect.fnUntraced(function* (
       ),
     );
 
-  // Access is checked again every RECHECK_EVERY, and as soon as the binding changes or expires;
-  // a switch that ended late is put right at the next tick.
+  // Access is checked again every RECHECK_EVERY, and as soon as the binding changes or expires
+  // (or the watch below shut the gate for it, even if it changed back since); a switch that ended
+  // late is put right at the next tick.
+  let rebound = false;
   const tick = Effect.gen(function* () {
     const previous = yield* Ref.get(lastCheck);
     const account = yield* binding.account;
     const now = yield* Clock.currentTimeMillis;
-    const changed = !sameAccount(account, previous.account);
-    if (changed || now - previous.at >= Duration.toMillis(RECHECK_EVERY)) return yield* check;
+    const changed = !sameAccount(account, previous.account) || rebound;
+    if (changed || now - previous.at >= Duration.toMillis(RECHECK_EVERY)) {
+      rebound = false;
+      return yield* check;
+    }
     if (recoverSoon) {
       recoverSoon = false;
       yield* recover;
@@ -1582,6 +1710,33 @@ export const makeLoader = Effect.fnUntraced(function* (
     Effect.andThen(supervisedTick.pipe(Effect.repeat(Schedule.spaced(BINDING_POLL)))),
     Effect.forkScoped,
   );
+
+  // The binding is also watched apart from the checks and the loader's lock, which a stalled
+  // host or disk can hold: once another account, or none, is bound, the gate shuts at the next
+  // poll, whatever any check is doing. Only a check for the new account opens it again.
+  const watch = binding.account.pipe(
+    Effect.timeoutOption(BINDING_POLL),
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.logWarning("the binding could not be read; watching again later"),
+        onSome: (now) =>
+          closeGateIf((gateNow) => !sameAccount(now, gateNow.account)).pipe(
+            Effect.flatMap((shut) =>
+              shut
+                ? Effect.sync(() => {
+                    rebound = true;
+                  }).pipe(
+                    Effect.andThen(
+                      Effect.logInfo("another account is bound; the add-on is off until its check"),
+                    ),
+                  )
+                : Effect.void,
+            ),
+          ),
+      }),
+    ),
+  );
+  yield* watch.pipe(Effect.repeat(Schedule.spaced(BINDING_POLL)), Effect.forkScoped);
 
   return AddonLoader.of({
     running: Effect.zipWith(Ref.get(running), isOpen, (current, available) =>

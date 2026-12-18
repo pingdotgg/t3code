@@ -1104,8 +1104,8 @@ describe("the loader", () => {
         interrupt = false;
         yield* Ref.set(account, Option.some("account-c"));
         yield* TestClock.adjust("1 minute");
-        assert.strictEqual(yield* Queue.size(asked), 1);
         yield* Queue.take(asked);
+        assert.strictEqual(yield* Queue.size(asked), 0);
 
         // Shutdown stops them.
         yield* Scope.close(loaderScope, Exit.void);
@@ -1333,6 +1333,7 @@ const revocationHarness = (
     readonly switchDeadline?: Duration.Input;
     readonly cacheCleanupDeadline?: Duration.Input;
     readonly cacheLockDeadline?: Duration.Input;
+    readonly resolveDeadline?: Duration.Input;
     /** The file system the loader sees; the channel and the host use the real one. */
     readonly fs?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem;
   } = {},
@@ -1346,19 +1347,29 @@ const revocationHarness = (
       cleanupDeadline: options.cleanupDeadline ?? "200 millis",
     });
     let answer: (feedUrl: string) => TokenAnswer = granted;
+    const account = yield* Ref.make(Option.some("account-a"));
+    // Runs before each read of the binding while set.
+    let onBindingRead: Effect.Effect<void> | undefined;
     const loader = yield* makeLoader(expected, {
       switchDeadline: options.switchDeadline ?? "1 second",
       cacheCleanupDeadline: options.cacheCleanupDeadline ?? "1 minute",
       ...(options.cacheLockDeadline === undefined
         ? {}
         : { cacheLockDeadline: options.cacheLockDeadline }),
+      ...(options.resolveDeadline === undefined
+        ? {}
+        : { resolveDeadline: options.resolveDeadline }),
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
           Layer.succeed(FileSystem.FileSystem, (options.fs ?? ((fs) => fs))(realFs)),
           Layer.succeed(ServerExtensionHost.ServerExtensionHost, wrap(host)),
           tokens([(url) => answer(url)], feedUrl),
-          binding(yield* Ref.make(Option.some("account-a"))),
+          Layer.succeed(KevBinding.KevBinding, {
+            account: Effect.suspend(() => onBindingRead ?? Effect.void).pipe(
+              Effect.andThen(Ref.get(account)),
+            ),
+          } as unknown as KevBinding.KevBinding["Service"]),
           FetchHttpClient.layer,
         ),
       ),
@@ -1442,6 +1453,12 @@ const revocationHarness = (
       outage: () => {
         answer = refusedWith("error", 502);
       },
+      /** Binds this server to another account (None: unbound). */
+      rebind: (next: Option.Option<string>) => Ref.set(account, next),
+      /** Runs `hook` before every read of the binding from now on; undefined stops it. */
+      onBindingRead: (hook: Effect.Effect<void> | undefined) => {
+        onBindingRead = hook;
+      },
     };
   });
 
@@ -1456,6 +1473,7 @@ const withDeadlines = <A, E, R>(
   body: (
     pass: (duration: Duration.Input) => Effect.Effect<void>,
     beginsAfter: (duration: Duration.Input) => Effect.Effect<Effect.Effect<void>>,
+    drive: (fiber: Fiber.Fiber<unknown, unknown>) => Effect.Effect<void>,
   ) => Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
@@ -1488,7 +1506,20 @@ const withDeadlines = <A, E, R>(
           }),
         ),
       );
-    return yield* body(pass, beginsAfter).pipe(Effect.provideService(Clock.Clock, clock));
+    // Passes each watched wait as it begins until `fiber` ends. Unlike `endsWithin`, it never moves
+    // the clock while real work (a download) is under way.
+    const drive = (fiber: Fiber.Fiber<unknown, unknown>) =>
+      Effect.gen(function* () {
+        while (true) {
+          const next = yield* Effect.raceFirst(
+            Queue.take(started).pipe(Effect.asSome),
+            Fiber.await(fiber).pipe(Effect.as(Option.none<number>())),
+          );
+          if (Option.isNone(next)) return;
+          yield* TestClock.adjust(Duration.millis(next.value));
+        }
+      });
+    return yield* body(pass, beginsAfter, drive).pipe(Effect.provideService(Clock.Clock, clock));
   });
 
 /**
@@ -2483,6 +2514,290 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
           }),
         ).pipe(Effect.scoped, Effect.provide(hostServices)),
       ),
+  );
+
+  it.effect(
+    "a rename cut short after it began on disk holds the cache until it ends, so no later download meets it",
+    () =>
+      isolated(
+        Effect.gen(function* () {
+          const release = yield* Deferred.make<void>();
+          return yield* withDeadlines(["45 seconds", "20 seconds"], (pass, _, drive) =>
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              let stall = false;
+              const renaming = yield* Queue.unbounded<void>();
+              const renamed = yield* Deferred.make<void>();
+              // The first rename of the version's cache while `stall` is set is Node's own: once
+              // begun it goes on to the end, whatever happens to the call that began it.
+              const harness = yield* revocationHarness((host) => host, {
+                cacheCleanupDeadline: "45 seconds",
+                cacheLockDeadline: "20 seconds",
+                fs: (real) => ({
+                  ...real,
+                  rename: (from, to) =>
+                    Effect.suspend(() => {
+                      if (!stall || !from.endsWith(VERSION)) return real.rename(from, to);
+                      stall = false;
+                      return Effect.gen(function* () {
+                        const native = yield* Effect.forkDetach(
+                          Deferred.await(release).pipe(
+                            Effect.andThen(real.rename(from, to)),
+                            Effect.ensuring(Deferred.succeed(renamed, undefined)),
+                          ),
+                        );
+                        yield* Queue.offer(renaming, undefined);
+                        return yield* Fiber.join(native);
+                      });
+                    }),
+                }),
+              });
+
+              stall = true;
+              harness.refuse();
+              const refused = yield* Effect.forkChild(harness.loader.recheck);
+              yield* Queue.take(renaming);
+              // Moving the cache aside runs out of time: the call is cut short, the rename on disk
+              // goes on.
+              yield* pass("45 seconds");
+              yield* Fiber.join(refused);
+              yield* assertAllOff(harness);
+
+              // A grant while that rename is still pending: its check ends on time and writes
+              // nothing, since the rename may yet take whatever is at the version's path.
+              harness.grant();
+              const regranted = yield* Effect.forkChild(harness.loader.recheck);
+              yield* drive(regranted);
+              yield* assertAllOff(harness);
+
+              // Once the rename ends on disk, the cache is free: the next grant downloads it again,
+              // and what the rename moved aside is deleted.
+              yield* Deferred.succeed(release, undefined);
+              yield* Deferred.await(renamed);
+              yield* harness.loader.recheck;
+              assert.strictEqual(yield* harness.webJs, 200);
+              assert.isTrue(yield* fs.exists(harness.cached));
+              assert.deepStrictEqual(yield* asideIn(harness), []);
+            }),
+          ).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+        }).pipe(Effect.scoped, Effect.provide(hostServices)),
+      ),
+  );
+
+  it.effect(
+    "a check stalled on disk while Work runs never keeps it serving another account, nor holds checks or shutdown",
+    () =>
+      isolated(
+        Effect.gen(function* () {
+          const release = yield* Deferred.make<void>();
+          return yield* Effect.gen(function* () {
+            let stall = false;
+            const stalling = yield* Queue.unbounded<void>();
+            const harnessScope = yield* Scope.make();
+            // While `stall` is set, reading a file waits, uninterruptibly, until released.
+            const harness = yield* revocationHarness((host) => host, {
+              resolveDeadline: "4 minutes",
+              cacheLockDeadline: "20 seconds",
+              fs: (real) => ({
+                ...real,
+                readFile: (file) =>
+                  Effect.suspend(() =>
+                    stall
+                      ? Effect.uninterruptible(
+                          Queue.offer(stalling, undefined).pipe(
+                            Effect.andThen(Deferred.await(release)),
+                          ),
+                        ).pipe(Effect.andThen(real.readFile(file)))
+                      : real.readFile(file),
+                  ),
+              }),
+            }).pipe(Scope.provide(harnessScope));
+            const ticks = yield* harness.openTicks.pipe(Scope.provide(harnessScope));
+            assert.strictEqual(yield* harness.webJs, 200);
+
+            // A routine check, with Work running, stalls reading the cache.
+            stall = true;
+            const refreshing = yield* Effect.forkDetach(harness.loader.recheck);
+            yield* Queue.take(stalling);
+            // Another person binds: Work stops at the next poll, the check still stalled.
+            yield* harness.rebind(Option.some("account-b"));
+            assert.isTrue(yield* endsWithin(ticks.fiber, "90 seconds"));
+            yield* assertAllOff(harness);
+            // The stalled check ends at its deadline, and the server stops, the disk still stalled.
+            assert.isTrue(yield* endsWithin(refreshing));
+            yield* assertAllOff(harness);
+            // Closing makes real network calls, so it is awaited rather than timed on the test clock.
+            yield* Scope.close(harnessScope, Exit.void);
+          }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+        }).pipe(Effect.scoped, Effect.provide(hostServices)),
+      ),
+  );
+
+  it.effect("a recovery never reopens Work for an account that was bound while it ran", () =>
+    isolated(
+      withDeadlines(["30 seconds"], (pass) =>
+        Effect.gen(function* () {
+          let hangOff = false;
+          let holdOn = false;
+          const asked = yield* Queue.unbounded<void>();
+          const releaseOff = yield* Deferred.make<void>();
+          const oldEnded = yield* Deferred.make<void>();
+          const answered = yield* Queue.unbounded<void>();
+          const proceed = yield* Deferred.make<void>();
+          // `hangOff`: the next switch off waits, uninterruptibly, until released, then
+          // switches. `holdOn`: the next switch on switches, then waits to give its answer.
+          const harness = yield* revocationHarness(
+            (host) => ({
+              ...host,
+              setAvailable: (next) =>
+                Effect.suspend(() => {
+                  if (!next && hangOff) {
+                    hangOff = false;
+                    return Effect.uninterruptible(
+                      Queue.offer(asked, undefined).pipe(
+                        Effect.andThen(Deferred.await(releaseOff)),
+                        Effect.andThen(host.setAvailable(false)),
+                        Effect.ensuring(Deferred.succeed(oldEnded, undefined)),
+                      ),
+                    );
+                  }
+                  if (next && holdOn) {
+                    holdOn = false;
+                    return host.setAvailable(true).pipe(
+                      Effect.tap(() => Queue.offer(answered, undefined)),
+                      Effect.tap(() => Deferred.await(proceed)),
+                    );
+                  }
+                  return host.setAvailable(next);
+                }),
+            }),
+            { switchDeadline: "30 seconds" },
+          );
+          // A refusal whose switch off hangs past its deadline; then a grant turns it on again.
+          hangOff = true;
+          harness.refuse();
+          const refused = yield* Effect.forkChild(harness.loader.recheck);
+          yield* Queue.take(asked);
+          yield* pass("30 seconds");
+          yield* Fiber.join(refused);
+          harness.grant();
+          yield* harness.loader.recheck;
+          assert.strictEqual(yield* harness.webJs, 200);
+
+          // The old switch off ends late and turns the host off under the loader.
+          const on = yield* harness.host.snapshot;
+          yield* Deferred.succeed(releaseOff, undefined);
+          yield* Deferred.await(oldEnded);
+          yield* on.changed;
+          yield* assertAllOff(harness);
+
+          // The next tick asks the host to switch on again. While it does, another person binds,
+          // whom TruSphere refuses.
+          holdOn = true;
+          yield* TestClock.adjust("30 seconds");
+          yield* Queue.take(answered);
+          yield* harness.rebind(Option.some("account-b"));
+          harness.refuse();
+
+          // From here, each read of the binding (by the recovery, then by the next check) waits
+          // for the test, which checks that Work is off at that moment.
+          const reads = yield* Queue.unbounded<void>();
+          const go = yield* Queue.unbounded<void>();
+          harness.onBindingRead(Queue.offer(reads, undefined).pipe(Effect.andThen(Queue.take(go))));
+          yield* Deferred.succeed(proceed, undefined);
+          const rechecking = yield* Effect.forkChild(harness.loader.recheck);
+          let observed = 0;
+          while (
+            yield* Effect.raceFirst(
+              Queue.take(reads).pipe(Effect.as(true)),
+              Fiber.await(rechecking).pipe(Effect.as(false)),
+            )
+          ) {
+            observed += 1;
+            assert.isFalse(Option.getOrThrow(yield* harness.loader.running).available);
+            yield* Queue.offer(go, undefined);
+          }
+          harness.onBindingRead(undefined);
+          assert.isAbove(observed, 0);
+          yield* assertAllOff(harness);
+        }),
+      ).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
+  );
+
+  it.effect("a host that hangs for good is asked again at most three times at once", () =>
+    isolated(
+      withDeadlines(["200 millis"], (_pass, _beginsAfter, drive) =>
+        Effect.gen(function* () {
+          let hang = false;
+          let asks = 0;
+          // While `hang` is set, a switch never ends, and nothing can cut it short.
+          const harness = yield* revocationHarness(
+            (host) => ({
+              ...host,
+              setAvailable: (next) =>
+                Effect.suspend(() => {
+                  if (!hang) return host.setAvailable(next);
+                  asks += 1;
+                  return Effect.uninterruptible(Effect.never);
+                }),
+            }),
+            { switchDeadline: "200 millis" },
+          );
+          hang = true;
+          harness.refuse();
+          for (let round = 0; round < 5; round += 1) {
+            const checking = yield* Effect.forkChild(harness.loader.recheck);
+            yield* drive(checking);
+            yield* assertAllOff(harness);
+          }
+          // Three retired switches still run: no fourth is started, and it stays off.
+          assert.strictEqual(asks, 3);
+        }),
+      ).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
+  );
+
+  it.effect("a fresh grant keeps deleting what an earlier refusal moved aside", () =>
+    isolated(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        let failRemovals = false;
+        // While `failRemovals` is set, every removal fails as a missing path would.
+        const harness = yield* revocationHarness((host) => host, {
+          fs: (real) => ({
+            ...real,
+            remove: (file, options) =>
+              Effect.suspend(() =>
+                failRemovals
+                  ? real.remove(`${file}-not-there`, options)
+                  : real.remove(file, options),
+              ),
+          }),
+        });
+
+        // Refused: the cache is moved aside, but deleting it fails.
+        failRemovals = true;
+        harness.refuse();
+        yield* harness.loader.recheck;
+        yield* assertAllOff(harness);
+        assert.isFalse(yield* fs.exists(harness.cached));
+        assert.lengthOf(yield* asideIn(harness), 1);
+
+        // Granted again while deletions still fail: Work comes back, and the debt stays.
+        harness.grant();
+        yield* harness.loader.recheck;
+        assert.strictEqual(yield* harness.webJs, 200);
+        assert.lengthOf(yield* asideIn(harness), 1);
+
+        // Once deletions work, the next check deletes what the refusal moved aside.
+        failRemovals = false;
+        yield* harness.loader.recheck;
+        assert.deepStrictEqual(yield* asideIn(harness), []);
+        assert.isTrue(yield* fs.exists(harness.cached));
+        assert.strictEqual(yield* harness.webJs, 200);
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
   );
 
   // A superuser ignores the mode, so the cleanup only fails for anyone else.

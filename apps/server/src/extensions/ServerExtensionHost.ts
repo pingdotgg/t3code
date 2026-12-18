@@ -4,6 +4,7 @@ import { registerServerExtension } from "@t3tools/extension/server";
 import {
   extensionContractProblems,
   extensionToolPrefix,
+  SignedHttpError,
   type ExtensionContracts,
 } from "@t3tools/extension-api";
 import type {
@@ -12,6 +13,7 @@ import type {
   RegisterServerExtension,
 } from "@t3tools/extension-api/server";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -180,14 +182,30 @@ const gated = (
   return { ...running, rpcHandlers, tools };
 };
 
-/** Runs `register` for `contracts` with this server's services. Exported for tests. */
+/**
+ * Runs `register` for `contracts` with this server's services. Once `ended()` holds, the context
+ * it was given refuses: its stores and signed client fail, so what the registration left running
+ * reaches nothing of the person's after it is released. Exported for tests.
+ */
 export const make = Effect.fnUntraced(function* (
   contracts: ExtensionContracts | null,
   register: RegisterServerExtension,
+  ended: () => boolean = () => false,
 ) {
   if (contracts === null) return none;
   const id = contracts.id;
-  const http = yield* SignedHttpClient.SignedHttpClient;
+  const endedMessage = `This registration of the ${id} extension has ended.`;
+  const whileLive = <A, E>(effect: () => Effect.Effect<A, E>, failure: () => E) =>
+    Effect.suspend(() => (ended() ? Effect.fail(failure()) : effect()));
+  const storeEnded = () => storeFailure(endedMessage);
+  const httpEnded = () => new SignedHttpError({ reason: "not-configured", message: endedMessage });
+  const signed = yield* SignedHttpClient.SignedHttpClient;
+  const http: typeof signed = {
+    ...signed,
+    baseUrl: Effect.suspend(() => (ended() ? Effect.succeedNone : signed.baseUrl)),
+    execute: (request) => whileLive(() => signed.execute(request), httpEnded),
+    json: (request, schema) => whileLive(() => signed.json(request, schema), httpEnded),
+  };
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -202,6 +220,7 @@ export const make = Effect.fnUntraced(function* (
   const stored = yield* Ref.make<Readonly<Record<string, unknown>>>(initial);
   const writeSettings = Effect.fn("ServerExtensionHost.writeSettings")(
     function* (next: Readonly<Record<string, unknown>>) {
+      if (ended()) return yield* Effect.fail(storeEnded());
       yield* fs.makeDirectory(path.dirname(settingsPath), { recursive: true });
       const temporary = `${settingsPath}.${process.pid}.tmp`;
       yield* fs.writeFileString(temporary, `${yield* encodeSettingsFile(next)}\n`);
@@ -230,27 +249,41 @@ export const make = Effect.fnUntraced(function* (
     http,
     secrets: {
       get: (name) =>
-        checkName("Secret", name).pipe(
-          Effect.andThen(fromSecretStore(secretStore.get(secretName(name)))),
+        whileLive(
+          () =>
+            checkName("Secret", name).pipe(
+              Effect.andThen(fromSecretStore(secretStore.get(secretName(name)))),
+            ),
+          storeEnded,
         ),
       set: (name, value) =>
-        checkName("Secret", name).pipe(
-          Effect.andThen(fromSecretStore(secretStore.set(secretName(name), value))),
+        whileLive(
+          () =>
+            checkName("Secret", name).pipe(
+              Effect.andThen(fromSecretStore(secretStore.set(secretName(name), value))),
+            ),
+          storeEnded,
         ),
       remove: (name) =>
-        checkName("Secret", name).pipe(
-          Effect.andThen(fromSecretStore(secretStore.remove(secretName(name)))),
+        whileLive(
+          () =>
+            checkName("Secret", name).pipe(
+              Effect.andThen(fromSecretStore(secretStore.remove(secretName(name)))),
+            ),
+          storeEnded,
         ),
     },
     settings: {
       get: (key, schema) =>
         Ref.get(stored).pipe(
           Effect.map((all) =>
-            Object.hasOwn(all, key) ? Schema.decodeUnknownOption(schema)(all[key]) : Option.none(),
+            !ended() && Object.hasOwn(all, key)
+              ? Schema.decodeUnknownOption(schema)(all[key])
+              : Option.none(),
           ),
         ),
       set: (key, schema, value) =>
-        checkName("Setting", key).pipe(
+        whileLive(() => checkName("Setting", key), storeEnded).pipe(
           Effect.andThen(
             Schema.encodeEffect(schema)(value).pipe(
               Effect.mapError(() => storeFailure(`Setting "${key}" did not encode.`)),
@@ -263,7 +296,7 @@ export const make = Effect.fnUntraced(function* (
           ),
         ),
       remove: (key) =>
-        Ref.get(stored).pipe(
+        whileLive(() => Ref.get(stored), storeEnded).pipe(
           Effect.flatMap((all) => {
             if (!Object.hasOwn(all, key)) return Effect.void;
             const { [key]: _removed, ...rest } = all;
@@ -411,12 +444,26 @@ export const makeHost = Effect.fnUntraced(function* (
     yield* Deferred.succeed(previous.changed, undefined);
   });
 
-  /** Fibers a registration access was taken from had running: interrupted, maybe not yet ended. */
-  let lingering: ReadonlyArray<Fiber.Fiber<unknown, unknown>> = [];
+  /**
+   * Fibers a registration access was taken from had running: interrupted, maybe not yet ended, each
+   * with when it was. One that has not ended `cleanupDeadline` after is left behind (`retire`).
+   */
+  let lingering: ReadonlyArray<{
+    readonly fiber: Fiber.Fiber<unknown, unknown>;
+    readonly since: number;
+  }> = [];
   const stillRunning = () => {
-    lingering = lingering.filter((fiber) => fiber.pollUnsafe() === undefined);
+    lingering = lingering.filter(({ fiber }) => fiber.pollUnsafe() === undefined);
     return lingering;
   };
+
+  /**
+   * Marks each registration ended as it is released: from then on the context it was given
+   * refuses (see `make`), so a fiber of it that never stops (a finalizer or interrupt handler that
+   * hangs) reaches none of the person's stores or signed requests, and its handlers and tools are
+   * no longer the ones sockets and agent sessions reach.
+   */
+  const endings = new Map<Scope.Closeable, () => void>();
 
   /**
    * Registration scopes not yet handed to a cleanup: the live one, and one being registered. Each is
@@ -431,14 +478,16 @@ export const makeHost = Effect.fnUntraced(function* (
    * closes it on a detached fiber, which is returned: a finalizer cannot be interrupted, so one that
    * hangs is waited for only so long, and never by a lock or by shutdown.
    */
-  const release = (closing: Scope.Closeable) =>
-    Effect.suspend(() => {
-      open.delete(closing);
-      const workers = workersIn(closing);
-      for (const worker of workers) worker.interruptUnsafe();
-      lingering = [...stillRunning(), ...workers];
-      return Effect.forkDetach(Scope.close(closing, Exit.void));
-    });
+  const release = Effect.fn("ServerExtensionHost.release")(function* (closing: Scope.Closeable) {
+    const since = yield* Clock.currentTimeMillis;
+    open.delete(closing);
+    endings.get(closing)?.();
+    endings.delete(closing);
+    const workers = workersIn(closing);
+    for (const worker of workers) worker.interruptUnsafe();
+    lingering = [...stillRunning(), ...workers.map((fiber) => ({ fiber, since }))];
+    return yield* Effect.forkDetach(Scope.close(closing, Exit.void));
+  });
 
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
@@ -497,9 +546,13 @@ export const makeHost = Effect.fnUntraced(function* (
     }
     const own = yield* Scope.make();
     open.add(own);
+    let ended = false;
+    endings.set(own, () => {
+      ended = true;
+    });
     const failed: { cleanup: Fiber.Fiber<void> | null } = { cleanup: null };
     // The registration's scope goes innermost: `services` carries the host's own scope.
-    const running = yield* make(contracts, registerAddon).pipe(
+    const running = yield* make(contracts, registerAddon, () => ended).pipe(
       Scope.provide(own),
       Effect.provideContext(services),
       Effect.onExit((exit) =>
@@ -598,13 +651,35 @@ export const makeHost = Effect.fnUntraced(function* (
   });
 
   /**
+   * Leaves behind, logged, each lingering fiber interrupted `cleanupDeadline` ago or more: its
+   * context refuses and nothing routes to it (`release`); only the shared module is still in reach.
+   * Whether any younger one is still running.
+   */
+  const retire = Effect.fnUntraced(function* (extension: string) {
+    const now = yield* Clock.currentTimeMillis;
+    const deadline = Duration.toMillis(Duration.fromInputUnsafe(cleanupDeadline));
+    const old = stillRunning().filter(({ since }) => now - since >= deadline);
+    if (old.length > 0) {
+      lingering = lingering.filter((entry) => !old.includes(entry));
+      yield* Effect.logWarning(
+        "the add-on's last registration left fibers that did not stop; leaving them behind",
+        { extension, fibers: old.length },
+      );
+    }
+    return lingering.length > 0;
+  });
+
+  /**
    * On: only once what the last registration started has ended, waited for at most
-   * `cleanupDeadline` and without the lock, so old and new never run side by side.
+   * `cleanupDeadline` and without the lock, so old and new never run side by side; what still runs
+   * after that is left behind, cut off from everything (see `retire`).
    */
   const switchOn = Effect.fnUntraced(function* (extension: string) {
     const waiting = stillRunning();
     if (waiting.length > 0) {
-      yield* Fiber.awaitAll(waiting).pipe(Effect.timeoutOption(cleanupDeadline));
+      yield* Fiber.awaitAll(waiting.map(({ fiber }) => fiber)).pipe(
+        Effect.timeoutOption(cleanupDeadline),
+      );
     }
     const { available, cleanup } = yield* lock.withPermit(
       Effect.gen(function* () {
@@ -612,7 +687,7 @@ export const makeHost = Effect.fnUntraced(function* (
           return { available: false, cleanup: null };
         }
         if (registration !== null) return { available: true, cleanup: null };
-        if (stillRunning().length > 0) {
+        if (yield* retire(extension)) {
           yield* Effect.logError(
             "the add-on's last registration is still running; it stays off for now",
             { extension, fibers: lingering.length },
