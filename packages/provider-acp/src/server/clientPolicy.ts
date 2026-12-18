@@ -10,6 +10,7 @@ export interface AcpRuntimePolicy {
   readonly approvalPolicy?: unknown;
   readonly sandboxPolicy?: unknown;
   readonly workspace?: { readonly extraRoots: ReadonlyArray<string> } | undefined;
+  readonly autoWorktree?: boolean | undefined;
 }
 
 export type AcpPermissionDisposition = "allow" | "ask" | "deny";
@@ -304,6 +305,22 @@ function acpOperationDisposition(
 
 function isAcpMutationKind(toolKind: string): boolean {
   return toolKind === "edit" || toolKind === "delete" || toolKind === "move";
+}
+
+/**
+ * An Auto thread still in the project checkout edits only after it moves to its own worktree.
+ * The agent's runtime instructions say how, since a refusal here carries no message.
+ */
+export function acpAutoWorktreeRefuses(
+  runtimePolicy: AcpRuntimePolicy,
+  request: EffectAcpSchema.RequestPermissionRequest,
+): boolean {
+  return (
+    runtimePolicy.autoWorktree === true &&
+    request.subject?.type !== "command" &&
+    request.toolCall.kind != null &&
+    isAcpMutationKind(request.toolCall.kind)
+  );
 }
 
 export function acpPermissionDisposition(
