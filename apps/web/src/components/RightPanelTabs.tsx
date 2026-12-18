@@ -1105,6 +1105,7 @@ function RightPanelTab(
               aria-label={
                 audio === "muted" ? gt("Unmute {title}", { title }) : gt("Mute {title}", { title })
               }
+              onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
                 void previewBridge
