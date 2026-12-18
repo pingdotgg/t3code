@@ -210,14 +210,8 @@ function sameProviderMaps(
   right: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
 ): boolean {
   if (left.size !== right.size) return false;
-  const leftIter = left.entries();
-  const rightIter = right.entries();
-  for (let index = 0; index < left.size; index += 1) {
-    const leftEntry = leftIter.next().value!;
-    const rightEntry = rightIter.next().value!;
-    if (leftEntry[0] !== rightEntry[0] || leftEntry[1] !== rightEntry[1]) {
-      return false;
-    }
+  for (const [environmentId, providers] of left) {
+    if (right.get(environmentId) !== providers) return false;
   }
   return true;
 }
