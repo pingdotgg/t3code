@@ -783,6 +783,7 @@ export default function ChatView(props: ChatViewProps) {
   }) => {
     const session = offlineEditSession;
     if (session === null || session.threadKey !== routeThreadKey) return;
+    const submittedRawPrompt = promptRef.current;
     let result: Awaited<ReturnType<typeof saveEditedWebOutboxMessage>>;
     try {
       result = await saveEditedWebOutboxMessage(session.messageId, update);
@@ -812,7 +813,7 @@ export default function ChatView(props: ChatViewProps) {
     // Preserve text typed while IndexedDB was writing.
     if (
       currentRouteThreadKeyRef.current === session.threadKey &&
-      promptRef.current !== update.draftText
+      promptRef.current !== submittedRawPrompt
     ) {
       return;
     }

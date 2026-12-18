@@ -624,10 +624,11 @@ export function holdWebOutboxMessage(messageId: MessageId, threadKey?: string): 
   appAtomRegistry.set(webOutboxHeldIdsAtom, { ...current, [messageId]: true });
   let releaseCrossTabLock: (() => void) | null = null;
   let released = false;
+  const controller = new AbortController();
   const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
   if (threadKey && locks?.request) {
     void locks
-      .request(`t3code:outbox:${threadKey}`, { ifAvailable: true }, (lock) => {
+      .request(`t3code:outbox:${threadKey}`, { signal: controller.signal }, (lock) => {
         if (!lock || released) return;
         return new Promise<void>((resolve) => {
           releaseCrossTabLock = resolve;
@@ -637,6 +638,7 @@ export function holdWebOutboxMessage(messageId: MessageId, threadKey?: string): 
   }
   return () => {
     released = true;
+    controller.abort();
     releaseCrossTabLock?.();
     releaseCrossTabLock = null;
     const latest = appAtomRegistry.get(webOutboxHeldIdsAtom);
