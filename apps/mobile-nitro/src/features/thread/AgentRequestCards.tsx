@@ -18,7 +18,7 @@ import {
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
-  secretRequestSources,
+  configuredSecretSources,
   type SecretRequestItem,
   type SecretRequestReply,
   type SecretRequestSource,
@@ -192,7 +192,7 @@ function PendingSecretRequest(props: {
   const sources =
     multiple || !canUseReferences || !supportsReferences
       ? NO_SOURCES
-      : secretRequestSources({ secretRequestReferences: true }, secretProviders, m);
+      : configuredSecretSources(secretProviders, m);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [reference, setReference] = useState("");

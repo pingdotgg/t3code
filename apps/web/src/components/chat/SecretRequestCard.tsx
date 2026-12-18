@@ -8,7 +8,7 @@ import {
   secretRequestPrivacyNote,
   secretRequestReasonParts,
   secretRequestReference,
-  secretRequestSources,
+  configuredSecretSources,
   secretRequestValue,
   type SecretRequestInput,
   type SecretRequestItem,
@@ -140,7 +140,7 @@ function useSecretRequestSources(environmentId: EnvironmentId) {
   // The server accepts a reference answer only with this scope; without it the card is typed.
   const canUseReferences = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   return canUseReferences && supportsReferences
-    ? secretRequestSources({ secretRequestReferences: true }, secretProviders, messages)
+    ? configuredSecretSources(secretProviders, messages)
     : NO_SOURCES;
 }
 
