@@ -27,40 +27,6 @@ it.effect("hydrates PATH when the desktop handoff is absent", () =>
   }),
 );
 
-it.effect("takes Claude Code's Foundry setup from the login shell, whole or not at all", () =>
-  Effect.gen(function* () {
-    const print = (name: string, value: string) =>
-      `__T3CODE_ENV_${name}_START__\n${value}\n__T3CODE_ENV_${name}_END__\n`;
-    const profile =
-      print("PATH", "/usr/bin") +
-      print("CLAUDE_CODE_USE_FOUNDRY", "1") +
-      print("ANTHROPIC_FOUNDRY_RESOURCE", "profile-resource") +
-      print("ANTHROPIC_FOUNDRY_API_KEY", "profile-key");
-    const hydrate = (env: NodeJS.ProcessEnv) =>
-      fixPath().pipe(
-        Effect.provideService(HostProcess.Platform, "linux"),
-        Effect.provideService(HostProcess.Environment, env),
-        Effect.provideService(PosixShellProbeExecFile, () => profile),
-        Effect.provide(NodeServices.layer),
-        Effect.as(env),
-      );
-
-    const bare = yield* hydrate({ SHELL: "/bin/bash", PATH: "/usr/bin" });
-    assert.equal(bare.CLAUDE_CODE_USE_FOUNDRY, "1");
-    assert.equal(bare.ANTHROPIC_FOUNDRY_RESOURCE, "profile-resource");
-    assert.equal(bare.ANTHROPIC_FOUNDRY_API_KEY, "profile-key");
-
-    const inherited = yield* hydrate({
-      SHELL: "/bin/bash",
-      PATH: "/usr/bin",
-      ANTHROPIC_FOUNDRY_API_KEY: "inherited-key",
-    });
-    assert.equal(inherited.ANTHROPIC_FOUNDRY_API_KEY, "inherited-key");
-    assert.equal(inherited.ANTHROPIC_FOUNDRY_RESOURCE, undefined);
-    assert.equal(inherited.CLAUDE_CODE_USE_FOUNDRY, undefined);
-  }),
-);
-
 // The inherited PATH already holds the absolute fallback dirs, so each case only
 // depends on whether the fixture HOME has ~/.local/bin, not on this host.
 it.effect("falls back to existing CLI dirs when probes return no PATH", () =>

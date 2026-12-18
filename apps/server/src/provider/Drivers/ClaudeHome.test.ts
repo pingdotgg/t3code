@@ -5,6 +5,9 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+
+import { fixPath, PosixShellProbeExecFile } from "../../os-jank.ts";
 
 import {
   makeClaudeCapabilitiesCacheKey,
@@ -49,6 +52,72 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
       }),
     );
   });
+
+  it.effect(
+    "uses the login shell's Foundry setup only when neither the launch nor the instance picks a backend",
+    () =>
+      Effect.gen(function* () {
+        const print = (name: string, value: string) =>
+          `__T3CODE_ENV_${name}_START__\n${value}\n__T3CODE_ENV_${name}_END__\n`;
+        const profile = {
+          CLAUDE_CODE_USE_FOUNDRY: "1",
+          ANTHROPIC_FOUNDRY_BASE_URL: "https://profile.example",
+          ANTHROPIC_FOUNDRY_API_KEY: "profile-key",
+        };
+        const hostWith = (inherited: NodeJS.ProcessEnv) => {
+          const host: NodeJS.ProcessEnv = { SHELL: "/bin/bash", PATH: "/usr/bin", ...inherited };
+          return fixPath().pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.Environment, host),
+            Effect.provideService(
+              PosixShellProbeExecFile,
+              () =>
+                print("PATH", "/usr/bin") +
+                Object.entries(profile)
+                  .map(([name, value]) => print(name, value))
+                  .join(""),
+            ),
+            Effect.as(host),
+          );
+        };
+        const merge = (
+          host: NodeJS.ProcessEnv,
+          instance?: Parameters<typeof mergeClaudeProcessEnvironment>[1],
+        ) => mergeClaudeProcessEnvironment({ homePath: "", enabled: false }, instance, host);
+        const foundry = (environment: NodeJS.ProcessEnv) =>
+          Object.fromEntries(
+            Object.entries(environment).filter(([name]) => name.includes("FOUNDRY")),
+          );
+
+        expect(foundry(yield* merge(yield* hostWith({})))).toEqual(profile);
+
+        expect(
+          foundry(
+            yield* merge(yield* hostWith({}), [
+              { name: "CLAUDE_CODE_USE_FOUNDRY", value: "1", sensitive: false },
+              { name: "ANTHROPIC_FOUNDRY_RESOURCE", value: "instance-b", sensitive: false },
+              { name: "ANTHROPIC_FOUNDRY_API_KEY", value: "instance-key", sensitive: true },
+            ]),
+          ),
+        ).toEqual({
+          CLAUDE_CODE_USE_FOUNDRY: "1",
+          ANTHROPIC_FOUNDRY_RESOURCE: "instance-b",
+          ANTHROPIC_FOUNDRY_API_KEY: "instance-key",
+        });
+
+        expect(
+          foundry(
+            yield* merge(yield* hostWith({}), [
+              { name: "ANTHROPIC_API_KEY", value: "instance-key", sensitive: true },
+            ]),
+          ),
+        ).toEqual({});
+
+        expect(
+          foundry(yield* merge(yield* hostWith({ ANTHROPIC_FOUNDRY_API_KEY: "inherited-key" }))),
+        ).toEqual({ ANTHROPIC_FOUNDRY_API_KEY: "inherited-key" });
+      }),
+  );
 
   it.effect(
     "drops the launching Claude session and Electron's run-as-Node flag, and labels processes t3-code unless overridden, without reading settings while turned off",

@@ -52,7 +52,7 @@ const LOGIN_SHELL_ENV_NAMES = [
 ] as const;
 // Claude Code's Azure Foundry setup lives in the shell profile, which a launch
 // without a shell (the desktop's WSL backend, a service) never reads.
-const CLAUDE_FOUNDRY_ENV_NAMES = [
+export const CLAUDE_FOUNDRY_ENV_NAMES = [
   "CLAUDE_CODE_USE_FOUNDRY",
   "ANTHROPIC_FOUNDRY_RESOURCE",
   "ANTHROPIC_FOUNDRY_BASE_URL",
@@ -61,6 +61,16 @@ const CLAUDE_FOUNDRY_ENV_NAMES = [
   "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
 ] as const;
 const STARTUP_SHELL_ENV_NAMES = [...LOGIN_SHELL_ENV_NAMES, ...CLAUDE_FOUNDRY_ENV_NAMES] as const;
+// Kept out of the environment itself: a provider instance sets some of these names, and the
+// profile's values must not mix with them.
+const loginShellFoundryEnvironments = new WeakMap<NodeJS.ProcessEnv, Record<string, string>>();
+
+/** The Foundry setup the login shell had when `fixPath` read it for `env`; empty when it had none. */
+export function loginShellClaudeFoundryEnvironment(
+  env: NodeJS.ProcessEnv,
+): Readonly<Record<string, string>> {
+  return loginShellFoundryEnvironments.get(env) ?? {};
+}
 const LOGIN_SHELL_TIMEOUT = Duration.seconds(5);
 const SLOW_LOGIN_SHELL_TIMEOUT_MS = 20_000;
 
@@ -162,15 +172,16 @@ function hydratePosixPath(
   const launchctlPath =
     platform === "darwin" && !shellEnvironment.PATH ? readPathFromLaunchctl(execFile) : undefined;
   applyLoginShellEnvironment(env, platform, shellEnvironment, launchctlPath);
-  // All or nothing: a key the launch inherited is never paired with the profile's endpoint.
-  if (
-    shellEnvironment.CLAUDE_CODE_USE_FOUNDRY &&
-    CLAUDE_FOUNDRY_ENV_NAMES.every((name) => env[name] === undefined)
-  ) {
-    for (const name of CLAUDE_FOUNDRY_ENV_NAMES) {
-      const value = shellEnvironment[name];
-      if (value) env[name] = value;
-    }
+  if (shellEnvironment.CLAUDE_CODE_USE_FOUNDRY) {
+    loginShellFoundryEnvironments.set(
+      env,
+      Object.fromEntries(
+        CLAUDE_FOUNDRY_ENV_NAMES.flatMap((name) => {
+          const value = shellEnvironment[name];
+          return value ? [[name, value]] : [];
+        }),
+      ),
+    );
   }
   if (!shellEnvironment.PATH && !launchctlPath) {
     const withCliDirs = mergePathEntries(

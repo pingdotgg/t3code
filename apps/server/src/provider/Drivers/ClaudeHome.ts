@@ -11,6 +11,7 @@ import {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import { CLAUDE_FOUNDRY_ENV_NAMES, loginShellClaudeFoundryEnvironment } from "../../os-jank.ts";
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 
@@ -66,6 +67,16 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
   "CLAUDE_AGENT_SDK_VERSION",
 ];
 
+const CLAUDE_FOUNDRY_NAMES: ReadonlyArray<string> = CLAUDE_FOUNDRY_ENV_NAMES;
+const setsClaudeBackend = (name: string) =>
+  name.startsWith("CLAUDE_CODE_USE_") || CLAUDE_FOUNDRY_NAMES.includes(name);
+// An instance that names its own key or endpoint has chosen its account.
+const CLAUDE_INSTANCE_ACCOUNT_NAMES = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+];
+
 /**
  * Base env for the Claude processes T3 Code runs, before `makeClaudeEnvironment`.
  * Claude Code reads its entrypoint from the process env, not its settings `env`, so T3 Code applies that override itself.
@@ -83,9 +94,19 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (T3 Code itself, VS Code) would run as Node and exit.
   delete baseEnvironment.ELECTRON_RUN_AS_NODE;
-  const environment = yield* withVendorCliInstallPath(
+  const merged = yield* withVendorCliInstallPath(
     yield* mergeProviderInstanceEnvironment(instanceEnvironment, baseEnvironment),
   );
+  // The login shell's Foundry setup is a whole-group fallback. Mixed with a launch's or an
+  // instance's own backend settings it would pair one account's key with another's endpoint.
+  const backendChosen =
+    Object.keys(merged).some(setsClaudeBackend) ||
+    instanceEnvironment?.some(
+      ({ name }) => setsClaudeBackend(name) || CLAUDE_INSTANCE_ACCOUNT_NAMES.includes(name),
+    ) === true;
+  const environment = backendChosen
+    ? merged
+    : { ...merged, ...loginShellClaudeFoundryEnvironment(hostEnvironment) };
   // A turned-off Claude never runs, so its settings stay unread.
   if (!config.enabled) return environment;
   const settingsEntrypoint = (yield* readClaudeSettingsEnv(config, undefined, environment))
