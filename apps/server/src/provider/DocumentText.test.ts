@@ -98,8 +98,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v10.txt", "Price: $5\n5678\n1234");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v13.txt");
-        expect(NodeFS.readFileSync(path + "-v13.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v14.txt");
+        expect(NodeFS.readFileSync(path + "-v14.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v10.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -1054,6 +1054,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v9.txt", "Changes: −42,−4207.");
             NodeFS.writeFileSync(path + "-v11.txt", "Series: ∑i=1234i+∏kx→.");
             NodeFS.writeFileSync(path + "-v12.txt", "Functions: (log\u2061)_2 n+(sin\u2061)^2 x.");
+            NodeFS.writeFileSync(path + "-v13.txt", "Isotope: 6 14 C.");
           }
           const sidecar =
             item.ext === "odt"
@@ -1063,7 +1064,7 @@ describe("DocumentText", () => {
                 : item.ext === "pptx"
                   ? path + "-v20.txt"
                   : item.ext === "epub"
-                    ? path + "-v13.txt"
+                    ? path + "-v14.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
