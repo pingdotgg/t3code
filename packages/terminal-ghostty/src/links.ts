@@ -56,6 +56,8 @@ const NODE_FRAME_PATTERN = new RegExp(
 );
 // Go prints each stack frame as a tab, an absolute path with its line and maybe a `+0x1d` offset.
 const GO_FRAME_PATTERN = /^\s+((?:\/(?!\/)|[A-Za-z]:\/)[^:]+\.go:\d+)(?: \+0x[0-9a-f]+)?$/du;
+// .NET prints a frame's source as `   at Ns.Type.Method() in /path/File.cs:line 7`.
+const DOTNET_FRAME_PATTERN = /^\s+at .+ in ((?:\/(?!\/)|[A-Za-z]:[\\/])[^:]+:line)(?= \d+$)/du;
 // The zero width (non-)joiner a word may hold between letters, as Persian `گزارش‌ها` does.
 const JOINER = /(?<=[\p{L}\p{M}])[\u200C\u200D](?=[\p{L}\p{M}])/u.source;
 // A bare path keeps ’ between letters or digits, as in `docs/team’s-notes.md`.
@@ -655,7 +657,10 @@ function extractUnframedLinks(
     !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
   const quoted = [...quotedPathCandidates(line)];
   // A quoted name inside an indented line keeps its own link rather than one Go frame around it.
-  const goFrame = continues || quoted.length > 0 ? undefined : GO_FRAME_PATTERN.exec(line)?.indices;
+  const goFrame =
+    continues || quoted.length > 0
+      ? undefined
+      : (GO_FRAME_PATTERN.exec(line) ?? DOTNET_FRAME_PATTERN.exec(line))?.indices;
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
     TSC_SUMMARY_LOCATION_PATTERN.exec(line) ??
