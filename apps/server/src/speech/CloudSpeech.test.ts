@@ -41,13 +41,15 @@ it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved
     );
     // A full dictionary plus a hint still stays within xAI's 100-term limit.
     const words = Array.from({ length: 99 }, (_, index) => `word${index}`);
+    // OpenAI rejects this hint, so it must not take one of its 100 slots.
+    const rejected = "<one two three four five six>";
     const transcribe = (pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer)) =>
       service
         .transcribe(provider, pcm, {
           ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
           speechLanguage: "en",
           speechCustomWords: ["T3 Code", ...words].map((term) => ({ term, aliases: [] })),
-          speechHints: ["Server", "T3 Code"],
+          speechHints: ["Server", "T3 Code", rejected],
         })
         .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
     yield* service.setKey(provider === "openai" ? "xai" : "openai", Redacted.make("other"));
@@ -70,11 +72,11 @@ it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved
     expect(form.get("model")).toBe(
       provider === "openai" ? "gpt-transcribe" : "grok-voice-transcribe-2.0",
     );
-    expect(form.getAll(provider === "openai" ? "keywords[]" : "keyterm")).toEqual([
-      "Server",
-      "T3 Code",
-      ...words.slice(0, 98),
-    ]);
+    expect(form.getAll(provider === "openai" ? "keywords[]" : "keyterm")).toEqual(
+      provider === "xai"
+        ? ["Server", "T3 Code", rejected, ...words.slice(0, 97)]
+        : ["Server", "T3 Code", ...words.slice(0, 98)],
+    );
     expect(form.get(provider === "openai" ? "languages[]" : "language")).toBe("en");
     expect([...form.keys()].at(-1)).toBe("file");
     const wav = new DataView(yield* Effect.promise(() => (form.get("file") as Blob).arrayBuffer()));

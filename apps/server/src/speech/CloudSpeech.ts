@@ -78,8 +78,8 @@ function audioBody(
   for (const term of speechRecognitionWords(
     options.speechHints,
     options.speechCustomWords.map(({ term }) => term),
+    provider === "openai" ? (term) => !/[<>\r\n]/.test(term) : undefined,
   )) {
-    if (provider === "openai" && /[<>\r\n]/.test(term)) continue;
     form.append(provider === "openai" ? "keywords[]" : "keyterm", term);
   }
   if (provider === "xai") {
