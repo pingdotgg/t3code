@@ -328,6 +328,18 @@ export const botThreadId = (environmentId: EnvironmentId): ThreadId =>
   ThreadId.make(`${BOT_THREAD_ID_PREFIX}${environmentId}`);
 export const isBotThreadId = (threadId: string): boolean =>
   threadId.startsWith(BOT_THREAD_ID_PREFIX);
+/** The feeling the bot attaches to each message it sends with `send_message`. */
+export const BotEmotionLabel = Schema.Literals([
+  "neutral",
+  "happy",
+  "excited",
+  "thinking",
+  "surprised",
+  "concerned",
+  "sad",
+  "apologetic",
+]);
+export type BotEmotionLabel = typeof BotEmotionLabel.Type;
 export const CommandId = makeEntityId("CommandId");
 export type CommandId = typeof CommandId.Type;
 export const EventId = makeEntityId("EventId");

@@ -3,6 +3,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import { botMessageFromToolItem } from "@t3tools/shared/toolOutput";
 
 import type { ThreadStructureTurnItem } from "./models.ts";
 
@@ -27,6 +28,34 @@ export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean
     item.text.length === 0 &&
     !item.attachments?.length
   );
+}
+
+/**
+ * Assistant text written in the same provider turn after a final `send_message` succeeded, before
+ * the user says anything more: the copy of the reply that message already showed. History keeps
+ * it; the feed hides it. A retry runs in a new provider turn, so its text stays.
+ */
+export function botReplyCopyItemIds(
+  rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
+): ReadonlySet<string> {
+  const repliedTurns = new Set<string>();
+  const copies = new Set<string>();
+  for (const { item } of rows) {
+    if (item.type === "user_message") {
+      repliedTurns.clear();
+    } else if (item.providerTurnId === null) {
+      continue;
+    } else if (
+      item.type === "dynamic_tool" &&
+      item.status === "completed" &&
+      botMessageFromToolItem(item)?.final === true
+    ) {
+      repliedTurns.add(item.providerTurnId);
+    } else if (item.type === "assistant_message" && repliedTurns.has(item.providerTurnId)) {
+      copies.add(item.id);
+    }
+  }
+  return copies;
 }
 
 export function workspacePreparationRetryRunIds(

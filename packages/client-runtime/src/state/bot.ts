@@ -4,6 +4,7 @@ import type {
   ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
+import { botMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { Atom } from "effect/reactivity";
 
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
@@ -27,11 +28,20 @@ export type BotTurnItemRow = {
         "id" | "type" | "markdown"
       >
     | Pick<Extract<OrchestrationV2TurnItem, { readonly type: "notification" }>, "id" | "type">
+    | Pick<
+        Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
+        "id" | "type" | "status" | "toolName" | "output"
+      >
     | {
         readonly id: string;
         readonly type: Exclude<
           OrchestrationV2TurnItem["type"],
-          "user_message" | "assistant_message" | "reasoning" | "proposed_plan" | "notification"
+          | "user_message"
+          | "assistant_message"
+          | "reasoning"
+          | "proposed_plan"
+          | "notification"
+          | "dynamic_tool"
         >;
       };
 };
@@ -191,6 +201,11 @@ export function resolveBotAgentText(
     }
     if (resolved !== null) continue;
 
+    if (item.type === "dynamic_tool") {
+      const sent = item.status === "completed" ? botMessageFromToolItem(item) : undefined;
+      if (sent !== undefined) resolved = formatBotAgentTextSnippet(sent.text, "assistant");
+      continue;
+    }
     if (item.type === "assistant_message") {
       const source =
         item.id === liveAssistantItemId && liveAssistantText !== null

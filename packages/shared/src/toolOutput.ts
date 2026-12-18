@@ -1,8 +1,10 @@
 import {
+  BotEmotionLabel,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 
 import {
   HTML_RENDER_TOOL_NAME,
@@ -18,6 +20,9 @@ import {
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
+/** The bot's own way to send a message, with the feeling it shows and whether it is the reply. */
+export const SEND_MESSAGE_TOOL_NAME = "send_message";
+const isBotEmotionLabel = Schema.is(BotEmotionLabel);
 const HOME_WIDGET_SET_TOOL_NAME = "t3_widget_set";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
@@ -65,6 +70,8 @@ interface CompactToolOutput {
   guides?: Array<{ outcome: "started" | "running" | "failed" }>;
   checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
+  emotion?: { label: BotEmotionLabel };
+  final?: true;
   homeWidgetId?: string;
 }
 
@@ -196,6 +203,9 @@ export function compactDynamicToolOutput(
       data.sentMessage.length <= SEND_TO_USER_MAX_LENGTH
     ) {
       output.sentMessage = data.sentMessage;
+      const label = Predicate.isObject(data.emotion) ? data.emotion.label : undefined;
+      if (isBotEmotionLabel(label)) output.emotion = { label };
+      if (data.final === true) output.final = true;
     }
     // The wire carries this compact form, which clients compact again.
     const homeWidgetId = boundedId(
@@ -287,19 +297,41 @@ export function htmlRenderFromToolItem(item: {
   return output?.isError ? undefined : output?.htmlRender;
 }
 
-/** The text `send_to_user` showed the user, which clients render as the agent's own words. */
+/**
+ * The text `send_to_user` or the bot's `send_message` showed the user, which clients render as
+ * the agent's own words.
+ */
 export function sentMessageFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
+  const toolId = resolveT3McpToolId(item.toolName);
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== SEND_TO_USER_TOOL_NAME
+    toolId !== SEND_TO_USER_TOOL_NAME &&
+    toolId !== SEND_MESSAGE_TOOL_NAME
   ) {
     return undefined;
   }
   const output = compactDynamicToolOutput(item.output);
   return output?.isError ? undefined : output?.sentMessage;
+}
+
+export interface BotSentMessage {
+  readonly text: string;
+  readonly emotion: { readonly label: BotEmotionLabel } | undefined;
+  readonly final: boolean;
+}
+
+/** A message the bot sent with `send_message`, read back from its stored result. */
+export function botMessageFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly output?: unknown;
+}): BotSentMessage | undefined {
+  if (resolveT3McpToolId(item.toolName) !== SEND_MESSAGE_TOOL_NAME) return undefined;
+  const output = compactDynamicToolOutput(item.output);
+  if (output?.isError || output?.sentMessage === undefined) return undefined;
+  return { text: output.sentMessage, emotion: output.emotion, final: output.final === true };
 }
 
 /** The thread-owned file `preview_recording_stop` stored for the agent. */

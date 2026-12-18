@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  botThreadId,
   ChatImageAttachment,
   CommandId,
   DEFAULT_SERVER_SETTINGS,
@@ -430,6 +431,57 @@ it.effect("captures send_to_user results for providers that drop MCP outputs", (
         Layer.provideMerge(McpProviderSessions.layer),
         Layer.provide(
           layerCoreSupport({ seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)] }),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect("offers send_message only to the bot conversation and records its emotion", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+    const bot = botThreadId(environmentId);
+    const reply = { message: "다 됐어요.", emotion: { label: "happy" }, final: true };
+    const send = (thread: McpInvocationContext.McpThreadCaller, args: object) =>
+      server
+        .callTool({ name: "send_message", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, { ...scope, thread }),
+          Effect.provideService(McpSchema.McpServerClient, client),
+          Effect.result,
+        );
+
+    const sent = yield* send({ ...scope.thread!, threadId: bot }, reply);
+    expect(sent).toMatchObject({ _tag: "Success" });
+    expect(yield* mcpSessions.takeToolResult(bot, "send_message", reply)).toEqual({
+      sentMessage: "다 됐어요.",
+      emotion: { label: "happy" },
+      final: true,
+    });
+    expect(
+      yield* send({ ...scope.thread!, threadId: bot }, { ...reply, emotion: { label: "furious" } }),
+    ).toMatchObject({ _tag: "Failure", failure: { _tag: "InvalidParams" } });
+
+    // A thread of the same project and the bot's delegated children keep send_to_user only.
+    for (const thread of [scope.thread!, { ...scope.thread!, threadId: bot, subagent: true }]) {
+      expect(yield* send(thread, reply)).toMatchObject({
+        _tag: "Failure",
+        failure: { message: expect.stringContaining("send_message") },
+      });
+    }
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerMessageToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provide(
+          layerCoreSupport({
+            seedThreads: [
+              McpToolAccessTestkit.liveThreadShell(threadId),
+              McpToolAccessTestkit.liveThreadShell(botThreadId(environmentId)),
+            ],
+          }),
         ),
       ),
     ),

@@ -1,5 +1,9 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
-import { SEND_TO_USER_MAX_LENGTH, SEND_TO_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";
+import { BotEmotionLabel, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  SEND_MESSAGE_TOOL_NAME,
+  SEND_TO_USER_MAX_LENGTH,
+  SEND_TO_USER_TOOL_NAME,
+} from "@t3tools/shared/toolOutput";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
@@ -37,4 +41,41 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
   // Claude Code defers MCP tools behind ToolSearch; Anthropic says to declare this from the first request.
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
-export const MessageToolkit = Toolkit.make(SendToUserTool);
+const SentEmotion = Schema.Struct({
+  label: BotEmotionLabel.annotate({ description: "The feeling the message shows." }),
+});
+
+const SendMessageTool = Tool.make(SEND_MESSAGE_TOOL_NAME, {
+  description: `Send the user a message in this bot conversation, with the emotion it shows. Use it for what you say to the user: an update while you keep working (\`final: false\`), and your reply as the turn's last call (\`final: true\`). After a final call succeeds, end your turn with exactly the same text; T3 Code shows it once. When a call fails, send the message again or write it as your reply. Messages longer than ${SEND_TO_USER_MAX_LENGTH.toLocaleString("en-US")} characters fail.`,
+  parameters: Schema.Struct({
+    message: Schema.String.check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(SEND_TO_USER_MAX_LENGTH),
+    ).annotate({ description: "Markdown, shown verbatim." }),
+    emotion: SentEmotion,
+    final: Schema.Boolean.annotate({
+      description: "true for your reply that ends the turn, false for an update.",
+    }),
+  }),
+  success: Schema.Struct({
+    sentMessage: Schema.String,
+    emotion: SentEmotion,
+    final: Schema.Boolean,
+    message: Schema.String,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Send a bot message")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.botMainThreadOnly)
+  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
+
+export const MessageToolkit = Toolkit.make(SendToUserTool, SendMessageTool);
