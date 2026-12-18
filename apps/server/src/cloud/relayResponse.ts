@@ -15,6 +15,8 @@ export class RelayRequestError extends Schema.TaggedError<RelayRequestError>()(
     description: Schema.String,
     /** How long the relay asked callers to wait (`Retry-After`) before retrying. */
     retryAfterMillis: Schema.optionalKey(Schema.Number),
+    /** The relay's clock (`Date`) on an unauthorized answer, to re-date a proof the host clock skewed. */
+    relayDateMillis: Schema.optionalKey(Schema.Number),
   },
 ) {
   override get message(): string {
@@ -106,7 +108,12 @@ export const filterRelayResponse = Effect.fn("cloud.filter_relay_response")(func
     return yield* new RelayRequestError({ rejection: "unavailable", description });
   }
   if (response.status === 401) {
-    return yield* new RelayRequestError({ rejection: "unauthorized", description });
+    const relayDateMillis = Date.parse(response.headers["date"] ?? "");
+    return yield* new RelayRequestError({
+      rejection: "unauthorized",
+      description,
+      ...(Number.isFinite(relayDateMillis) ? { relayDateMillis } : {}),
+    });
   }
   if (response.status === 403) {
     return yield* new RelayRequestError({ rejection: "forbidden", description });
