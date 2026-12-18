@@ -106,6 +106,16 @@ it.effect("a paste made in the conversation goes into the composer", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("a file pasted in the conversation attaches to the composer, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* openThread;
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    const file = new File(["hello"], "notes.txt", { type: "text/plain" });
+    yield* play.fire(conversation, "paste", { text: "", files: [file] });
+    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 const queuedImage = {
   type: "image" as const,
   id: ChatAttachmentId.make("queued-shot"),

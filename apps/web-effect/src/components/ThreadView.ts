@@ -4667,10 +4667,15 @@ const ThreadViewBase = Html.component({
                   .class("relative flex min-h-0 flex-1 flex-col")
                   .on(
                     "paste",
-                    ({ text }) =>
-                      meta?.providerSubagent == null && text.length > 0 && pasteGoesToComposer()
-                        ? ThreadViewMessage.PastedOutsideComposer({ text })
-                        : undefined,
+                    ({ text, files }) =>
+                      meta?.providerSubagent != null || !pasteGoesToComposer()
+                        ? undefined
+                        : text.length > 0
+                          ? ThreadViewMessage.PastedOutsideComposer({ text })
+                          : // A pasted screenshot or file has no field to land in either.
+                            files.length > 0
+                            ? ThreadViewMessage.DroppedFiles({ files: [...files] })
+                            : undefined,
                     { preventDefault: true },
                   )
                   .children(
