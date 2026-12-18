@@ -696,6 +696,49 @@ export function IssueDetailPanel({
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
+      <div className="shrink-0 px-4">
+        <PullRequestDetailTitleRow className="h-7 gap-1 text-sm sm:text-xs">
+          <span className="min-w-0 truncate font-medium text-muted-foreground">{detail.scope}</span>
+          <InlineButton
+            className={cn("shrink-0 font-medium", currentState.toneClassName)}
+            aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
+            render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
+            onClick={(event) => {
+              event.preventDefault();
+              void openLink(detail.url, { event }).catch(console.error);
+            }}
+          >
+            {detail.displayKey}
+            <ExternalLinkIcon aria-hidden className="size-2.5" />
+          </InlineButton>
+          <span className="flex-1" />
+          {stateControl}
+          <IssueThreadLinks
+            key={`${environmentId}:${detail.url}`}
+            environmentId={environmentId}
+            reference={{ ...reference, host: reference.host ?? detail.host }}
+            issue={detail}
+            threadRef={threadRef}
+          />
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt`Refresh issue`}
+            disabled={detailQuery.isPending}
+            onClick={() =>
+              void pager.refresh(registry, () => {
+                issueEnvironment.oweDetailRefresh(registry, detailAtom);
+                return executeAtomQuery(registry, detailAtom, {
+                  refresh: true,
+                  reportFailure: false,
+                });
+              })
+            }
+          >
+            <RefreshIcon size="sm" refreshing={detailQuery.isPending} />
+          </Button>
+        </PullRequestDetailTitleRow>
+      </div>
       <div
         ref={scrollRef}
         onScroll={(event) => {
@@ -715,50 +758,6 @@ export function IssueDetailPanel({
         data-pull-request-summary-scroll
       >
         <div className="px-4 pb-1">
-          <PullRequestDetailTitleRow className="h-7 gap-1 text-sm sm:text-xs">
-            <span className="min-w-0 truncate font-medium text-muted-foreground">
-              {detail.scope}
-            </span>
-            <InlineButton
-              className={cn("shrink-0 font-medium", currentState.toneClassName)}
-              aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
-              render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
-              onClick={(event) => {
-                event.preventDefault();
-                void openLink(detail.url, { event }).catch(console.error);
-              }}
-            >
-              {detail.displayKey}
-              <ExternalLinkIcon aria-hidden className="size-2.5" />
-            </InlineButton>
-            <span className="flex-1" />
-            {stateControl}
-            <IssueThreadLinks
-              key={`${environmentId}:${detail.url}`}
-              environmentId={environmentId}
-              reference={{ ...reference, host: reference.host ?? detail.host }}
-              issue={detail}
-              threadRef={threadRef}
-            />
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Refresh issue`}
-              disabled={detailQuery.isPending}
-              onClick={() =>
-                void pager.refresh(registry, () => {
-                  issueEnvironment.oweDetailRefresh(registry, detailAtom);
-                  return executeAtomQuery(registry, detailAtom, {
-                    refresh: true,
-                    reportFailure: false,
-                  });
-                })
-              }
-            >
-              <RefreshIcon size="sm" refreshing={detailQuery.isPending} />
-            </Button>
-          </PullRequestDetailTitleRow>
-
           {detailQuery.error !== null && !detailQuery.isPending ? (
             <div className="mt-2">
               <Alert variant="error">
