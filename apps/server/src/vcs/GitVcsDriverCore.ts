@@ -127,6 +127,7 @@ const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 const FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND = "1000";
 const FETCH_REMOTE_LOW_SPEED_SECONDS = "30";
 const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
+const DRIVE_INDEX_REFRESH_WAIT = Duration.seconds(3);
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
 const REF_SNAPSHOT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
@@ -1413,8 +1414,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const indexRefreshes = yield* FiberMap.make<string>();
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   // WSL Git reading an index Git for Windows wrote on a drive mount sees every inode, owner and
-  // ctime differ and re-reads every file. Elsewhere the full check stays: it catches same-size
-  // replacements that keep their mtime. Guards always keep it.
+  // ctime differ and re-reads every file, which can outlast a status poll.
   const driveMountInfo =
     hostPlatform === "linux"
       ? yield* fileSystem
@@ -1422,13 +1422,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           .pipe(Effect.orElseSucceed(() => ""))
       : "";
   // Untraced: it runs on every status poll, and off Linux it does no work.
-  const readPollStatConfig = Effect.fnUntraced(function* (cwd: string) {
-    if (driveMountInfo === "") return [];
+  const isOnWindowsDrive = Effect.fnUntraced(function* (cwd: string) {
+    if (driveMountInfo === "") return false;
     // A symlinked alias must classify by the mount the checkout really lives on.
     const physicalCwd = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
-    return windowsMountFor(driveMountInfo, physicalCwd) === undefined
-      ? []
-      : ["-c", "core.checkStat=minimal"];
+    return windowsMountFor(driveMountInfo, physicalCwd) !== undefined;
   });
   type StatusFetchState = {
     phase: "queued" | "running" | "claimed";
@@ -4510,7 +4508,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // Refresh a private copy so status reads can save stale stat data without holding index.lock
   // while Git re-hashes files. Hard links and byte-identical swaps can both wake the index watcher.
   let indexRefreshCopies = 0;
-  const saveIndexRefresh = (cwd: string, indexPath: string, env?: NodeJS.ProcessEnv) => {
+  const saveIndexRefresh = (
+    cwd: string,
+    indexPath: string,
+    env?: NodeJS.ProcessEnv,
+    timeoutMs?: number,
+  ) => {
     const saveFailed = (cause: unknown) =>
       new GitCommandError({
         operation: "GitVcsDriver.statusDetails.saveIndexRefresh",
@@ -4563,7 +4566,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--ignore-submodules",
               "--refresh",
             ],
-            { allowNonZeroExit: true, env: { ...env, GIT_INDEX_FILE: copyPath } },
+            { allowNonZeroExit: true, timeoutMs, env: { ...env, GIT_INDEX_FILE: copyPath } },
           );
           const refreshed = yield* Effect.try({
             try: () => indexFileStamp(copyPath),
@@ -4607,17 +4610,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.orElseSucceed(() => null),
       ),
     );
-    const pollStatConfig = yield* readPollStatConfig(cwd);
-    const statusArgs = [
-      ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-      ...pollStatConfig,
-      "status",
-      "--porcelain=2",
-      "--branch",
-      "-z",
-      ...(untrackedFilesHidden ? ["--untracked-files=normal"] : []),
-      ...(includeDivergence ? [] : ["--no-ahead-behind"]),
-    ];
     const readPaths = (...args: string[]) =>
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.indexPath",
@@ -4784,15 +4776,45 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? Effect.void
             : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
       );
+    // On a drive mount the refresh runs in the background, since rehashing a Windows-written index
+    // can outlast the poll. Until it lands, reads compare only size and whole-second mtime, so an
+    // edit that keeps both shows once the refresh saves this Git's stat data.
+    const refreshInBackground =
+      indexPath !== undefined && options?.fullStatCheck !== true && (yield* isOnWindowsDrive(cwd));
+    const backgroundRefreshFinished = Effect.fnUntraced(function* (indexFile: string) {
+      const key = path.resolve(repositoryPaths?.worktreeRoot ?? cwd);
+      if (Option.isSome(yield* FiberMap.get(indexRefreshes, key))) return false;
+      const refresh = yield* FiberMap.run(
+        indexRefreshes,
+        key,
+        withPrivateLfs((env) =>
+          saveIndexRefresh(cwd, indexFile, env, WORKTREE_INDEX_REFRESH_TIMEOUT_MS),
+        ),
+      );
+      return Option.isSome(
+        yield* Fiber.await(refresh).pipe(Effect.timeoutOption(DRIVE_INDEX_REFRESH_WAIT)),
+      );
+    });
+    const relaxStatCheck =
+      refreshInBackground && !(yield* backgroundRefreshFinished(path.resolve(cwd, indexPath)));
+    const pollStatConfig = relaxStatCheck ? ["-c", "core.checkStat=minimal"] : [];
+    const statusArgs = [
+      ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+      ...pollStatConfig,
+      "status",
+      "--porcelain=2",
+      "--branch",
+      "-z",
+      ...(untrackedFilesHidden ? ["--untracked-files=normal"] : []),
+      ...(includeDivergence ? [] : ["--no-ahead-behind"]),
+    ];
     // Each reader re-hashes every stat-stale file itself, so the refresh saves the hashes first.
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
     const [[statusResult, numstatResult], [hasPrimaryRemote, defaultBranch]] =
       yield* withPrivateLfs((env) =>
         Effect.all(
           [
-            // On a drive mount the relaxed check leaves nothing to save, but the refresh would still
-            // stat every file over the mount.
-            (indexPath && pollStatConfig.length === 0
+            (indexPath && !refreshInBackground
               ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env)
               : Effect.void
             ).pipe(
@@ -5027,6 +5049,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   : {}),
                 ...(index ? { indexPath: index } : {}),
                 ...(env ? { env } : {}),
+                relaxStatCheck,
               }),
             ).pipe(Effect.orElseSucceed(() => undefined))
           : Effect.undefined,
@@ -7171,6 +7194,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly workingTreeTotals?: { readonly insertions: number; readonly deletions: number };
       readonly indexPath?: string;
       readonly env?: NodeJS.ProcessEnv;
+      readonly relaxStatCheck?: boolean;
     },
   ) {
     const resolved = yield* resolveReviewMergeBase(cwd, branch);
@@ -7273,7 +7297,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
     untrackedTotalsFailures.delete(cwd);
-    const pollStatConfig = yield* readPollStatConfig(cwd);
+    const pollStatConfig = options?.relaxStatCheck ? ["-c", "core.checkStat=minimal"] : [];
     const readNumstat = (ref: string) =>
       executeGit(
         "GitVcsDriver.readBranchChangeTotals",

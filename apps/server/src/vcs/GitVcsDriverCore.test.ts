@@ -553,7 +553,6 @@ it.effect.each(["root", "nested", "worktree"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
-// Same size and mtime, new inode: what Linux Git sees in an index written by Git for Windows.
 const wslMountInfo = (driveMountPoint: string) =>
   [
     "1 0 8:32 / / rw,relatime - ext4 /dev/sdc rw",
@@ -566,22 +565,11 @@ const wslDriveDir = NodePath.join(
   `git-vcs-driver-wsl-drive-${process.pid}`,
 );
 
-// The host's own Git config may already relax the stat check; pin Git's default.
-const useFullStatCheck = (cwd: string) =>
-  Effect.gen(function* () {
-    yield* git(cwd, ["config", "core.checkStat", "default"]);
-    yield* git(cwd, ["config", "core.trustctime", "true"]);
-  });
-
-const replaceKeepingStat = (filePath: string, contents: string) => {
-  NodeFS.writeFileSync(`${filePath}.copy`, contents);
-  NodeFS.utimesSync(`${filePath}.copy`, 1, 1);
-  NodeFS.renameSync(`${filePath}.copy`, filePath);
-};
-
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-  "does not re-read a file that only differs from the index by inode on a WSL drive mount",
-  () =>
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat checks", () => {
+  it.effect.each([
+    { checkout: "on a WSL drive mount", mountPoint: wslDriveDir },
+    { checkout: "in a WSL distro-local clone", mountPoint: "/mnt/c" },
+  ])("reports a same-size replacement that kept its mtime $checkout", ({ mountPoint }) =>
     Effect.gen(function* () {
       const driver = yield* GitVcsDriver.GitVcsDriver;
       const fs = yield* FileSystem.FileSystem;
@@ -592,45 +580,18 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       );
       const cwd = yield* fs.makeTempDirectoryScoped({ directory: wslDriveDir });
       yield* initRepoWithCommit(cwd);
-      yield* useFullStatCheck(cwd);
-      yield* git(cwd, ["config", "filter.probe.clean", "echo clean >> .filter-runs; cat"]);
-      yield* writeTextFile(cwd, ".gitattributes", "asset.bin filter=probe\n");
-      yield* writeTextFile(cwd, ".gitignore", ".filter-runs\n");
-      yield* writeTextFile(cwd, "asset.bin", "original\n");
-      const assetPath = path.join(cwd, "asset.bin");
+      // The host's own Git config may already relax the stat check; pin Git's default.
+      yield* git(cwd, ["config", "core.checkStat", "default"]);
+      yield* git(cwd, ["config", "core.trustctime", "true"]);
+      yield* writeTextFile(cwd, "asset.txt", "original\n");
+      const assetPath = path.join(cwd, "asset.txt");
       // An mtime older than the index keeps Git's racy-entry check from reading the file anyway.
       NodeFS.utimesSync(assetPath, 1, 1);
       yield* git(cwd, ["add", "."]);
-      yield* git(cwd, ["commit", "-m", "filtered asset"]);
-      replaceKeepingStat(assetPath, "original\n");
-      const runsPath = path.join(cwd, ".filter-runs");
-      yield* fs.remove(runsPath, { force: true });
-
-      const alias = path.join(yield* makeTmpDir(), "alias");
-      NodeFS.symlinkSync(cwd, alias);
-
-      const status = yield* driver.statusDetailsLocal(alias, { includeBranchChanges: true });
-
-      assert.isFalse(status.hasWorkingTreeChanges);
-      assert.isFalse(yield* fs.exists(runsPath));
-    }).pipe(Effect.provide(layerMountInfoTest(wslMountInfo(wslDriveDir)))),
-);
-
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-  "reports a same-size replacement that kept its mtime in a WSL distro-local clone",
-  () =>
-    Effect.gen(function* () {
-      const driver = yield* GitVcsDriver.GitVcsDriver;
-      const path = yield* Path.Path;
-      const cwd = yield* makeTmpDir();
-      yield* initRepoWithCommit(cwd);
-      yield* useFullStatCheck(cwd);
-      yield* writeTextFile(cwd, "asset.txt", "original\n");
-      const assetPath = path.join(cwd, "asset.txt");
-      NodeFS.utimesSync(assetPath, 1, 1);
-      yield* git(cwd, ["add", "."]);
       yield* git(cwd, ["commit", "-m", "asset"]);
-      replaceKeepingStat(assetPath, "modified\n");
+      NodeFS.writeFileSync(`${assetPath}.copy`, "modified\n");
+      NodeFS.utimesSync(`${assetPath}.copy`, 1, 1);
+      NodeFS.renameSync(`${assetPath}.copy`, assetPath);
 
       const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
 
@@ -638,8 +599,9 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       assert.deepStrictEqual(status.workingTree.files, [
         { path: "asset.txt", insertions: 1, deletions: 1 },
       ]);
-    }).pipe(Effect.provide(layerMountInfoTest(wslMountInfo("/mnt/c")))),
-);
+    }).pipe(Effect.provide(layerMountInfoTest(wslMountInfo(mountPoint)))),
+  );
+});
 
 it.effect.each(["origin"] as const)(
   "recognizes %s as the primary remote after a driver mutation",
