@@ -3800,6 +3800,7 @@ export const OrchestrationV2Command = Schema.Union([
     until: Schema.optional(PullRequestWatchUntil),
     /** Whether CI was pending with no failure yet when the watch started, so any failure is news. */
     checksPending: Schema.optional(Schema.Boolean),
+    pendingGateChecksAtStart: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
     /**
      * With `watching`, the start time of the link's last ended watch (null: none) when the caller
      * looked. A stopped link whose last ended watch differs was stopped since, and stays stopped.

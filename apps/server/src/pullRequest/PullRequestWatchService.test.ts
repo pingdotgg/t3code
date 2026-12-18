@@ -129,6 +129,7 @@ interface HarnessOptions {
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
+  readonly readCheckStatuses?: ReadonlyArray<"success" | "pending" | "failure">;
   readonly snoozedUntil?: string;
 }
 
@@ -196,6 +197,16 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
                   ? {}
                   : { checksState: options.readChecksState }),
               }),
+        getChangeRequestChecks: () =>
+          Effect.succeed({
+            state: "open" as const,
+            checks: (options.readCheckStatuses ?? []).map((status, index) => ({
+              name: `check-${index}`,
+              status,
+              description: null,
+              url: null,
+            })),
+          }),
       }),
     ],
   });
@@ -272,6 +283,29 @@ describe("PullRequestWatchService", () => {
           url: "https://github.com/t3tools/t3code/pull/9",
         });
         expect(result).toMatchObject({ wasWatching: false, checksState: "passing" });
+      }),
+    ),
+  );
+
+  // regression: #56993 a CI run restarted on the same head (draft -> ready) is pending while the
+  // summary rollup still reports the earlier run passing, so the watch never woke for it.
+  it.effect("does not report checks passing while a restarted run on the head is pending", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          readChecksState: "passing",
+          readCheckStatuses: ["pending"],
+        });
+        const result = yield* harness.setWatching(true, {
+          url: "https://github.com/t3tools/t3code/pull/9",
+        });
+        expect(result).toMatchObject({ wasWatching: false, checksState: "pending" });
+        const [command] = yield* Ref.get(harness.commands);
+        expect(command).toMatchObject({
+          type: "thread.pull-request.watch",
+          checksPending: true,
+          pendingGateChecksAtStart: ["check-0"],
+        });
       }),
     ),
   );

@@ -521,6 +521,47 @@ describe("evaluatePullRequestWatch", () => {
     },
   );
 
+  // regression: #56993 a rewatch while a run restarted on the head is pending kept the last
+  // watch's pass, so the run finishing never woke; optional churn alone must stay quiet.
+  it.each([
+    { restarted: "test", wakes: true },
+    { restarted: "bot", wakes: false },
+  ])("a rewatch with $restarted running again wakes when it finishes: $wakes", (row) => {
+    const at = (status: PullRequestCheck["status"]) =>
+      detail({
+        checks: [
+          { ...check("test", row.restarted === "test" ? status : "success"), required: true },
+          check("bot", row.restarted === "bot" ? status : "success"),
+        ],
+      });
+    const rewatch = watch({
+      headSha: "aaaaaaaaaa",
+      passed: true,
+      passedChecks: ["test"],
+      checksPending: true,
+    });
+    const expected = row.wakes
+      ? [{ kind: "checks-passed" as const, count: 1, required: true }]
+      : [];
+    const first = evaluatePullRequestWatch(rewatch, at("pending"), noRemarks);
+    assert.deepEqual(first.changes, []);
+    assert.deepEqual(
+      evaluatePullRequestWatch(first.next, at("success"), noRemarks).changes,
+      expected,
+    );
+
+    const fastRerun = evaluatePullRequestWatch(
+      { ...rewatch, ...(row.wakes && { pendingGateChecksAtStart: ["test"] }) },
+      at("success"),
+      noRemarks,
+    );
+    assert.deepEqual(fastRerun.changes, expected);
+    assert.deepEqual(
+      evaluatePullRequestWatch(fastRerun.next, at("success"), noRemarks).changes,
+      [],
+    );
+  });
+
   // regression: #23712 required checks woke the agent early and the rest finishing never did
   it("wakes again when the other checks finish after the required ones passed", () => {
     const required = (name: string, status: PullRequestCheck["status"]) => ({
