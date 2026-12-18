@@ -259,3 +259,21 @@ it.effect(
       expect(yield* h.store.isReady(whisper)).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(dependencies)),
 );
+
+it.effect("verifies a file an earlier catalog shipped against that file's own digest", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    const updated = {
+      ...h.model,
+      size: bytes.length + 1,
+      sha256: "0".repeat(64),
+      superseded: [{ size: h.model.size, sha256: h.model.sha256 }],
+    };
+    expect(yield* h.store.installedPath(updated)).toBeUndefined();
+
+    yield* h.fs.writeFile(h.stale, bytes);
+    expect(yield* h.store.installedPath(updated)).toBe(h.stale);
+    expect(yield* h.store.download(updated)).toBe(h.stale);
+    expect(h.requests).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(dependencies)),
+);
