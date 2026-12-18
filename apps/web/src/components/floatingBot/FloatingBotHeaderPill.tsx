@@ -202,7 +202,7 @@ export function FloatingBotHeaderPill({
           side="bottom"
           render={
             <Button
-              size="icon-xs"
+              size="icon-xs-pill"
               variant="ghost"
               aria-label={expanded ? gt`Compact height` : gt`Expand height`}
               onClick={onToggleExpanded}
@@ -216,7 +216,7 @@ export function FloatingBotHeaderPill({
           side="bottom"
           render={
             <Button
-              size="icon-xs"
+              size="icon-xs-pill"
               variant={pinned ? "secondary" : "ghost"}
               aria-label={pinned ? gt`Unpin floating bot` : gt`Pin floating bot`}
               aria-pressed={pinned}
@@ -231,7 +231,7 @@ export function FloatingBotHeaderPill({
           side="bottom"
           render={
             <Button
-              size="icon-xs"
+              size="icon-xs-pill"
               variant="ghost"
               aria-label={gt`Open in main window`}
               onClick={onOpenMain}
@@ -244,7 +244,12 @@ export function FloatingBotHeaderPill({
           label={gt`Close bot`}
           side="bottom"
           render={
-            <Button size="icon-xs" variant="ghost" aria-label={gt`Close bot`} onClick={onClose} />
+            <Button
+              size="icon-xs-pill"
+              variant="ghost"
+              aria-label={gt`Close bot`}
+              onClick={onClose}
+            />
           }
         >
           <XIcon />
