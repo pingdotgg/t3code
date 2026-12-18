@@ -13463,12 +13463,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.fn("ProjectionStore.getAutomaticContinuationCount")((threadId: ThreadId) =>
           sql<{ readonly count: number }>`
           SELECT COUNT(*) AS count FROM orchestration_v2_projection_runs
-          WHERE thread_id = ${threadId} AND ordinal > COALESCE((
+          WHERE thread_id = ${threadId} AND ordinal > MAX(COALESCE((
             SELECT ordinal FROM orchestration_v2_projection_runs
             WHERE thread_id = ${threadId}
               AND COALESCE(json_extract(payload_json, '$.userMessageId'), '') NOT LIKE ${`${AUTOMATIC_CONTINUATION_PREFIX}%`}
             ORDER BY ordinal DESC LIMIT 1
-          ), 0)
+          ), 0), COALESCE((
+            SELECT ordinal FROM orchestration_v2_projection_runs
+            WHERE thread_id = ${threadId} AND run_id = (
+              SELECT run_id FROM orchestration_v2_projection_messages
+              WHERE thread_id = ${threadId} AND role = 'user'
+                AND json_extract(payload_json, '$.createdBy') = 'user'
+                AND json_extract(payload_json, '$.scheduledTaskId') IS NULL
+              ORDER BY updated_at DESC, message_id DESC LIMIT 1
+            )
+          ), 0))
         `.pipe(
             Effect.map((rows) => rows[0]?.count ?? 0),
             Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),

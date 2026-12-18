@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -166,7 +167,10 @@ function recordRun(input: {
         text,
         attachments: [],
         streaming: false,
-        createdBy: "user" as const,
+        createdBy:
+          role === "user" && !input.userMessageId?.startsWith(AUTOMATIC_CONTINUATION_PREFIX)
+            ? ("user" as const)
+            : ("agent" as const),
         creationSource: "web" as const,
         createdAt: now,
         updatedAt: now,
@@ -465,6 +469,68 @@ it.effect("keeps a completed answer stopped when assessment says no", () =>
     assert.strictEqual(records.runs.length, 1);
   }).pipe(
     Effect.provide(harness(() => Effect.succeed({ continue: false, reason: "Finished" }))),
+    Effect.scoped,
+  ),
+);
+
+it.effect("resets an exhausted allowance when a manual message steers the same run", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    for (const ordinal of [2, 3]) {
+      yield* recordRun({
+        threadId,
+        runId: RunId.make(`run:auto:${ordinal}`),
+        ordinal,
+        userMessageId: MessageId.make(`${AUTOMATIC_CONTINUATION_PREFIX}${ordinal}`),
+        user: "Continue",
+        assistant: "Still unfinished.",
+      });
+    }
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    assert.strictEqual(yield* projections.getAutomaticContinuationCount(threadId), 2);
+    yield* TestClock.adjust(1);
+    const now = yield* DateTime.now;
+    const resumedRunId = RunId.make("run:auto:3");
+    yield* (yield* EventSink.EventSinkV2).write({
+      events: [
+        {
+          id: EventId.make("manual-steer"),
+          type: "message.updated",
+          threadId,
+          runId: resumedRunId,
+          occurredAt: now,
+          payload: {
+            id: MessageId.make("manual-steer"),
+            threadId,
+            runId: resumedRunId,
+            nodeId: null,
+            role: "user",
+            text: "Keep going with the native approach.",
+            attachments: [],
+            streaming: false,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+      ],
+    });
+    assert.strictEqual(yield* projections.getAutomaticContinuationCount(threadId), 0);
+    const records = yield* projections.getThreadRecords(threadId, ["runs"]);
+    yield* (yield* AutomaticContinuationService.AutomaticContinuationService).handle({
+      id: EventId.make("steered-completed"),
+      type: "run.updated",
+      threadId,
+      runId: resumedRunId,
+      occurredAt: now,
+      payload: records.runs.find((run) => run.id === resumedRunId)!,
+    });
+    const after = yield* projections.getThreadRecords(threadId, ["runs"]);
+    assert.strictEqual(after.runs.length, 4);
+    assert.strictEqual(yield* projections.getAutomaticContinuationCount(threadId), 1);
+  }).pipe(
+    Effect.provide(harness(() => Effect.succeed({ continue: true, reason: "Still unfinished" }))),
     Effect.scoped,
   ),
 );
