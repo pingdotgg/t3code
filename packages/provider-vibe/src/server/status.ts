@@ -260,7 +260,12 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
       {
         settings,
         cwd: probeCwd,
-        environment,
+        // `disabledTools` hides MCP tools, but Vibe would still start the user's MCP servers.
+        environment: {
+          ...environment,
+          VIBE_ENABLE_MCP: "false",
+          VIBE_ENABLE_CONNECTORS: "false",
+        },
         clientName: "t3-code-provider-probe",
       },
       (client, serverInfo) =>
