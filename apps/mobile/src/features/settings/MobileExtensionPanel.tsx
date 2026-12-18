@@ -9,7 +9,10 @@ import {
   extensionPanelRequest,
   extensionPanelResponse,
 } from "@t3tools/client-runtime/extension-panel";
-import { extensionCommandValue } from "@t3tools/client-runtime/state/extensions";
+import {
+  currentExtensionPanelEntry,
+  extensionCommandValue,
+} from "@t3tools/client-runtime/state/extensions";
 import { extensionEnvironment } from "../../state/extensions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
@@ -26,16 +29,7 @@ export function MobileExtensionPanel(props: PanelProps) {
     extensionEnvironment.state({ environmentId: props.environmentId, input: {} }),
   );
   const current =
-    query.error === null
-      ? query.data?.find(
-          (entry) =>
-            entry.manifest.id === props.entry.manifest.id &&
-            entry.enabled &&
-            entry.status === "running" &&
-            entry.runtimeId !== undefined &&
-            entry.runtimeId === props.entry.runtimeId,
-        )
-      : undefined;
+    query.error === null ? currentExtensionPanelEntry(query.data, props.entry) : undefined;
   return current ? <PanelDocument {...props} entry={current} /> : null;
 }
 

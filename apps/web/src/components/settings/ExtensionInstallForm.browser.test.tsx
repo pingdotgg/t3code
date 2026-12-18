@@ -1,43 +1,71 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { RegistryContext } from "@effect/atom-react";
+import {
+  AuthFilesystemReadScope,
+  type AuthSessionState,
+  EnvironmentId,
+  ExtensionError,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
+import { extensionEnvironment } from "../../state/extensions";
+import { filesystemEnvironment } from "../../state/filesystem";
+import { environmentSession } from "../../state/session";
 import { ExtensionInstallForm } from "./ExtensionInstallForm";
 
-const mocks = vi.hoisted(() => ({ install: vi.fn() }));
-
-vi.mock("../../state/extensions", async () => {
-  const { Atom } = await import("effect/reactivity");
-  const allowed = Atom.make(true);
-  return { extensionEnvironment: { install: { permissionAtom: () => allowed } } };
-});
-
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.install }));
-
-vi.mock("../../state/filesystem", () => ({
-  filesystemEnvironment: { browse: () => ({}) },
-  useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false }),
-}));
-
-vi.mock("../../state/query", () => ({
-  useEnvironmentQuery: (query: unknown) => ({
-    data: query
-      ? { entries: [{ name: "other-extension", fullPath: "/workspace/other-extension" }] }
-      : undefined,
-    isPending: false,
-  }),
-}));
-
 it("keeps the submitted folder selected until the installation settles", async () => {
+  const environmentId = EnvironmentId.make("test");
   const installation = Promise.withResolvers<never>();
-  mocks.install.mockReset().mockReturnValue(installation.promise);
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  using _permission = vi
+    .spyOn(extensionEnvironment.install, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+  using _session = vi.spyOn(environmentSession, "sessionStateAtom").mockReturnValue(
+    Atom.make(
+      AsyncResult.success<AuthSessionState>({
+        authenticated: true,
+        auth: {
+          policy: "loopback-browser",
+          bootstrapMethods: [],
+          sessionMethods: ["browser-session-cookie"],
+          sessionCookieName: "t3_session",
+        },
+        scopes: [AuthFilesystemReadScope],
+      }),
+    ),
+  );
+  using _listing = vi.spyOn(filesystemEnvironment, "browse").mockReturnValue(
+    Atom.make(
+      AsyncResult.success({
+        parentPath: "/workspace",
+        entries: [{ name: "other-extension", fullPath: "/workspace/other-extension" }],
+      }),
+    ),
+  );
   await using _screen = await render(
-    <ExtensionInstallForm
-      environmentId={EnvironmentId.make("test")}
-      baseDirectory="/workspace/extension/"
-      platform="linux"
-      onInstalled={vi.fn()}
-    />,
+    <RegistryContext.Provider value={registry}>
+      <ExtensionInstallForm
+        environmentId={environmentId}
+        baseDirectory="/workspace/extension/"
+        platform="linux"
+        onInstalled={() => {}}
+      />
+    </RegistryContext.Provider>,
+  );
+  using _install = vi.spyOn(extensionEnvironment.install, "run").mockImplementation(() =>
+    Effect.tryPromise({
+      try: () => installation.promise,
+      catch: () =>
+        new ExtensionError({
+          operation: "install",
+          id: "fixture",
+          reason: "install-failed",
+          detail: "Installation failed",
+        }),
+    }),
   );
 
   await page.getByRole("button", { name: "Browse", exact: true }).click();
@@ -51,7 +79,9 @@ it("keeps the submitted folder selected until the installation settles", async (
   await expect.element(other).toBeDisabled();
 
   await act(() => installation.reject(new Error("Installation failed")));
-  await expect.element(page.getByRole("alert")).toHaveTextContent("Installation failed");
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Extension fixture: install-failed (install). Installation failed");
   await expect.element(source).toHaveValue("/workspace/extension/");
   await other.click();
   await expect.element(source).toHaveValue("/workspace/other-extension/");

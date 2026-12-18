@@ -8,6 +8,7 @@ import type { EnvironmentId, ExtensionInfo } from "@t3tools/contracts";
 import {
   extensionCommandValue,
   extensionFailureMessage,
+  findExtensionSettingsPage,
 } from "@t3tools/client-runtime/state/extensions";
 import { extensionEnvironment } from "../../state/extensions";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -24,12 +25,11 @@ export function SettingsExtensionPageRouteScreen({
   const gt = useGT();
   const { environmentId, extensionId, pageId } = route.params;
   const query = useEnvironmentQuery(extensionEnvironment.state({ environmentId, input: {} }));
-  const entry = query.data?.find((entry) => entry.manifest.id === extensionId && entry.enabled);
-  const page = entry?.manifest.settingsPages?.find((page) => page.id === pageId);
+  const selection = findExtensionSettingsPage(query.data, extensionId, pageId);
   return (
-    <SettingsScreen title={page?.title ?? gt`Extension`}>
+    <SettingsScreen title={selection?.page.title ?? gt`Extension`}>
       <ScreenScrollView>
-        {!entry || !page ? (
+        {!selection ? (
           <Text className="p-4">
             {query.error ??
               (query.isPending && query.data === null
@@ -38,10 +38,9 @@ export function SettingsExtensionPageRouteScreen({
           </Text>
         ) : (
           <Page
-            key={`${environmentId}:${extensionId}:${pageId}:${entry.runtimeId ?? "stopped"}`}
+            key={`${environmentId}:${extensionId}:${pageId}:${selection.entry.runtimeId ?? "stopped"}`}
             environmentId={environmentId}
-            entry={entry}
-            page={page}
+            {...selection}
           />
         )}
       </ScreenScrollView>

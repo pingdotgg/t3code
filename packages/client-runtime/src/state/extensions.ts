@@ -1,5 +1,5 @@
 import { mSource, msg, type M } from "gt-i18n";
-import { WS_METHODS } from "@t3tools/contracts";
+import { WS_METHODS, type ExtensionInfo } from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -63,10 +63,32 @@ export function extensionFailureMessage(error: unknown, resolve: M = mSource): s
   return error instanceof Error ? error.message : resolve(msg("Extension request failed"));
 }
 
-export function extensionSettingsPages(
-  entries: readonly import("@t3tools/contracts").ExtensionInfo[],
-) {
+export function extensionSettingsPages(entries: readonly ExtensionInfo[]) {
   return entries
     .filter((entry) => entry.enabled)
     .flatMap((entry) => (entry.manifest.settingsPages ?? []).map((page) => ({ entry, page })));
+}
+
+export function currentExtensionPanelEntry(
+  entries: readonly ExtensionInfo[] | null,
+  opened: ExtensionInfo,
+) {
+  return entries?.find(
+    (entry) =>
+      entry.manifest.id === opened.manifest.id &&
+      entry.enabled &&
+      entry.status === "running" &&
+      entry.runtimeId !== undefined &&
+      entry.runtimeId === opened.runtimeId,
+  );
+}
+
+export function findExtensionSettingsPage(
+  entries: readonly ExtensionInfo[] | null,
+  extensionId: string,
+  pageId: string,
+) {
+  const entry = entries?.find((entry) => entry.manifest.id === extensionId && entry.enabled);
+  const page = entry?.manifest.settingsPages?.find((page) => page.id === pageId);
+  return entry && page ? { entry, page } : undefined;
 }
