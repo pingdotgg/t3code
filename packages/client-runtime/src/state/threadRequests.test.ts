@@ -552,10 +552,18 @@ it("names the characters of an approval that a screen would not draw", () => {
 
 it("shows the beginning and the end of approval text that passes its limit", () => {
   const limit = { length: 8, namedRuns: 2, tailLength: 3, tailNamedRuns: 1 };
-  const read = (parts: ReadonlyArray<{ text: string; named?: true }>) =>
-    parts.map((part) => (part.named ? `<${part.text}>` : part.text)).join("");
-  const scan = (text: string) => {
-    const { parts, tail, hiddenLength } = approvalTextParts(text, { limit });
+  const read = (parts: ReadonlyArray<{ text: string; named?: true; bold?: true }>) =>
+    parts
+      .map((part) => {
+        const shown = part.named ? `<${part.text}>` : part.text;
+        return part.bold ? `[${shown}]` : shown;
+      })
+      .join("");
+  const scan = (text: string, requestKind?: ProviderRequestKind) => {
+    const { parts, tail, hiddenLength } = approvalTextParts(text, {
+      limit,
+      ...(requestKind && { requestKind }),
+    });
     return [read(parts), hiddenLength, read(tail)];
   };
   // Under the limit or at it, all of the text.
@@ -576,6 +584,10 @@ it("shows the beginning and the end of approval text that passes its limit", () 
   expect(scan("\ra\rb\rcde")).toEqual(["<\\r>a<\\r>b", 1, "cde"]);
   // An end that starts where the beginning stopped leaves nothing out, so the text is whole.
   expect(scan("a\rb\rc\rd")).toEqual(["a<\\r>b<\\r>c<\\r>d", 0, ""]);
+  // An MCP elicitation reads a word joiner's neighbours and pairs `**` across the cut.
+  expect(scan("abcd\u2060fghij", "mcp-elicitation")).toEqual(["abcd", 2, "hij"]);
+  expect(scan("abcdefg\u2060ij", "mcp-elicitation")).toEqual(["abcde", 2, "ij"]);
+  expect(scan("**abcdefg**", "mcp-elicitation")).toEqual(["[abc]", 3, "[g]"]);
 
   // Whatever the length, the two parts are the two ends of the text and no code point is split.
   const unit = "a\u{1F469}bc\u{1F4BB}";

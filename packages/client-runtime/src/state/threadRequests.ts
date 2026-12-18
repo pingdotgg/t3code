@@ -206,11 +206,19 @@ function isLoneWordJoiner(text: string, index: number, codePoint: number): boole
 }
 
 /**
- * `shown` in parts, each character a screen would not draw replaced by its name, up to
- * `namedRuns` runs. `starts[i]` is where part `i` begins in `shown` and `stop` where the parts
- * end. One pass: the work per character does not depend on what surrounds it.
+ * `text` from `from` to `to` in parts, each character a screen would not draw replaced by its
+ * name, up to `namedRuns` runs. `starts[i]` is where part `i` begins and `stop` where the parts
+ * end, both counted from `from`. One pass: the work per character does not depend on what
+ * surrounds it.
  */
-function scanApprovalText(shown: string, namedRuns: number, dropLoneWordJoiners: boolean) {
+function scanApprovalText(
+  text: string,
+  from: number,
+  to: number,
+  namedRuns: number,
+  dropLoneWordJoiners: boolean,
+) {
+  const shown = from === 0 && to === text.length ? text : text.slice(from, to);
   const parts: ApprovalTextPart[] = [];
   const starts: number[] = [];
   let stop = shown.length;
@@ -222,7 +230,7 @@ function scanApprovalText(shown: string, namedRuns: number, dropLoneWordJoiners:
     const [character] = match;
     const codePoint = character.codePointAt(0) ?? 0;
     if (isInsideEmoji(shown, match.index, codePoint)) continue;
-    if (dropLoneWordJoiners && isLoneWordJoiner(shown, match.index, codePoint)) {
+    if (dropLoneWordJoiners && isLoneWordJoiner(text, from + match.index, codePoint)) {
       if (names !== "") {
         parts.push({ text: names, named: true });
         starts.push(namesStart);
@@ -281,45 +289,53 @@ export function approvalTextParts(
     options.requestKind === "mcp-elicitation",
   );
   if (options.requestKind !== "mcp-elicitation") return scan;
-  return { ...scan, parts: boldMarkedParts(scan.parts), tail: boldMarkedParts(scan.tail) };
+  const [parts = [], tail = []] = boldMarkedParts([scan.parts, scan.tail]);
+  return { ...scan, parts, tail };
 }
 
-function boldMarkedParts(parts: ReadonlyArray<ApprovalTextPart>): ApprovalTextPart[] {
+/** Each of `sections` with its `**` pairs drawn bold. A pair may open in one and close in the next. */
+function boldMarkedParts(
+  sections: ReadonlyArray<ReadonlyArray<ApprovalTextPart>>,
+): ApprovalTextPart[][] {
   let markers = 0;
-  for (const part of parts) if (!part.named) markers += part.text.split("**").length - 1;
+  for (const parts of sections) {
+    for (const part of parts) if (!part.named) markers += part.text.split("**").length - 1;
+  }
   let paired = markers - (markers % 2);
   let bold = false;
-  const result: ApprovalTextPart[] = [];
-  const push = (text: string, named: boolean) => {
-    if (text === "") return;
-    const last = result.at(-1);
-    // A dropped word joiner splits the text around it in two parts.
-    if (!named && last && !last.named && Boolean(last.bold) === bold) {
-      result[result.length - 1] = { ...last, text: last.text + text };
-    } else {
-      result.push({ text, ...(named && { named }), ...(bold && { bold }) });
-    }
-  };
-  for (const part of parts) {
-    if (part.named) {
-      push(part.text, true);
-      continue;
-    }
-    let text = "";
-    for (const [index, piece] of part.text.split("**").entries()) {
-      if (index > 0 && paired > 0) {
-        push(text, false);
-        text = "";
-        paired -= 1;
-        bold = !bold;
-      } else if (index > 0) {
-        text += "**";
+  return sections.map((parts) => {
+    const result: ApprovalTextPart[] = [];
+    const push = (text: string, named: boolean) => {
+      if (text === "") return;
+      const last = result.at(-1);
+      // A dropped word joiner splits the text around it in two parts.
+      if (!named && last && !last.named && Boolean(last.bold) === bold) {
+        result[result.length - 1] = { ...last, text: last.text + text };
+      } else {
+        result.push({ text, ...(named && { named }), ...(bold && { bold }) });
       }
-      text += piece;
+    };
+    for (const part of parts) {
+      if (part.named) {
+        push(part.text, true);
+        continue;
+      }
+      let text = "";
+      for (const [index, piece] of part.text.split("**").entries()) {
+        if (index > 0 && paired > 0) {
+          push(text, false);
+          text = "";
+          paired -= 1;
+          bold = !bold;
+        } else if (index > 0) {
+          text += "**";
+        }
+        text += piece;
+      }
+      push(text, false);
     }
-    push(text, false);
-  }
-  return result;
+    return result;
+  });
 }
 
 function cutApprovalText(
@@ -331,11 +347,7 @@ function cutApprovalText(
   const tailLength = Math.max(0, Math.min(limit.tailLength, limit.length));
   let headEnd = length > limit.length ? Math.max(0, limit.length - tailLength) : length;
   if (splitsCodePoint(text, headEnd)) headEnd -= 1;
-  const head = scanApprovalText(
-    headEnd < length ? text.slice(0, headEnd) : text,
-    limit.namedRuns,
-    dropLoneWordJoiners,
-  );
+  const head = scanApprovalText(text, 0, headEnd, limit.namedRuns, dropLoneWordJoiners);
   if (head.stop === length) {
     return { parts: head.parts, tail: [], shownLength: length, hiddenLength: 0, length };
   }
@@ -343,7 +355,9 @@ function cutApprovalText(
   let tailStart = Math.max(head.stop, length - tailLength);
   if (splitsCodePoint(text, tailStart)) tailStart += 1;
   const end = scanApprovalText(
-    text.slice(tailStart),
+    text,
+    tailStart,
+    length,
     Number.POSITIVE_INFINITY,
     dropLoneWordJoiners,
   );
