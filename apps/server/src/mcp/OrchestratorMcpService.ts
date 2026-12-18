@@ -3024,6 +3024,7 @@ const make = Effect.gen(function* () {
             ...(input.placeholder === undefined ? {} : { placeholder: input.placeholder }),
             ...(delivery === "file" ? { delivery: "file" as const } : {}),
             ...(input.fields === undefined ? {} : { fields: input.fields }),
+            ...(input.fields === undefined && input.optional === true ? { optional: true } : {}),
             secretStatus,
           })
           .pipe(

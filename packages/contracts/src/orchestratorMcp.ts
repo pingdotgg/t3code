@@ -1062,15 +1062,16 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
       }),
     ),
   ).annotate({
-    description: "Sign-in or setup page for the value. Shown as a button.",
+    description: "Sign-in or setup page. Shown as a button.",
   }),
   placeholder: Schema.optional(TrimmedNonEmptyString),
   delivery: Schema.optional(Schema.Literals(["secretRef", "file"])).annotate({
     description: "secretRef (default) for a T3 tool; file for a command.",
   }),
+  optional: Schema.optional(Schema.Boolean),
   fields: Schema.optional(RequestSecretFields).annotate({
     description:
-      'Values only the user has, in one card, e.g. email + password, with delivery "file". Returns `files` by name.',
+      "Values only the user has, in one card, e.g. email + password. Returns `files` by name.",
   }),
   value: Schema.optional(PastedSecretValue).annotate({
     description: "Pasted in this thread; no card.",

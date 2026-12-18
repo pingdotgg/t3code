@@ -57,6 +57,8 @@ export interface SecretPromptField {
   readonly placeholder: string;
   /** Masked, with a button to show it. */
   readonly secure: boolean;
+  /** May be left empty. */
+  readonly allowEmpty: boolean;
 }
 
 /** An SF Symbol as SymbolIconView draws it: its name, point size and CSS color. */
@@ -202,7 +204,7 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * An alert of secret fields that stay out of autofill, suggestions and password saving; its
-   * action is enabled once every field has a value. Resolves the values in field order, or
+   * action is enabled once every field without `allowEmpty` has a value. Resolves the values in field order, or
    * undefined when cancelled. The fields are emptied before the alert closes.
    */
   promptSecrets(

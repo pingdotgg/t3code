@@ -194,11 +194,16 @@ export async function promptSecrets(input: {
     readonly label: string;
     readonly placeholder: string;
     readonly secure: boolean;
+    readonly optional?: boolean;
   }>;
   readonly confirmText: string;
 }): Promise<ReadonlyArray<string> | undefined> {
   native ??= new T3UIKit();
-  return native.promptSecrets(input.title, input.message, [...input.fields], input.confirmText);
+  const fields = input.fields.map(({ optional, ...field }) => ({
+    ...field,
+    allowEmpty: optional === true,
+  }));
+  return native.promptSecrets(input.title, input.message, fields, input.confirmText);
 }
 
 /**

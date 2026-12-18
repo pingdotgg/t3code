@@ -348,12 +348,15 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         let confirm = UIAlertAction(title: confirmTitle, style: .default) { _ in
           continuation.resume(returning: take())
         }
-        confirm.isEnabled = false
+        // Enabled once every field that is not optional has a value.
+        let ready = { (texts: [String]) -> Bool in
+          zip(fields, texts).allSatisfy { field, text in
+            field.allowEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          }
+        }
+        confirm.isEnabled = ready(fields.map { _ in "" })
         let validate = UIAction { [weak alert, weak confirm] _ in
-          confirm?.isEnabled =
-            alert?.textFields?.allSatisfy {
-              !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            } ?? false
+          confirm?.isEnabled = ready(alert?.textFields?.map { $0.text ?? "" } ?? [])
         }
         for field in fields {
           alert.addTextField { textField in

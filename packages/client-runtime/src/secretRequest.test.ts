@@ -48,9 +48,22 @@ describe("secretRequestAnswerInput", () => {
     expect(
       secretRequestAnswerInput(single as never, { type: "save", values: { "": " t " } }),
     ).toEqual({ ...ids, answer: { type: "save", secret: "t" } });
+  });
+
+  it("answers an empty card as a decline only when every input is optional", () => {
+    const decline = { ...ids, answer: { type: "decline" } };
     expect(secretRequestAnswerInput(single as never, { type: "save", values: { "": " " } })).toBe(
       null,
     );
+    expect(
+      secretRequestAnswerInput({ ...single, optional: true } as never, {
+        type: "save",
+        values: { "": " " },
+      }),
+    ).toEqual(decline);
+    const otp = { ...single, fields: [{ name: "otp", label: "Code", optional: true }] } as const;
+    expect(secretRequestAnswerInput(otp as never, { type: "save", values: {} })).toEqual(decline);
+    expect(secretRequestAnswerInput(login as never, { type: "save", values: {} })).toBe(null);
   });
 
   it("answers a fields request once every required field has a value, keyed by name", () => {

@@ -129,6 +129,7 @@ const withService = <A, E>(
       readonly label: string;
       readonly optional?: boolean;
     }>;
+    readonly optional?: true;
     readonly directory?: string;
     readonly runStatus?: "running" | "completed";
     readonly failedRecords?: number;
@@ -395,6 +396,7 @@ const withService = <A, E>(
           url: "https://github.com/settings/tokens",
           ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
           ...(options.fields === undefined ? {} : { fields: options.fields }),
+          ...(options.optional === undefined ? {} : { optional: options.optional }),
           secretStatus: "pending",
         },
       });
@@ -510,6 +512,17 @@ it.effect("a ref only works in the project it was entered for", () =>
       assert.include(elsewhere.message, "does not exist");
       assert.equal(yield* service.consume({ ref, projectId }), "ghp_secret");
     }),
+  ),
+);
+
+it.effect("an optional card keeps its flag when it is answered", () =>
+  withService(
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.answer({ threadId, turnItemId, answer: { type: "decline" } });
+        assert.include(firstSecretRecord(dispatched), { secretStatus: "declined", optional: true });
+      }),
+    { optional: true },
   ),
 );
 

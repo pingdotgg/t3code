@@ -45,7 +45,7 @@ export type SecretStorePastedResult = typeof SecretStorePastedResult.Type;
 /** What the agent reads when its card ends without a secret. */
 export const SECRET_REQUEST_UNSAVED_NOTE = {
   declined:
-    "The user declined. Don't ask for it in chat or another way; say what's blocked and go on without it.",
+    "The user declined. Don't ask for it in chat or another way. If the card's reason said what you'd do without it, do that now; otherwise say what's blocked and go on without it.",
   cancelled:
     "The card closed with the run. Ask again with a new clientRequestId only if the secret is still needed.",
   timed_out:
