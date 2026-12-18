@@ -20,7 +20,7 @@ const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
 const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu;
 const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
 
-/** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
+/** A leading slash command. Whether it needs to stay first depends on the provider. */
 export const isSlashCommandMessage = (message: {
   readonly role: string;
   readonly text: string;
