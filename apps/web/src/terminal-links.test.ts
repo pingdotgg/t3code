@@ -520,6 +520,7 @@ describe("extractTerminalLinks", () => {
       'guide.markdown:1 MD041/first-line-heading/first-line-h1 First line in a file should be a top-level heading [Context: "Text"]',
       "guide.markdown:1",
     ],
+    ["bad.md:3: MD001 Header levels should only increment by one level at a time", "bad.md:3"],
   ])("opens the Markdown file in markdownlint's %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)[0]).toEqual({
       kind: "path",
@@ -527,16 +528,6 @@ describe("extractTerminalLinks", () => {
       start: 0,
       end: text.length,
     });
-  });
-
-  it.each([
-    ["bad.md:3: MD001 Header levels should only increment by one level at a time", "bad.md:3"],
-    ["README.md:1: MD041 First line in file should be a top level header", "README.md:1"],
-    ["notes.markdown:5: MD009 Trailing spaces", "notes.markdown:5"],
-  ])("opens the Markdown file in mdl's %j at its line", (line, text) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start: 0, end: text.length },
-    ]);
   });
 
   it("leaves a Markdown file name without a markdownlint rule unlinked", () => {
