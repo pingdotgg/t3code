@@ -40,6 +40,7 @@ import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -1074,6 +1075,58 @@ it.layer(
         yield* manager.write({ ...target, data: first });
         expect(process.writes).toEqual(["y\r", first, second, first]);
         expect(yield* Queue.size(probes)).toBe(0);
+      }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
+  );
+
+  it.effect.each(["\x03", "\x04"] as const)(
+    "delivers follow-up input written right after cancelling a held line with %j",
+    (cancel) =>
+      Effect.gen(function* () {
+        const probes = yield* Queue.unbounded<Deferred.Deferred<boolean>>();
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          canonicalInput: () =>
+            Effect.gen(function* () {
+              const probe = yield* Deferred.make<boolean>();
+              yield* Queue.offer(probes, probe);
+              return yield* Deferred.await(probe);
+            }),
+        });
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        const process = ptyAdapter.processes[0]!;
+        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+        const overlong = `echo ${"x".repeat(5_000)}`;
+        let yieldHeld = false;
+        const defaultScheduler = yield* Scheduler.Scheduler;
+        const heldScheduler: Scheduler.Scheduler = {
+          executionMode: defaultScheduler.executionMode,
+          shouldYield: (fiber) => yieldHeld || defaultScheduler.shouldYield(fiber),
+          makeDispatcher: () => defaultScheduler.makeDispatcher(),
+        };
+
+        const pending = yield* manager
+          .write({ ...target, data: overlong })
+          .pipe(
+            Effect.provideService(Scheduler.Scheduler, heldScheduler),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+        const queued = yield* manager
+          .write({ ...target, data: "queued" })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+
+        yieldHeld = true;
+        yield* manager.write({ ...target, data: cancel });
+        yield* manager.write({ ...target, data: "after" });
+        yieldHeld = false;
+
+        expect(process.writes).toEqual([cancel, "after"]);
+        yield* Fiber.join(queued);
+        const error = yield* Fiber.join(pending).pipe(Effect.flip);
+        expect(error._tag).toBe("TerminalWriteError");
+        expect(process.writes).toEqual([cancel, "after"]);
+        // Unblock the probe fiber started while waiting for raw input.
+        const probe = yield* Queue.take(probes);
+        yield* Deferred.succeed(probe, false);
       }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 

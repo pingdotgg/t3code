@@ -4688,6 +4688,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       let held = heldLines.get(process);
       // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.
       if (held && /[\x03\x04]/.test(input.data)) {
+        if (heldLines.get(process) === held) heldLines.delete(process);
+        Deferred.doneUnsafe(held.written, Effect.succeed(false));
         Deferred.doneUnsafe(held.cancel, Effect.void);
         held = undefined;
       }
