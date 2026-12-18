@@ -784,6 +784,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
     const detail: PullRequestDetail = {
       provider: SourceControlProviderKind.make("github"),
       capabilities: {
+        artifacts: true,
         diff: true,
         comment: true,
         actions: ["merge", "close", "reopen", "enable-auto-merge"],
@@ -874,11 +875,25 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           editedAt: "2026-11-01T00:03:00Z",
           url: null,
         };
+        const meta = { type: "generic", commitSha: detail.headSha!, updatedAt: detail.updatedAt };
+        const reports = [7, 8].map((number) => ({ ...meta, number, name: "Coverage" }));
+        const body = "All lines covered";
+        const preview = { author: null, markdown: body, body, truncated: false };
+        const pages: number[] = [];
         let reviewThreadsTruncated = false;
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
             detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            artifacts: ({ page, headSha }) => {
+              expect(headSha).toBe(detail.headSha);
+              pages.push(page);
+              const rows = page === 1 ? [{ ...meta, number: 1, name: "Build" }] : reports;
+              return Effect.succeed({
+                items: rows.map((row) => ({ ...row, ...preview })),
+                hasNextPage: page === 1,
+              });
+            },
             activity: () =>
               Effect.sync(() => ({
                 ...activity,
@@ -932,6 +947,18 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(result.conversation?.reviewThreads?.[0]?.comments[0]).toMatchObject(timestamps);
         const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
         expect(threadsOnly.conversation?.truncated).toBe(true);
+        expect(pages).toEqual([]);
+        const first = yield* harness.call("pull_request_read", { include: ["artifacts"] });
+        const last = yield* harness.call("pull_request_read", {
+          cursor: first.artifacts!.nextCursor!,
+        });
+        expect(last.artifacts).toEqual({ items: reports, nextCursor: null });
+        const search = yield* harness.call("pull_request_read", { artifact: "Coverage" });
+        const match = yield* harness.call("pull_request_read", {
+          cursor: search.artifacts!.nextCursor!,
+        });
+        expect(match.artifacts?.items).toEqual([{ ...reports[0], body }]);
+        expect(pages).toEqual([1, 2, 1, 2]);
       }),
     );
 

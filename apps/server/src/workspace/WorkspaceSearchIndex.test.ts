@@ -3,10 +3,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import { ChildProcessSpawner } from "effect/process";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
 import { vi } from "vite-plus/test";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -344,6 +347,28 @@ it.live("answers content searches with git grep while a slow content index build
     ]);
     yield* fileSystem.remove(path.join(cwd, "src/cjk.ts"));
 
+    // Git only folds ASCII in the C locale; the ready index also folds accented letters.
+    yield* fileSystem.writeFileString(path.join(cwd, "src/accents.ts"), "CAFÉ\ncaféine\ncafé\n");
+    vi.stubEnv("LC_ALL", "C");
+    const accented = yield* search({ query: "café", wholeWord: true }).pipe(
+      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+    );
+    expect(accented.matches).toEqual([
+      {
+        path: "src/accents.ts",
+        lineNumber: 1,
+        lineContent: "CAFÉ",
+        matchRanges: [{ start: 0, end: 4 }],
+      },
+      {
+        path: "src/accents.ts",
+        lineNumber: 3,
+        lineContent: "café",
+        matchRanges: [{ start: 0, end: 4 }],
+      },
+    ]);
+    yield* fileSystem.remove(path.join(cwd, "src/accents.ts"));
+
     // Lines longer than the 512-character cap are matched whole, then show only ranges that fit.
     yield* fileSystem.writeFileString(
       path.join(cwd, "src/long.ts"),
@@ -581,7 +606,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-capitals-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "notes.md"),
-      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\n",
+      "Über alles\nÜBER?\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\n",
     );
     yield* fileSystem.writeFileString(
       path.join(cwd, "words.md"),
@@ -609,6 +634,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     expect(yield* search("Über")).toEqual(ueber);
     expect(yield* search("ÜBER")).toEqual(ueber);
     expect(yield* search("über")).toEqual(ueber);
+    expect(yield* search("ÜBER?")).toEqual([["notes.md", 2, [{ start: 0, end: 5 }]]]);
     expect(yield* search("café")).toEqual([["notes.md", 3, [{ start: 0, end: 4 }]]]);
     expect(yield* search("uber")).toEqual([]);
     expect(yield* search("über", false, true)).toEqual([]);
@@ -736,6 +762,11 @@ it.live(
         path.join(cwd, "whole.ts"),
         `${"wordcap\n".repeat(100)}${"wordcapExtra\n".repeat(20)}`,
       );
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "fields.ts"),
+        `${"user.identity, user.name字段\n".repeat(110)}userXid, user.id, user.name\n`,
+      );
+      yield* fileSystem.writeFileString(path.join(cwd, "dashes.ts"), "xa-a-a\n");
       yield* fileSystem.writeFileString(path.join(cwd, "out/dense.ts"), "igncap\n".repeat(150));
       yield* fileSystem.writeFileString(path.join(cwd, "other.ts"), "overcap\nexactcap\nigncap\n");
 
@@ -753,13 +784,13 @@ it.live(
         });
       const grep = vi.spyOn(FileFinder.prototype, "grepAsync");
       const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
-      const search = (query: string, wholeWordRegex = false) =>
+      const search = (query: string, { wholeWord = false, useRegex = false } = {}) =>
         searchIndex.searchContents({
           query,
           limit: 500,
           caseSensitive: true,
-          wholeWord: wholeWordRegex,
-          useRegex: wholeWordRegex,
+          wholeWord,
+          useRegex,
         });
       const runChecks = Effect.fn(function* () {
         const over = yield* search("overcap");
@@ -771,9 +802,18 @@ it.live(
         expect(exact.matches).toHaveLength(101);
         expect(exact.truncated).toBe(false);
 
-        const whole = yield* search("wordcap", true);
+        const whole = yield* search("wordcap", { wholeWord: true, useRegex: true });
         expect(whole.matches).toHaveLength(100);
         expect(whole.truncated).toBe(false);
+
+        expect(yield* search("user.id", { wholeWord: true })).toMatchObject({
+          matches: [{ lineNumber: 111, matchRanges: [{ start: 9, end: 16 }] }],
+          truncated: false,
+        });
+
+        expect(yield* search("a-a", { wholeWord: true })).toMatchObject({
+          matches: [{ path: "dashes.ts", matchRanges: [{ start: 3, end: 6 }] }],
+        });
 
         const ignored = yield* search("igncap");
         expect(ignored.matches.map((match) => match.path)).toEqual(["other.ts"]);
@@ -791,5 +831,200 @@ it.live(
       });
       yield* runChecks();
       expect(grep).toHaveBeenCalled();
+      expect(yield* search("user.name", { wholeWord: true })).toMatchObject({
+        matches: [{ lineNumber: 111, matchRanges: [{ start: 18, end: 27 }] }],
+        truncated: false,
+      });
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("fills missing shared ancestors even when a listed parent follows its children", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-shared-ancestors-" });
+    const items = ["a/b/c/two", "a/b/c/one", "a/b/c/", "a/b/c/two", "a/b/d/one"].map(
+      (relativePath) => ({
+        type: relativePath.endsWith("/") ? "directory" : "file",
+        item: { relativePath },
+      }),
+    );
+    const finder = {
+      destroy: () => undefined,
+      waitForIndexReady: async () => ({ ok: true, value: true }),
+      getScanProgressAsync: async () => ({ ok: true, value: { isScanning: false } }),
+      watchAsync: async () => ({ ok: true, value: () => undefined }),
+      directorySearchAsync: async () => ({ ok: true, value: { items: [] } }),
+      mixedSearchAsync: async () => ({ ok: true, value: { items, totalMatched: items.length } }),
+    } as unknown as FileFinder;
+    const index = yield* WorkspaceSearchIndex.make(cwd).pipe(
+      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+        ok: true,
+        value: finder,
+      })),
+    );
+    expect(yield* index.list()).toEqual({
+      entries: [
+        { path: "a", kind: "directory" },
+        { path: "a/b", kind: "directory" },
+        { path: "a/b/c", kind: "directory" },
+        { path: "a/b/c/one", kind: "file" },
+        { path: "a/b/c/two", kind: "file" },
+        { path: "a/b/d", kind: "directory" },
+        { path: "a/b/d/one", kind: "file" },
+      ],
+      truncated: false,
+    });
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("restricts warmup regex ranges to matched literal paths and skips empty results", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcs = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-regex-ranges-" });
+    yield* vcs.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fs.writeFileString(path.join(cwd, "[a].txt"), "needle needle\nneedle\n");
+    yield* fs.writeFileString(path.join(cwd, "a.txt"), "no hit\n");
+    const finder = {
+      destroy: () => undefined,
+      getScanProgressAsync: async () => ({ ok: true, value: { isScanning: true } }),
+      watchAsync: async () => ({ ok: true, value: () => undefined }),
+    } as unknown as FileFinder;
+    const calls: Array<ReadonlyArray<string>> = [];
+    const index = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
+      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+        ok: true,
+        value: finder,
+      })),
+      Effect.provideService(
+        VcsProcess.VcsProcess,
+        VcsProcess.VcsProcess.of({
+          run: (input) => {
+            if (input.args.includes("-o")) calls.push(input.args);
+            return vcs.run(input);
+          },
+        }),
+      ),
+    );
+    const search = (query: string) =>
+      index.searchContents({
+        query,
+        caseSensitive: true,
+        useRegex: true,
+        wholeWord: false,
+        limit: 10,
+      });
+    expect(yield* search("abse+nt")).toEqual({ matches: [], truncated: false });
+    expect(calls).toHaveLength(0);
+    const hits = yield* search("ne+dle");
+    expect(hits.matches.map((hit) => hit.matchRanges.length)).toEqual([2, 1]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.slice(-2)).toEqual(["--", ":(literal)[a].txt"]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+type WatchAttempt = PromiseWithResolvers<
+  { ok: true; value: () => void } | { ok: false; error: string }
+>;
+
+const makeIndexWithPendingWatches = Effect.fn(function* (scope: Scope.Scope) {
+  const fs = yield* FileSystem.FileSystem;
+  const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-watch-" });
+  // Only an attempt the test asked for stays pending; any extra one fails at once, so a
+  // duplicate registration shows up in the call count instead of hanging the test.
+  let awaited: PromiseWithResolvers<WatchAttempt> | undefined;
+  const watchAsync = vi.fn(() => {
+    if (!awaited) return Promise.resolve({ ok: false as const, error: "unexpected" });
+    const attempt: WatchAttempt = Promise.withResolvers();
+    awaited.resolve(attempt);
+    awaited = undefined;
+    return attempt.promise;
+  });
+  const finder = {
+    destroy: () => undefined,
+    waitForIndexReady: async () => ({ ok: true, value: true }),
+    getScanProgressAsync: async () => ({
+      ok: true,
+      value: { isScanning: false, isWarmupComplete: true },
+    }),
+    watchAsync,
+    grepAsync: async () => ({
+      ok: true,
+      value: {
+        items: [],
+        totalMatched: 0,
+        totalFilesSearched: 0,
+        totalFiles: 0,
+        filteredFileCount: 0,
+        nextCursor: null,
+      } satisfies GrepResult,
+    }),
+  } as unknown as FileFinder;
+  const index = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
+    Scope.provide(scope),
+    Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+      ok: true,
+      value: finder,
+    })),
+  );
+  const search = () =>
+    index.searchContents({
+      query: "x",
+      caseSensitive: false,
+      useRegex: false,
+      wholeWord: false,
+      limit: 10,
+    });
+  const nextAttempt = () => {
+    const next = Promise.withResolvers<WatchAttempt>();
+    awaited = next;
+    return Effect.promise(() => next.promise);
+  };
+  return { watchAsync, search, nextAttempt };
+});
+
+it.live("keeps one watcher subscription across concurrent and interrupted reads", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const { watchAsync, search, nextAttempt } = yield* makeIndexWithPendingWatches(scope);
+
+    const failing = nextAttempt();
+    const concurrent = yield* Effect.forkChild(
+      Effect.all([search(), search()], { concurrency: "unbounded" }),
+    );
+    (yield* failing).resolve({ ok: false, error: "watcher not ready" });
+    yield* Fiber.join(concurrent);
+    expect(watchAsync).toHaveBeenCalledTimes(1);
+
+    const unwatch = vi.fn();
+    const succeeding = nextAttempt();
+    const interrupted = yield* Effect.forkChild(search());
+    const attempt = yield* succeeding;
+    yield* Fiber.interrupt(interrupted);
+    attempt.resolve({ ok: true, value: unwatch });
+    yield* search();
+    expect(watchAsync).toHaveBeenCalledTimes(2);
+    expect(unwatch).not.toHaveBeenCalled();
+
+    yield* Scope.close(scope, Exit.void);
+    expect(unwatch).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("releases a watcher subscription that arrives after the index closes", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const { search, nextAttempt } = yield* makeIndexWithPendingWatches(scope);
+    const started = nextAttempt();
+    const pending = yield* Effect.forkChild(search());
+    const attempt = yield* started;
+    yield* Scope.close(scope, Exit.void);
+    yield* Fiber.interrupt(pending);
+
+    const unwatch = vi.fn();
+    attempt.resolve({ ok: true, value: unwatch });
+    yield* Effect.promise(() => attempt.promise.then(() => undefined));
+    expect(unwatch).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );

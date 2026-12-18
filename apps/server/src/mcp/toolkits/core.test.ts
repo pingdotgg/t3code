@@ -330,7 +330,7 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
     const fullAccess = { ...scope, thread: { ...scope.thread!, threadId: fullAccessThreadId } };
     for (const name of ["html_preview", "html_render"]) {
       expect(yield* byPath(name, scope), name).toContain("only full-access threads");
-      expect(yield* byPath(name, fullAccess), name).toContain("not a readable HTML document");
+      expect(yield* byPath(name, fullAccess), name).toContain("does not exist");
     }
     // Inlining a local image is a read the server does for the caller as well, however the
     // reference is spelled.
