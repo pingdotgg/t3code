@@ -36,8 +36,8 @@ export function floatingBotTargetContentSize(
 const FLOATING_BOT_FEED_FADE = { top: 28, bottom: 16, bleedTop: 14, bleedBottom: 22 } as const;
 /**
  * How far a bubble's glass reaches past the mask's outer stops, where the mask hides it. More than
- * a corner radius, so the cut and its corners never show. Left uncut, a tall bubble's glass ran up
- * under the header and off the window, and turned dark when the panel sat under the menu bar.
+ * a corner radius, so the cut and its corners never show. Left uncut, a tall bubble's glass runs up
+ * under the header and off the window.
  */
 const FLOATING_BOT_FEED_GLASS_OVERHANG = 24;
 
