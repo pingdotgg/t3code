@@ -136,6 +136,12 @@ const readIfPresent = <A, R>(
     }),
   );
 
+export const isSymlink = (fs: FileSystem.FileSystem, filePath: string) =>
+  fs.readLink(filePath).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+
 /** Reads a file within MAX_SKILL_BYTES (and any remaining scan budget), or undefined when missing. */
 export const readAntigravityBoundedFile = Effect.fn("readAntigravityBoundedFile")(function* (
   filePath: string,
@@ -215,6 +221,8 @@ export const readAntigravityPluginDirectoryLink = Effect.fn("readAntigravityPlug
   function* (link: string, userPluginsDirectory: string) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    // A linked config folder is the user's to manage, like a linked plugins folder.
+    if (yield* isSymlink(fileSystem, path.dirname(link))) return "foreign";
     return yield* fileSystem.readLink(link).pipe(
       Effect.map((target) =>
         path.resolve(path.dirname(link), target) === userPluginsDirectory ? "legacy" : "foreign",
