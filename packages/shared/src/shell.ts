@@ -1120,11 +1120,8 @@ const currentPathListing = Effect.fnUntraced(function* (
   listings: Effect.Success<typeof makePathDirectoryListings>,
   directory: string,
 ) {
-  const wasCached = yield* Cache.has(listings, directory);
   const listing = yield* Cache.get(listings, directory);
-  if (!wasCached || !listing.names || listing.modified === (yield* directoryMtime(directory))) {
-    return listing;
-  }
+  if (!listing.names || listing.modified === (yield* directoryMtime(directory))) return listing;
   yield* Cache.invalidate(listings, directory);
   return yield* Cache.get(listings, directory);
 });

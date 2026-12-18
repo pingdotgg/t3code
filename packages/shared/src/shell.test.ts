@@ -417,6 +417,39 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
       Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
     ),
   );
+
+  it.effect("rereads a PATH listing when the directory changes during its first read", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      yield* fs.utimes(directory, AGED_MTIME, AGED_MTIME);
+      yield* afterAgedMtime;
+      let installed = false;
+      const resolved = yield* resolveCommandPath("cursor", {
+        env: { PATH: directory, PATHEXT: ".CMD" },
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readDirectory: (listed, options) =>
+            Effect.gen(function* () {
+              const names = yield* fs.readDirectory(listed, options);
+              if (!installed) {
+                installed = true;
+                yield* fs.writeFileString(path.join(directory, "cursor.CMD"), "");
+                yield* fs.utimes(directory, AGED_MTIME + 30, AGED_MTIME + 30);
+              }
+              return names;
+            }),
+        }),
+      );
+      expect(resolved).toBe(path.join(directory, "cursor.CMD"));
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(CommandResolutionCache, new Map()),
+      Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+    ),
+  );
 });
 
 describe("runsGitWithoutConsole", () => {
