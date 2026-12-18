@@ -23,6 +23,12 @@ it.each([
     "a".repeat(1_000_000),
   ],
   ["a" + "\u001b[999999C\u001b[2Kb\u001b[1G".repeat(100_000), "a" + "b".repeat(100_000)],
+  [
+    "Before\nInstalling dependencies with npm\r\u001b[JInstalled\nInstalling tools\rReady\u009b0\0J\nAfter\n",
+    "Before\nInstalled\nReady\nAfter\n",
+  ],
+  ["a\tb\u001b[J", "a\tb"],
+  ["one\u001b]0;window\ntitle\u0007two\nworking\r\u001b[Jok", "onetwo\nok"],
   ["Result: FAIL\u001b[9`PASS", "Result: PASS"],
   ["Status: FAIL\r\u001b[8aPASS", "Status: PASS"],
   ["FAIL\rPAS\u001b[1b", "PASS"],
