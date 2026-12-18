@@ -118,6 +118,7 @@ const MATHML_ACCENTS = new Set(
     "⎴⎵⏜⏝⏞⏟⏠⏡⟵⟶⟷⟸⟹⟺⟻⟼⟽⟾⟿" +
     "⤀⤁⤂⤃⤄⤅⤆⤇⤌⤍⤎⤏⤐⤑⤔⤕⤖⤗⤘⤙⤚⤛⤜⤝⤞⤟⤠⤳⤺⤻⤼⤽⥂⥃⥄⥅⥆⥇⥈⥊⥋⥎⥐⥒⥓⥚⥛⥞⥟⥢⥤⥦⥧⥨⥩⥪⥫⥬⥭⥰⥱⥲⥳⥴⥵⥶⥷⥸⥹⥺⥻⥼⥽",
 );
+const MATHML_ACCENT_NODES = new Set(["math", "mstyle", "mo", "mover", "munder", "munderover"]);
 const MATHML_TOKEN_WRAPPERS = new Set(["mrow", "mstyle", "mpadded", "semantics"]);
 const MATHML_EXPRESSIONS = new Set([
   "mfrac",
@@ -227,6 +228,7 @@ interface XmlNode {
   xlsxColumnAlternateContent?: { branch?: XmlNode };
   hasSelectedChoice?: boolean;
   epubTable?: boolean;
+  mathmlStyle?: boolean;
   mathmlFirstChildSeen?: boolean;
   mathmlTablePart?: "mtable" | "mtr" | "mtd";
   quotedMathmlCell?: boolean;
@@ -740,8 +742,7 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
     node.children = [left, ", ", right];
   } else {
     const group = (operand: XmlNode) => {
-      let token: XmlNode | undefined = operand;
-      while (token?.name === "mrow" && token.children.length === 1) token = children(token)[0];
+      const token = mathmlToken(operand);
       // In (x+1)^2 the base can be just the closing parenthesis.
       if (!fraction && token?.name === "mo") return [operand];
       return groupMathOperand(
@@ -979,6 +980,21 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    if (
+      extension === ".epub" &&
+      MATHML_ACCENT_NODES.has(name) &&
+      namespaceOf(tag.name, stack) === MATHML_NS
+    ) {
+      // Resolve defaults before the formatter unwraps the operator. Nested styles override only the attributes they set.
+      const style = stack.findLast((ancestor) => ancestor.mathmlStyle);
+      if (style) {
+        for (const key of ["accent", "accentunder", "form"]) {
+          const value = style.attrs[key];
+          if (value !== undefined) node.attrs[key] ??= value;
+        }
+      }
+      if (name === "math" || name === "mstyle") node.mathmlStyle = true;
+    }
     if (extension === ".odt" && name === "table" && namespaceOf(tag.name, stack) === ODF_TABLE_NS)
       node.odtTable = true;
     if (extension === ".odp" && name === "page")

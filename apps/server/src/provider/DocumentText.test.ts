@@ -730,6 +730,7 @@ describe("DocumentText", () => {
               "<mo>+</mo><munder><mo>∏</mo><mi>k</mi></munder><mover><mi>x</mi><mo>→</mo></mover>" +
               "<mo>+</mo><mover><mo>∫</mo><mo>¯</mo></mover>" +
               '<mo>+</mo><mover accent="false"><mo>∫</mo><mo accent="true">¯</mo></mover>' +
+              '<mo>+</mo><mover><mo>∫</mo><mstyle accent="false"><mo>¯</mo></mstyle></mover>' +
               '<mo>+</mo><munderover accent="TRUE"><mo>∫</mo><mn>0</mn><mo accent="false">¯</mo></munderover></math>.</p>' +
               '<p>Terms: <math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>x</mi><msup><mi>i</mi><mn>2</mn></msup></msub></math>.</p>' +
               "</body></html>",
@@ -760,7 +761,7 @@ describe("DocumentText", () => {
             "Length: 2 sqrt(x+1).",
             "Side: root[3](125).",
             "Sequence: a_(i+1)=a_i+1.",
-            "Series: ∑_(i=1)^234 i+∏_k x→+∫¯+∫^¯+∫¯_0.",
+            "Series: ∑_(i=1)^234 i+∏_k x→+∫¯+∫^¯+∫^¯+∫¯_0.",
             "Terms: x_i^2+x_(i^2).",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
