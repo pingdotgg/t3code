@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
 import * as T3ServerMemory from "../../services/T3Server.test-fixtures.ts";
@@ -14,6 +15,7 @@ import { Toast } from "../../ui/index.ts";
 import { gitFailureMessage, RunGitAction } from "./gitRun.ts";
 import {
   LoadBranchChanges,
+  RefreshVcsStatus,
   SwitchThreadRef,
   ThreadDetailsCard,
   ThreadDetailsCardMessage,
@@ -98,6 +100,36 @@ describe("ThreadDetailsCard", () => {
           filePaths: null,
         },
       });
+      s.end(RunGitAction);
+    }),
+  );
+
+  it.effect("stops a running push on Cancel, but not a commit, as apps/web (#57973)", () =>
+    Effect.gen(function* () {
+      const s = yield* story(status(0, { aheadCount: 1 }));
+      const cancellable = () => s.model.gitProgress?.cancellable;
+      s.send(ThreadDetailsCardMessage.PressedQuickAction({ action: "push" })).expectExact(
+        RunGitAction,
+      );
+      assert.isTrue(cancellable());
+      s.send(ThreadDetailsCardMessage.PressedCancelGitAction());
+      assert.isNull(s.model.gitProgress);
+      assert.deepStrictEqual(
+        s.interrupted.map((command) => command.name),
+        ["t3/thread/RunGitAction"],
+      );
+      s.resolve(RefreshVcsStatus, Component.noop);
+
+      s.send(
+        ThreadDetailsCardMessage.RequestedCommit({
+          message: "Fix the thing",
+          featureBranch: false,
+          filePaths: null,
+        }),
+      );
+      assert.isFalse(cancellable());
+      s.send(ThreadDetailsCardMessage.PressedCancelGitAction());
+      assert.isFalse(cancellable());
       s.end(RunGitAction);
     }),
   );

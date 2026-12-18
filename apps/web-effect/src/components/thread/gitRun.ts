@@ -59,6 +59,7 @@ export const gitRunMessages = {
   SucceededGitAction: { success: GitSuccess },
   FailedGitAction: { pull: Schema.Boolean, message: Schema.String },
   ExpiredGitSuccess: { id: Schema.Number },
+  PressedCancelGitAction: {},
 };
 const GitRunMessage = UiSchema.TaggedEnum(gitRunMessages);
 type GitRunMessage = typeof GitRunMessage.Type;
@@ -138,9 +139,15 @@ export function planGitRun(options: {
       output: null,
       startedAt: null,
       pull: action === "pull",
+      cancellable: isCancellableGitAction(action),
+      createdBranch: null,
     },
   };
 }
+
+/** apps/web's vcsAction manager: only a push can be stopped part way. */
+const isCancellableGitAction = (action: GitRun["action"]) =>
+  action === "push" || action === "commit_push";
 
 /** The held action may not continue on a new feature branch. */
 export function featureBranchRefused(
@@ -173,6 +180,8 @@ type ProgressFold = {
   readonly output: string | null;
   readonly phaseStartedAt: number;
   readonly hookStartedAt: number | null;
+  readonly cancellable: boolean;
+  readonly createdBranch: string | null;
 };
 
 const progressOf = (fold: ProgressFold) =>
@@ -183,6 +192,8 @@ const progressOf = (fold: ProgressFold) =>
       output: fold.output,
       startedAt: fold.hookStartedAt ?? fold.phaseStartedAt,
       pull: false,
+      cancellable: fold.cancellable,
+      createdBranch: fold.createdBranch,
     },
   });
 
@@ -207,6 +218,7 @@ function foldProgress(
         ...fold,
         label: event.label,
         phaseLabel: event.label,
+        createdBranch: event.createdBranch ?? fold.createdBranch,
         phaseStartedAt: now,
         hookName: null,
         hookStartedAt: null,
@@ -263,7 +275,15 @@ export class RunGitAction extends Command.Service<RunGitAction>()("t3/thread/Run
             const startedAt = yield* Clock.currentTimeMillis;
             const started = Stream.succeed(
               GitRunMessage.ProgressedGitAction({
-                progress: { label: null, hookName: null, output: null, startedAt, pull },
+                progress: {
+                  label: null,
+                  hookName: null,
+                  output: null,
+                  startedAt,
+                  pull,
+                  cancellable: isCancellableGitAction(run.action),
+                  createdBranch: null,
+                },
               }),
             );
             const client = yield* rpc.client;
@@ -323,6 +343,8 @@ export class RunGitAction extends Command.Service<RunGitAction>()("t3/thread/Run
                   output: null,
                   phaseStartedAt: startedAt,
                   hookStartedAt: null,
+                  cancellable: isCancellableGitAction(action),
+                  createdBranch: null,
                 }),
                 (fold, [event, now]) => foldProgress(fold, event, now),
               ),

@@ -297,6 +297,13 @@ export const RepositoryRow = Html.component({
       },
       ExpiredGitSuccess: ($, { id }) =>
         id === $.model.gitSuccessId ? $.evolve({ gitSuccess: null }) : $,
+      PressedCancelGitAction: ($) =>
+        $.model.gitProgress?.cancellable === true
+          ? $.evolve({ gitProgress: null, commitInFlight: null }).run(
+              Command.interrupt(RunGitAction),
+              RefreshRepositoryStatus.make({ cwd: $.props.cwd }),
+            )
+          : $,
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
@@ -396,6 +403,7 @@ export const RepositoryRow = Html.component({
                     onQuick: (action) => RepositoryRowMessage.PressedQuickAction({ action }),
                     onPick: (action) => RepositoryRowMessage.PickedGitAction({ action }),
                     onPublish: () => RepositoryRowMessage.PressedPublishRepository(),
+                    onCancel: () => RepositoryRowMessage.PressedCancelGitAction(),
                   }),
                 props.removable && removeRow(h, m(msg("Remove from this thread"))),
               ),
