@@ -154,7 +154,12 @@ export function retainPendingPullRequestReactions(
   const reacted = new Set(
     reactions.filter((reaction) => reaction.viewerHasReacted).map((reaction) => reaction.content),
   );
-  return new Map([...pending].filter(([content, entry]) => reacted.has(content) !== entry.reacted));
+  // Only saved toggles can be acknowledged by a snapshot; in-flight ones stay until they settle.
+  return new Map(
+    [...pending].filter(
+      ([content, entry]) => !entry.saved || reacted.has(content) !== entry.reacted,
+    ),
+  );
 }
 
 export function applyPendingPullRequestReactions(
