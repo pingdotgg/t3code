@@ -67,12 +67,13 @@ export function CatalogPicker<Entry extends CatalogEntry>({
         <TextInput
           accessibilityLabel={searchLabel}
           placeholder={placeholder}
+          placeholderTextColorClassName="accent-placeholder"
           autoCapitalize="none"
           autoCorrect={false}
           editable={!disabled}
           value={query}
           onChangeText={setQuery}
-          className="rounded-lg bg-background px-3 py-2 text-foreground"
+          className="rounded-lg border border-input-border bg-input px-3 py-2 text-foreground"
         />
       </View>
       {selected && !shown.some((entry) => entry.id === selected.id) ? row(selected) : null}

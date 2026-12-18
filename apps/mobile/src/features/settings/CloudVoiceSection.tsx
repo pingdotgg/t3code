@@ -425,6 +425,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                   source?.referencePlaceholder ??
                   (key ? gt`Saved key · enter a new one to replace` : gt`API key`)
                 }
+                placeholderTextColorClassName="accent-placeholder"
                 secureTextEntry={sourceId === null}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -437,7 +438,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                 onSubmitEditing={submit}
                 value={draft}
                 onChangeText={setDraft}
-                className="rounded-lg bg-background px-3 py-2 text-foreground"
+                className="rounded-lg border border-input-border bg-input px-3 py-2 text-foreground"
               />
             </View>
           </ListSection>

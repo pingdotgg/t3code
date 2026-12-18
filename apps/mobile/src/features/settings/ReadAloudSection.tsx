@@ -605,6 +605,7 @@ export function ReadAloudSection() {
                   <TextInput
                     accessibilityLabel={gt`Read-aloud voice`}
                     placeholder={gt`Default voice`}
+                    placeholderTextColorClassName="accent-placeholder"
                     value={settings.voice}
                     onChangeText={(voice) => change({ voice })}
                     autoCapitalize="none"

@@ -98,6 +98,7 @@ export function OpenRouterSignIn({
           <TextInput
             accessibilityLabel={gt`Code from OpenRouter`}
             placeholder={gt`Code from OpenRouter`}
+            placeholderTextColorClassName="accent-placeholder"
             autoCapitalize="none"
             autoCorrect={false}
             autoFocus
