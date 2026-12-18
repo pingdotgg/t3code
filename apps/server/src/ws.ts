@@ -2464,13 +2464,15 @@ export const layerServerConfigWsRpc = (options: {
                   Effect.provide(deviceHostContext),
                 )
               : undefined;
-            const sentPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
-            const nextPatch = settingsClient.autoThreadEnvMode
-              ? sentPatch
-              : ServerSettings.withEchoedAutoEnvMode(yield* serverSettings.getSettings, sentPatch);
+            const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            const writeOptions = { legacyAutoEnvMode: settingsClient.autoThreadEnvMode !== true };
             const settings = yield* providerInstanceMutation === undefined
-              ? serverSettings.updateSettings(nextPatch)
-              : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
+              ? serverSettings.updateSettings(nextPatch, writeOptions)
+              : serverSettings.updateProviderInstance(
+                  providerInstanceMutation,
+                  nextPatch,
+                  writeOptions,
+                );
             const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST

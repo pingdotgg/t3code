@@ -180,6 +180,12 @@ export interface SettingsClient {
   readonly autoThreadEnvMode?: boolean;
 }
 
+/** What the writing client was shown of the settings it sends back. */
+export interface SettingsWriteOptions {
+  /** It was shown a saved "auto" as "worktree", see `withEchoedAutoEnvMode`. */
+  readonly legacyAutoEnvMode?: boolean;
+}
+
 export function redactServerSettingsForClient(
   settings: ServerSettings,
   client: SettingsClient,
@@ -278,6 +284,14 @@ export function withEchoedAutoEnvMode<
         }),
   };
 }
+
+// Read against the settings under the write lock, so a save that just landed counts.
+const sentPatch = (
+  current: ServerSettings,
+  patch: ServerSettingsPatch,
+  options: SettingsWriteOptions | undefined,
+): ServerSettingsPatch =>
+  options?.legacyAutoEnvMode === true ? withEchoedAutoEnvMode(current, patch) : patch;
 
 /** A client shown a reference as a saved secret sends that marker back; it keeps the reference. */
 function withEchoedSecretReferences(current: ServerSettings, next: ServerSettings): ServerSettings {
@@ -398,11 +412,13 @@ export class ServerSettingsService extends Context.Service<
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
+      options?: SettingsWriteOptions,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
+      options?: SettingsWriteOptions,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
@@ -1788,18 +1804,18 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    updateSettings: (patch) =>
+    updateSettings: (patch, options) =>
       updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          Effect.as(applyServerSettingsPatch(current, patch)),
+          Effect.as(applyServerSettingsPatch(current, sentPatch(current, patch, options))),
         ),
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
+    updateProviderInstance: (mutation, patch = {}, options) =>
       updateAndPersistSettings(patch, (current) =>
         Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
           yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const patched = applyServerSettingsPatch(current, patch);
+          const patched = applyServerSettingsPatch(current, sentPatch(current, patch, options));
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
