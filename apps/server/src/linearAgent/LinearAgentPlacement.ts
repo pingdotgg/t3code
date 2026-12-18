@@ -53,7 +53,7 @@ export const pickMachine = (input: {
 };
 
 /** The host of a git remote, from an https/ssh URL or the `git@host:owner/name` form. */
-export const hostOfRemote = (remoteUrl: string): string | null => {
+const hostOfRemote = (remoteUrl: string): string | null => {
   if (URL.canParse(remoteUrl)) return new URL(remoteUrl).hostname || null;
   const scp = /^(?:[^@/]+@)?([^:/]+):/u.exec(remoteUrl);
   return scp?.[1] ?? null;
