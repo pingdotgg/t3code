@@ -985,7 +985,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         place()
       }
       // Material lays the snackbar out invisible before it starts sliding in.
-      if (fab != null && view.isLaidOut && view.visibility == View.VISIBLE) {
+      if (fab != null && fabLifter === snackbar && view.isLaidOut && view.visibility == View.VISIBLE) {
         view.getLocationInWindow(at)
         val snackTop = at[1]
         fab.getLocationInWindow(at)
@@ -996,11 +996,14 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
     val observer = bar.viewTreeObserver
     observer.addOnPreDrawListener(follow)
+    if (fab != null) fabLifter = snackbar
     snackbar.addCallback(
       object : Snackbar.Callback() {
         override fun onDismissed(transientBottomBar: Snackbar?, event: Int) {
           if (observer.isAlive) observer.removeOnPreDrawListener(follow)
-          if (activeSnackbar == null || activeSnackbar === transientBottomBar) {
+          // A replacement that lifts the FAB has taken it over; otherwise put it back.
+          if (fabLifter === transientBottomBar) {
+            fabLifter = null
             fab?.animate()?.translationY(0f)?.setDuration(150)?.start()
           }
         }
@@ -1515,6 +1518,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     private var cancelTitle = "Cancel"
     private var okTitle = "OK"
     private var activeSnackbar: Snackbar? = null
+    private var fabLifter: Snackbar? = null
     private var activeSheet: BottomSheetDialog? = null
     private var voicePillView: LinearLayout? = null
     private var enabledHardwareCommands: Set<String> = emptySet()
