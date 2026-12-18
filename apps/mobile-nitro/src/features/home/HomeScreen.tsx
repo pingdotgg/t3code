@@ -105,7 +105,13 @@ import {
   markLiveThreadShellSubmitted,
 } from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
+import {
+  beginNewChat,
+  newChatDraftAtom,
+  type PendingTask,
+  pendingTasksAtom,
+  selectNewChatProject,
+} from "../../state/newChat.ts";
 import {
   showMoreOlderSettled,
   useOlderSettledShelf,
@@ -123,12 +129,7 @@ import {
   workspaceConnections,
   workspaceStateAtom,
 } from "../../state/threadList.ts";
-import {
-  launchingChatsAtom,
-  type PendingTask,
-  pendingTasksAtom,
-  withLaunchingThreads,
-} from "../../state/threadOutbox.ts";
+import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
@@ -627,7 +628,12 @@ function ChatsContent() {
   );
   const launching = useAtomValueWhileVisible(launchingChatsAtom, focused);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
-  const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom, focused);
+  const activeDraftKey = useAtomValue(newChatDraftAtom, (draft) =>
+    inSidebar && selectedSplitDetail?.name === "NewChat" && draft !== null
+      ? `${draft.environmentId}:${draft.threadId}`
+      : undefined,
+  );
+  const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom(activeDraftKey), focused);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, focused);
   const workspaceState = useAtomValue(workspaceStateAtom);
@@ -856,8 +862,6 @@ function ChatsContent() {
             section,
             pendingOrder,
             now: layoutTime,
-            settlementEnvironmentIds,
-            snoozeEnvironmentIds,
           }),
         }),
       ]),
@@ -869,8 +873,6 @@ function ChatsContent() {
     activeReorderEnvironmentIds,
     pendingOrder,
     layoutTime,
-    settlementEnvironmentIds,
-    snoozeEnvironmentIds,
   ]);
   const {
     threadListWorkingShelfExpanded: workingShelfExpanded,
@@ -927,8 +929,6 @@ function ChatsContent() {
         ...(searchEnvironmentLabelById === undefined
           ? {}
           : { environmentLabelById: searchEnvironmentLabelById }),
-        settlementEnvironmentIds,
-        snoozeEnvironmentIds,
         settledLimit: settledVisibleCount,
         now: layoutTime,
         workingShelfEnabled,
@@ -953,8 +953,6 @@ function ChatsContent() {
       searchProjectTitleByKey,
       searchEnvironmentLabelById,
       selectedThreadKey,
-      settlementEnvironmentIds,
-      snoozeEnvironmentIds,
       settledVisibleCount,
       layoutTime,
       workingShelfEnabled,

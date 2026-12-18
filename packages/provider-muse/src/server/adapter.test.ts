@@ -967,6 +967,39 @@ describe("MuseAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("keeps the command and description when Muse only sends the result", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { nativeId: turnId } = yield* startTurn(thread, fake);
+      const item = { itemId: "shell", turnId, kind: "toolCall" };
+      yield* fake.emit("item/started", {
+        turnId,
+        item: {
+          ...item,
+          revision: 1,
+          status: "inProgress",
+          tool: "bash",
+          args: JSON.stringify({ command: "pwd", description: "Show working directory" }),
+        },
+      });
+      yield* fake.emit("item/completed", {
+        turnId,
+        item: { ...item, revision: 2, status: "completed", visibleOutput: "/workspace" },
+      });
+      const { turnItem } = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) => event.turnItem.status === "completed",
+      );
+      assert.include(turnItem, {
+        type: "command_execution",
+        input: "pwd",
+        description: "Show working directory",
+        output: "/workspace",
+      });
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("projects native todos with stable identity and removes cancelled steps", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();

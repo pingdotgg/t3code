@@ -1,5 +1,6 @@
 import { type SwipeAction, SwipeActionsView } from "app-t3uikit";
 import { type ReactNode, useCallback, useLayoutEffect, useRef } from "react";
+import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { flattenMenu, type MenuEntry } from "./ContextMenu.tsx";
@@ -66,6 +67,10 @@ function flattenedSwipeMenu(menu: SwipeActionSpec["menu"]) {
 }
 
 function toneColors(theme: Theme, tone: SwipeActionSpec["tone"]) {
+  // Android's color fills the whole swiped row, so its quieter tones are solid too.
+  if (Platform.OS === "android" && tone !== "primary") {
+    return { fill: tone === "danger" ? theme.danger : theme.muted, iconColor: theme.screen };
+  }
   switch (tone) {
     case "primary":
       return { fill: theme.primary, iconColor: theme.primaryForeground };
@@ -90,8 +95,9 @@ function toNativeActions(actions: ReadonlyArray<SwipeActionSpec>, theme: Theme):
 }
 
 /**
- * apps/mobile's thread row swipe, native: dragging the children left reveals `actions`, and a full
- * swipe follows the first action's setting. `resetKey` snaps a recycled row closed.
+ * A native row swipe. iOS reveals `actions` as a trailing tray, like apps/mobile, and a full swipe
+ * follows the first action's setting. Android swipes like Gmail: left runs the first action, right
+ * the second, each over its own color. `resetKey` snaps a recycled row closed.
  * An `onAction` that resolves false (the action failed) slides the row back.
  */
 export function SwipeActions(

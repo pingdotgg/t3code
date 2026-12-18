@@ -1,4 +1,4 @@
-import { mSource, msg } from "gt-i18n";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   type IssueRef,
@@ -547,7 +547,15 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mSource): str
         const open = below.filter((child) => child.run.endedAt === null);
         return open.length === 1
           ? resolve(msg`Runs ${{ run: open[0]!.run.title }}`)
-          : resolve(msg`${{ count: open.length }} runs under way`);
+          : resolve(
+              msg`${plural(
+                { count: open.length },
+                {
+                  one: part`${{ count: open.length }} run under way`,
+                  other: part`${{ count: open.length }} runs under way`,
+                },
+              )}`,
+            );
       }
       return detail === ""
         ? resolve(msg({ context: "what a workflow run is doing now" })`Waiting`)
@@ -952,7 +960,7 @@ export function workflowSaidStart(said: string, limit: number): string | null {
     if (space > 0) {
       kept = `${kept.slice(0, space)}…`;
     } else {
-      const characters = Array.from(kept);
+      const characters = Array.from(kept.slice(0, Math.max(0, Math.ceil(limit)) + 2));
       let end = 0;
       for (let units = 0; units + characters[end]!.length <= limit; end++) {
         units += characters[end]!.length;
