@@ -249,7 +249,8 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
     Effect.sync(() => {
       if (!accepting) return;
       const sampledAtUnixMs = clock.currentTimeMillisUnsafe();
-      if (sampledAtUnixMs - lastSampledAtUnixMs < 30_000) return;
+      const elapsed = sampledAtUnixMs - lastSampledAtUnixMs;
+      if (elapsed >= 0 && elapsed < 30_000) return;
       lastSampledAtUnixMs = sampledAtUnixMs;
       const byPid = new Map(metrics.map((metric) => [metric.pid, metric]));
       for (const renderer of active.values()) {
