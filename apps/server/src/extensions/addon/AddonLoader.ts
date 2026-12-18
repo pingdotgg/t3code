@@ -1360,7 +1360,11 @@ export const makeLoader = Effect.fnUntraced(function* (
    * answer. One read at a time: later callers wait on it, and past its deadline get None at once.
    * Use `observeBinding`, which acts on the answer.
    */
-  type BindingRead = { readonly account: Option.Option<string>; readonly generation: number };
+  type BindingRead = {
+    readonly account: Option.Option<string>;
+    readonly generation: number;
+    readonly expiresAt?: number | null;
+  };
   let bindingRead: {
     readonly fiber: Fiber.Fiber<BindingRead, unknown>;
     readonly startedAt: number;
@@ -1652,13 +1656,18 @@ export const makeLoader = Effect.fnUntraced(function* (
   });
 
   /**
-   * A lease for `account`: renewed if one for it still holds, else a fresh generation. Null, and
-   * nothing changed, when `KevBinding` told of a write of the binding since `writes` was counted
-   * (when the check that asked began): that answer may be for a binding that is no longer the one.
+   * A lease for `account`: renewed if one for it still holds, else a fresh generation. It ends by
+   * `bindingExpiresAt`, when the binding that authorizes it runs out. Null, and nothing changed,
+   * when `KevBinding` told of a write of the binding since `writes` was counted (when the check that
+   * asked began): that answer may be for a binding that is no longer the one.
    */
-  const grant = Effect.fn("AddonLoader.grant")(function* (account: string, writes: number) {
+  const grant = Effect.fn("AddonLoader.grant")(function* (
+    account: string,
+    writes: number,
+    bindingExpiresAt: number | null | undefined,
+  ) {
     const at = yield* Clock.currentTimeMillis;
-    const expiresAt = at + leaseTtl;
+    const expiresAt = Math.min(at + leaseTtl, bindingExpiresAt ?? Number.POSITIVE_INFINITY);
     const granted = yield* Ref.modify(authorization, (now) => {
       if (bindingWrites !== writes) return [null, now] as const;
       const live = liveLease(now, at);
@@ -1678,18 +1687,34 @@ export const makeLoader = Effect.fnUntraced(function* (
     if (granted === null) return null;
     const { lease, shut } = granted;
     yield* signal(shut);
-    // It runs out on its own: the gate compares the clock at every call, and this tells the host.
-    yield* supervise(
-      Effect.sleep(Duration.millis(leaseTtl)).pipe(
+    yield* endsAt(lease, at);
+    return lease;
+  });
+
+  // A lease runs out on its own: the gate compares the clock at every call, and this tells the host.
+  const endsAt = (lease: Lease, at: number) =>
+    supervise(
+      Effect.sleep(Duration.millis(Math.max(0, lease.expiresAt - at))).pipe(
         Effect.andThen(Ref.get(authorization)),
         Effect.flatMap((now) =>
-          now.lease?.generation === lease.generation && now.lease.expiresAt === expiresAt
+          now.lease?.generation === lease.generation && now.lease.expiresAt === lease.expiresAt
             ? revoke("the lease ran out without a fresh decision")
             : Effect.void,
         ),
       ),
     );
-    return lease;
+
+  /** Ends `lease` by `expiresAt` if it would outlast it. */
+  const shorten = Effect.fn("AddonLoader.shorten")(function* (lease: Lease, expiresAt: number) {
+    const at = yield* Clock.currentTimeMillis;
+    const shortened = yield* Ref.modify(authorization, (now) => {
+      if (now.lease?.generation !== lease.generation || now.lease.expiresAt <= expiresAt) {
+        return [null, now] as const;
+      }
+      const next: Lease = { ...now.lease, expiresAt };
+      return [next, { ...now, lease: next }] as const;
+    });
+    if (shortened !== null) yield* endsAt(shortened, at);
   });
 
   /**
@@ -2143,6 +2168,8 @@ export const makeLoader = Effect.fnUntraced(function* (
           return null;
         }
         const decision = yield* decide(account.value);
+        // A write told of while it was asked keeps a check due, whatever the answer was.
+        const due = (later: number) => (bindingWrites === writes ? later : at);
         switch (decision._tag) {
           case "Granted": {
             // An answer is for the binding it was asked with: any write of it meanwhile (its
@@ -2158,7 +2185,9 @@ export const makeLoader = Effect.fnUntraced(function* (
             // holds for it stays (a write for anyone else revoked it as it was told); the next
             // tick asks again.
             const granted =
-              still.value.generation === generation ? yield* grant(account.value, writes) : null;
+              still.value.generation === generation
+                ? yield* grant(account.value, writes, still.value.expiresAt)
+                : null;
             if (granted === null) {
               nextDecisionAt = at;
               yield* Effect.logInfo(
@@ -2166,33 +2195,34 @@ export const makeLoader = Effect.fnUntraced(function* (
               );
               return null;
             }
-            nextDecisionAt = at + renewEvery;
+            // A lease that ends with its binding is asked for again as it ends.
+            nextDecisionAt = Math.min(at + renewEvery, granted.expiresAt);
             return { account: account.value, decision };
           }
           case "Denied":
-            nextDecisionAt = at + millis(RECHECK_EVERY);
+            nextDecisionAt = due(at + millis(RECHECK_EVERY));
             yield* Effect.logInfo("no add-on: this person has no access to it", {
               detail: decision.detail,
             });
             yield* refuse("TruSphere refused access");
             return "settled" as const;
           case "Unbound":
-            nextDecisionAt = at + millis(RECHECK_EVERY);
+            nextDecisionAt = due(at + millis(RECHECK_EVERY));
             yield* revoke("TruSphere does not know this server's account");
             return null;
           case "Offline":
             // No renewal: a lease that holds runs out unless a later check gets a decision.
-            nextDecisionAt = at + retryEvery;
+            nextDecisionAt = due(at + retryEvery);
             yield* Effect.logInfo("TruSphere could not be asked; the lease is not renewed", {
               detail: decision.detail,
             });
             return { account: account.value, decision };
           case "NoAnswer":
-            nextDecisionAt = at + retryEvery;
+            nextDecisionAt = due(at + retryEvery);
             yield* revoke("TruSphere gave no answer in time");
             return null;
           case "Broken":
-            nextDecisionAt = at + retryEvery;
+            nextDecisionAt = due(at + retryEvery);
             yield* revoke("asking TruSphere broke");
             return yield* Effect.failCause(decision.cause);
         }
@@ -2271,7 +2301,7 @@ export const makeLoader = Effect.fnUntraced(function* (
   // And as it is written: a binding stored for another account, forgotten, or written with an
   // outcome not known (a write that failed partway, another TruSphere URL) revokes the lease before
   // the write returns, with no poll between. Every write voids an answer still being asked for.
-  yield* binding.onAccountChange((next) =>
+  yield* binding.onAccountChange((next, expiresAt) =>
     Effect.gen(function* () {
       bindingWrites += 1;
       const { lease } = yield* current;
@@ -2289,8 +2319,12 @@ export const makeLoader = Effect.fnUntraced(function* (
       }
       if (!sameAccount(next, Option.some(lease.account))) {
         rebound = true;
-        yield* revoke("another account was bound");
+        return yield* revoke("another account was bound");
       }
+      // The same account, renewed: the lease ends by the new binding's expiry now, and the next tick
+      // grants again for the binding as it is.
+      nextDecisionAt = 0;
+      if (expiresAt !== null) yield* shorten(lease, expiresAt);
     }),
   );
 

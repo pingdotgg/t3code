@@ -68,7 +68,8 @@ server's and the web app's full privileges, so its integrity is the whole defenc
   bound now. Every other state is off; no stall, timeout, error or unknown leaves it on. The
   loader's authorizer never takes the cache's lock or waits for the host. It owns the bound account
   (read within `BINDING_DEADLINE`, 10 s), TruSphere's decision (feed token and manifest, within
-  `DECISION_DEADLINE`, 90 s) and a lease (`LEASE_TTL`, 7 h). Only a positive decision for the
+  `DECISION_DEADLINE`, 90 s) and a lease (`LEASE_TTL`, 7 h, never past the binding's own expiry
+  as `KevBinding.snapshot` reports it). Only a positive decision for the
   account still bound after it was asked grants or renews the lease (every 6 h). A refusal, no
   binding, another account, a binding read or decision with no answer in time, or a decision that
   broke revokes it at once; an outage does not renew it, so it runs out on its own (retried every
@@ -98,18 +99,41 @@ server's and the web app's full privileges, so its integrity is the whole defenc
     decision itself: the feed token, and a token asked for again on a 401, are signed only as the
     account the check read, so an answer for anyone bound meanwhile is "unbound", never a grant.
   - **The binding's generation.** Every write or removal of the binding (a bind, a renewal, a dead
-    renewal, `forget`) runs under one lock in `KevBinding` and moves a generation on, as does a
-    change of TruSphere's URL; `KevBinding.snapshot` reads the account with its generation, and
+    renewal, `forget`, and the relay key's removal through `replaceKey`) runs under one lock in
+    `KevBinding` and moves a generation on, as does a change of TruSphere's URL; `KevBinding.snapshot` reads the account with its generation, and
     fails rather than answer while a write runs across the read. A check grants only if the
     generation after TruSphere answered is the one it read first, and no write was told of in
     between: a binding written meanwhile voids the answer even if it names the same account again,
-    and the next tick asks again. A renewal is stored, and a renewal TruSphere calls dead removes
-    the binding, only if no other write came since the renewal began; then the binding is read
-    again before anything is signed. A dead renewal is no binding: nothing is signed with it.
-  - **Writes are told as they happen.** Listeners (`onAccountChange`) are told before the write
-    returns, from its own result, never by reading the binding again: the account it left (None
-    for none), or "unknown" when the write failed or was cut short or the URL changed. Another
-    account, none or unknown revokes the lease at once. Any write while no lease is held, even of
+    and the next tick asks again. A renewal is stored only if no other write came since it
+    began; then the binding is read again before anything is signed. A dead renewal is no binding: nothing is signed with it. The
+    same holds for an automatic relay renewal (from the generation `needsRelayBind` judged it due
+    at; a binding that can't be read is never judged due). TruSphere revokes another person's row
+    on this key as it binds, so binds (Google and relay) reach it one at a time, from the generation
+    check through the store: a superseded relay renewal sends nothing, and an answer is stored only
+    while the generation and signing key it was asked at still hold. One TruSphere may have acted
+    on but that isn't written (unreachable, cut short, or dropped) is told as "unknown". A dead
+    code, on a renewal or on an
+    ordinary request, removes the binding only while the refused token is still the one stored, or,
+    for `KEV_BINDING_REVOKED`, any token naming the same binding row (the JWT's `jti`; TruSphere
+    reuses the row and mints each renewal's token for it):
+    one shared removal (`drop`) checks it as part of its write, and does nothing when the token
+    known at the current generation is another; a check that can't read the token fails rather than
+    count as written. A refused token is remembered in memory for the process and never signed with
+    or counted as an account again, whatever the disk holds. A write runs on its own fiber: it waits at most
+    `WRITE_WAIT` for the lock, then holds it, and keeps the binding unreadable, until the store's
+    own calls settle, even when its caller is cut short. The caller waits at most `WRITE_WAIT` in
+    all; a renewal whose write has not settled by then signs nothing, and listeners hear "unknown",
+    for the same account too, even when the caller is gone. TeamRelay's relay-trust bind is bounded
+    the same way: it waits at most a minute for the one before it and takes at most 45 s itself.
+  - **Writes are told first.** Every path that may change, shorten or void the binding tells
+    listeners (`onAccountChange`) before it takes the lock or calls the store: "unknown", or for
+    the same account a binding that runs out sooner, its expiry. A write that stalls, or waits on
+    one that stalled, never leaves the old lease serving. A write judged again under the lock tells
+    what changed meanwhile. Then, from the write's own result, never by reading the binding again, the account it
+    left (None for none), or "unknown" when it failed or the URL changed. Another account, none or
+    unknown revokes the lease at once; the same account is told with its binding's expiry, which
+    shortens the lease at once if it ends sooner, and asks again at the next tick. A write told of
+    while TruSphere was asked keeps a check due at the next tick whatever the answer. Any write while no lease is held, even of
     the account last checked (a reconnect after a passing "unbound"), asks again at the next tick
     rather than at the next decision hours away. Nothing is read in the telling, so a
     store that hangs never holds the write, nor an interrupt or shutdown waiting on it.

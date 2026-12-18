@@ -18,7 +18,9 @@ interface World {
     body: Uint8Array | undefined;
     headers: Record<string, string>;
   }>;
-  forgotten: number;
+  /** Each set of headers `authorize` gave, and each `forget` was given. */
+  readonly issued: Array<Readonly<Record<string, string>>>;
+  readonly forgotten: Array<Readonly<Record<string, string>>>;
   credential: boolean;
   reply: () => Response;
 }
@@ -26,7 +28,8 @@ interface World {
 const newWorld = (reply: () => Response = () => Response.json({ ok: true })): World => ({
   signed: [],
   sent: [],
-  forgotten: 0,
+  issued: [],
+  forgotten: [],
   credential: true,
   reply,
 });
@@ -49,10 +52,12 @@ const harness = (world: World) =>
                   method,
                   body: body === undefined ? undefined : decoder.decode(body),
                 });
-                return Option.some({ authorization: "signed", "x-credential": "token" });
+                const headers = { authorization: "signed", "x-credential": "token" };
+                world.issued.push(headers);
+                return Option.some(headers);
               }),
             isDeadCredentialCode: (code) => code === "CREDENTIAL_REVOKED",
-            forget: Effect.sync(() => void world.forgotten++),
+            forget: (signedWith) => Effect.sync(() => void world.forgotten.push(signedWith)),
           }),
         ),
         Layer.succeed(
@@ -168,7 +173,7 @@ it.effect("maps 401 and dead-credential codes to sign-in-required; only the code
       client.execute({ method: "GET", path: "/api/me" }),
     ).pipe(Effect.flip);
     assert.strictEqual(first.reason, "sign-in-required");
-    assert.strictEqual(unauthorized.forgotten, 0);
+    assert.deepStrictEqual(unauthorized.forgotten, []);
 
     const revoked = newWorld(() => Response.json({ code: "CREDENTIAL_REVOKED" }, { status: 403 }));
     const second = yield* run(revoked, (client) =>
@@ -176,7 +181,9 @@ it.effect("maps 401 and dead-credential codes to sign-in-required; only the code
     ).pipe(Effect.flip);
     assert.strictEqual(second.reason, "sign-in-required");
     assert.strictEqual(second.code, "CREDENTIAL_REVOKED");
-    assert.strictEqual(revoked.forgotten, 1);
+    // Exactly the headers the refused request carried, so only their credential is dropped.
+    assert.strictEqual(revoked.forgotten.length, 1);
+    assert.strictEqual(revoked.forgotten[0], revoked.issued[0]);
   }),
 );
 

@@ -42,7 +42,14 @@ export class SignedHttpCredential extends Context.Service<
     }) => Effect.Effect<Option.Option<Readonly<Record<string, string>>>>;
     /** Whether a refusal's error code means the credential is dead until the next sign-in. */
     readonly isDeadCredentialCode: (code: string) => boolean;
-    readonly forget: Effect.Effect<void>;
+    /**
+     * Drops the credential `signedWith` (headers `authorize` gave) came from, if still held; `code`
+     * is the refusal's dead-credential code.
+     */
+    readonly forget: (
+      signedWith: Readonly<Record<string, string>>,
+      code: string,
+    ) => Effect.Effect<void>;
     /** What a caller is told when `authorize` has no credential; says how to get one. */
     readonly missingCredentialMessage?: string;
   }
@@ -241,7 +248,7 @@ const make = Effect.gen(function* () {
       if (response.status === 401 || dead) {
         // Only a dead-credential code drops the binding: a bare 401 may be this route's own
         // refusal, and dropping the binding would sign out everything else that uses it.
-        if (dead) yield* credential.forget;
+        if (dead) yield* credential.forget(headers.value, code);
         yield* Effect.logWarning("the remote refused this server's credential", {
           status: response.status,
           code,
