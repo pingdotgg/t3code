@@ -1072,6 +1072,11 @@ function startAnnotation(
       setChromeVisible(true);
       return;
     }
+    for (const target of selected.values()) {
+      if (target.element.isConnected) {
+        target.rect = rectFromDomRect(target.element.getBoundingClientRect());
+      }
+    }
     const targetRects = [
       ...Array.from(selected.values(), (target) => target.rect),
       ...regions.map((region) => region.rect),
@@ -1723,6 +1728,8 @@ function startAnnotation(
     if (event.button !== 0 || isAnnotationNode(event.target as Element)) return;
     event.preventDefault();
     event.stopPropagation();
+    // Targets stay fixed while a submit waits on context, so its snapshot is not replaced.
+    if (pendingCapture) return;
     if (tool === "select") {
       const target = pickFromPoint(event.clientX, event.clientY);
       if (target) toggleSelected(target, event.shiftKey);
@@ -1956,6 +1963,7 @@ function startAnnotation(
     const submittedRegions = [...regions];
     const submittedStrokes = [...strokes];
     const submittedStyleChanges = Array.from(styleChanges.values(), (change) => ({ ...change }));
+    const submittedSnapshotSeq = snapshotSeq;
     void Promise.all(
       Array.from(selected.values()).map(async (target) => {
         const element = await captureElement(target.element);
@@ -2004,7 +2012,7 @@ function startAnnotation(
           // Main crops a viewport capture, whose pixels are CSS px × this.
           window.devicePixelRatio,
           // Style edits are made after selection and belong in the screenshot.
-          submittedStyleChanges.length === 0 ? snapshotSeq : null,
+          submittedStyleChanges.length === 0 ? submittedSnapshotSeq : null,
         );
       })
       .catch(() => {
