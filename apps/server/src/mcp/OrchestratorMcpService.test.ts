@@ -3827,6 +3827,41 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
     );
 
+    it.effect("lists tasks in every project when projectId is omitted", () =>
+      Effect.gen(function* () {
+        const mine = task({});
+        const foreign = task({
+          id: ScheduledTaskId.make("scheduled-task:foreign"),
+          projectId: ProjectId.make("project:foreign"),
+        });
+        const threadClient: McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:scheduled"),
+          requestNamespace: "client:scheduled-thread",
+          thread: {
+            threadId: boundThreadId,
+            providerSessionId: "scheduled-thread",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(service([mine, foreign], null)),
+        );
+        const listed = yield* mcp.listScheduledTasks(threadClient, {});
+        assert.deepEqual(
+          listed.tasks.map((summary) => summary.scheduledTaskId),
+          [mine.id, foreign.id],
+        );
+        const scoped = yield* mcp.listScheduledTasks(threadClient, { projectId });
+        assert.deepEqual(
+          scoped.tasks.map((summary) => summary.scheduledTaskId),
+          [mine.id],
+        );
+      }),
+    );
+
     it.effect("returns a webhook URL when creating a task, not when updating it", () =>
       Effect.gen(function* () {
         const hook = task({});
@@ -4692,6 +4727,21 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
               { taskId: "task-tests", kind: "command", awaited: true },
             ],
           ],
+        ],
+      );
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("lists threads across every project when projectId is omitted", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(client, { snoozed: true });
+      assert.equal(listed.projectId, null);
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => [thread.threadId, thread.projectId]),
+        [
+          ["thread:a-snoozed", "project:a"],
+          ["thread:b-snoozed", "project:b"],
         ],
       );
     }).pipe(Effect.provide(service)),
