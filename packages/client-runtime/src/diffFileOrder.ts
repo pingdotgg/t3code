@@ -116,6 +116,7 @@ function importedPaths(
   const imported = new Set<string>();
   const scan = (line: string) => {
     if (!line.includes('"') && !line.includes("'")) return;
+    if (line.trimStart().startsWith("//")) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
