@@ -21,7 +21,7 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -139,6 +139,7 @@ function AccountLimits(props: {
   const { account, now } = props;
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const colors = useProviderColors();
   const kind = usageProviderKind(account.driver);
   const color =
@@ -149,7 +150,7 @@ function AccountLimits(props: {
       (String(account.instanceId) !== String(account.driver) ? account.instanceId : driverLabel)
     : account.label;
   const notice = limitsNotice(account.limits, m);
-  const creditsLabel = formatUsageCredits(account.limits.credits, m, { omitUnit: true });
+  const creditsLabel = formatUsageCredits(account.limits.credits, m, { omitUnit: true, locale });
   const resetCreditInput =
     account.resetCreditInput ??
     (account.instanceId ? { instanceId: account.instanceId } : undefined);

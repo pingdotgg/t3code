@@ -194,7 +194,7 @@ export function ThreadDetailsUsage({
           const count = pool?.columns.length ?? 1;
           const creditsLabel = pool
             ? formatPoolCredits(
-                pool.members.map((member) => member.account),
+                pool.columns.map((column) => column.account),
                 m,
                 locale,
               )

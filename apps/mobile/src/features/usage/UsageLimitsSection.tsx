@@ -34,6 +34,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { type MessageResolver } from "../../i18n/messages";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -204,9 +205,10 @@ export function AccountLimits(props: {
   const providerColor = useBarColor(props.driver);
   const color = normalizeProviderAccentColor(props.accentColor) ?? providerColor;
   const m = useMessages();
+  const locale = useFormattingLocale();
   if (!limits) return null;
   const notice = limitsNotice(limits, m);
-  const creditsLabel = formatUsageCredits(limits.credits, m, { omitUnit: true });
+  const creditsLabel = formatUsageCredits(limits.credits, m, { omitUnit: true, locale });
   const externalUsage = limits.externalUsage;
   const padding = dense ? "px-4 py-3" : "p-4";
   return (

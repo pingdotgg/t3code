@@ -277,6 +277,22 @@ describe("codex credits", () => {
       credits: { hasCredits: true, unlimited: false, balance: "41426.5503375000" },
     });
 
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: {
+          limitId: "codex_bengalfox",
+          credits: { hasCredits: true, unlimited: false, balance: "99" },
+        },
+        rateLimitsByLimitId: {
+          codex: {
+            limitId: "codex",
+            primary: { usedPercent: 25, windowDurationMins: 10080 },
+          },
+        },
+      }).credits,
+    ).toBeUndefined();
+
     expect(codexCreditsToContract({ hasCredits: false, unlimited: true, balance: null })).toEqual({
       hasCredits: false,
       unlimited: true,
@@ -290,6 +306,14 @@ describe("codex credits", () => {
     expect(
       codexCreditsToContract({ hasCredits: false, unlimited: false, balance: "0" }),
     ).toBeUndefined();
+
+    const exhausted = {
+      limitId: "codex",
+      credits: { hasCredits: false, unlimited: false, balance: "0" },
+    };
+    // First exhausted tick with no prior session snapshot still clears stale probed credits.
+    expect(codexRateLimitsToUpdate(exhausted)).toEqual({ windows: [], credits: null });
+    expect(codexRateLimitsToUpdate(exhausted, exhausted)).toBeUndefined();
 
     const previous = {
       limitId: "codex",
@@ -305,12 +329,7 @@ describe("codex credits", () => {
       windows: [],
       credits: { hasCredits: true, unlimited: false, balance: "418.25" },
     });
-    expect(
-      codexRateLimitsToUpdate(
-        { limitId: "codex", credits: { hasCredits: false, unlimited: false, balance: "0" } },
-        previous,
-      ),
-    ).toEqual({
+    expect(codexRateLimitsToUpdate(exhausted, previous)).toEqual({
       windows: [],
       credits: null,
     });

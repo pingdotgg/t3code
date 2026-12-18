@@ -139,6 +139,10 @@ function codexResetCreditsToContract(
   };
 }
 
+function isMainCodexSnapshot(snapshot: CodexRateLimitSnapshot): boolean {
+  return !snapshot.limitId || snapshot.limitId === "codex";
+}
+
 export function codexRateLimitsToLimits(input: {
   readonly snapshot: CodexRateLimitSnapshot;
   readonly rateLimitsByLimitId?:
@@ -151,7 +155,11 @@ export function codexRateLimitsToLimits(input: {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
   const mainSnapshot = input.rateLimitsByLimitId?.codex ?? input.snapshot;
   const windows = codexRateLimitsToWindows(mainSnapshot);
-  const credits = codexCreditsToContract(mainSnapshot.credits ?? input.snapshot.credits);
+  const rawCredits = isMainCodexSnapshot(mainSnapshot)
+    ? (mainSnapshot.credits ??
+      (isMainCodexSnapshot(input.snapshot) ? input.snapshot.credits : undefined))
+    : undefined;
+  const credits = codexCreditsToContract(rawCredits);
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
@@ -166,7 +174,7 @@ export function codexRateLimitsToUpdate(
   snapshot: CodexRateLimitSnapshot,
   previous?: CodexRateLimitSnapshot,
 ): ProviderUsageLimitsUpdate | undefined {
-  if (snapshot.limitId && snapshot.limitId !== "codex") return undefined;
+  if (!isMainCodexSnapshot(snapshot)) return undefined;
   const previousWindows = previous ? codexRateLimitsToWindows(previous) : [];
   // Token ticks repeat session-cached limits that may predate an account probe or reset.
   const windows = codexRateLimitsToWindows(snapshot).filter((window) => {
@@ -179,6 +187,7 @@ export function codexRateLimitsToUpdate(
       existing.windowDurationMins !== window.windowDurationMins
     );
   });
+  const previousHadExplicitCredits = previous?.credits !== undefined;
   const previousCredits = previous ? codexCreditsToContract(previous.credits) : undefined;
   let creditsUpdate: ServerProviderUsageCredits | null | undefined;
   if (snapshot.credits !== undefined) {
@@ -188,11 +197,10 @@ export function codexRateLimitsToUpdate(
       nextCredits?.unlimited !== previousCredits?.unlimited ||
       nextCredits?.balance !== previousCredits?.balance;
     if (changed) {
-      if (nextCredits !== undefined) {
-        creditsUpdate = nextCredits;
-      } else if (previousCredits !== undefined) {
-        creditsUpdate = null;
-      }
+      creditsUpdate = nextCredits ?? null;
+    } else if (nextCredits === undefined && !previousHadExplicitCredits) {
+      // Clear any positive balance from an earlier provider probe when the session has none yet.
+      creditsUpdate = null;
     }
   }
   return windows.length > 0 || creditsUpdate !== undefined

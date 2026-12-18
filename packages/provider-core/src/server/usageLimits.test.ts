@@ -173,5 +173,11 @@ describe("resolveUsageLimitsAfterProbe", () => {
       update: { windows: [], credits: null },
     });
     expect(resolveUsageLimitsAfterProbe({ published: cleared, probed })?.credits).toBeUndefined();
+
+    // An older probe finishing after a newer full probe must not roll back or resurrect credits.
+    const newerProbe = { ...published, checkedAt: "2026-09-03T12:00:10.000Z" };
+    expect(
+      resolveUsageLimitsAfterProbe({ published: newerProbe, probed })?.credits,
+    ).toBeUndefined();
   });
 });

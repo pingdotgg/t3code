@@ -225,12 +225,12 @@ export function resolveUsageLimitsAfterProbe(input: {
     const creditUpdate = creditUpdates.get(published.windows);
     const fresherCredits =
       creditUpdate && creditUpdate.checkedAt > probed.checkedAt ? creditUpdate : undefined;
-    const withResolvedCredits = (base: ServerProviderUsageLimits): ServerProviderUsageLimits => {
-      if (!fresherCredits) return base;
+    const withCredits = (
+      base: ServerProviderUsageLimits,
+      credits: ServerProviderUsageCredits | undefined,
+    ): ServerProviderUsageLimits => {
       const { credits: _dropped, ...rest } = base;
-      return fresherCredits.credits !== undefined
-        ? { ...rest, credits: fresherCredits.credits }
-        : rest;
+      return credits !== undefined ? { ...rest, credits } : rest;
     };
     if (
       previous !== undefined &&
@@ -243,13 +243,19 @@ export function resolveUsageLimitsAfterProbe(input: {
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);
       if (fresherCredits) creditUpdates.set(windows, fresherCredits);
-      return withResolvedCredits({ ...probed, checkedAt: published.checkedAt, windows });
+      return withCredits(
+        { ...probed, checkedAt: published.checkedAt, windows },
+        fresherCredits ? fresherCredits.credits : probed.credits,
+      );
     }
-    return withResolvedCredits({
-      ...probed,
-      checkedAt: published.checkedAt,
-      windows: published.windows,
-    });
+    return withCredits(
+      {
+        ...probed,
+        checkedAt: published.checkedAt,
+        windows: published.windows,
+      },
+      fresherCredits ? fresherCredits.credits : published.credits,
+    );
   }
   return probed;
 }
