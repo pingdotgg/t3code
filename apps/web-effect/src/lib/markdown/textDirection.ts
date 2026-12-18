@@ -5,8 +5,10 @@ import { LETTER, RTL_LETTER, textDirection } from "@t3tools/shared/textDirection
 const BLOCK_TAGS = new Set([
   "BLOCKQUOTE",
   "BR",
+  "DD",
   "DETAILS",
   "DIV",
+  "DT",
   "H1",
   "H2",
   "H3",
