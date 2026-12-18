@@ -97,14 +97,17 @@ export function useMcpSignInDialog(
     const completion = ++attempt.current;
     cancelListener();
     setSignIn({ phase: "finishing", url });
+    let result: McpSignInStep<unknown>;
     try {
-      const result = await flow.complete(receivedCallbackUrl);
-      if (completion !== attempt.current) return;
-      if (result.ok) done(flow.server);
-      else setSignIn({ phase: "failed", url: automatic ? null : url, message: result.message });
-    } finally {
+      result = await flow.complete(receivedCallbackUrl);
+    } catch (error) {
       if (completion === attempt.current) finishing.current = false;
+      throw error;
     }
+    if (completion !== attempt.current) return;
+    finishing.current = false;
+    if (result.ok) done(flow.server);
+    else setSignIn({ phase: "failed", url: automatic ? null : url, message: result.message });
   };
   const listenForCallback = async (
     flow: NonNullable<typeof options>,
