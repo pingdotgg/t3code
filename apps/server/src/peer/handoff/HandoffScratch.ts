@@ -14,9 +14,17 @@ const tooLarge = new ThreadHandoffError({
   message: "The No project folder exceeds the move limit of 50 MiB or 10,000 entries.",
 });
 
+const invalidName = (name: string) =>
+  !name ||
+  name === "." ||
+  name === ".." ||
+  name.toLowerCase() === ".git" ||
+  name.includes("\\") ||
+  name.includes(":");
+
 const unsupported = new ThreadHandoffError({
   reason: "refused",
-  message: "A No project move cannot include Git repositories, links or special files.",
+  message: "A No project move cannot include links or special files.",
 });
 
 export const pack = Effect.fn("HandoffScratch.pack")(
@@ -61,9 +69,13 @@ export const pack = Effect.fn("HandoffScratch.pack")(
           name.startsWith(".env.")
         )
           continue;
-        if (name.toLowerCase() === ".git" || (!directory && type !== "File")) {
-          return yield* unsupported;
+        if (invalidName(name)) {
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: `Cannot move "${relative}". No project moves exclude Git repositories and names with colons or backslashes.`,
+          });
         }
+        if (!directory && type !== "File") return yield* unsupported;
         if (directory) pending.push({ dir: relative, rules: ignored });
         else bytes += Number((yield* fs.lstat(path.join(folder, relative))).size);
         if (bytes > MAX_HANDOFF_BUNDLE_BYTES || paths.length > MAX_ENTRIES) return yield* tooLarge;
@@ -117,7 +129,7 @@ export const pack = Effect.fn("HandoffScratch.pack")(
 );
 
 export const unpack = Effect.fn("HandoffScratch.unpack")(function* (file: string, cwd: string) {
-  let entries = 0;
+  const paths = new Set<string>();
   let bytes = 0;
   let refused = false;
   const invalid = new OrchestratorMcpFailure({
@@ -135,29 +147,25 @@ export const unpack = Effect.fn("HandoffScratch.unpack")(function* (file: string
       cwd,
       strict: true,
       preserveOwner: false,
+      keep: true,
       zstd: false,
       brotli: false,
       filter: (name, entry) => {
         const relative = name.replace(/^\.\//, "").replace(/\/$/, "");
         if (name === "./" && "type" in entry && entry.type === "Directory") return false;
         bytes += entry.size;
-        entries++;
         if (
           !("type" in entry) ||
           (entry.type !== "File" && entry.type !== "Directory") ||
           ((entry.mode ?? 0) & 0o7000) !== 0 ||
-          relative.includes("\\") ||
-          relative.includes(":") ||
-          relative
-            .split("/")
-            .some(
-              (part) => !part || part === "." || part === ".." || part.toLowerCase() === ".git",
-            ) ||
-          entries > MAX_ENTRIES ||
+          relative.split("/").some(invalidName) ||
+          paths.has(relative) ||
+          paths.size >= MAX_ENTRIES ||
           bytes > MAX_HANDOFF_BUNDLE_BYTES
         ) {
           refused = true;
         }
+        if (!refused) paths.add(relative);
         return !refused;
       },
     });
@@ -166,4 +174,18 @@ export const unpack = Effect.fn("HandoffScratch.unpack")(function* (file: string
     extractor.end(Buffer.from(archive.buffer, archive.byteOffset, archive.byteLength));
   });
   if (refused) return yield* invalid;
+  // The destination filesystem decides which names collide. Every archived entry must survive.
+  const written = yield* fs
+    .readDirectory(cwd, { recursive: true })
+    .pipe(Effect.mapError(() => invalid));
+  if (
+    written.length !== paths.size ||
+    written.some((name) => !paths.has(name.replaceAll("\\", "/")))
+  ) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message:
+        "The destination cannot preserve all file names in this folder. Check for names that differ only by case.",
+    });
+  }
 });
