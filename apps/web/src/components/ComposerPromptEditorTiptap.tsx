@@ -116,6 +116,7 @@ import {
   splitOrLiftListItem,
   surroundSelectionWithMark,
   stepCaretAcrossStyledEdge,
+  taskMarkerAttrs,
   type IsKnownModel,
   type RichDocMap,
   type RichRun,
@@ -869,10 +870,9 @@ const bulletToTaskInputRule = new InputRule({
     const item = $from.node(-1);
     if ($from.parent.type.name !== "paragraph" || item?.type.name !== "listItem") return null;
     if (!["-", "*", "+"].includes((item.attrs as { marker?: string }).marker ?? "")) return null;
-    const checked = (match[1] ?? " ").toLowerCase() === "x";
     chain()
       .command(({ tr }) => {
-        convertBulletItemToTask(tr, range.from, range.to, checked);
+        convertBulletItemToTask(tr, range.from, range.to, match[1]);
         return true;
       })
       .run();
@@ -884,7 +884,7 @@ function taskInputRule(type: NodeType): InputRule {
   const rule = wrappingInputRule({
     find: /^- \[([ xX])\] $/,
     type,
-    getAttributes: (match) => ({ checked: match[1]?.toLowerCase() === "x" }),
+    getAttributes: (match) => taskMarkerAttrs(match[1]),
   });
   return new InputRule({
     find: rule.find,

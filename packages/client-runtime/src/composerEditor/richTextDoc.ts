@@ -615,6 +615,12 @@ interface TaskLinePrefix {
   contentSpace: string;
 }
 
+export function taskMarkerAttrs(
+  marker: string | undefined,
+): Pick<TaskLinePrefix, "checked" | "checkedMarker"> {
+  return { checked: marker?.toLowerCase() === "x", checkedMarker: marker === "X" ? "X" : "x" };
+}
+
 function parseTaskPrefix(head: string): { prefix: TaskLinePrefix; markerLength: number } | null {
   const match = head.match(/^([ \t]*)-([ \t]+)\[([ xX])\]([ \t]*)/);
   if (!match) return null;
@@ -623,8 +629,7 @@ function parseTaskPrefix(head: string): { prefix: TaskLinePrefix; markerLength: 
   return {
     prefix: {
       indent: match[1] ?? "",
-      checked: match[3] !== " ",
-      checkedMarker: match[3] === "X" ? "X" : "x",
+      ...taskMarkerAttrs(match[3]),
       markerSpace: match[2]!,
       contentSpace: match[4]!,
     },
@@ -1664,7 +1669,7 @@ export function convertBulletItemToTask(
   tr: Transaction,
   from: number,
   to: number,
-  checked: boolean,
+  marker: string | undefined,
 ): void {
   tr.delete(from, to);
   const $pos = tr.doc.resolve(from);
@@ -1681,7 +1686,7 @@ export function convertBulletItemToTask(
   const markerSpace =
     typeof item.attrs.space === "string" && item.attrs.space ? item.attrs.space : " ";
   const task = schema.nodes.taskItem!.create(
-    { checked, indent: item.attrs.indent, markerSpace },
+    { ...taskMarkerAttrs(marker), indent: item.attrs.indent, markerSpace },
     item.content,
   );
   const lists = [
