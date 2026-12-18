@@ -309,4 +309,111 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["completed", "completed", "cancelled"]),
     );
   });
+
+  describe("a tool's message never answers a pending question", () => {
+    const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+    const questions = [{ id: "color", header: "Color", question: "Which color?", options: [] }];
+    const askAndEnd = (t: ReturnType<typeof Thread.ref>) => [
+      Story.emit(Provider.userInputRequest(t, { id: "q", responseMode: "message", questions })),
+      Story.emit(Provider.turnCompleted(t)),
+    ];
+    const questionStatus = (t: ReturnType<typeof Thread.ref>, status: string) =>
+      Story.projection(t, (p) => {
+        assert.equal(p.runtimeRequests.find((request) => request.id === "q")?.status, status);
+      });
+
+    it.effect("queues a tool's send until the question is cancelled, then runs it", () => {
+      const story = Story.make({ name: "tool-send-waits-on-question" });
+      const t1 = Thread.ref("tool-send-waits-on-question");
+      return story(
+        Story.runningTurn(t1, "ask"),
+        ...askAndEnd(t1),
+        Story.when(Thread.send(t1, "tool nudge", agent)),
+        Story.runs(t1, ["completed", "queued"]),
+        questionStatus(t1, "pending"),
+
+        Story.when(Thread.respond(t1, "q", { decision: "cancel" })),
+        Story.turnStarts(t1, /tool nudge$/),
+        Story.runs(t1, ["completed", "running"]),
+      );
+    });
+
+    it.effect("holds a tool's queued message when a question opens before it starts", () => {
+      const story = Story.make({ name: "tool-queued-question-opens" });
+      const t1 = Thread.ref("tool-queued-question-opens");
+      return story(
+        Story.runningTurn(t1, "work"),
+        Story.when(Thread.queue(t1, "tool follow-up", agent)),
+        ...askAndEnd(t1),
+        Story.runs(t1, ["completed", "queued"]),
+        questionStatus(t1, "pending"),
+
+        // A person's answer still answers, and the tool's message runs after it as its own turn.
+        Story.when(Thread.respond(t1, "q", { answers: { color: "blue" } })),
+        Story.turnStarts(t1, "Which color?\nblue"),
+        questionStatus(t1, "resolved"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /tool follow-up$/),
+        Story.runs(t1, ["completed", "completed", "running"]),
+      );
+    });
+
+    it.effect(
+      "refuses to promote a tool's message to Steer while a live question is pending",
+      () => {
+        const story = Story.make({ name: "tool-promote-live-question" });
+        const t1 = Thread.ref("tool-promote-live-question");
+        return story(
+          Story.runningTurn(t1, "ask"),
+          Story.emit(Provider.userInputRequest(t1, { id: "q" })),
+          Story.when(Thread.queue(t1, "tool first", agent)),
+          Story.when(Thread.queue(t1, "tool second", agent)),
+          Story.when(Thread.promoteQueued(t1, 0)),
+          Story.rejected("OrchestratorDispatchError", /waits until the thread's question/),
+          Story.runs(t1, ["running", "queued", "queued"]),
+          questionStatus(t1, "pending"),
+
+          Story.when(Thread.respond(t1, "q", { answers: { color: "blue" } })),
+          Story.call(Provider.respondToRuntimeRequest, { threadId: t1 }),
+          Story.succeed(Provider.respondToRuntimeRequest),
+          Story.emit(Provider.turnCompleted(t1)),
+          Story.turnStarts(t1, /tool first$/),
+          Story.emit(Provider.turnCompleted(t1)),
+          Story.turnStarts(t1, /tool second$/),
+          Story.runs(t1, ["completed", "completed", "running"]),
+        );
+      },
+    );
+
+    it.effect(
+      "holds a person's and an agent's scheduled prompts until the question resolves",
+      () => {
+        const story = Story.make({ name: "scheduled-prompts-wait-on-question" });
+        const t1 = Thread.ref("scheduled-prompts-wait-on-question");
+        return story(
+          Story.runningTurn(t1, "ask"),
+          ...askAndEnd(t1),
+          Story.when(
+            Thread.send(t1, "person schedule", {
+              scheduledTaskId: ScheduledTaskId.make("task:person"),
+            }),
+          ),
+          Story.when(
+            Thread.send(t1, "agent schedule", {
+              ...agent,
+              scheduledTaskId: ScheduledTaskId.make("task:agent"),
+            }),
+          ),
+          Story.runs(t1, ["completed", "queued", "queued"]),
+          questionStatus(t1, "pending"),
+
+          Story.when(Thread.respond(t1, "q", { decision: "cancel" })),
+          Story.turnStarts(t1, /person schedule$/),
+          Story.emit(Provider.turnCompleted(t1)),
+          Story.turnStarts(t1, /agent schedule$/),
+          Story.runs(t1, ["completed", "completed", "running"]),
+        );
+      },
+    );
+  });
 });

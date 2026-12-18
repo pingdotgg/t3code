@@ -326,7 +326,7 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
   ),
 );
 
-it.effect("send answers the question a thread waits on instead of queuing behind it", () =>
+it.effect("send queues behind the question a thread waits on and never answers it", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -339,91 +339,31 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       }),
     });
     const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
-    let questions: ReadonlyArray<Record<string, unknown>> = [];
-    const withSession = provideToolSession((tool, args) => {
-      calls.push({ tool, args });
-      if (tool !== "t3_pending_request") return Effect.die(`unexpected ${tool} call`);
-      const action = (args as { readonly action: string }).action;
-      return Effect.succeed({
-        structuredContent:
-          action === "list"
-            ? { requestIds: ["request-1"] }
-            : action === "read"
-              ? { requestId: "request-1", questions }
-              : { sequence: 7 },
-      });
-    });
-    const send = (message: string) =>
-      Command.runWith(threadCommand, { version: "0.0.0" })([
-        "send",
-        threadId,
-        message,
-        "--base-dir",
-        baseDir,
-      ]).pipe(withSession);
-    const fixed = {
-      id: "color",
-      allowCustomAnswer: false,
-      options: [
-        { label: "Blue", value: "blue" },
-        { label: '" blue "', value: " blue " },
-      ],
-    };
-    for (const { question, message, answer } of [
-      { question: { id: "color", options: [] }, message: " blue ", answer: " blue " },
-      { question: fixed, message: "Blue", answer: "blue" },
-      // Provider values that differ only in whitespace stay distinct.
-      { question: fixed, message: " blue ", answer: " blue " },
-      { question: { ...fixed, multiSelect: true }, message: "blue", answer: ["blue"] },
-      {
-        question: { ...fixed, multiSelect: true, allowCustomAnswer: true },
-        message: "Blue",
-        answer: ["blue"],
-      },
-    ]) {
-      questions = [question];
-      yield* send(message);
-      assert.deepStrictEqual(calls.at(-1)?.args, {
-        action: "respond",
-        threadId,
-        requestId: "request-1",
-        answers: { color: answer },
-      });
-    }
-    assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
-
-    const unanswered = `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`;
-    for (const { pending, message, detail } of [
-      {
-        pending: [
-          { id: "color", options: [] },
-          { id: "size", options: [] },
-        ],
-        message: "blue",
-        detail: `Thread ${threadId} is waiting on 2 questions. Answer them in T3 Code.`,
-      },
-      { pending: [fixed], message: "red", detail: unanswered },
-      { pending: [fixed], message: "blue ", detail: unanswered },
-      {
-        pending: [{ ...fixed, multiSelect: true, minSelections: 2 }],
-        message: "blue",
-        detail: unanswered,
-      },
-      {
-        pending: [{ ...fixed, multiSelect: true, minSelections: 2, allowCustomAnswer: true }],
-        message: "blue",
-        detail: unanswered,
-      },
-    ]) {
-      questions = pending;
-      const error = yield* Effect.flip(send(message));
-      assert.strictEqual(error.message, detail);
-      assert.deepStrictEqual(calls.at(-1)?.args, {
-        action: "read",
-        threadId,
-        requestId: "request-1",
-      });
-    }
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "send",
+      threadId,
+      "blue",
+      "--base-dir",
+      baseDir,
+    ]).pipe(
+      provideToolSession((tool, args) => {
+        calls.push({ tool, args });
+        if (tool !== "t3_thread_send") return Effect.die(`unexpected ${tool} call`);
+        return Effect.succeed({
+          structuredContent: {
+            threadId,
+            messageId: "message-1",
+            runId: "run-2",
+            status: "queued",
+            delivery: "queued",
+          },
+        });
+      }),
+    );
+    assert.deepStrictEqual(calls, [
+      { tool: "t3_thread_send", args: { threadId, message: "blue", mode: "queue" } },
+    ]);
+    assert.strictEqual((yield* TestConsole.logLines).at(-1), "Queued.");
   }).pipe(
     Effect.scoped,
     Effect.provide(

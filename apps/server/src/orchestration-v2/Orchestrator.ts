@@ -1215,6 +1215,30 @@ function nextQueuedRun(
   );
 }
 
+/**
+ * A tool's, agent's or schedule's message never answers a pending question; it waits until the
+ * question is resolved. A provider's own wake already ran in its CLI, so it is not held.
+ */
+function waitsOnQuestion(
+  sender: Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "creationSource" | "scheduledTaskId"
+  >,
+  projection: Pick<OrchestrationV2ThreadProjection, "runtimeRequests">,
+): boolean {
+  return (
+    (sender.creationSource === "mcp" ||
+      sender.scheduledTaskId !== undefined ||
+      (sender.createdBy === "agent" && sender.creationSource !== "provider")) &&
+    projection.runtimeRequests.some(
+      (request) =>
+        request.status === "pending" &&
+        request.kind === "user_input" &&
+        request.responseCapability.type !== "not_resumable",
+    )
+  );
+}
+
 // Delegated completions, monitor notifications and queued messages that name no model never choose a
 // model, so a queued one runs on the thread's current pick rather than the one frozen at queue time.
 function followsCurrentConversation(
@@ -2931,6 +2955,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
+      // Resolving the question starts the queue again.
+      if (queuedMessage !== undefined && waitsOnQuestion(queuedMessage, projection)) return;
       const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
       const queuedRun = {
         ...storedQueuedRun,
@@ -8813,6 +8839,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "queue_after_active" };
     }
+    // Continuations and idle compaction keep their own rules for pending questions.
+    const heldByQuestion =
+      continuedRunId === undefined &&
+      command.steerFollowUpOfRunId === undefined &&
+      command.idleCompaction === undefined &&
+      waitsOnQuestion(command, projection);
+    if (heldByQuestion) {
+      dispatchMode = { type: "queue_after_active" };
+    }
     let queuedRunStop:
       | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue?: true }
       | undefined;
@@ -9178,7 +9213,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource;
+    const queueBehindRun =
+      activeRun ??
+      worktreeMissingRun ??
+      steerFollowUpSource ??
+      (heldByQuestion ? (latestRun ?? undefined) : undefined);
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -13768,6 +13807,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: "Automatic completion deliveries cannot be promoted to Steer.",
+      });
+    }
+    if (waitsOnQuestion(queuedMessage, projection)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This message waits until the thread's question is answered.",
       });
     }
 
@@ -19263,6 +19309,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
+      command.type === "runtime-request.respond" ||
+      command.type === "thread.user-input.dismiss" ||
       (command.type === "thread.handoff.update" &&
         command.expected === "pending" &&
         (command.handoff === null || command.handoff.state === "failed"))

@@ -692,27 +692,32 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
-  it.effect(
-    "[PR #52085] refuses an agent steer into a turn waiting on a live user question",
-    () => {
-      const t1 = Thread.ref("no-agent-steer-on-question");
-      return story(
-        Story.runningTurn(t1, "ask user"),
-        Story.emit(Provider.userInputRequest(t1, { id: "q-live" })),
+  it.effect("an agent's message waits behind a live question and runs once it is answered", () => {
+    const t1 = Thread.ref("agent-send-waits-on-question");
+    const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
+    return story(
+      Story.runningTurn(t1, "ask user"),
+      Story.emit(Provider.userInputRequest(t1, { id: "q-live" })),
 
-        Story.when(
-          Thread.steer(t1, "agent nudge", {
-            createdBy: "agent",
-            creationSource: "mcp",
-          }),
-        ),
-        Story.rejected("OrchestratorSteerBlockedByQuestionError"),
+      Story.when(Thread.steer(t1, "agent nudge", agent)),
+      Story.when(Thread.restart(t1, "agent restart", agent)),
+      Story.runs(t1, ["running", "queued", "queued"]),
+      Story.projection(t1, (p) => {
+        assert.equal(p.runtimeRequests[0]?.status, "pending");
+      }),
 
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["completed"]),
-      );
-    },
-  );
+      Story.when(Thread.respond(t1, "q-live", { answers: { color: "blue" } })),
+      Story.call(Provider.respondToRuntimeRequest, {
+        threadId: t1,
+        requestId: RuntimeRequestId.make("q-live"),
+        answers: { color: "blue" },
+      }),
+      Story.succeed(Provider.respondToRuntimeRequest),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /agent nudge$/),
+      Story.runs(t1, ["completed", "running", "queued"]),
+    );
+  });
 
   it.effect(
     "[#32891] starts a restart_active as a fresh run when the target turn finishes before interrupt",

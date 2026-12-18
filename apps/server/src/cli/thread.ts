@@ -11,7 +11,6 @@ import {
   OrchestratorMcpThreadWaitResult,
   ProjectId,
   RunId,
-  RuntimeRequestId,
   ThreadId,
   TrimmedNonEmptyString,
   type OrchestratorMcpThreadDetail,
@@ -1162,97 +1161,6 @@ const threadStartCommand = Command.make("start", {
   ),
 );
 
-const PendingRequestList = Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) });
-const PendingQuestions = Schema.Struct({
-  requestId: RuntimeRequestId,
-  questions: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      options: Schema.Array(
-        Schema.Struct({ label: Schema.String, value: Schema.optional(Schema.String) }),
-      ),
-      multiSelect: Schema.optional(Schema.Boolean),
-      minSelections: Schema.optional(Schema.Number),
-      allowCustomAnswer: Schema.optional(Schema.Boolean),
-    }),
-  ),
-});
-const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
-
-/**
- * A fixed choice or checkbox named by the message, or the original text when custom answers
- * are allowed. A checkbox must be sent as a list so ACP forms don't treat it as "Other".
- */
-function messageAnswer(
-  question: (typeof PendingQuestions.Type)["questions"][number],
-  message: string,
-) {
-  if (question.multiSelect === true && (question.minSelections ?? 1) > 1) return null;
-  const allowsCustomAnswer = question.allowCustomAnswer !== false;
-  if (allowsCustomAnswer && question.multiSelect !== true) return message;
-  const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
-  // Provider values are exact: two options can differ only in whitespace.
-  const exact = options.some(({ value }) => value === message);
-  const text = message.trim();
-  const named = exact
-    ? [message]
-    : [
-        ...new Set(
-          options
-            .filter(({ label, value }) => label.trim() === text || value.trim() === text)
-            .map(({ value }) => value),
-        ),
-      ];
-  const [value, ...others] = named;
-  if (value === undefined || others.length > 0) return allowsCustomAnswer ? message : null;
-  return question.multiSelect === true ? [value] : value;
-}
-
-/**
- * A run waiting on a question never reaches a message queued behind it, so the
- * message answers the question instead, as the app's composer does.
- */
-const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(function* (
-  tools: ThreadTools,
-  threadId: ThreadId,
-  message: string,
-) {
-  const { requestIds } = yield* tools.call(
-    "t3_pending_request",
-    { action: "list", threadId },
-    PendingRequestList,
-  );
-  const [requestId, ...others] = requestIds;
-  if (requestId === undefined) return null;
-  if (others.length > 0) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on ${requestIds.length} questions. Answer them in T3 Code.`,
-    });
-  }
-  const { questions } = yield* tools.call(
-    "t3_pending_request",
-    { action: "read", threadId, requestId },
-    PendingQuestions,
-  );
-  if (questions.length > 1) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in T3 Code.`,
-    });
-  }
-  const answers = questions.map((question) => [question.id, messageAnswer(question, message)]);
-  if (answers.some(([, answer]) => answer === null)) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`,
-    });
-  }
-  yield* tools.call(
-    "t3_pending_request",
-    { action: "respond", threadId, requestId, answers: Object.fromEntries(answers) },
-    PendingRequestAnswered,
-  );
-  return requestId;
-});
-
 const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
   thread: threadArgument,
@@ -1262,7 +1170,7 @@ const threadSendCommand = Command.make("send", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted. A thread waiting on a question gets it as the answer.",
+    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted. A thread waiting on a question keeps it queued until the question is answered in T3 Code.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1274,23 +1182,6 @@ const threadSendCommand = Command.make("send", {
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-          const requestId = yield* answerPendingQuestion(tools, threadId, message);
-          if (requestId !== null) {
-            if (flags.wait) {
-              const { thread } = yield* tools.call(
-                "t3_thread_read",
-                { threadId, limit: 1, runLimit: 1 },
-                OrchestratorMcpThreadReadResult,
-              );
-              const runId = thread.activeRunId ?? thread.latestRunId;
-              if (runId !== null) {
-                return yield* finishRun(tools, { threadId, runId, json: flags.json, followWakes });
-              }
-            }
-            return yield* flags.json
-              ? printJson({ threadId, requestId, delivery: "answered" })
-              : Console.log("Answered.");
-          }
           const sent = yield* tools.call(
             "t3_thread_send",
             { threadId, message, mode: "queue", ...output },
