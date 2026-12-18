@@ -1021,10 +1021,22 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         ...(input.mcp
           ? { mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
           : {}),
-        autoWorktree: input.autoWorktree,
+        ...(input.autoWorktree
+          ? {
+              autoWorktree: {
+                inCheckout: (filePath: string) =>
+                  filePath === "." || filePath === "src/a.ts" || filePath.startsWith("/workspace/"),
+              },
+            }
+          : {}),
         environment: {},
       }).hooks?.PreToolUse ?? [];
-    const decide = (matchers: ReturnType<typeof preToolUse>, toolName: string, agentId?: string) =>
+    const decide = (
+      matchers: ReturnType<typeof preToolUse>,
+      toolName: string,
+      agentId?: string,
+      filePath = "/workspace/a.ts",
+    ) =>
       Promise.all(
         matchers.flatMap((matcher) =>
           matcher.hooks.map((hook) =>
@@ -1032,7 +1044,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
               {
                 hook_event_name: "PreToolUse",
                 tool_name: toolName,
-                tool_input: { file_path: "/workspace/a.ts" },
+                tool_input: { file_path: filePath },
                 tool_use_id: "tool-1",
                 session_id: "native-thread-claude-auto",
                 transcript_path: "/transcript.jsonl",
@@ -1061,6 +1073,12 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     for (const tool of ["Read", "Grep", "Glob", "Bash"]) {
       assert.deepEqual(await decide(gated, tool), [{}]);
     }
+    // Only the checkout is held back: auto-memory and plan files live outside it.
+    assert.include(encodeJsonString(await decide(gated, "Write", undefined, "src/a.ts")), '"deny"');
+    assert.deepEqual(
+      await decide(gated, "Write", undefined, "/home/me/.claude/projects/workspace/memory/a.md"),
+      [{}],
+    );
     const subagent = encodeJsonString(await decide(gated, "Edit", "agent-1"));
     assert.include(subagent, '"deny"');
     assert.notInclude(subagent, "t3_worktree_handoff");

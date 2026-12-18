@@ -15,6 +15,7 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
 import { field, text } from "../unknownField.ts";
+import { isWithinRoot } from "../../workspace/KnownWorkspaces.ts";
 import { shouldPrepareBackgroundCompaction } from "../BackgroundCompaction.ts";
 import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workflowAgentAnswers.ts";
 import {
@@ -2706,16 +2707,22 @@ const subagentInstructions =
 
 const CLAUDE_FILE_EDIT_TOOLS = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
 
+/** The file an edit tool names, or undefined when it names none. */
+const editTarget = (toolInput: unknown) =>
+  text(field(toolInput, "file_path")) ?? text(field(toolInput, "notebook_path"));
+
 /**
- * Refuses file edits in an Auto thread that has not moved to a worktree yet. A hook, unlike
+ * Refuses file edits in the project checkout while an Auto thread has not moved to a worktree yet.
+ * Edits elsewhere, such as Claude's auto-memory or plan files, go through. A hook, unlike
  * canUseTool, also runs in bypassPermissions and for native subagents.
  */
 export const claudeAutoWorktreeEditGate =
-  (handoffAvailable: boolean): HookCallback =>
+  (handoffAvailable: boolean, inCheckout: (filePath: string) => boolean): HookCallback =>
   (hookInput) => {
     if (
       hookInput.hook_event_name !== "PreToolUse" ||
-      !CLAUDE_FILE_EDIT_TOOLS.includes(hookInput.tool_name)
+      !CLAUDE_FILE_EDIT_TOOLS.includes(hookInput.tool_name) ||
+      !inCheckout(editTarget(hookInput.tool_input) ?? ".")
     ) {
       return Promise.resolve({});
     }
@@ -2764,8 +2771,11 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
-  /** Refuse file edits until the thread moves to a worktree (Auto workspace mode). */
-  readonly autoWorktree?: boolean;
+  /**
+   * Auto workspace mode: refuse file edits in the checkout until the thread moves to a worktree.
+   * `inCheckout` takes an edit's path as the tool gave it.
+   */
+  readonly autoWorktree?: { readonly inCheckout: (filePath: string) => boolean };
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -2948,10 +2958,10 @@ export function makeClaudeQueryOptions(input: {
     ...(deviceInstructions ||
     browserInstructions ||
     input.onStop !== undefined ||
-    input.autoWorktree === true
+    input.autoWorktree !== undefined
       ? {
           hooks: {
-            ...(input.autoWorktree === true
+            ...(input.autoWorktree !== undefined
               ? {
                   PreToolUse: [
                     {
@@ -2959,6 +2969,7 @@ export function makeClaudeQueryOptions(input: {
                       hooks: [
                         claudeAutoWorktreeEditGate(
                           input.mcpServers?.[CLAUDE_T3_MCP_SERVER] !== undefined,
+                          input.autoWorktree.inCheckout,
                         ),
                       ],
                     },
@@ -15599,7 +15610,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onUserDialog,
             onElicitation,
             onStop,
-            ...(turnInput.runtimePolicy.autoWorktree === true ? { autoWorktree: true } : {}),
+            ...(turnInput.runtimePolicy.autoWorktree === true
+              ? {
+                  autoWorktree: {
+                    inCheckout: (filePath: string) => {
+                      const checkout = turnInput.runtimePolicy.cwd;
+                      return (
+                        checkout === null ||
+                        isWithinRoot(path, path.resolve(checkout, filePath), path.resolve(checkout))
+                      );
+                    },
+                  },
+                }
+              : {}),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
