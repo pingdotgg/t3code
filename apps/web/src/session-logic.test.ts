@@ -1048,32 +1048,51 @@ describe("native provider presentation in the v2 timeline", () => {
     item,
   });
 
-  it("keeps async answers in the question row, including incrementally appended replies", () => {
+  it("moves the question row to an incrementally appended async answer", () => {
     const requestId = RuntimeRequestId.make("question");
+    const answer = "Use blue for the chart. Keep the legend visible when exporting the report.";
     const question: OrchestrationV2TurnItem = {
       ...base,
       type: "user_input_request",
       requestId,
       questions: [],
-      questionAnswer: { requestId, answers: { color: "Blue" }, attachmentsByQuestionId: {} },
+      questionAnswer: { requestId, answers: { color: answer }, attachmentsByQuestionId: {} },
     };
+    const progress = visible({
+      ...base,
+      id: TurnItemId.make("progress"),
+      type: "assistant_message",
+      messageId: MessageId.make("progress"),
+      text: "Checking the chart.",
+      streaming: false,
+    });
     const reply: OrchestrationV2TurnItem = {
       ...base,
       id: TurnItemId.make("answer"),
       type: "user_message",
       messageId: MessageId.make(`async-answer:${requestId}`),
       inputIntent: "steer",
-      text: "Which color?\nBlue",
+      text: `Which color?\n${answer}`,
+      ordinal: 2,
+      startedAt: DateTime.makeUnsafe("2026-09-04T12:03:00.000Z"),
       createdBy: "user",
       creationSource: "server",
       attachments: [],
     };
-    const input = { visibleTurnItems: [visible(question)], optimisticMessages: [] };
+    const input = { visibleTurnItems: [visible(question), progress], optimisticMessages: [] };
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
     const nextInput = { ...input, visibleTurnItems: [...input.visibleTurnItems, visible(reply)] };
     const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
     expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(nextInput));
-    expect(next.entries).toHaveLength(1);
+    expect(next.entries).toMatchObject([
+      { kind: "message", id: "progress" },
+      {
+        kind: "work",
+        id: question.id,
+        createdAt: "2026-09-04T12:03:00.000Z",
+        entry: { questionAnswer: question.questionAnswer, projectedItem: { item: { ordinal: 2 } } },
+      },
+    ]);
     const replyFirst = { ...input, visibleTurnItems: [visible(reply)] };
     const replyProjection = deriveTimelineEntriesFromVisibleTurnItemsWithState(replyFirst);
     const questionAfterReply = {
@@ -1085,10 +1104,6 @@ describe("native provider presentation in the v2 timeline", () => {
         .entries,
     ).toEqual(deriveTimelineEntriesFromVisibleTurnItems(questionAfterReply));
 
-    expect(next.entries[0]).toMatchObject({
-      kind: "work",
-      entry: { questionAnswer: question.questionAnswer },
-    });
     expect(
       deriveTimelineEntriesFromVisibleTurnItems({ ...input, visibleTurnItems: [visible(reply)] })[0]
         ?.kind,

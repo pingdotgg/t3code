@@ -19,7 +19,12 @@ import {
   waitingOnSubagentsLabel,
 } from "../state/subagentRuntime.ts";
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
-import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
+import {
+  getQuestionAnswerHistory,
+  getQuestionTextPreview,
+  projectQuestionAnswers,
+  turnFoldReplies,
+} from "./userInput.ts";
 import {
   turnItemDetailRevision,
   turnItemHasDetail,
@@ -1689,13 +1694,15 @@ function deriveFeedFoldRetainedAssistantIds(
   const retained = new Set<string>();
   for (const group of groupsByRunId.values()) {
     if (feedRunGroupIsStreaming(group)) continue;
-    const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
-    const replies: TurnFoldReplyEntry[] = [];
-    for (let index = 0; index <= group.entries.length; index += 1) {
-      if (steerIndexes.has(index)) replies.push({ kind: "steer" });
-      const entry = group.entries[index];
-      if (entry !== undefined) replies.push(...feedEntryToTurnFoldReplyEntries(entry));
-    }
+    const replies = turnFoldReplies(
+      group,
+      feedEntryToTurnFoldReplyEntries,
+      (entry, part) =>
+        entry.type === "activity-group"
+          ? entry.activities[part]?.projectedItem.item.ordinal
+          : feedEntryHistoryEndOrdinal(entry),
+      (entry) => (entry.type === "activity-group" ? entry.activities[0]?.projectedItem : undefined),
+    );
     for (const id of selectRetainedTurnFoldAssistantIds(replies)) retained.add(id);
   }
   return retained;
@@ -3291,7 +3298,10 @@ interface ThreadFeedBuild {
   readonly locale: string | undefined;
   readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined;
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
-  readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
+  readonly answerPairs: ReadonlyMap<
+    OrchestrationV2ProjectedTurnItem,
+    OrchestrationV2ProjectedTurnItem
+  >;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   /** Grouping is empty before `row`: the rows before it produced `feed.slice(0, feedLength)`. */
@@ -3413,8 +3423,7 @@ export function buildThreadFeed(
   };
   // Thread-wide facts that change rows anywhere in the feed. A cached prefix
   // is reused only while these match the build that produced it.
-  // An answer that started a later run stays a normal message at that run's position.
-  const foldedAnswerRunIdByMessageId = new Map<string, RunId | null>();
+  const answers = projectQuestionAnswers(visibleTurnItems);
   const delegatedChildrenByRun = new Map<RunId, Set<string>>();
   // A stopped compaction's own row already says it stopped. A `/compact` run stopped
   // before its provider started has no such row, so it keeps the interrupted one.
@@ -3422,9 +3431,7 @@ export function buildThreadFeed(
   const compactedRunIds = new Set<RunId>();
   for (let i = 0; i < visibleTurnItems.length; i += 1) {
     const item = visibleTurnItems[i]!.item;
-    if (item.type === "user_input_request" && item.questionAnswer) {
-      foldedAnswerRunIdByMessageId.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
-    } else if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
+    if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
       const children = delegatedChildrenByRun.get(item.runId);
       if (children !== undefined) children.add(item.subagentId);
       else delegatedChildrenByRun.set(item.runId, new Set([item.subagentId]));
@@ -3447,7 +3454,7 @@ export function buildThreadFeed(
     previous.locale === locale &&
     previous.attempts === options?.attempts &&
     previous.nodes === options?.nodes &&
-    mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
+    mapsEqual(previous.answerPairs, answers.pairs) &&
     setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
   ) {
     const firstChanged =
@@ -3467,7 +3474,8 @@ export function buildThreadFeed(
   const entries: RawThreadFeedEntry[] = [];
   const entryRows: number[] = [];
   for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
-    const row: ThreadHistoryRow = visibleTurnItems[index]!;
+    const row: ThreadHistoryRow | null = answers.project(visibleTurnItems[index]!);
+    if (!row) continue;
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork && !row.workAnchorId) continue;
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
@@ -3476,11 +3484,6 @@ export function buildThreadFeed(
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
       item.status === "pending"
-    )
-      continue;
-    if (
-      item.type === "user_message" &&
-      foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
     )
       continue;
     if (
@@ -3647,7 +3650,7 @@ export function buildThreadFeed(
     return entry;
   };
   if (anchoredMessages.length > 0) {
-    const retainedMessageIds = new Set(foldedAnswerRunIdByMessageId.keys());
+    const retainedMessageIds = new Set(answers.questions.keys());
     for (const entry of entries) {
       if (entry.type === "message") retainedMessageIds.add(entry.id);
     }
@@ -3685,7 +3688,7 @@ export function buildThreadFeed(
             locale,
             attempts: options?.attempts,
             nodes: options?.nodes,
-            foldedAnswerRunIdByMessageId,
+            answerPairs: answers.pairs,
             delegatedChildrenByRun,
             feed,
             restarts,
