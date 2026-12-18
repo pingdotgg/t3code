@@ -414,74 +414,6 @@ describe("Spec: Delegated Completion Delivery", () => {
   );
 
   it.effect(
-    "retries a delegated completion wake once after a transient start failure without false delivery",
-    () => {
-      const parent = Thread.ref("wake-retry-parent");
-      const child = Thread.ref("wake-retry-child");
-      return story(
-        Story.runningTurn(parent, "delegate work"),
-        Story.when(Thread.delegate(parent, "run task", { as: child, completionWake: "always" })),
-        Story.turnStarts(child, /run task/),
-        Story.emit(Provider.turnCompleted(parent)),
-
-        Story.emit(Provider.assistantMessage(child, "TRANSIENT_WAKE_RESULT")),
-        Story.emit(Provider.turnCompleted(child)),
-
-        // First wake fails before prompt reaches the provider -> must not be falsely marked delivered.
-        Story.call(Provider.startTurn, { threadId: parent, text: /TRANSIENT_WAKE_RESULT/ }),
-        Story.fail(Provider.startTurn, Provider.startError("transient start failure")),
-
-        // Bounded retry wakes the parent and delivers the result.
-        Story.turnStarts(parent, /TRANSIENT_WAKE_RESULT/),
-        Story.emit(Provider.turnCompleted(parent)),
-
-        Story.runs(parent, ["completed", "failed", "completed"]),
-        Story.projection(parent, (p) => {
-          assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
-        }),
-      );
-    },
-  );
-
-  it.effect(
-    "stops retrying a repeatedly failing delegated wake without falsely marking it delivered",
-    () => {
-      const parent = Thread.ref("wake-bounded-parent");
-      const child = Thread.ref("wake-bounded-child");
-      return story(
-        Story.runningTurn(parent, "delegate work"),
-        Story.when(Thread.delegate(parent, "run task", { as: child, completionWake: "always" })),
-        Story.turnStarts(child, /run task/),
-        Story.emit(Provider.turnCompleted(parent)),
-
-        Story.emit(Provider.assistantMessage(child, "BOUNDED_RETRY_RESULT")),
-        Story.emit(Provider.turnCompleted(child)),
-
-        // Attempt 1 fails before prompt delivery -> triggers 1 bounded retry.
-        Story.call(Provider.startTurn, { threadId: parent, text: /BOUNDED_RETRY_RESULT/ }),
-        Story.fail(
-          Provider.startTurn,
-          Provider.startError("prompt refused", { refusedBeforePrompt: true }),
-        ),
-
-        // Attempt 2 also fails before prompt delivery -> stops retrying, surfaces failure, stays pending.
-        Story.call(Provider.startTurn, { threadId: parent, text: /BOUNDED_RETRY_RESULT/ }),
-        Story.fail(
-          Provider.startTurn,
-          Provider.startError("prompt refused", { refusedBeforePrompt: true }),
-        ),
-
-        Story.runs(parent, ["completed", "failed", "failed"]),
-        Story.projection(parent, (p) => {
-          assert.equal(p.subagents[0]?.completionDelivery?.state, "pending");
-          assert.isNull(p.runs[0]?.delegatedCompletion?.delivery ?? null);
-          assert.isTrue(p.turnItems.some((item) => item.type === "error"));
-        }),
-      );
-    },
-  );
-
-  it.effect(
     "does not retry or falsely acknowledge a permanent refusal before prompt delivery",
     () => {
       const parent = Thread.ref("wake-perm-parent");
@@ -960,6 +892,48 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
   );
 
   it.effect(
+    "retries a delegated completion wake after backoff when the delivery run fails before its prompt lands",
+    () => {
+      const parent = Thread.ref("wake-retry-parent");
+      const child = Thread.ref("wake-retry-child");
+      const startStory = Story.make({ name: "delegated-wake-start-retry" });
+      return startStory(
+        Story.runningTurn(parent, "Delegate work"),
+        Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /Run checks/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        // First wake run fails before the provider accepts the prompt.
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
+
+        // Still claimed (not falsely marked delivered) while waiting for backoff.
+        Story.runs(parent, ["completed", "failed"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.completionDelivery?.state, "claimed");
+        }),
+
+        // After 5s backoff, the retry wake starts and delivers the child result.
+        Story.advance("5 seconds"),
+        Story.turnStarts(parent, /CHECKS_PASSED/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.runs(parent, ["completed", "failed", "completed"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "does not resume a delegated child whose task was disposed before a server restart",
     () => {
       const parent = Thread.ref("disposed-restart-parent");
@@ -978,6 +952,87 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.runs(parent, ["completed"]),
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[0]?.completionDelivery?.state, "disposed");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "stops retrying a delegated completion wake after the retry budget is exhausted",
+    () => {
+      const parent = Thread.ref("wake-retry-cap-parent");
+      const child = Thread.ref("wake-retry-cap-child");
+      const capStory = Story.make({ name: "delegated-wake-start-retry-cap" });
+      return capStory(
+        Story.runningTurn(parent, "Delegate work"),
+        Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /Run checks/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        // Attempt 1 fails -> 5s backoff.
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("transient failure 1", { refusedBeforePrompt: true }),
+        ),
+        Story.advance("5 seconds"),
+
+        // Attempt 2 fails -> 30s backoff.
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("transient failure 2", { refusedBeforePrompt: true }),
+        ),
+        Story.advance("30 seconds"),
+
+        // Attempt 3 fails -> budget exhausted, no further retry.
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("transient failure 3", { refusedBeforePrompt: true }),
+        ),
+        Story.advance("10 minutes"),
+
+        Story.runs(parent, ["completed", "failed", "failed", "failed"]),
+        // TruCode keeps a result the parent never saw pending, with the failure surfaced.
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.completionDelivery?.state, "pending");
+          assert.isNull(p.runs[0]?.delegatedCompletion?.delivery ?? null);
+          assert.isTrue(p.turnItems.some((item) => item.type === "error"));
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "does not retry a delegated completion wake that failed after the provider accepted its prompt",
+    () => {
+      const parent = Thread.ref("wake-delivered-fail-parent");
+      const child = Thread.ref("wake-delivered-fail-child");
+      const deliveredFailStory = Story.make({ name: "delegated-wake-delivered-fail" });
+      return deliveredFailStory(
+        Story.runningTurn(parent, "Delegate work"),
+        Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /Run checks/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        Story.turnStarts(parent, /CHECKS_PASSED/),
+        Story.emit(Provider.turnFailed(parent, { message: "mid-turn provider failure" })),
+        Story.advance("1 minute"),
+
+        Story.runs(parent, ["completed", "failed"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.completionDelivery?.state, "delivered");
         }),
       );
     },

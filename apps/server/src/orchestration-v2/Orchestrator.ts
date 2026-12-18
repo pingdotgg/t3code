@@ -187,6 +187,7 @@ import {
   cancelledBeforeStart,
   continuationFailedBeforePrompt,
   continuationStartRetryDelayMs,
+  delegatedDeliveryStartRetry,
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
@@ -2466,7 +2467,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const offerDelegatedCompletionDelivery =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
-    Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId) {
+    Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId, delayMs?: number) {
       const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
         runIds: [parentRunId],
       });
@@ -2516,6 +2517,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         driver: providerThread.driver,
         detail: null,
         delivery: "message_text",
+        ...(delayMs === undefined ? {} : { delayMs }),
         delegatedCompletion: {
           parentRunId,
           generation: delivery.generation,
@@ -4775,7 +4777,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
       activeProviderThreadId: null,
-      pullRequests: [],
+      pullRequests:
+        command.reviewPullRequest === undefined
+          ? []
+          : [
+              {
+                ...command.reviewPullRequest,
+                source: "agent",
+                reviewTarget: true,
+                linkedAt: DateTime.formatIso(now),
+                snapshot: null,
+                stack: null,
+              },
+            ],
       ...(command.linkOrigin === undefined ? {} : { linkOrigin: command.linkOrigin }),
       // Only stamped work names a remote parent, so a client cannot claim one.
       ...(command.linkOrigin === undefined || command.delegatedFrom === undefined
@@ -5678,18 +5692,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       // Detaching ends a started turn, which may never report completion. Only a workspace
       // handoff (compare-and-set or continuation) ends its own caller's turn on purpose.
+      const activeTurnBlocks =
+        command.type === "thread.runtime-mode.set"
+          ? "change the runtime mode"
+          : command.type === "thread.metadata.update" &&
+              command.expectedWorktreePath === undefined &&
+              command.continuation === undefined
+            ? "switch worktrees"
+            : undefined;
+      // A thread can keep another provider's idle session bound; only the active run's own matters.
       if (
-        command.type === "thread.metadata.update" &&
-        command.expectedWorktreePath === undefined &&
-        command.continuation === undefined &&
+        activeTurnBlocks !== undefined &&
         (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
-          (run) => run.status === "starting" || run.status === "running",
+          (run) =>
+            (run.status === "starting" || run.status === "running") &&
+            (command.type !== "thread.runtime-mode.set" ||
+              liveSessions.some(
+                (session) => session.providerInstanceId === run.providerInstanceId,
+              )),
         )
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Thread ${command.threadId} has an active turn. Stop the current turn to switch worktrees.`,
+          cause: `Thread ${command.threadId} has an active turn. Stop the current turn to ${activeTurnBlocks}.`,
         });
       }
       // The provider context holds only the active and target provider threads; a session kept
@@ -6237,6 +6263,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       {
                         ...withPullRequestWatch(link, undefined),
                         source: "stack-dismissed" as const,
+                        reviewTarget: undefined,
                       },
                     ]
                   : [],
@@ -18043,6 +18070,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly now: DateTime.Utc;
       readonly leadingEvents?: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">>;
       readonly reserveFollowUp?: boolean;
+      readonly retryDelayMs?: number;
     }) {
       const { projection, parentRun, cohort, now } = input;
       const threadId = projection.thread.id;
@@ -18131,12 +18159,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       ]);
       if (nextDelivery !== null) {
-        yield* offerDelegatedCompletionDelivery(threadId, parentRun.id);
+        yield* offerDelegatedCompletionDelivery(threadId, parentRun.id, input.retryDelayMs);
       }
     },
   );
-
-  const MAX_DELEGATED_WAKE_FAILED_STARTS = 2;
 
   const isPermanentDelegatedWakeFailure = (
     failure: OrchestrationV2ProviderFailure | null,
@@ -18212,11 +18238,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ) ??
           false));
 
+    // Upstream decides when a wake that failed before its prompt landed retries, and after
+    // what backoff. The fork's wider permanent-failure list (non-retryable, missing workspace,
+    // handoff unsupported) still never retries.
+    const retryRecords =
+      (deliveryRun.status === "failed" || deliveryRun.status === "interrupted") &&
+      cohort.disposition === "open" &&
+      projection.thread.archivedAt === null &&
+      projection.thread.deletedAt === null &&
+      !(yield* projectionStore.hasRunInterruptRequest(threadId, runId))
+        ? yield* projectionStore.getThreadRecords(
+            threadId,
+            ["runs", "messages", "providerTurns", "turnItems"],
+            {
+              messageRoles: ["user"],
+              turnItemTypes: ["error"],
+              turnItemRunIds: [runId],
+            },
+          )
+        : undefined;
+    const retryPlan =
+      retryRecords === undefined ||
+      isPermanentDelegatedWakeFailure(
+        latestRootProviderFailure(deliveryRun, retryRecords.turnItems),
+      )
+        ? undefined
+        : delegatedDeliveryStartRetry(deliveryRun, parentRun.id, delivery.taskIds, retryRecords);
     const now = yield* DateTime.now;
     const nextTaskStates = new Map<
       OrchestrationV2Subagent["id"],
       OrchestrationV2Subagent["completionDelivery"]
     >();
+    let reopenedForRetry = false;
     for (const task of projection.subagents) {
       if (
         task.origin !== "app_owned" ||
@@ -18226,73 +18279,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
+      const retryTask = retryPlan?.retryTaskIds.has(task.id) === true;
+      if (retryTask) reopenedForRetry = true;
       nextTaskStates.set(task.id, {
-        state: deliveryRun.status === "cancelled" || !promptDelivered ? "pending" : "delivered",
+        state:
+          deliveryRun.status === "cancelled" || !promptDelivered || retryTask
+            ? "pending"
+            : "delivered",
         observedByRunId: null,
       });
     }
-    let reserveFollowUp = true;
-    if (deliveryRun.status === "failed" && !promptDelivered) {
-      const failure = latestRootProviderFailure(deliveryRun, deliveryContext?.turnItems ?? []);
-      if (
-        isPermanentDelegatedWakeFailure(failure) ||
-        (yield* projectionStore.hasRunInterruptRequest(threadId, runId))
-      ) {
-        reserveFollowUp = false;
-      } else if (nextTaskStates.size > 0) {
-        const history = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
-          messageRoles: ["user"],
-        });
-        const cohortWakeMessages = history.messages
-          .filter(
-            (candidate) =>
-              candidate.delegatedCompletion?.parentRunId === parentRun.id &&
-              candidate.delegatedCompletion.generation <= delivery.generation,
-          )
-          .toSorted(
-            (left, right) =>
-              (right.delegatedCompletion?.generation ?? 0) -
-              (left.delegatedCompletion?.generation ?? 0),
-          );
-        const runsByMessageId = new Map(history.runs.map((run) => [run.userMessageId, run]));
-        const failedPrefixRuns: Array<OrchestrationV2Run> = [];
-        for (const wakeMessage of cohortWakeMessages) {
-          const wakeRun = runsByMessageId.get(wakeMessage.id);
-          if (wakeRun === undefined || wakeRun.status === "cancelled") continue;
-          if (wakeRun.id === deliveryRun.id) {
-            failedPrefixRuns.push(wakeRun);
-            continue;
-          }
-          if (wakeRun.status !== "failed") break;
-          failedPrefixRuns.push(wakeRun);
-          if (failedPrefixRuns.length >= MAX_DELEGATED_WAKE_FAILED_STARTS) break;
-        }
-        let consecutiveFailedStarts = failedPrefixRuns.length;
-        if (failedPrefixRuns.length >= MAX_DELEGATED_WAKE_FAILED_STARTS) {
-          const priorAttemptIds = failedPrefixRuns.flatMap((run) =>
-            run.id === deliveryRun.id || run.activeAttemptId === null ? [] : [run.activeAttemptId],
-          );
-          const priorTurns =
-            priorAttemptIds.length === 0
-              ? []
-              : (yield* projectionStore.getThreadRecords(threadId, ["providerTurns"], {
-                  providerTurnAttemptIds: priorAttemptIds,
-                })).providerTurns;
-          consecutiveFailedStarts = 0;
-          for (const wakeRun of failedPrefixRuns) {
-            const delivered =
-              wakeRun.id !== deliveryRun.id &&
-              priorTurns.some(
-                (turn) =>
-                  turn.runAttemptId === wakeRun.activeAttemptId && isDeliveredProviderTurn(turn),
-              );
-            if (delivered) break;
-            consecutiveFailedStarts += 1;
-          }
-        }
-        reserveFollowUp = consecutiveFailedStarts < MAX_DELEGATED_WAKE_FAILED_STARTS;
-      }
-    }
+    // A wake whose prompt never landed keeps its tasks pending rather than falsely delivered.
+    // Once the retry budget is spent, or the failure is permanent, no further wake is reserved.
+    const reserveFollowUp =
+      deliveryRun.status !== "failed" || promptDelivered || retryPlan !== undefined;
     yield* settleDelegatedCompletionTasks({
       projection,
       parentRun,
@@ -18300,6 +18300,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nextTaskStates,
       now,
       reserveFollowUp,
+      ...(reopenedForRetry && retryPlan !== undefined ? { retryDelayMs: retryPlan.delayMs } : {}),
     });
   });
 
