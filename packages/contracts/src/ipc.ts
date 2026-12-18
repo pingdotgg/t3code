@@ -86,6 +86,30 @@ export const FloatingBotNativeGlassKind = Schema.Literals([
 ]);
 export type FloatingBotNativeGlassKind = typeof FloatingBotNativeGlassKind.Type;
 
+/**
+ * Transparent window margin around the floating bot's islands. Native glass shadows spread about
+ * 32pt and sit lower than the island, so they need this room to fade out before the window edge.
+ */
+export const FLOATING_BOT_CONTENT_INSETS = { top: 24, right: 32, bottom: 40, left: 32 } as const;
+export const FLOATING_BOT_DEFAULT_CONTENT_SIZE = { width: 380, height: 336 } as const;
+export const FLOATING_BOT_MIN_CONTENT_SIZE = { width: 300, height: 220 } as const;
+
+/** The size of the box the floating bot's islands fill, without the transparent window margin. */
+export interface FloatingBotContentSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+export const FloatingBotResizeEdge = Schema.Literals(["n", "s", "e", "w", "ne", "nw", "se", "sw"]);
+export type FloatingBotResizeEdge = typeof FloatingBotResizeEdge.Type;
+
+/** A pointer gesture the main process follows with the OS cursor: moving the panel or one edge. */
+export const FloatingBotGesture = Schema.Union([Schema.Literal("move"), FloatingBotResizeEdge]);
+export type FloatingBotGesture = typeof FloatingBotGesture.Type;
+
+/** Where the bot shortcut landed: the main window's bot pane, or the floating panel. */
+export type BotShortcutTarget = "pane" | "floating";
+
 export interface FloatingBotGlassRect {
   readonly x: number;
   readonly y: number;
@@ -102,8 +126,23 @@ export interface FloatingBotInteractiveRect {
   readonly height: number;
 }
 
+/**
+ * Window y positions of the feed's vertical fade: transparent up to `fadeInStart`, opaque from
+ * `fadeInEnd` to `fadeOutStart`, transparent again from `fadeOutEnd`.
+ */
+export interface FloatingBotFeedMask {
+  readonly fadeInStart: number;
+  readonly fadeInEnd: number;
+  readonly fadeOutStart: number;
+  readonly fadeOutEnd: number;
+}
+
 export interface FloatingBotGlassFrame {
+  /** Fixed chrome: the header, pending cards and the composer. */
   readonly rects: ReadonlyArray<FloatingBotGlassRect>;
+  /** Scrolling bubbles at their full size; `feedMask` fades them out at the feed's edges. */
+  readonly feedRects: ReadonlyArray<FloatingBotGlassRect>;
+  readonly feedMask: FloatingBotFeedMask | null;
   readonly interactiveRect: FloatingBotInteractiveRect | null;
   readonly isDark: boolean;
 }
@@ -1192,12 +1231,15 @@ export interface DesktopBridge {
   allowFloatingBot?: (name: string) => Promise<void>;
   showFloatingBot?: () => Promise<FloatingBotNativeGlassKind>;
   hideFloatingBot?: () => Promise<void>;
-  resizeFloatingBot?: (height: number) => Promise<void>;
+  resizeFloatingBot?: (size: FloatingBotContentSize) => Promise<void>;
   setFloatingBotFrame?: (frame: FloatingBotGlassFrame) => void;
   setFloatingBotIgnoreMouseEvents?: (ignore: boolean) => void;
-  setFloatingBotDrag?: (active: boolean) => void;
+  /** Starts a move or an edge resize that follows the OS cursor; `null` ends it. */
+  setFloatingBotGesture?: (gesture: FloatingBotGesture | null) => void;
+  getFloatingBotContentSize?: () => Promise<FloatingBotContentSize | null>;
   setFloatingBotShortcut?: (accelerator: string | null) => Promise<boolean>;
-  onFloatingBotToggle?: (listener: () => void) => () => void;
+  /** The global bot shortcut fired. A focused app window gets its pane, anything else the panel. */
+  onBotShortcut?: (listener: (target: BotShortcutTarget) => void) => () => void;
   onFloatingBotBlur?: (listener: () => void) => () => void;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:

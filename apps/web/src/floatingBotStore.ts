@@ -1,11 +1,13 @@
-import type { FloatingBotNativeGlassKind } from "@t3tools/contracts";
+import {
+  FLOATING_BOT_DEFAULT_CONTENT_SIZE,
+  FLOATING_BOT_MIN_CONTENT_SIZE,
+  type FloatingBotContentSize,
+  type FloatingBotNativeGlassKind,
+} from "@t3tools/contracts";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
-import {
-  FLOATING_BOT_COMPACT_PANEL_HEIGHT,
-  FLOATING_BOT_EXPANDED_PANEL_HEIGHT,
-} from "./lib/floatingBotSpring";
+import { floatingBotTargetContentSize } from "./lib/floatingBotSpring";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { botTargetAtom } from "./state/bot";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
@@ -23,8 +25,34 @@ interface FloatingBotState {
   readonly mounted: boolean;
   readonly expanded: boolean;
   readonly pinned: boolean;
+  /** The size the user gave the desktop panel by dragging its edges; expanding grows from it. */
+  readonly size: FloatingBotContentSize;
   readonly nativeGlassKind: FloatingBotNativeGlassKind;
   readonly surface: FloatingBotSurface | null;
+}
+
+const SIZE_STORAGE_KEY = "t3code:floating-bot-size:v1";
+
+function readStoredSize(): FloatingBotContentSize {
+  try {
+    const saved: unknown = JSON.parse(window.localStorage.getItem(SIZE_STORAGE_KEY) ?? "null");
+    if (
+      saved !== null &&
+      typeof saved === "object" &&
+      "width" in saved &&
+      "height" in saved &&
+      typeof saved.width === "number" &&
+      typeof saved.height === "number" &&
+      Number.isFinite(saved.width) &&
+      Number.isFinite(saved.height)
+    ) {
+      return {
+        width: Math.max(FLOATING_BOT_MIN_CONTENT_SIZE.width, Math.round(saved.width)),
+        height: Math.max(FLOATING_BOT_MIN_CONTENT_SIZE.height, Math.round(saved.height)),
+      };
+    }
+  } catch {}
+  return FLOATING_BOT_DEFAULT_CONTENT_SIZE;
 }
 
 export const useFloatingBotStore = create<FloatingBotState>(() => ({
@@ -32,6 +60,7 @@ export const useFloatingBotStore = create<FloatingBotState>(() => ({
   mounted: false,
   expanded: false,
   pinned: false,
+  size: readStoredSize(),
   nativeGlassKind: "none",
   surface: null,
 }));
@@ -44,10 +73,6 @@ let warmingPromise: Promise<FloatingBotSurface | null> | null = null;
 export function focusedFloatingBotWindow(): Window | undefined {
   const win = useFloatingBotStore.getState().surface?.window;
   return win !== undefined && !win.closed && win.document.hasFocus() ? win : undefined;
-}
-
-function panelHeightForExpanded(expanded: boolean): number {
-  return expanded ? FLOATING_BOT_EXPANDED_PANEL_HEIGHT : FLOATING_BOT_COMPACT_PANEL_HEIGHT;
 }
 
 function mirrorFloatingBotStyles(child: Document): () => void {
@@ -184,10 +209,11 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
     return surface;
   })();
 
-  warmingPromise = task.finally(() => {
-    if (warmingPromise === task) warmingPromise = null;
+  const warming = task.finally(() => {
+    if (warmingPromise === warming) warmingPromise = null;
   });
-  return warmingPromise;
+  warmingPromise = warming;
+  return warming;
 }
 
 export async function openFloatingBot(options?: { readonly expanded?: boolean }): Promise<boolean> {
@@ -203,7 +229,9 @@ export async function openFloatingBot(options?: { readonly expanded?: boolean })
     if (surface === null || generation !== openGeneration) return false;
 
     useFloatingBotStore.setState({ open: true, mounted: true, expanded: nextExpanded });
-    await window.desktopBridge.resizeFloatingBot?.(panelHeightForExpanded(nextExpanded));
+    await window.desktopBridge.resizeFloatingBot?.(
+      floatingBotTargetContentSize(useFloatingBotStore.getState().size, nextExpanded),
+    );
     if (generation !== openGeneration || !useFloatingBotStore.getState().open) return false;
 
     const glassKind = await window.desktopBridge.showFloatingBot();
@@ -245,11 +273,32 @@ export async function toggleFloatingBot(): Promise<boolean> {
 }
 
 export function setFloatingBotExpanded(expanded: boolean): void {
-  const prev = useFloatingBotStore.getState().expanded;
+  const { expanded: prev, size } = useFloatingBotStore.getState();
   useFloatingBotStore.setState({ expanded });
   if (prev !== expanded && isElectron) {
-    void window.desktopBridge?.resizeFloatingBot?.(panelHeightForExpanded(expanded));
+    void window.desktopBridge?.resizeFloatingBot?.(floatingBotTargetContentSize(size, expanded));
   }
+}
+
+/** The desktop panel's current content size, read before an edge drag starts. */
+export function readFloatingBotContentSize(): Promise<FloatingBotContentSize | null> {
+  return window.desktopBridge?.getFloatingBotContentSize?.() ?? Promise.resolve(null);
+}
+
+/**
+ * Adopts the size an edge drag left the desktop panel at, as the size to expand from. A press on
+ * an edge that moved nothing changes neither the size nor the expanded state.
+ */
+export async function commitFloatingBotResize(
+  sizeBefore: Promise<FloatingBotContentSize | null>,
+): Promise<void> {
+  const [before, size] = await Promise.all([sizeBefore, readFloatingBotContentSize()]);
+  if (size === null) return;
+  if (before !== null && before.width === size.width && before.height === size.height) return;
+  useFloatingBotStore.setState({ size, expanded: false });
+  try {
+    window.localStorage.setItem(SIZE_STORAGE_KEY, JSON.stringify(size));
+  } catch {}
 }
 
 export function toggleFloatingBotPinned(): void {

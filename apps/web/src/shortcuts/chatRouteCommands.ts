@@ -9,8 +9,6 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { isBotPaneOpen, toggleBotPane } from "../botPane";
-import { isElectron } from "../env";
-import { toggleFloatingBot } from "../floatingBotStore";
 import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
 import {
   resolveScopedNewThreadProjectRef,
@@ -273,11 +271,6 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
   const disposeBotToggle = registerCommands(
     {
       "bot.toggle": (event) => {
-        if (isElectron && typeof window.desktopBridge?.showFloatingBot === "function") {
-          void toggleFloatingBot();
-          claim(event);
-          return;
-        }
         if (!toggleBotPane(router)) return false;
         claim(event);
       },

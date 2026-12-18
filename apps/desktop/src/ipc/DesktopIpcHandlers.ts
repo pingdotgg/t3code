@@ -68,6 +68,7 @@ import {
   showFloatingBot,
   hideFloatingBot,
   resizeFloatingBot,
+  getFloatingBotContentSize,
   setFloatingBotShortcut,
   pickFolder,
   toLocalBackendPath,
@@ -196,6 +197,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(showFloatingBot);
   yield* ipc.handle(hideFloatingBot);
   yield* ipc.handle(resizeFloatingBot);
+  yield* ipc.handle(getFloatingBotContentSize);
   yield* ipc.handle(setFloatingBotShortcut);
   yield* ipc.handle(syncHtmlFullscreen);
   yield* ipc.handle(probeRemoteEditors);

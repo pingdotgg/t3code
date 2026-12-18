@@ -1,169 +1,163 @@
+import {
+  FLOATING_BOT_CONTENT_INSETS,
+  FLOATING_BOT_DEFAULT_CONTENT_SIZE,
+  FLOATING_BOT_MIN_CONTENT_SIZE,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   clampFloatingBotPosition,
   computeFloatingBotDraggedPosition,
+  computeFloatingBotEdgeResizedBounds,
   computeFloatingBotPanelBounds,
   computeFloatingBotResizedBounds,
   FLOATING_BOT_BOTTOM_MARGIN,
-  FLOATING_BOT_COMPACT_PANEL_HEIGHT,
-  FLOATING_BOT_EXPANDED_PANEL_HEIGHT,
-  FLOATING_BOT_PANEL_WIDTH,
+  floatingBotContentSize,
+  floatingBotFeedMaskLocations,
+  floatingBotPanelSize,
+  floatingBotPlacementArea,
   isPointInsideFloatingBotFrame,
   parseFloatingBotGlassFrame,
   toAppKitViewRect,
 } from "./FloatingBotGlass.ts";
 
 describe("FloatingBotGlass", () => {
+  const insets = FLOATING_BOT_CONTENT_INSETS;
   const workArea = { x: 100, y: 40, width: 1440, height: 900 };
+  const area = floatingBotPlacementArea(workArea);
+  const compact = FLOATING_BOT_DEFAULT_CONTENT_SIZE;
+  const expanded = { width: compact.width, height: 572 };
+  const panel = floatingBotPanelSize(compact, area);
 
-  it("places the tight-fit floating panel at bottom-center of the active display by default", () => {
-    const bounds = computeFloatingBotPanelBounds(workArea);
-    expect(bounds).toEqual({
-      x: 100 + Math.round((1440 - FLOATING_BOT_PANEL_WIDTH) / 2),
-      y: 40 + 900 - FLOATING_BOT_COMPACT_PANEL_HEIGHT - FLOATING_BOT_BOTTOM_MARGIN,
-      width: FLOATING_BOT_PANEL_WIDTH,
-      height: FLOATING_BOT_COMPACT_PANEL_HEIGHT,
-    });
+  it("places the islands at bottom-center of the active display by default", () => {
+    const bounds = computeFloatingBotPanelBounds(area, undefined, compact);
+    expect(floatingBotContentSize(bounds)).toEqual(compact);
+    // The islands sit centered, their bottom edge a margin above the work area's.
+    expect(bounds.x + insets.left).toBe(100 + Math.round((1440 - compact.width) / 2));
+    expect(bounds.y + bounds.height - insets.bottom).toBe(40 + 900 - FLOATING_BOT_BOTTOM_MARGIN);
   });
 
-  it("clamps remembered and dragged positions flush to the display menu bar without dead top inset", () => {
-    const bounds = computeFloatingBotPanelBounds(workArea, { x: 2000, y: 0 });
-    expect(bounds.x).toBe(100 + 1440 - FLOATING_BOT_PANEL_WIDTH);
-    expect(bounds.y).toBe(40);
-    expect(bounds.height).toBe(FLOATING_BOT_COMPACT_PANEL_HEIGHT);
+  it("lets the islands reach the menu bar and the screen edges while the margin hangs over", () => {
+    const bounds = computeFloatingBotPanelBounds(area, { x: 2000, y: 0 }, compact);
+    expect(bounds.x + bounds.width - insets.right).toBe(100 + 1440);
+    expect(bounds.y + insets.top).toBe(40);
 
-    const clamped = clampFloatingBotPosition(
-      { x: -50, y: 1200 },
-      { width: FLOATING_BOT_PANEL_WIDTH, height: FLOATING_BOT_COMPACT_PANEL_HEIGHT },
-      workArea,
-    );
-    expect(clamped).toEqual({ x: 100, y: 40 + 900 - FLOATING_BOT_COMPACT_PANEL_HEIGHT });
+    const clamped = clampFloatingBotPosition({ x: -500, y: 1200 }, panel, area);
+    expect(clamped).toEqual({
+      x: 100 - insets.left,
+      y: 40 + 900 - panel.height + insets.bottom,
+    });
 
-    // Dragging upward reaches workArea.y (flush to macOS menu bar) cleanly.
+    // Dragging upward brings the header flush to the menu bar.
     expect(
       computeFloatingBotDraggedPosition(
         { x: 500, y: 600 },
-        { x: 420, y: 50 },
-        {
-          x: 300,
-          y: 400,
-          width: FLOATING_BOT_PANEL_WIDTH,
-          height: FLOATING_BOT_COMPACT_PANEL_HEIGHT,
-        },
-        workArea,
+        { x: 420, y: 0 },
+        { x: 300, y: 400, ...panel },
+        area,
       ),
-    ).toEqual({ x: 220, y: 40 });
+    ).toEqual({ x: 220, y: 40 - insets.top });
 
     // Multi-monitor dragging straddles both horizontal and vertically stacked seams smoothly.
-    const secondDisplay = { x: 1540, y: 40, width: 1440, height: 900 };
+    const secondArea = floatingBotPlacementArea({ x: 1540, y: 40, width: 1440, height: 900 });
     expect(
       computeFloatingBotDraggedPosition(
         { x: 1300, y: 700 },
         { x: 1580, y: 200 },
-        {
-          x: 1044,
-          y: 300,
-          width: FLOATING_BOT_PANEL_WIDTH,
-          height: FLOATING_BOT_COMPACT_PANEL_HEIGHT,
-        },
-        secondDisplay,
-        [workArea, secondDisplay],
+        { x: 1044, y: 300, ...panel },
+        secondArea,
+        [area, secondArea],
       ),
-    ).toEqual({ x: 1324, y: 40 });
+    ).toEqual({ x: 1324, y: 40 - insets.top });
 
-    const upperDisplay = { x: 100, y: -860, width: 1440, height: 900 };
+    const upperArea = floatingBotPlacementArea({ x: 100, y: -860, width: 1440, height: 900 });
     expect(
       computeFloatingBotDraggedPosition(
         { x: 500, y: 200 },
         { x: 500, y: -40 },
-        {
-          x: 300,
-          y: 120,
-          width: FLOATING_BOT_PANEL_WIDTH,
-          height: FLOATING_BOT_COMPACT_PANEL_HEIGHT,
-        },
-        upperDisplay,
-        [upperDisplay, workArea],
+        { x: 300, y: 120, ...panel },
+        upperArea,
+        [upperArea, area],
       ),
     ).toEqual({ x: 300, y: -120 });
   });
 
   it("expands upward when near bottom and downward when parked near the macOS menu bar without ratcheting", () => {
-    const bottomParked = {
-      x: 500,
-      y: 40 + 900 - FLOATING_BOT_COMPACT_PANEL_HEIGHT - 12,
-      width: FLOATING_BOT_PANEL_WIDTH,
-      height: FLOATING_BOT_COMPACT_PANEL_HEIGHT,
-    };
-    const expandedUp = computeFloatingBotResizedBounds(
+    const bottomParked = computeFloatingBotPanelBounds(area, undefined, compact);
+    const expandedUp = computeFloatingBotResizedBounds(bottomParked, expanded, area);
+    expect(expandedUp.y + expandedUp.height).toBe(bottomParked.y + bottomParked.height);
+    expect(floatingBotContentSize(expandedUp)).toEqual(expanded);
+
+    // Collapsing returns to the top the panel had before it grew.
+    expect(computeFloatingBotResizedBounds(expandedUp, compact, area, bottomParked.y)).toEqual(
       bottomParked,
-      FLOATING_BOT_EXPANDED_PANEL_HEIGHT,
-      workArea,
     );
-    expect(expandedUp.anchor).toBe("bottom");
-    expect(expandedUp.bounds.y + expandedUp.bounds.height).toBe(
-      bottomParked.y + bottomParked.height,
-    );
-    expect(expandedUp.bounds.height).toBe(FLOATING_BOT_EXPANDED_PANEL_HEIGHT);
 
-    // Collapsing back with the saved anchor keeps the bottom composer fixed.
-    const collapsedBottom = computeFloatingBotResizedBounds(
-      expandedUp.bounds,
-      FLOATING_BOT_COMPACT_PANEL_HEIGHT,
-      workArea,
-      expandedUp.anchor,
-    );
-    expect(collapsedBottom.bounds).toEqual(bottomParked);
-
-    // On a shorter display (<= 608px tall), topGap becomes smaller than bottomGap after expanding;
-    // passing the remembered bottom anchor prevents ratcheting upward on collapse.
-    const shortWorkArea = { x: 0, y: 31, width: 1440, height: 600 };
-    const shortBottomParked = {
-      x: 500,
-      y: 31 + 600 - FLOATING_BOT_COMPACT_PANEL_HEIGHT - 12,
-      width: FLOATING_BOT_PANEL_WIDTH,
-      height: FLOATING_BOT_COMPACT_PANEL_HEIGHT,
-    };
-    const shortExpanded = computeFloatingBotResizedBounds(
-      shortBottomParked,
-      FLOATING_BOT_EXPANDED_PANEL_HEIGHT,
-      shortWorkArea,
-    );
-    expect(shortExpanded.anchor).toBe("bottom");
-    expect(shortExpanded.bounds.y).toBe(35);
-    const shortCollapsed = computeFloatingBotResizedBounds(
-      shortExpanded.bounds,
-      FLOATING_BOT_COMPACT_PANEL_HEIGHT,
-      shortWorkArea,
-      shortExpanded.anchor,
-    );
-    expect(shortCollapsed.bounds).toEqual(shortBottomParked);
+    // On a short display the expanded panel sits nearer the top than the bottom;
+    // the remembered top keeps collapse from ratcheting upward.
+    const shortArea = floatingBotPlacementArea({ x: 0, y: 31, width: 1440, height: 600 });
+    const shortBottomParked = computeFloatingBotPanelBounds(shortArea, undefined, compact);
+    const shortExpanded = computeFloatingBotResizedBounds(shortBottomParked, expanded, shortArea);
+    expect(
+      computeFloatingBotResizedBounds(shortExpanded, compact, shortArea, shortBottomParked.y),
+    ).toEqual(shortBottomParked);
 
     // Parked right under the menu bar: growing expands downward without shifting off-screen.
-    const topParked = {
-      x: 500,
-      y: 40,
-      width: FLOATING_BOT_PANEL_WIDTH,
-      height: FLOATING_BOT_COMPACT_PANEL_HEIGHT,
-    };
-    const expandedDown = computeFloatingBotResizedBounds(
+    const topParked = { x: 500, y: area.y, ...panel };
+    const expandedDown = computeFloatingBotResizedBounds(topParked, expanded, area);
+    expect(expandedDown.y).toBe(area.y);
+    expect(floatingBotContentSize(expandedDown)).toEqual(expanded);
+    expect(computeFloatingBotResizedBounds(expandedDown, compact, area, topParked.y)).toEqual(
       topParked,
-      FLOATING_BOT_EXPANDED_PANEL_HEIGHT,
-      workArea,
     );
-    expect(expandedDown.anchor).toBe("top");
-    expect(expandedDown.bounds.y).toBe(40);
-    expect(expandedDown.bounds.height).toBe(FLOATING_BOT_EXPANDED_PANEL_HEIGHT);
 
-    // Collapsing back from upper half keeps the top bar anchored under the menu bar.
-    const collapsedTop = computeFloatingBotResizedBounds(
-      expandedDown.bounds,
-      FLOATING_BOT_COMPACT_PANEL_HEIGHT,
-      workArea,
-      expandedDown.anchor,
+    // A tall panel has room neither above nor below, so the screen decides where its expansion
+    // sits. Collapsing still returns it to where it was, not to where the screen pushed it.
+    const tall = { width: compact.width, height: 632 };
+    const tallParked = { x: 500, y: area.y + 70, ...floatingBotPanelSize(tall, area) };
+    const squeezed = computeFloatingBotResizedBounds(
+      tallParked,
+      { width: tall.width, height: tall.height + 236 },
+      area,
     );
-    expect(collapsedTop.bounds).toEqual(topParked);
+    expect(squeezed.y).toBe(area.y);
+    expect(computeFloatingBotResizedBounds(squeezed, tall, area, tallParked.y)).toEqual(tallParked);
+    expect(computeFloatingBotResizedBounds(squeezed, tall, area).y).toBe(area.y);
+  });
+
+  it("resizes from a dragged edge, keeping the opposite edge and the minimum size", () => {
+    const startBounds = { x: 600, y: 300, ...panel };
+    const resize = (edge: "n" | "e" | "sw" | "nw", dx: number, dy: number) =>
+      computeFloatingBotEdgeResizedBounds({
+        edge,
+        startCursor: { x: 0, y: 0 },
+        currentCursor: { x: dx, y: dy },
+        startBounds,
+        area,
+      });
+
+    expect(resize("e", 120, 50)).toEqual({ ...startBounds, width: panel.width + 120 });
+    // The top edge follows the cursor; the composer's bottom edge stays put.
+    expect(resize("n", 0, -80)).toEqual({
+      ...startBounds,
+      y: 220,
+      height: panel.height + 80,
+    });
+    expect(resize("sw", -60, 40)).toEqual({
+      x: 540,
+      y: 300,
+      width: panel.width + 60,
+      height: panel.height + 40,
+    });
+
+    // Dragging far past the opposite corner stops at the minimum size without moving that corner.
+    const squeezed = resize("nw", 5000, 5000);
+    expect(floatingBotContentSize(squeezed)).toEqual(FLOATING_BOT_MIN_CONTENT_SIZE);
+    expect(squeezed.x + squeezed.width).toBe(startBounds.x + startBounds.width);
+    expect(squeezed.y + squeezed.height).toBe(startBounds.y + startBounds.height);
+
+    // An edge stops at the display's border.
+    expect(resize("e", 5000, 0).width).toBe(area.x + area.width - startBounds.x);
   });
 
   it("checks multi-rect Air-Float frames and interactive envelopes for click-through", () => {
@@ -201,17 +195,48 @@ describe("FloatingBotGlass", () => {
       width: 380,
       height: 48,
     });
+
+    // The feed fades in over y 50–100 and out over y 300–350 of a 400pt view. An unflipped
+    // layer's gradient runs bottom to top, so the fade-out stops come first.
+    const mask = { fadeInStart: 50, fadeInEnd: 100, fadeOutStart: 300, fadeOutEnd: 350 };
+    expect(floatingBotFeedMaskLocations(mask, 400, false)).toEqual([
+      0, 0.125, 0.25, 0.75, 0.875, 1,
+    ]);
+    expect(floatingBotFeedMaskLocations(mask, 400, true)).toEqual([0, 0.125, 0.25, 0.75, 0.875, 1]);
+    const lopsided = { fadeInStart: 0, fadeInEnd: 50, fadeOutStart: 300, fadeOutEnd: 400 };
+    expect(floatingBotFeedMaskLocations(lopsided, 400, false)).toEqual([0, 0, 0.25, 0.875, 1, 1]);
+    expect(floatingBotFeedMaskLocations(lopsided, 400, true)).toEqual([0, 0, 0.125, 0.75, 1, 1]);
   });
 
   it("validates and clamps multi-rect renderer glass frames", () => {
+    const feedMask = { fadeInStart: 40, fadeInEnd: 68, fadeOutStart: 270, fadeOutEnd: 292 };
     expect(parseFloatingBotGlassFrame(null)).toBeNull();
-    expect(parseFloatingBotGlassFrame({ rects: "bad", isDark: true })).toBeNull();
+    expect(parseFloatingBotGlassFrame({ rects: "bad", feedRects: [], isDark: true })).toBeNull();
+    expect(
+      parseFloatingBotGlassFrame({
+        rects: [],
+        feedRects: [],
+        feedMask: { ...feedMask, fadeOutEnd: Number.NaN },
+        isDark: true,
+      }),
+    ).toBeNull();
+    // Finite, but far outside any view: AppKit would throw on it.
+    expect(
+      parseFloatingBotGlassFrame({
+        rects: [],
+        feedRects: [{ x: 12, y: -1e300, width: 300, height: 1e300, cornerRadius: 16, opacity: 1 }],
+        feedMask,
+        isDark: true,
+      }),
+    ).toBeNull();
     expect(
       parseFloatingBotGlassFrame({
         rects: [
           { x: 12, y: 6, width: 380, height: 26, cornerRadius: 13, opacity: 1.4 },
           { x: 12, y: 280, width: 380, height: 48, cornerRadius: 20, opacity: -0.2 },
         ],
+        feedRects: [{ x: 12, y: 20, width: 300, height: 90, cornerRadius: 16, opacity: 1 }],
+        feedMask,
         interactiveRect: { x: 12, y: 180, width: 380, height: 148 },
         isDark: true,
       }),
@@ -220,6 +245,8 @@ describe("FloatingBotGlass", () => {
         { x: 12, y: 6, width: 380, height: 26, cornerRadius: 13, opacity: 1 },
         { x: 12, y: 280, width: 380, height: 48, cornerRadius: 20, opacity: 0 },
       ],
+      feedRects: [{ x: 12, y: 20, width: 300, height: 90, cornerRadius: 16, opacity: 1 }],
+      feedMask,
       interactiveRect: { x: 12, y: 180, width: 380, height: 148 },
       isDark: true,
     });

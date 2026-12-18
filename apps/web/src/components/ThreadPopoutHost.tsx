@@ -8,7 +8,6 @@ import { createPortal } from "react-dom";
 
 import { closeBotPane } from "../botPane";
 import { ComposerHandleContext } from "../composerHandleContext";
-import { isElectron } from "../env";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
@@ -86,13 +85,6 @@ function startPopoutWindow(view: Window): () => void {
   for (const command of MAIN_WINDOW_COMMANDS) {
     commands[command] = (event) => {
       if (!runMainWindowCommand(command, event)) return false;
-      if (
-        command === "bot.toggle" &&
-        isElectron &&
-        typeof window.desktopBridge?.showFloatingBot === "function"
-      ) {
-        return;
-      }
       void window.desktopBridge?.revealWindow();
     };
   }

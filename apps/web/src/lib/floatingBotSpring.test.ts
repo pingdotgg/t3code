@@ -3,8 +3,10 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   botToggleAcceleratorFromKeybindings,
   buildFloatingBotGlassFrame,
+  computeFloatingBotFeedFade,
   computeFloatingBotOpenVisuals,
-  FLOATING_BOT_FADE_TOP_PX,
+  floatingBotFeedMaskProperties,
+  NO_FLOATING_BOT_FEED_FADE,
   stepSpring,
   type SpringState,
 } from "./floatingBotSpring";
@@ -61,62 +63,47 @@ describe("floatingBotSpring", () => {
     });
   });
 
-  it("clips scrolling Air-Float bubbles to the viewport, fades top edge, and keeps empty air click-through", () => {
+  it("hands scrolling bubbles to the feed mask at full size and keeps empty air click-through", () => {
     const frame = buildFloatingBotGlassFrame({
       elements: [
         { role: "header", x: 12, y: 6, width: 380, height: 26, cornerRadius: 13 },
-        // Scrolled completely above viewport — omitted
-        { role: "bubble", x: 12, y: 0, width: 300, height: 30, cornerRadius: 16 },
-        // Partially entering the top fade zone (12px visible out of 24px fade)
+        // Scrolled far above the viewport — omitted
+        { role: "bubble", x: 12, y: -200, width: 300, height: 30, cornerRadius: 16 },
+        // Crossing the top edge: stays whole, the mask fades it
         { role: "bubble", x: 12, y: 20, width: 300, height: 32, cornerRadius: 16 },
         // Fully visible bubble
         { role: "bubble", x: 92, y: 180, width: 300, height: 40, cornerRadius: 16 },
         // Detached bottom composer capsule
         { role: "composer", x: 12, y: 288, width: 380, height: 48, cornerRadius: 20 },
       ],
-      scrollClip: { top: 40, bottom: 280, fadeTopActive: true },
+      feedClip: {
+        top: 40,
+        bottom: 280,
+        fade: computeFloatingBotFeedFade({ scrollTop: 300, distanceFromBottom: 0 }),
+      },
       openOpacity: 1,
       isDark: true,
     });
 
     expect(frame.isDark).toBe(true);
-    expect(frame.rects).toHaveLength(4);
-    // Chrome (header + composer) prioritized ahead of bubbles
-    expect(frame.rects[0]).toEqual({
-      x: 12,
-      y: 6,
-      width: 380,
-      height: 26,
-      cornerRadius: 13,
-      opacity: 1,
+    expect(frame.rects).toEqual([
+      { x: 12, y: 6, width: 380, height: 26, cornerRadius: 13, opacity: 1 },
+      { x: 12, y: 288, width: 380, height: 48, cornerRadius: 20, opacity: 1 },
+    ]);
+    // Bubbles ordered newest-to-oldest so dense threads keep the bottom bubbles' glass
+    expect(frame.feedRects).toEqual([
+      { x: 92, y: 180, width: 300, height: 40, cornerRadius: 16, opacity: 1 },
+      { x: 12, y: 20, width: 300, height: 32, cornerRadius: 16, opacity: 1 },
+    ]);
+    // Scrolled content fades in below the top edge. Nothing crosses the bottom edge at rest,
+    // so its fade sits outside the viewport and only softens the last bubble's shadow.
+    expect(frame.feedMask).toEqual({
+      fadeInStart: 40,
+      fadeInEnd: 68,
+      fadeOutStart: 280,
+      fadeOutEnd: 302,
     });
-    expect(frame.rects[1]).toEqual({
-      x: 12,
-      y: 288,
-      width: 380,
-      height: 48,
-      cornerRadius: 20,
-      opacity: 1,
-    });
-    // Bubbles ordered newest-to-oldest so dense threads keep bottom bubbles + composer glass
-    expect(frame.rects[2]).toEqual({
-      x: 92,
-      y: 180,
-      width: 300,
-      height: 40,
-      cornerRadius: 16,
-      opacity: 1,
-    });
-    // Partially scrolled top bubble clipped to y=40 and faded linearly across top fade zone
-    expect(frame.rects[3]).toEqual({
-      x: 12,
-      y: 40,
-      width: 300,
-      height: 12,
-      cornerRadius: 16,
-      opacity: 12 / FLOATING_BOT_FADE_TOP_PX,
-    });
-    // Interactive envelope spans lower bubble stack + composer, leaving header separate
+    // Interactive envelope spans the visible bubble stack + composer, leaving header separate
     expect(frame.interactiveRect).toEqual({
       x: 12,
       y: 40,
@@ -139,14 +126,33 @@ describe("floatingBotSpring", () => {
         { role: "pending", x: 12, y: 496, width: 380, height: 24, cornerRadius: 12 },
         { role: "composer", x: 12, y: 524, width: 380, height: 48, cornerRadius: 20 },
       ],
-      scrollClip: { top: 40, bottom: 520, fadeTopActive: false },
+      feedClip: { top: 40, bottom: 520, fade: NO_FLOATING_BOT_FEED_FADE },
       openOpacity: 1,
       isDark: false,
     });
-    expect(denseFrame.rects).toHaveLength(40);
-    expect(denseFrame.rects[0]!.y).toBe(6);
-    expect(denseFrame.rects[1]!.y).toBe(496);
-    expect(denseFrame.rects[2]!.y).toBe(524);
+    expect(denseFrame.rects.map((rect) => rect.y)).toEqual([6, 496, 524]);
+    expect(denseFrame.feedRects).toHaveLength(37);
+    expect(denseFrame.feedRects[0]!.y).toBe(44 + 44 * 10);
+
+    // A feed shorter than both fades together keeps its middle half opaque, and the CSS stops
+    // describe the same band as the native mask.
+    const shortFade = computeFloatingBotFeedFade({ scrollTop: 300, distanceFromBottom: 300 });
+    const shortFrame = buildFloatingBotGlassFrame({
+      elements: [{ role: "bubble", x: 12, y: 0, width: 300, height: 200, cornerRadius: 16 }],
+      feedClip: { top: 40, bottom: 70, fade: shortFade },
+      openOpacity: 1,
+      isDark: false,
+    });
+    expect(shortFrame.feedMask?.fadeInStart).toBe(40);
+    expect(shortFrame.feedMask?.fadeInEnd).toBeCloseTo(49.55, 2);
+    expect(shortFrame.feedMask?.fadeOutStart).toBeCloseTo(64.55, 2);
+    expect(shortFrame.feedMask?.fadeOutEnd).toBe(70);
+    expect(Object.fromEntries(floatingBotFeedMaskProperties(shortFade, 30))).toEqual({
+      "--floating-bot-fade-in-start": "0.00px",
+      "--floating-bot-fade-in-end": "9.55px",
+      "--floating-bot-fade-out-start": "-5.45px",
+      "--floating-bot-fade-out-end": "0.00px",
+    });
   });
 
   it("converts resolved bot.toggle keybindings to Electron globalShortcut accelerators", () => {

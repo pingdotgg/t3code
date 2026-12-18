@@ -677,12 +677,26 @@ export const hideFloatingBot = DesktopIpc.makeIpcMethod({
   }),
 });
 
+const FloatingBotContentSizeSchema = Schema.Struct({
+  width: Schema.Number,
+  height: Schema.Number,
+});
+
 export const resizeFloatingBot = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.RESIZE_FLOATING_BOT_CHANNEL,
-  payload: Schema.Number,
+  payload: FloatingBotContentSizeSchema,
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.window.resizeFloatingBot")(function* (height) {
-    yield* (yield* DesktopWindow.DesktopWindow).resizeFloatingBot(height);
+  handler: Effect.fn("desktop.ipc.window.resizeFloatingBot")(function* (size) {
+    yield* (yield* DesktopWindow.DesktopWindow).resizeFloatingBot(size);
+  }),
+});
+
+export const getFloatingBotContentSize = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.GET_FLOATING_BOT_CONTENT_SIZE_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.NullOr(FloatingBotContentSizeSchema),
+  handler: Effect.fn("desktop.ipc.window.getFloatingBotContentSize")(function* () {
+    return Option.getOrNull(yield* (yield* DesktopWindow.DesktopWindow).floatingBotContentSize);
   }),
 });
 
