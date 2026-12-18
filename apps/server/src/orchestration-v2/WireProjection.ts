@@ -582,7 +582,8 @@ function boundMcpAppResult(result: unknown): unknown {
     return boundToolResult(result);
   }
   const { content, ...rest } = result;
-  if (boundDynamicValue(rest) !== rest) {
+  let remaining = MAX_ON_DEMAND_BYTES - jsonBytes({ ...rest, content: [] });
+  if (remaining < 0) {
     return {
       content: [
         {
@@ -593,9 +594,10 @@ function boundMcpAppResult(result: unknown): unknown {
       isError: true,
     };
   }
-  let remaining = MAX_ON_DEMAND_BYTES - jsonBytes(rest);
   const bounded: unknown[] = [];
   for (const block of omitToolOutputImageData(content) as ReadonlyArray<unknown>) {
+    // A comma separates every block after the first.
+    if (bounded.length > 0) remaining -= 1;
     const bytes = jsonBytes(block);
     if (bytes <= remaining) {
       bounded.push(block);
@@ -603,17 +605,21 @@ function boundMcpAppResult(result: unknown): unknown {
       continue;
     }
     if (Predicate.isObject(block) && block.type === "text" && typeof block.text === "string") {
-      // JSON escaping can grow text up to sixfold, so shrink until the encoded block fits.
-      let budget = remaining - jsonBytes({ ...block, text: "" });
-      while (budget > TRUNCATION_MARKER_BYTES) {
-        const truncated = { ...block, text: truncateDetail(block.text, budget) };
-        const overflow = jsonBytes(truncated) - remaining;
-        if (overflow <= 0) {
-          bounded.push(truncated);
-          break;
+      // JSON escaping can grow text up to sixfold: find the longest cut whose encoding fits.
+      let low = TRUNCATION_MARKER_BYTES;
+      let high = Math.min(remaining, Buffer.byteLength(block.text, "utf8"));
+      let fitting: unknown;
+      while (low <= high) {
+        const middle = Math.floor((low + high) / 2);
+        const truncated = { ...block, text: truncateDetail(block.text, middle) };
+        if (jsonBytes(truncated) <= remaining) {
+          fitting = truncated;
+          low = middle + 1;
+        } else {
+          high = middle - 1;
         }
-        budget -= overflow;
       }
+      if (fitting !== undefined) bounded.push(fitting);
     }
     break;
   }
