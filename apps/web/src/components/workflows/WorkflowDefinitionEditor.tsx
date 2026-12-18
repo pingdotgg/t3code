@@ -26,6 +26,7 @@ import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
+  cancelsNaming,
   type DiskChange,
   diskChange,
   isSaveChord,
@@ -543,7 +544,7 @@ export default function WorkflowDefinitionEditor({
                   value={naming}
                   onChange={(event) => setNaming(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Escape") setNaming(null);
+                    if (cancelsNaming(event.nativeEvent)) setNaming(null);
                   }}
                 />
                 <Button size="sm" type="submit" variant="outline">
