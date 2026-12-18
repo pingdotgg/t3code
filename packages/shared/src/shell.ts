@@ -8,6 +8,7 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -131,48 +132,44 @@ async function resolveSpawnExecutableWithNode(
   }
 
   const pathValue = readEnvPath(env) ?? "";
-  const rawEntries: Array<{
-    readonly normalizedPathEntry: string;
-    readonly emptyComponent: boolean;
-  }> = [];
+  const entries: Array<{ readonly normalizedPathEntry: string; readonly emptyComponent: boolean }> =
+    [];
   for (const pathEntry of pathValue.split(pathDelimiterForPlatform(platform))) {
     // A raw empty component of a nonempty POSIX PATH is the current directory.
     const emptyComponent = pathEntry === "" && pathValue !== "" && platform !== "win32";
     const normalizedPathEntry = emptyComponent ? "." : normalizePathEntry(pathEntry, platform);
     if (normalizedPathEntry.length === 0) continue;
-    rawEntries.push({ normalizedPathEntry, emptyComponent });
+    entries.push({ normalizedPathEntry, emptyComponent });
   }
 
-  for (let offset = 0; offset < rawEntries.length; offset += PATH_LISTING_BATCH_SIZE) {
-    const batch = rawEntries.slice(offset, offset + PATH_LISTING_BATCH_SIZE);
-    const batchListings =
-      platform === "win32"
-        ? await Promise.all(
-            batch.map(({ normalizedPathEntry }) =>
-              listResolverPathDirectory(normalizedPathEntry, path.isAbsolute),
-            ),
-          )
-        : undefined;
-    for (let index = 0; index < batch.length; index++) {
-      const { normalizedPathEntry, emptyComponent } = batch[index]!;
-      const listing = batchListings?.[index];
-      for (const candidate of candidateProbeOrder(candidates, listing?.listedByLower)) {
-        if (isAbsentFromListing(listing?.names, candidate)) continue;
-        const candidatePath = path.join(normalizedPathEntry, candidate);
-        // Anchored before the probe: callers may launch it from another cwd or through a wrapper,
-        // and the cwd can change while the probe waits.
-        let probePath = candidatePath;
-        if (emptyComponent) {
-          try {
-            probePath = path.resolve(candidatePath);
-          } catch {
-            continue;
-          }
+  const listings: Array<Promise<ResolverPathDirectoryListing | undefined>> = [];
+  for (const [index, { normalizedPathEntry, emptyComponent }] of entries.entries()) {
+    let listing: ResolverPathDirectoryListing | undefined;
+    if (platform === "win32") {
+      const readAheadEnd = Math.min(entries.length, index + PATH_LISTING_READ_AHEAD);
+      for (let next = listings.length; next < readAheadEnd; next++) {
+        listings.push(
+          listResolverPathDirectory(entries[next]!.normalizedPathEntry, path.isAbsolute),
+        );
+      }
+      listing = await listings[index];
+    }
+    for (const candidate of candidateProbeOrder(candidates, listing?.listedByLower)) {
+      if (isAbsentFromListing(listing?.names, candidate)) continue;
+      const candidatePath = path.join(normalizedPathEntry, candidate);
+      // Anchored before the probe: callers may launch it from another cwd or through a wrapper,
+      // and the cwd can change while the probe waits.
+      let probePath = candidatePath;
+      if (emptyComponent) {
+        try {
+          probePath = path.resolve(candidatePath);
+        } catch {
+          continue;
         }
-        if (await isExecutable(probePath)) {
-          const cased = listedCandidateName(listing, candidate);
-          return cased === candidate ? probePath : path.join(normalizedPathEntry, cased);
-        }
+      }
+      if (await isExecutable(probePath)) {
+        const cased = listedCandidateName(listing, candidate);
+        return cased === candidate ? probePath : path.join(normalizedPathEntry, cased);
       }
     }
   }
@@ -818,6 +815,9 @@ const PATH_DIRECTORY_LISTINGS_MAX_ENTRIES = 1024;
 const PATH_DIRECTORY_SETTLE_MS = 2_000;
 const NO_DIRECTORY_NAMES: ReadonlySet<string> = new Set();
 const NO_LISTED_BY_LOWER: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
+// Windows PATH directories are listed this many ahead of the one being probed, so a slow share
+// overlaps the others without holding back a match found before it.
+const PATH_LISTING_READ_AHEAD = 8;
 
 // A listing only speaks for names Windows matches by ASCII case folding. It omits 8.3 aliases
 // (`~`), Windows trims a trailing dot or space, and other characters fold differently than in JS.
@@ -1146,8 +1146,6 @@ const currentPathListing = Effect.fnUntraced(function* (
   return yield* Cache.get(listings, directory);
 });
 
-const PATH_LISTING_BATCH_SIZE = 8;
-
 // Called within the traced command resolvers.
 const findOnPath = Effect.fnUntraced(function* (
   pathValue: string,
@@ -1173,40 +1171,45 @@ const findOnPath = Effect.fnUntraced(function* (
   // Only Windows multiplies the candidates per directory; elsewhere a listing saves no probe.
   const listings = platform === "win32" ? yield* PathDirectoryListings : undefined;
   const matches: string[] = [];
-  for (let offset = 0; offset < pathEntries.length; offset += PATH_LISTING_BATCH_SIZE) {
-    const batch = pathEntries.slice(offset, offset + PATH_LISTING_BATCH_SIZE);
-    const batchListings = listings
-      ? yield* Effect.forEach(batch, (entry) => currentPathListing(listings, entry), {
-          concurrency: PATH_LISTING_BATCH_SIZE,
-        })
-      : undefined;
-    for (let index = 0; index < batch.length; index++) {
-      const pathEntry = batch[index]!;
-      const listing = batchListings?.[index];
-      for (const candidate of candidateProbeOrder(commandCandidates, listing?.listedByLower)) {
-        if (isAbsentFromListing(listing?.names, candidate)) continue;
-        // Probe what is returned: other relative entries stay relative, since the cached cwd
-        // spelling goes stale when the directory is renamed.
-        const match =
-          anchorsCwd && pathEntry === "."
-            ? path.join(cwd, candidate)
-            : path.join(pathEntry, candidate);
-        if (yield* isExecutableFile(match, platform, windowsPathExtensions)) {
-          const cased = listedCandidateName(listing, candidate);
-          const returned =
-            cased === candidate
-              ? match
-              : anchorsCwd && pathEntry === "."
-                ? path.join(cwd, cased)
-                : path.join(pathEntry, cased);
-          matches.push(returned);
-          if (isLast(returned)) return matches;
-          break;
+  const pending: Array<Fiber.Fiber<PathDirectoryListing>> = [];
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      for (const [index, pathEntry] of pathEntries.entries()) {
+        let listing: PathDirectoryListing | undefined;
+        if (listings) {
+          const readAheadEnd = Math.min(pathEntries.length, index + PATH_LISTING_READ_AHEAD);
+          for (let next = pending.length; next < readAheadEnd; next++) {
+            pending.push(
+              yield* Effect.forkScoped(currentPathListing(listings, pathEntries[next]!)),
+            );
+          }
+          listing = yield* Fiber.join(pending[index]!);
+        }
+        for (const candidate of candidateProbeOrder(commandCandidates, listing?.listedByLower)) {
+          if (isAbsentFromListing(listing?.names, candidate)) continue;
+          // Probe what is returned: other relative entries stay relative, since the cached cwd
+          // spelling goes stale when the directory is renamed.
+          const match =
+            anchorsCwd && pathEntry === "."
+              ? path.join(cwd, candidate)
+              : path.join(pathEntry, candidate);
+          if (yield* isExecutableFile(match, platform, windowsPathExtensions)) {
+            const cased = listedCandidateName(listing, candidate);
+            const returned =
+              cased === candidate
+                ? match
+                : anchorsCwd && pathEntry === "."
+                  ? path.join(cwd, cased)
+                  : path.join(pathEntry, cased);
+            matches.push(returned);
+            if (isLast(returned)) return matches;
+            break;
+          }
         }
       }
-    }
-  }
-  return matches;
+      return matches;
+    }),
+  );
 });
 
 const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlatform", {
