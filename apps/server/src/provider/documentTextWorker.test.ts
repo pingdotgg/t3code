@@ -882,3 +882,29 @@ it("keeps ODT formulas in document extracts", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("separates numeric EPUB footnote markers from nearby text", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-epub-noteref-"));
+  try {
+    const path = NodePath.join(folder, "noteref.epub");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        "META-INF/container.xml":
+          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+        "book.opf":
+          '<package><manifest><item id="c1" href="c1.xhtml"/></manifest><spine><itemref idref="c1"/></spine></package>',
+        "c1.xhtml":
+          '<html xmlns="http://www.w3.org/1999/xhtml"><body>' +
+          '<p xmlns:book="http://www.idpf.org/2007/ops">Stock: 12<a book:type="noteref" href="#note">1</a>; Remaining: 45<a role="doc-noteref" href="#note"><em>2</em></a>; SKU: 12<a href="#note">3</a>; See <a book:type="noteref" href="#note">note A</a>.</p>' +
+          '<aside id="note">Restock Monday.</aside>' +
+          "</body></html>",
+      }),
+    );
+    expect(await extractDocumentText(path, ".epub")).toBe(
+      "Stock: 12[1]; Remaining: 45[2]; SKU: 123; See note A.\nRestock Monday.",
+    );
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
