@@ -245,9 +245,14 @@ it.effect(
     return Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
       const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
-      const checkpoint = yield* policy.resolve({ thread, modelSelection, includeWorkspace: false });
+      const checkpoint = yield* policy.resolve({
+        thread,
+        messageId: null,
+        modelSelection,
+        includeWorkspace: false,
+      });
       assert.isUndefined(checkpoint.environment);
-      const turn = yield* policy.resolve({ thread, modelSelection });
+      const turn = yield* policy.resolve({ thread, messageId: null, modelSelection });
       assert.deepEqual(checkouts, ["/project-root"]);
       assert.notInclude(JSON.stringify(turn), "work-token");
       assert.deepEqual(ProviderAdapter.runtimePolicyEnvironment(turn), { GH_TOKEN: "work-token" });
@@ -259,7 +264,7 @@ it.effect("leaves a provider instance's own GitHub token in charge of its agents
   Effect.gen(function* () {
     const policy = yield* RuntimePolicy.RuntimePolicyV2;
     const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
-    const turn = yield* policy.resolve({ thread, modelSelection });
+    const turn = yield* policy.resolve({ thread, messageId: null, modelSelection });
     assert.isUndefined(turn.environment);
   }).pipe(
     Effect.provide(

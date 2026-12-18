@@ -182,7 +182,8 @@ export function webhookFilterDraftsChanged(
  * included.
  */
 export function cannotInheritWebhookSettings(
-  openedType: ScheduledTaskSchedule["type"] | undefined,
+  // Draft modes include TruCode's "event" (routine triggers), which is never a webhook.
+  openedType: ScheduledTaskSchedule["type"] | "event" | undefined,
   liveType: ScheduledTaskSchedule["type"] | undefined,
 ): boolean {
   return liveType !== undefined && !(openedType === "webhook" && liveType === "webhook");

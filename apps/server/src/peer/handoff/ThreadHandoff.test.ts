@@ -1855,7 +1855,7 @@ it.live(
         ]) {
           yield* Ref.set(relayState, state);
           yield* Ref.set(b.bearers, []);
-          const opts = yield* a1.handoff.options(threadId);
+          const opts = (yield* a1.handoff.options(threadId)).options;
           expect(opts).toMatchObject([{ environmentId: box.environmentId, projectId: null }]);
           expect(opts[0]?.reason).toContain("Unable to verify the owner of this private machine");
           expect(opts[0]?.reason).not.toContain("owner-1");
