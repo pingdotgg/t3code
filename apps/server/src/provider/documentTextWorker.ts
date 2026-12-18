@@ -1855,6 +1855,44 @@ function wordVanish(attrs: XmlNode["attrs"] | undefined): boolean | undefined {
   if (["false", "0", "off"].includes(value)) return false;
 }
 
+/** A character style can raise or lower a run, as LibreOffice's Superscript and Subscript do. */
+function applyWordStyleScripts(root: XmlNode, styles: XmlNode) {
+  const scripts = new Map<string, "superscript" | "subscript">();
+  for (const style of all(styles, "style")) {
+    const id = style.attrs.styleId;
+    const script = childNamed(childNamed(style, "rPr"), "vertAlign")?.attrs.val;
+    if (
+      id &&
+      style.attrs.type === "character" &&
+      (script === "superscript" || script === "subscript")
+    )
+      scripts.set(id, script);
+  }
+  if (scripts.size) applyWordRunStyleScripts(root, scripts);
+}
+
+function applyWordRunStyleScripts(
+  node: XmlNode,
+  scripts: ReadonlyMap<string, "superscript" | "subscript">,
+) {
+  const properties = node.name === "r" ? childNamed(node, "rPr") : undefined;
+  const styleId = childNamed(properties, "rStyle")?.attrs.val;
+  const style = styleId ? scripts.get(styleId) : undefined;
+  // A run with its own vertAlign was already read, and that value wins.
+  const script = style && !childNamed(properties, "vertAlign") ? style : undefined;
+  for (const child of children(node)) {
+    if (script && child.name === "t") {
+      const value = child.children.join("");
+      const number = value.trim();
+      if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+        child.children = [value.replace(number, scriptNumber(number, script))];
+    } else {
+      // Text boxes sit inside a drawing run, so keep descending past runs.
+      applyWordRunStyleScripts(child, scripts);
+    }
+  }
+}
+
 function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
   const definitions = wordStyleChild(styles, "styles");
   const runDefaults = wordStyleChild(wordStyleChild(definitions, "docDefaults"), "rPrDefault");
@@ -2869,6 +2907,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const styles = has(stylesPath) ? read(stylesPath, "definitions") : undefined;
       const styleRunHidden = styles && wordStyleVisibility(styles);
       const doc = read(main, styleRunHidden);
+      if (styles) applyWordStyleScripts(doc, styles);
       omitWordFieldCodes(doc);
       // Footnotes and endnotes live in their own parts; put each inline where it is referenced.
       for (const kind of ["footnote", "endnote"]) {
@@ -2876,7 +2915,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const notePath = noteTarget && NodePath.posix.resolve(dir, noteTarget).slice(1);
         if (!notePath || !has(notePath)) continue;
         const bodies = new Map<string, string>();
-        for (const note of all(read(notePath, styleRunHidden), kind)) {
+        const notes = read(notePath, styleRunHidden);
+        if (styles) applyWordStyleScripts(notes, styles);
+        for (const note of all(notes, kind)) {
           omitWordFieldCodes(note);
           const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
             [...separateMathExpressions(text(paragraph))]
