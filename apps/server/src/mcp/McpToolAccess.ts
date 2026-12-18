@@ -402,23 +402,33 @@ export const writesEnvironment = <P, A, E, R>(
      */
     readonly linkedCallers?: "allowed";
     readonly scope?: AuthEnvironmentScope;
+    readonly requiresOperate?: (params: P) => boolean;
   },
 ) => {
   const caller = orchestratingCallerFor(options?.scope ?? AuthSettingsWriteScope);
-  const check = caller.pipe(
-    Effect.tap((caller) =>
-      options?.linkedCallers === "allowed"
-        ? Effect.void
-        : assertNotLinked(caller, changesEnvironment),
-    ),
-    Effect.tap((caller) =>
-      assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment),
-    ),
-  );
+  const callerFor = (params: P) =>
+    options?.requiresOperate?.(params)
+      ? caller.pipe(Effect.tap(() => requireClientScope(AuthOrchestrationOperateScope)))
+      : caller;
+  const check = (params: P) =>
+    callerFor(params).pipe(
+      Effect.tap((caller) =>
+        options?.linkedCallers === "allowed"
+          ? Effect.void
+          : assertNotLinked(caller, changesEnvironment),
+      ),
+      Effect.tap((caller) =>
+        assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment),
+      ),
+    );
   return declare(
-    (params: P) => check.pipe(Effect.flatMap(() => handle(params, check))),
+    (params: P) => {
+      const authorized = check(params);
+      return authorized.pipe(Effect.flatMap(() => handle(params, authorized)));
+    },
     // Linked work never reaches a link at all; that is checked as the call goes.
-    () => caller.pipe(Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired))),
+    (params) =>
+      callerFor(params).pipe(Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired))),
   );
 };
 
