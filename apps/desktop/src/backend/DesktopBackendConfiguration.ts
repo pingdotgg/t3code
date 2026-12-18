@@ -342,7 +342,9 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
   const wslServerTree = yield* DesktopWslServerTree.DesktopWslServerTree;
   const fileSystem = yield* FileSystem.FileSystem;
 
-  const wslAvailable = yield* wslEnv.isAvailable;
+  // Recheck on every (re)start: WSL can be uninstalled while Desktop runs, and wsl.exe then
+  // prompts to reinstall it.
+  const wslAvailable = yield* wslEnv.refreshAvailability;
   if (!wslAvailable) {
     return {
       _tag: "Failed",
@@ -674,7 +676,10 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   const runningDistro = preflight._tag === "Ready" ? preflight.runningDistro : null;
   const distroForConfig = runningDistro ?? input.distro;
 
-  const distroIp = yield* wslEnvironment.getDistroIp(distroForConfig);
+  const distroIp =
+    preflight._tag === "Ready"
+      ? yield* wslEnvironment.getDistroIp(distroForConfig)
+      : Option.none<string>();
   const usesSharedNetworkStack = Option.match(distroIp, {
     onNone: () => false,
     onSome: (ip) => isLocalHostIpv4(ip),
@@ -913,6 +918,8 @@ export const make = Effect.gen(function* () {
   return DesktopBackendConfiguration.of({
     currentBootstrapToken,
     resolvePrimary: Effect.gen(function* () {
+      // Refresh before preWarm runs wsl.exe; the label keeps reading the cached value synchronously.
+      yield* wslEnvironment.refreshAvailability;
       const { useWsl, wslRequested } = yield* describePrimary;
       if (useWsl) {
         return yield* buildWslPrimaryConfig;

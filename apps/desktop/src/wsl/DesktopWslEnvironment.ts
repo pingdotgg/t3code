@@ -1198,6 +1198,8 @@ export const makeIsAvailable = Effect.fn("DesktopWslEnvironment.makeIsAvailable"
 
 export interface DesktopWslEnvironmentTestStub {
   readonly isAvailable?: boolean;
+  // What a recheck finds; defaults to isAvailable.
+  readonly refreshAvailability?: () => boolean;
   readonly distros?: ReadonlyArray<WslDistro>;
   readonly distroListError?: DesktopWslDistroListError;
   readonly windowsToWslPath?: (distro: string | null, windowsPath: string) => Option.Option<string>;
@@ -1224,11 +1226,14 @@ export interface DesktopWslEnvironmentTestStub {
 export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
   const probeDistros: Effect.Effect<readonly WslDistro[], DesktopWslDistroListError> =
     stub.distroListError ? Effect.fail(stub.distroListError) : Effect.succeed(stub.distros ?? []);
+  let available = stub.isAvailable ?? false;
   return Layer.succeed(
     DesktopWslEnvironment,
     DesktopWslEnvironment.of({
-      isAvailable: Effect.succeed(stub.isAvailable ?? false),
-      refreshAvailability: Effect.succeed(stub.isAvailable ?? false),
+      isAvailable: Effect.sync(() => available),
+      refreshAvailability: Effect.sync(
+        () => (available = stub.refreshAvailability?.() ?? available),
+      ),
       listDistros: probeDistros.pipe(Effect.orElseSucceed(() => [])),
       probeDistros,
       preWarm: Effect.fn("DesktopWslEnvironment.preWarm")(function () {
