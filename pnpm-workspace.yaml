@@ -32,6 +32,7 @@ allowBuilds:
   workerd: false
 
 catalog:
+  "@alchemy.run/aws": 2.0.0-beta.88
   "@alchemy.run/axiom": 2.0.0-beta.88
   "@alchemy.run/cloudflare": 2.0.0-beta.88
   "@alchemy.run/drizzle": 2.0.0-beta.88

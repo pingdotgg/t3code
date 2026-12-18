@@ -134,4 +134,25 @@ describe("terminal paste session", () => {
       ]);
     },
   );
+
+  it("drops a paste whose clipboard read is still pending after Ctrl+C", async () => {
+    const session = createTerminalPasteSession();
+    session.reset(true);
+    const writes: string[] = [];
+    const send = async (data: string) => {
+      writes.push(data);
+      return true;
+    };
+    const clipboard = deferred<string>();
+    const stale = session.paste({
+      readText: () => clipboard.promise,
+      write: send,
+      onReadError: () => {},
+    });
+    await session.write("\x03", send);
+    clipboard.resolve("stale");
+    await stale;
+    await session.paste({ readText: async () => "fresh", write: send, onReadError: () => {} });
+    expect(writes).toEqual(["\x03", "fresh"]);
+  });
 });

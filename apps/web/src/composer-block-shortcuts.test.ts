@@ -1,6 +1,6 @@
 import { Editor, type Extensions } from "@tiptap/core";
 import { redo, undo } from "@tiptap/pm/history";
-import { TextSelection } from "@tiptap/pm/state";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
@@ -211,5 +211,22 @@ describe("composer list normalization", () => {
     ).toBe(true);
     expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
     expect(editor.state.doc.textContent).toBe(marker);
+  });
+
+  it("forgets pending list positions when the editor switches to another draft", () => {
+    const editor = createEditor("12345678901234567\n");
+    editor.view.dispatch(editor.state.tr.insertText("-"));
+    editor.view.updateState(
+      EditorState.create({
+        doc: editor.schema.nodeFromJSON(
+          buildDocJson("", (name) => ({ label: name, description: null })),
+        ),
+        plugins: editor.state.plugins,
+      }),
+    );
+    expect(() => {
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+    }).not.toThrow();
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("");
   });
 });
