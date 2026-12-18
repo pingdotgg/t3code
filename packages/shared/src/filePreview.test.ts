@@ -196,6 +196,7 @@ describe("attachment preview classification", () => {
     ["main.tf", "", "text"],
     ["prod.tfvars", "application/octet-stream", "text"],
     ["terragrunt.hcl", "", "text"],
+    ["main.bicep", "application/octet-stream", "text"],
     ["user.proto", "", "text"],
     ["service.thrift", "", "text"],
     ["schema.capnp", "application/octet-stream", "text"],
