@@ -153,7 +153,7 @@ export function buildProof(base: SideResult, head: SideResult, link: (path: stri
   const cell = (side: string, result: SideResult, label: string) => {
     const capture = result.captures.find((path) => captureLabel(path) === label);
     if (capture === undefined) return "";
-    const destination = link(capture).replaceAll("<", "%3C").replaceAll(">", "%3E");
+    const destination = link(capture).replace(/[<>|\r\n]/gu, encodeURIComponent);
     const markdownUrl = /[()\s]/u.test(destination) ? `<${destination}>` : destination;
     return `![${side} ${short(result.sha)}: ${label}](${markdownUrl})`;
   };
@@ -326,7 +326,9 @@ const prove = Effect.fn("prove")(function* (input: {
   const proof = buildProof(
     base,
     head,
-    (capture) => links.get(capture) ?? path.relative(proveDir, capture),
+    (capture) =>
+      links.get(capture) ??
+      path.relative(proveDir, capture).split(path.sep).map(encodeURIComponent).join("/"),
   );
   const json = yield* encodeProof(proof);
   yield* fs.writeFileString(path.join(proveDir, "proof.md"), proof.markdown);
