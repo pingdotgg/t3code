@@ -215,6 +215,26 @@ describe("chain selection and badge state", () => {
     });
     expect(resolveThreadPullRequestBadge([link(3, { source: "stack-dismissed" })])).toBeNull();
   });
+
+  it("shows draft when every open link is a draft, whatever closed or merged links remain", () => {
+    const draft = (number: number) =>
+      link(number, {
+        snapshot: snapshot({ state: "open", isDraft: true, headBranch: `draft-${number}` }),
+      });
+    const closed = link(1, { snapshot: snapshot({ state: "closed", headBranch: "closed-1" }) });
+    expect(resolveThreadPullRequestBadge([closed, draft(2), draft(3), draft(4)])).toEqual({
+      kind: "pull-request",
+      others: 3,
+      state: "draft",
+    });
+    expect(
+      resolveThreadPullRequestBadge([
+        closed,
+        draft(2),
+        link(5, { snapshot: snapshot({ state: "open", headBranch: "ready-5" }) }),
+      ]),
+    ).toMatchObject({ state: "open" });
+  });
 });
 
 describe("threadSearchPullRequests", () => {
