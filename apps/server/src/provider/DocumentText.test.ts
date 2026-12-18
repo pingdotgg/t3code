@@ -584,11 +584,11 @@ describe("DocumentText", () => {
               },
         );
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        const stale = path + (word ? "-v21.txt" : "-v19.txt");
+        const stale = path + (word ? "-v21.txt" : "-v20.txt");
         NodeFS.writeFileSync(stale, "(x+y)^sum");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v22.txt" : "-v20.txt");
+        const current = path + (word ? "-v22.txt" : "-v21.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1061,7 +1061,7 @@ describe("DocumentText", () => {
               : item.ext === "docx"
                 ? path + "-v22.txt"
                 : item.ext === "pptx"
-                  ? path + "-v20.txt"
+                  ? path + "-v21.txt"
                   : item.ext === "epub"
                     ? path + "-v13.txt"
                     : extractedTextPath(path);
