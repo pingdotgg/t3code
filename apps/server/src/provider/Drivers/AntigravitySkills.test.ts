@@ -174,7 +174,29 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         yield* fileSystem.makeDirectory(root, { recursive: true });
         yield* fileSystem.symlink(sourceDirectory, linkedDirectory);
 
+        const globalRoot = path.join(input.userHome, ".gemini", "config", "skills");
+        const globalSkill = yield* writeSkill(
+          path.join(globalRoot, "alpha"),
+          "---\nname: alpha\n---\n",
+        );
+        const cliRoot = path.join(input.userHome, ".gemini", "antigravity-cli", "skills");
+        const cliSkill = yield* writeSkill(path.join(cliRoot, "gamma"), "---\nname: gamma\n---\n");
+        const customRoot = path.join(input.profileDirectory, "custom-skills");
+        const customSkill = yield* writeSkill(
+          path.join(customRoot, "beta"),
+          "---\nname: beta\n---\n",
+        );
+        const config = path.join(input.profileDirectory, "config");
+        const cli = path.join(input.profileDirectory, "antigravity-cli");
+        yield* fileSystem.makeDirectory(config);
+        yield* fileSystem.makeDirectory(cli);
+        yield* fileSystem.symlink(globalRoot, path.join(config, "skills"));
+        yield* fileSystem.symlink(path.relative(cli, customRoot), path.join(cli, "skills"));
+
         assert.deepEqual(yield* discoverAntigravitySkills(input), [
+          { name: "alpha", path: globalSkill, scope: "user", enabled: true },
+          { name: "beta", path: customSkill, scope: "user", enabled: true },
+          { name: "gamma", path: cliSkill, scope: "user", enabled: true },
           {
             name: "review",
             path: path.join(linkedDirectory, "SKILL.md"),

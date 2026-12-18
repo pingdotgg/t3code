@@ -308,20 +308,26 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     path,
     input.profileDirectory,
   );
-  // Profile setup links the global roots over empty placeholders but preserves nonempty directories.
-  const userSkillRoot = Effect.fn("antigravityUserSkillRoot")(function* (
+  const userRoot = (directory: string) => ({ directory, scope: "user", agentRoot: false });
+  const userSkillRoots = Effect.fn("antigravityUserSkillRoots")(function* (
     profile: string,
     global: string,
   ) {
     const info = yield* readIfPresent(fileSystem.lstat(profile), profile);
-    if (info?.type !== "Directory") return global;
+    if (info?.type === "SymbolicLink") {
+      const target = yield* readIfPresent(fileSystem.readLink(profile), profile);
+      const root = target === undefined ? global : path.resolve(path.dirname(profile), target);
+      // Before profile preparation, a custom link and the global root can both supply skills.
+      if (root !== global) return [userRoot(root), userRoot(global)];
+    }
+    if (info?.type !== "Directory") return [userRoot(global)];
     const entries = yield* readIfPresent(fileSystem.readDirectory(profile), profile);
-    return entries?.length ? profile : global;
+    return [userRoot(entries?.length ? profile : global)];
   });
   const roots = [
-    { directory: yield* userSkillRoot(profileConfigSkills, configSkills), scope: "user" },
-    { directory: path.resolve(input.cwd, ".gemini", "skills"), scope: "project" },
-    { directory: yield* userSkillRoot(profileCliSkills, cliSkills), scope: "user" },
+    ...(yield* userSkillRoots(profileConfigSkills, configSkills)),
+    { directory: path.resolve(input.cwd, ".gemini", "skills"), scope: "project", agentRoot: false },
+    ...(yield* userSkillRoots(profileCliSkills, cliSkills)),
     { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
     { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
   ];
