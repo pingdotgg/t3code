@@ -1,18 +1,13 @@
-import { type UserInputAttachmentAnswerPayload } from "@t3tools/contracts";
-import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerContextReferences";
+import {
+  type OrchestrationV2TurnItem,
+  type UserInputAttachmentAnswerPayload,
+} from "@t3tools/contracts";
+import { getQuestionAnswerText } from "@t3tools/shared/questionAnswers";
 
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
+export { getQuestionAnswerText };
 
-export function getQuestionAnswerText(value: unknown): string {
-  // Answers holding context chips are stored in provider form.
-  if (typeof value === "string") return composerContextProviderTextForDisplay(value);
-  if (Array.isArray(value)) return value.map(getQuestionAnswerText).filter(Boolean).join(", ");
-  const nested = record(value);
-  return nested ? getQuestionAnswerText(nested.answers) : "";
+export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefined) {
+  return item?.type === "user_input_request" ? item.questions : undefined;
 }
 
 export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload): string {

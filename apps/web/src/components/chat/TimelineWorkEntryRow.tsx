@@ -2,10 +2,11 @@ import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
   getQuestionAnswerPreview,
-  getQuestionAnswerText,
   getQuestionTextPreview,
   hasQuestionAnswer,
+  userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
+import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
@@ -36,6 +37,7 @@ import {
 import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
+import { findRevealRef } from "./markdownFindContext";
 import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
 import * as DateTime from "effect/DateTime";
@@ -766,8 +768,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           />
         </WorkLogDetails>
       ) : null}
-      {expanded && workEntry.questionAnswer ? (
-        <QuestionAnswerHistory answer={workEntry.questionAnswer} />
+      {(expanded || ctx.findActive) && workEntry.questionAnswer ? (
+        <QuestionAnswerHistory
+          answer={workEntry.questionAnswer}
+          questions={userInputRequestQuestions(workEntry.structuredPayload)}
+          hidden={!expanded}
+          revealRef={findRevealRef(() => {
+            if (!expanded) toggleExpanded();
+          })}
+        />
       ) : null}
       {expanded && isReasoning ? <ReasoningTraceContent entries={[workEntry]} /> : null}
       {expanded &&
@@ -814,10 +823,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
 
 function QuestionAnswerHistory({
   answer,
+  questions,
+  hidden,
+  revealRef,
 }: {
   answer: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  questions: ReturnType<typeof userInputRequestQuestions>;
+  hidden: boolean;
+  revealRef: ReturnType<typeof findRevealRef>;
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const entries = questionAnswerEntries(answer, questions);
   const attachments = Object.values(answer.attachmentsByQuestionId).flat();
   const resources = attachments.map((attachment) => ({
     _tag: "attachment" as const,
@@ -825,27 +841,24 @@ function QuestionAnswerHistory({
   }));
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
   return (
-    <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
-      {[
-        ...new Set([
-          ...Object.keys(answer.questionTextById ?? {}),
-          ...Object.keys(answer.answers),
-          ...Object.keys(answer.attachmentsByQuestionId),
-        ]),
-      ].map((questionId) => (
-        <div key={questionId} className="space-y-1">
-          {answer.questionTextById?.[questionId] ? (
-            <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-              {answer.questionTextById[questionId]}
-            </p>
+    // Mounted while find is open so a collapsed card's matches exist; `beforematch` does not bubble.
+    <div
+      ref={revealRef}
+      hidden={hidden}
+      className="ms-7.5 mt-2 space-y-2"
+      onClick={stopRowToggle}
+      data-thread-find-text="true"
+    >
+      {entries.map((entry) => (
+        <div key={entry.id} className="space-y-1">
+          {entry.question ? (
+            <p className="whitespace-pre-wrap text-sm text-muted-foreground">{entry.question}</p>
           ) : null}
-          {getQuestionAnswerText(answer.answers[questionId]) ? (
-            <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">
-              {getQuestionAnswerText(answer.answers[questionId])}
-            </p>
+          {entry.text ? (
+            <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            {(answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => {
+            {entry.attachments.map((attachment) => {
               const url = urls[attachments.indexOf(attachment)];
               return (
                 <a

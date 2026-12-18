@@ -36,4 +36,20 @@ describe("question answer display", () => {
       'Use this XML literally: <t3_context version="1"><context kind="review-comment" id="example">keep me</context></t3_context>';
     expect(getQuestionAnswerText(typedXml)).toBe(typedXml);
   });
+
+  it("shows picked option labels when submitted option values differ from labels", () => {
+    const numberedQuestion = {
+      id: "q1",
+      header: "Question 1",
+      question: "What should happen next?",
+      options: [
+        { label: "Add focused tests", description: "Add focused tests", value: "1" },
+        { label: "Refactor the module", description: "Refactor the module", value: "2" },
+      ],
+    };
+    expect(getQuestionAnswerText("1", numberedQuestion)).toBe("Add focused tests");
+    expect(getQuestionAnswerText(["1", "2"], numberedQuestion)).toBe(
+      "Add focused tests, Refactor the module",
+    );
+  });
 });
