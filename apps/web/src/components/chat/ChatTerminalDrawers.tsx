@@ -4,7 +4,9 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { useState } from "react";
+import { createContext, use, useLayoutEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { HiddenThreadContext } from "./backgroundThread";
 import { useShallow } from "zustand/react/shallow";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useOwnerWindow } from "../../lib/ownerWindow";
@@ -37,12 +39,79 @@ interface ChatTerminalDrawersProps {
   readonly onAddTerminalContext: (selection: TerminalContextSelection) => void;
 }
 
+// Each terminal has one stable portal. Its chat can leave the deck and
+// return without recreating the terminal view.
+const DrawerContext = createContext<{
+  show: (props: ChatTerminalDrawersProps) => void;
+  hosts: Map<string, HTMLElement>;
+  containers: Map<string, HTMLElement>;
+} | null>(null);
+
+export function TerminalDrawerHost({ children }: { children: ReactNode }) {
+  const [props, show] = useState<ChatTerminalDrawersProps | null>(null);
+  const [hosts] = useState(() => new Map<string, HTMLElement>());
+  const [containers] = useState(() => new Map<string, HTMLElement>());
+  return (
+    <DrawerContext value={{ hosts, containers, show }}>
+      {children}
+      {props && <Drawers {...props} />}
+    </DrawerContext>
+  );
+}
+
+export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
+  const host = use(DrawerContext);
+  const key = props.activeThreadKey;
+  const hidden = use(HiddenThreadContext);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the shared drawer uses the shown chat's callbacks and dimensions
+  useLayoutEffect(() => {
+    if (host && !hidden) host.show(props);
+  }, [host, hidden, props]);
+  if (!host) return <Drawers {...props} />;
+  if (!key) return null;
+  return (
+    <div
+      key={key}
+      className="contents"
+      ref={(node) => {
+        if (!node) return;
+        host.hosts.set(key, node);
+        const container = host.containers.get(key);
+        if (container && container.parentElement !== node) node.append(container);
+        return () => {
+          host.hosts.delete(key);
+        };
+      }}
+    />
+  );
+}
+
+function TerminalPortal({ threadKey, children }: { threadKey: string; children: ReactNode }) {
+  const host = use(DrawerContext);
+  const [container] = useState(() => {
+    const node = document.createElement("div");
+    node.className = "contents";
+    return node;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attach a newly opened terminal to its mounted chat column
+  useLayoutEffect(() => {
+    if (!host) return;
+    host.containers.set(threadKey, container);
+    const node = host.hosts.get(threadKey);
+    if (node && container.parentElement !== node) node.append(container);
+    return () => {
+      host.containers.delete(threadKey);
+    };
+  }, [host, threadKey, container]);
+  return host ? createPortal(children, container) : children;
+}
+
 /**
  * Keeps terminal drawers mounted for recently open threads, so switching back to one finds its
  * sessions as they were. A terminal has one view: a thread in its own window is mounted there
  * only, so the main window drops its drawer and a pop-out keeps no drawer but its own.
  */
-export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
+function Drawers(props: ChatTerminalDrawersProps) {
   const { activeThreadKey } = props;
   const openTerminalThreadKeys = useTerminalUiStateStore(
     useShallow((state) =>
@@ -101,21 +170,22 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
   });
 
   return mountedTerminalThreadRefs.map(({ key: mountedThreadKey, threadRef: mountedThreadRef }) => (
-    <PersistentThreadTerminalDrawer
-      key={mountedThreadKey}
-      threadRef={mountedThreadRef}
-      threadId={mountedThreadRef.threadId}
-      active={mountedThreadKey === activeThreadKey}
-      composerHeight={mountedThreadKey === activeThreadKey ? props.composerHeight : 0}
-      launchContext={mountedThreadKey === activeThreadKey ? props.launchContext : null}
-      onTerminalOpenChange={props.onTerminalOpenChange}
-      toggleShortcutLabel={props.toggleShortcutLabel}
-      splitShortcutLabel={props.splitShortcutLabel}
-      splitVerticalShortcutLabel={props.splitVerticalShortcutLabel}
-      newShortcutLabel={props.newShortcutLabel}
-      closeShortcutLabel={props.closeShortcutLabel}
-      keybindings={props.keybindings}
-      onAddTerminalContext={props.onAddTerminalContext}
-    />
+    <TerminalPortal key={mountedThreadKey} threadKey={mountedThreadKey}>
+      <PersistentThreadTerminalDrawer
+        threadRef={mountedThreadRef}
+        threadId={mountedThreadRef.threadId}
+        active={mountedThreadKey === activeThreadKey}
+        composerHeight={mountedThreadKey === activeThreadKey ? props.composerHeight : 0}
+        launchContext={mountedThreadKey === activeThreadKey ? props.launchContext : null}
+        onTerminalOpenChange={props.onTerminalOpenChange}
+        toggleShortcutLabel={props.toggleShortcutLabel}
+        splitShortcutLabel={props.splitShortcutLabel}
+        splitVerticalShortcutLabel={props.splitVerticalShortcutLabel}
+        newShortcutLabel={props.newShortcutLabel}
+        closeShortcutLabel={props.closeShortcutLabel}
+        keybindings={props.keybindings}
+        onAddTerminalContext={props.onAddTerminalContext}
+      />
+    </TerminalPortal>
   ));
 }

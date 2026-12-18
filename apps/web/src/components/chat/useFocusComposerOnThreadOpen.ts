@@ -1,6 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect } from "react";
 
+import { focusAfterThreadSwitch } from "../../threadSwitch";
 import { restoreFocusOnThreadEnter } from "../../lib/terminalFocus";
 
 /** Restores thread focus as soon as the composer mounts. */
@@ -16,12 +17,20 @@ export function useFocusComposerOnThreadOpen(
     if (!threadRef || !enabled || !root) return;
     return restoreFocusOnThreadEnter(threadRef, {
       root,
-      focusComposer: () => {
-        // Keep focus on a sidebar rename input or the draft project picker trigger.
-        const active = root.ownerDocument.activeElement;
-        if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
-        focusComposer();
-      },
+      focusComposer: () =>
+        focusAfterThreadSwitch(() => {
+          if (!root.isConnected || root.closest("[inert]")) return;
+          // A widget can take focus between the first frame and the route commit.
+          const active = root.ownerDocument.activeElement;
+          if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
+          if (
+            active?.closest("[data-keybinding-capture], [data-terminal-owner]") &&
+            !active.closest("[inert]") &&
+            !root.contains(active)
+          )
+            return;
+          focusComposer();
+        }),
     });
   }, [
     threadRef,

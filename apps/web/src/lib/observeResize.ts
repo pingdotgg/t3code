@@ -55,6 +55,23 @@ function deliver(entries: readonly ResizeObserverEntry[]) {
   });
 }
 
+// Chromium checks observed boxes every frame, even under content-visibility: hidden.
+export function setResizePaused(root: HTMLElement, paused: boolean) {
+  if (root.hasAttribute("data-resize-paused") === paused) return;
+  root.toggleAttribute("data-resize-paused", paused);
+  if (!observer) return;
+  for (const [element, target] of targets) {
+    if (!root.contains(element)) continue;
+    if (paused) {
+      observer.unobserve(element);
+    } else {
+      // A resumed observation always reports its first size. Only forward changes.
+      target.waiting ??= new Set();
+      observer.observe(element);
+    }
+  }
+}
+
 /** Flushes callbacks together before paint; ordinary React updates would leave a stale frame. */
 export function observeResize(
   elements: Element | readonly Element[],
@@ -68,12 +85,13 @@ export function observeResize(
     const target = targets.get(element);
     if (!target) {
       targets.set(element, { subscriptions: new Set([subscription]), waiting: null, last: null });
-      shared.observe(element);
+      if (!element.closest("[data-resize-paused]")) shared.observe(element);
       continue;
     }
     target.subscriptions.add(subscription);
     if (!target.last) continue;
     (target.waiting ??= new Set()).add(subscription);
+    if (element.closest("[data-resize-paused]")) continue;
     shared.unobserve(element);
     shared.observe(element);
   }

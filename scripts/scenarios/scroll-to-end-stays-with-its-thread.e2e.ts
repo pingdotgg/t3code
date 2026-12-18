@@ -21,7 +21,7 @@ test(
     await browser.setViewport({ width: 1280, height: 600 });
     await t3.open(incoming);
     const end = screen.getByRole("button", /^Scroll to end/);
-    const scroller = ".messages-timeline-scroll";
+    const scroller = ".messages-timeline-scroll:not([inert] *)";
     const scrollUp = async () => {
       const area = await browser.evaluate((selector) => {
         const rect = document.querySelector(selector)!.getBoundingClientRect();
@@ -43,7 +43,9 @@ test(
     await scrollUp();
 
     await browser.evaluate(() => {
-      const button = document.querySelector<HTMLButtonElement>("[data-scroll-to-end]")!;
+      const button = document.querySelector<HTMLButtonElement>(
+        "[data-scroll-to-end]:not([inert] *)",
+      )!;
       const requestFrame = window.requestAnimationFrame;
       const cancelFrame = window.cancelAnimationFrame;
       const held = new Map<number, FrameRequestCallback>();

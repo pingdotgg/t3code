@@ -1,10 +1,29 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { create } from "zustand";
 import { useEffect, useRef } from "react";
 
+import { environmentCatalog } from "~/connection/catalog";
+import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
+import { isLoopbackHostname } from "~/environments/primary/target";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadStateAtom } from "~/state/threads";
 
-const INTENT_DELAY_MS = 150;
+export const useThreadIntent = create<{
+  hover: { ref: ScopedThreadRef; startedAt: number } | null;
+}>(() => ({ hover: null }));
+
+function intentDelay(ref: ScopedThreadRef) {
+  const target = appAtomRegistry
+    .get(environmentCatalog.catalogValueAtom)
+    .entries.get(ref.environmentId)?.target;
+  const local =
+    target &&
+    (isDesktopLocalConnectionTarget(target) ||
+      (target._tag === "PrimaryConnectionTarget" &&
+        (window.desktopBridge || isLoopbackHostname(location.hostname))));
+  return local ? 150 : 50;
+}
 // A tap leaves the row before its click opens the thread, so the hold outlives the pointer.
 const RELEASE_DELAY_MS = 1_000;
 
@@ -21,12 +40,30 @@ export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
     release.current?.();
     release.current = null;
   };
-  const start = () => {
+  const start = (prepare: boolean) => {
     clearTimeout(timer.current);
     if (release.current !== null) return;
-    release.current = appAtomRegistry.mount(
-      environmentThreadStateAtom(threadRef.environmentId, threadRef.threadId),
+    const atom = environmentThreadStateAtom(threadRef.environmentId, threadRef.threadId);
+    if (!prepare) {
+      release.current = appAtomRegistry.mount(atom);
+      return;
+    }
+    let ready = false;
+    const unsubscribe = appAtomRegistry.subscribe(
+      atom,
+      (result) => {
+        // A cached projection can still be several rows behind an active run.
+        if (ready || !AsyncResult.isSuccess(result) || result.value.status !== "live") return;
+        ready = true;
+        useThreadIntent.setState({ hover: { ref: threadRef, startedAt: performance.now() } });
+      },
+      { immediate: true },
     );
+    release.current = () => {
+      unsubscribe();
+      if (useThreadIntent.getState().hover?.ref === threadRef)
+        useThreadIntent.setState({ hover: null });
+    };
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases a held thread subscription when the row unmounts
   useEffect(
@@ -41,12 +78,13 @@ export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
     onPointerEnter: (event: React.PointerEvent) => {
       if (event.pointerType !== "mouse") return;
       clearTimeout(timer.current);
-      timer.current = setTimeout(start, release.current === null ? INTENT_DELAY_MS : 0);
+      timer.current = setTimeout(() => start(true), intentDelay(threadRef));
     },
-    onPointerLeave: () => {
+    onPointerLeave: (event: React.PointerEvent) => {
+      if (event.pointerType === "mouse") return stop();
       clearTimeout(timer.current);
       if (release.current !== null) timer.current = setTimeout(stop, RELEASE_DELAY_MS);
     },
-    onPointerDown: start,
+    onPointerDown: () => start(false),
   };
 }

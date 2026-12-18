@@ -23,6 +23,15 @@ declare global {
 /** Installs the hold before the app loads; call before `t3.open`. */
 export const holdImageCompression = (browser: Browser) =>
   browser.addInitScript(() => {
+    // The hold observes the page's bitmap decoder. Use the main-thread fallback for image work.
+    window.Worker = class extends Worker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        if (String(url).includes("imageCompression.worker")) {
+          throw new DOMException("Use main-thread image preparation in this scenario");
+        }
+        super(url, options);
+      }
+    };
     const hold: CompressionHold = {
       release: () => {
         hold.released = true;
@@ -85,7 +94,7 @@ export const pasteWideScreenshot = (browser: Browser) =>
     });
     const clipboardData = new DataTransfer();
     clipboardData.items.add(file);
-    const editor = document.querySelector('[contenteditable="true"]');
+    const editor = document.querySelector('[contenteditable="true"]:not([inert] *)');
     if (!editor) throw new Error("No composer editor to paste into");
     return editor.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),

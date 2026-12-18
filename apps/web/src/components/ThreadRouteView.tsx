@@ -12,9 +12,9 @@ import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-rou
 import { T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
-import ChatView from "./ChatView";
+import { usePendingThread } from "../threadSwitch";
+import { ThreadDeck } from "./ThreadDeck";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
-import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
@@ -76,18 +76,18 @@ export function useThreadLoadFailure(
 }
 
 /**
- * Unkeyed so navigating between server threads reuses one ChatView. Rendered by the `_chat`
- * layout, since an element only survives a route swap when the same parent renders it. Draft
- * promotion runs in the draft store; this only follows the redirect it leaves behind.
+ * The chat layout owns the deck so it survives route swaps and draft promotion.
  * `background` keeps the thread mounted, inert and in place under Settings or Usage.
  */
 export function ThreadRouteView({
-  target,
+  target: route,
   background = false,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
 }) {
+  const pending = usePendingThread();
+  const target = pending ?? route;
   const navigate = useNavigate();
   // Matches still name the thread being left while a navigation away from it loads.
   const navigating = useRouterState({ select: (state) => state.isLoading });
@@ -110,26 +110,6 @@ export function ThreadRouteView({
   const draftThread = useComposerDraftStore((store) =>
     serverThreadRef ? store.getDraftThreadByRef(serverThreadRef) : null,
   );
-  // Reached from the sidebar before finalize, the thread still has its draft.
-  const serverThreadDraftId = useComposerDraftStore((store) =>
-    serverThreadRef ? store.getDraftIdByRef(serverThreadRef) : null,
-  );
-  // The ChatView that carried a draft keeps its key through the redirect to its thread, and only
-  // until the route leaves that thread, so later visits reuse the shared unkeyed ChatView.
-  const [handoffKey, setHandoffKey] = useState<{ threadKey: string; key: string } | null>(null);
-  const nextHandoffKey =
-    draftId !== null && draftSession === null && draftRedirect
-      ? handoffKey?.key === draftId
-        ? handoffKey
-        : { threadKey: scopedThreadKey(draftRedirect), key: draftId }
-      : serverThreadRef && handoffKey?.threadKey === scopedThreadKey(serverThreadRef)
-        ? handoffKey
-        : serverThreadRef && serverThreadDraftId
-          ? { threadKey: scopedThreadKey(serverThreadRef), key: serverThreadDraftId }
-          : null;
-  if (nextHandoffKey !== handoffKey) {
-    setHandoffKey(nextHandoffKey);
-  }
   // Until the shell lists the thread, its own load (HTTP, then the socket)
   // decides whether it exists. Read only then: once listed, ChatView keeps
   // this stream open and its updates need not re-render the route.
@@ -206,8 +186,8 @@ export function ThreadRouteView({
       redirect = <Navigate to="/" replace />;
     } else if (draftSession) {
       view = (
-        <ChatView
-          key={target.draftId}
+        <ThreadDeck
+          background={background}
           draftId={target.draftId}
           environmentId={draftSession.environmentId}
           threadId={draftSession.threadId}
@@ -230,8 +210,8 @@ export function ThreadRouteView({
     } else if (draftRedirect) {
       // Same slot and key as the server route renders, so the swap keeps this instance.
       view = (
-        <ChatView
-          key={target.draftId}
+        <ThreadDeck
+          background={background}
           environmentId={draftRedirect.environmentId}
           threadId={draftRedirect.threadId}
           routeKind="server"
@@ -260,8 +240,8 @@ export function ThreadRouteView({
     view = <PoppedOutThreadState threadRef={target.threadRef} />;
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
-      <ChatView
-        key={nextHandoffKey?.key}
+      <ThreadDeck
+        background={background}
         environmentId={target.threadRef.environmentId}
         threadId={target.threadRef.threadId}
         routeKind="server"
@@ -274,9 +254,7 @@ export function ThreadRouteView({
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={background}
     >
-      <BackgroundThreadContext value={background}>
-        <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
-      </BackgroundThreadContext>
+      {view}
       {background ? null : redirect}
     </SidebarInset>
   );
