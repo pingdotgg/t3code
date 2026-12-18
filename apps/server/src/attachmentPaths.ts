@@ -54,8 +54,8 @@ function textSidecars(path: string): [string, ...string[]] {
       ...v7,
     ];
     if (extension === ".epub") return v10;
-    const v11: [string, ...string[]] = [`${base}-v11.txt`, ...v10];
-    return extension === ".docx" ? [`${base}-v12.txt`, ...v11] : v11;
+    const v12: [string, ...string[]] = [`${base}-v12.txt`, `${base}-v11.txt`, ...v10];
+    return extension === ".docx" ? [`${base}-v13.txt`, ...v12] : v12;
   }
   return [v2, legacy];
 }
