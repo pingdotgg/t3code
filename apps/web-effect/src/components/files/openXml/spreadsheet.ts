@@ -1,7 +1,6 @@
 import {
   cellAtPoint,
   extendTo,
-  hyperlinkAtCell,
   parseHyperlinkLocation,
   rangeRect,
   safeExternalHyperlink,
@@ -60,6 +59,7 @@ export type SheetLayout = {
   readonly info: SheetInfo;
   readonly used: CellRange | undefined;
   readonly merges: ReadonlyArray<CellRange>;
+  readonly hyperlinks: ReadonlyArray<HyperlinkRegion>;
   readonly hidden: { readonly rows: ReadonlyArray<Span>; readonly columns: ReadonlyArray<Span> };
   readonly chartWidth: number;
   readonly chartHeight: number;
@@ -482,6 +482,8 @@ function mountGrid(
     readonly setNotice: (text: string) => void;
     readonly initialCell: CellAddr | undefined;
     readonly initialSelection: Selection | undefined;
+    /** A link followed from the keyboard keeps focus on the grid it opens. */
+    readonly initialFocus: boolean;
     readonly navigate: (sheet: string, cell: CellAddr) => void;
   },
 ) {
@@ -949,29 +951,31 @@ function mountGrid(
       });
   };
 
-  const followLink = (cell: CellAddr) => {
-    const frame = painted?.frame;
-    if (!frame) return;
-    const link = hyperlinkAtCell(
-      { width: 0, height: 0, commands: [], hyperlinks: [...frame.hyperlinks] },
-      cell.row,
-      cell.col,
-    );
-    if (!link) return;
+  /** Whether the cell held a link to follow. */
+  const followLink = (selected: CellAddr) => {
+    const merge = layout.merges.find((item) => contains(item, selected));
+    const cell = merge ? { row: merge.top, col: merge.left } : selected;
+    // A keyboard selection can be off the painted frame or ahead of its repaint, so the sheet's
+    // own links back it up.
+    const link =
+      painted?.frame.hyperlinks.find((item) => contains(item, cell)) ??
+      layout.hyperlinks.find((item) => contains(item, cell));
+    if (!link) return false;
     const url = safeExternalHyperlink(link);
     const safe = url && externalUrl(url);
     if (safe) {
       window.open(safe, "_blank", "noopener,noreferrer");
-      return;
+      return true;
     }
     const internal = link.location && parseHyperlinkLocation(link.location, sheetName);
-    if (!internal) return;
+    if (!internal) return false;
     if (internal.sheetName.toLowerCase() !== sheetName.toLowerCase())
       options.navigate(internal.sheetName, { row: internal.row, col: internal.col });
     else {
       select(selectCell({ row: internal.row, col: internal.col }, layout.merges, layout.hidden));
       reveal();
     }
+    return true;
   };
 
   const pointerUp = (event: PointerEvent) => {
@@ -984,8 +988,7 @@ function mountGrid(
     pressed = undefined;
     const found = hit(event);
     if (!found || !start || found.cell.row !== start.row || found.cell.col !== start.col) return;
-    const merge = layout.merges.find((item) => contains(item, found.cell));
-    followLink(merge ? { row: merge.top, col: merge.left } : found.cell);
+    followLink(found.cell);
   };
 
   const copy = () => {
@@ -1019,6 +1022,18 @@ function mountGrid(
     }
     if (event.key === "Tab" || event.altKey || event.isComposing) return;
     const command = event.ctrlKey || event.metaKey;
+    if (
+      event.key === "Enter" &&
+      !command &&
+      !event.shiftKey &&
+      !event.repeat &&
+      selection.anchor.row === selection.focus.row &&
+      selection.anchor.col === selection.focus.col &&
+      followLink(selection.focus)
+    ) {
+      event.preventDefault();
+      return;
+    }
     if (isSheetCopyKey(event)) {
       event.preventDefault();
       copy();
@@ -1069,6 +1084,7 @@ function mountGrid(
   resizeArea();
   root.scrollTo({ left, top });
   if (initialCell) reveal();
+  if (options.initialFocus) root.focus({ preventScroll: true });
   read();
   schedule();
   return {
@@ -1351,6 +1367,8 @@ export function mountSpreadsheet(
       );
     },
     showLayout: ({ engine }, layout, target, selection) => {
+      const active = gridSlot.ownerDocument.activeElement;
+      const focusGrid = target !== undefined && active !== null && gridSlot.contains(active);
       shownGrid?.close();
       setStatus("");
       shownGrid = mountGrid(gridSlot, engine, layout, {
@@ -1358,6 +1376,7 @@ export function mountSpreadsheet(
         setNotice: setStatus,
         initialCell: target,
         initialSelection: selection,
+        initialFocus: focusGrid,
         navigate: (name, cell) => {
           const tab = tabs.find((item) => item.name.toLowerCase() === name.toLowerCase());
           if (tab) workbook.show(tab.index, cell);
