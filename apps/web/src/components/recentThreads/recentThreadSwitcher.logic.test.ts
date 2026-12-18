@@ -44,13 +44,13 @@ describe("updateSwitcher", () => {
   });
 });
 
-it("commits when the Ctrl release was missed", () => {
-  const event = { key: "Tab", ctrlKey: false, shiftKey: false };
+it("commits when the modifier release was missed", () => {
+  const event = { key: "Tab", modifierHeld: false, shiftKey: false };
   assert.deepEqual(switcherKeyEvent(event, null), { type: "commit" });
 });
 
-it("cycles when Ctrl+Enter is bound to the next thread", () => {
-  const event = { key: "Enter", ctrlKey: true, shiftKey: false };
+it("cycles when Enter with the held modifier is bound to the next thread", () => {
+  const event = { key: "Enter", modifierHeld: true, shiftKey: false };
   assert.deepEqual(switcherKeyEvent(event, "thread.recent.next"), {
     type: "tab",
     backwards: false,
