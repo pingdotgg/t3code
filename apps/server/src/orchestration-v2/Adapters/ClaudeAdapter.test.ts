@@ -1406,6 +1406,46 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "a thread moved to an instance whose Claude home has no transcript for its session does not resume that session",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-other-home-",
+        });
+        const h = yield* makeClaudeHarness({
+          environment: { CLAUDE_CONFIG_DIR: configDir },
+          query: { sessionId: "native-thread-fresh" },
+        });
+        const providerThread: OrchestrationV2ProviderThread = {
+          ...h.providerThread,
+          providerSessionId: null,
+          nativeThreadRef: {
+            driver: ClaudeAdapter.CLAUDE_PROVIDER,
+            nativeId: "native-thread-not-in-this-home",
+            strength: "strong",
+          },
+          status: "not_loaded",
+        };
+        const resumed = yield* Effect.result(
+          h.runtime.resumeThread({
+            threadId: h.threadId,
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+            providerThread,
+          }),
+        );
+        if (resumed._tag === "Failure") return;
+        yield* h.startTurn("continue", {
+          providerThread: resumed.success,
+          providerTurnOrdinal: 2,
+          nativeThreadHasTurns: true,
+        });
+        assert.notEqual(h.claude.latestOptions()?.resume, "native-thread-not-in-this-home");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("syncs session title only when changed and retries a timed-out rename next turn", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
