@@ -199,6 +199,14 @@ function formatPlaybackRate(rate: number): string {
   return `${rate}×`;
 }
 
+function restartIdleTimer(
+  timer: { current: ReturnType<typeof setTimeout> | null },
+  onIdle: () => void,
+): void {
+  if (timer.current !== null) clearTimeout(timer.current);
+  timer.current = setTimeout(onIdle, IDLE_HIDE_MS);
+}
+
 function pointerRatio(event: PointerEvent<HTMLElement>): number {
   const rect = event.currentTarget.getBoundingClientRect();
   return rect.width > 0 ? clamp((event.clientX - rect.left) / rect.width, 0, 1) : 0;
@@ -252,6 +260,7 @@ export function MediaVideoControls({ video }: MediaVideoControlsProps) {
   const state = useSyncExternalStore(player.subscribe, player.getSnapshot);
   const [idle, setIdle] = useState(false);
   const [scrubbing, setScrubbing] = useState(false);
+  const [settingVolume, setSettingVolume] = useState(false);
   const [rateMenuOpen, setRateMenuOpen] = useState(false);
   const groupRef = useRef<HTMLSpanElement>(null);
   const scrubberRef = useRef<HTMLSpanElement>(null);
@@ -259,7 +268,7 @@ export function MediaVideoControls({ video }: MediaVideoControlsProps) {
   const hoverTimeRef = useRef<HTMLSpanElement>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const visible = state.paused || !idle || scrubbing || rateMenuOpen;
+  const visible = state.paused || !idle || scrubbing || settingVolume || rateMenuOpen;
   const root = video.parentElement ?? undefined;
   const doc = video.ownerDocument;
 
@@ -281,10 +290,12 @@ export function MediaVideoControls({ video }: MediaVideoControlsProps) {
         String(duration > 0 ? clamp(bufferedEnd(video) / duration, 0, 1) : 0),
       );
       const text = formatMediaTime(video.currentTime);
-      if (currentTime.textContent === text) return;
+      // The duration can arrive while the position still reads the same, so compare both.
+      const valueText = `${text} / ${formatMediaTime(duration)}`;
+      if (scrubber.getAttribute("aria-valuetext") === valueText) return;
       currentTime.textContent = text;
       scrubber.setAttribute("aria-valuenow", String(Math.floor(video.currentTime)));
-      scrubber.setAttribute("aria-valuetext", `${text} / ${formatMediaTime(duration)}`);
+      scrubber.setAttribute("aria-valuetext", valueText);
     };
     const tick = () => {
       paint();
@@ -304,18 +315,20 @@ export function MediaVideoControls({ video }: MediaVideoControlsProps) {
     };
   }, [video, visible]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the idle timer must not outlive the controls
-  useEffect(
-    () => () => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- playback can start with no pointer or key event (autoplay, media keys), so the idle timer starts from the video's own event; it must also not outlive the controls
+  useEffect(() => {
+    const hideWhenIdle = () => restartIdleTimer(idleTimerRef, () => setIdle(true));
+    if (!video.paused) hideWhenIdle();
+    video.addEventListener("play", hideWhenIdle);
+    return () => {
+      video.removeEventListener("play", hideWhenIdle);
       if (idleTimerRef.current !== null) clearTimeout(idleTimerRef.current);
-    },
-    [],
-  );
+    };
+  }, [video]);
 
   const wake = () => {
     setIdle(false);
-    if (idleTimerRef.current !== null) clearTimeout(idleTimerRef.current);
-    idleTimerRef.current = setTimeout(() => setIdle(true), IDLE_HIDE_MS);
+    restartIdleTimer(idleTimerRef, () => setIdle(true));
   };
 
   const togglePlayback = () => {
@@ -329,11 +342,14 @@ export function MediaVideoControls({ video }: MediaVideoControlsProps) {
     }
     const handled = (() => {
       switch (event.key) {
-        case " ":
-          // A focused button already activates on Space.
-          if (event.target instanceof HTMLButtonElement) return false;
+        case " ": {
+          // A focused button already activates on Space. A popped-out thread lives in its own
+          // window, whose elements are not instances of this window's constructors.
+          const ButtonElement = doc.defaultView?.HTMLButtonElement ?? HTMLButtonElement;
+          if (event.target instanceof ButtonElement) return false;
           togglePlayback();
           return true;
+        }
         case "k":
         case "K":
           togglePlayback();
@@ -517,10 +533,15 @@ export function MediaVideoControls({ video }: MediaVideoControlsProps) {
                 aria-valuemax={100}
                 aria-valuenow={Math.round(shownVolume * 100)}
                 style={{ "--media-volume": shownVolume } as CSSProperties}
-                className="relative flex h-7 w-0 cursor-pointer touch-none items-center rounded-sm opacity-0 outline-none transition-[width,opacity,margin] duration-150 focus-visible:mx-1.5 focus-visible:w-14 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-inset group-hover/volume:mx-1.5 group-hover/volume:w-14 group-hover/volume:opacity-100 @max-xs:hidden"
+                className={cn(
+                  "relative flex h-7 w-0 cursor-pointer touch-none items-center rounded-sm opacity-0 outline-none transition-[width,opacity,margin] duration-150 focus-visible:mx-1.5 focus-visible:w-14 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-inset group-hover/volume:mx-1.5 group-hover/volume:w-14 group-hover/volume:opacity-100 @max-xs:hidden",
+                  // A drag can leave the hover area; the slider and the bar stay until it ends.
+                  settingVolume && "mx-1.5 w-14 opacity-100",
+                )}
                 onPointerDown={(event) => {
                   if (event.button !== 0) return;
                   event.currentTarget.setPointerCapture(event.pointerId);
+                  setSettingVolume(true);
                   player.setVolume(pointerRatio(event));
                 }}
                 onPointerMove={(event) => {
@@ -528,6 +549,9 @@ export function MediaVideoControls({ video }: MediaVideoControlsProps) {
                     player.setVolume(pointerRatio(event));
                   }
                 }}
+                onPointerUp={() => setSettingVolume(false)}
+                onPointerCancel={() => setSettingVolume(false)}
+                onLostPointerCapture={() => setSettingVolume(false)}
                 onKeyDown={(event) => {
                   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                   event.preventDefault();
