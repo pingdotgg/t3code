@@ -1459,6 +1459,82 @@ describe("sidebar thread group collapse", () => {
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
   });
+
+  // regression: #59004 with only spacers before it, a grouped row's provider icon moved to the left
+  it("keeps the provider icon at the end of the line under a grouped row's title", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarRowLayout: {
+        top: ["projectIcon", "projectName", "spacer", "time"],
+        middle: ["title:truncate", "environment:compact", "subagents", "terminals", "agents"],
+        bottom: ["spacer"],
+        hidden: ["branch:wide", "pullRequest", "issues"],
+        keep: [],
+      },
+    });
+    const collapsedKey = "t3code:sidebar:collapsed-groups";
+    const previousCollapsed = window.localStorage.getItem(collapsedKey);
+    stack.defer(() =>
+      previousCollapsed === null
+        ? window.localStorage.removeItem(collapsedKey)
+        : window.localStorage.setItem(collapsedKey, previousCollapsed),
+    );
+    window.localStorage.removeItem(collapsedKey);
+
+    const proj = project("t3code");
+    const group = { id: "repro-group", name: "Repro group" };
+    const thread = (id: string) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(id),
+        projectId: proj.id,
+        title: id,
+        group,
+      });
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread("grouped-1"), thread("grouped-2")]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("grouped-1", { exact: true }).first()).toBeVisible();
+    const item = screen.container.querySelector<HTMLElement>('[data-thread-item$="grouped-1"]')!;
+    // The "agents" item ends the line under the title. The test has no providers, so it is empty.
+    const icon = item.querySelector<HTMLElement>(
+      "[data-testid=sidebar-row-outline] > div:last-child > span.pointer-events-none[aria-hidden]",
+    )!;
+    const line = icon.parentElement!;
+    // The line keeps a few pixels of room past its last badge.
+    expect(line.getBoundingClientRect().right - icon.getBoundingClientRect().right).toBeLessThan(8);
+  });
 });
 
 describe("sidebar thread hover card", () => {
