@@ -8843,7 +8843,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (
         ((mode.type === "steer_active" || mode.type === "restart_active") &&
-          command.freshContext !== true) ||
+          command.freshContext !== true &&
+          command.outputSchema === undefined) ||
         !modelSelectionsEqual(projection.thread.modelSelection, automaticFallback.threadSelection)
       ) {
         command = {
@@ -9078,6 +9079,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // spawned the work, which delegatedTaskRuns traces through its delivery message.
     const taskSourceRunId =
       command.restartContinuationOfRunId ??
+      (automaticFallback === undefined ? undefined : command.manualContinuationOfRunId) ??
       (command.delegatedCompletion === undefined ? command.steerFollowUpOfRunId : undefined);
     const taskSourceRun = projection.runs.find((run) =>
       taskSourceRunId === undefined
@@ -9750,6 +9752,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    // A queued send that named no model keeps following the thread's pick until it starts.
+    if (
+      shouldQueue &&
+      automaticFallback !== undefined &&
+      automaticFallback.requestedSelection === undefined &&
+      command.manualContinuationOfRunId === undefined
+    ) {
+      command = { ...command, modelSelection: undefined };
+    }
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.

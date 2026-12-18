@@ -62,7 +62,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 
 Turn on **Switch to an account with usage left** in **Settings → Threads** to let T3 Code choose another login when an account runs out. This is off by default.
 
-When choosing a new thread’s default, T3 Code tries your **Fallback model** first. An explicit choice skips that step. When you send a message or launch a thread, T3 Code checks the selected account again without consulting the fallback model. It can switch even an explicit choice.
+When choosing a new thread’s default, T3 Code tries your **Fallback model** first. An explicit choice skips that step. When you send a message or launch a thread, T3 Code checks the selected account again without consulting the fallback model. It can switch even an explicit choice. Scheduled and webhook tasks, including **Run now**, still launch with their saved selection.
 
 Automatic switching prefers the same model and options on another login, then that provider’s default model on another login, then another provider’s default. Within each group, accounts with the most reported usage left come first. Sends by agents or to agent-created threads keep the same provider and model. Steering stays with the active run.
 
