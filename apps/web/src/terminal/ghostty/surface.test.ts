@@ -665,17 +665,12 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(onLinkActivate).not.toHaveBeenCalled();
     expect(surface.getSelection()).not.toBe("");
 
-    // Dragging the scrollbar thumb scrolls into scrollback.
+    // Dragging the scrollbar thumb scrolls into scrollback, even once the pointer leaves the track.
     surface.write("\r\n" + Array.from({ length: 40 }, (_, i) => `line-${i}`).join("\r\n"));
     harness.flushFrame();
     const beforeScroll = harness.renderedSnapshot.rowData[0]?.text;
     dispatch(surface.scrollbar, "pointerdown", { ...mouse, clientX: 165, clientY: 96, buttons: 1 });
-    dispatch(surface.scrollbar, "pointermove", {
-      ...move,
-      clientX: 165,
-      clientY: 2,
-      buttons: 1,
-    });
+    dispatch(window, "pointermove", { ...move, clientX: 120, clientY: 2, buttons: 1 });
     dispatch(surface.scrollbar, "pointerup", { ...mouse, clientX: 165, clientY: 2, buttons: 0 });
     harness.flushFrame();
     expect(harness.renderedSnapshot.rowData[0]?.text).not.toBe(beforeScroll);
@@ -690,12 +685,11 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls.map(([data]) => data)).toContain("\x1b[<32;5;1M");
   }
 
-  it("drags terminal selection, links, scrollbar, and mouse tracking with a steady mouse pointer", async () => {
-    await runPointerDrags({ pointerId: 1, pointerType: "mouse" });
-  });
-
-  it("drags terminal selection, links, scrollbar, and mouse tracking when WSLg moves arrive as a pen pointer", async () => {
-    await runPointerDrags({ pointerId: 2, pointerType: "pen" });
+  it.each([
+    ["a steady mouse pointer", { pointerId: 1, pointerType: "mouse" }],
+    ["WSLg's pen moves", { pointerId: 2, pointerType: "pen" }],
+  ])("drags terminal selection, links, scrollbar, and mouse tracking with %s", async (_, move) => {
+    await runPointerDrags(move);
   });
 
   it("keeps a selection through redraws until the selected text changes", async () => {
