@@ -931,3 +931,28 @@ it("keeps a PowerPoint charge sign raised when it is its own run", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps left scripts in EPUB MathML equations", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-epub-multiscripts-"));
+  try {
+    const path = NodePath.join(folder, "multiscripts.epub");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        "META-INF/container.xml":
+          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+        "book.opf":
+          '<package><manifest><item id="c1" href="c1.xhtml"/></manifest><spine><itemref idref="c1"/></spine></package>',
+        "c1.xhtml":
+          '<html xmlns="http://www.w3.org/1999/xhtml"><body>' +
+          '<p>Isotope: <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mrow><mi mathvariant="normal">C</mi></mrow><mprescripts/><mn>6</mn><mn>14</mn></mmultiscripts></math>, sum <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mo>∑</mo><mprescripts/><mi>b</mi><mi>a</mi></mmultiscripts></math>, tensor <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mi>R</mi><mi>i</mi><none/><none/><mi>j</mi></mmultiscripts></math>.</p>' +
+          "</body></html>",
+      }),
+    );
+    expect(await extractDocumentText(path, ".epub")).toBe(
+      "Isotope: {}_6^14 C, sum {}_b^a ∑, tensor R_i^j.",
+    );
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
