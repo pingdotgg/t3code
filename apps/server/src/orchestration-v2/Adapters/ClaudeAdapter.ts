@@ -5097,8 +5097,8 @@ function parentToolUseIdFromSdkMessage(message: SDKMessage): string | null {
 }
 
 const CLAUDE_NO_STANDING_GRANT_OPTIONS = [
-  { decision: "decline", label: "Decline" },
-  { decision: "accept", label: "Approve" },
+  { decision: "decline", label: "Decline", serverLabel: true },
+  { decision: "accept", label: "Approve", serverLabel: true },
 ] satisfies ReadonlyArray<ProviderApprovalOption>;
 
 export function claudeApprovalPresentation(input: {
@@ -5218,10 +5218,10 @@ const awaitClaudeApprovalDecision = Effect.fn("awaitClaudeApprovalDecision")(fun
 // MCP servers such as Computer Use ask on every call and expect the client to
 // remember a session grant, as Codex does. The CLI drops a reply's `_meta.persist`.
 const CLAUDE_MCP_ELICITATION_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
-  { decision: "cancel", label: "Cancel" },
-  { decision: "decline", label: "Decline" },
-  { decision: "acceptForSession", label: "Always allow this session" },
-  { decision: "accept", label: "Approve" },
+  { decision: "cancel", label: "Cancel", serverLabel: true },
+  { decision: "decline", label: "Decline", serverLabel: true },
+  { decision: "acceptForSession", label: "Always allow this session", serverLabel: true },
+  { decision: "accept", label: "Approve", serverLabel: true },
 ];
 
 type ClaudeMcpElicitationContent = NonNullable<ElicitationResult["content"]>;

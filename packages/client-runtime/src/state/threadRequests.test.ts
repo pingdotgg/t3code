@@ -12,6 +12,7 @@ import {
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import { mSource, type M } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
@@ -25,6 +26,7 @@ import {
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
+  approvalOptionLabel,
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
@@ -42,6 +44,33 @@ import {
 
 const requestId = RuntimeRequestId.make("async-question");
 const nodeId = NodeId.make("async-question-node");
+
+describe("approval option labels", () => {
+  it("translates the server's own labels and keeps an agent's verbatim", () => {
+    const resolve: M = (message, options) => {
+      const english = mSource(message, options);
+      return `ja:${english}` as typeof english;
+    };
+
+    expect(approvalOptionLabel({ label: "Allow once", serverLabel: true }, resolve)).toBe(
+      "ja:Allow once",
+    );
+    expect(approvalOptionLabel({ label: "Approve", serverLabel: true }, resolve)).toBe(
+      "ja:Approve",
+    );
+    expect(approvalOptionLabel({ label: "Approve", serverLabel: true })).toBe("Approve");
+    expect(
+      approvalOptionLabel({ label: "Allow npm in this repo", serverLabel: true }, resolve),
+    ).toBe("Allow npm in this repo");
+    // An unmarked label stays verbatim even when its text matches a server label: an
+    // elicitation form of the agent can carry the same words.
+    expect(approvalOptionLabel({ label: "Approve" }, resolve)).toBe("Approve");
+    expect(approvalOptionLabel({ label: "Allow once", serverLabel: false }, resolve)).toBe(
+      "Allow once",
+    );
+    expect(approvalOptionLabel({ label: "toString", serverLabel: true }, resolve)).toBe("toString");
+  });
+});
 
 describe("declining approvals before sending", () => {
   const approval: ThreadPendingApproval = {

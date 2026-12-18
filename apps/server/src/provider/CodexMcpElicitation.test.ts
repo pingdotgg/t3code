@@ -35,12 +35,14 @@ describe("Codex MCP elicitation approvals", () => {
   it("preserves the app name and advertised persistence choices", () => {
     NodeAssert.deepStrictEqual(describeMcpElicitation(request), {
       appName: "Safari",
+      // Persistence labels of the form are the agent's own text and stay unmarked, so the
+      // client keeps them verbatim even when their words match a server label.
       options: [
-        { decision: "cancel", label: "Cancel" },
-        { decision: "decline", label: "Decline" },
+        { decision: "cancel", label: "Cancel", serverLabel: true },
+        { decision: "decline", label: "Decline", serverLabel: true },
         { decision: "acceptForSession", label: "Allow for this session" },
         { decision: "acceptAlways", label: "Always allow Safari" },
-        { decision: "accept", label: "Approve" },
+        { decision: "accept", label: "Approve", serverLabel: true },
       ],
     });
   });

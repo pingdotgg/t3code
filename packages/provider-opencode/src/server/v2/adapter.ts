@@ -2966,17 +2966,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           requestKind: openCodePermissionRequestKind(data.action, toolName),
           prompt: data.resources.length === 0 ? data.action : data.resources.join("\n"),
           options: [
-            { decision: "cancel", label: "Cancel" },
-            { decision: "decline", label: "Decline" },
+            { decision: "cancel", label: "Cancel", serverLabel: true },
+            { decision: "decline", label: "Decline", serverLabel: true },
             ...(save.length > 0
               ? [
                   {
                     decision: "acceptForSession" as const,
                     label: sessionGrantLabel(data.action, save),
+                    serverLabel: true,
                   },
                 ]
               : []),
-            { decision: "accept", label: "Approve" },
+            { decision: "accept", label: "Approve", serverLabel: true },
           ],
         },
       );

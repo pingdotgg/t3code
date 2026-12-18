@@ -1659,8 +1659,15 @@ export function parsePermissionRequest(
     specificPresentationTitle ??
     sentTitle ??
     toolCall?.detail ??
-    toolCall?.title ??
-    (typeof params.sessionId === "string" ? `Session ${params.sessionId}` : undefined);
+    // A generated English title ("Ran command") is no detail: clients show their own translated
+    // label instead.
+    (toolCall?.title === undefined
+      ? typeof params.sessionId === "string"
+        ? `Session ${params.sessionId}`
+        : undefined
+      : GENERIC_TOOL_SUMMARIES.has(toolCall.title)
+        ? undefined
+        : toolCall.title);
   return {
     kind,
     ...(detail ? { detail } : {}),

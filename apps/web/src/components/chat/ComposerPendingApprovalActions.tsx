@@ -5,7 +5,10 @@ import {
   type ProviderApprovalOption,
   type RuntimeRequestId,
 } from "@t3tools/contracts";
-import { PROJECT_APPROVAL_LABEL } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  PROJECT_APPROVAL_LABEL,
+  approvalOptionLabel,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
@@ -57,10 +60,11 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   const gt = useGT();
   const m = useMessages();
   const canRememberApproval = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  // Provider options carry server-authored labels; only the built-in defaults are translated.
   const options: ReadonlyArray<ProviderApprovalOption> =
-    providerOptions ??
-    DEFAULT_APPROVAL_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
+    providerOptions?.map((option) => ({
+      ...option,
+      label: approvalOptionLabel(option, m),
+    })) ?? DEFAULT_APPROVAL_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const primaryOptions = options.filter(
     (option) => option.decision === "decline" || option.decision === "accept",
   );

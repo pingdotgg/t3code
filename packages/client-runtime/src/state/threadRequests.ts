@@ -25,7 +25,7 @@ import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { mSource, msg } from "gt-i18n";
-import type { M } from "gt-i18n";
+import type { M, Msg } from "gt-i18n";
 
 export type ApprovalResponder = (
   requestId: RuntimeRequestId,
@@ -288,6 +288,41 @@ export function approvalTextParts(
     length,
   };
 }
+
+// The server's own approval option labels, keyed by their English text; agent-authored labels
+// match none and stay as the agent wrote them.
+const SERVER_APPROVAL_OPTION_LABELS: Readonly<Record<string, string | Msg>> = {
+  Approve: msg({ context: "verb, response to an approval request" })`Approve`,
+  Decline: msg({ context: "verb, response to an approval request" })`Decline`,
+  Cancel: msg({ context: "verb, response to an approval request" })`Cancel`,
+  Deny: msg("Deny"),
+  "Allow once": msg("Allow once"),
+  "Allow for this thread": msg("Allow for this thread"),
+  "Always allow this session": msg("Always allow this session"),
+  "Always allow": msg("Always allow"),
+};
+
+/** An approval option's label in the language on screen, when the server authored it.
+ * An option without the server's marker keeps its label verbatim, even when its text
+ * matches a server label: a form field of the agent can carry the same words. */
+export function approvalOptionLabel(
+  option: { readonly label: string; readonly serverLabel?: boolean | undefined },
+  resolve: M = mSource,
+): string {
+  if (option.serverLabel !== true) return option.label;
+  const message = Object.hasOwn(SERVER_APPROVAL_OPTION_LABELS, option.label)
+    ? SERVER_APPROVAL_OPTION_LABELS[option.label]
+    : undefined;
+  return message === undefined ? option.label : resolve(message);
+}
+
+export const APPROVAL_REQUEST_KIND_LABELS = {
+  command: msg("Command approval"),
+  "file-change": msg("File change approval"),
+  "file-read": msg("File read approval"),
+  permission: msg("App permission approval"),
+  "mcp-elicitation": msg("App access approval"),
+} satisfies Record<ProviderRequestKind, string>;
 
 export const PUSH_HOOKS_APPROVAL_LABEL = msg("Push hooks approval");
 export const PROJECT_APPROVAL_LABEL = msg("Always allow in this project");

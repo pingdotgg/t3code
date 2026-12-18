@@ -91,12 +91,14 @@ export function kiroApprovalOptions(
     request.options.some((option) => option.kind === kind && option.optionId.trim().length > 0);
   return [
     ...(has("allow_once")
-      ? [{ decision: "accept", label: "Allow once" } as const]
+      ? [{ decision: "accept", label: "Allow once", serverLabel: true } as const]
       : has("allow_always")
-        ? [{ decision: "acceptForSession", label: "Always allow" } as const]
+        ? [{ decision: "acceptForSession", label: "Always allow", serverLabel: true } as const]
         : []),
-    ...(has("reject_once") ? [{ decision: "decline", label: "Deny" } as const] : []),
-    { decision: "cancel", label: "Cancel" },
+    ...(has("reject_once")
+      ? [{ decision: "decline", label: "Deny", serverLabel: true } as const]
+      : []),
+    { decision: "cancel", label: "Cancel", serverLabel: true },
   ];
 }
 
