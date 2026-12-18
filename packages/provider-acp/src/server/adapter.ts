@@ -761,6 +761,8 @@ export interface AcpAdapterFlavor {
     readonly forkMeta: (
       nativeTurnId: string,
     ) => NonNullable<EffectAcpSchema.ForkSessionRequest["_meta"]>;
+    /** Keep the last id `nativeTurnId` reads, for agents that fork after the turn holding it. */
+    readonly keepsLatestTurnId?: boolean;
   };
   /**
    * Compacts with the agent's own request, for agents that answer a `/compact` prompt as chat.
@@ -2176,6 +2178,8 @@ interface ActiveAcpTurn {
   replyOpen: boolean;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
+  /** A live update, not the drained wake buffer, set `nativePromptId`. */
+  nativePromptIdIsLive?: boolean;
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
   lastProgressAt: number;
   lastBackgroundProgressTokens: ReadonlyArray<string> | undefined;
@@ -9583,6 +9587,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
+        // Also reads replies buffered while no turn was active, as their continuation drains them.
+        // They precede every live update, so their ids never replace one a live update set.
+        const noteNativePromptId = Effect.fnUntraced(function* (
+          notification: EffectAcpSchema.SessionNotification,
+          buffered = false,
+        ) {
+          const nativePromptId = flavor.forkFromTurn?.nativeTurnId(notification);
+          if (nativePromptId === undefined) return;
+          const context = yield* Ref.get(activeTurn);
+          if (context === null || context.nativeThreadId !== notification.sessionId) return;
+          if (buffered && context.nativePromptIdIsLive === true) return;
+          if (!buffered) context.nativePromptIdIsLive = true;
+          context.nativePromptId =
+            flavor.forkFromTurn?.keepsLatestTurnId === true
+              ? nativePromptId
+              : (context.nativePromptId ?? nativePromptId);
+        });
+
         // Only the flavor's own start marker counts: agents also send late
         // updates for the previous prompt (Kiro's context usage) and echoes
         // that arrive before they would honor a cancel.
@@ -9659,13 +9681,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return;
               }
               yield* notePromptProgress(rawNotification);
-              const nativePromptId = flavor.forkFromTurn?.nativeTurnId(rawNotification);
-              if (nativePromptId !== undefined) {
-                const context = yield* Ref.get(activeTurn);
-                if (context !== null && context.nativeThreadId === rawNotification.sessionId) {
-                  context.nativePromptId ??= nativePromptId;
-                }
-              }
+              yield* noteNativePromptId(rawNotification);
               const injectedSteerId = flavor.steering?.injectedSteerId?.(rawNotification);
               if (injectedSteerId !== undefined) {
                 yield* Deferred.succeed(steerInjection(injectedSteerId), undefined);
@@ -13068,6 +13084,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 reports: new Map([...reports].filter(([key]) => !offered.has(key))),
                 offered: noWakeReports.offered,
               }));
+              const drainWakeNotification = (notification: EffectAcpSchema.SessionNotification) =>
+                noteNativePromptId(notification, true).pipe(
+                  Effect.andThen(handleSessionUpdate(notification)),
+                );
               const takeWakeBuffer = Ref.modify(wakeBuffer, (current) => {
                 const next: Array<EffectAcpSchema.SessionNotification> = [];
                 return [
@@ -13080,7 +13100,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   Effect.gen(function* () {
                     const liveWork = agentWork;
                     const liveBackgroundWork = agentBackgroundWork;
-                    yield* Effect.forEach(yield* takeWakeBuffer, handleSessionUpdate, {
+                    yield* Effect.forEach(yield* takeWakeBuffer, drainWakeNotification, {
                       discard: true,
                     });
                     agentWork = liveWork;
@@ -13093,7 +13113,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
               const drainedWakeCount = yield* takeWakeBuffer.pipe(
                 Effect.tap((drained) =>
-                  Effect.forEach(drained, handleSessionUpdate, {
+                  Effect.forEach(drained, drainWakeNotification, {
                     concurrency: 1,
                     discard: true,
                   }),

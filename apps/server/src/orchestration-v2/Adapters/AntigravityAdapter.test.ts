@@ -1811,6 +1811,31 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("names a continuation's turn by the last step of a reply buffered before it", () =>
+    Effect.gen(function* () {
+      const agy = yield* openRunningCommand({ IsDaemon: true, WaitMsBeforeAsync: 500 });
+      assert.equal((yield* agy.thread.turn("chart")).terminal.status, "completed");
+
+      yield* agy.send(u.cmdDone(agy.command));
+      for (const messageId of ["step-6", "step-8"]) {
+        yield* agy.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: messageId },
+          messageId,
+        });
+      }
+      yield* agy.send(AGY_USAGE);
+      yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+      const cont = yield* agy.thread.startTurn("chart", agy.continuation);
+      yield* TestClock.adjust("3 seconds");
+      const { providerTurnId } = yield* cont.awaitTerminal();
+      assert.deepInclude(
+        agy.harness.providerTurns().find((turn) => turn.id === providerTurnId)?.nativeTurnRef,
+        { nativeId: "step-8", strength: "strong" },
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps the run open while a command the agent waits for still runs", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });

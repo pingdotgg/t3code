@@ -22,6 +22,7 @@ import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   antigravityAppendsSystemPrompt,
+  antigravityForksFromTurn,
   antigravityPermissionDisposition,
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
@@ -148,6 +149,20 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSub
     childSessionId: antigravitySwarmAddChildSessionId(toolCall),
     result: status === "failed" ? (antigravitySubagentOutput(toolCall) ?? null) : null,
   };
+};
+
+/** agy tags reply chunks with `step-<n>` ids; a fork at one keeps the agy turn holding it. */
+const antigravityForkFromTurn: NonNullable<AcpAdapterFlavor["forkFromTurn"]> = {
+  supported: antigravityForksFromTurn,
+  nativeTurnId: ({ update }) =>
+    (update.sessionUpdate === "agent_message_chunk" ||
+      update.sessionUpdate === "agent_thought_chunk") &&
+    typeof update.messageId === "string" &&
+    /^step-\d+$/.test(update.messageId)
+      ? update.messageId
+      : undefined,
+  forkMeta: (messageId) => ({ jetbrains: { air: { fork: { messageId } } } }),
+  keepsLatestTurnId: true,
 };
 
 interface AntigravityFlavorServices {
@@ -450,6 +465,7 @@ export function makeAntigravityAcpAdapterFlavor(
     extractElicitationForm: extractAntigravityElicitationForm,
     normalizeToolCall: normalizeAntigravityToolCall,
     extractSubagentUpdate: extractAntigravitySubagentUpdate,
+    forkFromTurn: antigravityForkFromTurn,
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,
