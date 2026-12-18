@@ -14,6 +14,7 @@ import { ComposerContextLabel } from "./ComposerContextLabel";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
+import { useLocation } from "@tanstack/react-router";
 import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
 import {
   Fragment,
@@ -105,16 +106,18 @@ const isClipboardWriteError = Schema.is(ClipboardWriteError);
 const EMPTY_PREVIOUS_WORKTREE_SEED_ATOM = Atom.make<PreviousWorktreeSeed | null>(null);
 
 const previousWorktreeSeedAtomFamily = Atom.family((key: string) => {
-  const [environmentId, projectId, currentWorktreePath] = JSON.parse(key) as [
+  const [environmentId, projectId, currentWorktreePath, originThreadId] = JSON.parse(key) as [
     EnvironmentId,
     ProjectId,
     string | null,
+    ThreadId | null,
   ];
   const projectRefs = [scopeProjectRef(environmentId, projectId)];
   return Atom.make((get) =>
     resolvePreviousWorktreeSeed({
       threads: get(environmentThreadShells.threadShellsForProjectRefsAtom(projectRefs)),
       currentWorktreePath,
+      originThreadId,
     }),
   ).pipe(
     Atom.withEquality(
@@ -773,10 +776,15 @@ export const BranchToolbar = memo(function BranchToolbar({
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
   const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
+  // Thread ids are only unique within an environment.
+  const originThreadId = useLocation({
+    select: ({ state: { draftOrigin } }) =>
+      draftOrigin?.environmentId === environmentId ? draftOrigin.threadId : null,
+  });
   const previousWorktreeSeed = useAtomValue(
     canUsePreviousWorktree
       ? previousWorktreeSeedAtomFamily(
-          JSON.stringify([environmentId, projectId, activeWorktreePath]),
+          JSON.stringify([environmentId, projectId, activeWorktreePath, originThreadId]),
         )
       : EMPTY_PREVIOUS_WORKTREE_SEED_ATOM,
   );

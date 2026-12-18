@@ -150,14 +150,18 @@ export interface PreviousWorktreeSeed {
   worktreePath: string;
 }
 
+// The thread the draft was opened from wins; with background agents, the most recently
+// updated worktree is usually not the one the user was just reading.
 export function resolvePreviousWorktreeSeed(input: {
   threads: ReadonlyArray<{
+    id: string;
     branch: string | null;
     worktreePath: string | null;
     updatedAt: string;
     archivedAt?: string | null;
   }>;
   currentWorktreePath: string | null;
+  originThreadId?: string | null;
 }): PreviousWorktreeSeed | null {
   let latest: { branch: string | null; worktreePath: string; updatedAt: number } | null = null;
   for (const thread of input.threads) {
@@ -167,6 +171,9 @@ export function resolvePreviousWorktreeSeed(input: {
       (thread.archivedAt ?? null) !== null
     ) {
       continue;
+    }
+    if (thread.id === input.originThreadId) {
+      return { branch: thread.branch, worktreePath: thread.worktreePath };
     }
     const updatedAt = toSortableTimestamp(thread.updatedAt);
     if (updatedAt === null) {

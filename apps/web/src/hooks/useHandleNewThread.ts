@@ -6,6 +6,7 @@ import {
 import {
   DEFAULT_SERVER_SETTINGS,
   type ScopedProjectRef,
+  type ScopedThreadRef,
   type T3ProjectFile,
   type ThreadGroup,
   type ThreadId,
@@ -70,6 +71,13 @@ export function readLastUsedProjectKey(): string | null {
     return getLocalStorageItem(LAST_USED_PROJECT_STORAGE_KEY, lastUsedProjectKeySchema);
   } catch {
     return null;
+  }
+}
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    // The thread a new draft was opened from, so "Previous worktree" can offer its worktree.
+    draftOrigin?: ScopedThreadRef;
   }
 }
 
@@ -148,6 +156,10 @@ export function createNewThreadHandler(router: AnyRouter) {
       setPrompt(draftId, options.prompt);
     };
     const currentRouteTarget = getCurrentRouteTarget();
+    const draftOriginState =
+      currentRouteTarget?.kind === "server"
+        ? { state: { draftOrigin: currentRouteTarget.threadRef } }
+        : {};
     const carrySourceShell =
       currentRouteTarget?.kind === "server" ? readThreadShell(currentRouteTarget.threadRef) : null;
     const carrySourceDraft =
@@ -374,6 +386,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           to: "/draft/$draftId",
           params: { draftId: emptyStoredDraftThread.draftId },
           replace: options?.replace ?? false,
+          ...draftOriginState,
         });
         return opened;
       })();
@@ -441,6 +454,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         to: "/draft/$draftId",
         params: { draftId },
         replace: options?.replace ?? false,
+        ...draftOriginState,
       });
       return { draftId, threadId };
     })();
