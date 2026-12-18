@@ -696,7 +696,7 @@ export function IssueDetailPanel({
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      <div className="shrink-0 px-4">
+      <div className="shrink-0 overflow-x-auto px-4">
         <PullRequestDetailTitleRow className="h-7 gap-1 text-sm sm:text-xs">
           <span className="min-w-0 truncate font-medium text-muted-foreground">{detail.scope}</span>
           <InlineButton
