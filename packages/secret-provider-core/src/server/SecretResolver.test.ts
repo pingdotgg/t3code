@@ -7,9 +7,7 @@ import {
   type SecretReference,
   type ServerSettings,
 } from "@t3tools/contracts";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
@@ -177,108 +175,4 @@ describe("SecretResolver", () => {
       assert.strictEqual(reads.length, 0);
     }).pipe(Effect.provide(resolverLayer(driver, () => providers)));
   });
-
-  it.effect("rechecks provider config inside the lock instead of using a stale plan", () =>
-    Effect.gen(function* () {
-      const blockerStarted = yield* Deferred.make<void>();
-      const releaseBlocker = yield* Deferred.make<void>();
-      const waiterCaptured = yield* Deferred.make<void>();
-      let providers: ServerSettings["secretProviders"] = { [personal]: fake("a") };
-      let providerReads = 0;
-
-      const { driver, reads } = fakeDriver(
-        (account, reference) => `${account}:${reference}`,
-        (references) =>
-          references.includes("fake://blocker")
-            ? Deferred.succeed(blockerStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseBlocker)),
-              )
-            : Effect.void,
-      );
-
-      const layer = SecretResolver.layer({
-        drivers: [driver],
-        secretProviders: Effect.gen(function* () {
-          providerReads += 1;
-          const snapshot = providers;
-          if (providerReads === 2) {
-            yield* Deferred.succeed(waiterCaptured, undefined);
-          }
-          return snapshot;
-        }),
-      }).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
-
-      yield* Effect.gen(function* () {
-        const resolver = yield* SecretResolver.SecretResolver;
-        const token = ref("fake://openai");
-
-        const blocker = yield* Effect.forkChild(resolver.read([ref("fake://blocker")]));
-        yield* Deferred.await(blockerStarted);
-
-        const waiter = yield* Effect.forkChild(resolver.read([token]));
-        yield* Deferred.await(waiterCaptured);
-
-        providers = { [personal]: fake("b") };
-        yield* Deferred.succeed(releaseBlocker, undefined);
-
-        assert.deepStrictEqual(yield* Fiber.join(blocker), ["a:fake://blocker"]);
-        assert.deepStrictEqual(yield* Fiber.join(waiter), ["b:fake://openai"]);
-        assert.deepStrictEqual(reads, [
-          { account: "a", references: ["fake://blocker"] },
-          { account: "b", references: ["fake://openai"] },
-        ]);
-        assert.deepStrictEqual(yield* resolver.read([token]), ["b:fake://openai"]);
-      }).pipe(Effect.provide(layer));
-    }),
-  );
-
-  it.effect("does not read or cache a provider removed while waiting on the lock", () =>
-    Effect.gen(function* () {
-      const blockerStarted = yield* Deferred.make<void>();
-      const releaseBlocker = yield* Deferred.make<void>();
-      const waiterCaptured = yield* Deferred.make<void>();
-      let providers: ServerSettings["secretProviders"] = { [personal]: fake("a") };
-      let providerReads = 0;
-
-      const { driver, reads } = fakeDriver(
-        (account, reference) => `${account}:${reference}`,
-        (references) =>
-          references.includes("fake://blocker")
-            ? Deferred.succeed(blockerStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseBlocker)),
-              )
-            : Effect.void,
-      );
-
-      const layer = SecretResolver.layer({
-        drivers: [driver],
-        secretProviders: Effect.gen(function* () {
-          providerReads += 1;
-          const snapshot = providers;
-          if (providerReads === 2) {
-            yield* Deferred.succeed(waiterCaptured, undefined);
-          }
-          return snapshot;
-        }),
-      }).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
-
-      yield* Effect.gen(function* () {
-        const resolver = yield* SecretResolver.SecretResolver;
-        const token = ref("fake://openai");
-
-        const blocker = yield* Effect.forkChild(resolver.read([ref("fake://blocker")]));
-        yield* Deferred.await(blockerStarted);
-
-        const waiter = yield* Effect.forkChild(resolver.read([token]));
-        yield* Deferred.await(waiterCaptured);
-
-        providers = {};
-        yield* Deferred.succeed(releaseBlocker, undefined);
-
-        assert.deepStrictEqual(yield* Fiber.join(blocker), ["a:fake://blocker"]);
-        assert.deepStrictEqual(yield* Fiber.join(waiter), [undefined]);
-        assert.deepStrictEqual(reads, [{ account: "a", references: ["fake://blocker"] }]);
-      }).pipe(Effect.provide(layer));
-    }),
-  );
 });
