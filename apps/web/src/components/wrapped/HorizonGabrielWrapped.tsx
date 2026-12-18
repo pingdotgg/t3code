@@ -470,14 +470,12 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
   const namedProjects = model.topProjects.filter(
     (p) => p.title.trim().length > 0 && p.title.trim().toLowerCase() !== "no project",
   );
-  const projects = (namedProjects.length > 0 ? namedProjects : model.topProjects).slice(
-    0,
-    portrait ? 3 : 4,
-  );
+  const effectiveProjects = namedProjects.length > 0 ? namedProjects : model.topProjects;
+  const projects = effectiveProjects.slice(0, portrait ? 3 : 4);
   const topProject = projects[0] ?? null;
   const runnerUps = projects.slice(1);
   const notablePrs = model.notablePullRequests.slice(0, portrait ? 1 : 2);
-  const totalRuns = projects.reduce((sum, p) => sum + p.runs, 0) || 1;
+  const totalRuns = effectiveProjects.reduce((sum, p) => sum + p.runs, 0) || 1;
   const topPct = topProject ? Math.round((topProject.runs / totalRuns) * 100) : 0;
 
   const zoomFrom = portrait ? busyTailStart(model.dailyBars) : 0;
@@ -533,16 +531,16 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
           </div>
           <p className="hz-statement hz-gap hz-fade" style={{ textWrap: "balance", ...d(280) }}>
             {topProject ? (
-              namedProjects.length > 1 ? (
+              effectiveProjects.length > 1 ? (
                 <T>
                   <b>
                     <Var>{topProject.runs.toLocaleString("en-US")}</Var>
                   </b>{" "}
-                  runs across{" "}
+                  runs on your #1 project (
                   <b>
-                    <Var>{namedProjects.length}</Var>
+                    <Var>{effectiveProjects.length}</Var>
                   </b>{" "}
-                  projects this year.
+                  projects total).
                 </T>
               ) : (
                 <T>
@@ -1121,7 +1119,7 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
                       <b>
                         <Var>{peakThreads}</Var>
                       </b>{" "}
-                      threads +{" "}
+                      threads ·{" "}
                       <b style={{ color: SKY }}>
                         <Var>{peakSubagents}</Var>
                       </b>{" "}
@@ -1159,7 +1157,7 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
                   <b style={{ color: "#FFFFFF" }}>
                     <Var>{peakThreads}</Var> threads
                   </b>{" "}
-                  +{" "}
+                  ·{" "}
                   <b style={{ color: SKY }}>
                     <Var>{peakSubagents}</Var> subagents
                   </b>{" "}
@@ -2572,7 +2570,6 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
                 y={monthChartH - bh}
                 width={monthBarW}
                 height={bh}
-                rx={4}
                 fill={isPeak ? VERMILION_INK : VERMILION_OBSIDIAN}
                 opacity={val > 0 ? (isPeak ? 1 : 0.78) : 0.24}
               />

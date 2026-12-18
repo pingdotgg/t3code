@@ -225,15 +225,14 @@ function tileShippedHero(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: b
     track: -0.022,
   });
 
-  // Top projects horizontal share bar
-  const projects = effectiveProjects.slice(0, 3);
-  const totalProjRuns = projects.reduce((sum, p) => sum + p.runs, 0) || 1;
+  // Top projects horizontal share bar (uses all named projects so % and count match Slide 1)
+  const totalProjRuns = effectiveProjects.reduce((sum, p) => sum + p.runs, 0) || 1;
   const leftCap = topProject
     ? topProject.title.toUpperCase()
     : `${model.activeDays.toLocaleString("en-US")} DAYS`;
   const rightCap =
-    projects.length > 1
-      ? `${projects.length} PROJECTS`
+    effectiveProjects.length > 1
+      ? `${effectiveProjects.length} PROJECTS`
       : model.netDeletingPullRequests > 0
         ? `${model.netDeletingPullRequests} NET-DELETING`
         : `${model.threads.toLocaleString("en-US")} THREADS`;
@@ -257,7 +256,7 @@ function tileShippedHero(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: b
     sw: 2,
     ss: true,
   });
-  const topShare = projects[0] ? Math.max(0.18, Math.min(1, projects[0].runs / totalProjRuns)) : 1;
+  const topShare = topProject ? Math.max(0.18, Math.min(1, topProject.runs / totalProjRuns)) : 1;
   const fillW = Math.max(24, Math.min(iw - 4, (iw - 4) * topShare));
   o.push({
     k: "rect",
@@ -268,7 +267,7 @@ function tileShippedHero(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: b
     r: 9,
     fill: MINT,
   });
-  if (projects.length > 1) {
+  if (effectiveProjects.length > 1) {
     const insideLabel = `${Math.round(topShare * 100)}%`;
     const insideS = port ? 22 : 17;
     if (fillW > measure(insideLabel, insideS, 700, true, 0.04) + 24) {
