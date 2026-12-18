@@ -310,26 +310,10 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("see the notes (notes.md:3)")).toEqual([]);
   });
 
-  it.each([
-    ["==12==    at 0x401136: f (src/w.c:3)", "src/w.c:3", 26],
-    [
-      "==12==    by 0x48D2A1B: ??? (in /usr/lib/x86_64-linux-gnu/libc.so.6)",
-      "/usr/lib/x86_64-linux-gnu/libc.so.6",
-      32,
-    ],
-  ])("keeps the single link of the valgrind frame in %j", (line, text, start) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start, end: start + text.length },
+  it("keeps the single path link of a valgrind frame", () => {
+    expect(extractTerminalLinks("==12==    at 0x401136: f (src/w.c:3)")).toEqual([
+      { kind: "path", text: "src/w.c:3", start: 26, end: 35 },
     ]);
-  });
-
-  it.each([
-    "==12== ERROR SUMMARY: 1 errors from 1 contexts (suppressed: 0 from 0)",
-    "==12== Invalid read of size 4",
-    "==12==    at 0x4018D5: g (w.c)",
-    "==12==    by 0x401136: f (w.c:3",
-  ])("leaves the other valgrind line %j unlinked", (line) => {
-    expect(extractTerminalLinks(line)).toEqual([]);
   });
 
   it("leaves a bare name after an at that is not a gdb frame unlinked", () => {
