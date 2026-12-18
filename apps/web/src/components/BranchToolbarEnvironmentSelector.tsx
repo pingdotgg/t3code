@@ -14,7 +14,11 @@ import {
   useSetEnvironmentPinned,
 } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
-import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchToolbar.logic";
+import {
+  ADD_TO_MACHINE_LABEL_CLASS,
+  type EnvironmentOption,
+  type MachineLaunchActions,
+} from "./BranchToolbar.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { useComposerMenuProps } from "./chat/composerEventScope";
@@ -37,12 +41,14 @@ interface BranchToolbarEnvironmentSelectorProps {
   environmentId: EnvironmentId;
   availableEnvironments: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
+  machineLaunchers?: MachineLaunchActions | undefined;
   onAddToMachine?: (() => void) | undefined;
 }
 
 // Action values cannot collide with server-minted environment IDs.
 const AUTO_VALUE = "action:auto";
 const ADD_MACHINE_VALUE = "action:add-machine";
+const LAUNCH_VALUE = "action:launch:";
 const environmentValue = (id: EnvironmentId) => `env:${id}`;
 
 export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvironmentSelector({
@@ -52,6 +58,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   environmentId,
   availableEnvironments,
   onEnvironmentChange,
+  machineLaunchers,
   onAddToMachine,
 }: BranchToolbarEnvironmentSelectorProps) {
   const gt = useGT();
@@ -77,6 +84,10 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       value: environmentValue(env.environmentId),
       label: env.label,
     })),
+    ...(machineLaunchers?.names.map((name) => ({
+      value: LAUNCH_VALUE + name,
+      label: gt`New ${{ name }}`,
+    })) ?? []),
     ...(onAddToMachine ? [{ value: ADD_MACHINE_VALUE, label: gt`Add to another machine` }] : []),
   ];
 
@@ -114,6 +125,8 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       onValueChange={(value) => {
         if (value === ADD_MACHINE_VALUE) {
           onAddToMachine?.();
+        } else if (value?.startsWith(LAUNCH_VALUE)) {
+          machineLaunchers?.launch(value.slice(LAUNCH_VALUE.length));
         } else if (value === AUTO_VALUE) {
           onAutoEnvironment?.();
         } else if (value?.startsWith("env:")) {
@@ -215,6 +228,14 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
               </Fragment>
             );
           })}
+          {machineLaunchers?.names.map((name) => (
+            <SelectItem key={name} value={LAUNCH_VALUE + name}>
+              <span className={ADD_TO_MACHINE_LABEL_CLASS}>
+                <PlusIcon aria-hidden="true" className="size-3" />
+                {gt`New ${{ name }}`}
+              </span>
+            </SelectItem>
+          ))}
           {onAddToMachine ? (
             <SelectItem value={ADD_MACHINE_VALUE}>
               <span className={ADD_TO_MACHINE_LABEL_CLASS}>

@@ -407,6 +407,24 @@ export const DesktopEnvironmentBootstrapSchema = Schema.Struct({
   bootstrapToken: Schema.optionalKey(Schema.String),
 });
 
+export const MachineLauncher = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  executable: TrimmedNonEmptyString,
+  args: Schema.Array(Schema.String),
+});
+export type MachineLauncher = typeof MachineLauncher.Type;
+
+export const MachineLaunchRequest = Schema.Struct({
+  requestId: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  repository: TrimmedNonEmptyString,
+  branch: Schema.NullOr(Schema.String),
+});
+export const MachineLaunchResult = Schema.Struct({
+  pairingUrl: TrimmedNonEmptyString,
+  workspaceRoot: TrimmedNonEmptyString,
+});
+
 export const DesktopSshEnvironmentTargetSchema = Schema.Struct({
   alias: Schema.String,
   hostname: Schema.String,
@@ -1181,6 +1199,15 @@ export interface DesktopBridge {
   setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
+  readonly machineLaunchers?: {
+    list: () => Promise<readonly MachineLauncher[]>;
+    save: (launcher: MachineLauncher) => Promise<boolean | null>;
+    remove: (name: string) => Promise<void>;
+    launch: (
+      request: typeof MachineLaunchRequest.Type,
+    ) => Promise<typeof MachineLaunchResult.Type | null>;
+    cancel: (requestId: string) => Promise<void>;
+  };
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;

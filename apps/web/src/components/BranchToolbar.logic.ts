@@ -22,6 +22,11 @@ export function toBranchActionErrorMessage(error: unknown, m: M): string {
   );
 }
 
+export interface MachineLaunchActions {
+  readonly names: readonly string[];
+  readonly launch: (name: string) => void;
+}
+
 export interface EnvironmentOption {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;

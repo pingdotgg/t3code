@@ -1,4 +1,5 @@
 import { useMessages, msg, useGT } from "gt-react";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -34,6 +35,10 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
+import { connectPairing } from "../../connection/onboarding";
+import { environmentProjects } from "../../state/projects";
+import { waitForAtomValue } from "../../state/waitForAtomValue";
+import { randomUUID } from "../../lib/utils";
 import { currentClientMetadata } from "../../connection/platform";
 import { readProject, readProjects, subscribeProjects, useProjects } from "../../state/entities";
 import { useLinkedEnvironments } from "../../state/peerLinks";
@@ -131,6 +136,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const getDraftSession = useComposerDraftStore((store) => store.getDraftSession);
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
   const setPrompt = useComposerDraftStore((store) => store.setPrompt);
+  const pair = useAtomCommand(connectPairing, { reportFailure: false });
   const prepareTriage = useAtomCommand(serverEnvironment.prepareTriage, { reportFailure: false });
   const setLogicalProjectDraftThreadId = useComposerDraftStore(
     (store) => store.setLogicalProjectDraftThreadId,
@@ -332,7 +338,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   // The busy state belongs to the request that set it, so an older request settling late
   // (abandoned, or superseded by a newer switch) can never clear a newer one's.
   const [busyEnvironmentChange, setBusyEnvironmentChange] = useState<{
-    readonly environmentId: EnvironmentId;
+    readonly environmentId: EnvironmentId | null;
     readonly scope: string;
   } | null>(null);
   const isEnvironmentChanging = busyEnvironmentChange?.scope === environmentChangeScope;
@@ -409,7 +415,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   // A change in flight belongs to the draft and project it started on.
   const environmentChangeRef = useRef<{
     readonly controller: AbortController;
-    readonly environmentId: EnvironmentId;
+    readonly environmentId: EnvironmentId | null;
     readonly scope: string;
   } | null>(null);
   const environmentChangeScopeRef = useRef("");
@@ -476,6 +482,121 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           ? gt`Auto balance unavailable`
           : gt`Auto balance`
     : undefined;
+
+  const launchMachine = useStableCallback((name: string) => {
+    const bridge = window.desktopBridge?.machineLaunchers;
+    if (
+      !bridge ||
+      !draftId ||
+      envLocked ||
+      sendInFlightRef.current ||
+      readPendingEnvironmentChange()
+    )
+      return;
+    const draft = getDraftSession(draftId);
+    if (!draft || draft.promotedTo) return;
+    const source = readProject(scopeProjectRef(draft.environmentId, draft.projectId));
+    const repository = source?.repositoryIdentity?.canonicalKey;
+    if (!repository) return;
+
+    const requestId = randomUUID();
+    const controller = new AbortController();
+    const request = { controller, scope: environmentChangeScope, environmentId: null };
+    environmentChangeRef.current = request;
+    setBusyEnvironmentChange(request);
+    const finish = () => {
+      if (environmentChangeRef.current === request) environmentChangeRef.current = null;
+      setBusyEnvironmentChange((busy) => (busy === request ? null : busy));
+    };
+    const toast = toastManager.add(
+      stackedThreadToast({
+        type: "loading",
+        title: gt`Creating ${{ name }}…`,
+        timeout: 0,
+        actionProps: { children: gt`Cancel`, onClick: () => controller.abort() },
+      }),
+    );
+    controller.signal.addEventListener(
+      "abort",
+      () => {
+        finish();
+        toastManager.close(toast);
+        void bridge.cancel(requestId).catch(() => undefined);
+      },
+      { once: true },
+    );
+
+    let message = gt`Check the launcher command and its JSON output.`;
+    const create = async () => {
+      const result = await bridge.launch({ requestId, name, repository, branch: draft.branch });
+      if (controller.signal.aborted) return;
+      if (!result) throw new Error(message);
+      message = gt`Could not pair with the new machine.`;
+      const connected = await pair(
+        { pairingUrl: result.pairingUrl },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      if (connected._tag === "Failure") throw new Error(message);
+      const environmentId = connected.value;
+      message = gt`The project did not appear on the new machine.`;
+      const root = normalizeProjectPathForComparison(result.workspaceRoot);
+      const matches = (project: (typeof allProjects)[number]) =>
+        project.environmentId === environmentId &&
+        normalizeProjectPathForComparison(project.workspaceRoot) === root &&
+        project.repositoryIdentity?.canonicalKey === repository;
+      await waitForAtomValue({
+        registry: appAtomRegistry,
+        atom: environmentProjects.projectsAtom,
+        predicate: (projects) => projects.some(matches),
+        timeoutMs: 30000,
+      });
+      if (controller.signal.aborted) return;
+      const destination = readProjects().find(matches);
+      if (!destination) throw new Error(message);
+      const current = getDraftSession(draftId);
+      if (
+        !current ||
+        current.promotedTo ||
+        current.environmentId !== draft.environmentId ||
+        current.projectId !== draft.projectId ||
+        sendInFlightRef.current ||
+        pastedSecretReferenceFiles(getComposerDraft(draftId)?.prompt ?? "").length
+      )
+        return;
+      const projectRef = scopeProjectRef(environmentId, destination.id);
+      carryFanoutSelections(current, environmentId);
+      setLogicalProjectDraftThreadId(
+        deriveLogicalProjectKeyFromSettings(destination, projectGroupingSettings),
+        projectRef,
+        draftId,
+        {
+          environmentSelection: "manual",
+          loadBalancedEnvironmentId: null,
+          envMode: "local",
+          worktreePath: null,
+          branch: null,
+          workspaceExplicit: true,
+        },
+      );
+      seedDraftModelSelection(draftId, projectRef);
+    };
+    void create()
+      .catch(() => {
+        if (!controller.signal.aborted)
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Could not create machine`,
+              description: message,
+            }),
+          );
+      })
+      .finally(() => {
+        toastManager.close(toast);
+        finish();
+      });
+  });
 
   const onEnvironmentChange = (nextEnvironmentId: EnvironmentId) => {
     if (envLocked || !draftId || sendInFlightRef.current) return;
@@ -652,6 +773,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     autoEnvironmentLabel,
     isEnvironmentChanging,
     readPendingEnvironmentChange,
+    launchMachine,
     onEnvironmentChangeStable,
   };
 }

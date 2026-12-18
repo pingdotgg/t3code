@@ -1580,6 +1580,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("machine glyph sidebar mac mini studio laptop desktop server cloud vm")],
   },
   {
+    id: "machine-launchers",
+    title: msg("Machine launchers"),
+    to: "/settings/connections",
+    desktopOnly: true,
+  },
+  {
     id: "local-environment",
     title: msg("Local environment"),
     to: "/settings/connections",
