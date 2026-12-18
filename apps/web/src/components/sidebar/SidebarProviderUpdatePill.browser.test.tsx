@@ -185,7 +185,7 @@ describe("SidebarProviderUpdatePill exit", () => {
     ]);
     const run: UpdateEverythingRun = {
       localVersion: null,
-      phase: "providers",
+      phase: "updating",
       restartAt: null,
       machines: [
         {
