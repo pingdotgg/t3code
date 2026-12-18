@@ -75,7 +75,10 @@ import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
-import { ComposerShortcutsSettingsSection } from "./ComposerShortcutsSettings";
+import {
+  ComposerShortcutsSettingsSection,
+  invalidateComposerShortcutsUndo,
+} from "./ComposerShortcutsSettings";
 import { sameComposerShortcuts } from "../chat/composerShortcutChips.logic";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
@@ -731,6 +734,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       notifyThemeRestoreFailure();
       return;
     }
+    invalidateComposerShortcutsUndo();
     updateSettings({
       appearanceContrast: DEFAULT_UNIFIED_SETTINGS.appearanceContrast,
       diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,

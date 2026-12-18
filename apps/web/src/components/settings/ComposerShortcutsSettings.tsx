@@ -25,7 +25,7 @@ import {
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { randomUUID } from "~/lib/utils";
 import { useEnvironmentProviders } from "~/state/environments";
@@ -50,6 +50,18 @@ function normalizeSkillKey(name: string): string {
   return providerSkillSearchText(name.trim());
 }
 
+// Module-level owner so remounts and Settings restore-defaults both invalidate any open Undo toast.
+let undoClearToastId: string | null = null;
+let shortcutMutationGeneration = 0;
+
+export function invalidateComposerShortcutsUndo(): void {
+  shortcutMutationGeneration += 1;
+  if (undoClearToastId !== null) {
+    toastManager.close(undoClearToastId);
+    undoClearToastId = null;
+  }
+}
+
 export function ComposerShortcutsSettingsSection() {
   const gt = useGT();
   const setting = useSearchableSetting();
@@ -61,8 +73,6 @@ export function ComposerShortcutsSettingsSection() {
   const [promptLabel, setPromptLabel] = useState("");
   const [promptValue, setPromptValue] = useState("");
   const [manualSkillName, setManualSkillName] = useState("");
-  const undoClearToastIdRef = useRef<string | null>(null);
-  const shortcutMutationGenerationRef = useRef(0);
 
   const displayOptions: ReadonlyArray<{
     readonly value: ComposerShortcutDisplay;
@@ -136,16 +146,8 @@ export function ComposerShortcutsSettingsSection() {
   const canAddMore = pinnedShortcuts.length < MAX_PINNED_COMPOSER_SHORTCUTS;
   const usageCount = Object.keys(usage).length;
 
-  const dismissUndoClearToast = () => {
-    if (undoClearToastIdRef.current !== null) {
-      toastManager.close(undoClearToastIdRef.current);
-      undoClearToastIdRef.current = null;
-    }
-  };
-
   const saveShortcuts = (next: ReadonlyArray<ComposerShortcutEntry>) => {
-    shortcutMutationGenerationRef.current += 1;
-    dismissUndoClearToast();
+    invalidateComposerShortcutsUndo();
     updateSettings({ composerShortcuts: [...next] });
   };
 
@@ -246,17 +248,16 @@ export function ComposerShortcutsSettingsSection() {
   const clearPinnedWithUndo = () => {
     const previous = [...pinnedShortcuts];
     if (previous.length === 0) return;
-    dismissUndoClearToast();
-    shortcutMutationGenerationRef.current += 1;
-    const clearGeneration = shortcutMutationGenerationRef.current;
+    invalidateComposerShortcutsUndo();
+    const clearGeneration = shortcutMutationGeneration;
     updateSettings({ composerShortcuts: [] });
-    undoClearToastIdRef.current = toastManager.add({
+    undoClearToastId = toastManager.add({
       title: gt`Cleared pinned quick chips`,
       actionProps: {
         children: gt({ context: "verb, revert action" })`Undo`,
         onClick: () => {
-          if (shortcutMutationGenerationRef.current !== clearGeneration) return;
-          undoClearToastIdRef.current = null;
+          if (shortcutMutationGeneration !== clearGeneration) return;
+          undoClearToastId = null;
           updateSettings({ composerShortcuts: previous });
         },
       },
