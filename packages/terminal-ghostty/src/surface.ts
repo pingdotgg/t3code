@@ -1451,7 +1451,11 @@ export class GhosttyTerminalSurface {
     if (
       data === "\x03" ||
       data === "\x04" ||
-      (event.ctrlKey && !event.altKey && !event.metaKey && (event.key === "c" || event.key === "d"))
+      (event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        /^[cd]$/i.test(event.key))
     )
       this.cancelPendingPaste();
     this.encodedKeyCodes.add(event.code);
