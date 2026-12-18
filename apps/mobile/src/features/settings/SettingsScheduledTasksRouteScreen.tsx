@@ -29,7 +29,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { DateTimePicker } from "@expo/ui/community/datetime-picker";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { resolvePastedPath } from "@t3tools/shared/path";
@@ -796,7 +796,7 @@ function TaskForm({
 
   const failure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      Dialog.alert(title, String(squashAtomCommandFailure(result)));
+      Dialog.alert(title, atomCommandFailureMessage(result, m));
     }
   };
 
@@ -1601,12 +1601,12 @@ function WebhookScheduleDetails({
                   style: "destructive",
                   onPress: () => {
                     setRotating(true);
-                    void rotate({ environmentId, input: { id: task.id } }).then((result) => {
+                    void rotate({ environmentId, input: { id: task.id } }).then(async (result) => {
                       setRotating(false);
                       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
                         Dialog.alert(
                           gt("Could not rotate URL"),
-                          String(squashAtomCommandFailure(result)),
+                          atomCommandFailureMessage(result, m),
                         );
                       }
                     });
@@ -1666,7 +1666,7 @@ function EnvironmentTasks({
   const selectDetail = useSelectWorkspaceDetail();
   const failure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      Dialog.alert(title, String(squashAtomCommandFailure(result)));
+      Dialog.alert(title, atomCommandFailureMessage(result, m));
     }
   };
 
