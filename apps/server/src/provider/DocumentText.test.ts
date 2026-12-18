@@ -334,6 +334,31 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect(
+    "reads IPython JSON display values instead of the placeholder in cached notebook text",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const documents = yield* DocumentText.DocumentText;
+        const path = NodePath.join(config.attachmentsDir, "results.ipynb");
+        const plain = "<IPython.core.display.JSON object>";
+        const outputs = [
+          { "text/plain": plain, "application/json": { results: [1, 2] } },
+          { "text/plain": "Better summary", "application/json": { ignored: true } },
+          { "application/json": false },
+        ].map((data) => ({ output_type: "display_data", data, metadata: {} }));
+        NodeFS.writeFileSync(
+          path,
+          JSON.stringify({ cells: [{ cell_type: "code", source: "display(results)", outputs }] }),
+        );
+        NodeFS.writeFileSync(path + "-v3.txt", plain);
+        expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
+        const extracted = NodeFS.readFileSync(extractedTextPath(path), "utf8");
+        expect(extracted).toContain('{"results":[1,2]}\nBetter summary\nfalse');
+        expect(extracted).not.toContain(plain);
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("extracts Jupyter notebook cells and outputs once within limits", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
