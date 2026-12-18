@@ -390,6 +390,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
   const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
   const promptCallbacks = yield* Queue.unbounded<void>();
+  const promptFailureCallbacks = yield* Queue.unbounded<void>();
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
   const parkedPollerAsleep = yield* Latch.make(false);
   const controllers: Array<FakeAcpRuntimeController> = [];
@@ -457,6 +458,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           : {}),
         testHooks: {
           afterPromptCallback: () => Queue.offer(promptCallbacks, undefined),
+          beforePromptFailureCallback: () => Queue.offer(promptFailureCallbacks, undefined),
           onDeferredFinalizeScheduled: (debounce) => Queue.offer(scheduledFinalizes, debounce),
           afterPromptSettledWithBackgroundWork: () =>
             Queue.offer(promptSettledWithBackgroundWork, undefined),
@@ -504,6 +506,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     scheduledFinalizes,
     promptSettledWithBackgroundWork,
     promptCallbacks,
+    promptFailureCallbacks,
     inactivityChecks,
     /** Runs the parked-subagent poller's next read; advancing during a real file read would skip it. */
     pollParkedSubagents: Effect.andThen(parkedPollerAsleep.await, TestClock.adjust("3 seconds")),
@@ -1809,6 +1812,136 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       );
       assert.lengthOf(agy.offers, 1);
     }).pipe(Effect.provide(layerSession)),
+  );
+
+  // A permission request racing finalizeTurn must not fail with -32603 between permit checks.
+  it.effect(
+    "admits a permission request atomically when the active turn fails between permit checks",
+    () =>
+      Effect.gen(function* () {
+        const promptFail = yield* Deferred.make<
+          EffectAcpSchema.PromptResponse,
+          EffectAcpErrors.AcpError
+        >();
+        let promptCount = 0;
+        const eventGates: Array<{
+          readonly entered: Deferred.Deferred<void>;
+          readonly release: Deferred.Deferred<void>;
+        }> = [];
+        const addEventGate = Effect.gen(function* () {
+          const gate = {
+            entered: yield* Deferred.make<void>(),
+            release: yield* Deferred.make<void>(),
+          };
+          eventGates.push(gate);
+          return gate;
+        });
+
+        const agy = yield* openAgyHarness({
+          runtimeMode: "full-access",
+          runtime: {
+            onPrompt: () => {
+              promptCount += 1;
+              return promptCount === 1 ? Deferred.await(promptFail) : Effect.succeed(END_TURN);
+            },
+          },
+          flavorOverrides: {
+            onSessionEvent: () => {
+              const gate = eventGates.shift();
+              if (gate === undefined) return Effect.void;
+              return Deferred.succeed(gate.entered, undefined).pipe(
+                Effect.andThen(Deferred.await(gate.release)),
+              );
+            },
+          },
+        });
+
+        const permissionOptions = [
+          { optionId: "allow", name: "Allow", kind: "allow_once" as const },
+          { optionId: "deny", name: "Deny", kind: "reject_once" as const },
+        ];
+        const turn1 = yield* agy.thread.startTurn("run subagent");
+        yield* turn1.awaitStarted();
+
+        // Hold runtimeCallbackPermit across two queued session events so on the old split
+        // permit path, finalizeTurn interleaves between awaitRequestTurn and activeContext.
+        const gate1 = yield* addEventGate;
+        const gate2 = yield* addEventGate;
+        const barrierEvent = {
+          _tag: "AvailableCommandsUpdated" as const,
+          availableCommands: [],
+          rawPayload: { sessionUpdate: "available_commands_update", availableCommands: [] },
+        };
+        yield* agy.controller().emit(barrierEvent);
+        yield* Deferred.await(gate1.entered);
+        yield* agy.controller().emit(barrierEvent);
+
+        const permFiber = yield* agy
+          .controller()
+          .requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: {
+              toolCallId: "call_subagent_exec",
+              kind: "execute",
+              title: "git status",
+              status: "pending",
+            },
+            options: permissionOptions,
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+
+        yield* Deferred.succeed(gate1.release, undefined);
+        yield* Deferred.await(gate2.entered);
+        yield* Deferred.fail(
+          promptFail,
+          acpRequestError({ code: -32603, message: "Can't add this prompt" }),
+        );
+        yield* Queue.take(agy.promptFailureCallbacks);
+        yield* Deferred.succeed(gate2.release, undefined);
+
+        assert.deepEqual(yield* Fiber.join(permFiber), {
+          outcome: { outcome: "selected", optionId: "allow" },
+        });
+        assert.equal((yield* turn1.awaitTerminal()).status, "failed");
+
+        // A permission arriving after the failed turn cleared activeTurn offers a continuation
+        // and approves atomically once it attaches, while Stop quarantines later requests.
+        const latePerm = yield* agy
+          .controller()
+          .requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: {
+              toolCallId: "call_subagent_late",
+              kind: "execute",
+              title: "git diff",
+              status: "pending",
+            },
+            options: permissionOptions,
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Queue.take(agy.offered);
+        yield* agy.offers.at(-1)!.dispatchIfCurrent!(Effect.void);
+        const cont = yield* agy.thread.startTurn("continue", agy.continuation);
+        assert.deepEqual(yield* Fiber.join(latePerm), {
+          outcome: { outcome: "selected", optionId: "allow" },
+        });
+
+        yield* cont.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* cont.awaitTerminal()).status, "interrupted");
+        assert.deepEqual(
+          yield* agy.controller().requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: {
+              toolCallId: "call_subagent_stopped",
+              kind: "execute",
+              title: "git log",
+              status: "pending",
+            },
+            options: permissionOptions,
+          }),
+          { outcome: { outcome: "cancelled" } },
+        );
+      }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("keeps the run open while a command the agent waits for still runs", () =>

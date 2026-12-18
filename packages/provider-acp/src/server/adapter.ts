@@ -1074,6 +1074,7 @@ export interface AcpAdapterOptions {
     readonly afterPromptWireSettled?: () => Effect.Effect<void>;
     readonly afterPromptSettledWithBackgroundWork?: () => Effect.Effect<void>;
     readonly afterPromptCallback?: () => Effect.Effect<void>;
+    readonly beforePromptFailureCallback?: () => Effect.Effect<void>;
     /** The parked-subagent poller entered (`true`) or left (`false`) its sleep between reads. */
     readonly onParkedSubagentPollSleep?: (asleep: boolean) => Effect.Effect<void>;
     readonly onNativeResponseLifecycle?: (event: {
@@ -8159,27 +8160,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         });
 
-        const awaitRequestTurn = Effect.fnUntraced(function* (generation: number) {
-          if (
-            !followsAgentWorkState &&
-            !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
-          )
-            return true;
-          while (true) {
-            const waiting = yield* runRuntimeCallbackAtGeneration(
-              generation,
-              Effect.gen(function* () {
-                if (yield* Ref.get(stoppedRunQuarantine)) return false;
-                if ((yield* Ref.get(activeTurn)) !== null) return null;
-                const sessionId = yield* Ref.get(activeSessionId);
-                if (sessionId !== null) yield* offerContinuationRun(sessionId);
-                return turnAttached;
-              }),
-            );
-            if (Option.isNone(waiting)) return yield* Effect.never;
-            if (waiting.value === false) return false;
-            if (waiting.value === null) return true;
-            if (!(yield* Deferred.await(waiting.value))) return false;
+        const waitsForRequestTurn = () =>
+          followsAgentWorkState || (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest);
+
+        // Runs under `runtimeCallbackPermit` when a tracked permission or elicitation settles.
+        const completeAgentRequest = Effect.fnUntraced(function* (
+          token: object | undefined,
+          context: ActiveAcpTurn | null,
+        ) {
+          if (token !== undefined) agentRequests.delete(token);
+          if (context !== null) yield* settleIdleWork(context);
+          if (context !== null && flavor.wakeOnDetachedRequest) {
+            // The agent goes on with its reply once the request is answered.
+            if (flavor.replyEndsWithUsageUpdate === true) {
+              context.replyOpen = true;
+              yield* cancelUnsettledReplyVerification(context);
+            }
+            context.steerBoundary?.onReplyResumed?.();
+            yield* rearmDeferredFinalize(context);
           }
         });
 
@@ -8187,8 +8185,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           (generation: number) =>
           <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.suspend(() =>
-              !followsAgentWorkState &&
-              !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
+              !waitsForRequestTurn()
                 ? effect
                 : Effect.acquireUseRelease(
                     runRuntimeCallbackAtGeneration(
@@ -8204,18 +8201,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       runRuntimeCallbackAtGeneration(
                         generation,
                         Effect.gen(function* () {
-                          if (Option.isSome(token)) agentRequests.delete(token.value);
-                          const context = yield* Ref.get(activeTurn);
-                          if (context !== null) yield* settleIdleWork(context);
-                          if (context !== null && flavor.wakeOnDetachedRequest) {
-                            // The agent goes on with its reply once the request is answered.
-                            if (flavor.replyEndsWithUsageUpdate === true) {
-                              context.replyOpen = true;
-                              yield* cancelUnsettledReplyVerification(context);
-                            }
-                            context.steerBoundary?.onReplyResumed?.();
-                            yield* rearmDeferredFinalize(context);
-                          }
+                          yield* completeAgentRequest(
+                            Option.getOrUndefined(token),
+                            yield* Ref.get(activeTurn),
+                          );
                         }),
                       ).pipe(Effect.asVoid),
                   ),
@@ -9002,12 +8991,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           } as const;
         });
 
+        // Runs under `runtimeCallbackPermit` inside user-input/permission admission spans.
         const beginUserInputRequest = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
           makeRequest: (context: ActiveAcpTurn) => Effect.Effect<AcpAdapterUserInputRequest>,
           generation: number,
           transportRequestId: string,
         ) {
-          const context = yield* activeContext;
           const request = yield* makeRequest(context);
           yield* closeTextStreams(context);
           const requestId = yield* idAllocator.allocate.runtimeRequest({
@@ -9128,51 +9118,92 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           } as const;
         });
 
+        // Shared by `requestUserInputWithAdmission` and permission-question handling inside their spans.
+        const awaitPendingUserInput = Effect.fnUntraced(function* (
+          generation: number,
+          pending: {
+            readonly answers: Deferred.Deferred<ProviderUserInputAnswers | null>;
+            readonly requestId: RuntimeRequestId;
+            readonly transportRequestId: string;
+          },
+        ) {
+          const result = yield* Deferred.await(pending.answers).pipe(
+            Effect.ensuring(
+              runRuntimeCallbackAtGeneration(
+                generation,
+                Ref.update(pendingRuntimeRequests, (current) => {
+                  const updated = new Map(current);
+                  updated.delete(String(pending.requestId));
+                  return updated;
+                }),
+              ).pipe(Effect.asVoid),
+            ),
+          );
+          const checked = yield* runRuntimeCallbackAtGeneration(generation, Effect.succeed(result));
+          if (Option.isNone(checked)) return yield* Effect.never;
+          return {
+            acknowledgeNativeResponse: acknowledgeNativeResponse(
+              generation,
+              pending.transportRequestId,
+            ),
+            answers: checked.value,
+          };
+        });
+
         const requestUserInputWithAdmission = Effect.fn("AcpAdapter.requestUserInputWithAdmission")(
           function* (
             generation: number,
             makeRequest: (context: ActiveAcpTurn) => Effect.Effect<AcpAdapterUserInputRequest>,
             transportRequestId: string,
           ) {
-            if (!(yield* awaitRequestTurn(generation))) {
-              return { answers: null, acknowledgeNativeResponse: Effect.void };
-            }
-            return yield* runRuntimeCallbackAtGeneration(
-              generation,
-              beginUserInputRequest(makeRequest, generation, transportRequestId),
-            ).pipe(
-              Effect.flatMap((pending) => {
-                if (Option.isNone(pending)) return Effect.never;
-                const { answers, requestId, transportRequestId } = pending.value;
-                return Deferred.await(answers).pipe(
-                  Effect.flatMap((result) =>
-                    runRuntimeCallbackAtGeneration(generation, Effect.succeed(result)).pipe(
-                      Effect.flatMap((checked) =>
-                        Option.isSome(checked)
-                          ? Effect.succeed({
-                              acknowledgeNativeResponse: acknowledgeNativeResponse(
-                                generation,
-                                transportRequestId,
-                              ),
-                              answers: checked.value,
-                            })
-                          : Effect.never,
+            while (true) {
+              const step = yield* runRuntimeCallbackAtGeneration(
+                generation,
+                Effect.gen(function* () {
+                  if (waitsForRequestTurn()) {
+                    if (yield* Ref.get(stoppedRunQuarantine)) {
+                      return { _tag: "Cancelled" as const };
+                    }
+                    const currentTurn = yield* Ref.get(activeTurn);
+                    if (currentTurn === null) {
+                      const sessionId = yield* Ref.get(activeSessionId);
+                      if (sessionId !== null) yield* offerContinuationRun(sessionId);
+                      return { _tag: "Wait" as const, waiting: turnAttached };
+                    }
+                    return {
+                      _tag: "Admitted" as const,
+                      pending: yield* beginUserInputRequest(
+                        currentTurn,
+                        makeRequest,
+                        generation,
+                        transportRequestId,
                       ),
-                    ),
-                  ),
-                  Effect.ensuring(
-                    runRuntimeCallbackAtGeneration(
+                    };
+                  }
+                  const context = yield* activeContext;
+                  return {
+                    _tag: "Admitted" as const,
+                    pending: yield* beginUserInputRequest(
+                      context,
+                      makeRequest,
                       generation,
-                      Ref.update(pendingRuntimeRequests, (current) => {
-                        const updated = new Map(current);
-                        updated.delete(String(requestId));
-                        return updated;
-                      }),
-                    ).pipe(Effect.asVoid),
-                  ),
-                );
-              }),
-            );
+                      transportRequestId,
+                    ),
+                  };
+                }),
+              );
+              if (Option.isNone(step)) return yield* Effect.never;
+              if (step.value._tag === "Cancelled") {
+                return { answers: null, acknowledgeNativeResponse: Effect.void };
+              }
+              if (step.value._tag === "Wait") {
+                if (!(yield* Deferred.await(step.value.waiting))) {
+                  return { answers: null, acknowledgeNativeResponse: Effect.void };
+                }
+                continue;
+              }
+              return yield* awaitPendingUserInput(generation, step.value.pending);
+            }
           },
           Effect.mapError(
             (cause) =>
@@ -9940,204 +9971,282 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
           }
           yield* targetRuntime.handleRequestPermission((nativeParams, requestContext) =>
-            Effect.gen(function* () {
-              if (
-                postSettleContinuationEnabled &&
-                flavor.wakeOnDetachedRequest &&
-                nativeParams.sessionId !== (yield* Ref.get(activeSessionId))
-              ) {
-                return { outcome: { outcome: "cancelled" } } as const;
-              }
-              const trackedTurn = yield* Ref.get(activeTurn);
-              const params =
-                trackedTurn !== null && nativeParams.sessionId === (yield* Ref.get(activeSessionId))
-                  ? withTrackedPermissionToolCall(
-                      nativeParams,
-                      trackedTurn.tools.get(nativeParams.toolCall.toolCallId),
-                    )
-                  : nativeParams;
+            Effect.suspend(() => {
               const transportRequestId = requestContext.requestId;
-              const permissionQuestion = flavor.extractPermissionQuestion?.(params);
-              if (permissionQuestion !== undefined) {
-                const userInput = yield* requestUserInputWithAdmission(
-                  handlerGeneration,
-                  (context) =>
-                    applySteerBoundaryPermissionRequest(context, params).pipe(
-                      Effect.as({
-                        nativeItemId: `${params.sessionId}:question:${params.toolCall.toolCallId}`,
-                        nativeMethod: "session/request_permission",
-                        nativeRequestId: params.toolCall.toolCallId,
-                        nativeSessionId: params.sessionId,
-                        questions: [permissionQuestion.question],
-                      }),
-                    ),
-                  transportRequestId,
-                );
-                const response =
-                  userInput.answers === null
-                    ? undefined
-                    : permissionQuestion.respond(userInput.answers);
-                yield* userInput.acknowledgeNativeResponse;
-                return response ?? ({ outcome: { outcome: "cancelled" } } as const);
-              }
-              const answerableParams =
-                flavor.answerablePermissionOptions === undefined
-                  ? params
-                  : { ...params, options: flavor.answerablePermissionOptions(params) };
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
               ) => (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request);
-              // Kiro leaves the kind off the permission request for a `tool_call` it already
-              // sent, so policy takes it and the call's changed paths from that tool. Tool ids
-              // are only unique within a session and these are the root session's tools, so
-              // callers pass no tool for another session's request.
-              const policyRequest = (knownTool: AcpToolCallState | undefined) =>
-                withTrackedChangedPaths(
-                  params.toolCall.kind == null &&
-                    knownTool?.kind !== undefined &&
-                    (params.subject?.type !== "command" || knownTool.kind === "execute")
-                    ? { ...params, toolCall: { ...params.toolCall, kind: knownTool.kind } }
-                    : params,
-                  unreadToolCalls.has(params.sessionId, params.toolCall.toolCallId)
-                    ? withUnknownChangedPaths(knownTool, params.toolCall.toolCallId)
-                    : knownTool,
-                );
-              const arrivalTool =
-                trackedTurn !== null && params.sessionId === (yield* Ref.get(activeSessionId))
-                  ? trackedTurn.tools.get(params.toolCall.toolCallId)
-                  : undefined;
-              if (
-                (followsAgentWorkState &&
-                  dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask") ||
-                (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
-              ) {
-                if (!(yield* awaitRequestTurn(handlerGeneration)))
-                  return { outcome: { outcome: "cancelled" } } as const;
-              }
-              const admitted = yield* runRuntimeCallbackAtGeneration(
-                handlerGeneration,
-                Effect.gen(function* () {
-                  const context = followsAgentWorkState
-                    ? yield* Ref.get(activeTurn)
-                    : yield* activeContext;
-                  const disposition = dispositionFor(
-                    context?.input.runtimePolicy ?? latestRuntimePolicy,
-                    policyRequest(
-                      params.sessionId === (yield* Ref.get(activeSessionId))
-                        ? context?.tools.get(params.toolCall.toolCallId)
-                        : undefined,
-                    ),
-                  );
-                  if (disposition === "allow") {
-                    const optionId = selectAutoApprovedPermissionOption(answerableParams);
-                    return {
-                      _tag: "Immediate" as const,
-                      response:
-                        optionId === undefined
-                          ? ({ outcome: { outcome: "cancelled" } } as const)
-                          : ({ outcome: { outcome: "selected", optionId } } as const),
-                    };
-                  }
-                  if (disposition === "deny") {
-                    const optionId = selectPermissionOptionId(answerableParams, "decline");
-                    return {
-                      _tag: "Immediate" as const,
-                      response:
-                        optionId === undefined
-                          ? ({ outcome: { outcome: "cancelled" } } as const)
-                          : ({ outcome: { outcome: "selected", optionId } } as const),
-                    };
-                  }
-                  const approvalContext = yield* activeContext;
-                  if (approvalContext !== null) {
-                    yield* applySteerBoundaryPermissionRequest(approvalContext, params);
-                  }
-                  return {
-                    _tag: "Pending" as const,
-                    pending: yield* beginApprovalRequest(
-                      approvalContext,
-                      params,
-                      handlerGeneration,
-                      transportRequestId,
-                    ),
-                  };
-                }),
-              );
-              if (Option.isNone(admitted)) {
-                return yield* Effect.never;
-              }
-              if (admitted.value._tag === "Immediate") {
-                const response = admitted.value.response;
-                const checked = yield* runRuntimeCallbackAtGeneration(
-                  handlerGeneration,
-                  Effect.gen(function* () {
-                    const nativeResponseAcknowledgement = yield* Deferred.make<
-                      void,
-                      EffectAcpErrors.AcpError
-                    >();
-                    yield* registerNativeResponseAcknowledgement(
-                      handlerGeneration,
-                      transportRequestId,
-                      nativeResponseAcknowledgement,
-                    );
-                    return response;
-                  }),
-                );
-                return Option.isSome(checked) ? checked.value : yield* Effect.never;
-              }
-              const {
-                context,
-                decision: pendingDecision,
-                requestId,
-                transportRequestId: pendingTransportRequestId,
-              } = admitted.value.pending;
-              const parsedPermission = parsePermissionRequest(params);
-              const answered = yield* Deferred.await(pendingDecision).pipe(
-                Effect.ensuring(
-                  runRuntimeCallbackAtGeneration(
+              let heldRequestToken: object | undefined;
+              const registerHeldRequest = () => {
+                if (!waitsForRequestTurn() || heldRequestToken !== undefined) return;
+                const token = {};
+                agentRequests.add(token);
+                heldRequestToken = token;
+              };
+              const dropHeldRequest = () => {
+                if (heldRequestToken === undefined) return false;
+                agentRequests.delete(heldRequestToken);
+                heldRequestToken = undefined;
+                return true;
+              };
+              return Effect.gen(function* () {
+                // Check activeTurn, offer continuations, and admit/register under one permit
+                // so a concurrent finalizeTurn cannot clear activeTurn between checks.
+                let admitted;
+                while (true) {
+                  const step = yield* runRuntimeCallbackAtGeneration(
                     handlerGeneration,
-                    Ref.update(pendingRuntimeRequests, (current) => {
-                      const updated = new Map(current);
-                      updated.delete(String(requestId));
-                      return updated;
+                    Effect.gen(function* () {
+                      const currentSessionId = yield* Ref.get(activeSessionId);
+                      const currentTurn = yield* Ref.get(activeTurn);
+                      if (
+                        postSettleContinuationEnabled &&
+                        flavor.wakeOnDetachedRequest &&
+                        nativeParams.sessionId !== currentSessionId
+                      ) {
+                        if (dropHeldRequest() && currentTurn !== null) {
+                          yield* settleIdleWork(currentTurn);
+                        }
+                        return { _tag: "Cancelled" as const };
+                      }
+                      const sameSession = nativeParams.sessionId === currentSessionId;
+                      const knownTool = sameSession
+                        ? currentTurn?.tools.get(nativeParams.toolCall.toolCallId)
+                        : undefined;
+                      const params =
+                        knownTool !== undefined
+                          ? withTrackedPermissionToolCall(nativeParams, knownTool)
+                          : nativeParams;
+                      const permissionQuestion = flavor.extractPermissionQuestion?.(params);
+                      if (permissionQuestion !== undefined) {
+                        if (waitsForRequestTurn()) {
+                          if (yield* Ref.get(stoppedRunQuarantine)) {
+                            dropHeldRequest();
+                            return { _tag: "Cancelled" as const };
+                          }
+                          if (currentTurn === null) {
+                            registerHeldRequest();
+                            if (currentSessionId !== null) {
+                              yield* offerContinuationRun(currentSessionId);
+                            }
+                            return { _tag: "Wait" as const, waiting: turnAttached };
+                          }
+                        }
+                        const questionContext = currentTurn ?? (yield* activeContext);
+                        registerHeldRequest();
+                        const pending = yield* beginUserInputRequest(
+                          questionContext,
+                          (ctx) =>
+                            applySteerBoundaryPermissionRequest(ctx, params).pipe(
+                              Effect.as({
+                                nativeItemId: `${params.sessionId}:question:${params.toolCall.toolCallId}`,
+                                nativeMethod: "session/request_permission",
+                                nativeRequestId: params.toolCall.toolCallId,
+                                nativeSessionId: params.sessionId,
+                                questions: [permissionQuestion.question],
+                              }),
+                            ),
+                          handlerGeneration,
+                          transportRequestId,
+                        );
+                        return {
+                          _tag: "Question" as const,
+                          pending,
+                          respond: permissionQuestion.respond,
+                        };
+                      }
+                      const answerableParams =
+                        flavor.answerablePermissionOptions === undefined
+                          ? params
+                          : { ...params, options: flavor.answerablePermissionOptions(params) };
+                      // Kiro leaves the kind off the permission request for a `tool_call` it already
+                      // sent, so policy takes it and the call's changed paths from that tool. Tool ids
+                      // are only unique within a session and these are the root session's tools, so
+                      // callers pass no tool for another session's request.
+                      const policyRequest = withTrackedChangedPaths(
+                        params.toolCall.kind == null &&
+                          knownTool?.kind !== undefined &&
+                          (params.subject?.type !== "command" || knownTool.kind === "execute")
+                          ? { ...params, toolCall: { ...params.toolCall, kind: knownTool.kind } }
+                          : params,
+                        unreadToolCalls.has(params.sessionId, params.toolCall.toolCallId)
+                          ? withUnknownChangedPaths(knownTool, params.toolCall.toolCallId)
+                          : knownTool,
+                      );
+                      if (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest) {
+                        if (yield* Ref.get(stoppedRunQuarantine)) {
+                          dropHeldRequest();
+                          return { _tag: "Cancelled" as const };
+                        }
+                        if (currentTurn === null) {
+                          registerHeldRequest();
+                          if (currentSessionId !== null) {
+                            yield* offerContinuationRun(currentSessionId);
+                          }
+                          return { _tag: "Wait" as const, waiting: turnAttached };
+                        }
+                      }
+                      const context = followsAgentWorkState
+                        ? currentTurn
+                        : (currentTurn ?? (yield* activeContext));
+                      const disposition = dispositionFor(
+                        context?.input.runtimePolicy ?? latestRuntimePolicy,
+                        policyRequest,
+                      );
+                      if (disposition === "allow" || disposition === "deny") {
+                        const optionId =
+                          disposition === "allow"
+                            ? selectAutoApprovedPermissionOption(answerableParams)
+                            : selectPermissionOptionId(answerableParams, "decline");
+                        const response =
+                          optionId === undefined
+                            ? ({ outcome: { outcome: "cancelled" } } as const)
+                            : ({ outcome: { outcome: "selected", optionId } } as const);
+                        const nativeResponseAcknowledgement = yield* Deferred.make<
+                          void,
+                          EffectAcpErrors.AcpError
+                        >();
+                        yield* registerNativeResponseAcknowledgement(
+                          handlerGeneration,
+                          transportRequestId,
+                          nativeResponseAcknowledgement,
+                        );
+                        if (waitsForRequestTurn()) {
+                          const token = heldRequestToken;
+                          heldRequestToken = undefined;
+                          yield* completeAgentRequest(token, context);
+                        }
+                        return { _tag: "Immediate" as const, response };
+                      }
+                      if (followsAgentWorkState && context === null) {
+                        if (yield* Ref.get(stoppedRunQuarantine)) {
+                          dropHeldRequest();
+                          return { _tag: "Cancelled" as const };
+                        }
+                        registerHeldRequest();
+                        if (currentSessionId !== null) {
+                          yield* offerContinuationRun(currentSessionId);
+                        }
+                        return { _tag: "Wait" as const, waiting: turnAttached };
+                      }
+                      const approvalContext = context ?? (yield* activeContext);
+                      registerHeldRequest();
+                      yield* applySteerBoundaryPermissionRequest(approvalContext, params);
+                      return {
+                        _tag: "Pending" as const,
+                        params,
+                        answerableParams,
+                        pending: yield* beginApprovalRequest(
+                          approvalContext,
+                          params,
+                          handlerGeneration,
+                          transportRequestId,
+                        ),
+                      };
                     }),
-                  ).pipe(Effect.asVoid),
-                ),
-              );
-              // A card that never offered "this session" (Kiro's, whose
-              // allow_always saves a workspace rule) cannot be answered with
-              // it by a stale client or a hand-made respond call.
-              const offeredOptions = flavor.approvalOptions?.(params);
-              const decision =
-                answered === "acceptForSession" &&
-                offeredOptions !== undefined &&
-                !offeredOptions.some((option) => option.decision === "acceptForSession")
-                  ? "accept"
-                  : answered;
-              if (decision === "accept" || decision === "acceptForSession") {
-                clientPolicyGrants.recordApproval({
-                  toolKind: parsedPermission.kind,
-                  scope: decision === "acceptForSession" ? "session" : "turn",
-                  turnKey: String(context.providerTurnId),
-                });
-              }
-              const response = (() => {
-                if (decision === "cancel") {
+                  );
+                  if (Option.isNone(step)) {
+                    return yield* Effect.never;
+                  }
+                  if (step.value._tag === "Wait") {
+                    if (!(yield* Deferred.await(step.value.waiting))) {
+                      return { outcome: { outcome: "cancelled" } } as const;
+                    }
+                    continue;
+                  }
+                  admitted = step.value;
+                  break;
+                }
+                if (admitted._tag === "Cancelled") {
                   return { outcome: { outcome: "cancelled" } } as const;
                 }
-                const optionId = selectPermissionOptionId(answerableParams, decision);
-                return optionId === undefined
-                  ? ({ outcome: { outcome: "cancelled" } } as const)
-                  : ({ outcome: { outcome: "selected", optionId } } as const);
-              })();
-              const checked = yield* runRuntimeCallbackAtGeneration(
-                handlerGeneration,
-                Effect.succeed(response),
+                if (admitted._tag === "Immediate") {
+                  return admitted.response;
+                }
+                if (admitted._tag === "Question") {
+                  const userInput = yield* awaitPendingUserInput(
+                    handlerGeneration,
+                    admitted.pending,
+                  );
+                  const response =
+                    userInput.answers === null ? undefined : admitted.respond(userInput.answers);
+                  yield* userInput.acknowledgeNativeResponse;
+                  return response ?? ({ outcome: { outcome: "cancelled" } } as const);
+                }
+                const { params, answerableParams, pending } = admitted;
+                const {
+                  context,
+                  decision: pendingDecision,
+                  requestId,
+                  transportRequestId: pendingTransportRequestId,
+                } = pending;
+                const parsedPermission = parsePermissionRequest(params);
+                const answered = yield* Deferred.await(pendingDecision).pipe(
+                  Effect.ensuring(
+                    runRuntimeCallbackAtGeneration(
+                      handlerGeneration,
+                      Ref.update(pendingRuntimeRequests, (current) => {
+                        const updated = new Map(current);
+                        updated.delete(String(requestId));
+                        return updated;
+                      }),
+                    ).pipe(Effect.asVoid),
+                  ),
+                );
+                // A card that never offered "this session" (Kiro's, whose
+                // allow_always saves a workspace rule) cannot be answered with
+                // it by a stale client or a hand-made respond call.
+                const offeredOptions = flavor.approvalOptions?.(params);
+                const decision =
+                  answered === "acceptForSession" &&
+                  offeredOptions !== undefined &&
+                  !offeredOptions.some((option) => option.decision === "acceptForSession")
+                    ? "accept"
+                    : answered;
+                if (decision === "accept" || decision === "acceptForSession") {
+                  clientPolicyGrants.recordApproval({
+                    toolKind: parsedPermission.kind,
+                    scope: decision === "acceptForSession" ? "session" : "turn",
+                    turnKey: String(context.providerTurnId),
+                  });
+                }
+                const response = (() => {
+                  if (decision === "cancel") {
+                    return { outcome: { outcome: "cancelled" } } as const;
+                  }
+                  const optionId = selectPermissionOptionId(answerableParams, decision);
+                  return optionId === undefined
+                    ? ({ outcome: { outcome: "cancelled" } } as const)
+                    : ({ outcome: { outcome: "selected", optionId } } as const);
+                })();
+                const checked = yield* runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.succeed(response),
+                );
+                if (Option.isNone(checked)) return yield* Effect.never;
+                yield* acknowledgeNativeResponse(handlerGeneration, pendingTransportRequestId);
+                return checked.value;
+              }).pipe(
+                Effect.ensuring(
+                  Effect.suspend(() =>
+                    heldRequestToken === undefined
+                      ? Effect.void
+                      : runRuntimeCallbackAtGeneration(
+                          handlerGeneration,
+                          Effect.gen(function* () {
+                            const token = heldRequestToken;
+                            heldRequestToken = undefined;
+                            if (yield* Ref.get(stoppedRunQuarantine)) {
+                              if (token !== undefined) agentRequests.delete(token);
+                              return;
+                            }
+                            yield* completeAgentRequest(token, yield* Ref.get(activeTurn));
+                          }),
+                        ).pipe(Effect.asVoid),
+                  ),
+                ),
               );
-              if (Option.isNone(checked)) return yield* Effect.never;
-              yield* acknowledgeNativeResponse(handlerGeneration, pendingTransportRequestId);
-              return checked.value;
             }).pipe(
               Effect.mapError(
                 (cause) =>
@@ -10146,7 +10255,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     cause,
                   }),
               ),
-              holdingAgentRequest(handlerGeneration),
             ),
           );
           yield* targetRuntime.handleElicitation((params, requestContext) =>
@@ -12646,62 +12754,67 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ),
             ),
             Effect.catchCause((cause) =>
-              runRuntimeCallbackAtGeneration(
-                settle.generation,
-                Effect.gen(function* () {
-                  rollbackOfferedAppContext();
-                  if (context.finalized || superseded()) return;
-                  const error = Cause.findError(cause);
-                  // Native close rejects prompts cancelled before insertion with -32800.
-                  const interrupted =
-                    context.interrupted ||
-                    (pendingStopCloseTurn === context &&
-                      Result.isSuccess(error) &&
-                      error.success._tag === "AcpRequestError" &&
-                      error.success.code === -32800);
-                  const failure = Cause.squash(cause);
-                  // A resumed prompt stands in for an outcome failure, which always restarts.
-                  if (
-                    !interrupted &&
-                    (context.outcomeResumed ||
-                      flavor.restartRuntimeAfterPromptError?.(failure) === true)
-                  ) {
-                    yield* requireRuntimeRestart;
-                  }
-                  // An agent that answered with an error may still finish tools it started,
-                  // never pending ones; any other failure means its process or pipe is gone.
-                  const agentAnswered =
-                    Result.isSuccess(error) && error.success._tag === "AcpRequestError";
-                  if (!interrupted) {
-                    yield* terminalizeOpenForegroundTools(context, "failed", {
-                      unstartedOnly: agentAnswered,
-                    });
-                    if (!agentAnswered) {
-                      yield* terminalizeOpenSubagents(context, "failed");
-                      yield* clearTerminatedBackgroundWork();
-                    }
-                  }
-                  yield* finalizeTurn(
-                    context,
-                    interrupted ? "interrupted" : "failed",
-                    flavor.promptFailure?.(failure) ??
-                      makeProviderFailure({
-                        cause: failure,
-                        class: "provider_error",
-                      }),
-                  ).pipe(
-                    Effect.andThen(
-                      Effect.logWarning("orchestration-v2.acp-prompt-failed", {
-                        driver,
-                        providerSessionId: input.providerSessionId,
-                        providerThreadId: context.input.providerThread.id,
-                        providerTurnId: context.providerTurnId,
-                        cause,
-                      }),
-                    ),
-                  );
-                }),
-              ).pipe(Effect.asVoid),
+              (options.testHooks?.beforePromptFailureCallback?.() ?? Effect.void).pipe(
+                Effect.andThen(() =>
+                  runRuntimeCallbackAtGeneration(
+                    settle.generation,
+                    Effect.gen(function* () {
+                      rollbackOfferedAppContext();
+                      if (context.finalized || superseded()) return;
+                      const error = Cause.findError(cause);
+                      // Native close rejects prompts cancelled before insertion with -32800.
+                      const interrupted =
+                        context.interrupted ||
+                        (pendingStopCloseTurn === context &&
+                          Result.isSuccess(error) &&
+                          error.success._tag === "AcpRequestError" &&
+                          error.success.code === -32800);
+                      const failure = Cause.squash(cause);
+                      // A resumed prompt stands in for an outcome failure, which always restarts.
+                      if (
+                        !interrupted &&
+                        (context.outcomeResumed ||
+                          flavor.restartRuntimeAfterPromptError?.(failure) === true)
+                      ) {
+                        yield* requireRuntimeRestart;
+                      }
+                      // An agent that answered with an error may still finish tools it started,
+                      // never pending ones; any other failure means its process or pipe is gone.
+                      const agentAnswered =
+                        Result.isSuccess(error) && error.success._tag === "AcpRequestError";
+                      if (!interrupted) {
+                        yield* terminalizeOpenForegroundTools(context, "failed", {
+                          unstartedOnly: agentAnswered,
+                        });
+                        if (!agentAnswered) {
+                          yield* terminalizeOpenSubagents(context, "failed");
+                          yield* clearTerminatedBackgroundWork();
+                        }
+                      }
+                      yield* finalizeTurn(
+                        context,
+                        interrupted ? "interrupted" : "failed",
+                        flavor.promptFailure?.(failure) ??
+                          makeProviderFailure({
+                            cause: failure,
+                            class: "provider_error",
+                          }),
+                      ).pipe(
+                        Effect.andThen(
+                          Effect.logWarning("orchestration-v2.acp-prompt-failed", {
+                            driver,
+                            providerSessionId: input.providerSessionId,
+                            providerThreadId: context.input.providerThread.id,
+                            providerTurnId: context.providerTurnId,
+                            cause,
+                          }),
+                        ),
+                      );
+                    }),
+                  ),
+                ),
+                Effect.asVoid,
+              ),
             ),
           );
         };
