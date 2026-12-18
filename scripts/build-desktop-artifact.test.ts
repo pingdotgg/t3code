@@ -1,5 +1,7 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Tests use Node's glob matcher to verify electron-builder exclusions.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests use Node's glob matcher and module resolution to inspect electron-builder.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -433,6 +435,37 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }
     }),
   );
+
+  // StdUtils 1.14 frees msvcrt's argv at exit, so any installer or uninstaller that parses its
+  // arguments through it dies with 0xC0000374 where heap termination is on.
+  it("keeps StdUtils argument parsing out of the Windows installer scripts", () => {
+    const requireFromDesktop = NodeModule.createRequire(
+      NodePath.join(import.meta.dirname, "../apps/desktop/package.json"),
+    );
+    const requireFromBuilder = NodeModule.createRequire(
+      requireFromDesktop.resolve("electron-builder"),
+    );
+    const generatorPath = requireFromBuilder.resolve(
+      "app-builder-lib/out/targets/nsis/nsisScriptGenerator.js",
+    );
+    const { NsisScriptGenerator } = requireFromBuilder(generatorPath) as {
+      NsisScriptGenerator: new () => { flags(names: string[]): void; build(): string };
+    };
+    const generator = new NsisScriptGenerator();
+    generator.flags(["updated"]);
+    const templatesDir = NodePath.join(NodePath.dirname(generatorPath), "../../../templates/nsis");
+    const scripts: Record<string, string> = { "generated flags": generator.build() };
+    for (const file of NodeFS.globSync("**/*.{nsh,nsi}", { cwd: templatesDir })) {
+      if (NodePath.basename(file) === "StdUtils.nsh") continue;
+      scripts[file] = NodeFS.readFileSync(NodePath.join(templatesDir, file), "utf8");
+    }
+    const argvParsing = /\$\{StdUtils\.(?:Get|Test)Parameter\}|StdUtils::(?:Get|Test)Parameter\b/;
+    assert.isAbove(Object.keys(scripts).length, 10);
+    assert.deepStrictEqual(
+      Object.keys(scripts).filter((name) => argvParsing.test(scripts[name] ?? "")),
+      [],
+    );
+  });
 
   it("stages only the externals of both bundles in merged packages", () => {
     assert.deepStrictEqual(
