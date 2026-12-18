@@ -488,7 +488,8 @@ function parseRepositoryLookup(
     if (scp) {
       host = scp[1]!.toLowerCase();
       path = scp[2]!;
-    } else if (rest.length > 0 && first.toLowerCase() === defaultGitLabHost) {
+    } else if (rest.length > 1 && first.toLowerCase() === defaultGitLabHost) {
+      // A group may share the host's name; take it as the host only before a namespace and project.
       host = defaultGitLabHost;
       path = rest.join("/");
     }

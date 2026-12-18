@@ -280,6 +280,7 @@ layer("GitLabCli.layer", (it) => {
       args: ["api", "--hostname", "gitlab.com", "projects/group%2Fproject"],
       env: {},
     },
+    { repository: "gitlab.com/tools", args: ["api", "projects/gitlab.com%2Ftools"], env: {} },
     {
       repository: "git@gitlab.example.com:group/sub/project.git",
       args: ["api", "--hostname", "gitlab.example.com", "projects/group%2Fsub%2Fproject"],
