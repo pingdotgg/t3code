@@ -4,10 +4,13 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { sameDataIgnoring } from "./sameData.ts";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { runAtomCommand } from "./runtime.ts";
+import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
+import { sameData, sameDataIgnoring } from "./sameData.ts";
 
 import {
+  canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   getUserQueuedThreadRuns,
   resolveActiveThreadRun,
@@ -43,6 +46,7 @@ import {
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
 
+const NO_FORK = Atom.make(null);
 const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItems"] = Object.freeze(
   [],
 );
@@ -280,6 +284,29 @@ function sameApartFromStreamedAssistantText(
         after.item.type === "assistant_message" &&
         after.item.streaming &&
         // An empty message can be absent from the feed until its first visible text.
+        isBlankText(before.item.text) === isBlankText(after.item.text) &&
+        sameVisibleTurnItemStructure(before, after)),
+  );
+}
+
+/**
+ * Whether `next` only streams more text into assistant messages or reasoning items
+ * that were already streaming.
+ */
+function sameApartFromStreamedTurnText(
+  previous: OrchestrationV2ThreadProjection["visibleTurnItems"],
+  next: OrchestrationV2ThreadProjection["visibleTurnItems"],
+): boolean {
+  return sameProjectionArray(
+    previous,
+    next,
+    (before, after) =>
+      before === after ||
+      ((before.item.type === "assistant_message" || before.item.type === "reasoning") &&
+        before.item.streaming &&
+        after.item.type === before.item.type &&
+        after.item.streaming &&
+        // An empty item stays absent or non-expandable until its first visible text.
         isBlankText(before.item.text) === isBlankText(after.item.text) &&
         sameVisibleTurnItemStructure(before, after)),
   );
@@ -741,6 +768,47 @@ export function createEnvironmentThreadDetailAtoms<E>(
     );
   });
 
+  const latestForkTargetAtomFamily = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make((get) => {
+      const projectedItem = get(quietVisibleTurnItemsAtomFamily(key)).findLast(
+        ({ item }) => item.type === "assistant_message" && item.status === "completed",
+      );
+      // A jump can leave an older reply on screen with newer history still missing above the seam.
+      const history = get(historyAtomFamily(key));
+      const gap = history.gaps?.at(-1);
+      if (!projectedItem || (gap && projectedItem.item.ordinal < gap.ordinal)) {
+        const cursor = gap?.cursor ?? (history.hasMoreHistory ? history.historyCursor : null);
+        return cursor
+          ? {
+              cursor,
+              environmentId,
+              input: { threadId, ...(gap ? { gapSeamItemId: gap.seamItemId } : {}) },
+            }
+          : null;
+      }
+      if (projectedItem.item.runId === null) return null;
+      // An inherited reply belongs to the original thread, including its provider session.
+      const { sourceThreadId, item } = projectedItem;
+      const source = get(
+        quietThreadAtomFamily(threadKey({ environmentId, threadId: sourceThreadId })),
+      )?.projection;
+      const provider = source?.providerThreads.find(
+        (thread) => thread.id === item.providerThreadId,
+      );
+      const capabilities = source?.providerSessions.find(
+        (session) => session.id === provider?.providerSessionId,
+      )?.capabilities;
+      return canForkProjectedAssistantItem({ projectedItem, capabilities })
+        ? { sourceThreadId, runId: projectedItem.item.runId }
+        : null;
+    }).pipe(
+      Atom.withEquality(sameData),
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-latest-fork-target:${key}`),
+    );
+  });
+
   const timelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
     const select = makeTimelineVisibleTurnItemsSelector();
     return Atom.make((get) => select(get(visibleTurnItemsAtomFamily(key)))).pipe(
@@ -749,26 +817,50 @@ export function createEnvironmentThreadDetailAtoms<E>(
     );
   });
 
-  const assistantMessageTextAtomFamily = Atom.family((key: string) => {
-    const separator = key.lastIndexOf("\u0000");
-    const thread = key.slice(0, separator);
-    const itemId = key.slice(separator + 1);
+  // Holds while streamed assistant or reasoning text moves; each streaming row reads
+  // assistantMessageTextAtom or reasoningTextAtom directly.
+  const isolatedTimelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
+    let lastSeen = EMPTY_VISIBLE_TURN_ITEMS;
     let previous = EMPTY_VISIBLE_TURN_ITEMS;
-    let index = -1;
     return Atom.make((get) => {
-      const rows = get(visibleTurnItemsAtomFamily(thread));
-      // A delta that replaced only this row keeps it, and every earlier row, where it was.
-      if (
-        getProjectionArrayReplacementIndex(previous, rows) !== index ||
-        rows[index]?.item.id !== itemId
-      ) {
-        index = rows.findIndex((visibleItem) => visibleItem.item.id === itemId);
-      }
-      previous = rows;
-      const item = rows[index]?.item;
-      return item?.type === "assistant_message" ? item.text : null;
-    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-assistant-message-text:${key}`));
+      const next = get(visibleTurnItemsAtomFamily(key));
+      if (!sameApartFromStreamedTurnText(lastSeen, next)) previous = next;
+      lastSeen = next;
+      return previous;
+    }).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-isolated-timeline-visible-turn-items:${key}`),
+    );
   });
+
+  const makeStreamedItemTextAtomFamily = (
+    type: "assistant_message" | "reasoning",
+    labelPrefix: string,
+  ) =>
+    Atom.family((key: string) => {
+      const separator = key.lastIndexOf("\u0000");
+      const thread = key.slice(0, separator);
+      const itemId = key.slice(separator + 1);
+      let index = -1;
+      return Atom.make((get) => {
+        const rows = get(visibleTurnItemsAtomFamily(thread));
+        if (index < 0 || rows[index]?.item.id !== itemId) {
+          index = rows.findIndex((visibleItem) => visibleItem.item.id === itemId);
+        }
+        const item = rows[index]?.item;
+        return item?.type === type ? item.text : null;
+      }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`${labelPrefix}:${key}`));
+    });
+
+  const assistantMessageTextAtomFamily = makeStreamedItemTextAtomFamily(
+    "assistant_message",
+    "environment-thread-assistant-message-text",
+  );
+
+  const reasoningTextAtomFamily = makeStreamedItemTextAtomFamily(
+    "reasoning",
+    "environment-thread-reasoning-text",
+  );
 
   const queueWorkflowAtomFamily = Atom.family((key: string) => {
     const select = makeQueueWorkflowSelector();
@@ -843,8 +935,15 @@ export function createEnvironmentThreadDetailAtoms<E>(
       Atom.withLabel(`environment-thread-sequence:${key}`),
     ),
   );
+  const errorOptionAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) => get(threadStateValueAtomFamily(key)).error).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-error-option:${key}`),
+    ),
+  );
   const errorAtomFamily = Atom.family((key: string) =>
-    Atom.make((get) => Option.getOrNull(get(threadStateValueAtomFamily(key)).error)).pipe(
+    // ThreadSyncError is also an Effect. Atom.make would run it instead of returning it.
+    Atom.readable((get) => Option.getOrNull(get(errorOptionAtomFamily(key)))).pipe(
       Atom.setIdleTTL(0),
       Atom.withLabel(`environment-thread-error:${key}`),
     ),
@@ -881,17 +980,40 @@ export function createEnvironmentThreadDetailAtoms<E>(
       checkpointSummariesAtomFamily(threadKey(ref)),
     stateAtom: (ref: ScopedThreadRef) => threadStateValueAtomFamily(threadKey(ref)),
     threadAtom: (ref: ScopedThreadRef) => threadAtomFamily(threadKey(ref)),
+    latestForkTargetAtom: (ref: ScopedThreadRef | null) =>
+      ref === null ? NO_FORK : latestForkTargetAtomFamily(threadKey(ref)),
     quietThreadAtom: (ref: ScopedThreadRef) => quietThreadAtomFamily(threadKey(ref)),
     visibleTurnItemsAtom: (ref: ScopedThreadRef) => visibleTurnItemsAtomFamily(threadKey(ref)),
     quietVisibleTurnItemsAtom: (ref: ScopedThreadRef) =>
       quietVisibleTurnItemsAtomFamily(threadKey(ref)),
     timelineVisibleTurnItemsAtom: (ref: ScopedThreadRef) =>
       timelineVisibleTurnItemsAtomFamily(threadKey(ref)),
+    isolatedTimelineVisibleTurnItemsAtom: (ref: ScopedThreadRef) =>
+      isolatedTimelineVisibleTurnItemsAtomFamily(threadKey(ref)),
     assistantMessageTextAtom: (ref: ScopedThreadRef, itemId: string) =>
       assistantMessageTextAtomFamily(`${threadKey(ref)}\u0000${itemId}`),
+    reasoningTextAtom: (ref: ScopedThreadRef, itemId: string) =>
+      reasoningTextAtomFamily(`${threadKey(ref)}\u0000${itemId}`),
     statusAtom: (ref: ScopedThreadRef) => statusAtomFamily(threadKey(ref)),
     sequenceAtom: (ref: ScopedThreadRef) => sequenceAtomFamily(threadKey(ref)),
+    errorOptionAtom: (ref: ScopedThreadRef) => errorOptionAtomFamily(threadKey(ref)),
     errorAtom: (ref: ScopedThreadRef) => errorAtomFamily(threadKey(ref)),
     historyAtom: (ref: ScopedThreadRef) => historyAtomFamily(threadKey(ref)),
   };
+}
+
+export async function resolveLatestForkTarget(
+  registry: AtomRegistry.AtomRegistry,
+  atom: ReturnType<ReturnType<typeof createEnvironmentThreadDetailAtoms>["latestForkTargetAtom"]>,
+  loadEarlier: ReturnType<typeof createThreadEnvironmentAtoms>["loadEarlierHistory"],
+) {
+  let target = registry.get(atom);
+  while (target?.cursor !== undefined) {
+    const { cursor, environmentId, input } = target;
+    const result = await runAtomCommand(registry, loadEarlier, { environmentId, input });
+    if (result._tag !== "Success" || result.value._tag !== "loaded") return null;
+    target = registry.get(atom);
+    if (target?.cursor === cursor) return null;
+  }
+  return target;
 }
