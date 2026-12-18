@@ -706,3 +706,62 @@ it("records from the first connected microphone in the saved order", async () =>
     .element(screen.getByRole("button", { name: "Forget System default" }))
     .not.toBeInTheDocument();
 });
+
+it("toggles live dictation words in Voice settings and disables them under reduced motion", async () => {
+  const key = "t3code:voice-live-preview:v1";
+  localStorage.removeItem(key);
+  try {
+    await using screen = await render(
+      <SettingsScopeProvider search={{}} onChange={() => {}}>
+        <VoiceSettingsPanel />
+      </SettingsScopeProvider>,
+    );
+    const liveWords = screen.getByRole("switch", { name: "Show words while dictating" });
+    await expect.element(liveWords).toBeEnabled();
+    await expect.element(liveWords).toBeChecked();
+
+    liveWords.element().focus();
+    await userEvent.keyboard(" ");
+    await expect.element(liveWords).not.toBeChecked();
+    expect(localStorage.getItem(key)).toBe("false");
+
+    liveWords.element().focus();
+    await userEvent.keyboard(" ");
+    await expect.element(liveWords).toBeChecked();
+    expect(localStorage.getItem(key)).toBe("true");
+  } finally {
+    localStorage.removeItem(key);
+  }
+
+  const originalMatchMedia = window.matchMedia.bind(window);
+  using _reducedMotion = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => {
+    const result = originalMatchMedia(query);
+    if (query !== "(prefers-reduced-motion: reduce)") return result;
+    return {
+      ...result,
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    } as MediaQueryList;
+  });
+
+  await using reducedScreen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  const reducedSwitch = reducedScreen.getByRole("switch", { name: "Show words while dictating" });
+  await expect.element(reducedSwitch).toBeDisabled();
+  await expect.element(reducedSwitch).not.toBeChecked();
+  await expect
+    .element(
+      reducedScreen.getByText(
+        "Show words in the composer as you speak. Off while Reduce Motion is enabled.",
+      ),
+    )
+    .toBeVisible();
+});

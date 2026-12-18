@@ -108,6 +108,21 @@ const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, levels: 0, previe
 const VOICE_LEVEL_HISTORY = 512;
 export const SILENT_LEVEL_HISTORY: Float32Array = new Float32Array(VOICE_LEVEL_HISTORY);
 
+function sameStreamText(a: SpeechStreamText | null, b: SpeechStreamText | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.committed === b.committed && a.tentative === b.tentative;
+}
+
+const previewSubscribers = new Map<string, Set<() => void>>();
+
+function notifyPreviewSubscribers(ownerKey: string | null): void {
+  if (ownerKey === null) return;
+  const listeners = previewSubscribers.get(ownerKey);
+  if (!listeners) return;
+  for (const listener of listeners) listener();
+}
+
 function cleanupContext({ text, selection }: DraftInput): DraftInput {
   const limit = 1_024;
   const start = Math.max(0, Math.min(selection.start, text.length));
@@ -141,6 +156,8 @@ export class VoiceInputSession {
     sendPending: false,
   };
   private activity = SILENT_ACTIVITY;
+  private preview: SpeechStreamText | null = null;
+  private capturedDraft: DraftInput | null = null;
   // Kept here, not in a meter, so a meter that remounts (a thread switch) draws the same recording.
   private readonly levelHistory = new Float32Array(VOICE_LEVEL_HISTORY);
   private readonly listeners = new Set<() => void>();
@@ -204,7 +221,9 @@ export class VoiceInputSession {
         this.levelHistory.copyWithin(0, 1);
         this.levelHistory[VOICE_LEVEL_HISTORY - 1] = level;
         for (const listener of this.levelListeners) listener();
-        this.publishActivity({ ...this.activity, level, levels: this.activity.levels + 1 });
+        if (this.activityListeners.size > 0) {
+          this.publishActivity({ ...this.activity, level, levels: this.activity.levels + 1 });
+        }
       },
       onError: (failure: VoiceInputFailure) => {
         if (!this.disposed) void this.controller.interruptRecording(failure);
@@ -217,7 +236,7 @@ export class VoiceInputSession {
           cloudProvider: key.cloudProvider,
           cloudModel: key.cloudModel,
           onText: (preview) => {
-            if (!this.disposed) this.publishActivity({ ...this.activity, preview });
+            if (!this.disposed) this.publishPreview(preview);
           },
         })
       : createAppleSpeechVoiceInputPlatform(platformInput);
@@ -315,8 +334,11 @@ export class VoiceInputSession {
         if (this.target?.attachRecording) {
           for (const listener of registryListeners) listener();
         }
-        if (state.phase !== "recording" && state.phase !== "transcribing")
+        if (state.phase !== "recording" && state.phase !== "transcribing") {
+          this.capturedDraft = null;
+          this.publishPreview(null);
           this.publishActivity(SILENT_ACTIVITY);
+        }
         if (state.phase === "error") {
           this.pendingSubmission = null;
           return;
@@ -358,6 +380,10 @@ export class VoiceInputSession {
 
   readonly getActivity = (): VoiceInputSessionActivity => this.activity;
 
+  readonly getPreview = (): SpeechStreamText | null => this.preview;
+
+  readonly getCapturedDraft = (): DraftInput | null => this.capturedDraft;
+
   /** The recording's levels so far, mutated in place as each one arrives. */
   readonly getLevelHistory = (): Float32Array => this.levelHistory;
 
@@ -371,13 +397,20 @@ export class VoiceInputSession {
       voiceInputBlocksSubmission(this.controller.currentState) &&
       this.target?.ownerKey !== target.ownerKey;
     if (busyElsewhere) return Promise.resolve();
+    const previousOwnerKey = this.target?.ownerKey ?? null;
     this.pendingSubmission = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.levelHistory.fill(0);
     for (const listener of this.levelListeners) listener();
+    const initialDraft = target.readDraft();
+    this.capturedDraft = initialDraft;
+    if (previousOwnerKey !== null && previousOwnerKey !== target.ownerKey) {
+      notifyPreviewSubscribers(previousOwnerKey);
+    }
+    this.publishPreview(null);
     this.publishActivity(SILENT_ACTIVITY);
-    const draftHadText = (target.readDraft()?.text.trim().length ?? 0) > 0;
+    const draftHadText = (initialDraft?.text.trim().length ?? 0) > 0;
     this.publish({ ...this.snapshot, target, draftHadText });
     return this.controller.start();
   }
@@ -428,16 +461,28 @@ export class VoiceInputSession {
   }
 
   dispose(): void {
+    const ownerKey = this.target?.ownerKey ?? null;
     this.disposed = true;
     this.pendingSubmission = null;
+    this.capturedDraft = null;
+    this.preview = null;
     this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();
+    this.levelListeners.clear();
+    notifyPreviewSubscribers(ownerKey);
   }
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {
     this.snapshot = snapshot;
     for (const listener of this.listeners) listener();
+  }
+
+  private publishPreview(preview: SpeechStreamText | null): void {
+    if (sameStreamText(this.preview, preview)) return;
+    this.preview = preview;
+    notifyPreviewSubscribers(this.target?.ownerKey ?? null);
+    this.publishActivity({ ...this.activity, preview });
   }
 
   private publishActivity(activity: VoiceInputSessionActivity): void {
@@ -460,6 +505,38 @@ export function hasActiveVoiceInput(ownerKey: string): boolean {
     if (session.ownerKey === ownerKey && voiceInputBlocksSubmission(session.state)) return true;
   }
   return false;
+}
+
+/** Subscribe to live streamed text updates for `ownerKey` without waking on microphone levels. */
+export function subscribeVoicePreview(ownerKey: string, listener: () => void): () => void {
+  let listeners = previewSubscribers.get(ownerKey);
+  if (!listeners) {
+    listeners = new Set();
+    previewSubscribers.set(ownerKey, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && previewSubscribers.get(ownerKey) === listeners) {
+      previewSubscribers.delete(ownerKey);
+    }
+  };
+}
+
+export function readVoicePreview(ownerKey: string): {
+  readonly preview: SpeechStreamText | null;
+  readonly capturedDraft: DraftInput | null;
+} {
+  for (const session of sessions.keys()) {
+    const { phase } = session.state;
+    if (session.ownerKey === ownerKey && (phase === "recording" || phase === "transcribing")) {
+      return {
+        preview: session.getPreview(),
+        capturedDraft: session.getCapturedDraft(),
+      };
+    }
+  }
+  return { preview: null, capturedDraft: null };
 }
 
 export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boolean): boolean {

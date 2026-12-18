@@ -394,6 +394,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       scale: 1 0.2;
     }
   }
+  @keyframes voice-live-word-in {
+    from {
+      opacity: 0;
+    }
+  }
   @keyframes status-ping {
     /* Burst first (immediate feedback for click ripples), then hold
        invisible for the rest of the cycle. Mirrors animate-ping's
@@ -2911,6 +2916,43 @@ code {
 ) {
   outline: 2px solid var(--contrast-ring);
   outline-offset: -2px;
+}
+
+/* Live streaming dictation words rendered inside the composer without React re-renders. */
+[data-voice-live-preview="true"] [data-composer-placeholder] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.composer-voice-live-preview {
+  pointer-events: none;
+  user-select: none;
+  white-space: pre-wrap;
+}
+
+.composer-voice-live-word {
+  transition: color 140ms ease-out;
+}
+
+.composer-voice-live-word[data-voice-word="committed"] {
+  color: color-mix(in srgb, var(--foreground) 56%, transparent);
+}
+
+.composer-voice-live-word[data-voice-word="tentative"] {
+  color: color-mix(in srgb, var(--foreground) 38%, transparent);
+}
+
+.composer-voice-live-word[data-voice-animate="true"] {
+  animation: voice-live-word-in 130ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-voice-live-word,
+  .composer-voice-live-word[data-voice-animate="true"] {
+    transition: none;
+    animation: none;
+  }
 }
 
 .messages-timeline-scroll:focus-visible {

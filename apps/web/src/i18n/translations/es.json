@@ -20923,7 +20923,6 @@
   "dc6f407ba5e69d41": "Modelo en memoria",
   "eeb001ea5e6cefc8": "No se pudo liberar el modelo",
   "ab732b0fa2fbcd09": "Transcripción en streaming",
-  "79223fd2dc2e037f": "Transcribe mientras grabas. En ambos casos, el borrador se actualiza cuando dejas de grabar. Desactívalo para transcribir al parar, lo que puede ayudar cuando la transcripción se retrasa.",
   "8fa4062d32019264": "Este modelo no admite streaming nativo.",
   "4bf3d831ca39ec14": "Hardware",
   "35ed9ff75aeec07f": "Automático usa la GPU del entorno cuando tiene una.",
@@ -23772,5 +23771,10 @@
   "db7510b9fd01d062": "Anulaciones",
   "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
   "1c62629150f90c20": "Todos los repositorios de este propietario",
-  "d474542c17ada902": "Añadir anulación"
+  "d474542c17ada902": "Añadir anulación",
+  "1a546c1fdcc2abe1": "Transcribe mientras grabas para obtener resultados más rápidos y ver las palabras en directo en el editor. Desactívalo para transcribir al detener la grabación si la transcripción se queda atrás.",
+  "0cae4ab011c53fe4": "Muestra las palabras en el editor mientras hablas. Desactivado mientras Reducir movimiento esté activado.",
+  "0cc53695bcff124c": "Muestra las palabras en el editor mientras hablas con un modelo en streaming.",
+  "3144dd9484d7bb4c": "Mostrar palabras al dictar",
+  "14f4960f2f8c29d8": "Mostrar palabras en el editor mientras hablas con un modelo en streaming transcripción en directo vista previa"
 }

@@ -12,7 +12,13 @@ import {
   getOrCreateComposerDraftPayloads,
 } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 
-import { EnvironmentId, MessageId, type ServerProviderSkill, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  type ServerProviderSkill,
+  type SpeechStreamText,
+  ThreadId,
+} from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
@@ -29,11 +35,14 @@ import { act, fakeTimers, render } from "../../test/render";
 import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
+import * as voiceInputSession from "~/speech/voiceInputSession";
 import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
   type ComposerPromptEditorProps,
 } from "./ComposerPromptEditorTiptap";
+
+vi.mock(import("~/speech/voiceInputSession"), { spy: true });
 
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -69,6 +78,7 @@ function Composer({
   editorRef = createRef<ComposerPromptEditorHandle>(),
   placeholder = "",
   placeholderSuffix,
+  voiceLivePreviewOwnerKey = null,
 }: {
   value: string;
   richTextEnabled: boolean;
@@ -81,6 +91,7 @@ function Composer({
   editorRef?: ComposerPromptEditorProps["editorRef"];
   placeholder?: string;
   placeholderSuffix?: ComposerPromptEditorProps["placeholderSuffix"];
+  voiceLivePreviewOwnerKey?: ComposerPromptEditorProps["voiceLivePreviewOwnerKey"];
 }) {
   const [prompt, setPrompt] = useState({ value, cursor: value.length });
   return (
@@ -94,6 +105,7 @@ function Composer({
       disabled={disabled}
       placeholder={placeholder}
       placeholderSuffix={placeholderSuffix}
+      voiceLivePreviewOwnerKey={voiceLivePreviewOwnerKey}
       onChange={(...args) => {
         setPrompt({ value: args[0], cursor: args[1] });
         onChange?.(...args);
@@ -1179,3 +1191,68 @@ it.each([
     expect(editor.state.selection.anchor).toBe(collapsed ? end : 1);
   },
 );
+
+it("streams faded voice words into one ProseMirror widget while staying editable", async () => {
+  const ownerKey = "editor-live-voice";
+  let currentPreview: SpeechStreamText | null = null;
+  const listeners = new Set<() => void>();
+  using _sub = vi.mocked(voiceInputSession.subscribeVoicePreview).mockImplementation((key, fn) => {
+    if (key !== ownerKey) return () => {};
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  });
+  using _read = vi.mocked(voiceInputSession.readVoicePreview).mockImplementation((key) => ({
+    preview: key === ownerKey ? currentPreview : null,
+    capturedDraft: null,
+  }));
+  const emit = (next: SpeechStreamText | null) => {
+    currentPreview = next;
+    for (const listener of listeners) listener();
+  };
+
+  let onChangeCalls = 0;
+  await using screen = await render(
+    <Composer
+      value=""
+      richTextEnabled
+      skills={[]}
+      placeholder="Ask anything"
+      voiceLivePreviewOwnerKey={ownerKey}
+      onChange={() => {
+        onChangeCalls += 1;
+      }}
+    />,
+  );
+  const editor = editorIn(screen.container);
+  const onChangeBeforeStream = onChangeCalls;
+
+  emit({ committed: "", tentative: "hello" });
+  const preview = document.querySelector<HTMLElement>("[data-composer-voice-live-preview]");
+  expect(preview?.textContent).toBe("hello");
+  expect(document.querySelector('[data-voice-live-preview="true"]')).not.toBeNull();
+  const firstWord = preview?.querySelector<HTMLSpanElement>(".composer-voice-live-word");
+  expect(firstWord?.dataset.voiceWord).toBe("tentative");
+
+  // Promoting the first word and appending a second reuses the first DOM node without firing onChange.
+  emit({ committed: "hello", tentative: "world" });
+  const words = preview?.querySelectorAll<HTMLSpanElement>(".composer-voice-live-word");
+  expect(words?.length).toBe(2);
+  expect(words?.[0]).toBe(firstWord);
+  expect(words?.[0]?.dataset.voiceWord).toBe("committed");
+  expect(words?.[0]?.textContent).toBe("hello ");
+  expect(words?.[1]?.dataset.voiceWord).toBe("tentative");
+  expect(words?.[1]?.textContent).toBe("world");
+  expect(onChangeCalls).toBe(onChangeBeforeStream);
+
+  // Typing mid-dictation keeps the editor editable and shifts the faded preview cleanly after typed text.
+  await focusAt(editor, 1);
+  await userEvent.keyboard("Hey");
+  await vi.waitFor(() => {
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("Hey");
+    expect(preview?.textContent).toBe(" hello world");
+  });
+
+  emit(null);
+  expect(document.querySelector("[data-composer-voice-live-preview]")).toBeNull();
+  expect(document.querySelector('[data-voice-live-preview="true"]')).toBeNull();
+});
