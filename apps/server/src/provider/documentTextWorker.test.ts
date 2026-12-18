@@ -956,3 +956,27 @@ it("keeps left scripts in EPUB MathML equations", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps EPUB SVG diagram labels apart outside figures", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-epub-svg-div-"));
+  try {
+    const path = NodePath.join(folder, "svg-div.epub");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        "META-INF/container.xml":
+          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+        "book.opf":
+          '<package><manifest><item id="c1" href="c1.xhtml"/></manifest><spine><itemref idref="c1"/></spine></package>',
+        "c1.xhtml":
+          '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:s="http://www.w3.org/2000/svg"><body>' +
+          "<p>Price: <s:svg><s:text>$</s:text></s:svg>5</p>" +
+          '<div><s:svg viewBox="0 0 200 40"><s:text x="12" y="25">34</s:text><s:text x="72" y="25">12</s:text></s:svg></div>' +
+          "</body></html>",
+      }),
+    );
+    expect(await extractDocumentText(path, ".epub")).toBe("Price: $5\n34\n12");
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
