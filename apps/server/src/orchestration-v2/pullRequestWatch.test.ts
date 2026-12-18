@@ -613,6 +613,35 @@ describe("evaluatePullRequestWatch", () => {
     },
   );
 
+  // regression: #59731 a retried optional check finished after the required ones passed and never woke
+  it("wakes once when a retried optional check finishes after the required ones passed", () => {
+    const build = { ...check("build", "success"), required: true };
+    const at = (status: PullRequestCheck["status"]) =>
+      detail({ checks: [build, check("extra", status)] });
+    const told = evaluatePullRequestWatch(
+      watch({ checksPending: true }),
+      at("cancelled"),
+      noRemarks,
+    );
+    assert.deepEqual(
+      told.changes.map((change) => change.kind),
+      ["checks-failed", "checks-passed"],
+    );
+
+    // ci_rerun reopens the watch's checks answer, as `checks-reopen` does.
+    const { checksPending: _answer, ...reopened } = told.next;
+    const retrying = evaluatePullRequestWatch(reopened, at("pending"), noRemarks);
+    assert.deepEqual(retrying.changes, []);
+    assert.isTrue(retrying.next.checksPending);
+
+    const retried = evaluatePullRequestWatch(retrying.next, at("success"), noRemarks);
+    assert.deepEqual(
+      retried.changes.map((change) => change.kind),
+      ["checks-passed"],
+    );
+    assert.deepEqual(evaluatePullRequestWatch(retried.next, at("success"), noRemarks).changes, []);
+  });
+
   it("wakes when a rerun finishes while another failure still blocks the checks", () => {
     const labels = check("labels", "failure");
     const test = check("test", "failure");
