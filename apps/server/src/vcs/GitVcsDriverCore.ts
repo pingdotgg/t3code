@@ -4674,13 +4674,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               : yield* fileSystem.realPath(rawGitDir).pipe(Effect.orElseSucceed(() => rawGitDir));
           return {
             key: `${directory}\0${gitFile}\0${gitDir ?? ""}`,
+            directory,
             gitDir,
           };
         }
         const realGitDir = yield* fileSystem
           .realPath(dotGit)
           .pipe(Effect.orElseSucceed(() => dotGit));
-        return { key: `${directory}\0${realGitDir}`, gitDir: realGitDir };
+        return { key: `${directory}\0${realGitDir}`, directory, gitDir: realGitDir };
       }
       const parent = path.dirname(directory);
       if (parent === directory) return null;
@@ -4781,8 +4782,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       commonDir !== undefined &&
       root !== undefined
     ) {
-      const configStamp = yield* readStatusConfigStamp(cwd, commonDir, gitEntry.gitDir);
       statusPathsCache.delete(statusPathsKey);
+      // Git skips an empty nested `.git`, so that entry cannot vouch for the parent's paths.
+      const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => null));
+      const configStamp =
+        realRoot === gitEntry.directory
+          ? yield* readStatusConfigStamp(cwd, commonDir, gitEntry.gitDir)
+          : null;
       if (configStamp !== null) {
         statusPathsCache.set(statusPathsKey, {
           gitEntry: gitEntry.key,

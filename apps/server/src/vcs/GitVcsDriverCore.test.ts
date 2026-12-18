@@ -582,12 +582,14 @@ it.effect("repeat local-only status reads reuse checkout paths until the checkou
     assert.equal(pathReads(), 0);
     assert.isTrue(spawnedArgs.some((args) => args.includes("--porcelain=2")));
 
-    // A repository made outside T3 Code below the cached root is read at once.
+    // A repository made outside T3 Code below the cached root is read at once, even when its
+    // `.git` already existed empty (Git skips it) while the parent's paths were read.
+    yield* fileSystem.makeDirectory(NodePath.join(nested, ".git"));
+    yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
     yield* git(nested, ["init"]);
     yield* fileSystem.writeFileString(NodePath.join(nested, "new.txt"), "new\n");
-    spawnedArgs.length = 0;
     const afterInit = yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
-    assert.equal(pathReads(), 1);
+    assert.equal(afterInit.workingTree.rootPath, NodeFS.realpathSync.native(nested));
     assert.deepEqual(
       afterInit.workingTree.files.map((file) => file.path),
       ["new.txt"],
