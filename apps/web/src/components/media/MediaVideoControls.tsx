@@ -225,7 +225,7 @@ function ControlButton({
   label,
   children,
   ...props
-}: ComponentProps<typeof Button> & { readonly label: string }) {
+}: Omit<ComponentProps<typeof Button>, "className"> & { readonly label: string }) {
   return (
     <Tooltip>
       <TooltipTrigger
@@ -548,6 +548,7 @@ export function MediaVideoControls({ video }: MediaVideoControlsProps) {
                 onPointerCancel={() => setSettingVolume(false)}
                 onLostPointerCapture={() => setSettingVolume(false)}
                 onKeyDown={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.altKey) return;
                   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                   event.preventDefault();
                   player.nudgeVolume(event.key === "ArrowRight" ? VOLUME_STEP : -VOLUME_STEP);
@@ -591,15 +592,16 @@ export function MediaVideoControls({ video }: MediaVideoControlsProps) {
               </MenuPopup>
             </Menu>
             {doc.pictureInPictureEnabled ? (
-              <ControlButton
-                label={
-                  state.pictureInPicture ? gt`Exit picture in picture` : gt`Picture in picture`
-                }
-                className="@max-xs:hidden"
-                onClick={player.togglePictureInPicture}
-              >
-                <PictureInPicture2Icon aria-hidden />
-              </ControlButton>
+              <span className="flex @max-xs:hidden">
+                <ControlButton
+                  label={
+                    state.pictureInPicture ? gt`Exit picture in picture` : gt`Picture in picture`
+                  }
+                  onClick={player.togglePictureInPicture}
+                >
+                  <PictureInPicture2Icon aria-hidden />
+                </ControlButton>
+              </span>
             ) : null}
             {doc.fullscreenEnabled ? (
               <ControlButton
