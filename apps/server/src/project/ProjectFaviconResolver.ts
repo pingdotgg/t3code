@@ -80,6 +80,11 @@ const FALLBACK_FAVICON_CANDIDATES = [
   "src/lib/assets/favicon.svg",
 ] as const;
 
+const appIconImages = Schema.Array(Schema.Record(Schema.String, Schema.Unknown));
+const decodeAppIconSet = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ images: appIconImages })),
+);
+
 const ICON_SOURCE_FILES = [
   "index.html",
   "public/index.html",
@@ -554,9 +559,19 @@ const make = Effect.gen(function* () {
     if (Option.isNone(source) || Option.isNone(source.value)) {
       return null;
     }
-    const hrefs = Array.from(
-      extractIconHrefs(new TextDecoder().decode(source.value.value), sourceFile.endsWith(".html")),
-    );
+    const text = new TextDecoder().decode(source.value.value);
+    if (sourceFile.endsWith("Contents.json")) {
+      const catalog = decodeAppIconSet(text);
+      if (Option.isNone(catalog)) return null;
+      const icons = catalog.value.images.filter(
+        (image) => !image.appearances && image.idiom !== "mac" && image.filename,
+      );
+      const icon = (icons.find((image) => image.size === "1024x1024") ?? icons[0])?.filename;
+      if (typeof icon !== "string" || !/^[^/\\\0]+\.png$/i.test(icon)) return null;
+      const file = path.join(path.dirname(sourceFile), icon);
+      return yield* findExistingFile(projectCwd, [file], "workspace");
+    }
+    const hrefs = Array.from(extractIconHrefs(text, sourceFile.endsWith(".html")));
     const candidates = hrefs.flatMap((href) => resolveIconHref(href, sourceFile));
     return yield* findExistingFile(projectCwd, candidates, "workspace");
   });
@@ -625,7 +640,36 @@ const make = Effect.gen(function* () {
       return sourceDeclared;
     }
 
-    return yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
+    const list = (dir: string) =>
+      fileSystem
+        .readDirectory(path.join(projectCwd, dir))
+        .pipe(Effect.orElseSucceed((): string[] => []));
+    const root = yield* list(".");
+    for (const base of root.includes("ios") ? [".", "ios"] : ["."]) {
+      const files = base === "." ? root : yield* list(base);
+      const project = files.find((name) => name.endsWith(".xcodeproj"));
+      if (!project) continue;
+      const target = path.basename(project, ".xcodeproj");
+      if (!files.includes(target)) continue;
+      for (const catalog of ["Assets.xcassets", "Images.xcassets", "Resources/Assets.xcassets"]) {
+        const dir = path.join(base, target, catalog, "AppIcon.appiconset");
+        const icon = yield* findIconFromSource(projectCwd, path.join(dir, "Contents.json"));
+        if (icon) return icon;
+      }
+    }
+    const android: string[] = [];
+    for (const base of ["app", "android"]) {
+      if (!root.includes(base)) continue;
+      const res = base === "app" ? "app/src/main/res" : "android/app/src/main/res";
+      const folders = yield* list(res);
+      for (const density of ["-xxxhdpi", "-xxhdpi", "-xhdpi", "-hdpi", "-mdpi", ""]) {
+        const dir = "mipmap" + density;
+        if (!folders.includes(dir)) continue;
+        android.push(`${res}/${dir}/ic_launcher.webp`, `${res}/${dir}/ic_launcher.png`);
+      }
+    }
+    const candidates = [...android, ...FALLBACK_FAVICON_CANDIDATES];
+    return yield* findExistingFile(projectCwd, candidates, "workspace");
   });
 
   const faviconCache = yield* Cache.makeWith<string, string | null, ProjectFaviconResolutionError>(
