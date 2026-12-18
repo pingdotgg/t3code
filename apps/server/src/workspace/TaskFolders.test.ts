@@ -872,6 +872,35 @@ it.live("gives every repository one branch name when one of them already has it"
   ),
 );
 
+it.live("flattens a branch name whose parent path is a branch in one repository", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { path, tmp, run, repository } = yield* fixture;
+      const api = yield* repository("shop/api");
+      const web = yield* repository("shop/web");
+      yield* run(web, "branch", "dev");
+      yield* run(web, "branch", "feat");
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = tracked(api, web);
+
+      const { taskFolder, branch } = yield* create("dev/abcd1234");
+      assert.equal(branch, "dev-abcd1234");
+      assert.deepEqual(
+        yield* (yield* TaskFolders.TaskFolders).renameBranch({
+          root: taskFolder.root,
+          oldBranch: branch,
+          newBranch: "feat/add-search",
+        }),
+        { branch: "feat-add-search" },
+      );
+      assert.equal(
+        yield* run(path.join(taskFolder.root, "web"), "symbolic-ref", "--short", "HEAD"),
+        "feat-add-search",
+      );
+    }),
+  ),
+);
+
 it.live("removes what it created when one repository fails", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -1133,6 +1162,7 @@ it.live("selects every tracked repository up to eight and none beyond", () =>
 
       state.trackedFolders = tracked(...folders, plain);
       assert.lengthOf((yield* taskFolders.plan({ projectId }))!.repositories, 0);
+      assert.lengthOf((yield* taskFolders.plan({ projectId, uncapped: true }))!.repositories, 9);
       const chosen = yield* taskFolders.plan({
         projectId,
         repositories: [{ path: folders[8]! }, { path: `${folders[8]!}${path.sep}` }],
@@ -1560,4 +1590,27 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
         );
       }),
     ),
+);
+
+it.effect("findWorktreeThreadIds matches threads that store a symlink alias of the worktree", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-worktree-alias-" });
+    const worktree = path.join(tmp, "feature");
+    const alias = path.join(tmp, "feature-alias");
+    yield* fileSystem.makeDirectory(worktree);
+    yield* fileSystem.symlink(worktree, alias);
+
+    const aliasOwnerId = ThreadId.make("thread:worktree-alias-owner");
+    const otherId = ThreadId.make("thread:worktree-other");
+    const matched = yield* TaskFolders.findWorktreeThreadIds(
+      [
+        { threadId: aliasOwnerId, worktreePath: alias },
+        { threadId: otherId, worktreePath: path.join(tmp, "unrelated") },
+      ],
+      worktree,
+    );
+    assert.deepEqual(matched, [aliasOwnerId]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

@@ -47,8 +47,9 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-import { makeRollbackAdapter } from "./testkit/checkpointFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { makeProviderThread, makeRun, makeThread } from "../../testkit/PersistenceFixtures.ts";
+import { makeRollbackAdapter, makeRootTurnNode } from "../../testkit/CheckpointFixtures.ts";
 
 const threadId = ThreadId.make("thread:task-folder-rewind");
 const providerThreadId = ProviderThreadId.make("provider-thread:task-folder-rewind");
@@ -285,49 +286,23 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
       .pipe(Effect.orDie);
   yield* apply({
     type: "thread.created",
-    payload: {
-      id: threadId,
-      createdBy: "user",
-      creationSource: "web",
+    payload: makeThread(threadId, now, {
       projectId,
       title: "Rewind",
       providerInstanceId,
       modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
       branch,
       worktreePath,
       activeProviderThreadId: providerThreadId,
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-      forkedFrom: null,
-      createdAt: now,
-      updatedAt: now,
-      archivedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      lastVisitedAt: null,
-      deletedAt: null,
-    },
+    }),
   });
   yield* apply({
     type: "provider-thread.updated",
-    payload: {
-      id: providerThreadId,
+    payload: makeProviderThread(threadId, providerThreadId, now, {
       driver,
       providerInstanceId,
       providerSessionId: ProviderSessionId.make("provider-session:rewind"),
-      appThreadId: threadId,
-      ownerNodeId: null,
-      nativeThreadRef: null,
-      nativeConversationHeadRef: null,
-      status: "idle",
-      firstRunOrdinal: 1,
-      lastRunOrdinal: 1,
-      handoffIds: [],
-      forkedFrom: null,
-      createdAt: now,
-      updatedAt: now,
-    },
+    }),
   });
   yield* apply({ type: "checkpoint-scope.created", payload: rootScope });
 
@@ -340,9 +315,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     const turnId = ProviderTurnId.make(`turn:rewind:${key}`);
     yield* apply({
       type: "run.created",
-      payload: {
-        id: runId,
-        threadId,
+      payload: makeRun(threadId, runId, now, {
         ordinal,
         providerInstanceId,
         modelSelection,
@@ -351,31 +324,15 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
         rootNodeId: nodeId,
         activeAttemptId: attemptId,
         status: "waiting",
-        requestedAt: now,
-        startedAt: now,
-        completedAt: null,
-        checkpointId: null,
-        contextHandoffId: null,
-      },
+      }),
     });
     yield* apply({
       type: "node.updated",
       payload: {
-        id: nodeId,
-        threadId,
-        runId,
-        parentNodeId: null,
-        rootNodeId: nodeId,
-        kind: "root_turn",
-        status: "waiting",
-        countsForRun: true,
-        providerThreadId,
+        ...makeRootTurnNode(threadId, runId, nodeId, rootScope.id, providerThreadId, now, {
+          status: "waiting",
+        }),
         providerTurnId: turnId,
-        nativeItemRef: null,
-        runtimeRequestId: null,
-        checkpointScopeId: rootScope.id,
-        startedAt: now,
-        completedAt: null,
       },
     });
     yield* apply({
@@ -704,6 +661,76 @@ it.live("restores a task folder storage cleanup removed before rewinding it", ()
         ["rules\n", "1", "1"],
       );
       assert.equal(yield* thread.run(folders.web, "rev-parse", "--abbrev-ref", "HEAD"), branch);
+    }),
+  ),
+);
+
+it.live("a second rewind does not name a repository the first rewind already restored", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read } = thread;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+      yield* thread.turn(2, write(path.join(folders.web, "a.txt"), "2"));
+      yield* thread.rewind(0, CommandId.make("command:rewind:first"));
+      assert.isUndefined((yield* store.getThread(threadId)).rollbackUnrestored);
+      yield* thread.turn(3, write(path.join(folders.api, "a.txt"), "3"));
+
+      yield* thread.rewind(0, CommandId.make("command:rewind:second"));
+
+      assert.deepEqual(
+        yield* Effect.all([
+          read(path.join(folders.api, "a.txt")),
+          read(path.join(folders.web, "a.txt")),
+        ]),
+        [null, null],
+      );
+      assert.isUndefined((yield* store.getThread(threadId)).rollbackUnrestored);
+    }),
+  ),
+);
+
+it.live("a rewind marks a discarded turn's failed repository snapshot stale", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write } = thread;
+      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+      yield* thread.turn(2, write(path.join(folders.web, "a.txt"), "2"));
+      // web's snapshot of turn 2 failed to capture.
+      const { checkpoints, checkpointScopes } = yield* thread.records;
+      const web = checkpointScopes.find((scope) => scope.label === "web")!;
+      const ran = checkpoints.find(
+        (checkpoint) => checkpoint.scopeId === web.id && checkpoint.runId !== null,
+      )!;
+      yield* thread.apply({
+        type: "checkpoint.captured",
+        nodeId: ran.nodeId,
+        payload: { ...ran, status: "error" },
+      });
+
+      yield* thread.rewind(1);
+
+      assert.equal((yield* thread.recorded).checkpoints.web?.[2], "stale");
+    }),
+  ),
+);
+
+it.live("a rewind marks a linked project folder's discarded root checkpoints stale", () =>
+  withThread({ projectIsRepository: false }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write } = thread;
+      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+      yield* thread.turn(2, write(path.join(folders.api, "a.txt"), "2"));
+      yield* thread.turn(3, write(path.join(folders.api, "a.txt"), "3"));
+
+      yield* thread.rewind(1);
+
+      assert.deepEqual((yield* thread.recorded).checkpoints.shop, {
+        0: "missing",
+        1: "missing",
+        2: "stale",
+        3: "stale",
+      });
     }),
   ),
 );

@@ -23,6 +23,15 @@ describe("composer list continuation", () => {
     );
   });
 
+  it.each([
+    ["-  [x] done", "-  [x] done\n- [ ] "],
+    ["-  [ ] ", ""],
+    // Padding past four columns makes the checkbox indented code, not a task.
+    ["*\t\t[ ] ", "*\t\t[ ] \n* "],
+  ])("reads a checkbox after padded bullet %j", (line, expected) => {
+    expect(applyEdit(line, listContinuationForEnter(line, line.length)!)).toBe(expected);
+  });
+
   it("splits mid-line items", () => {
     expect(applyEdit("1. foobar", listContinuationForEnter("1. foobar", 5)!)).toBe(
       "1. fo\n2. obar",
@@ -90,6 +99,19 @@ describe("composer list indentation", () => {
     expect(applyEdit(value, edit!)).toBe("  - test\n  - test\n- test\n  - test\n    - test");
   });
 
+  // Select All in the rich-text composer starts after the first item's marker.
+  it.each([
+    ["- a\n* [ ] b\n+\tc", 2, "  - a\n  * [ ] b\n  +\tc"],
+    ["- [ ] a\n- b\n", 6, "  - [ ] a\n  - b\n"],
+    ["Notes:\n- a\n- b\n\n- c\n- d", 0, "Notes:\n  - a\n  - b\n\n  - c\n  - d"],
+    ["-   a\n  - x\n- b\n- c", 13, "-   a\n  - x\n  - b\n  - c"],
+    ["-   a\n- b\n- c\n\n- d", 7, "-   a\n    - b\n    - c\n\n  - d"],
+  ])("indents every selected top-level bullet of %j alike", (value, start, expected) => {
+    const edit = listIndentForTab(value, start, value.length)!;
+    expect(applyEdit(value, edit)).toBe(expected);
+    expect(edit.cursorAfter).toBe(expected.length);
+  });
+
   it.each([
     ["- a\n- b\n  - c\n- d", "- a\n  - b\n    - c\n- d"],
     ["1. a\n2. b\n3. c\n4. d", "1. a\n   1. b\n   2. c\n2. d"],
@@ -128,6 +150,18 @@ describe("composer list indentation", () => {
     const start = value.indexOf("Review");
     const edit = listOutdentForTab(value, start, start + "Review".length)!;
     expect(applyEdit(value, edit)).toBe("8. Plan\n9. Review\n10. Build\n    - Test");
+  });
+
+  it("restarts the numbers of the items Shift+Tab leaves under the lifted item", () => {
+    const value = "1. a\n   1. b\n   2. c\n   3. e\n2. d";
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("b"))!;
+    expect(applyEdit(value, edit)).toBe("1. a\n2. b\n   1. c\n   2. e\n3. d");
+  });
+
+  it("keeps a selected grandchild under its parent when lifting renumbers that parent", () => {
+    const value = "1. a\n   1. b\n   10. c\n       - d\n2. e";
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("d") + 1)!;
+    expect(applyEdit(value, edit)).toBe("1. a\n2. b\n3. c\n   - d\n4. e");
   });
 
   it("keeps the caret off a renumbered marker when the selection ends at a line start", () => {
