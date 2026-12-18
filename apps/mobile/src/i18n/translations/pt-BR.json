@@ -3749,6 +3749,16 @@
   "dbdf2bf688ab29ef": "Parar",
   "82da957e7e4f0b27": "Não foi possível parar o workflow",
   "00dc6c25d399e444": "Não foi possível parar o agente",
+  "1b4b195f412f39e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " earlier agent"],
+        "other": ["Show ", ["count"], " earlier agents"]
+      }
+    ]
+  ],
   "c0ba1ec68e4e3faf": "Comando",
   "d5fc26bc0e251a53": "Nada em execução em segundo plano.",
   "52dc93a40982a2a0": "Não foi possível atualizar a thread",
@@ -13043,7 +13053,7 @@
   "19884bc2089327b0": "Este projeto é um subdiretório do repositório. Escolha outro branch ou adicione a raiz do repositório como projeto para reutilizar este worktree.",
   "3d99040e64e890ed": "Mostra o status completo do Pi",
   "fb9c21fffbf9a7a4": ["Abrir agentes, ", ["agents"]],
-  "da53e8b2e6b0f117": "Abre os subagentes deste turno",
+  "8ce3bfc7b0cb7cbd": "Opens this thread's agents",
   "f7868e6f4f77c279": [
     [
       "count",

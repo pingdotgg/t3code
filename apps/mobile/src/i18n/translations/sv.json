@@ -3724,6 +3724,16 @@
   "dbdf2bf688ab29ef": "Stoppa",
   "82da957e7e4f0b27": "Kunde inte stoppa arbetsflödet",
   "00dc6c25d399e444": "Kunde inte stoppa agenten",
+  "1b4b195f412f39e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " earlier agent"],
+        "other": ["Show ", ["count"], " earlier agents"]
+      }
+    ]
+  ],
   "c0ba1ec68e4e3faf": "Kommando",
   "d5fc26bc0e251a53": "Inget körs i bakgrunden.",
   "52dc93a40982a2a0": "Kunde inte uppdatera tråden",
@@ -12935,7 +12945,7 @@
   "19884bc2089327b0": "Projektet är en underkatalog i ett repo. Välj en annan gren eller lägg till repots rot som projekt för att återanvända den här worktree.",
   "3d99040e64e890ed": "Visar hela Pi-statusen",
   "fb9c21fffbf9a7a4": ["Öppna agenter, ", ["agents"]],
-  "da53e8b2e6b0f117": "Öppnar omgångens subagenter",
+  "8ce3bfc7b0cb7cbd": "Opens this thread's agents",
   "f7868e6f4f77c279": [
     [
       "count",
