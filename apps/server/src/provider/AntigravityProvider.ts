@@ -102,7 +102,7 @@ function selectOptionValues(config: ThinkingConfig): ReadonlyArray<string> {
 function mergeLiveThinkingConfig(
   existing: ThinkingConfig | null | undefined,
   next: RawThinkingConfig | null,
-  newSessionLevel: string | undefined,
+  fallbackLevels: ReadonlyArray<string | undefined>,
 ): ThinkingConfig | null {
   if (next === null) return null;
   if (existing?.currentValue !== undefined) {
@@ -110,20 +110,17 @@ function mergeLiveThinkingConfig(
       ? { ...next, currentValue: existing.currentValue }
       : next;
   }
-  // A live session's value is the thread's choice, not the model's default. agy keeps one level
-  // per session and carries it to each model selected, so a model takes the level new sessions
-  // start on when it offers that level.
+  // A live session's value is the thread's choice, not the model's default. Without a saved
+  // default the model takes the level new sessions start on: agy keeps one level per session and
+  // carries it to each model selected.
   const { currentValue: _selected, ...withoutDefault } = next;
-  return newSessionLevel !== undefined && selectOptionValues(next).includes(newSessionLevel)
-    ? { ...withoutDefault, currentValue: newSessionLevel }
-    : withoutDefault;
+  const offered = selectOptionValues(next);
+  const fallback = fallbackLevels.find((level) => level !== undefined && offered.includes(level));
+  return fallback === undefined ? withoutDefault : { ...withoutDefault, currentValue: fallback };
 }
 
-/** The level the saved catalog recorded for the model new sessions start on. */
-function rememberedNewSessionLevel(
-  models: ReadonlyArray<ServerProviderModel> | undefined,
-): string | undefined {
-  const descriptor = models?.find((model) => model.isDefault)?.capabilities?.optionDescriptors?.[0];
+function modelDefaultLevel(model: ServerProviderModel | undefined): string | undefined {
+  const descriptor = model?.capabilities?.optionDescriptors?.[0];
   return descriptor?.type === "select" ? descriptor.currentValue : undefined;
 }
 
@@ -353,7 +350,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const workspaceCommands = new Map<string, ServerProvider["slashCommands"]>();
   const thinkingLevels = new Map<string, ThinkingConfig | null>();
   let defaultModelSlug: string | undefined;
-  let newSessionLevel = rememberedNewSessionLevel(options.rememberedMetadata?.models);
+  // Defaults from the saved catalog, which the registry would otherwise restore by itself.
+  const savedModels = options.rememberedMetadata?.models ?? [];
+  let newSessionLevel = modelDefaultLevel(savedModels.find((model) => model.isDefault));
   const observeThinkingLevels = (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
     authoritative: boolean,
@@ -369,7 +368,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }
     thinkingLevels.set(
       model.currentValue,
-      mergeLiveThinkingConfig(thinkingLevels.get(model.currentValue), next, newSessionLevel),
+      mergeLiveThinkingConfig(thinkingLevels.get(model.currentValue), next, [
+        modelDefaultLevel(savedModels.find((saved) => saved.slug === model.currentValue)),
+        newSessionLevel,
+      ]),
     );
   };
   const rememberRuntimeModes = Effect.fn("AntigravityProvider.rememberRuntimeModes")(function* (

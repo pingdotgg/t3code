@@ -1518,58 +1518,69 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
-    "gives a model first seen in a resumed session the level new sessions start on",
+    "gives a model seen in a resumed session its saved default, or the level new sessions start on",
     () =>
       Effect.gen(function* () {
         const environment = [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }];
         const probed = yield* makeHarness({ environment });
         yield* probed.refresh();
         const saved = yield* probed.instance.snapshot.getSnapshot;
-        // A restart with a catalog saved before the agent listed `gemini-test-high`.
-        const h = yield* makeHarness({
-          environment: [...environment, { name: "T3_ACP_RESUME_THOUGHT_LEVEL", value: "low" }],
-          savedStatus: (instanceId) => ({
-            ...saved,
-            instanceId,
-            models: saved.models.filter((model) => model.slug === "gemini-test-low"),
-          }),
-        });
-        const threadId = ThreadId.make("thread-antigravity-resumed-default");
-        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-high" };
-        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
-          runtimeMode: "approval-required",
-          interactionMode: "default",
-          cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-resumed-default-" }),
-        });
-        const session = yield* h.instance.orchestrationAdapter.openSession({
-          threadId,
-          providerSessionId: ProviderSessionId.make("provider-session-antigravity-resumed-default"),
-          modelSelection,
-          runtimePolicy,
-          initialNativeThreadId: "mock-session-1",
-        });
-        yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
-
-        const requests = yield* h.readRequests;
-        expect(requests.some((request) => request.method === "session/new")).toBe(false);
-        // The session keeps its saved level: nothing writes one.
-        expect(
-          requests
-            .filter((request) => request.method === "session/set_config_option")
-            .map((request) => [request.params?.configId, request.params?.value]),
-        ).toEqual([["model", "gemini-test-high"]]);
-        const { models } = yield* h.instance.snapshot.getSnapshot;
-        expect(
-          models.map((model) => {
-            const level = model.capabilities?.optionDescriptors?.[0];
-            return [model.slug, level?.type === "select" ? level.currentValue : undefined];
-          }),
-        ).toEqual([
-          ["gemini-test-low", "high"],
-          ["gemini-test-high", "high"],
-        ]);
+        yield* resumedOnHigh(saved, "medium");
+        // A catalog saved before the agent listed `gemini-test-high`.
+        yield* resumedOnHigh(
+          { ...saved, models: saved.models.filter((model) => model.slug === "gemini-test-low") },
+          "high",
+        );
       }),
   );
+
+  /** Restarts on `saved`, resumes a session that reports `low` and switches it to `gemini-test-high`. */
+  const resumedOnHigh = Effect.fn("resumedOnHigh")(function* (
+    saved: ServerProvider,
+    expectedLevel: string,
+  ) {
+    const h = yield* makeHarness({
+      environment: [
+        { name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" },
+        { name: "T3_ACP_RESUME_THOUGHT_LEVEL", value: "low" },
+      ],
+      savedStatus: (instanceId) => ({ ...saved, instanceId }),
+    });
+    const threadId = ThreadId.make("thread-antigravity-resumed-default");
+    const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-high" };
+    const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-resumed-default-" }),
+    });
+    const session = yield* h.instance.orchestrationAdapter.openSession({
+      threadId,
+      providerSessionId: ProviderSessionId.make("provider-session-antigravity-resumed-default"),
+      modelSelection,
+      runtimePolicy,
+      initialNativeThreadId: "mock-session-1",
+    });
+    yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+
+    const requests = yield* h.readRequests;
+    expect(requests.some((request) => request.method === "session/new")).toBe(false);
+    // The session keeps its saved level: nothing writes one.
+    expect(
+      requests
+        .filter((request) => request.method === "session/set_config_option")
+        .map((request) => [request.params?.configId, request.params?.value]),
+    ).toEqual([["model", "gemini-test-high"]]);
+    const { models } = yield* h.instance.snapshot.getSnapshot;
+    expect(
+      models.map((model) => {
+        const level = model.capabilities?.optionDescriptors?.[0];
+        return [model.slug, level?.type === "select" ? level.currentValue : undefined];
+      }),
+    ).toEqual([
+      ["gemini-test-low", "high"],
+      ["gemini-test-high", expectedLevel],
+    ]);
+  });
 
   const usageLimitsMatching = Effect.fn("usageLimitsMatching")(function* (
     h: {
