@@ -2,9 +2,7 @@ import { SourceControlProviderKind, type VcsError, VcsProcessSpawnError } from "
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { providerAuth } from "@t3tools/source-control-core/server/discovery";
@@ -25,17 +23,6 @@ import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.
 
 const kind = SourceControlProviderKind.make;
 
-let alphaAuthRuns = 0;
-let missingCliInstalled = false;
-let betaVersionRuns = 0;
-let scanGate:
-  | {
-      readonly alphaWaiting: Deferred.Deferred<void>;
-      readonly betaChecked: ReadonlyArray<Deferred.Deferred<void>>;
-      readonly release: Deferred.Deferred<void>;
-    }
-  | undefined;
-
 // Serves both the host's runs and the server's own VCS probes, whose inputs share these fields.
 const run = (
   input: Pick<
@@ -44,32 +31,20 @@ const run = (
   >,
 ): Effect.Effect<SourceControlHost.SourceControlProcessOutput, VcsError> => {
   if (input.args[0] === "--version") {
-    const result =
-      input.command === "missing-cli" && !missingCliInstalled
-        ? Effect.fail(
-            new VcsProcessSpawnError({
-              operation: input.operation,
-              command: input.command,
-              cwd: input.cwd,
-              cause: new Error(`${input.command} not found`),
-            }),
-          )
-        : Effect.succeed(TestSourceControlHost.processOutput(`${input.command} version test\n`));
-    return input.command === "missing-cli" && scanGate
-      ? Deferred.succeed(scanGate.betaChecked[betaVersionRuns++]!, undefined).pipe(
-          Effect.andThen(result),
+    return input.command === "missing-cli"
+      ? Effect.fail(
+          new VcsProcessSpawnError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            cause: new Error(`${input.command} not found`),
+          }),
         )
-      : result;
+      : Effect.succeed(TestSourceControlHost.processOutput(`${input.command} version test\n`));
   }
-  if (input.command === "alpha-cli" && input.args[0] === "auth") alphaAuthRuns++;
-  const output = TestSourceControlHost.processOutput(`signed in as ${input.command}-user\n`);
-  if (input.command === "alpha-cli" && scanGate) {
-    return Deferred.succeed(scanGate.alphaWaiting, undefined).pipe(
-      Effect.andThen(Deferred.await(scanGate.release)),
-      Effect.as(output),
-    );
-  }
-  return Effect.succeed(output);
+  return Effect.succeed(
+    TestSourceControlHost.processOutput(`signed in as ${input.command}-user\n`),
+  );
 };
 
 const cliDiscovery = (name: string, executable = `${name}-cli`) => ({
@@ -158,44 +133,6 @@ it.effect("reports every hosting integration in registry order with its sign-in"
         ["jj", "available"],
       ],
     );
-  }).pipe(
-    Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery))),
-    Effect.provideService(SpawnExecutableResolution, onPath),
-  ),
-);
-
-it.effect("a rescan joins a probe still running but re-checks one that finished", () =>
-  Effect.gen(function* () {
-    const discovery = yield* SourceControlDiscovery.SourceControlDiscovery;
-    const gate = {
-      alphaWaiting: yield* Deferred.make<void>(),
-      betaChecked: [yield* Deferred.make<void>(), yield* Deferred.make<void>()],
-      release: yield* Deferred.make<void>(),
-    };
-    scanGate = gate;
-    missingCliInstalled = false;
-    alphaAuthRuns = 0;
-    betaVersionRuns = 0;
-
-    const first = yield* Effect.forkChild(discovery.discover);
-    yield* Deferred.await(gate.alphaWaiting);
-    yield* Deferred.await(gate.betaChecked[0]!);
-    missingCliInstalled = true;
-    const rescan = yield* Effect.forkChild(discovery.discover);
-    // The rescan starts alpha before beta, so once it checks beta it has joined alpha's probe.
-    yield* Deferred.await(gate.betaChecked[1]!);
-    yield* Deferred.succeed(gate.release, undefined);
-    const betaStatus = (fiber: typeof first) =>
-      Fiber.join(fiber).pipe(
-        Effect.map(
-          (result) =>
-            result.sourceControlProviders.find((item) => item.kind === kind("beta"))?.status,
-        ),
-      );
-    assert.strictEqual(yield* betaStatus(first), "missing");
-    assert.strictEqual(yield* betaStatus(rescan), "available");
-    scanGate = undefined;
-    assert.strictEqual(alphaAuthRuns, 1);
   }).pipe(
     Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery))),
     Effect.provideService(SpawnExecutableResolution, onPath),

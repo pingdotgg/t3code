@@ -136,40 +136,36 @@ export const make = Effect.gen(function* () {
       );
   };
 
-  // Clients that scan together share a probe still running; one that finished is never reused,
-  // so a rescan sees a CLI installed since.
-  const vcsChecks = yield* Effect.forEach(VCS_PROBES, (entry) =>
-    Effect.flatMap(isExecutableOnPath(entry.executable), (found) =>
-      found
-        ? probe(entry)
-        : Effect.succeed({
-            kind: entry.kind,
-            label: entry.label,
-            executable: entry.executable,
-            implemented: entry.implemented,
-            status: "missing" as const,
-            version: Option.none<string>(),
-            installHint: entry.installHint,
-            detail: Option.none<string>(),
-          }),
-    ).pipe(Effect.cachedWithTTL(Duration.zero)),
-  );
-
-  const discover = Effect.andThen(
-    refreshPath,
-    Effect.all(
-      {
-        versionControlSystems: Effect.all(
-          vcsChecks as ReadonlyArray<Effect.Effect<VcsDiscoveryItem>>,
-          { concurrency: "unbounded" },
-        ),
-        sourceControlProviders: sourceControlProviders.discover,
-      },
-      { concurrency: "unbounded" },
+  return SourceControlDiscovery.of({
+    discover: Effect.andThen(
+      refreshPath,
+      Effect.all(
+        {
+          versionControlSystems: Effect.all(
+            VCS_PROBES.map((entry) =>
+              Effect.flatMap(isExecutableOnPath(entry.executable), (found) =>
+                found
+                  ? probe(entry)
+                  : Effect.succeed({
+                      kind: entry.kind,
+                      label: entry.label,
+                      executable: entry.executable,
+                      implemented: entry.implemented,
+                      status: "missing" as const,
+                      version: Option.none<string>(),
+                      installHint: entry.installHint,
+                      detail: Option.none<string>(),
+                    }),
+              ),
+            ) as ReadonlyArray<Effect.Effect<VcsDiscoveryItem>>,
+            { concurrency: "unbounded" },
+          ),
+          sourceControlProviders: sourceControlProviders.discover,
+        },
+        { concurrency: "unbounded" },
+      ),
     ),
-  );
-
-  return SourceControlDiscovery.of({ discover });
+  });
 });
 
 export const layer = Layer.effect(SourceControlDiscovery, make);
