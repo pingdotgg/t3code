@@ -490,7 +490,4 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
   return RelayEnvironmentDiscovery.of({ state, refresh });
 });
 
-export const layerWithOptions = (options?: RelayEnvironmentDiscoveryOptions) =>
-  Layer.effect(RelayEnvironmentDiscovery, make(options));
-
-export const layer = layerWithOptions();
+export const layer = Layer.effect(RelayEnvironmentDiscovery, make());
