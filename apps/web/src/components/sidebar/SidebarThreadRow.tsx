@@ -1310,7 +1310,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
       !props.isActive &&
-      "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
+      "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*):not([data-delivery-status-icons]):not([data-delivery-status-icons]_*)]:text-secondary-label",
     props.isActive
       ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
       : isSelected || props.sweepAction !== null
@@ -2557,6 +2557,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 settled={props.isSettled}
               />
             </span>
+            {hasThreadDeliveryStatus(thread.deliveryStatus) ? (
+              <ThreadDeliveryStatusIcons status={thread.deliveryStatus} />
+            ) : null}
             <span className="min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>

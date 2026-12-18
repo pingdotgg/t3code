@@ -670,6 +670,9 @@ export function applyServerSettingsPatch(
     ...(patch.defaultProjectScripts !== undefined
       ? { defaultProjectScripts: patch.defaultProjectScripts }
       : {}),
+    ...(patch.threadDeliveryStatusRules !== undefined
+      ? { threadDeliveryStatusRules: patch.threadDeliveryStatusRules }
+      : {}),
     ...(usageLimitSourcesPatch !== undefined
       ? {
           usageLimitSources: mergeSettingsEntries(

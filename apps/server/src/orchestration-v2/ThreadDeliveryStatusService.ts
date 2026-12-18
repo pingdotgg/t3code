@@ -2,6 +2,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
   isListedThreadLineage,
+  matchesFromThreadDeliveryStatusRuleIds,
   type MessageId,
   type ServerSettingsError,
   type ThreadId,
@@ -115,24 +116,43 @@ const make = Effect.gen(function* () {
       yield* serverSettings.getSettings,
       projection.thread.projectId,
     ).settings;
+    const enabledRules = settings.threadDeliveryStatusRules.filter((rule) => rule.enabled);
+    if (enabledRules.length === 0) {
+      if ((projection.thread.deliveryStatus?.matches.length ?? 0) > 0) {
+        yield* threads.dispatch({
+          type: "thread.delivery-status.set",
+          commandId: CommandId.make(`command:thread-delivery-status:${input.messageId}`),
+          threadId: input.threadId,
+          messageId: input.messageId,
+          matches: [],
+        });
+      }
+      return;
+    }
+
     const worktreePath = projection.thread.worktreePath;
     const worktreeExists =
       worktreePath !== null &&
       (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
-    const previousStatus =
-      projection.thread.deliveryStatus == null
-        ? undefined
-        : {
-            merged: projection.thread.deliveryStatus.merged,
-            deployed: projection.thread.deliveryStatus.deployed,
-          };
+    const persistentRuleIds = new Set(
+      enabledRules.filter((rule) => rule.persistAcrossTurns).map((rule) => rule.id),
+    );
+    const previousMatchedRuleIds = (projection.thread.deliveryStatus?.matches ?? [])
+      .map((match) => match.id)
+      .filter((id) => persistentRuleIds.has(id));
 
     const result = yield* textGeneration
       .classifyThreadDeliveryStatus({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         assistantMessage: latestAssistant.text,
         ...(precedingUserText === undefined ? {} : { userMessage: precedingUserText }),
-        ...(previousStatus === undefined ? {} : { previousStatus }),
+        rules: enabledRules.map((rule) => ({
+          id: rule.id,
+          label: rule.label,
+          condition: rule.condition,
+          persistAcrossTurns: rule.persistAcrossTurns,
+        })),
+        ...(previousMatchedRuleIds.length === 0 ? {} : { previousMatchedRuleIds }),
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
         responseTimeout: CLASSIFICATION_TIMEOUT,
@@ -151,17 +171,14 @@ const make = Effect.gen(function* () {
 
     if (result === undefined) return;
 
+    const matches = matchesFromThreadDeliveryStatusRuleIds(result.matchedRuleIds, enabledRules);
+
     yield* threads.dispatch({
       type: "thread.delivery-status.set",
       commandId: CommandId.make(`command:thread-delivery-status:${input.messageId}`),
       threadId: input.threadId,
       messageId: input.messageId,
-      merged: result.merged,
-      deployed: result.deployed,
-      inReview: result.inReview,
-      awaitingCommit: result.awaitingCommit,
-      awaitingPush: result.awaitingPush,
-      awaitingMerge: result.awaitingMerge,
+      matches,
     });
   });
 

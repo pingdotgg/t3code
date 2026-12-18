@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import type * as ServerSettings from "../serverSettings.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as EventSink from "./EventSink.ts";
@@ -43,20 +44,12 @@ const adapter = {
 function makeHarness(
   options: {
     readonly classify?: TextGeneration.TextGeneration["Service"]["classifyThreadDeliveryStatus"];
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
   const classifyThreadDeliveryStatus = vi.fn(
-    options.classify ??
-      (() =>
-        Effect.succeed({
-          merged: false,
-          deployed: false,
-          inReview: false,
-          awaitingCommit: false,
-          awaitingPush: false,
-          awaitingMerge: false,
-        })),
+    options.classify ?? (() => Effect.succeed({ matchedRuleIds: [] })),
   );
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-delivery-status" },
@@ -65,6 +58,7 @@ function makeHarness(
       databaseLayer: layerDatabase,
       runEffectWorker: false,
       textGeneration: { classifyThreadDeliveryStatus },
+      ...(options.settings ? { settings: options.settings } : {}),
     },
   );
   const createdAt = "2026-06-20T00:00:00.000Z";
@@ -211,19 +205,16 @@ function recordExchange(input: {
 
 describe("ThreadDeliveryStatusService", () => {
   it.effect(
-    "classifies the latest assistant message, passes previous status on updates, and keeps updatedAt unchanged",
+    "classifies the latest assistant message against enabled rules, carries persistent ids, and keeps updatedAt unchanged",
     () => {
       const harness = makeHarness({
-        classify: (input) =>
-          Effect.succeed({
-            merged:
-              input.assistantMessage.includes("merged") || input.previousStatus?.merged === true,
-            deployed: input.assistantMessage.includes("deployed"),
-            inReview: input.assistantMessage.includes("in review"),
-            awaitingCommit: input.assistantMessage.includes("commit?"),
-            awaitingPush: input.assistantMessage.includes("push?"),
-            awaitingMerge: input.assistantMessage.includes("merge?"),
-          }),
+        classify: (input) => {
+          const matched = new Set(input.previousMatchedRuleIds ?? []);
+          if (input.assistantMessage.includes("merged")) matched.add("merged");
+          if (input.assistantMessage.includes("deployed")) matched.add("deployed");
+          if (input.assistantMessage.includes("in review")) matched.add("in-review");
+          return Effect.succeed({ matchedRuleIds: [...matched] });
+        },
       });
       return Effect.gen(function* () {
         const deliveryStatus = yield* ThreadDeliveryStatus.ThreadDeliveryStatusService;
@@ -234,7 +225,7 @@ describe("ThreadDeliveryStatusService", () => {
           runId: RunId.make("run:1"),
           ordinal: 1,
           user: "Merge PR #42",
-          assistant: "PR #42 has been merged into main.",
+          assistant: "PR #42 is in review and has been merged into main.",
         });
         const beforeFirst = (yield* threads.getThreadProjection(threadId)).thread.updatedAt;
 
@@ -242,25 +233,10 @@ describe("ThreadDeliveryStatusService", () => {
 
         const afterFirst = (yield* threads.getThreadProjection(threadId)).thread;
         assert.deepStrictEqual(
-          {
-            merged: afterFirst.deliveryStatus?.merged,
-            deployed: afterFirst.deliveryStatus?.deployed,
-            inReview: afterFirst.deliveryStatus?.inReview,
-            awaitingCommit: afterFirst.deliveryStatus?.awaitingCommit,
-            awaitingPush: afterFirst.deliveryStatus?.awaitingPush,
-            awaitingMerge: afterFirst.deliveryStatus?.awaitingMerge,
-            messageId: afterFirst.deliveryStatus?.messageId,
-          },
-          {
-            merged: true,
-            deployed: false,
-            inReview: false,
-            awaitingCommit: false,
-            awaitingPush: false,
-            awaitingMerge: false,
-            messageId: firstMessageId,
-          },
+          afterFirst.deliveryStatus?.matches.map((match) => match.id),
+          ["in-review", "merged"],
         );
+        assert.strictEqual(afterFirst.deliveryStatus?.messageId, firstMessageId);
         assert.strictEqual(
           DateTime.toEpochMillis(afterFirst.updatedAt),
           DateTime.toEpochMillis(beforeFirst),
@@ -277,32 +253,15 @@ describe("ThreadDeliveryStatusService", () => {
 
         const afterSecond = (yield* threads.getThreadProjection(threadId)).thread;
         assert.deepStrictEqual(
-          {
-            merged: afterSecond.deliveryStatus?.merged,
-            deployed: afterSecond.deliveryStatus?.deployed,
-            inReview: afterSecond.deliveryStatus?.inReview,
-            awaitingCommit: afterSecond.deliveryStatus?.awaitingCommit,
-            awaitingPush: afterSecond.deliveryStatus?.awaitingPush,
-            awaitingMerge: afterSecond.deliveryStatus?.awaitingMerge,
-            messageId: afterSecond.deliveryStatus?.messageId,
-          },
-          {
-            merged: true,
-            deployed: true,
-            inReview: false,
-            awaitingCommit: false,
-            awaitingPush: false,
-            awaitingMerge: false,
-            messageId: secondMessageId,
-          },
+          afterSecond.deliveryStatus?.matches.map((match) => match.id),
+          ["merged", "deployed"],
         );
+        assert.strictEqual(afterSecond.deliveryStatus?.messageId, secondMessageId);
         assert.strictEqual(harness.classifyThreadDeliveryStatus.mock.calls.length, 2);
+        // Only persistAcrossTurns rules carry over to the next turn.
         assert.deepStrictEqual(
-          harness.classifyThreadDeliveryStatus.mock.calls[1]?.[0].previousStatus,
-          {
-            merged: true,
-            deployed: false,
-          },
+          harness.classifyThreadDeliveryStatus.mock.calls[1]?.[0].previousMatchedRuleIds,
+          ["merged"],
         );
         assert.strictEqual(
           harness.classifyThreadDeliveryStatus.mock.calls[1]?.[0].userMessage,
@@ -312,17 +271,70 @@ describe("ThreadDeliveryStatusService", () => {
     },
   );
 
+  it.effect("uses custom configured rules with emoji icons and skips disabled rules", () => {
+    const harness = makeHarness({
+      settings: {
+        threadDeliveryStatusRules: [
+          {
+            id: "qa-needed",
+            label: "QA 필요",
+            condition: "When the assistant asks QA to test",
+            icon: { kind: "emoji", emoji: "🧪" },
+            tone: "blue",
+            persistAcrossTurns: false,
+            enabled: true,
+          },
+          {
+            id: "disabled-rule",
+            label: "Disabled",
+            condition: "Never sent",
+            icon: { kind: "builtin", name: "tag" },
+            tone: "gray",
+            persistAcrossTurns: false,
+            enabled: false,
+          },
+        ],
+      },
+      classify: (input) =>
+        Effect.succeed({
+          matchedRuleIds: input.rules
+            .filter((rule) => input.assistantMessage.includes(rule.id))
+            .map((rule) => rule.id),
+        }),
+    });
+    return Effect.gen(function* () {
+      const deliveryStatus = yield* ThreadDeliveryStatus.ThreadDeliveryStatusService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const threadId = yield* createThread("thread:delivery-status-custom");
+      const messageId = yield* recordExchange({
+        threadId,
+        runId: RunId.make("run:custom-1"),
+        ordinal: 1,
+        user: "Check QA",
+        assistant: "Flagged qa-needed and disabled-rule.",
+      });
+
+      yield* deliveryStatus.execute({ threadId, messageId });
+
+      assert.deepStrictEqual(
+        harness.classifyThreadDeliveryStatus.mock.calls[0]?.[0].rules.map((rule) => rule.id),
+        ["qa-needed"],
+      );
+      const stored = (yield* threads.getThreadProjection(threadId)).thread.deliveryStatus;
+      assert.deepStrictEqual(stored?.matches, [
+        {
+          id: "qa-needed",
+          label: "QA 필요",
+          icon: { kind: "emoji", emoji: "🧪" },
+          tone: "blue",
+        },
+      ]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("ignores stale classification requests superseded by a newer assistant message", () => {
     const harness = makeHarness({
-      classify: () =>
-        Effect.succeed({
-          merged: true,
-          deployed: true,
-          inReview: false,
-          awaitingCommit: false,
-          awaitingPush: false,
-          awaitingMerge: false,
-        }),
+      classify: () => Effect.succeed({ matchedRuleIds: ["merged", "deployed"] }),
     });
     return Effect.gen(function* () {
       const deliveryStatus = yield* ThreadDeliveryStatus.ThreadDeliveryStatusService;

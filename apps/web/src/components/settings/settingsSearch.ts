@@ -1125,6 +1125,17 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("generated thread titles prompt custom style naming rename regenerate")],
   },
   {
+    id: "thread-delivery-status-rules",
+    title: msg("Thread status labels"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [
+      msg(
+        "delivery status merged deployed review commit push merge icon emoji badge label rule classify latest message",
+      ),
+    ],
+  },
+  {
     id: "app-version",
     title: msg("Version"),
     to: "/settings/about",

@@ -53,10 +53,12 @@ import {
   type SidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
+  hasAnyThreadDeliveryStatus,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ThreadGroup,
 } from "@t3tools/contracts";
+import { DeliveryStatusNitroIcon } from "../thread/ThreadDeliveryStatusBar.tsx";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
@@ -1099,34 +1101,16 @@ function defaultThreadCard(
               {...(tone.status === null ? {} : { color: tone.status })}
             />
           )}
-          {thread.deliveryStatus?.awaitingCommit ? (
-            <Icon name="git.commit" size={12} color={theme.warning} opacity={fadeOpacity} />
-          ) : null}
-          {thread.deliveryStatus?.awaitingPush ? (
-            <Icon name="arrow.up.circle" size={12} color={theme.warning} opacity={fadeOpacity} />
-          ) : null}
-          {thread.deliveryStatus?.inReview ? (
-            <Icon name="eye" size={12} color={theme.working} opacity={fadeOpacity} />
-          ) : null}
-          {thread.deliveryStatus?.awaitingMerge ? (
-            <Icon
-              name="arrow.triangle.merge"
+          {thread.deliveryStatus?.matches.map((match) => (
+            <DeliveryStatusNitroIcon
+              key={match.id}
+              icon={match.icon}
+              tone={match.tone}
+              theme={theme}
               size={12}
-              color={theme.warning}
               opacity={fadeOpacity}
             />
-          ) : null}
-          {thread.deliveryStatus?.merged ? (
-            <Icon
-              name="arrow.triangle.merge"
-              size={12}
-              color={theme.merged}
-              opacity={fadeOpacity}
-            />
-          ) : null}
-          {thread.deliveryStatus?.deployed ? (
-            <Icon name="arrow.up.right.circle" size={12} color={theme.done} opacity={fadeOpacity} />
-          ) : null}
+          ))}
           {renderStatusControl({
             card,
             environmentId: thread.environmentId,
@@ -1684,6 +1668,10 @@ function ThreadListRowView(props: ThreadRowData) {
     variant !== "card" &&
     firstIssue !== undefined &&
     !context.rowLayout.hidden.some((token) => token.id === "issues");
+  const showsSlimDeliveryStatus =
+    variant !== "card" &&
+    hasAnyThreadDeliveryStatus(thread.deliveryStatus) &&
+    !context.rowLayout.hidden.some((token) => token.id === "deliveryStatus");
   const grouped = outline !== undefined;
   const replacesProjectIcon =
     selectionMode &&
@@ -1826,6 +1814,17 @@ function ThreadListRowView(props: ThreadRowData) {
               slimIssuesContent(thread, openIssues, tone),
               theme,
             )
+          : null}
+        {showsSlimDeliveryStatus
+          ? thread.deliveryStatus?.matches.map((match) => (
+              <DeliveryStatusNitroIcon
+                key={match.id}
+                icon={match.icon}
+                tone={match.tone}
+                theme={theme}
+                size={12}
+              />
+            ))
           : null}
         {item.hasQueuedMessages ? (
           <Icon name="tray.and.arrow.up" size={12} color={tone.muted} />

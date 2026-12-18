@@ -1,14 +1,17 @@
 import { presentThreadShell, type EnvironmentProject } from "./state/models.ts";
 import type { EnvironmentThreadShell } from "./state/shell.ts";
 import {
+  DEFAULT_THREAD_DELIVERY_STATUS_RULES,
   type EnvironmentId,
   IssueTrackerKind,
+  matchesFromThreadDeliveryStatusRuleIds,
   MessageId,
   type OrchestrationV2ThreadShell,
   ProjectId,
   type ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  type ThreadDeliveryStatusMatch,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -36,14 +39,7 @@ interface PreviewSpec {
     readonly draft: boolean;
   } | null;
   readonly issues: number;
-  readonly deliveryStatus?: {
-    readonly merged: boolean;
-    readonly deployed: boolean;
-    readonly inReview: boolean;
-    readonly awaitingCommit: boolean;
-    readonly awaitingPush: boolean;
-    readonly awaitingMerge: boolean;
-  } | null;
+  readonly deliveryStatus?: ReadonlyArray<ThreadDeliveryStatusMatch> | null;
   readonly minutesAgo: number;
   /** Which machine the sample runs on, when the preview shows several. */
   readonly remote: boolean;
@@ -113,14 +109,10 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     branch: BRANCHES[1],
     pullRequest: { number: 18630, state: "merged", draft: false },
     issues: 1,
-    deliveryStatus: {
-      merged: true,
-      deployed: true,
-      inReview: false,
-      awaitingCommit: false,
-      awaitingPush: false,
-      awaitingMerge: false,
-    },
+    deliveryStatus: matchesFromThreadDeliveryStatusRuleIds(
+      ["merged", "deployed"],
+      DEFAULT_THREAD_DELIVERY_STATUS_RULES,
+    ),
     minutesAgo: 35,
     remote: false,
     subagents: 0,
@@ -234,14 +226,10 @@ function randomSpecs(random: () => number): ReadonlyArray<PreviewSpec> {
       issues: random() < 0.4 ? 1 + Math.floor(random() * 3) : 0,
       deliveryStatus:
         random() < 0.35
-          ? {
-              merged: true,
-              deployed: random() < 0.5,
-              inReview: false,
-              awaitingCommit: false,
-              awaitingPush: false,
-              awaitingMerge: false,
-            }
+          ? matchesFromThreadDeliveryStatusRuleIds(
+              random() < 0.5 ? ["merged", "deployed"] : ["merged"],
+              DEFAULT_THREAD_DELIVERY_STATUS_RULES,
+            )
           : null,
       // A run in progress started minutes ago; anything else may be days old.
       minutesAgo: running ? 1 + Math.floor(random() * 45) : Math.floor(2 + random() * 4000),
@@ -350,12 +338,7 @@ function previewThread(
     lastVisitedAt: unseen ? at(spec.minutesAgo + 5) : at(Math.max(0, spec.minutesAgo - 1)),
     deliveryStatus: spec.deliveryStatus
       ? {
-          merged: spec.deliveryStatus.merged,
-          deployed: spec.deliveryStatus.deployed,
-          inReview: spec.deliveryStatus.inReview,
-          awaitingCommit: spec.deliveryStatus.awaitingCommit,
-          awaitingPush: spec.deliveryStatus.awaitingPush,
-          awaitingMerge: spec.deliveryStatus.awaitingMerge,
+          matches: spec.deliveryStatus,
           messageId: MessageId.make(`preview-message-${index}`),
           evaluatedAt: at(spec.minutesAgo),
         }

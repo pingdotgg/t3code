@@ -18,7 +18,12 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  sameThreadGroup,
+  threadDeliveryStatusMatchesEqual,
+  threadIssueKeysEqual,
+} from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -6602,22 +6607,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : thread;
         case "thread.delivery-status.set":
           return thread.deliveryStatus?.messageId === command.messageId &&
-            thread.deliveryStatus.merged === command.merged &&
-            thread.deliveryStatus.deployed === command.deployed &&
-            thread.deliveryStatus.inReview === command.inReview &&
-            thread.deliveryStatus.awaitingCommit === command.awaitingCommit &&
-            thread.deliveryStatus.awaitingPush === command.awaitingPush &&
-            thread.deliveryStatus.awaitingMerge === command.awaitingMerge
+            threadDeliveryStatusMatchesEqual(thread.deliveryStatus.matches, command.matches)
             ? thread
             : {
                 ...thread,
                 deliveryStatus: {
-                  merged: command.merged,
-                  deployed: command.deployed,
-                  inReview: command.inReview,
-                  awaitingCommit: command.awaitingCommit,
-                  awaitingPush: command.awaitingPush,
-                  awaitingMerge: command.awaitingMerge,
+                  matches: command.matches,
                   messageId: command.messageId,
                   evaluatedAt: now,
                 },

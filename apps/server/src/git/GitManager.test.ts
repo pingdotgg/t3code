@@ -322,12 +322,7 @@ function createTextGeneration(
       Effect.succeed({ transcription: "processed transcript" }),
     classifyThreadDeliveryStatus: () =>
       Effect.succeed({
-        merged: false,
-        deployed: false,
-        inReview: false,
-        awaitingCommit: false,
-        awaitingPush: false,
-        awaitingMerge: false,
+        matchedRuleIds: [],
       }),
     ...overrides,
   };

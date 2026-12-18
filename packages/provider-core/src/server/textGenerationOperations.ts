@@ -13,6 +13,7 @@ import {
   buildPrContentPrompt,
   buildReviewGuidePrompt,
   buildThreadDeliveryStatusPrompt,
+  normalizeMatchedDeliveryStatusRuleIds,
   buildThreadTitlePrompt,
 } from "./textGenerationPrompts.ts";
 import {
@@ -247,7 +248,10 @@ export function fromRunner(
 
   const classifyThreadDeliveryStatus: ProviderTextGeneration["classifyThreadDeliveryStatus"] =
     Effect.fn(`${name}.classifyThreadDeliveryStatus`)(function* (input) {
-      return yield* run({
+      if (input.rules.length === 0) {
+        return { matchedRuleIds: [] };
+      }
+      const result = yield* run({
         operation: "classifyThreadDeliveryStatus",
         cwd: input.cwd,
         modelSelection: input.modelSelection,
@@ -255,9 +259,13 @@ export function fromRunner(
         ...buildThreadDeliveryStatusPrompt({
           assistantMessage: input.assistantMessage,
           userMessage: input.userMessage,
-          previousStatus: input.previousStatus,
+          rules: input.rules,
+          previousMatchedRuleIds: input.previousMatchedRuleIds,
         }),
       });
+      return {
+        matchedRuleIds: normalizeMatchedDeliveryStatusRuleIds(result.matchedRuleIds, input.rules),
+      };
     });
 
   return {
