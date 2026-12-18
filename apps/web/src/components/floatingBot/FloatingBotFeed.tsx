@@ -49,8 +49,11 @@ import {
   type FloatingBotOptimisticMessage,
 } from "./floatingBotTimeline";
 
-// Below this the jump pill would stick out of the feed, over the header.
+// Below this the jump pill would stick out above the feed.
 const JUMP_LATEST_MIN_FEED_HEIGHT_PX = 48;
+// A run's steps are hidden, so the newest history can hold nothing to show. A feed its messages
+// do not fill keeps loading older turns, one turn a load, up to this many loads per opening.
+const MAX_FILL_LOADS = 8;
 
 interface ScrollAnchorSnapshot {
   readonly bubbleId: string;
@@ -129,8 +132,9 @@ export function FloatingBotFeed({
   const prependAnchorRef = useRef<ScrollAnchorSnapshot | null>(null);
   const loadingInFlightRef = useRef(false);
   const previousLoadingRef = useRef(false);
-  const lastLoadBubbleCountRef = useRef(0);
-  const lastLoadFirstIdRef = useRef<string | null>(null);
+  const lastLoadItemCountRef = useRef(0);
+  const lastLoadFirstItemIdRef = useRef<string | null>(null);
+  const fillLoadsRef = useRef(0);
   const appliedFadeKeyRef = useRef("");
   const appliedScrollbarWidthRef = useRef(0);
 
@@ -146,6 +150,7 @@ export function FloatingBotFeed({
     resolve: m,
   });
   const firstBubbleId = bubbles[0]?.id ?? null;
+  const firstItemId = visibleTurnItems[0]?.item.id ?? null;
   const lastBubble = bubbles.at(-1);
   const lastBubbleId = lastBubble?.id ?? null;
   // After its final reply the bot only repeats that text to end the run.
@@ -232,7 +237,9 @@ export function FloatingBotFeed({
       const scroller = scrollRef.current;
       if (scroller === null || loadingInFlightRef.current || threadHistory.loading) return;
       if (!ignoreError && threadHistory.error !== null) return;
-      if (!allowAtBottom && stickToBottomRef.current) return;
+      const fill =
+        scroller.scrollHeight <= scroller.clientHeight && fillLoadsRef.current < MAX_FILL_LOADS;
+      if (!fill && !allowAtBottom && stickToBottomRef.current) return;
 
       const shouldLoadHistory = ignoreError
         ? hasMoreHistory
@@ -251,14 +258,19 @@ export function FloatingBotFeed({
 
       if (!shouldLoadHistory && !shouldLoadGap) return;
 
-      if (allowAtBottom) {
-        stickToBottomRef.current = false;
-        jumpingToLatestRef.current = false;
+      if (fill) {
+        // Nothing scrolls yet, so the feed stays on its newest bubble while older ones arrive.
+        fillLoadsRef.current += 1;
+      } else {
+        if (allowAtBottom) {
+          stickToBottomRef.current = false;
+          jumpingToLatestRef.current = false;
+        }
+        prependActiveRef.current = true;
+        prependAnchorRef.current = captureTopVisibleBubbleAnchor(scroller);
       }
-      prependActiveRef.current = true;
-      prependAnchorRef.current = captureTopVisibleBubbleAnchor(scroller);
-      lastLoadBubbleCountRef.current = bubbles.length;
-      lastLoadFirstIdRef.current = firstBubbleId;
+      lastLoadItemCountRef.current = visibleTurnItems.length;
+      lastLoadFirstItemIdRef.current = firstItemId;
       loadingInFlightRef.current = true;
 
       const input = shouldLoadGap
@@ -330,6 +342,7 @@ export function FloatingBotFeed({
     jumpingToLatestRef.current = false;
     prependActiveRef.current = false;
     prependAnchorRef.current = null;
+    fillLoadsRef.current = 0;
     scroller.scrollTop = scroller.scrollHeight;
     updateScrollFlags(scroller);
     onGeometryChange();
@@ -348,12 +361,18 @@ export function FloatingBotFeed({
     if (!wasLoading || threadHistory.loading || !open || !hasAnyEarlier) return;
     // The store has already transitioned loading -> false, so clear loadingInFlightRef ahead of .finally().
     loadingInFlightRef.current = false;
-    if (threadHistory.error !== null || stickToBottomRef.current) return;
     const scroller = scrollRef.current;
-    if (scroller === null || scroller.scrollTop > FLOATING_BOT_INFINITE_SCROLL_THRESHOLD_PX) return;
+    if (threadHistory.error !== null || scroller === null) return;
+    const filled = scroller.scrollHeight > scroller.clientHeight;
+    if (
+      filled &&
+      (stickToBottomRef.current || scroller.scrollTop > FLOATING_BOT_INFINITE_SCROLL_THRESHOLD_PX)
+    ) {
+      return;
+    }
     const madeProgress =
-      bubbles.length !== lastLoadBubbleCountRef.current ||
-      firstBubbleId !== lastLoadFirstIdRef.current;
+      visibleTurnItems.length !== lastLoadItemCountRef.current ||
+      firstItemId !== lastLoadFirstItemIdRef.current;
     if (madeProgress) {
       triggerLoadEarlier({ ignoreError: false, allowAtBottom: false });
     }
@@ -362,8 +381,8 @@ export function FloatingBotFeed({
     threadHistory.error,
     open,
     hasAnyEarlier,
-    bubbles.length,
-    firstBubbleId,
+    visibleTurnItems.length,
+    firstItemId,
     scrollRef,
     triggerLoadEarlier,
   ]);
@@ -510,7 +529,7 @@ export function FloatingBotFeed({
             </div>
           ) : null}
 
-          {bubbles.length === 0 && !showWorking ? (
+          {bubbles.length === 0 && !showWorking && !hasAnyEarlier && !threadHistory.loading ? (
             <div className="flex justify-center py-3">
               <div
                 data-floating-glass-rect="bubble"
