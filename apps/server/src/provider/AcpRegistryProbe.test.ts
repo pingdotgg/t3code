@@ -78,6 +78,8 @@ describe("ACP Registry probe", () => {
             options: [
               { value: "gpt-5.4", name: "GPT-5.4" },
               { value: "gpt-5.4", name: "Duplicate" },
+              { value: "swift-free", name: "Swift" },
+              { value: "swift-pro", name: "Swift" },
             ],
           },
           {
@@ -116,7 +118,11 @@ describe("ACP Registry probe", () => {
         },
         { id: "login", name: "Terminal login", description: null, type: "terminal" },
       ],
-      models: [{ id: "gpt-5.4", name: "GPT-5.4", description: null }],
+      models: [
+        { id: "gpt-5.4", name: "GPT-5.4", description: null },
+        { id: "swift-free", name: "Swift (swift-free)", description: null },
+        { id: "swift-pro", name: "Swift (swift-pro)", description: null },
+      ],
       currentModelId: "gpt-5.4",
       configOptions: [
         {
