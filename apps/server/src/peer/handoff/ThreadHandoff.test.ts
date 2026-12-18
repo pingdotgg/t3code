@@ -1868,7 +1868,7 @@ it.live(
 
         // Under verified owner, options succeeds and discovers the remote project.
         yield* Ref.set(relayState, { kind: "signed_in", personId: "owner-1" });
-        const verifiedOpts = yield* a1.handoff.options(threadId);
+        const verifiedOpts = (yield* a1.handoff.options(threadId)).options;
         expect(verifiedOpts).toMatchObject([
           {
             environmentId: box.environmentId,

@@ -11,6 +11,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import * as primaryAuth from "~/environments/primary/auth";
 import { getRouter } from "~/router";
 import { useSearchQueryHistoryStore } from "~/searchQueryHistoryStore";
+import { useSidebarModeStore } from "~/sidebarModeStore";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -41,6 +42,8 @@ async function openSearchApp(history: ReadonlyArray<string> = []) {
   await using stack = new AsyncDisposableStack();
   const searchHistory = useSearchQueryHistoryStore.getState();
   searchHistory.clear();
+  // TruCode keeps each sidebar mode's search query in a store that outlives a remount.
+  useSidebarModeStore.setState(useSidebarModeStore.getInitialState(), true);
   for (const query of history) searchHistory.remember(query);
   stack.use(installFakeEnvironment([first, second]));
   __setClientSettingsForTests({

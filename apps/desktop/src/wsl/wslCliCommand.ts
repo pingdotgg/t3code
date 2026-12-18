@@ -1,3 +1,5 @@
+import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+
 import { MARKER } from "../app/DesktopCliShim.ts";
 import { WSL_RUNTIME_CURRENT_LINK } from "./DesktopWslEnvironment.ts";
 
@@ -16,14 +18,14 @@ const PATH_MARKER = "__T3CODE_LOGIN_PATH__";
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 // The runtime folder changes with every app version, so the command follows the link the backend
-// moves at each start. It reads the same home the backend does: the login shell's T3CODE_HOME, else ~/.t3.
+// moves at each start. It reads the same home the backend does: the login shell's T3CODE_HOME, else ~/<install home> (TruCode stages it under ~/.trucode).
 const LAUNCHER = [
   "#!/bin/sh",
   `# ${MARKER}`,
   // Lets the CLI name this launcher, not the versioned runtime, in the commands it suggests.
   'export T3CODE_CLI_PATH="$0"',
   // Exec the resolved folder: pruning keeps a runtime only while a process names its real path.
-  `runtime_dir=$(cd -P "\${T3CODE_HOME:-$HOME/.t3}/wsl-runtime/${WSL_RUNTIME_CURRENT_LINK}" 2>/dev/null && pwd -P)`,
+  `runtime_dir=$(cd -P "\${T3CODE_HOME:-$HOME/${INSTALL_IDENTITY.homeDirName}}/wsl-runtime/${WSL_RUNTIME_CURRENT_LINK}" 2>/dev/null && pwd -P)`,
   'runtime="$runtime_dir/t3"',
   'if [ -z "$runtime_dir" ] || [ ! -x "$runtime" ]; then',
   '  echo "T3 Code has not started its server in WSL yet. Open the app once to set up this command." >&2',
