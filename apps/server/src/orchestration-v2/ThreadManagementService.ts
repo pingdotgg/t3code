@@ -2148,16 +2148,18 @@ const make = Effect.gen(function* () {
       });
     }
     const matchedIds = new Set(matched);
-    if (hint !== undefined) {
+    // Unmarking drops a hint too, so a wrong one has a way out.
+    if (hint !== undefined || !input.awaited) {
+      const targetIds = input.awaited ? matchedIds : new Set(input.taskIds);
       yield* Effect.forEach(
         (providerThread.pendingBackgroundTasks ?? []).filter(
-          (task) => matchedIds.has(task.taskId) && task.itemId !== undefined,
+          (task) => targetIds.has(task.taskId) && task.itemId !== undefined,
         ),
         (task) =>
           commandOutput.setProgressHint({
             threadId: task.sourceThreadId ?? input.threadId,
             itemId: task.itemId!,
-            hint,
+            hint: input.awaited ? hint : undefined,
           }),
         { discard: true },
       );

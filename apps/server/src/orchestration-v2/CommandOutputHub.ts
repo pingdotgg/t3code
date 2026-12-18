@@ -53,8 +53,12 @@ const MAX_FINAL_SOURCE_CHARS = TERMINAL_OUTPUT_TAIL_CHARS * 4;
 const COMMAND_PROGRESS_FRAME_INTERVAL_MS = 1000;
 /** A shorter observation gives a time-left estimate that jumps around. */
 const COMMAND_PROGRESS_MIN_ETA_WINDOW_MS = 5000;
-/** Recognizers read only the end of the screen. */
+/** Recognizers read only the end of the screen; the first parse reads the whole tail. */
 const COMMAND_PROGRESS_SCAN_CHARS = 4096;
+/** Output this long with no new OSC 9;4 report means the tool that sent it is done. */
+const COMMAND_PROGRESS_OSC94_STALE_MS = 30_000;
+/** Longer than any OSC 9;4 report, so one split across chunks is found. */
+const OSC94_CARRY_CHARS = 16;
 
 interface Subscriber {
   /** Receives parsed progress only, never output text. */
@@ -148,6 +152,8 @@ export const make = Effect.gen(function* () {
       lastOutputAt?: number | undefined;
       hint?: CompiledCommandProgressHint | undefined;
       osc94?: Osc94Progress | undefined;
+      osc94At?: number | undefined;
+      oscCarry?: string | undefined;
       parsedTail?: TerminalOutputScreenState;
       sample?: CommandProgressSample;
       /** Where the current climb of `fraction` began; a drop starts a new one. */
@@ -162,9 +168,20 @@ export const make = Effect.gen(function* () {
     const tail = tails.get(key) ?? finished.get(key);
     if (tail !== undefined && tail !== entry.parsedTail) {
       const screen = terminalOutputPlainText(
-        formatTerminalOutput(tail, COMMAND_PROGRESS_SCAN_CHARS).text,
+        formatTerminalOutput(
+          tail,
+          entry.sample === undefined ? TERMINAL_OUTPUT_TAIL_CHARS : COMMAND_PROGRESS_SCAN_CHARS,
+        ).text,
       );
-      entry.sample = parseCommandProgress(screen, entry.sample, entry.osc94, entry.hint);
+      const osc94Fresh =
+        entry.osc94At !== undefined &&
+        (entry.lastOutputAt ?? now) - entry.osc94At < COMMAND_PROGRESS_OSC94_STALE_MS;
+      entry.sample = parseCommandProgress(
+        screen,
+        entry.sample,
+        osc94Fresh ? entry.osc94 : undefined,
+        entry.hint,
+      );
       entry.parsedTail = tail;
       const fraction = entry.sample.progress?.fraction;
       const climb = entry.climb;
@@ -225,16 +242,20 @@ export const make = Effect.gen(function* () {
           : (tails.get(key) ?? finished.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
         chunk,
       );
-      const osc94 = scanOsc94Progress(chunk);
       const entry = progress.get(key);
+      const osc94 = scanOsc94Progress(chunk, replace === true ? "" : entry?.oscCarry);
+      const osc = {
+        oscCarry: chunk.slice(-OSC94_CARRY_CHARS),
+        ...(osc94 === undefined ? {} : { osc94, osc94At: now }),
+      };
       setBounded(
         progress,
         key,
         entry === undefined
-          ? { lastOutputAt: now, osc94 }
+          ? { lastOutputAt: now, ...osc }
           : Object.assign(entry, {
               lastOutputAt: now,
-              osc94: osc94 ?? entry.osc94,
+              ...osc,
               ...(replace === true ? { sample: undefined } : {}),
             }),
         MAX_LIVE_COMMANDS,
@@ -438,13 +459,8 @@ export const make = Effect.gen(function* () {
             subscriber.overflowed = false;
             subscriber.pendingAppend = "";
             if (tail === undefined) {
-              return {
-                kind: "replace",
-                ...persistedCommandOutput(
-                  settled === undefined ? snapshotOutput : commandItemOutput(settled),
-                ),
-                running: true,
-              };
+              // A settled background row's stored output is its launch message, not what it printed.
+              return { kind: "replace", ...persistedCommandOutput(snapshotOutput), running: true };
             }
             // Include terminal state so clients interpret later appends identically.
             return {

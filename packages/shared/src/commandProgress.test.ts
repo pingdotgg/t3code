@@ -104,6 +104,16 @@ describe("parseCommandProgress", () => {
       { fraction: 0.5, current: 8 * GB, total: 16 * GB, unit: "bytes", recognizer: "wget" },
     ],
     [
+      "wget with comma decimals",
+      "model.gguf           50%[=========>          ]   8,00G  92,0MB/s    eta 1m 29s",
+      { fraction: 0.5, current: 8 * GB, total: 16 * GB, unit: "bytes", recognizer: "wget" },
+    ],
+    [
+      "pytest default output with a failure",
+      "collected 30 items\n\ntests/test_a.py ..F.......                                [ 33%]",
+      { current: 10, total: 30, counts: { failed: 1 }, recognizer: "pytest" },
+    ],
+    [
       "rsync progress2",
       "  6,000,000,000  40%   92.00MB/s    0:02:43 (xfr#512, to-chk=1200/4000)",
       { fraction: 0.4, current: 6e9, total: 15e9, unit: "bytes", recognizer: "rsync" },
@@ -119,6 +129,33 @@ describe("parseCommandProgress", () => {
     ],
   ])("reads %s", (_name, tail, expected) => {
     expect(parseCommandProgress(tail).progress).toMatchObject(expected);
+  });
+
+  // Long runs print these once, then keep printing; the bar must outlast their scrolling away.
+  it.each<[name: string, first: string, later: string, expected: Partial<CommandProgress>]>([
+    [
+      "pytest total and failures",
+      "collected 120 items\n\ntests/test_a.py ....F                                     [  4%]",
+      Array.from({ length: 45 }, (_, index) => `tests/test_${index}.py .....  [ 50%]`).join("\n"),
+      { current: 60, total: 120, counts: { failed: 1 }, recognizer: "pytest" },
+    ],
+    [
+      "buildkit step",
+      "#11 [7/12] RUN pnpm install\n#11 0.512 resolving",
+      Array.from({ length: 45 }, (_, index) => `#11 ${index}.0 Progress: resolved ${index}`).join(
+        "\n",
+      ),
+      { current: 7, total: 12, phase: "RUN pnpm install", recognizer: "docker" },
+    ],
+    [
+      "ffmpeg duration",
+      "  Duration: 00:41:10.00, start: 0.000000, bitrate: 8123 kb/s",
+      "frame=1 fps=240 time=00:20:35.00 bitrate=1159.4kbits/s speed=10x",
+      { current: 1235, total: 2470, recognizer: "ffmpeg" },
+    ],
+  ])("keeps the %s after it scrolls away", (_name, first, later, expected) => {
+    const sample = parseCommandProgress(first);
+    expect(parseCommandProgress(later, sample).progress).toMatchObject(expected);
   });
 
   it("shows a generic count as a bar only after a second frame confirms it", () => {
@@ -173,21 +210,29 @@ describe("scanOsc94Progress", () => {
     });
     expect(scanOsc94Progress("\u001b]9;4;0\u0007")).toEqual({ state: 0, percent: 0 });
     expect(scanOsc94Progress("plain text")).toBeUndefined();
+    expect(scanOsc94Progress("4;1;55\u0007", "\u001b]9;")).toEqual({ state: 1, percent: 55 });
+    expect(scanOsc94Progress("plain", "\u001b]9;4;1;40\u0007")).toBeUndefined();
   });
 });
 
 describe("compileCommandProgressHint", () => {
-  // Agent patterns run on the server every second; a bad one must fail the call, not hang it.
-  it.each<[pattern: string, total: number | undefined, error: string]>([
-    ["(a+)+$", 10, "repeats a group"],
-    ["(\\w*)*x", 10, "repeats a group"],
-    ["(\\d+)/(\\d+)/(\\d+)", undefined, "one or two capture groups"],
-    ["(\\d+", 10, "not a valid regular expression"],
-    [`${"x".repeat(200)}(\\d+)`, 10, "over 200 characters"],
-    ["processed (\\d+)", undefined, "needs `total`"],
-  ])("rejects %s", (pattern, total, error) => {
+  it.each<[template: string, total: number | undefined, error: string]>([
+    ["processed {done} of {done}", 10, "`{done}` once"],
+    ["{done}/{total}/{total}", undefined, "`{total}` at most once"],
+    [`${"x".repeat(200)}{done}`, 10, "over 200 characters"],
+    ["processed {done}", undefined, "needs `total`"],
+  ])("rejects %s", (template, total, error) => {
     expect(
-      compileCommandProgressHint({ pattern, ...(total === undefined ? {} : { total }) }),
+      compileCommandProgressHint({ template, ...(total === undefined ? {} : { total }) }),
     ).toMatchObject({ error: expect.stringContaining(error) });
+  });
+
+  // Templates exist so an agent can't hand the server's event loop a backtracking regex.
+  it("matches regex syntax in a template literally", () => {
+    const hint = compileCommandProgressHint({ template: "(a+)+ [{done}/{total}]" });
+    if ("error" in hint) throw new Error(hint.error);
+    const read = (line: string) => parseCommandProgress(line, undefined, undefined, hint).progress;
+    expect(read("(a+)+ [3/12]")).toMatchObject({ current: 3, total: 12, recognizer: "hint" });
+    expect(read(`${"a".repeat(64)} [3/12]`)?.recognizer).not.toBe("hint");
   });
 });

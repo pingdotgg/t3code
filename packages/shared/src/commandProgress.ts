@@ -5,7 +5,7 @@ import type {
 
 export type CommandProgress = OrchestrationV2CommandProgress;
 
-/** An agent's hint with its pattern compiled; build one with `compileCommandProgressHint`. */
+/** An agent's hint with its template compiled; build one with `compileCommandProgressHint`. */
 export interface CompiledCommandProgressHint {
   readonly regex: RegExp;
   readonly hint: OrchestrationV2CommandProgressHint;
@@ -17,36 +17,64 @@ export interface Osc94Progress {
   readonly percent: number;
 }
 
-/** One parse result plus what the next parse needs to confirm a generic match. */
+type Determinate = Omit<CommandProgress, "lastLine" | "quietMs" | "recognizer" | "etaSeconds">;
+
+/** What a long run printed once that later frames still need after it scrolls out of view. */
+export interface RememberedProgress {
+  readonly pytestTotal?: number;
+  readonly ffmpegSeconds?: number;
+  /** BuildKit steps by their `#N` id; a step's log lines carry only that id. */
+  readonly dockerSteps?: ReadonlyMap<string, Determinate>;
+  /** Failures per finished pytest progress line, so each line counts once. */
+  readonly pytestFailures?: ReadonlyMap<string, number>;
+}
+
+/** One parse result plus what the next parse needs. */
 export interface CommandProgressSample {
   readonly progress: CommandProgress | undefined;
   /** A generic match seen once; it becomes determinate when the next frame repeats it. */
   readonly candidate?: { readonly key: string; readonly value: number };
+  readonly remembered?: RememberedProgress;
 }
-
-type Determinate = Omit<CommandProgress, "lastLine" | "quietMs" | "recognizer" | "etaSeconds">;
 
 interface Recognizer {
   readonly id: string;
-  readonly parse: (lines: ReadonlyArray<string>) => Determinate | undefined;
+  readonly parse: (
+    lines: ReadonlyArray<string>,
+    remembered: RememberedProgress,
+  ) => Determinate | undefined;
 }
 
 const MAX_LINE_CHARS = 160;
 const SCAN_LINES = 40;
-/** Agent patterns run on the server every second, so their input and size stay small. */
-const MAX_HINT_PATTERN_CHARS = 200;
+const MAX_REMEMBERED_ENTRIES = 500;
+/** Agent templates are matched on the server every second, so they and their input stay small. */
+const MAX_HINT_TEMPLATE_CHARS = 200;
 const HINT_SCAN_LINES = 5;
 const MAX_HINT_LINE_CHARS = 300;
-// A group that repeats a quantified part, like `(a+)+` or `(\w*)*`, can backtrack for minutes.
-const NESTED_QUANTIFIER = /\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)[+*{]/u;
+const HINT_NUMBER = String.raw`\d[\d.,]*`;
+const HINT_BYTES = String.raw`\d[\d.,]*\s?(?:[KMGTkmgt]i?B?|B)?`;
+
+const BUILDKIT_STEP = /^#(\d+) \[(?:[\w.-]+ )?\s*(\d+)\/(\d+)\] (.+)$/u;
+const BUILDKIT_LINE = /^#(\d+) /u;
+const PYTEST_COLLECTED = /\bcollected (\d+) items?\b/u;
+const PYTEST_PERCENT = /\[\s*(\d{1,3})%\]\s*$/u;
+// Default output: "tests/test_a.py ..F.  [ 10%]"; -q prints the dots alone.
+const PYTEST_DOTS = /^(?:\S+\s+)?([.FEsxX]+)\s+\[\s*\d{1,3}%\]\s*$/u;
+const FFMPEG_DURATION = /Duration: (\d+:\d{2}:\d{2}(?:\.\d+)?)/u;
 
 const OSC94 = /\u001b\]9;4;(\d)(?:;(\d{1,3}))?(?:\u0007|\u001b\\)/gu;
 
-/** Scans a raw chunk for the last OSC 9;4 report, which normalized output no longer carries. */
-export function scanOsc94Progress(chunk: string): Osc94Progress | undefined {
-  if (!chunk.includes("\u001b]9;4;")) return undefined;
+/**
+ * Scans a raw chunk for the last OSC 9;4 report, which normalized output no longer carries.
+ * `carry` is the previous chunk's end, so a report split across chunks is still found once.
+ */
+export function scanOsc94Progress(chunk: string, carry = ""): Osc94Progress | undefined {
+  const text = carry + chunk;
+  if (!text.includes("\u001b]9;4;")) return undefined;
   let last: Osc94Progress | undefined;
-  for (const match of chunk.matchAll(OSC94)) {
+  for (const match of text.matchAll(OSC94)) {
+    if (match.index + match[0].length <= carry.length) continue;
     last = { state: Number(match[1]), percent: Math.min(100, Number(match[2] ?? 0)) };
   }
   return last;
@@ -61,10 +89,19 @@ const SIZE_UNITS: Record<string, number> = {
   t: 1024 ** 4,
 };
 
+/** Reads `1,234.5`, and `8,00` or `1.234,56` as some locales print them. */
+function parseLocaleNumber(text: string): number {
+  if (/^\d{1,3}(?:\.\d{3})+,\d+$/u.test(text)) {
+    return Number(text.replaceAll(".", "").replace(",", "."));
+  }
+  if (/^\d+,\d{1,2}$/u.test(text)) return Number(text.replace(",", "."));
+  return Number(text.replaceAll(",", ""));
+}
+
 function parseSize(text: string): number | undefined {
   const match = /^([\d.,]+)\s*([kmgt]?)(?:i?b)?$/iu.exec(text.trim());
   if (!match) return undefined;
-  const value = Number(match[1]!.replaceAll(",", ""));
+  const value = parseLocaleNumber(match[1]!);
   const scale = SIZE_UNITS[match[2]!.toLowerCase()];
   return Number.isFinite(value) && scale !== undefined ? value * scale : undefined;
 }
@@ -90,17 +127,23 @@ function counter(current: number, total: number, rest: Determinate = {}): Determ
   return { fraction: current / total, current, total, ...rest };
 }
 
+function dockerStep(current: string, total: string, phase: string): Determinate | undefined {
+  return counter(Number(current), Number(total), {
+    unit: "steps",
+    phase: phase.trim().slice(0, MAX_LINE_CHARS),
+  });
+}
+
 const docker: Recognizer = {
   id: "docker",
-  parse: (lines) => {
-    const buildkit = lastMatch(lines, /^#\d+ \[(?:[\w.-]+ )?\s*(\d+)\/(\d+)\] (.+)$/u);
-    const classic = buildkit ? undefined : lastMatch(lines, /^Step (\d+)\/(\d+) : (.+)$/u);
-    const match = buildkit ?? classic;
-    if (!match) return undefined;
-    return counter(Number(match[1]), Number(match[2]), {
-      unit: "steps",
-      phase: match[3]!.trim().slice(0, MAX_LINE_CHARS),
-    });
+  parse: (lines, remembered) => {
+    const id = BUILDKIT_LINE.exec(lines.at(-1) ?? "")?.[1];
+    const running = id === undefined ? undefined : remembered.dockerSteps?.get(id);
+    if (running) return running;
+    const buildkit = lastMatch(lines, BUILDKIT_STEP);
+    if (buildkit) return dockerStep(buildkit[2]!, buildkit[3]!, buildkit[4]!);
+    const classic = lastMatch(lines, /^Step (\d+)\/(\d+) : (.+)$/u);
+    return classic ? dockerStep(classic[1]!, classic[2]!, classic[3]!) : undefined;
   },
 };
 
@@ -126,20 +169,20 @@ const testSummary: Recognizer = {
   },
 };
 
+function pytestLineFailures(line: string): number {
+  if (/ (?:FAILED|ERROR)\b/u.test(line)) return 1;
+  const dots = PYTEST_DOTS.exec(line);
+  return dots ? [...dots[1]!.matchAll(/[FE]/gu)].length : 0;
+}
+
 const pytest: Recognizer = {
   id: "pytest",
-  parse: (lines) => {
-    const collected = lastMatch(lines, /\bcollected (\d+) items?\b/u);
-    const percent = lastMatch(lines, /\[\s*(\d{1,3})%\]\s*$/u);
-    if (!percent || !collected) return undefined;
-    const total = Number(collected[1]);
+  parse: (lines, remembered) => {
+    const percent = lastMatch(lines, PYTEST_PERCENT);
+    const total = remembered.pytestTotal;
+    if (!percent || total === undefined) return undefined;
     let failed = 0;
-    for (const line of lines) {
-      if (/ FAILED\b/u.test(line)) failed += 1;
-      else if (/^[.FEsxX]+\s+\[\s*\d{1,3}%\]\s*$/u.test(line)) {
-        failed += [...line.matchAll(/[FE]/gu)].length;
-      }
-    }
+    for (const count of remembered.pytestFailures?.values() ?? []) failed += count;
     const fraction = clampFraction(Number(percent[1]) / 100);
     return {
       fraction,
@@ -202,7 +245,7 @@ const wget: Recognizer = {
     const current = parseSize(match[2]!);
     return current === undefined || fraction === 0
       ? { fraction }
-      : { fraction, current, total: current / fraction, unit: "bytes" };
+      : { fraction, current, total: Math.round(current / fraction), unit: "bytes" };
   },
 };
 
@@ -225,44 +268,56 @@ const rsync: Recognizer = {
 
 const ffmpeg: Recognizer = {
   id: "ffmpeg",
-  parse: (lines) => {
-    const duration = lastMatch(lines, /Duration: (\d+:\d{2}:\d{2}(?:\.\d+)?)/u);
+  parse: (lines, remembered) => {
     const time = lastMatch(lines, /\btime=(\d+:\d{2}:\d{2}(?:\.\d+)?)/u);
-    if (!duration || !time) return undefined;
-    const total = parseClock(duration[1]!);
+    const total = remembered.ffmpegSeconds;
+    if (!time || total === undefined) return undefined;
     const current = Math.min(total, parseClock(time[1]!));
     return counter(current, total, { unit: "seconds" });
   },
 };
 
-/** Checks an agent's pattern before it runs; the error tells the agent what to change. */
+function escapeTemplateText(text: string): string {
+  // Any run of whitespace matches any run, since tools pad their columns.
+  return text
+    .split(/\s+/u)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\/]/gu, "\\$&"))
+    .join("\\s+");
+}
+
+/**
+ * Compiles an agent's template; the error tells the agent what to change. Templates rather than
+ * regexes, since an agent's regex runs on the server's event loop and can backtrack for minutes.
+ */
 export function compileCommandProgressHint(
   hint: OrchestrationV2CommandProgressHint,
 ): CompiledCommandProgressHint | { readonly error: string } {
-  if (hint.pattern.length > MAX_HINT_PATTERN_CHARS) {
-    return { error: `progressHint.pattern is over ${MAX_HINT_PATTERN_CHARS} characters.` };
+  if (hint.template.length > MAX_HINT_TEMPLATE_CHARS) {
+    return { error: `progressHint.template is over ${MAX_HINT_TEMPLATE_CHARS} characters.` };
   }
-  if (NESTED_QUANTIFIER.test(hint.pattern)) {
-    return { error: "progressHint.pattern repeats a group that already repeats, like `(a+)+`." };
-  }
-  let regex: RegExp;
-  let groups: number;
-  try {
-    regex = new RegExp(hint.pattern);
-    groups = new RegExp(`(?:${hint.pattern})|`).exec("")!.length - 1;
-  } catch {
-    return { error: "progressHint.pattern is not a valid regular expression." };
-  }
-  if (groups < 1 || groups > 2) {
+  const parts = hint.template.split(/(\{done\}|\{total\})/u);
+  const done = parts.filter((part) => part === "{done}").length;
+  const total = parts.filter((part) => part === "{total}").length;
+  if (done !== 1 || total > 1) {
     return {
       error:
-        "progressHint.pattern needs one or two capture groups: the count done, then the total.",
+        "progressHint.template needs `{done}` once and `{total}` at most once, e.g. `processed {done} of {total}`.",
     };
   }
-  if (groups === 1 && hint.total === undefined) {
-    return { error: "progressHint needs `total` when its pattern captures only the count." };
+  if (total === 0 && hint.total === undefined) {
+    return { error: "progressHint needs `total` when its template has no `{total}`." };
   }
-  return { regex, hint };
+  const number = hint.unit === "bytes" ? HINT_BYTES : HINT_NUMBER;
+  const source = parts
+    .map((part) =>
+      part === "{done}"
+        ? `(?<done>${number})`
+        : part === "{total}"
+          ? `(?<total>${number})`
+          : escapeTemplateText(part),
+    )
+    .join("");
+  return { regex: new RegExp(source, "u"), hint };
 }
 
 function hinted(
@@ -271,20 +326,16 @@ function hinted(
 ): Determinate | undefined {
   const unit = hint.unit ?? "items";
   const value = (text: string | undefined) =>
-    text === undefined
-      ? undefined
-      : unit === "bytes"
-        ? parseSize(text)
-        : Number(text.replaceAll(",", ""));
+    text === undefined ? undefined : unit === "bytes" ? parseSize(text) : parseLocaleNumber(text);
   for (
     let index = lines.length - 1;
     index >= lines.length - HINT_SCAN_LINES && index >= 0;
     index -= 1
   ) {
-    const match = regex.exec(lines[index]!.slice(-MAX_HINT_LINE_CHARS));
-    if (!match) continue;
-    const current = value(match[1]);
-    const total = match[2] === undefined ? hint.total : value(match[2]);
+    const groups = regex.exec(lines[index]!.slice(-MAX_HINT_LINE_CHARS))?.groups;
+    if (groups === undefined) continue;
+    const current = value(groups.done);
+    const total = groups.total === undefined ? hint.total : value(groups.total);
     if (!Number.isFinite(current) || !Number.isFinite(total)) return undefined;
     return counter(current!, total!, {
       unit,
@@ -292,6 +343,39 @@ function hinted(
     });
   }
   return undefined;
+}
+
+function bounded<V>(map: Map<string, V>): Map<string, V> {
+  while (map.size > MAX_REMEMBERED_ENTRIES) map.delete(map.keys().next().value!);
+  return map;
+}
+
+function remember(
+  lines: ReadonlyArray<string>,
+  previous: RememberedProgress = {},
+): RememberedProgress {
+  const collected = lastMatch(lines, PYTEST_COLLECTED);
+  const duration = lastMatch(lines, FFMPEG_DURATION);
+  const dockerSteps = new Map(previous.dockerSteps);
+  const pytestFailures = new Map(previous.pytestFailures);
+  for (const raw of lines) {
+    const line = raw.trim();
+    const step = BUILDKIT_STEP.exec(line);
+    const progress = step ? dockerStep(step[2]!, step[3]!, step[4]!) : undefined;
+    if (step && progress) dockerSteps.set(step[1]!, progress);
+    if (PYTEST_PERCENT.test(line)) {
+      const failed = pytestLineFailures(line);
+      if (failed > 0) pytestFailures.set(line, failed);
+    }
+  }
+  const pytestTotal = collected ? Number(collected[1]) : previous.pytestTotal;
+  const ffmpegSeconds = duration ? parseClock(duration[1]!) : previous.ffmpegSeconds;
+  return {
+    ...(pytestTotal === undefined ? {} : { pytestTotal }),
+    ...(ffmpegSeconds === undefined ? {} : { ffmpegSeconds }),
+    ...(dockerSteps.size > 0 ? { dockerSteps: bounded(dockerSteps) } : {}),
+    ...(pytestFailures.size > 0 ? { pytestFailures: bounded(pytestFailures) } : {}),
+  };
 }
 
 /** Specific formats are trusted on the first frame. */
@@ -341,21 +425,25 @@ export function parseCommandProgress(
   osc94?: Osc94Progress,
   hint?: CompiledCommandProgressHint,
 ): CommandProgressSample {
-  const lines = screenTail.split("\n").slice(-SCAN_LINES);
+  const all = screenTail.split("\n");
+  const remembered = remember(all, previous?.remembered);
+  const lines = all.slice(-SCAN_LINES);
   while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") lines.pop();
   const last = lines.at(-1)?.trim();
   const lastLine = last ? last.slice(0, MAX_LINE_CHARS) : undefined;
 
   if (osc94 !== undefined && osc94.state !== 0) {
     const fraction = osc94.state === 3 ? undefined : clampFraction(osc94.percent / 100);
-    return { progress: compact({ fraction, lastLine, recognizer: "osc94" }) };
+    return { progress: compact({ fraction, lastLine, recognizer: "osc94" }), remembered };
   }
   const fromHint = hint === undefined ? undefined : hinted(lines, hint);
-  if (fromHint) return { progress: compact({ ...fromHint, lastLine, recognizer: "hint" }) };
+  if (fromHint) {
+    return { progress: compact({ ...fromHint, lastLine, recognizer: "hint" }), remembered };
+  }
   for (const recognizer of RECOGNIZERS) {
-    const found = recognizer.parse(lines);
+    const found = recognizer.parse(lines, remembered);
     if (found) {
-      return { progress: compact({ ...found, lastLine, recognizer: recognizer.id }) };
+      return { progress: compact({ ...found, lastLine, recognizer: recognizer.id }), remembered };
     }
   }
   const generic = lastLine === undefined ? undefined : genericMatch(lastLine);
@@ -364,8 +452,12 @@ export function parseCommandProgress(
     const confirmed = prior?.key === generic.key && prior.value <= generic.value;
     const candidate = { key: generic.key, value: generic.value };
     return confirmed
-      ? { progress: compact({ ...generic.progress, lastLine, recognizer: "generic" }), candidate }
-      : { progress: compact({ lastLine }), candidate };
+      ? {
+          progress: compact({ ...generic.progress, lastLine, recognizer: "generic" }),
+          candidate,
+          remembered,
+        }
+      : { progress: compact({ lastLine }), candidate, remembered };
   }
-  return { progress: lastLine === undefined ? undefined : { lastLine } };
+  return { progress: lastLine === undefined ? undefined : { lastLine }, remembered };
 }

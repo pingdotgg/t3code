@@ -4496,9 +4496,9 @@ export type OrchestrationV2CommandProgress = typeof OrchestrationV2CommandProgre
 
 /** An agent's description of its background command's output, for output no recognizer reads. */
 export const OrchestrationV2CommandProgressHint = Schema.Struct({
-  pattern: Schema.String.annotate({
+  template: Schema.String.annotate({
     description:
-      "Regex for one output line: group 1 is the count done, group 2 the total, e.g. `processed (\\d+) of (\\d+)`.",
+      "One output line with `{done}` for the count and `{total}` for the total, e.g. `processed {done} of {total}`.",
   }),
   total: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))).annotate({
     description: "The total when the line prints only the count.",

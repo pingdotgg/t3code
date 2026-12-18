@@ -237,10 +237,14 @@ layer("CommandOutputHub", (it) => {
         const hub = yield* CommandOutputHub.CommandOutputHub;
         const threadId = yield* seedThread;
         // Claude settles a backgrounded call's row as soon as it returns its task id.
-        yield* writeCommandItem(threadId, { status: "completed", exitCode: 0 });
+        yield* writeCommandItem(threadId, {
+          status: "completed",
+          exitCode: 0,
+          output: "Command running in background with ID: b1.",
+        });
         yield* hub.finish({ threadId, itemId: ITEM_ID });
         const output = yield* subscribeFrames(threadId, "background");
-        assert.isTrue((yield* takeFrame(output)).running);
+        assert.deepInclude(yield* takeFrame(output), { text: "", running: true });
         const frames = yield* subscribeFrames(threadId, "progress");
         assert.deepEqual(yield* takeFrame(frames), {
           kind: "progress",
@@ -278,7 +282,7 @@ layer("CommandOutputHub", (it) => {
       const frames = yield* subscribeFrames(threadId, "progress");
       yield* takeFrame(frames);
       const hint = compileCommandProgressHint({
-        pattern: "processed (\\d+)",
+        template: "processed {done}",
         total: 1900,
         noun: "scans",
       });
