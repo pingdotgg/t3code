@@ -671,6 +671,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       readonly diffs: CheckpointDiffQuery.CheckpointDiffQuery["Service"];
       /** The git commands run since the last call, each as its subcommand and arguments. */
       readonly takeGitCommands: Effect.Effect<ReadonlyArray<ReadonlyArray<string>>>;
+      /** Whether capture config reads can be reused across turns in this Git environment. */
+      readonly captureConfigCacheEligible: (cwd: string) => Effect.Effect<boolean>;
     }) => Effect.Effect<A, E, R>,
   ) =>
     Effect.gen(function* () {
@@ -765,6 +767,29 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             Effect.map((result) => result.stdout.trim()),
             Effect.orDie,
           );
+        const captureConfigCacheEligible = (cwd: string) =>
+          Effect.gen(function* () {
+            const readVar = (name: string) =>
+              vcsProcess.run({
+                operation: "test.git",
+                command: "git",
+                cwd,
+                args: ["var", name],
+                allowNonZeroExit: true,
+              });
+            const [global, system] = yield* Effect.all([
+              readVar("GIT_CONFIG_GLOBAL"),
+              readVar("GIT_CONFIG_SYSTEM"),
+            ]);
+            if (global.exitCode !== 0 || (system.exitCode !== 0 && system.stderr.trim() !== "")) {
+              return false;
+            }
+            const sources = [
+              ...global.stdout.split("\n").filter(Boolean),
+              ...(system.exitCode === 0 ? system.stdout.split("\n").filter(Boolean) : []),
+            ];
+            return sources.every((file) => path.isAbsolute(file));
+          }).pipe(Effect.orDie);
         const write = (file: string, contents: string) =>
           fileSystem
             .makeDirectory(path.dirname(file), { recursive: true })
@@ -889,6 +914,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             gitCommands = [];
             return taken;
           }),
+          captureConfigCacheEligible,
         });
       }).pipe(Effect.provide(layer), Effect.scoped);
     });
@@ -914,7 +940,16 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         // Turn 1 kept the scope's index, so no read-tree or ls-files rebuilds it. diff-tree
         // lists where it differs from HEAD, cat-file checks its blobs survived gc, and the
         // second diff-tree checks no .gitattributes changed under it.
-        const stage = ["rev-parse", "log", "config", "diff-tree", "cat-file", "add"];
+        // Turn 1 also read the capture config; later turns reuse it when Git names its config files.
+        const configCacheEligible = yield* thread.captureConfigCacheEligible(root);
+        const stage = [
+          "rev-parse",
+          "log",
+          ...(configCacheEligible ? [] : ["config"]),
+          "diff-tree",
+          "cat-file",
+          "add",
+        ];
         const publish = ["log", "commit-tree", "update-ref"];
         const snapshot = [...stage, "write-tree", "diff-tree", ...publish];
 
