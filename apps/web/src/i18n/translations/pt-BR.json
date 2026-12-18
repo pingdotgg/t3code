@@ -12783,6 +12783,7 @@
   "df5572b5037fcc00": "Este link expirou",
   "b9c414af6d2a3ed0": "O proprietário parou de compartilhar esta thread.",
   "f6edcb17e2af24fe": "Seu nome",
+  "04251538afa1eaf4": "Proprietário",
   "f5506b73a24c8877": "Você",
   "9133aab202ae40be": ["Modelo: ", ["model"]],
   "d850daf1b6b2ef12": "Arquivos anexados",
@@ -23743,5 +23744,38 @@
   "0a29678f5952bd2d": "direito lateral painel diff alterações navegador redimensionar tamanho cada todas threads",
   "b782e83d7a9d58a7": "Usa uma única largura do painel direito em todas as threads. Quando desativado, cada thread mantém sua própria largura.",
   "73002d07c97d5cdf": "Redefinir a largura de painel compartilhada para o padrão",
-  "7617d40445b3d64c": "Usar a mesma largura do painel direito em todas as threads"
+  "7617d40445b3d64c": "Usar a mesma largura do painel direito em todas as threads",
+  "ecc1823f3b7b99dc": ["Conta do ", ["label"], " para ", ["owner"], " em ", ["host"]],
+  "371d90deafc56de4": ["Conta do ", ["label"], " para ", ["repository"], " em ", ["host"]],
+  "54603e12d94d2b7d": ["Conta do ", ["label"], " · ", ["environment"]],
+  "d9d03bb9f1e156ab": ["Conta do ", ["label"]],
+  "639231705b9eebf8": "O login escolhido não está mais conectado, então a conta padrão é usada.",
+  "cdea84304882e4b6": [
+    "O login usado para ler e escrever pull requests em ",
+    ["repository"],
+    ". Padrão segue o proprietário ",
+    ["owner"],
+    " nas configurações de Controle de versão."
+  ],
+  "a21254b9f28477f8": ["Conta do ", ["label"], " para ", ["repository"]],
+  "ee6b90e6f14ca6b5": ["Padrão (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "affaa9baf4210546": "Padrão",
+  "9074ac3bf0bf490a": [
+    "Este login não está mais conectado, então ",
+    { "i": 1, "v": "v" },
+    " usa a conta padrão."
+  ],
+  "4e1b110c75783939": "Remover substituição",
+  "8c55d525001ecbb6": "Proprietários de repositórios",
+  "4e15e440ba9dc3f5": "Repositórios",
+  "3835b3c7433ed636": [
+    ["variable"],
+    " está definido no servidor, então substitui esta escolha até ser removido."
+  ],
+  "aaa9c9ba42349d8f": ["Remover substituição de ", ["name"]],
+  "a53fb5c2c4ea1862": "Conta padrão",
+  "db7510b9fd01d062": "Substituições",
+  "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
+  "1c62629150f90c20": "Todos os repositórios deste proprietário",
+  "d474542c17ada902": "Adicionar substituição"
 }

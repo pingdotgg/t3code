@@ -94,7 +94,11 @@ const isDesktopWslDistroListError = Schema.is(DesktopWslDistroListError);
 export class DesktopWslEnvironment extends Context.Service<
   DesktopWslEnvironment,
   {
+    // The startup check, read synchronously: it decides which primary this launch runs.
     readonly isAvailable: Effect.Effect<boolean>;
+    // WSL can be uninstalled or installed while Desktop runs, and wsl.exe without WSL opens a
+    // Windows install prompt. Ask this, which never runs wsl.exe, before anything that does.
+    readonly recheckAvailability: Effect.Effect<boolean>;
     // UX-only best effort; health checks need probeDistros to distinguish failures from an empty installation.
     readonly listDistros: Effect.Effect<readonly WslDistro[]>;
     readonly probeDistros: Effect.Effect<readonly WslDistro[], DesktopWslDistroListError>;
@@ -1126,17 +1130,77 @@ const getUserHomeImpl = (
     Effect.orElseSucceed(() => Option.none<string>()),
   );
 
+const HKEY_LOCAL_MACHINE = -0x7ffffffe;
+const KEY_READ = 0x20019;
+const ERROR_SUCCESS = 0;
+
 // Store/MSI WSL registers WSLService and inbox WSL registers LxssManager; either key means installed.
-const WSL_SERVICE_KEYS = [
-  "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WSLService",
-  "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LxssManager",
+const WSL_SERVICE_SUBKEYS = [
+  "SYSTEM\\CurrentControlSet\\Services\\WSLService",
+  "SYSTEM\\CurrentControlSet\\Services\\LxssManager",
 ] as const;
-// Always present; when reg.exe cannot read it (e.g. "Prevent access to registry editing tools"),
+// Always present; when the Services root cannot be read (e.g. policy or permissions),
 // a failed service query says nothing about WSL, so fall back to trusting wsl.exe.
-const SERVICES_ROOT_KEY = "HKLM\\SYSTEM\\CurrentControlSet\\Services";
+const SERVICES_ROOT_SUBKEY = "SYSTEM\\CurrentControlSet\\Services";
+const WSL_SERVICE_KEYS = WSL_SERVICE_SUBKEYS.map((subKey) => `HKLM\\${subKey}`);
+const SERVICES_ROOT_KEY = `HKLM\\${SERVICES_ROOT_SUBKEY}`;
 const SERVICE_QUERY_TIMEOUT = Duration.seconds(5);
 
-const wslServiceRegistered = Effect.scoped(
+type KoffiModule = Pick<typeof import("koffi"), "load" | "out" | "pointer">;
+
+export type WslServiceRegistryReader = () => Promise<boolean>;
+
+export function makeWslServiceRegistryReader(
+  loadKoffi: () => Promise<KoffiModule>,
+): WslServiceRegistryReader {
+  const read = async () => {
+    const koffi = await loadKoffi();
+    const advapi32 = koffi.load("advapi32.dll");
+    const regOpenKeyExW = advapi32.func("__stdcall", "RegOpenKeyExW", "int32", [
+      "intptr_t",
+      "str16",
+      "uint32",
+      "uint32",
+      koffi.out(koffi.pointer("void *")),
+    ]);
+    const regCloseKey = advapi32.func("__stdcall", "RegCloseKey", "int32", ["void *"]);
+    const canOpenKey = async (subKey: string) => {
+      const handleOut: [unknown] = [null];
+      const status = await new Promise<number>((resolve, reject) => {
+        regOpenKeyExW.async(
+          HKEY_LOCAL_MACHINE,
+          subKey,
+          0,
+          KEY_READ,
+          handleOut,
+          (error: Error | null, code: number) => (error ? reject(error) : resolve(code)),
+        );
+      });
+      if (status !== ERROR_SUCCESS) return false;
+      regCloseKey(handleOut[0]);
+      return true;
+    };
+    if (!(await canOpenKey(SERVICES_ROOT_SUBKEY))) return true;
+    for (const subKey of WSL_SERVICE_SUBKEYS) {
+      if (await canOpenKey(subKey)) return true;
+    }
+    return false;
+  };
+  // The timeout can stop waiting, but it cannot cancel a native call. Bound outstanding reads.
+  let pending: Promise<boolean> | undefined;
+  return () =>
+    (pending ??= read().finally(() => {
+      pending = undefined;
+    }));
+}
+
+/** Reads the WSL service keys in-process; desktop main provides the koffi reader. */
+export const WslServiceRegistry = Context.Reference<WslServiceRegistryReader | undefined>(
+  "@t3tools/desktop/wsl/DesktopWslEnvironment/WslServiceRegistry",
+  { defaultValue: () => undefined },
+);
+
+const wslServiceRegisteredWithRegExe = Effect.scoped(
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const [rootReadable, ...servicesFound] = yield* Effect.forEach(
@@ -1165,6 +1229,23 @@ const wslServiceRegistered = Effect.scoped(
   Effect.map(Option.getOrElse(() => false)),
   Effect.orElseSucceed(() => false),
 );
+
+const wslServiceRegistered = Effect.gen(function* () {
+  const readRegistry = yield* WslServiceRegistry;
+  if (readRegistry !== undefined) {
+    const nativeResult = yield* Effect.tryPromise({
+      try: readRegistry,
+      catch: () => "RegistryReadFailed" as const,
+    }).pipe(
+      Effect.timeoutOption(SERVICE_QUERY_TIMEOUT),
+      Effect.orElseSucceed(() => Option.none<boolean>()),
+    );
+    if (Option.isSome(nativeResult)) {
+      return nativeResult.value;
+    }
+  }
+  return yield* wslServiceRegisteredWithRegExe;
+});
 
 export const makeIsAvailable = Effect.fn("DesktopWslEnvironment.makeIsAvailable")(function* (
   platform: NodeJS.Platform,
@@ -1195,6 +1276,8 @@ export const makeIsAvailable = Effect.fn("DesktopWslEnvironment.makeIsAvailable"
 
 export interface DesktopWslEnvironmentTestStub {
   readonly isAvailable?: boolean;
+  // Defaults to isAvailable.
+  readonly recheckAvailability?: () => boolean;
   readonly distros?: ReadonlyArray<WslDistro>;
   readonly distroListError?: DesktopWslDistroListError;
   readonly windowsToWslPath?: (distro: string | null, windowsPath: string) => Option.Option<string>;
@@ -1225,6 +1308,9 @@ export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
     DesktopWslEnvironment,
     DesktopWslEnvironment.of({
       isAvailable: Effect.succeed(stub.isAvailable ?? false),
+      recheckAvailability: Effect.sync(
+        () => stub.recheckAvailability?.() ?? stub.isAvailable ?? false,
+      ),
       listDistros: probeDistros.pipe(Effect.orElseSucceed(() => [])),
       probeDistros,
       preWarm: Effect.fn("DesktopWslEnvironment.preWarm")(function () {
@@ -1294,8 +1380,7 @@ export const layer = Layer.effect(
     ): Effect.Effect<A, E> =>
       effect.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-    // Cache availability so synchronous IPC bootstrap can read it without yielding to filesystem I/O.
-    const wslAvailable = yield* makeIsAvailable(environment.platform, windir).pipe(
+    const recheckAvailability = makeIsAvailable(environment.platform, windir).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(Path.Path, environment.path),
@@ -1305,7 +1390,8 @@ export const layer = Layer.effect(
       ),
       Effect.withSpan("desktop.wsl.isAvailable"),
     );
-    const isAvailable = Effect.succeed(wslAvailable);
+    // Cache availability so synchronous IPC bootstrap can read it without yielding to filesystem I/O.
+    const isAvailable = Effect.succeed(yield* recheckAvailability);
 
     const windowsToWslPath = (distro: string | null, windowsPath: string) =>
       provideSpawner(windowsToWslPathImpl(distro, windowsPath)).pipe(
@@ -1331,6 +1417,7 @@ export const layer = Layer.effect(
 
     return DesktopWslEnvironment.of({
       isAvailable,
+      recheckAvailability,
       listDistros: probeDistros.pipe(
         Effect.orElseSucceed(() => []),
         Effect.withSpan("desktop.wsl.listDistros"),
