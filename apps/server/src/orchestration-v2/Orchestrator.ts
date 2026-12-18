@@ -4243,8 +4243,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // The message's first steer effect recorded which runs were queued before it was sent; a
       // queued message that was promoted also stays behind only the runs queued before its own.
-      const firstSteer = firstSteers.get(message.id)?.request;
+      const firstSteerEffect = firstSteers.get(message.id);
+      const firstSteer = firstSteerEffect?.request;
       const steer = firstSteer?.type === "provider-turn.steer" ? firstSteer : undefined;
+      // The turn took a steer that was sent; its acceptance may still be on the way.
+      if (
+        steer?.settlesOnSend === true &&
+        (firstSteerEffect?.status === "running" || firstSteerEffect?.status === "succeeded")
+      ) {
+        continue;
+      }
       const afterRunOrdinal = Math.max(
         0,
         Math.min(
@@ -7813,6 +7821,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: providerThread.id,
         providerInstanceId: targetRun.providerInstanceId,
         // Stop or a restart can retire the steer before the provider is asked, with no other trace.
+        // The provider's read report settles it, or the sent steer where it reports none.
         unreadUntilConfirmed: isSteerableServerNotice(input),
       });
       yield* Ref.update(input.effects, (existing) => [
@@ -7828,6 +7837,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerTurnId: providerTurn.id,
             messageId: input.messageId,
             ...(steerCarriesSelection ? { modelSelection: input.modelSelection } : {}),
+            // Without read reports, the steer call returning is all that says the turn took it.
+            ...(isSteerableServerNotice(input) &&
+            session.providerSession.capabilities.turns.activeSteeringReportsReads !== true
+              ? { settlesOnSend: true as const }
+              : {}),
             steerFollowUpAfterRunOrdinal: Math.max(
               0,
               ...input.projection.runs.map((run) => run.ordinal),
@@ -9016,8 +9030,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (noticeKind === "command" ||
         (command.notification?.source.kind === "monitor" &&
           command.notification.source.pullRequest !== undefined));
-    const serverNotice =
-      command.restartContinuationOfRunId === undefined && isSteerableServerNotice(command);
     if (
       !freshContext &&
       // A steer follow-up was declined by the active turn; steering it again loses it.
@@ -9029,7 +9041,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (id) =>
               projection.subagents.find((task) => task.id === id)?.completionWake === "always",
           )
-        : noticeKind === "delegated_task" || goalNotice || serverNotice)
+        : noticeKind === "delegated_task" ||
+          goalNotice ||
+          (command.restartContinuationOfRunId === undefined && isSteerableServerNotice(command)))
     ) {
       const active = projection.runs.find((run) => run.status === "running");
       const providerThread = projection.providerThreads.find(
@@ -9055,9 +9069,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Option.isSome(session) &&
           session.value.providerSession.capabilities.turns.supportsActiveSteering &&
           session.value.providerSession.capabilities.turns.activeSteeringInterruptsTools !== true &&
-          // Only a provider that reports reads can show whether the turn took the notice.
-          (!serverNotice ||
-            session.value.providerSession.capabilities.turns.activeSteeringReportsReads === true) &&
           !(yield* stopReachedRun(command, command.threadId, active.id))
         ) {
           dispatchMode = { type: "steer_active", targetRunId: active.id };
@@ -18198,6 +18209,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const projection = yield* readNotificationAcceptance(command.threadId, command.messageId);
     const now = yield* DateTime.now;
+    // A provider that reports no reads took a steered server notice when its steer returned.
+    const sentNotice = yield* projectionStore
+      .getTurnItem({
+        threadId: command.threadId,
+        itemId: idAllocator.derive.userTurnItem({ messageId: command.messageId }),
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    if (
+      sentNotice?.type === "notification" &&
+      sentNotice.status === "pending" &&
+      sentNotice.source.kind === "system"
+    ) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        ...(sentNotice.runId === null ? {} : { runId: sentNotice.runId }),
+        ...(sentNotice.nodeId === null ? {} : { nodeId: sentNotice.nodeId }),
+        occurredAt: now,
+        payload: { ...sentNotice, status: "completed", completedAt: now, updatedAt: now },
+      });
+      return undefined;
+    }
     // A wake whose run ended before this acceptance landed, still unread, stays undelivered
     // so it is offered again; that run's end already passed the reopen of accepted wakes.
     const hostRunId = projection.messages[0]?.runId ?? null;

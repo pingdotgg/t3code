@@ -1011,27 +1011,34 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
+  const noReceiptStory = Story.make({
+    name: "launch-notice-no-receipts",
+    providers: {
+      codex: {
+        driver: "codex",
+        capabilities: { turns: { activeSteeringReportsReads: false } },
+      },
+    },
+  });
+
   it.effect(
-    "[#59277] a launch notice waits its turn on a provider that does not report steer reads",
+    "[#59277] a launch notice steered into a provider that reports no reads is delivered once",
     () => {
-      const noReceiptStory = Story.make({
-        name: "launch-notice-no-receipts",
-        providers: {
-          codex: {
-            driver: "codex",
-            capabilities: { turns: { activeSteeringReportsReads: false } },
-          },
-        },
-      });
       const t1 = Thread.ref("launch-notice-no-receipts");
       return noReceiptStory(
         Story.runningTurn(t1, "long task"),
         Story.when(launchNotice(t1)),
-        Story.runs(t1, ["running", "queued"]),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "launch-ended" }),
+        Story.succeed(Provider.steerTurn),
+        // The steer call returning is the delivery, so the notice does not stay unread.
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.turnItems.flatMap((item) => (item.type === "notification" ? [item.status] : [])),
+            ["completed"],
+          );
+        }),
         Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, "launch-ended"),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["completed", "completed"]),
+        Story.runs(t1, ["completed"]),
       );
     },
   );
@@ -1057,11 +1064,14 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
-  it.effect(
-    "[#59277] Stop holds an unread launch notice in the queue until the next message",
-    () => {
+  it.effect.each([
+    ["reports reads", story],
+    ["reports no reads", noReceiptStory],
+  ] as const)(
+    "[#59277] Stop holds an unsent launch notice until the next message (provider %s)",
+    ([, runStory]) => {
       const t1 = Thread.ref("launch-notice-stopped");
-      return story(
+      return runStory(
         Story.runningTurn(t1, "long task"),
         // An earlier steer the provider never answers keeps the notice's own steer from being sent.
         Story.when(Thread.steer(t1, "earlier")),

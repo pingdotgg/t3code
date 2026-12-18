@@ -1175,6 +1175,7 @@ function negotiatedCapabilities(
     turns: {
       ...base.turns,
       supportsActiveSteering: base.turns.supportsActiveSteering || steersWithPrompt,
+      activeSteeringReportsReads: steersWithPrompt,
     },
     tools: {
       ...base.tools,

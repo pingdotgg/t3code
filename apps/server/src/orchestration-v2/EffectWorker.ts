@@ -391,7 +391,13 @@ export const layerExecutor: Layer.Layer<
                       { messageIds: [effect.request.messageId] },
                     );
                     const message = projection.messages.find((row) => row.id === messageId);
-                    if (message?.delegatedCompletion === undefined) return;
+                    if (
+                      message === undefined ||
+                      (message.delegatedCompletion === undefined &&
+                        effect.request.settlesOnSend !== true)
+                    ) {
+                      return;
+                    }
                     yield* threads.dispatch({
                       type: "notification.delivery.accept",
                       commandId: CommandId.make(`command:mailbox-accepted:${effect.id}`),
