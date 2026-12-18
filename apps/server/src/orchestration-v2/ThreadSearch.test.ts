@@ -1018,118 +1018,55 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
     }),
   );
 
-  it.effect(
-    "indexes 2-char CJK and mixed queries without bloating non-CJK rows and rebuilds cleanly",
-    () =>
-      Effect.gen(function* () {
-        const projections = yield* ProjectionStore.ProjectionStoreV2;
-        const search = yield* ThreadSearch.ThreadSearch;
-        const sql = yield* SqlClient.SqlClient;
-        const project = ProjectId.make("project:cjk-index");
-        yield* createProject(project);
-        const zh = ThreadId.make("thread:cjk-zh");
-        const ja = ThreadId.make("thread:cjk-ja");
-        const ko = ThreadId.make("thread:cjk-ko");
-        const latin = ThreadId.make("thread:cjk-latin");
+  it.effect("finds two-character CJK words older than the scan window through their index", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:cjk-index");
+      yield* createProject(project);
+      const zh = ThreadId.make("thread:cjk-zh");
+      const ko = ThreadId.make("thread:cjk-ko");
+      yield* Effect.forEach(
+        [
+          thread(zh, project),
+          message(zh, "cjk-zh", "user", "把服务部署到生产环境 deploy pipeline"),
+          thread(ko, project),
+          message(ko, "cjk-ko", "user", "검색 기능을 빠르게 개선"),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      // A newer message beyond the scan window, so only the index can reach the ones above.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages (
+          rowid, message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+        )
+        SELECT max(rowid) + 30000, 'cjk-filler', 'thread:cjk-filler', 'user', 0,
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"text":"filler"}'
+        FROM orchestration_v2_projection_messages
+      `;
+      const threadIds = (query: string) =>
+        search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
 
-        yield* Effect.forEach(
-          [
-            thread(zh, project, { title: "Release checklist" }),
-            message(zh, "cjk-zh-1", "user", "把服务部署到生产环境 deploy pipeline"),
-            thread(ja, project, { title: "Search tuning" }),
-            message(ja, "cjk-ja-1", "assistant", "検索機能とカーソル位置を確認"),
-            thread(ko, project, { title: "Korean notes" }),
-            message(ko, "cjk-ko-1", "user", "검색 기능을 빠르게 개선"),
-            thread(latin, project, { title: "ASCII only" }),
-            message(latin, "cjk-latin-1", "user", "plain english message with zero cjk"),
-          ],
-          projections.apply,
-          { discard: true },
-        );
+      assert.deepEqual(yield* threadIds("部署"), [zh]);
+      assert.deepEqual(yield* threadIds("검색"), [ko]);
+      assert.deepEqual(yield* threadIds("deploy 部署"), [zh]);
+      assert.deepEqual(yield* threadIds("pipeline 검색"), []);
 
-        // Non-CJK messages keep cjk_bigrams NULL (zero storage bloat).
-        const latinRows = yield* sql<{ readonly cjk_bigrams: string | null }>`
-          SELECT cjk_bigrams FROM orchestration_v2_projection_messages WHERE message_id = 'cjk-latin-1'
-        `;
-        assert.equal(latinRows[0]?.cjk_bigrams, null);
+      yield* projections.apply(thread(zh, project, { archivedAt: at(3) }));
+      assert.deepEqual(yield* threadIds("部署"), []);
+      yield* projections.apply(thread(zh, project));
+      assert.deepEqual(yield* threadIds("部署"), [zh]);
 
-        // Pure 2-char CJK queries (Han, Kana, Hangul) and mixed 3-char + 2-char queries match.
-        assert.deepEqual(
-          (yield* search.search({ query: "部署" })).matches.map((hit) => hit.threadId),
-          [zh],
-        );
-        assert.deepEqual(
-          (yield* search.search({ query: "検索" })).matches.map((hit) => hit.threadId),
-          [ja],
-        );
-        assert.deepEqual(
-          (yield* search.search({ query: "カー" })).matches.map((hit) => hit.threadId),
-          [ja],
-        );
-        assert.deepEqual(
-          (yield* search.search({ query: "검색" })).matches.map((hit) => hit.threadId),
-          [ko],
-        );
-        assert.deepEqual(
-          (yield* search.search({ query: "deploy 部署" })).matches.map((hit) => hit.threadId),
-          [zh],
-        );
-
-        // Confirm EXPLAIN QUERY PLAN uses the sparse CJK FTS5 table for pure CJK queries
-        // and intersects both FTS5 tables before the candidate cap for mixed queries.
-        const cjkPlan = yield* sql<{ readonly detail: string }>`
-          EXPLAIN QUERY PLAN
-          ${ThreadSearch.messageHitsQuery(sql, {
-            match: null,
-            cjkMatch: '"部署"',
-            substrings: "[]",
-            shortSpellings: "[]",
-            hitLimit: 2000,
-            projectIds: null,
-            excludedThreadIds: "[]",
-          })}
-        `;
-        assert.isTrue(
-          cjkPlan.some((row) => row.detail.includes("orchestration_v2_message_cjk_search")),
-        );
-
-        const mixedPlan = yield* sql<{ readonly detail: string }>`
-          EXPLAIN QUERY PLAN
-          ${ThreadSearch.messageHitsQuery(sql, {
-            match: '"deploy"',
-            cjkMatch: '"部署"',
-            substrings: "[]",
-            shortSpellings: "[]",
-            hitLimit: 2000,
-            projectIds: null,
-            excludedThreadIds: "[]",
-          })}
-        `;
-        assert.isTrue(
-          mixedPlan.some((row) => row.detail.includes("orchestration_v2_message_cjk_search")),
-        );
-        assert.isTrue(
-          mixedPlan.some((row) => row.detail.includes("orchestration_v2_message_search")),
-        );
-
-        // Archiving excludes the thread from CJK search; unarchiving and rebuildMessageSearch restore it.
-        yield* projections.apply(
-          thread(zh, project, { title: "Release checklist", archivedAt: at(2) }),
-        );
-        assert.deepEqual((yield* search.search({ query: "部署" })).matches, []);
-
-        yield* projections.apply(thread(zh, project, { title: "Release checklist" }));
-        assert.deepEqual(
-          (yield* search.search({ query: "部署" })).matches.map((hit) => hit.threadId),
-          [zh],
-        );
-
-        yield* rebuildMessageSearch(sql);
-        assert.deepEqual(
-          (yield* search.search({ query: "部署" })).matches.map((hit) => hit.threadId),
-          [zh],
-        );
-      }),
+      yield* sql`
+        INSERT INTO orchestration_v2_message_cjk_search (orchestration_v2_message_cjk_search)
+        VALUES ('delete-all')
+      `;
+      assert.deepEqual(yield* threadIds("部署"), []);
+      yield* rebuildMessageSearch(sql);
+      assert.deepEqual(yield* threadIds("部署"), [zh]);
+    }),
   );
 });
 

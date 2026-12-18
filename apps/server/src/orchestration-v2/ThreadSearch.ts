@@ -426,6 +426,12 @@ export const olderSettledTitleCandidatesQuery = (
     ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
 `;
 
+const ftsRowids = (
+  sql: SqlClient.SqlClient,
+  table: "orchestration_v2_message_search" | "orchestration_v2_message_cjk_search",
+  match: string,
+) => sql`SELECT rowid FROM ${sql.literal(table)} WHERE ${sql.literal(table)} MATCH ${match}`;
+
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
 // Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without FTS5 trigrams, or for two-character CJK words, scan the same eligible messages;
@@ -442,7 +448,15 @@ export const messageHitsQuery = (
     excludedThreadIds,
   }: typeof SearchRequest.Encoded,
 ) => {
-  const indexed = match !== null || cjkMatch !== null;
+  const trigramHits =
+    match === null ? null : ftsRowids(sql, "orchestration_v2_message_search", match);
+  const cjkHits =
+    cjkMatch === null ? null : ftsRowids(sql, "orchestration_v2_message_cjk_search", cjkMatch);
+  // Intersect before the candidate cap, or newer hits on one token could hide older full matches.
+  const ftsHits =
+    trigramHits !== null && cjkHits !== null
+      ? sql`SELECT rowid FROM (${cjkHits} INTERSECT ${trigramHits})`
+      : (trigramHits ?? cjkHits);
   return sql`
     WITH eligible AS MATERIALIZED (
       SELECT threads.thread_id, threads.project_id
@@ -454,7 +468,7 @@ export const messageHitsQuery = (
         ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
     )${
-      !indexed
+      ftsHits === null
         ? sql`
           SELECT
             messages.message_id AS "messageId",
@@ -474,37 +488,9 @@ export const messageHitsQuery = (
         `
         : sql`,
           fts_hits AS (
-            ${
-              match !== null && cjkMatch !== null
-                ? sql`
-                  SELECT rowid FROM (
-                    SELECT orchestration_v2_message_cjk_search.rowid AS rowid
-                    FROM orchestration_v2_message_cjk_search
-                    WHERE orchestration_v2_message_cjk_search MATCH ${cjkMatch}
-                    INTERSECT
-                    SELECT orchestration_v2_message_search.rowid AS rowid
-                    FROM orchestration_v2_message_search
-                    WHERE orchestration_v2_message_search MATCH ${match}
-                  )
-                  ORDER BY rowid DESC
-                  LIMIT ${MESSAGE_CANDIDATE_LIMIT}
-                `
-                : cjkMatch !== null
-                  ? sql`
-                    SELECT orchestration_v2_message_cjk_search.rowid AS rowid
-                    FROM orchestration_v2_message_cjk_search
-                    WHERE orchestration_v2_message_cjk_search MATCH ${cjkMatch}
-                    ORDER BY orchestration_v2_message_cjk_search.rowid DESC
-                    LIMIT ${MESSAGE_CANDIDATE_LIMIT}
-                  `
-                  : sql`
-                    SELECT orchestration_v2_message_search.rowid AS rowid
-                    FROM orchestration_v2_message_search
-                    WHERE orchestration_v2_message_search MATCH ${match}
-                    ORDER BY orchestration_v2_message_search.rowid DESC
-                    LIMIT ${MESSAGE_CANDIDATE_LIMIT}
-                  `
-            }
+            ${ftsHits}
+            ORDER BY rowid DESC
+            LIMIT ${MESSAGE_CANDIDATE_LIMIT}
           )
           SELECT
             messages.message_id AS "messageId",
@@ -582,7 +568,7 @@ export const messageHitsQuery = (
       }
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
-    ORDER BY ${!indexed ? sql`messages.rowid` : sql`fts_hits.rowid`} DESC
+    ORDER BY ${ftsHits === null ? sql`messages.rowid` : sql`fts_hits.rowid`} DESC
     LIMIT ${hitLimit}
   `;
 };

@@ -306,9 +306,6 @@ const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
     : (row: string) => indexedMessageText(sql, `${row}.payload_json`);
 });
 
-const NON_ASCII_CJK_TEST =
-  /[\u3041-\u3096\u309d-\u309f\u30a1-\u30fa\u30fc-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
-
 const isCjkBigramCodePoint = (code: number) =>
   (code >= 0x3041 && code <= 0x3096) ||
   (code >= 0x309d && code <= 0x309f) ||
@@ -330,7 +327,6 @@ export const isCjkBigramToken = (token: string): boolean =>
  * or `null` when the text contains no adjacent CJK letter pair.
  */
 export const extractCjkBigrams = (text: string): string | null => {
-  if (!NON_ASCII_CJK_TEST.test(text)) return null;
   const normalized = text.normalize("NFC");
   const bigrams = new Set<string>();
   let prevIsCjk = false;
@@ -344,10 +340,8 @@ export const extractCjkBigrams = (text: string): string | null => {
   return bigrams.size > 0 ? [...bigrams].join(" ") : null;
 };
 
-const hasCjkSearchIndex = (sql: SqlClient.SqlClient) =>
-  sql`SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_cjk_search'`.pipe(
-    Effect.map((rows) => rows.length > 0),
-  );
+const hasTable = (sql: SqlClient.SqlClient, name: string) =>
+  sql`SELECT 1 FROM sqlite_master WHERE name = ${name}`.pipe(Effect.map((rows) => rows.length > 0));
 
 const dropMessageSearchTriggers = Effect.fn("MessageSearchIndex.dropTriggers")(function* (
   sql: SqlClient.SqlClient,
@@ -367,10 +361,8 @@ const dropMessageSearchTriggers = Effect.fn("MessageSearchIndex.dropTriggers")(f
 export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createTriggers")(
   function* (sql: SqlClient.SqlClient) {
     yield* dropMessageSearchTriggers(sql);
-    const hasTrigramIndex = yield* sql`
-      SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
-    `.pipe(Effect.map((rows) => rows.length > 0));
-    const hasCjkIndex = yield* hasCjkSearchIndex(sql);
+    const hasTrigramIndex = yield* hasTable(sql, "orchestration_v2_message_search");
+    const hasCjkIndex = yield* hasTable(sql, "orchestration_v2_message_cjk_search");
     if (hasTrigramIndex) {
       const text = yield* indexedText(sql);
       yield* sql`
@@ -556,12 +548,10 @@ export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recre
 export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(function* (
   sql: SqlClient.SqlClient,
 ) {
-  const index = yield* sql`
-    SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
-  `;
-  const hasCjkIndex = yield* hasCjkSearchIndex(sql);
-  if (index.length === 0 && !hasCjkIndex) return;
-  const text = index.length > 0 ? yield* indexedText(sql) : null;
+  const hasTrigramIndex = yield* hasTable(sql, "orchestration_v2_message_search");
+  const hasCjkIndex = yield* hasTable(sql, "orchestration_v2_message_cjk_search");
+  if (!hasTrigramIndex && !hasCjkIndex) return;
+  const text = hasTrigramIndex ? yield* indexedText(sql) : null;
   // One transaction: an interrupt between clear and refill would leave an
   // empty index that nothing repairs, since search only checks the table exists.
   yield* sql.withTransaction(
