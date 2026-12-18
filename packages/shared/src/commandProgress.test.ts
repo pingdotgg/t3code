@@ -570,10 +570,13 @@ describe("compileCommandProgressHint", () => {
     });
     const first = parseCommandProgress("processed 12", undefined, undefined, hint);
     const later = ["processed 12", "a", "b", "c", "d", "e"].join("\n");
-    expect(parseCommandProgress(later, first, undefined, hint).progress).toMatchObject({
-      current: 12,
-      total: 40,
-      recognizer: "hint",
-    });
+    const osc = parseCommandProgress(later, first, { state: 1, percent: 50 }, hint);
+    for (const previous of [first, osc]) {
+      expect(parseCommandProgress(later, previous, undefined, hint).progress).toMatchObject({
+        current: 12,
+        total: 40,
+        recognizer: "hint",
+      });
+    }
   });
 });

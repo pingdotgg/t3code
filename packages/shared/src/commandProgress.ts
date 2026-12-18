@@ -1049,7 +1049,14 @@ export function parseCommandProgress(
 
   if (osc94 !== undefined && osc94.state !== 0) {
     const fraction = osc94.state === 3 ? undefined : clampFraction(osc94.percent / 100);
-    return { progress: compact({ fraction, lastLine, recognizer: "osc94" }), remembered };
+    // A passing terminal report must not cost the hint the reading it kept.
+    const kept =
+      hint !== undefined && previous?.hinted?.hint === hint ? previous.hinted : undefined;
+    return {
+      progress: compact({ fraction, lastLine, recognizer: "osc94" }),
+      ...(kept === undefined ? {} : { hinted: kept }),
+      remembered,
+    };
   }
   const fromHint =
     hint === undefined
