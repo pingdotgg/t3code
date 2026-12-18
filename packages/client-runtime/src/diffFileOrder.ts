@@ -114,6 +114,8 @@ const IMPORT_SPECIFIER = new RegExp(
   String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
   "g",
 );
+// `//`, a JSDoc `*` line, or a `/*` comment left open to the next line.
+const COMMENT_LINE = /^\s*(?:\/\/|\*(?!\/)|\/\*(?!.*\*\/))/;
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 
@@ -127,7 +129,7 @@ function importedPaths(
   const imported = new Set<string>();
   const scan = (line: string) => {
     if (!line.includes('"') && !line.includes("'")) return;
-    if (line.trimStart().startsWith("//")) return;
+    if (COMMENT_LINE.test(line)) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
