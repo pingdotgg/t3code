@@ -516,6 +516,10 @@
       "types": "./src/state/workspace.ts",
       "default": "./src/state/workspace.ts"
     },
+    "./thread-group-editor": {
+      "types": "./src/threadGroupEditor.ts",
+      "default": "./src/threadGroupEditor.ts"
+    },
     "./state/thread-groups": {
       "types": "./src/state/threadGroups.ts",
       "default": "./src/state/threadGroups.ts"
@@ -842,9 +846,11 @@
     "@t3tools/source-control-definitions": "workspace:*",
     "@zip.js/zip.js": "2.25.0",
     "effect": "catalog:",
+    "emoji-regex": "10.6.0",
     "emojibase-data": "18.0.0",
     "gt-i18n": "12.0.0-samsara.21",
     "jszip": "3.10.1",
+    "lucide": "0.564.0",
     "three": "0.180.0",
     "unbash": "^5.0.0"
   },

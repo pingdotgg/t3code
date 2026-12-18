@@ -4,6 +4,7 @@ import { createStackNavigator } from "nitro-ui-navigation";
 import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../features/browser/LocalPreviewScreen.tsx";
 import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx";
+import { ThreadGroupEditSheet } from "../features/home/ThreadGroupEditSheet.tsx";
 import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.tsx";
 import { ThreadProjectFilterScreen } from "../features/home/ThreadProjectFilterScreen.tsx";
 import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
@@ -332,6 +333,11 @@ export function detailScreens(m: MessageResolver) {
         name="NativeChildWork"
         component={NativeChildWorkSheet}
         options={{ title: m(msg("Subagent work")) }}
+      />
+      <DetailStack.Screen
+        name="ThreadGroupEdit"
+        component={ThreadGroupEditSheet}
+        options={{ title: m(msg("Edit group")) }}
       />
       <DetailStack.Screen
         name="ThreadArrangement"

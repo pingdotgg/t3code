@@ -3,6 +3,7 @@ import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
   OrchestrationMessageContext,
+  type RunId,
 } from "@t3tools/contracts";
 import {
   collectComposerContextReferences,
@@ -13,6 +14,7 @@ import * as Schema from "effect/Schema";
 
 import { t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
 /**
  * apps/mobile's composer drafts: each composer's unsent text and the context records its mention
@@ -197,6 +199,14 @@ export function moveComposerDraft(from: string, to: string): void {
   clearComposerDraft(from);
 }
 
+// A removed environment's drafts go with it, its threads' and their queued edits'.
+clearWhenEnvironmentRemoved(async (environmentId) => {
+  await load();
+  for (const key of Object.keys(appAtomRegistry.get(state).drafts)) {
+    if (key.startsWith(`${environmentId}:`)) clearComposerDraft(key);
+  }
+});
+
 /** Puts a failed send's text and records back ahead of any text and records added since. */
 export function restoreComposerDraft(
   key: string,
@@ -239,4 +249,21 @@ export function keepFullHistoryAtom(key: string) {
 
 export function setKeepFullHistory(key: string, keep: boolean): void {
   appAtomRegistry.set(keepFullHistoryFamily(key), keep);
+}
+
+const sentOverSuggestionFamily = Atom.family((_key: string) =>
+  Atom.make<RunId | null>(null).pipe(Atom.keepAlive),
+);
+
+/**
+ * The run whose suggestion showed when the thread's last message went out. The thread looks idle
+ * until its new run arrives, so that run's suggestion stays hidden, also in a composer mounted
+ * meanwhile.
+ */
+export function sentOverSuggestionAtom(key: string) {
+  return sentOverSuggestionFamily(key);
+}
+
+export function setSentOverSuggestion(key: string, runId: RunId | null): void {
+  appAtomRegistry.set(sentOverSuggestionFamily(key), runId);
 }

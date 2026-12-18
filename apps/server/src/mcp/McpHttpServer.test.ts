@@ -1563,16 +1563,25 @@ it.effect(
 );
 
 // Claude retries an MCP request after 5 seconds and gives up on the server after 30.
-it.effect("admits an MCP request while the thread's forge lookup has not answered", () =>
+it.effect("waits on a thread's unanswered forge lookup once, not once per MCP request", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const lookupStarted = yield* Deferred.make<void>();
+      const firstAnswer = yield* Deferred.make<boolean>();
+      let lookups = 0;
       const registryContext = yield* Layer.build(layerSessionRegistry);
       const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
       // A `gh auth token` stuck on the secret service never hands back an answer in time.
       const supportContext = yield* Layer.build(
         makeLayerPullRequestsSupport("t3-mcp-pr-hung-", () =>
-          Deferred.succeed(lookupStarted, undefined).pipe(Effect.andThen(Effect.never)),
+          Effect.suspend(() => {
+            lookups += 1;
+            return lookups === 1
+              ? Deferred.succeed(lookupStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(firstAnswer)),
+                )
+              : Effect.succeed(false);
+          }),
         ),
       );
       const eventSink = Context.get(supportContext, EventSink.EventSinkV2);
@@ -1584,7 +1593,7 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
         capabilities: new Set(["pull-requests"]),
         subagent: false,
       });
-      const hungForgeToken = issued.config.authorizationHeader.slice("Bearer ".length);
+      const token = issued.config.authorizationHeader.slice("Bearer ".length);
       const serverLayer = McpHttpServer.layerMcpTransport(
         McpHttpServer.layerPullRequestsToolkit,
       ).pipe(
@@ -1595,12 +1604,13 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
         Layer.build,
       );
       const httpClient = yield* HttpClient.HttpClient;
+      const headers = {
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${token}`,
+      };
       const initialize = yield* httpClient
         .post("/mcp", {
-          headers: {
-            accept: "application/json, text/event-stream",
-            authorization: `Bearer ${hungForgeToken}`,
-          },
+          headers,
           body: HttpBody.text(
             `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
             "application/json",
@@ -1609,8 +1619,42 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
         .pipe(Effect.forkChild);
       yield* Deferred.await(lookupStarted);
       yield* TestClock.adjust("1 second");
-      const response = yield* Fiber.join(initialize);
-      expect(response.status).toBe(200);
+      const initialized = yield* Fiber.join(initialize);
+      expect(initialized.status).toBe(200);
+      const listTools = httpClient
+        .post("/mcp", {
+          headers: {
+            ...headers,
+            "mcp-session-id": initialized.headers["mcp-session-id"]!,
+            "mcp-protocol-version": "2025-06-18",
+          },
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+            "application/json",
+          ),
+        })
+        .pipe(
+          Effect.flatMap((response) => response.json),
+          Effect.map((body) =>
+            (
+              body as {
+                readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
+              }
+            ).result.tools.map((tool) => tool.name),
+          ),
+        );
+
+      // The handshake's next request answers at once, with forge tools listed, while the
+      // lookup is still out.
+      expect(yield* listTools).toContain("pull_request_read");
+      expect(lookups).toBe(1);
+
+      // Once the cached answer expires, a new lookup gets its own wait.
+      yield* Deferred.succeed(firstAnswer, true);
+      yield* TestClock.adjust("1 millis");
+      yield* TestClock.adjust("61 seconds");
+      expect(yield* listTools).not.toContain("pull_request_read");
+      expect(lookups).toBe(2);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

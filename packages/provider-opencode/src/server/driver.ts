@@ -809,6 +809,17 @@ export const OpenCodeDriver: ProviderDriver<
       checkProvider,
       checkUsageLimits,
       recoverUsageOnInterval: true,
+      // Starts no OpenCode 2 server only to reread limits: they refresh while a session keeps
+      // one up, and whenever the Usage page asks.
+      refreshUsageOnInterval: Effect.gen(function* () {
+        const runtime = yield* runtimeProbe.lastSuccess;
+        const server =
+          Option.isSome(runtime) &&
+          runtime.value.generation === "v2" &&
+          runtime.value.version !== unsupportedUsageVersion;
+        if (server && !(yield* openCode2Server.isRunning)) return undefined;
+        return yield* checkUsageLimits;
+      }),
       awaitEnrichmentOnRefresh: true,
       enrichSnapshot: Effect.fn("enrichSnapshot")(function ({
         settings,

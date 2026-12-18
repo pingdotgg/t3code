@@ -34,6 +34,7 @@ import {
 } from "../threadPopoutStore";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
+import { QuitHoldOverlay } from "./QuitHoldOverlay";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -172,6 +173,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
           </PortalContainerContext>
         </OwnerWindowContext>
       </RouterContextProvider>
+      <QuitHoldOverlay />
     </div>,
     popout.chat,
   );
