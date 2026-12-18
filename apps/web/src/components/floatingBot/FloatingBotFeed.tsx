@@ -696,7 +696,7 @@ function FloatingBotAssistantBubble({
             meta={bubble.botMessage}
             expanded={inspectorOpen}
             onToggle={() => setInspectorOpen((open) => !open)}
-            className="mt-0.5 -ml-0.5"
+            className="-ml-0.5"
           />
         ) : null}
         <div className="min-w-0 flex-1">
@@ -747,9 +747,9 @@ function FloatingBotWorkingBubble() {
       className="floating-bot-glass-island self-start rounded-full px-3 py-2 text-muted-foreground"
     >
       <span className="relative flex gap-1">
-        <span className="size-1.5 rounded-full bg-current opacity-35" />
-        <span className="size-1.5 rounded-full bg-current opacity-35" />
-        <span className="size-1.5 rounded-full bg-current opacity-35" />
+        <span className="size-1.5 rounded-full bg-current opacity-50" />
+        <span className="size-1.5 rounded-full bg-current opacity-50" />
+        <span className="size-1.5 rounded-full bg-current opacity-50" />
         <span className="absolute top-0 left-0 size-1.5 rounded-full bg-foreground motion-safe:animate-floating-bot-working" />
       </span>
     </div>
