@@ -177,6 +177,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         email: string | undefined;
       }
     | undefined;
+  // agy saves the access token it refreshes into the copy. Keep it in memory, never on disk, so
+  // the next read skips another refresh until the instance's sign-in changes.
+  let refreshed: { token: string; fingerprint: string; text: string } | undefined;
 
   // Older builds left a copy in the persistent usage home.
   const removeOldCopy = fs
@@ -223,6 +226,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     yield* fs.chmod(copy, 0o600);
     if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
     const stored = yield* tokenIdentity(copy);
+    if (refreshed?.token === token && refreshed.fingerprint === stored.fingerprint) {
+      yield* fs.writeFileString(copy, refreshed.text);
+    }
     const env = antigravityUsageEnvironment(platform, input.environment, usageHome, caBundlePath);
     const args = ["--log-file", logFile, "usage", "--json"];
     const resolved = yield* resolveSpawnCommand(executable.executablePath, args, { env });
@@ -254,6 +260,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return yield* Effect.fail("credentialChanged" as const);
     }
     if (Number(exitCode) === 0) {
+      const text = yield* fs.readFileString(copy).pipe(Effect.orElseSucceed(() => undefined));
+      refreshed = text ? { token, fingerprint: stored.fingerprint, text } : undefined;
       const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
       if (!limits.windows.length) return limits;
 
