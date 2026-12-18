@@ -785,9 +785,18 @@ describe("extractTerminalLinks", () => {
     ["\t", "C:/Program Files/Go/src/runtime/panic.go:770", " +0x132"],
   ])("opens the Go stack frame %j%s%s at its line", (prefix, frame, suffix) => {
     const links = extractTerminalLinks(`${prefix}${frame}${suffix}`, "/tmp/my app/cmd/server");
-    expect(links).toEqual([
-      { kind: "path", text: frame, start: prefix.length, end: prefix.length + frame.length },
+    expect(links.map(({ text, start, end }) => ({ text, start, end }))).toEqual([
+      { text: frame, start: prefix.length, end: prefix.length + frame.length },
     ]);
+  });
+
+  it.each([
+    ["    /tmp/old.go -> /tmp/new.go:7", ["/tmp/old.go", "/tmp/new.go:7"]],
+    ["    /tmp/a.go /tmp/b.go:7", ["/tmp/a.go", "/tmp/b.go:7"]],
+  ])("keeps the paths inside the Go frame candidate %j as fallbacks", (line, inner) => {
+    expect(
+      extractTerminalLinks(line).map((link) => (link.inner ?? []).map((path) => path.text)),
+    ).toEqual([inner]);
   });
 
   it.each([

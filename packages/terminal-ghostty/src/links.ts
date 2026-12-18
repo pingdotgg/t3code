@@ -53,7 +53,7 @@ const NODE_FRAME_PATTERN = new RegExp(
   "du",
 );
 // Go prints each stack frame as a tab, an absolute path with its line and maybe a `+0x1d` offset.
-const GO_FRAME_PATTERN = /^\s+((?:\/(?!\/)|[A-Za-z]:\/)[^:]+\.go:\d+)(?: \+0x[0-9a-f]+)?$/du;
+const GO_FRAME_PATTERN = /(?<=^\s+)(?:\/(?!\/)|[A-Za-z]:\/)[^:]+\.go:\d+(?=(?: \+0x[0-9a-f]+)?$)/u;
 // The zero width (non-)joiner a word may hold between letters, as Persian `گزارش‌ها` does.
 const JOINER = /(?<=[\p{L}\p{M}])[\u200C\u200D](?=[\p{L}\p{M}])/u.source;
 // A bare path keeps ’ between letters or digits, as in `docs/team’s-notes.md`.
@@ -580,8 +580,7 @@ export function extractTerminalLinks(
   continues = false,
 ): TerminalLinkMatch[] {
   const frame = continues ? undefined : NODE_FRAME_PATTERN.exec(line)?.indices;
-  const goFrame = continues || frame ? undefined : GO_FRAME_PATTERN.exec(line)?.indices;
-  const location = frame?.[1] ?? frame?.[2] ?? goFrame?.[1];
+  const location = frame?.[1] ?? frame?.[2];
   if (location && !line.startsWith("file:", location[0])) {
     const [start, end] = location;
     return [{ kind: "path", text: line.slice(start, end), start, end }];
@@ -626,12 +625,16 @@ export function extractTerminalLinks(
   const isPath = (match: TerminalLinkMatch) =>
     !nonPathRanges.some((range) => overlaps(match, range)) &&
     !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
-  const tsc = TSC_SPACED_LOCATION_PATTERN.exec(line) ?? TSC_SUMMARY_LOCATION_PATTERN.exec(line);
+  const spaced =
+    TSC_SPACED_LOCATION_PATTERN.exec(line) ??
+    TSC_SUMMARY_LOCATION_PATTERN.exec(line) ??
+    (continues ? null : GO_FRAME_PATTERN.exec(line));
   const quoted = quotedPathCandidates(line);
-  // Any space in a tsc path may instead separate a build prefix, so its bare paths stay fallbacks.
+  // Any space in a tsc path or Go frame may instead separate a build prefix or other paths, so
+  // its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
-    match.start === tsc?.index || QUOTED_PROSE_PATTERN.test(match.text);
-  const delimitedMatches = collectMatches(line, "path", tsc ? [tsc, ...quoted] : quoted, [
+    match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
+  const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
     ...promptMatches,
     ...urlMatches,
   ]).filter((match) => !mayIncludeProse(match) || isPath(match));
