@@ -301,7 +301,11 @@ export function LinkEnvironmentDialog({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [reverseFrom, setReverseFrom] = useState<EnvironmentId | null>(null);
+  const [manualBack, setManualBack] = useState<{
+    readonly from: EnvironmentId;
+    readonly expected: NonNullable<LinkEnvironmentPrefill["expected"]>;
+  } | null>(null);
+  const reverseFrom = manualBack?.from ?? null;
   const environmentId = reverseFrom ?? initialEnvironmentId;
   const prefill = reverseFrom === null ? initialPrefill : undefined;
   // Named in the title: from the map, nothing else on screen says which machine is linking.
@@ -372,9 +376,11 @@ export function LinkEnvironmentDialog({
   const expected =
     machine !== null && (!needsAddress || reverseFrom !== null)
       ? machine
-      : prefilledAddress
-        ? prefill?.expected
-        : undefined;
+      : manualBack !== null && selected === manualBack.expected.environmentId
+        ? manualBack.expected
+        : prefilledAddress
+          ? prefill?.expected
+          : undefined;
   const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
@@ -441,7 +447,7 @@ export function LinkEnvironmentDialog({
   const handleOpenChange = (next: boolean) => {
     onOpenChange(next);
     if (!next) {
-      setReverseFrom(null);
+      setManualBack(null);
       resetTarget(initialPrefill);
       setAccess("approval-required");
     }
@@ -558,7 +564,13 @@ export function LinkEnvironmentDialog({
       });
       if (shouldLinkBack && linkBack.automaticSource === null) {
         // A typed address needs a pasted code. Keep the first link even if the user cancels here.
-        setReverseFrom(targetId);
+        setManualBack({
+          from: targetId,
+          expected: {
+            environmentId: initialEnvironmentId,
+            label: source?.label ?? initialEnvironmentId,
+          },
+        });
         resetTarget({ choice: initialEnvironmentId });
         return;
       }

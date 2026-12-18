@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   link: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
   pairThrough: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
   through: { allowed: false },
+  discovery: { showReturnTarget: true },
   mint: vi.fn(),
 }));
 
@@ -49,7 +50,12 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
         permissionAtom: () => (mocks.through.allowed ? allowed : denied),
       },
     },
-    useLinkableMachines: ((id: string) => [machine(id === "mac" ? "vm" : "mac")]) as never,
+    useLinkableMachines: ((id: string) =>
+      id === "mac"
+        ? [machine("vm")]
+        : mocks.discovery.showReturnTarget
+          ? [machine("mac")]
+          : []) as never,
     useLinkThroughRoutes: (() => new Map()) as never,
     useLinkBackOffers: ((id: string) => ({
       automaticSource: null,
@@ -97,6 +103,7 @@ function renderDialog(prefill: Partial<LinkEnvironmentPrefill> = {}, environment
     }),
   );
   mocks.through.allowed = prefill.through !== undefined;
+  mocks.discovery.showReturnTarget = true;
   return render(
     <AppAtomRegistryProvider>
       <LinkEnvironmentDialog
@@ -118,35 +125,44 @@ const linkInput = () =>
   (mocks.link.mock.calls[0]![0] as { readonly input: Record<string, unknown> }).input;
 
 describe("LinkEnvironmentDialog", () => {
-  it("keeps the first link and asks for the return address before sending a second code", async () => {
-    await using _screen = await renderDialog({ choice: vmId, address: "" });
-    mocks.link.mockResolvedValueOnce(
-      AsyncResult.success({ environmentId: vmId, label: "Workstation" }),
-    );
-    const link = page.getByRole("button", { name: "Link", exact: true });
-    const address = page.getByPlaceholder("https://box.example.ts.net");
-    await userEvent.click(page.getByRole("checkbox"));
-    await userEvent.click(link);
-    await expect.element(address).toBeVisible();
-    expect(mocks.mint).toHaveBeenCalledOnce();
-    expect(mocks.mint).toHaveBeenCalledWith(vmId, "approval-required");
-    expect(mocks.link).toHaveBeenCalledOnce();
-    await userEvent.fill(address, "https://studio.example.com");
-    await userEvent.fill(page.getByPlaceholder("Paste the code"), "RETURN");
-    await userEvent.click(link);
-    await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledTimes(2));
-    expect(mocks.link.mock.calls[1]![0]).toEqual({
-      environmentId: vmId,
-      input: {
-        url: "https://studio.example.com",
-        expectedEnvironmentId: sourceId,
-        expectedLabel: "Studio",
-        pairingCode: "RETURN",
-        access: "approval-required",
-      },
-    });
-    expect(mocks.mint).toHaveBeenCalledOnce();
-  });
+  it.each([true, false])(
+    "keeps the first link and names the return target (discoverable: %s)",
+    async (showReturnTarget) => {
+      await using _screen = await renderDialog({ choice: vmId, address: "" });
+      mocks.link.mockResolvedValueOnce(
+        AsyncResult.success({ environmentId: vmId, label: "Workstation" }),
+      );
+      const link = page.getByRole("button", { name: "Link", exact: true });
+      const address = page.getByPlaceholder("https://box.example.ts.net");
+      await userEvent.click(page.getByRole("checkbox"));
+      await userEvent.click(link);
+      await expect.element(address).toBeVisible();
+      expect(mocks.mint).toHaveBeenCalledOnce();
+      expect(mocks.mint).toHaveBeenCalledWith(vmId, "approval-required");
+      expect(mocks.link).toHaveBeenCalledOnce();
+      mocks.discovery.showReturnTarget = showReturnTarget;
+      await userEvent.fill(address, "https://studio.example.com");
+      await userEvent.fill(
+        page.getByPlaceholder(
+          showReturnTarget ? "Paste the code" : "From Sharing & access there, or t3 pair",
+        ),
+        "RETURN",
+      );
+      await userEvent.click(link);
+      await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledTimes(2));
+      expect(mocks.link.mock.calls[1]![0]).toEqual({
+        environmentId: vmId,
+        input: {
+          url: "https://studio.example.com",
+          expectedEnvironmentId: sourceId,
+          expectedLabel: showReturnTarget ? "Studio" : "mac",
+          pairingCode: "RETURN",
+          access: "approval-required",
+        },
+      });
+      expect(mocks.mint).toHaveBeenCalledOnce();
+    },
+  );
 
   it("links a picked machine at a typed address without naming it", async () => {
     await using _screen = await renderDialog({ choice: sourceId, address: "" }, vmId);
