@@ -8,10 +8,12 @@ import {
   fleetEnvironmentNodeId,
   FLEET_STACK_SHOWN_MAX,
   fleetLinkAction,
+  fleetLinkBackOffered,
   fleetLinkOffer,
   fleetNameMatches,
   fleetSearch,
   fleetStacks,
+  isLinkEdge,
   isRouteEdge,
   layoutFleetGraph,
   type FleetConnectMachineInput,
@@ -340,6 +342,19 @@ describe("fleetLinkOffer", () => {
         environment("mbp", [own]),
       ]),
     ).toMatchObject(["through-link", { addresses: ["https://vm.lan"], saved: true }]);
+  });
+});
+
+describe("fleetLinkBackOffered", () => {
+  it("offers the link back with no address another machine can use: the dialog asks for one", () => {
+    for (const hasLinkAddress of [true, false]) {
+      const graph = build([
+        environment("a", [link("b")], { hasLinkAddress }),
+        environment("b", "loaded"),
+      ]);
+      const edge = graph.edges.filter(isLinkEdge)[0];
+      expect(edge !== undefined && fleetLinkBackOffered(graph, edge)).toBe(true);
+    }
   });
 });
 

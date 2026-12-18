@@ -10,7 +10,7 @@ import {
   resolveEnvironmentMachineKind,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 
 import {
@@ -105,10 +105,17 @@ export interface LinkableMachine {
   readonly urls: ReadonlyArray<string>;
 }
 
-/** A loopback address names whichever machine opens it: the linking server, not this one. */
-const isLoopbackUrl = (url: string) => {
-  const hostname = parsedUrl(url)?.hostname;
-  return hostname !== undefined && isLocalLoopbackHost(hostname);
+/**
+ * Whether another machine can link to `url`. A loopback address names whichever machine opens
+ * it: the linking server, not this one. The linking server sends credentials over plain http
+ * only to a Tailscale address, and refuses any other.
+ */
+export const isPeerLinkUrl = (url: string) => {
+  const parsed = parsedUrl(url);
+  if (parsed === undefined || isLocalLoopbackHost(parsed.hostname)) return false;
+  return (
+    parsed.protocol === "https:" || (parsed.protocol === "http:" && isTailnetHost(parsed.hostname))
+  );
 };
 
 /**
@@ -154,7 +161,7 @@ export function linkableMachines(input: {
             ...routes,
             ...(connect === undefined ? [] : [connect.httpBaseUrl]),
           ]),
-        ].filter((url) => !isLoopbackUrl(url)),
+        ].filter(isPeerLinkUrl),
       };
     });
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
@@ -176,7 +183,7 @@ export function linkableMachines(input: {
         connectOnly: true,
         linked: linkedIds.has(environment.environmentId),
         saved: null,
-        urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
+        urls: [environment.endpoint.httpBaseUrl].filter(isPeerLinkUrl),
       };
     });
   return [...saved, ...connectOnly];

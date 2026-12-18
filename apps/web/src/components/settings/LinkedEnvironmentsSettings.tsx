@@ -500,9 +500,9 @@ export function LinkEnvironmentDialog({
               input: {
                 url,
                 ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-                // A typed address links alone: only this app's own addresses, or the machine the
-                // dialog opened for at its address, name a machine.
-                ...(machine !== null && !needsAddress
+                // A typed address links alone unless it is for a picked machine, or the machine the
+                // dialog opened for at its address: those must answer as that machine.
+                ...(machine !== null
                   ? { expectedEnvironmentId: machine.environmentId, expectedLabel: machine.label }
                   : prefilledExpected !== null
                     ? {

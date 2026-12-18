@@ -10,7 +10,7 @@ import * as Result from "effect/Result";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import type { LinkableMachine } from "./linkRequest.ts";
+import { isPeerLinkUrl, type LinkableMachine } from "./linkRequest.ts";
 
 /** Pairings a batch opens at once, so a fleet is not signed in to all at the same moment. */
 const LINK_BATCH_CONCURRENCY = 4;
@@ -125,7 +125,7 @@ export const linkBackOffer = (input: {
   if (!target.offersLinks) return { kind: "blocked", reason: "target_links_off" };
   if (!target.writable) return { kind: "blocked", reason: "target_no_access" };
   if (!source.writable) return { kind: "blocked", reason: "source_no_access" };
-  if (source.urls.length === 0) return { kind: "blocked", reason: "source_no_address" };
+  if (!source.urls.some(isPeerLinkUrl)) return { kind: "blocked", reason: "source_no_address" };
   // Unknown or already there: offering it could replace a working token.
   if (
     target.links === null ||

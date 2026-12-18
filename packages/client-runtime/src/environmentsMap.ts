@@ -327,7 +327,8 @@ export const worseLinkHealth = (left: PeerLinkHealth, right: PeerLinkHealth) =>
 
 /**
  * Whether the map offers to link a one-way link's target back to its source: the same rule
- * the link dialogs use, read from what the map knows of the two machines.
+ * the link dialogs use, read from what the map knows of the two machines. The map opens the
+ * link dialog, which asks for an address when the client has none another machine can use.
  */
 export function fleetLinkBackOffered(graph: FleetGraph, edge: FleetLinkEdge): boolean {
   const source = graph.nodes.find((node) => node.id === edge.from);
@@ -338,7 +339,7 @@ export function fleetLinkBackOffered(graph: FleetGraph, edge: FleetLinkEdge): bo
       environmentId: source.environmentId,
       connected: source.phase === "connected",
       writable: source.canWriteAccess,
-      urls: source.hasLinkAddress ? [""] : [],
+      urls: [],
     },
     target: {
       connected: target.phase === "connected",
@@ -353,7 +354,9 @@ export function fleetLinkBackOffered(graph: FleetGraph, edge: FleetLinkEdge): bo
           : null,
     },
   });
-  return offer.kind === "offered";
+  return (
+    offer.kind === "offered" || (offer.kind === "blocked" && offer.reason === "source_no_address")
+  );
 }
 
 /**

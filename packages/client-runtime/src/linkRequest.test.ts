@@ -150,10 +150,16 @@ const discovered = (
 describe("linkableMachines", () => {
   it("lists the other machines with reported addresses before saved ones, once each", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
-    // A loopback address would name the linking server itself, so it is no address of the VPS.
+    // A loopback address would name the linking server itself, so it is no address of the VPS,
+    // and the linking server refuses plain http anywhere but a Tailscale address.
     const vps = presentation("environment-vps", "VPS", {
-      saved: ["https://vps.example.com", "https://vps.ts.net", "http://127.0.0.1:3773"],
-      reported: ["https://vps.ts.net", "http://localhost:3773"],
+      saved: [
+        "https://vps.example.com",
+        "https://vps.ts.net",
+        "http://127.0.0.1:3773",
+        "http://vps.ts.net:3773",
+      ],
+      reported: ["https://vps.ts.net", "http://localhost:3773", "http://192.168.1.10:3773"],
     });
     const mini = presentation("environment-mini", "Mini", { connected: false });
     expect(
@@ -172,7 +178,7 @@ describe("linkableMachines", () => {
         connectOnly: false,
         linked: false,
         saved: { enabled: vps.entry.enabled, connection: vps.connection },
-        urls: ["https://vps.ts.net", "https://vps.example.com"],
+        urls: ["https://vps.ts.net", "https://vps.example.com", "http://vps.ts.net:3773"],
       },
       {
         environmentId: mini.environmentId,
