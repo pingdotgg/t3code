@@ -1243,6 +1243,8 @@ export const AntigravityDriver: ProviderDriver<
               ? provider.onAvailableCommands(event.availableCommands, cwd)
               : Effect.void;
           },
+          onModelDefaults: (configOptions) =>
+            provider.onConfigOptionsUpdated(configOptions, { modelDefaults: true }),
           continuationRequests,
           nativeLogging: (threadId) =>
             makeNativeLogger({

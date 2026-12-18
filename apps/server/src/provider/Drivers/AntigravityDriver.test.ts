@@ -1463,6 +1463,49 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "learns a model's default thinking level when a new chat session selects it with another level",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
+        });
+        const threadId = ThreadId.make("thread-antigravity-live-default");
+        // The session starts on `gemini-test-low`; nothing has probed `gemini-test-high` yet.
+        const modelSelection = {
+          instanceId: h.instance.instanceId,
+          model: "gemini-test-high",
+          options: [{ id: "thought_level", value: "low" }],
+        };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-live-default-" }),
+        });
+        const session = yield* h.instance.orchestrationAdapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-live-default"),
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+
+        expect(
+          (yield* h.readRequests)
+            .filter((request) => request.method === "session/set_config_option")
+            .map((request) => [request.params?.configId, request.params?.value]),
+        ).toEqual([
+          ["model", "gemini-test-high"],
+          ["thought_level", "low"],
+        ]);
+        const { models } = yield* h.instance.snapshot.getSnapshot;
+        expect(
+          models.find((model) => model.slug === "gemini-test-high")?.capabilities
+            ?.optionDescriptors,
+        ).toMatchObject([{ id: "thought_level", currentValue: "medium" }]);
+      }),
+  );
+
   const usageLimitsMatching = Effect.fn("usageLimitsMatching")(function* (
     h: {
       readonly instance: {

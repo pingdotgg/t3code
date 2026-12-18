@@ -1004,6 +1004,54 @@ describe("AntigravityAdapter profile MCP wait", () => {
       assert.deepEqual(log, ["A", "agy works on A", "B"]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+  it.effect("reports a model's options as defaults only before a new session's level is set", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const random = yield* SecureRandom.SecureRandom;
+      const reported: Array<string> = [];
+      const open = (resumeSessionId?: string) => {
+        let model = "start";
+        const inner = {
+          start: () => Effect.succeed({ sessionId: SESSION_ID }),
+          getConfigOptions: Effect.sync(() => [{ id: "model", currentValue: model }]),
+          setModel: (next: string) => Effect.sync(() => void (model = next)),
+          setConfigOption: () => Effect.succeed({ configOptions: [] }),
+        } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+        return makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-model-defaults-test"),
+          random,
+          fileSystem,
+          path,
+          host: undefined as never,
+          selfInvocation: undefined as never,
+          makeRuntime: () => Effect.succeed(inner),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          onModelDefaults: (configOptions) =>
+            Effect.sync(() => void reported.push(String(configOptions[0]?.currentValue))),
+        }).makeRuntime({
+          cwd: "/workspace",
+          mcpServers: [],
+          ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
+        } as unknown as Parameters<AcpAdapterFlavor["makeRuntime"]>[0]);
+      };
+
+      const fresh = yield* open();
+      yield* fresh.start();
+      yield* fresh.setModel("first");
+      yield* fresh.setConfigOption("thought_level", "low");
+      // agy now reports the written level for every model selected after it.
+      yield* fresh.setModel("second");
+
+      // A resumed session may carry a level saved before the restart.
+      const resumed = yield* open(SESSION_ID);
+      yield* resumed.start();
+      yield* resumed.setModel("third");
+
+      assert.deepEqual(reported, ["first"]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
   it.effect("drops a steer still waiting for its turn when Stop comes", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

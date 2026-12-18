@@ -15,6 +15,7 @@ import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
+import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -118,6 +119,10 @@ export interface AntigravityAdapterOptions {
     session?: { readonly resumed: boolean },
   ) => Effect.Effect<void>;
   readonly onSessionEvent?: AcpAdapterFlavor["onSessionEvent"];
+  /** Options a new session reported for a model before any thinking level was written to it. */
+  readonly onModelDefaults?: (
+    configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+  ) => Effect.Effect<void>;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
@@ -215,8 +220,34 @@ export function makeAntigravityAcpAdapterFlavor(
       let startupDone = false;
       let cancels = 0;
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+      // agy carries a written thinking level over to the next model. Until one is written, a
+      // new session answers a model write with that model's own default.
+      let reportsModelDefaults = false;
+      const leavingStartedSession =
+        <Args extends ReadonlyArray<unknown>, A, E>(open: (...args: Args) => Effect.Effect<A, E>) =>
+        (...args: Args) =>
+          Effect.suspend(() => {
+            reportsModelDefaults = false;
+            return open(...args);
+          });
       return {
         ...runtime,
+        newSession: leavingStartedSession(runtime.newSession),
+        loadSession: leavingStartedSession(runtime.loadSession),
+        resumeSession: leavingStartedSession(runtime.resumeSession),
+        forkSession: leavingStartedSession(runtime.forkSession),
+        // Also reached by a runtime 1.3 model ID, whose model write sets a level.
+        setConfigOption: leavingStartedSession(runtime.setConfigOption),
+        setModel: (model) =>
+          runtime
+            .setModel(model)
+            .pipe(
+              Effect.tap(() =>
+                reportsModelDefaults && options.onModelDefaults !== undefined
+                  ? runtime.getConfigOptions.pipe(Effect.flatMap(options.onModelDefaults))
+                  : Effect.void,
+              ),
+            ),
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
             handler(request, context).pipe(
@@ -353,14 +384,12 @@ export function makeAntigravityAcpAdapterFlavor(
             }
             return yield* runtime.start();
           },
-          Effect.tap(
-            (started) =>
-              options.onSessionStarted?.(started, input.cwd, {
-                resumed:
-                  input.resumeSessionId !== undefined &&
-                  started.sessionId === input.resumeSessionId,
-              }) ?? Effect.void,
-          ),
+          Effect.tap((started) => {
+            const resumed =
+              input.resumeSessionId !== undefined && started.sessionId === input.resumeSessionId;
+            reportsModelDefaults = !resumed;
+            return options.onSessionStarted?.(started, input.cwd, { resumed }) ?? Effect.void;
+          }),
         ),
       } satisfies typeof runtime;
     },
