@@ -126,9 +126,10 @@ const PYDOCSTYLE_LOCATION_PATTERN = new RegExp(
   "u",
 );
 // Docutils (rst2html, rstcheck) names a reStructuredText file as given, with the level after the line,
-// e.g. `README.rst:4: (WARNING/2) Inline interpreted text ...`.
+// e.g. `README.rst:4: (WARNING/2) Inline interpreted text ...`, and doc8 the same with its code,
+// e.g. `README.rst:4: D001 Line too long`.
 const DOCUTILS_LOCATION_PATTERN = new RegExp(
-  String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: \((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\) )`,
+  String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: (?:\((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\)|D00[0-5]) )`,
   "u",
 );
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
