@@ -141,48 +141,32 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live(
-    "accepts a pasted auth code in server mode when the opened URL uses a code callback",
-    () =>
-      Effect.gen(function* () {
-        const { fs, dir, controller, waiting, finished } = yield* makeHarness({
-          openedUrl: OPENED_CODE_URL,
-          browserFlags: "--new-tab",
-        });
-        yield* controller.start(owner, Effect.void, undefined, undefined, "server");
-        const prompt = yield* waiting;
-        assert.deepInclude(prompt.interaction, {
-          type: "browser",
-          url: OPENED_CODE_URL,
-          acceptsCallback: true,
-          callbackKind: "code",
-        });
-        yield* controller.complete(owner, { flowId: prompt.flowId!, callbackUrl: "good-code" });
-        assert.strictEqual((yield* finished).phase, "succeeded");
-        assert.strictEqual(yield* fs.readFileString(`${dir}/received`), "good-code");
-      }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.live(
-    "falls back to the printed URL and accepts a code when server mode never invokes $BROWSER",
-    () =>
-      Effect.gen(function* () {
-        const { fs, dir, controller, waiting, finished } = yield* makeHarness({
-          skipBrowser: true,
-          printedLine: `\u001b[36mVisit: ${PRINTED_URL}\u001b[0m`,
-        });
-        yield* controller.start(owner, Effect.void, undefined, undefined, "server");
-        const prompt = yield* waiting;
-        assert.deepInclude(prompt.interaction, {
-          type: "browser",
-          url: PRINTED_URL,
-          acceptsCallback: true,
-          callbackKind: "code",
-        });
-        yield* controller.complete(owner, { flowId: prompt.flowId!, callbackUrl: "good-code" });
-        assert.strictEqual((yield* finished).phase, "succeeded");
-        assert.strictEqual(yield* fs.readFileString(`${dir}/received`), "good-code");
-      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  it.live.each([
+    {
+      label: "opened URL uses a code callback (with $BROWSER flags)",
+      options: { openedUrl: OPENED_CODE_URL, browserFlags: "--new-tab" },
+      expectedUrl: OPENED_CODE_URL,
+    },
+    {
+      label: "CLI skips $BROWSER and prints an ANSI-wrapped link",
+      options: { skipBrowser: true, printedLine: `\u001b[36mVisit: ${PRINTED_URL}\u001b[0m` },
+      expectedUrl: PRINTED_URL,
+    },
+  ])("accepts a pasted auth code in server mode when $label", ({ options, expectedUrl }) =>
+    Effect.gen(function* () {
+      const { fs, dir, controller, waiting, finished } = yield* makeHarness(options);
+      yield* controller.start(owner, Effect.void, undefined, undefined, "server");
+      const prompt = yield* waiting;
+      assert.deepInclude(prompt.interaction, {
+        type: "browser",
+        url: expectedUrl,
+        acceptsCallback: true,
+        callbackKind: "code",
+      });
+      yield* controller.complete(owner, { flowId: prompt.flowId!, callbackUrl: "good-code" });
+      assert.strictEqual((yield* finished).phase, "succeeded");
+      assert.strictEqual(yield* fs.readFileString(`${dir}/received`), "good-code");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.live("fails without echoing a rejected code", () =>
@@ -253,25 +237,27 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
   });
 
   it("detects whether a Claude sign-in URL uses a loopback callback or a code page", () => {
+    const withRedirect = (uri: string) =>
+      `https://claude.ai/oauth/authorize?redirect_uri=${encodeURIComponent(uri)}`;
     assert.isTrue(claudeSignInUsesLoopbackCallback(OPENED_URL));
-    for (const loopbackUrl of [
-      "https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A54321%2Fcb",
-      "https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2F%5B%3A%3A1%5D%3A54321%2Fcb",
-      "https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost.%3A54321%2Fcb",
+    for (const uri of [
+      "http://127.0.0.1:54321/cb",
+      "http://[::1]:54321/cb",
+      "http://localhost.:54321/cb",
     ]) {
-      assert.isTrue(claudeSignInUsesLoopbackCallback(loopbackUrl));
+      assert.isTrue(claudeSignInUsesLoopbackCallback(withRedirect(uri)));
     }
-    for (const codeUrl of [
-      "https://claude.ai/oauth/authorize?redirect_uri=https%3A%2F%2Fconsole.anthropic.com%2Foauth%2Fcode%2Fcallback",
-      "https://claude.ai/oauth/authorize?redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback",
-      "https://claude.ai/oauth/authorize?redirect_uri=https%3A%2F%2Flocalhost%3A40123%2Fcallback",
-      "https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A0%2Fcallback",
-      "https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Fuser%3Apass%40localhost%3A40123%2Fcallback",
-      "https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost.evil.test%3A40123%2Fcallback",
-      PRINTED_URL,
+    for (const uri of [
+      "https://console.anthropic.com/oauth/code/callback",
+      "https://platform.claude.com/oauth/code/callback",
+      "https://localhost:40123/callback",
+      "http://localhost:0/callback",
+      "http://user:pass@localhost:40123/callback",
+      "http://localhost.evil.test:40123/callback",
     ]) {
-      assert.isFalse(claudeSignInUsesLoopbackCallback(codeUrl));
+      assert.isFalse(claudeSignInUsesLoopbackCallback(withRedirect(uri)));
     }
+    assert.isFalse(claudeSignInUsesLoopbackCallback(PRINTED_URL));
     assert.strictEqual(
       extractClaudeSignInUrl(`\u001b[4mOpen (${PRINTED_URL}).\u001b[0m`),
       PRINTED_URL,
