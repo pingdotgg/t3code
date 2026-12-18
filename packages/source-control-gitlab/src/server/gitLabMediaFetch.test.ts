@@ -69,7 +69,7 @@ const fetchOnce = (
   headers: Readonly<Record<string, string>> = { range: "bytes=0-0" },
 ) =>
   Effect.gen(function* () {
-    const fetchMedia = yield* GitLabMediaFetch.make;
+    const { fetchMedia } = yield* GitLabMediaFetch.make;
     return yield* fetchMedia({ url, headers });
   }).pipe(Effect.scoped, Effect.provide(harness.layer));
 
@@ -209,6 +209,24 @@ describe("GitLabMediaFetch", () => {
           ),
         ).toBeNull();
         expect(plainHttp.processCalls).toEqual([]);
+
+        const canFetch = (harness: ReturnType<typeof makeHarness>, url: string) =>
+          Effect.gen(function* () {
+            const { canFetchMedia } = yield* GitLabMediaFetch.make;
+            return yield* canFetchMedia(url);
+          }).pipe(Effect.scoped, Effect.provide(harness.layer));
+        expect(
+          yield* canFetch(
+            selfHosted,
+            `https://gitlab.example.test/group/project/uploads/${SECRET}/shot.png`,
+          ),
+        ).toBe(false);
+        expect(
+          yield* canFetch(
+            publicHarness,
+            `https://gitlab.com/group/project/uploads/${SECRET}/shot.png`,
+          ),
+        ).toBe(true);
 
         expect(
           (yield* fetchOnce(

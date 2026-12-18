@@ -1,8 +1,9 @@
 import type { SourceControlMediaUrl } from "@t3tools/source-control-core/shared/definition";
 
-const RENDERED_PROJECT_UPLOAD_PATH = /^\/-\/project\/(\d+)\/uploads\/([^/]+)\/([^/]+)$/u;
-const PROJECT_UPLOAD_PATH = /^\/([^/]+(?:\/[^/]+)+)\/uploads\/([^/]+)\/([^/]+)$/u;
-const PROJECT_UPLOAD_RELATIVE_PATH = /^\/uploads\/(?!-\/)[^/]+\/[^/]+(?:[?#].*)?$/u;
+// GitLab names every project upload by a 32 hex digit secret, which keeps other hosts' paths out.
+const RENDERED_PROJECT_UPLOAD_PATH = /^\/-\/project\/(\d+)\/uploads\/([0-9a-f]{32})\/([^/]+)$/u;
+const PROJECT_UPLOAD_PATH = /^\/([^/]+(?:\/[^/]+)+)\/uploads\/([0-9a-f]{32})\/([^/]+)$/u;
+const PROJECT_UPLOAD_RELATIVE_PATH = /^\/uploads\/[0-9a-f]{32}\/[^/]+(?:[?#].*)?$/u;
 
 interface GitLabMediaTarget {
   readonly fetchUrl: string;

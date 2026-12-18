@@ -39,6 +39,7 @@ describe("GitLab media URLs", () => {
       `https://gitlab.example.test/group/project/-/raw/main/shot.png`,
       `ftp://gitlab.example.test/group/project/uploads/${SECRET}/shot.png`,
       `https://user:pass@gitlab.example.test/group/project/uploads/${SECRET}/shot.png`,
+      "https://cdn.example.test/assets/blog/uploads/2026/photo.png?size=large",
     ]) {
       expect(gitLabMediaUrl(new URL(url)), url).toBeNull();
     }

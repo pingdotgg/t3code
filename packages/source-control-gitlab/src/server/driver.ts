@@ -21,8 +21,8 @@ const makeInstance = Effect.all({
   discovery: Effect.succeed(GitLabSourceControlProvider.discovery),
   pullRequests: GitLabPullRequestProvider.make,
   issues: GitLabIssueTracker.make,
-  fetchMedia: GitLabMediaFetch.make,
-});
+  media: GitLabMediaFetch.make,
+}).pipe(Effect.map(({ media, ...instance }) => ({ ...instance, ...media })));
 
 export const driver = defineSourceControlDriver({
   kind: definition.kind,

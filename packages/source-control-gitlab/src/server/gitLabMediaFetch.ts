@@ -103,21 +103,42 @@ export const make = Effect.gen(function* () {
     return null;
   });
 
-  return Effect.fn("GitLabMediaFetch.fetchMedia")(function* (request: SourceControlMediaRequest) {
-    const source = URL.parse(request.url);
-    if (source === null) return null;
-    const apiUrl = gitLabMediaApiUrl(source);
-    if (apiUrl === null) return null;
+  // A Markdown body can name any host. Only public gitlab.com is read anonymously; a
+  // self-hosted instance must have a login, the same one T3 needs to read its issues. The token
+  // never goes over plain HTTP.
+  const access = Effect.fnUntraced(function* (source: URL) {
     const host = source.host.toLowerCase();
     const token =
       source.protocol === "https:"
         ? yield* credential(host).pipe(Effect.orElseSucceed(() => null))
         : null;
-    // A Markdown body can name any host. Only public gitlab.com is read anonymously; a
-    // self-hosted instance must have a login, the same one T3 needs to read its issues.
     if (token === null && source.hostname.toLowerCase() !== PUBLIC_HOST) return null;
-    const response = yield* fetchFollowingRedirects(apiUrl, request.headers, token, host);
-    if (response !== null && response.status === 401) tokens.delete(host);
-    return response;
+    return { host, token };
   });
+
+  return {
+    // Signing a URL this cannot serve fails, so clients load the original URL directly.
+    canFetchMedia: Effect.fn("GitLabMediaFetch.canFetchMedia")(function* (url: string) {
+      const source = URL.parse(url);
+      return source !== null && (yield* access(source)) !== null;
+    }),
+    fetchMedia: Effect.fn("GitLabMediaFetch.fetchMedia")(function* (
+      request: SourceControlMediaRequest,
+    ) {
+      const source = URL.parse(request.url);
+      if (source === null) return null;
+      const apiUrl = gitLabMediaApiUrl(source);
+      if (apiUrl === null) return null;
+      const allowed = yield* access(source);
+      if (allowed === null) return null;
+      const response = yield* fetchFollowingRedirects(
+        apiUrl,
+        request.headers,
+        allowed.token,
+        allowed.host,
+      );
+      if (response !== null && response.status === 401) tokens.delete(allowed.host);
+      return response;
+    }),
+  };
 });
