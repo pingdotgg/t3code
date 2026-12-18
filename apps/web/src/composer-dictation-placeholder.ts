@@ -1,6 +1,12 @@
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import {
+  Plugin,
+  PluginKey,
+  TextSelection,
+  type EditorState,
+  type Transaction,
+} from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 const DICTATION_PLACEHOLDER_PREVIEW_CHARACTERS = 20;
@@ -56,6 +62,22 @@ export interface DictationPlaceholderRange {
   readonly placeholder: DictationPlaceholder;
 }
 
+function collectTextblockPlaceholderRanges(
+  block: ProseMirrorNode,
+  contentStart: number,
+): DictationPlaceholderRange[] {
+  let blockText = "";
+  block.forEach((child) => {
+    blockText += child.isText ? (child.text ?? "") : "\uFFFC".repeat(child.nodeSize);
+  });
+  if (!blockText.includes("<🔴=")) return [];
+  return collectDictationPlaceholders(blockText).map((placeholder) => ({
+    from: contentStart + placeholder.start,
+    to: contentStart + placeholder.end,
+    placeholder,
+  }));
+}
+
 /**
  * Finds placeholders inside textblocks. They stay ordinary editable text in the ProseMirror doc so
  * their exact source remains in the DOM and serialized prompt for the dictation tool to match.
@@ -65,22 +87,37 @@ function findDictationPlaceholderRanges(doc: ProseMirrorNode): DictationPlacehol
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
     if (node.type.spec.code) return false;
-    let blockText = "";
-    node.forEach((child) => {
-      blockText += child.isText ? (child.text ?? "") : "\uFFFC".repeat(child.nodeSize);
-    });
-    if (!blockText.includes("<🔴=")) return false;
-    const contentStart = pos + 1;
-    for (const placeholder of collectDictationPlaceholders(blockText)) {
-      ranges.push({
-        from: contentStart + placeholder.start,
-        to: contentStart + placeholder.end,
-        placeholder,
-      });
-    }
+    ranges.push(...collectTextblockPlaceholderRanges(node, pos + 1));
     return false;
   });
   return ranges;
+}
+
+/**
+ * Moves the caret over a placeholder as if it were one character. The raw source stays editable
+ * text for the dictation tool, so plain arrow navigation would otherwise stop inside it.
+ */
+export function stepAcrossDictationPlaceholder(
+  state: EditorState,
+  direction: -1 | 1,
+  shiftKey: boolean,
+): Transaction | null {
+  const { selection } = state;
+  if (!selection.empty && !shiftKey) return null;
+  const $head = selection.$head;
+  if (!$head.parent.inlineContent || $head.parent.type.spec.code) return null;
+  const ranges = collectTextblockPlaceholderRanges($head.parent, $head.start());
+  if (ranges.length === 0) return null;
+  const head = selection.head;
+  for (const range of ranges) {
+    const inside = head > range.from && head < range.to;
+    const crosses = direction === -1 ? head === range.to || inside : head === range.from || inside;
+    if (!crosses) continue;
+    const target = direction === -1 ? range.from : range.to;
+    const anchor = shiftKey ? selection.anchor : target;
+    return state.tr.setSelection(TextSelection.create(state.doc, anchor, target)).scrollIntoView();
+  }
+  return null;
 }
 
 const DictationPlaceholderPluginKey = new PluginKey<DecorationSet>("composerDictationPlaceholder");

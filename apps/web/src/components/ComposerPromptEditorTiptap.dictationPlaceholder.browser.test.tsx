@@ -30,7 +30,7 @@ function Composer({
           Replace
         </button>
       )}
-      <output data-prompt={prompt.value} />
+      <output data-prompt={prompt.value} data-cursor={prompt.cursor} />
       <ComposerPromptEditor
         editorRef={editorRef}
         disabled={false}
@@ -109,4 +109,35 @@ it("keeps a pasted waiting placeholder deletable by the dictation tool's backspa
 
   await paste("world");
   await expect.element(screen.getByRole("status")).toHaveAttribute("data-prompt", "hello world");
+});
+
+it("skips a dictation placeholder with one arrow key press", async () => {
+  const source = "<🔴=A>Hello</🔴>";
+  const prompt = `before ${source} after`;
+  await using screen = await render(<Composer initialPrompt={prompt} />);
+  const editor = editorIn(screen.container);
+  const startPos = 1 + "before ".length;
+  const endPos = startPos + source.length;
+  const afterCardCursor = "before ".length + 1;
+
+  await act(async () => {
+    editor.commands.focus();
+    editor.commands.setTextSelection(endPos);
+  });
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveAttribute("data-cursor", String(afterCardCursor));
+  expect(editor.state.selection.from).toBe(endPos);
+
+  await userEvent.keyboard("{ArrowLeft}");
+  expect(editor.state.selection.from).toBe(startPos);
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveAttribute("data-cursor", String("before ".length));
+
+  await userEvent.keyboard("{ArrowRight}");
+  expect(editor.state.selection.from).toBe(endPos);
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveAttribute("data-cursor", String(afterCardCursor));
 });

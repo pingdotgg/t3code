@@ -80,7 +80,10 @@ import {
   ComposerMarkdownSourceExtension,
 } from "~/composer-markdown-source";
 import { inlineMarkdownUnitMarks, MARKDOWN_SOURCE_MARK } from "~/composer-rich-text";
-import { ComposerDictationPlaceholderExtension } from "~/composer-dictation-placeholder";
+import {
+  ComposerDictationPlaceholderExtension,
+  stepAcrossDictationPlaceholder,
+} from "~/composer-dictation-placeholder";
 import {
   collectComposerPromptInlineTokens,
   selectionTouchesMentionBoundary,
@@ -1751,6 +1754,25 @@ function ComposerPromptEditorTiptapInner(
           }
           // In a right-to-left line the start is on the right.
           const backArrow = caretLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
+          if (
+            (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+            !event.altKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.isComposing
+          ) {
+            const step = stepAcrossDictationPlaceholder(
+              view.state,
+              event.key === backArrow ? -1 : 1,
+              event.shiftKey,
+            );
+            if (step) {
+              event.preventDefault();
+              event.stopPropagation();
+              view.dispatch(step);
+              return true;
+            }
+          }
           const boundary = event.metaKey
             ? event.key === "ArrowLeft" || event.key === "ArrowRight"
               ? "lineboundary"
