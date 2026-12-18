@@ -3954,10 +3954,12 @@ const make = Effect.gen(function* () {
             json_each(w.payload_json, '$.resources') r
           LEFT JOIN json_each(w.payload_json, '$.bindings') b
             ON json_extract(b.value, '$.resourceId') = json_extract(r.value, '$.id')
-          WHERE json_extract(w.payload_json, '$.id') IN (
+          WHERE w.revision_id IN (
             SELECT json_extract(t.payload_json, '$.workspace.id')
             FROM orchestration_v2_projection_threads t
             WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+              AND json_valid(t.payload_json)
+              AND json_extract(t.payload_json, '$.workspace.id') IS NOT NULL
           )
           UNION SELECT json_extract(r.value, '$.path'),
             json_extract(r.value, '$.source.identity.commonDir'),
@@ -5392,10 +5394,12 @@ const make = Effect.gen(function* () {
               json_each(w.payload_json, '$.resources') r
             JOIN json_each(w.payload_json, '$.bindings') b
               ON json_extract(b.value, '$.resourceId') = json_extract(r.value, '$.id')
-            WHERE json_extract(w.payload_json, '$.id') IN (
+            WHERE w.revision_id IN (
               SELECT json_extract(t.payload_json, '$.workspace.id')
               FROM orchestration_v2_projection_threads t
               WHERE t.deleted_at IS NULL
+                AND json_valid(t.payload_json)
+                AND json_extract(t.payload_json, '$.workspace.id') IS NOT NULL
             )
               AND json_extract(r.value, '$.identity.commonDir') IS NOT NULL
               AND json_extract(b.value, '$.launchBranch') IS NOT NULL

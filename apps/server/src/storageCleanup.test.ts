@@ -2172,13 +2172,28 @@ describe("merged local branch cleanup", () => {
       runCleanupTest(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
-          const fixture = yield* cleanupFixture(undefined, {}, sql);
+          let workspaceReferencesQuery = "";
+          const fixture = yield* cleanupFixture(
+            undefined,
+            {},
+            new Proxy(sql, {
+              apply(target, thisArg, args) {
+                const text = args[0].join("");
+                if (
+                  text.includes("FROM orchestration_v2_projection_workspace_revisions w") &&
+                  text.includes('AS "workspacePath"')
+                )
+                  workspaceReferencesQuery = text;
+                return Reflect.apply(target, thisArg, args);
+              },
+            }),
+          );
           fixture.disable();
           fixture.setSettings({ autoDeleteMergedBranches: true });
           fixture.setThreads([]);
           yield* fixture.command(fixture.repo, ["worktree", "remove", fixture.worktree]);
           const timestamp = DateTime.formatIso(at(0));
-          for (const id of ["owner", "without-workspace"]) {
+          for (const id of ["owner", "without-workspace", "malformed"]) {
             yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
               thread_id: id,
               project_id: "project-1",
@@ -2190,11 +2205,14 @@ describe("merged local branch cleanup", () => {
               updated_at: timestamp,
               archived_at: owner === "archived" ? timestamp : null,
               deleted_at: owner === "deleted" ? timestamp : null,
-              payload_json: JSON.stringify(
-                id === "without-workspace" || owner === "missing"
-                  ? {}
-                  : { workspace: { id: owner === "unrelated" ? "other" : "workspace" } },
-              ),
+              payload_json:
+                id === "malformed"
+                  ? "{not-json"
+                  : JSON.stringify(
+                      id === "without-workspace" || owner === "missing"
+                        ? {}
+                        : { workspace: { id: owner === "unrelated" ? "other" : "workspace" } },
+                    ),
             })}`;
           }
           const payload = JSON.stringify({
@@ -2208,7 +2226,8 @@ describe("merged local branch cleanup", () => {
             ],
             bindings: [{ resourceId: "repository", launchBranch: "feature" }],
           });
-          yield* sql`INSERT INTO orchestration_v2_projection_workspace_revisions VALUES ('revision', ${payload})`;
+          yield* sql`INSERT INTO orchestration_v2_projection_workspace_revisions VALUES ('workspace', ${payload})`;
+          yield* sql`INSERT INTO orchestration_v2_projection_workspace_revisions VALUES ('historical', '{not-json')`;
           const report = yield* fixture.service.runNow;
           expect(report.counts.failed).toBe(0);
           const branch = (yield* fixture.command(fixture.repo, ["branch", "--list", "feature"]))
@@ -2222,6 +2241,17 @@ describe("merged local branch cleanup", () => {
                 reason: "Branch is retained by a multi-repository workspace",
               }),
             );
+            expect(workspaceReferencesQuery).not.toBe("");
+            const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+              `EXPLAIN QUERY PLAN ${workspaceReferencesQuery}`,
+            ))
+              .map((row) => row.detail)
+              .join("\n");
+            const workspaceRevisionsPlan = plan.split("\nRIGHT\n")[0] ?? "";
+            expect(workspaceRevisionsPlan).toContain(
+              "SEARCH w USING INDEX sqlite_autoindex_orchestration_v2_projection_workspace_revisions_1 (revision_id=?)",
+            );
+            expect(workspaceRevisionsPlan).not.toMatch(/\bSCAN w\b/);
           } else expect(branch).toBe("");
         }).pipe(Effect.provide(Sqlite.layerMemory)),
       ),
@@ -9821,6 +9851,7 @@ it.live("deduplicates protected SQL rows and skips tracing on resolveCommonDir c
   return runCleanupTest(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      let liveRevisionBranchesQuery = "";
       const fixture = yield* cleanupFixture(
         {
           ...disabledCleanup,
@@ -9828,7 +9859,17 @@ it.live("deduplicates protected SQL rows and skips tracing on resolveCommonDir c
           worktreeOnDelete: true,
         },
         {},
-        sql,
+        new Proxy(sql, {
+          apply(target, thisArg, args) {
+            const text = args[0].join("");
+            if (
+              text.includes("FROM orchestration_v2_projection_workspace_revisions w") &&
+              text.includes("SELECT DISTINCT")
+            )
+              liveRevisionBranchesQuery = text;
+            return Reflect.apply(target, thisArg, args);
+          },
+        }),
       );
       const { fs, repo, command, service } = fixture;
       const worktreesDir = yield* fs.realPath(fixture.config.worktreesDir);
@@ -9881,7 +9922,10 @@ it.live("deduplicates protected SQL rows and skips tracing on resolveCommonDir c
           projectId,
           branch: "protected-live-branch",
           worktreePath: `${worktreesDir}/live-wt-${index}`,
-          workspace: liveWorkspace,
+          workspace: {
+            ...liveWorkspace,
+            id: WorkspaceRevisionId.make(`rev-row-${index % 4}`),
+          },
         });
         liveThreads.push(liveThread);
         yield* sql`
@@ -9896,32 +9940,65 @@ it.live("deduplicates protected SQL rows and skips tracing on resolveCommonDir c
           `;
       }
 
-      const revisionPayload = JSON.stringify({
-        id: liveRevisionId,
-        resources: [
-          {
-            id: baseWorkspace.resources[0]!.id,
-            checkoutRoot: `${worktreesDir}/live-wt-shared`,
-            identity: { commonDir },
-          },
-        ],
-        bindings: [
-          {
-            resourceId: baseWorkspace.bindings[0]!.resourceId,
-            launchBranch: "protected-revision-branch",
-          },
-          {
-            resourceId: baseWorkspace.bindings[0]!.resourceId,
-            launchBranch: null,
-          },
-        ],
-      });
       for (let index = 0; index < 4; index += 1) {
+        const revisionId = WorkspaceRevisionId.make(`rev-row-${index}`);
+        const revisionPayload = JSON.stringify({
+          id: revisionId,
+          resources: [
+            {
+              id: baseWorkspace.resources[0]!.id,
+              checkoutRoot: `${worktreesDir}/live-wt-shared`,
+              identity: { commonDir },
+            },
+          ],
+          bindings: [
+            {
+              resourceId: baseWorkspace.bindings[0]!.resourceId,
+              launchBranch: "protected-revision-branch",
+            },
+            {
+              resourceId: baseWorkspace.bindings[0]!.resourceId,
+              launchBranch: null,
+            },
+          ],
+        });
         yield* sql`
             INSERT INTO orchestration_v2_projection_workspace_revisions (revision_id, payload_json)
-            VALUES (${`rev-row-${index}`}, ${revisionPayload})
+            VALUES (${revisionId}, ${revisionPayload})
           `;
       }
+      yield* sql`
+          INSERT INTO orchestration_v2_projection_workspace_revisions (revision_id, payload_json)
+          VALUES (
+            'rev-historical',
+            ${JSON.stringify({
+              id: "rev-historical",
+              resources: [
+                {
+                  id: baseWorkspace.resources[0]!.id,
+                  checkoutRoot: `${worktreesDir}/historical-wt`,
+                  identity: { commonDir },
+                },
+              ],
+              bindings: [
+                {
+                  resourceId: baseWorkspace.bindings[0]!.resourceId,
+                  launchBranch: "deleted-stale-branch-a",
+                },
+              ],
+            })}
+          )
+        `;
+      yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, deleted_at, payload_json
+          ) VALUES (
+            'malformed-live-thread', ${projectId}, 'malformed', 'codex', 'full-access', 'default',
+            '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', NULL,
+            '{not-json'
+          )
+        `;
       yield* sql`
           INSERT INTO workspace_preparations (thread_id, payload_json)
           VALUES (
@@ -9984,6 +10061,16 @@ it.live("deduplicates protected SQL rows and skips tracing on resolveCommonDir c
       expect(spans.some((span) => span.name === "StorageCleanup.sweep")).toBe(true);
       expect(resolveSpans.length).toBeGreaterThan(0);
       expect(resolveSpans.length).toBeLessThanOrEqual(2);
+      expect(liveRevisionBranchesQuery).not.toBe("");
+      const liveRevisionPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${liveRevisionBranchesQuery}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      expect(liveRevisionPlan).toContain(
+        "SEARCH w USING INDEX sqlite_autoindex_orchestration_v2_projection_workspace_revisions_1 (revision_id=?)",
+      );
+      expect(liveRevisionPlan).not.toMatch(/\bSCAN w\b/);
     }).pipe(Effect.withTracer(tracer), Effect.provide(Sqlite.layerMemory)),
   );
 });
