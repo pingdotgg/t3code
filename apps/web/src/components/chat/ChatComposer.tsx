@@ -4831,7 +4831,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSkillUsage = useComposerSkillUsage();
   const isTurnActive = phase === "running" || phase === "connecting";
   const shortcutSendDisabled =
-    !canOperateThread || isSendDisabled || isSendBusy || submissionBlocked || composerSendHeld;
+    !canOperateThread ||
+    primaryActionEnvironmentUnavailable ||
+    isRevertingCheckpoint ||
+    isSendDisabled ||
+    isSendBusy ||
+    submissionBlocked ||
+    composerSendHeld;
   const showShortcutChips =
     shortcutChipsHost !== null &&
     !isTurnActive &&

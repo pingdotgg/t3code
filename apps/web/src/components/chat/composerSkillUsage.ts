@@ -16,6 +16,7 @@ const EMPTY_USAGE: ComposerSkillUsageMap = {};
 const listeners = new Set<() => void>();
 let cachedSnapshot: ComposerSkillUsageMap | null = null;
 let storageListening = false;
+let storageWriteFailed = false;
 
 function isValidUsageEntry(value: unknown): value is ComposerSkillUsageEntry {
   if (typeof value !== "object" || value === null) return false;
@@ -62,6 +63,7 @@ function emitChange(): void {
 
 function handleStorageEvent(event: StorageEvent): void {
   if (event.key !== STORAGE_KEY && event.key !== null) return;
+  storageWriteFailed = false;
   cachedSnapshot = null;
   emitChange();
 }
@@ -75,7 +77,10 @@ function writeUsageToStorage(next: ComposerSkillUsageMap): void {
       } else {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       }
-    } catch {}
+      storageWriteFailed = false;
+    } catch {
+      storageWriteFailed = true;
+    }
   }
   emitChange();
 }
@@ -94,6 +99,9 @@ function subscribeComposerSkillUsage(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0 && storageListening && typeof window !== "undefined") {
+      if (!storageWriteFailed) {
+        cachedSnapshot = null;
+      }
       window.removeEventListener("storage", handleStorageEvent);
       storageListening = false;
     }
@@ -118,8 +126,11 @@ function recordComposerSkillUsage(skillNames: ReadonlyArray<string>, now = Date.
   }
   if (uniqueKeys.size === 0) return;
 
-  // Re-read storage before merging so increments in another window or pop-out are not overwritten.
-  const next: Record<string, ComposerSkillUsageEntry> = { ...readUsageFromStorage() };
+  // Re-read storage before merging so increments in another window or pop-out are not overwritten,
+  // while keeping in-memory counts when localStorage writes fail.
+  const next: Record<string, ComposerSkillUsageEntry> = storageWriteFailed
+    ? { ...readUsageFromStorage(), ...cachedSnapshot }
+    : { ...readUsageFromStorage() };
   for (const key of uniqueKeys) {
     const existing = next[key];
     next[key] = {

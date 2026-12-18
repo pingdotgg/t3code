@@ -25,7 +25,7 @@ import {
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { randomUUID } from "~/lib/utils";
 import { useEnvironmentProviders } from "~/state/environments";
@@ -61,6 +61,8 @@ export function ComposerShortcutsSettingsSection() {
   const [promptLabel, setPromptLabel] = useState("");
   const [promptValue, setPromptValue] = useState("");
   const [manualSkillName, setManualSkillName] = useState("");
+  const undoClearToastIdRef = useRef<string | null>(null);
+  const shortcutMutationGenerationRef = useRef(0);
 
   const displayOptions: ReadonlyArray<{
     readonly value: ComposerShortcutDisplay;
@@ -134,7 +136,16 @@ export function ComposerShortcutsSettingsSection() {
   const canAddMore = pinnedShortcuts.length < MAX_PINNED_COMPOSER_SHORTCUTS;
   const usageCount = Object.keys(usage).length;
 
+  const dismissUndoClearToast = () => {
+    if (undoClearToastIdRef.current !== null) {
+      toastManager.close(undoClearToastIdRef.current);
+      undoClearToastIdRef.current = null;
+    }
+  };
+
   const saveShortcuts = (next: ReadonlyArray<ComposerShortcutEntry>) => {
+    shortcutMutationGenerationRef.current += 1;
+    dismissUndoClearToast();
     updateSettings({ composerShortcuts: [...next] });
   };
 
@@ -142,12 +153,17 @@ export function ComposerShortcutsSettingsSection() {
     const trimmed = skillName.trim().replace(/^\$/u, "");
     if (trimmed.length === 0 || !canAddMore) return;
     if (pinnedSkillKeys.has(normalizeSkillKey(trimmed))) return;
+    const label = displayLabel?.trim() || trimmed;
+    if (label.length > 60) {
+      toastManager.add({ type: "error", title: gt`Chip label cannot exceed 60 characters.` });
+      return;
+    }
     saveShortcuts([
       ...pinnedShortcuts,
       {
         id: `skill:${randomUUID()}`,
         kind: "skill",
-        label: (displayLabel?.trim() || trimmed).slice(0, 60),
+        label,
         value: trimmed,
       },
     ]);
@@ -157,13 +173,24 @@ export function ComposerShortcutsSettingsSection() {
     const trimmedLabel = promptLabel.trim();
     const trimmedValue = promptValue.trim();
     if (trimmedLabel.length === 0 || trimmedValue.length === 0 || !canAddMore) return;
+    if (trimmedLabel.length > 60) {
+      toastManager.add({ type: "error", title: gt`Prompt label cannot exceed 60 characters.` });
+      return;
+    }
+    if (trimmedValue.length > 4_000) {
+      toastManager.add({
+        type: "error",
+        title: gt`Prompt text cannot exceed 4,000 characters.`,
+      });
+      return;
+    }
     saveShortcuts([
       ...pinnedShortcuts,
       {
         id: `prompt:${randomUUID()}`,
         kind: "prompt",
-        label: trimmedLabel.slice(0, 60),
-        value: trimmedValue.slice(0, 4_000),
+        label: trimmedLabel,
+        value: trimmedValue,
       },
     ]);
     setPromptLabel("");
@@ -219,12 +246,19 @@ export function ComposerShortcutsSettingsSection() {
   const clearPinnedWithUndo = () => {
     const previous = [...pinnedShortcuts];
     if (previous.length === 0) return;
+    dismissUndoClearToast();
+    shortcutMutationGenerationRef.current += 1;
+    const clearGeneration = shortcutMutationGenerationRef.current;
     updateSettings({ composerShortcuts: [] });
-    toastManager.add({
+    undoClearToastIdRef.current = toastManager.add({
       title: gt`Cleared pinned quick chips`,
       actionProps: {
         children: gt({ context: "verb, revert action" })`Undo`,
-        onClick: () => updateSettings({ composerShortcuts: previous }),
+        onClick: () => {
+          if (shortcutMutationGenerationRef.current !== clearGeneration) return;
+          undoClearToastIdRef.current = null;
+          updateSettings({ composerShortcuts: previous });
+        },
       },
     });
   };
