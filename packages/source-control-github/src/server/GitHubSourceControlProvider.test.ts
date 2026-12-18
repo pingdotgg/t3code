@@ -243,7 +243,10 @@ function harness(input: {
   const layer = Layer.mergeAll(
     host,
     appSignedOut,
-    Layer.mock(GitHubRest.GitHubRest)(input.api ?? {}),
+    Layer.mock(GitHubRest.GitHubRest)({
+      withRepositoryAccount: (_input, effect) => effect,
+      ...input.api,
+    }),
     policy,
     Layer.succeed(HttpClient.HttpClient, graphQlHttp(graphql, graphqlCalls)),
     NodeServices.layer,
@@ -367,6 +370,7 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
 
   it.effect("filters an owner:branch selector by owner through REST", () => {
     const paths: string[] = [];
+    const reserves: Array<boolean | undefined> = [];
     const restNode = (number: number, mergedAt: string | null) => ({
       number,
       title: `PR ${number}`,
@@ -388,6 +392,7 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
         rest: (input) =>
           Effect.sync(() => {
             paths.push(input.path);
+            reserves.push(input.allowReserve);
             return restResponse([restNode(8, null), restNode(7, "2026-01-01T00:00:00Z")]);
           }),
       },
@@ -417,13 +422,17 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
         ["open", "closed"],
       );
       assert.include(paths[0], "repos/acme/web/pulls?head=me%3Amain");
-      yield* gh.listChangeRequests({
-        cwd: "/repo",
-        headSelector: "me:main",
-        state: "open",
-        repository: "me/web",
-      });
+      yield* gh
+        .listChangeRequests({
+          cwd: "/repo",
+          headSelector: "me:main",
+          state: "open",
+          repository: "me/web",
+        })
+        .pipe(Effect.provideService(SourceControlRateLimit.Interactive, true));
       assert.include(paths[2], "repos/me/web/pulls?head=me%3Amain");
+      // Background open lookups leave the quota reserve to the user's own actions.
+      assert.deepStrictEqual(reserves, [false, false, true]);
       assert.lengthOf(graphqlCalls, 0);
     }).pipe(Effect.provide(layer));
   });

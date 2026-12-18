@@ -25,7 +25,7 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
       return measurer.measure(width: width, widthMode: widthMode, height: height, heightMode: heightMode)
     }
     view.onContentSizeInvalidated = { [weak self] in
-      self?.invalidateLayout()
+      self?.handleContentSizeInvalidated()
     }
   }
 
@@ -69,6 +69,14 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     didSet {
       guard hugsContent != oldValue else { return }
       measurer.hugsContent = hugsContent
+      NLMarkDirty(layoutNode.ref)
+    }
+  }
+
+  var literalMath: Bool = false {
+    didSet {
+      guard literalMath != oldValue else { return }
+      view.literalMath = literalMath
       NLMarkDirty(layoutNode.ref)
     }
   }
@@ -134,9 +142,9 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     )
   }
 
-  // A prop change is laid out by the commit that set it; anything else asks JS for a layout pass.
-  private func invalidateLayout() {
-    NLMarkDirty(layoutNode.ref)
+  // A prop change is laid out by the commit that set it; anything else schedules a native layout pass.
+  private func handleContentSizeInvalidated() {
+    invalidateLayout()
     guard let layoutListener else { return }
     layoutListener.callAndForget(())
   }
