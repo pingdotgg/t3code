@@ -64,7 +64,9 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -731,13 +733,15 @@ private object AndroidStartupPrefetch {
 
   private data class Entry(
     val startedAtMs: Long,
+    val generation: Long,
     val future: CompletableFuture<PrefetchedHttpResponse?>,
+    val claimed: AtomicBoolean = AtomicBoolean(false),
   )
 
-  private val client = OkHttpClient.Builder()
-    .connectTimeout(3, TimeUnit.SECONDS)
-    .readTimeout(3, TimeUnit.SECONDS)
-    .build()
+  private val networkLock = Any()
+  private var networkCallbackRegistered = false
+  private var activeNetwork: Network? = null
+  private val networkGeneration = AtomicLong(0L)
 
   private val executor = Executors.newCachedThreadPool { r ->
     Thread(r, "t3-startup-prefetch").apply { isDaemon = true }
@@ -746,6 +750,7 @@ private object AndroidStartupPrefetch {
   private val entries = ConcurrentHashMap<String, Entry>()
 
   fun start(appContext: Context) {
+    registerNetworkCallback(appContext)
     executor.execute {
       val raw = AndroidSecureStore.getWithContext(appContext, CATALOG_KEY) ?: return@execute
       val urls = extractDescriptorUrls(raw)
@@ -758,29 +763,92 @@ private object AndroidStartupPrefetch {
   fun takeIfReady(rawUrl: String): PrefetchedHttpResponse? {
     val key = normalizeUrl(rawUrl)
     val entry = entries[key] ?: return null
-    if (SystemClock.elapsedRealtime() - entry.startedAtMs > PREFETCH_TTL_MS) {
+    if (
+      entry.generation != networkGeneration.get() ||
+      SystemClock.elapsedRealtime() - entry.startedAtMs > PREFETCH_TTL_MS
+    ) {
       entries.remove(key, entry)
       return null
     }
     if (!entry.future.isDone) return null
+    if (!entry.claimed.compareAndSet(false, true)) return null
     entries.remove(key, entry)
     return runCatching { entry.future.getNow(null) }.getOrNull()
   }
 
   fun take(rawUrl: String): PrefetchedHttpResponse? {
     val key = normalizeUrl(rawUrl)
-    val entry = entries.remove(key) ?: return null
+    val entry = entries[key] ?: return null
     val elapsed = SystemClock.elapsedRealtime() - entry.startedAtMs
-    if (elapsed > PREFETCH_TTL_MS) return null
-    return runCatching {
-      entry.future.get((PREFETCH_TTL_MS - elapsed).coerceAtLeast(100L), TimeUnit.MILLISECONDS)
+    val remaining = PREFETCH_TTL_MS - elapsed
+    if (entry.generation != networkGeneration.get() || remaining <= 0L) {
+      entries.remove(key, entry)
+      return null
+    }
+    if (!entry.claimed.compareAndSet(false, true)) return null
+    val response = runCatching {
+      entry.future.get(remaining, TimeUnit.MILLISECONDS)
     }.getOrNull()
+    entries.remove(key, entry)
+    if (
+      entry.generation != networkGeneration.get() ||
+      SystemClock.elapsedRealtime() - entry.startedAtMs > PREFETCH_TTL_MS
+    ) {
+      return null
+    }
+    return response
+  }
+
+  fun clearEntries() {
+    for (key in entries.keys) {
+      entries.remove(key)?.future?.complete(null)
+    }
+  }
+
+  private fun registerNetworkCallback(appContext: Context) {
+    synchronized(networkLock) {
+      if (networkCallbackRegistered) return
+      val registered = runCatching {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+          ?: return@runCatching false
+        activeNetwork = cm.activeNetwork
+        cm.registerDefaultNetworkCallback(
+          object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+              // Track the handle, not the transport: Wi-Fi to Wi-Fi switches yield a new Network.
+              val changed = synchronized(networkLock) {
+                val previous = activeNetwork
+                activeNetwork = network
+                previous != null && previous != network
+              }
+              if (changed) resetNetworkState()
+            }
+
+            override fun onLost(network: Network) {
+              val lost = synchronized(networkLock) {
+                (activeNetwork == network).also { if (it) activeNetwork = null }
+              }
+              if (lost) resetNetworkState()
+            }
+          },
+        )
+        true
+      }.getOrDefault(false)
+      if (registered) networkCallbackRegistered = true
+    }
+  }
+
+  private fun resetNetworkState() {
+    networkGeneration.incrementAndGet()
+    T3AndroidNetwork.resetPrefetchNetwork()
+    clearEntries()
   }
 
   private fun beginPrefetch(url: String) {
     val key = normalizeUrl(url)
+    val generation = networkGeneration.get()
     val future = CompletableFuture<PrefetchedHttpResponse?>()
-    val entry = Entry(SystemClock.elapsedRealtime(), future)
+    val entry = Entry(SystemClock.elapsedRealtime(), generation, future)
     entries[key] = entry
     executor.execute {
       val result = runCatching {
@@ -789,7 +857,7 @@ private object AndroidStartupPrefetch {
           .get()
           .header("Cache-Control", "no-cache")
           .build()
-        client.newCall(req).execute().use { resp ->
+        T3AndroidNetwork.prefetchClient.newCall(req).execute().use { resp ->
           val body = resp.body?.string().orEmpty()
           val contentType = resp.header("Content-Type") ?: "application/json"
           PrefetchedHttpResponse(
@@ -799,7 +867,7 @@ private object AndroidStartupPrefetch {
           )
         }
       }.getOrNull()
-      future.complete(result)
+      future.complete(if (networkGeneration.get() == generation) result else null)
     }
   }
 
@@ -820,13 +888,19 @@ private object AndroidStartupPrefetch {
       }
     }
     val seen = HashSet<String>()
-    val urls = ArrayList<String>()
+    val seenEnvIds = HashSet<String>()
+    val primaryUrls = ArrayList<String>()
+    val fallbackUrls = ArrayList<String>()
     json.optJSONArray("targets")?.let { arr ->
       for (i in 0 until arr.length()) {
         val t = arr.optJSONObject(i) ?: continue
-        if (t.optString("_tag") != "BearerConnectionTarget") continue
         val envId = t.optString("environmentId")
         if (envId.isEmpty() || disabled.contains(envId)) continue
+        if (t.optString("_tag") != "BearerConnectionTarget") {
+          // Non-direct primary route (e.g. Relay/SSH): demote later direct fallbacks.
+          seenEnvIds.add(envId)
+          continue
+        }
         val connId = t.optString("connectionId")
         val base = profileById[connId] ?: continue
         val resolved = runCatching {
@@ -834,10 +908,12 @@ private object AndroidStartupPrefetch {
           URI(baseWithSlash).resolve(".well-known/t3/environment").toString()
         }.getOrNull() ?: continue
         val norm = normalizeUrl(resolved)
-        if (seen.add(norm)) urls.add(resolved)
+        if (!seen.add(norm)) continue
+        // Fill prefetch slots with each environment's first valid route before alternate routes.
+        if (seenEnvIds.add(envId)) primaryUrls.add(resolved) else fallbackUrls.add(resolved)
       }
     }
-    urls
+    primaryUrls + fallbackUrls
   } catch (_: Throwable) {
     emptyList()
   }
