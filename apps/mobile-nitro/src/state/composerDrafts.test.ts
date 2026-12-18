@@ -1,10 +1,21 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+
+const { writeCacheFile, removeCacheFiles, environmentClears } = vi.hoisted(() => ({
+  removeCacheFiles: vi.fn(async (_path: string) => {}),
+  writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
+  environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
+}));
+
+vi.mock("../connection/environmentOwnedData.ts", () => ({
+  clearWhenEnvironmentRemoved: (clear: (environmentId: string) => Promise<void> | void) =>
+    environmentClears.push(clear),
+}));
 
 vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
@@ -19,7 +30,8 @@ vi.mock("../platform/native.ts", () => ({
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
       }),
-    writeCacheFile: async () => {},
+    writeCacheFile,
+    removeCacheFiles,
   }),
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
@@ -28,9 +40,11 @@ const {
   addComposerDraftRecord,
   clearComposerDraft,
   composerDraftContext,
+  flushComposerDrafts,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
+  setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
 
@@ -73,4 +87,43 @@ it("returns an edit left open at quit to its thread's composer only when that is
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
+});
+
+it("writes an edit at once when the app leaves the foreground", async () => {
+  setComposerDraftText("env:backgrounded", "Pasted just now");
+  await flushComposerDrafts();
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
+});
+
+it("drops a removed environment's unsent new chat, picks and files included", async () => {
+  const target = {
+    environmentId: EnvironmentId.make("removed"),
+    threadId: ThreadId.make("unsent"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  const photo = {
+    id: "photo",
+    path: "composer-attachments/photo.png",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 10,
+    kind: "image" as const,
+    width: 1,
+    height: 1,
+    thumbnailPath: "composer-attachments/thumbnail.png",
+  };
+  setNewChatTarget(target, { attachments: [photo] });
+  await flushComposerDrafts();
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:unsent");
+
+  for (const clear of environmentClears) await clear("removed");
+  await flushComposerDrafts();
+  expect(removeCacheFiles).toHaveBeenCalledWith(photo.path);
+  expect(removeCacheFiles).toHaveBeenCalledWith(photo.thumbnailPath);
+  expect(readComposerDraft("removed:unsent")).toEqual({ text: "", records: [] });
+  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:unsent");
 });
