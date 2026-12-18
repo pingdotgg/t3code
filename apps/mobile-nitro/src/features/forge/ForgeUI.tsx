@@ -114,7 +114,7 @@ export function LabelPills(props: {
                 style={{ background: color, cornerRadius: 3 }}
               />
             ) : null}
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
               {label.name}
             </Text>
           </View>
@@ -134,6 +134,8 @@ export function ListMessage(props: {
   readonly icon: string;
   readonly title: string;
   readonly detail?: string;
+  readonly actionLabel?: string;
+  readonly onAction?: () => void;
 }) {
   const theme = useTheme();
   return (
@@ -148,6 +150,9 @@ export function ListMessage(props: {
         <Text fontSize={15} color={theme.secondary} numberOfLines={0} textAlign="center">
           {props.detail}
         </Text>
+      ) : null}
+      {props.actionLabel !== undefined && props.onAction !== undefined ? (
+        <TextButton label={props.actionLabel} onPress={props.onAction} color={theme.primaryText} />
       ) : null}
     </View>
   );
@@ -164,15 +169,16 @@ export function TextButton(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (props.busy !== true) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.busy === true}
       layout={{ alignItems: "center", paddingTop: 14, paddingBottom: 14 }}
     >
       <Text
         fontSize={15}
         fontWeight="semibold"
-        color={props.busy === true ? theme.tertiary : (props.color ?? theme.primary)}
+        color={
+          props.busy === true ? theme.tertiary : (props.color ?? theme.secondaryButtonForeground)
+        }
       >
         {props.busy === true ? m(msg("Loading…")) : props.label}
       </Text>
@@ -196,6 +202,7 @@ export function CommentComposer(props: {
   const theme = useTheme();
   const sides = useSafeArea("bottom", "left", "right");
   const input = useRef<TextInputRef>(null);
+  const draftRef = useRef("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -212,6 +219,8 @@ export function CommentComposer(props: {
         setError(failure);
         return;
       }
+      if (draftRef.current !== body) return;
+      draftRef.current = "";
       setDraft("");
       input.current?.setText("");
       input.current?.blur();
@@ -265,7 +274,10 @@ export function CommentComposer(props: {
           multiline
           defaultValue={draft}
           placeholder={props.placeholder}
-          onTextChanged={(change) => setDraft(change.text)}
+          onTextChanged={(change) => {
+            draftRef.current = change.text;
+            setDraft(change.text);
+          }}
           layout={{
             flex: 1,
             height: undefined,

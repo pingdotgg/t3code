@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import {
   createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
@@ -10,6 +10,7 @@ import {
   editHeldPullRequestListEntries,
   patchPullRequestListEntries,
   pullRequestPendingEditsAtom,
+  withObservedPullRequestMergeability,
 } from "@t3tools/client-runtime/state/pull-requests";
 import {
   type AtomCommandResult,
@@ -22,6 +23,7 @@ import type {
   ProjectId,
   PullRequestListEntry,
   PullRequestListInput,
+  PullRequestRef,
   PullRequestSummary,
 } from "@t3tools/contracts";
 import { SourceControlProviderKind } from "@t3tools/contracts";
@@ -43,6 +45,7 @@ import {
 } from "../features/pull-requests/pullRequestList.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { environmentPresentations, environmentShell } from "./environments.ts";
+import { observePullRequestSummary } from "./pullRequestObservations.ts";
 
 export const pullRequestListPagesKey = (target: {
   readonly environmentId: EnvironmentId;
@@ -68,6 +71,24 @@ export const pullRequestListStatsFamily = Atom.family((_environmentId: string) =
     Atom.setIdleTTL(5 * 60_000),
   ),
 );
+
+/** Completed host reads of each pull request's viewed files; a cached answer is not one. */
+export const filesViewedReadsFamily = Atom.family((_key: string) =>
+  Atom.make(0).pipe(Atom.setIdleTTL(5 * 60_000)),
+);
+
+// Spelled field by field so the key does not depend on the order a caller built the reference in.
+export const filesViewedReadsKey = (target: {
+  readonly environmentId: EnvironmentId;
+  readonly input: PullRequestRef;
+}) =>
+  JSON.stringify([
+    target.environmentId,
+    target.input.projectId,
+    target.input.host ?? null,
+    target.input.repository,
+    target.input.number,
+  ]);
 
 /** Pull request reads and commands, wired to keep list pages, stats, and viewed-files synced. */
 export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRuntime, {
@@ -110,11 +131,27 @@ export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRunt
     }),
   detail: (target, value, registry) =>
     Effect.sync(() => {
+      observePullRequestSummary(registry, target.environmentId, value);
+      // The head is reconciled where it is cached; pages past it hold their own rows.
+      for (const atom of registry.getNodes().keys()) {
+        const listing =
+          typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
+        if (listing === undefined || listing[0] !== target.environmentId) continue;
+        registry.update(atom as Atom.Writable<PullRequestListPages | null>, (pages) => {
+          if (pages === null) return pages;
+          const entries = withObservedPullRequestMergeability(pages.entries, target.input, value);
+          return entries === pages.entries ? pages : { ...pages, entries };
+        });
+      }
       const previous = AsyncResult.value(registry.get(pullRequests.detail(target)));
       if (Option.isSome(previous) && previous.value.headSha !== value.headSha) {
         registry.refresh(pullRequests.filesViewed(target));
       }
     }),
+  filesViewed: (target, _value, registry) =>
+    Effect.sync(() =>
+      registry.update(filesViewedReadsFamily(filesViewedReadsKey(target)), (reads) => reads + 1),
+    ),
   list: (target, value, registry) =>
     Effect.sync(() => {
       const statsAtom = pullRequestListStatsFamily(target.environmentId);
@@ -260,18 +297,18 @@ export function commandError(
     return resolve(msg("The connection dropped before this finished."));
   }
   const cause = squashAtomCommandFailure(result);
+  // A Git failure's own message leads with the internal operation and folder.
+  const gitDetail = gitCommandErrorDetail(cause);
+  if (gitDetail !== null) return gitDetail;
   return cause instanceof Error
     ? (errorDisplayMessage(cause, resolve) ?? cause.message)
     : resolve(msg("The request failed. Try again."));
 }
 
-export const mergedIssueLists = createMergedIssueListAtoms(issues, formatQueryError);
+export const mergedIssueLists = createMergedIssueListAtoms(issues);
 
 /** The labels and people of every scope an issue list filter covers. */
-export const mergedIssueCandidates = createMergedIssueCandidatesAtoms(
-  issues.candidates,
-  formatQueryError,
-);
+export const mergedIssueCandidates = createMergedIssueCandidatesAtoms(issues.candidates);
 
 export interface ForgeEnvironment {
   readonly environmentId: EnvironmentId;

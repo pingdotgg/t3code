@@ -57,9 +57,20 @@ const SPINNER_LAYOUT = { width: 16, height: 16 } as const;
 export const ForkButton = memo(function ForkButton(props: {
   readonly threadRef: ScopedThreadRef;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  /** Precomputed from the current thread's projection to avoid per-row threadAtom subscriptions. */
+  readonly canFork?: boolean | undefined;
 }) {
-  const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  if (props.canFork !== undefined) {
+    if (!props.canFork || props.projectedItem.item.runId === null) return null;
+    return <ForkButtonAction threadRef={props.threadRef} projectedItem={props.projectedItem} />;
+  }
+  return <SubscribedForkButton threadRef={props.threadRef} projectedItem={props.projectedItem} />;
+});
+
+function SubscribedForkButton(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+}) {
   const { projectedItem, threadRef } = props;
   const sourceRef = useMemo(
     () =>
@@ -68,7 +79,7 @@ export const ForkButton = memo(function ForkButton(props: {
         : { environmentId: threadRef.environmentId, threadId: projectedItem.sourceThreadId },
     [threadRef, projectedItem.sourceThreadId],
   );
-  const canFork = useAtomValue(environmentThreadDetails.threadAtom(sourceRef), (scoped) =>
+  const canFork = useAtomValue(environmentThreadDetails.quietThreadAtom(sourceRef), (scoped) =>
     canForkProjectedAssistantItem({
       projectedItem,
       capabilities:
@@ -78,17 +89,28 @@ export const ForkButton = memo(function ForkButton(props: {
               ?.capabilities,
     }),
   );
+  if (!canFork || projectedItem.item.runId === null) return null;
+  return <ForkButtonAction threadRef={threadRef} projectedItem={projectedItem} />;
+}
+
+function ForkButtonAction(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+}) {
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { projectedItem } = props;
   const [busy, setBusy] = useState(false);
   const runId = projectedItem.item.runId;
-  if (!canFork || runId === null) return null;
+  if (runId === null) return null;
 
   const fork = async () => {
     const { environmentId } = props.threadRef;
     const targetThreadId = ThreadId.make(randomUUID());
     const sourceTitle =
       appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef))?.title ??
-      "Thread";
-    const title = `${sourceTitle} fork`;
+      mNow(msg("Thread"));
+    const title = mNow(msg`${{ title: sourceTitle }} fork`);
     setBusy(true);
     impactHaptic();
     const result = await runAtomCommand(appAtomRegistry, threadEnvironment.forkFromRun, {
@@ -126,16 +148,13 @@ export const ForkButton = memo(function ForkButton(props: {
       );
       return;
     }
+    // Each thread is its own route here, so losing focus covers switching chats in the split view.
+    if (!navigation.isFocused()) return;
     navigation.push("Thread", { environmentId, threadId: targetThreadId, title, subtitle: "" });
   };
 
   return (
-    <Pressable
-      onPress={() => {
-        if (!busy) void fork();
-      }}
-      layout={FORK_BUTTON_LAYOUT}
-    >
+    <Pressable onPress={() => void fork()} disabled={busy} layout={FORK_BUTTON_LAYOUT}>
       {busy ? (
         <ActivityIndicator layout={SPINNER_LAYOUT} />
       ) : (
@@ -143,4 +162,4 @@ export const ForkButton = memo(function ForkButton(props: {
       )}
     </Pressable>
   );
-});
+}

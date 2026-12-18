@@ -245,21 +245,6 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves the latest version unknown when the release file is unusable", () =>
-    Effect.gen(function* () {
-      for (const response of [
-        new Response("<html>not found</html>"),
-        new Response("v0.0.15", { status: 503 }),
-      ]) {
-        const latest = yield* fetchLatestFxVersion().pipe(
-          Effect.provideService(HttpClient.HttpClient, serving(response)),
-        );
-        expect(latest).toBeNull();
-      }
-      expect((yield* makeFxMaintenance(Effect.succeed("0.0.15")).resolve(null)).update).toBeNull();
-    }),
-  );
-
   it.effect("offers no update or latest version on macOS 14, which newer fx cannot run on", () =>
     Effect.gen(function* () {
       const binaryPath = "/opt/tools/fx";

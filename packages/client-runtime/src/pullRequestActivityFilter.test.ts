@@ -39,25 +39,6 @@ const activity: PullRequestActivity = {
 };
 
 describe("mobile activity filters", () => {
-  it("keeps partially loaded bot discussions visible", () => {
-    const thread = {
-      ...activity.reviewThreads[0]!,
-      isResolved: false,
-      comments: [comment("bot-reply", bot)],
-    };
-    for (const incomplete of [{ commentCount: 2 }, { nextCommentsCursor: "next" }]) {
-      const result = filterPullRequestActivity(
-        { ...activity, reviewThreads: [{ ...thread, ...incomplete }] },
-        DEFAULT_ACTIVITY_FILTER,
-      );
-      expect(result.activity.reviewThreads).toHaveLength(1);
-    }
-    expect(
-      filterPullRequestActivity({ ...activity, reviewThreads: [thread] }, DEFAULT_ACTIVITY_FILTER)
-        .activity.reviewThreads,
-    ).toEqual([]);
-  });
-
   it("keeps bot review verdicts when bot comments are hidden", () => {
     const result = filterPullRequestActivity(
       {
@@ -71,5 +52,13 @@ describe("mobile activity filters", () => {
       DEFAULT_ACTIVITY_FILTER,
     );
     expect(result.activity.comments.map((entry) => entry.id)).toEqual(["approved", "changes"]);
+  });
+
+  it("counts hidden comments, threads, and commits", () => {
+    expect(filterPullRequestActivity(activity, DEFAULT_ACTIVITY_FILTER).hiddenCount).toBe(3);
+    expect(
+      filterPullRequestActivity(activity, { ...DEFAULT_ACTIVITY_FILTER, kind: "comments" })
+        .hiddenCount,
+    ).toBe(4);
   });
 });

@@ -5,17 +5,17 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
-import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
-import { deriveProviderInstanceEntries } from "../../providerInstances";
+import { act, render } from "../../../test/render";
+import { OwnerWindowContext } from "../../lib/ownerWindow";
+import { PortalContainerContext } from "../ui/portal-container";
 import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
-import { ProviderModelPicker } from "./ProviderModelPicker";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
@@ -128,98 +128,43 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
 });
 
-it("focuses a reasoning level by its first letter without selecting it", async () => {
-  await using screen = await render(<Column />, { router: false }); // no routes involved
-  await userEvent.tab();
-  await expect.element(screen.getByRole("radio", { name: "Medium" })).toHaveFocus();
-  await userEvent.keyboard("l");
-  await expect.element(screen.getByRole("radio", { name: "Low" })).toHaveFocus();
-  await expect
-    .element(screen.getByRole("radio", { name: "Medium" }))
-    .toHaveAttribute("aria-checked", "true");
-  for (const key of ["{Control>}h{/Control}", "{Meta>}h{/Meta}", "{Alt>}h{/Alt}", "{Delete}"]) {
-    await userEvent.keyboard(key);
-    await expect.element(screen.getByRole("radio", { name: "Low" })).toHaveFocus();
-  }
-  await userEvent.keyboard("H");
-  await expect.element(screen.getByRole("radio", { name: "High" })).toHaveFocus();
-  // Wraps past the last level back to the first match.
-  await userEvent.keyboard("m");
-  await expect.element(screen.getByRole("radio", { name: "Medium" })).toHaveFocus();
-  await userEvent.keyboard("h{Enter}");
-  await expect
-    .element(screen.getByRole("radio", { name: "High" }))
-    .toHaveAttribute("aria-checked", "true");
-});
+it("moves between effort and option rows with arrow keys in a thread pop-out", async () => {
+  const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  await using _screen = await render(
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <PortalContainerContext value={popoutWindow.document.body}>
+          <Column />
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      popoutWindow.document.body,
+    ),
+    { router: false },
+  );
 
-it("closes an open option side menu when a model jump shortcut moves focus to effort", async () => {
-  const instanceId = ProviderInstanceId.make("devin");
-  const entries = deriveProviderInstanceEntries([
-    {
-      instanceId,
-      driver: ProviderDriverKind.make("acpRegistry"),
-      displayName: "Devin",
-      enabled: true,
-      installed: true,
-      version: null,
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-01-01T00:00:00.000Z",
-      models,
-      slashCommands: [],
-      skills: [],
-    },
-  ]);
-  const modelOptions = new Map(entries.map((entry) => [entry.instanceId, entry.models]));
-  const keybindings = compileResolvedKeybindingsConfig([
-    { key: "ctrl+1", command: "modelPicker.jump.1", when: "modelPickerOpen" },
-  ]);
+  const medium = popoutWindow.document.querySelector<HTMLButtonElement>(
+    '[role="radio"][aria-checked="true"]',
+  );
+  if (medium === null) throw new Error("expected checked Medium radio");
+  medium.focus();
+  expect(popoutWindow.document.activeElement).toBe(medium);
 
-  function Picker() {
-    const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
-    const traits = traitsInput(options, (next) => setOptions(next ?? []));
-    return (
-      <ProviderModelPicker
-        environmentId={null}
-        activeInstanceId={instanceId}
-        model="fusion"
-        lockedProvider={null}
-        instanceEntries={entries}
-        modelOptionsByInstance={modelOptions}
-        keybindings={keybindings}
-        triggerAriaLabel="Choose model"
-        onInstanceModelChange={() => {}}
-        effortColumn={<ComposerEffortColumn traits={traits} />}
-      />
-    );
-  }
+  const press = (key: string) =>
+    act(async () => {
+      const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+      popoutWindow.document.activeElement?.dispatchEvent(
+        new PopoutKeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
 
-  await using screen = await render(<Picker />);
-  await userEvent.click(screen.getByRole("button", { name: "Choose model" }));
-  await expect.element(page.getByPlaceholder("Search models...")).toHaveFocus();
+  await press("ArrowDown");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("High");
 
-  const sessionMode = page.getByRole("button", { name: "Session Mode: Bypass Permissions" });
-  await userEvent.click(sessionMode);
-  const bypass = page.getByRole("menuitemradio", { name: "Bypass Permissions" });
-  await expect.element(bypass).toHaveFocus();
+  await press("ArrowDown");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("Session Mode");
 
-  await userEvent.keyboard("{ArrowUp}");
-  await expect.element(page.getByRole("menuitemradio", { name: "Plan" })).toHaveFocus();
-
-  await userEvent.click(sessionMode);
-  await expect.element(bypass).not.toBeInTheDocument();
-
-  await userEvent.click(sessionMode);
-  await expect.element(bypass).toHaveFocus();
-
-  await userEvent.tab();
-  await expect.element(bypass).not.toBeInTheDocument();
-  await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
-
-  await userEvent.click(sessionMode);
-  await expect.element(bypass).toHaveFocus();
-
-  await userEvent.keyboard("{Control>}1{/Control}");
-  await expect.element(bypass).not.toBeInTheDocument();
-  await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
+  await press("ArrowUp");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("High");
 });

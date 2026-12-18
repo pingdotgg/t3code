@@ -25,7 +25,7 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
       return measurer.measure(width: width, widthMode: widthMode, height: height, heightMode: heightMode)
     }
     view.onContentSizeInvalidated = { [weak self] in
-      self?.invalidateLayout()
+      self?.handleContentSizeInvalidated()
     }
   }
 
@@ -65,6 +65,37 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     }
   }
 
+  var hugsContent: Bool = false {
+    didSet {
+      guard hugsContent != oldValue else { return }
+      measurer.hugsContent = hugsContent
+      NLMarkDirty(layoutNode.ref)
+    }
+  }
+
+  var literalMath: Bool = false {
+    didSet {
+      guard literalMath != oldValue else { return }
+      view.literalMath = literalMath
+      NLMarkDirty(layoutNode.ref)
+    }
+  }
+
+  var preserveSoftBreaks: Bool = false {
+    didSet {
+      guard preserveSoftBreaks != oldValue else { return }
+      view.preserveSoftBreaks = preserveSoftBreaks
+      NLMarkDirty(layoutNode.ref)
+    }
+  }
+
+  var linkMenusJson: String = "" {
+    didSet {
+      guard linkMenusJson != oldValue else { return }
+      view.applyLinkMenusJSON(linkMenusJson)
+    }
+  }
+
   var blockSlotsJson: String = "" {
     didSet {
       guard blockSlotsJson != oldValue else { return }
@@ -79,6 +110,10 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
 
   func setOnLinkPress(listener: (any Callback<(String), Void>)?) throws {
     view.onLinkPress = listener.map { listener in { url in listener.callAndForget(url) } }
+  }
+
+  func setOnLinkMenuAction(listener: (any Callback<(String, String), Void>)?) throws {
+    view.onLinkMenuAction = listener.map { listener in { url, id in listener.callAndForget(url, id) } }
   }
 
   func setOnImagePress(listener: (any Callback<(String), Void>)?) throws {
@@ -107,15 +142,16 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     )
   }
 
-  // A prop change is laid out by the commit that set it; anything else asks JS for a layout pass.
-  private func invalidateLayout() {
-    NLMarkDirty(layoutNode.ref)
+  // A prop change is laid out by the commit that set it; anything else schedules a native layout pass.
+  private func handleContentSizeInvalidated() {
+    invalidateLayout()
     guard let layoutListener else { return }
     layoutListener.callAndForget(())
   }
 
   private final class Measurer {
     weak var view: T3NitroMarkdownView?
+    var hugsContent = false
 
     init(view: T3NitroMarkdownView) {
       self.view = view
@@ -132,7 +168,11 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
       } else if heightMode == NLMeasureAtMost {
         measuredHeight = min(measuredHeight, height)
       }
-      return NLSize(width: width, height: measuredHeight)
+      let measuredWidth =
+        hugsContent && widthMode == NLMeasureAtMost
+        ? Float(view.contentWidth(forWidth: CGFloat(width)))
+        : width
+      return NLSize(width: measuredWidth, height: measuredHeight)
     }
   }
 }

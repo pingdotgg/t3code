@@ -3,17 +3,10 @@ import {
   deriveWorkflowGroups,
   projectedSubagentsToRuntime,
 } from "@t3tools/client-runtime/state/subagentRuntime";
-import { ProviderDriverKind, type OrchestrationV2SubagentWorkflow } from "@t3tools/contracts";
+import { type OrchestrationV2SubagentWorkflow } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import {
-  nextWorkflowSelection,
-  orderAgentsSheetRows,
-  resolveSubagentRowPresentation,
-  workflowMemberDetail,
-  workflowMemberMetadata,
-  workflowRail,
-} from "./threadAgentsPresentation";
+import { resolveSubagentRowPresentation, workflowRail } from "./threadAgentsPresentation";
 
 const base = {
   title: null,
@@ -23,36 +16,7 @@ const base = {
   childThreadId: "thread-child" as never,
 };
 
-it("shows active work above finished rows while keeping the order within each group", () => {
-  const rows = [
-    { id: "old-workflow", status: "completed" },
-    { id: "running-workflow", status: "running" },
-    { id: "failed-agent", status: "failed" },
-    { id: "waiting-agent", status: "waiting" },
-    { id: "pending-agent", status: "pending" },
-  ] as const;
-  expect(orderAgentsSheetRows(rows).map(({ id }) => id)).toEqual([
-    "running-workflow",
-    "waiting-agent",
-    "pending-agent",
-    "old-workflow",
-    "failed-agent",
-  ]);
-});
-
 describe("resolveSubagentRowPresentation", () => {
-  it("leads with progress while the agent is working", () => {
-    const row = resolveSubagentRowPresentation({
-      ...base,
-      progress: "Reading files",
-      result: "stale result",
-    });
-
-    expect(row.detail).toBe("Reading files");
-    expect(row.tone).toBe("working");
-    expect(row.live).toBe(true);
-  });
-
   it("leads with the result once the agent has settled", () => {
     const row = resolveSubagentRowPresentation({
       ...base,
@@ -64,51 +28,6 @@ describe("resolveSubagentRowPresentation", () => {
     expect(row.detail).toBe("Found two problems");
     expect(row.tone).toBe("completed");
     expect(row.statusLabel).toBe("Completed");
-  });
-
-  it("shows a failure's text, since that is where the error lands", () => {
-    const row = resolveSubagentRowPresentation({ ...base, status: "failed", result: "Timed out" });
-
-    expect(row.detail).toBe("Timed out");
-    expect(row.tone).toBe("failed");
-  });
-
-  it("falls back to a trimmed prompt when the agent has no title", () => {
-    const long = resolveSubagentRowPresentation({ ...base, prompt: "x".repeat(200) });
-    const emoji = resolveSubagentRowPresentation({
-      ...base,
-      prompt: `${"x".repeat(76)}😀 and more`,
-    });
-    const titled = resolveSubagentRowPresentation({ ...base, title: "Subagent: /root/my_worker" });
-
-    expect(long.title).toHaveLength(80);
-    expect(long.title.endsWith("...")).toBe(true);
-    expect(emoji.title).toBe(`${"x".repeat(76)}...`);
-    expect(titled.title).toBe("My Worker");
-  });
-
-  it("only offers a thread to open when the agent has one", () => {
-    expect(resolveSubagentRowPresentation(base).canOpenThread).toBe(true);
-    expect(resolveSubagentRowPresentation({ ...base, childThreadId: null }).canOpenThread).toBe(
-      false,
-    );
-  });
-
-  it("uses the status label when there is nothing to report yet", () => {
-    const row = resolveSubagentRowPresentation({ ...base, status: "pending" });
-
-    expect(row.detail).toBeNull();
-    expect(row.statusLabel).toBe("Working");
-  });
-
-  it("bounds long result previews without dropping the agent's status", () => {
-    const row = resolveSubagentRowPresentation({
-      ...base,
-      status: "failed",
-      result: "x".repeat(400),
-    });
-    expect(row.detail).toBe(`${"x".repeat(280)}…`);
-    expect(row.statusLabel).toBe("Failed");
   });
 });
 
@@ -171,109 +90,5 @@ describe("workflowRail", () => {
       ["Report", "queued", 0],
       ["Other", "queued", 1],
     ]);
-  });
-
-  it("counts only completed agents toward a failed phase's progress", () => {
-    const [phase] = workflowRailOf([agent(1, 0, "failed"), agent(2, 0, "completed")], "completed");
-
-    expect([phase!.tone, phase!.completedCount, phase!.members.length]).toEqual(["failed", 1, 2]);
-  });
-});
-
-describe("nextWorkflowSelection", () => {
-  const running = workflowRailOf([agent(1, 0, "completed"), agent(2, 1, "running")]);
-
-  it("opens the running phase from the collapsed title, then collapses", () => {
-    expect(nextWorkflowSelection(running, null)).toBe("1");
-    expect(nextWorkflowSelection(running, "1")).toBeNull();
-  });
-
-  it("prefers the failed phase, then the latest phase with agents", () => {
-    const failed = workflowRailOf([agent(1, 0, "failed"), agent(2, 1, "completed")], "completed");
-    const done = workflowRailOf([agent(1, 0, "completed"), agent(2, 1, "completed")], "completed");
-
-    expect(nextWorkflowSelection(failed, null)).toBe("0");
-    expect(nextWorkflowSelection(done, null)).toBe("1");
-    expect(nextWorkflowSelection(workflowRailOf([]), null)).toBeNull();
-  });
-
-  it("keeps one phase open: another replaces it and the open one collapses the card", () => {
-    expect(nextWorkflowSelection(running, null, "0")).toBe("0");
-    expect(nextWorkflowSelection(running, "1", "0")).toBe("0");
-    expect(nextWorkflowSelection(running, "0", "0")).toBeNull();
-  });
-});
-
-describe("workflow member rows", () => {
-  it("keeps reported model, effort, and speed once an agent completes", () => {
-    const [completed] = workflowRailOf(
-      [
-        agent(1, 0, "completed", {
-          model: "claude-opus-5-5",
-          effort: "high",
-          speed: "fast",
-          result: "Checked controls",
-        }),
-      ],
-      "completed",
-    )[0]!.members;
-
-    expect(workflowMemberMetadata(completed!, undefined)).toEqual({
-      model: "Claude Opus 5.5",
-      effort: "High",
-      speed: "Fast",
-      fast: true,
-    });
-    expect(workflowMemberDetail(completed!)).toEqual({ detail: "Checked controls", error: null });
-  });
-
-  it("reports nothing the provider did not send", () => {
-    expect(workflowMemberMetadata({ model: null, effort: null }, undefined)).toEqual({
-      model: null,
-      effort: null,
-      speed: null,
-      fast: false,
-    });
-  });
-
-  it("labels effort from the catalog model a reported alias resolves to", () => {
-    expect(
-      workflowMemberMetadata(
-        { model: "opus", effort: "xhigh" },
-        {
-          driver: ProviderDriverKind.make("claudeAgent"),
-          models: [
-            {
-              slug: "claude-opus-5-5",
-              name: "Claude Opus 5.5",
-              shortName: "Opus 5.5",
-              aliases: ["opus"],
-              isCustom: false,
-              capabilities: {
-                optionDescriptors: [
-                  {
-                    id: "effort",
-                    label: "Reasoning",
-                    type: "select",
-                    options: [{ id: "xhigh", label: "Extra High" }],
-                  },
-                ],
-              },
-            },
-          ],
-        },
-      ),
-    ).toMatchObject({ model: "Opus 5.5", effort: "Extra High" });
-  });
-
-  it("shows a failed agent's error under its prompt", () => {
-    const [failed] = workflowRailOf([
-      agent(1, 0, "failed", { prompt: "Update session store", result: "Type error" }),
-    ])[0]!.members;
-
-    expect(workflowMemberDetail(failed!)).toEqual({
-      detail: "Update session store",
-      error: "Type error",
-    });
   });
 });

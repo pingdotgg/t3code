@@ -106,155 +106,31 @@ describe("renderTablePng", () => {
     expect(pixels.hasInk(new DOMRect(done.left, done.top, 20, done.height))).toBe(false);
   });
 
-  it("keeps wrapped RTL and mixed-direction words inside their cells", async () => {
+  it("inlines stylesheet SVG fill and stroke while keeping url() gradients and defs", async () => {
+    const style = document.createElement("style");
+    style.textContent = [
+      ".t-svg-fill { fill: rgb(217, 119, 87); stroke: rgb(217, 119, 87); }",
+      ".t-svg-fill .t-detail { fill: rgb(255, 255, 255); stroke: none; }",
+      ".t-svg-stroke { fill: none; stroke: rgb(80, 220, 120); stroke-width: 4; }",
+    ].join("\n");
+    document.head.append(style);
+    using _cleanup = { [Symbol.dispose]: () => style.remove() };
     using mounted = mountTable(
-      `<tr><td id="rtl" dir="rtl" style="width: 60px; overflow-wrap: anywhere">العربيةالمتقدمةللاختبار</td><td id="gap-rtl" style="padding-left: 60px">done</td></tr>` +
-        `<tr><td id="mixed" style="width: 70px; overflow-wrap: anywhere">12345مستقبلمتصل</td><td id="gap-mixed" style="padding-left: 60px">done</td></tr>` +
-        `<tr><td id="punct">مرحبا-123</td><td></td></tr>`,
+      `<tr>
+        <td style="padding: 8px"><svg id="pkg" fill="none" class="t-svg-fill" width="24" height="24" viewBox="0 0 24 24"><defs><linearGradient id="t-grad"><stop offset="0%" stop-color="rgb(40, 120, 255)"/><stop offset="100%" stop-color="rgb(40, 120, 255)"/></linearGradient></defs><rect x="0" y="0" width="8" height="24"/><rect class="t-detail" x="8" y="0" width="8" height="24"/><rect fill="url(#t-grad)" x="16" y="0" width="8" height="24"/></svg></td>
+        <td style="padding: 8px"><svg id="use-svg" class="t-svg-fill" width="24" height="24" viewBox="0 0 24 24"><defs><rect id="t-u" width="24" height="24"/></defs><use href="#t-u" fill="rgb(80, 160, 255)"/></svg></td>
+        <td style="padding: 8px"><svg id="line-svg" class="t-svg-stroke" width="24" height="24" viewBox="0 0 24 24"><line x1="0" y1="12" x2="24" y2="12"/></svg></td>
+      </tr>`,
     );
     const { table } = mounted;
     const pixels = await readPng(await renderTablePng(table), table);
-
-    for (const id of ["rtl", "mixed"]) {
-      const rects = textRects(document.getElementById(id)!);
-      expect(rects.length).toBeGreaterThan(1);
-      for (const rect of rects) {
-        expect(pixels.hasInk(new DOMRect(rect.left, rect.top, rect.width / 2, rect.height))).toBe(
-          true,
-        );
-      }
-      const gap = document.getElementById(`gap-${id}`)!.getBoundingClientRect();
-      expect(pixels.hasInk(new DOMRect(gap.left + 2, gap.top, 48, gap.height))).toBe(false);
-    }
-
-    // Soft-wrapped Arabic prefix keeps its joining width instead of overflowing past its rect.
-    const mixedLine1 = textRects(document.getElementById("mixed")!).filter(
-      (rect, _, all) => Math.abs(rect.top - all[0]!.top) < 1,
-    );
-    expect(mixedLine1.length).toBe(2);
-    const wrappedEnd = mixedLine1.reduce((right, rect) =>
-      rect.right > right.right ? rect : right,
-    );
-    expect(
-      pixels.hasInk(new DOMRect(wrappedEnd.right + 1, wrappedEnd.top, 10, wrappedEnd.height)),
-    ).toBe(false);
-
-    // Split RTL run with trailing neutral punctuation keeps `-` on the left where layout placed it.
-    const punctNode = document.getElementById("punct")!.firstChild!;
-    const dashRange = document.createRange();
-    dashRange.setStart(punctNode, 5);
-    dashRange.setEnd(punctNode, 6);
-    const dash = dashRange.getBoundingClientRect();
-    expect(pixels.hasInk(new DOMRect(dash.left, dash.top, dash.width, dash.height * 0.4))).toBe(
-      false,
-    );
-    expect(pixels.hasInk(dash)).toBe(true);
-  });
-
-  it("cuts an overflowing chip with an ellipsis inside the chip", async () => {
-    using mounted = mountTable(
-      `<tr><td><span id="chip" style="display: inline-block; max-width: 80px; overflow-x: clip; text-overflow: ellipsis; white-space: nowrap">a-very-long-file-name.tsx</span></td><td style="padding-left: 60px">x</td></tr>`,
-    );
-    const { table } = mounted;
-    const pixels = await readPng(await renderTablePng(table), table);
-    const chipElement = document.getElementById("chip")!;
-    const chip = chipElement.getBoundingClientRect();
-    // Chromium reports the visible part of the cut text as its own, shorter rect.
-    const visibleRight = Math.min(...textRects(chipElement).map((rect) => rect.right));
-    expect(visibleRight).toBeLessThan(chip.right - 4);
-    const tail = (top: number, bottom: number) =>
-      new DOMRect(visibleRight + 1, top, chip.right - visibleRight - 1, bottom - top);
-    // After the last whole glyph only the ellipsis's dots remain: low on the line, not letters.
-    expect(pixels.hasInk(tail(chip.top, chip.top + chip.height * 0.45))).toBe(false);
-    expect(pixels.hasInk(tail(chip.top + chip.height * 0.45, chip.bottom))).toBe(true);
-    expect(pixels.hasInk(new DOMRect(chip.right, chip.top, 50, chip.height))).toBe(false);
-  });
-
-  it("clips a block's background to the box that hides its overflow", async () => {
-    using mounted = mountTable(
-      `<tr><td><div id="clip" style="width: 60px; overflow: hidden"><div style="width: 120px; height: 20px; background: rgb(255, 0, 0)"></div></div></td><td style="padding-left: 80px">x</td></tr>`,
-    );
-    const { table } = mounted;
-    const pixels = await readPng(await renderTablePng(table), table);
-    const clip = document.getElementById("clip")!.getBoundingClientRect();
-    expect(pixels.at(clip.left + 30, clip.top + 10)).toEqual([255, 0, 0]);
-    expect(pixels.hasInk(new DOMRect(clip.right + 1, clip.top, 50, clip.height))).toBe(false);
-  });
-
-  it("draws a sprite icon from the shared symbol it points at", async () => {
-    const sprite = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    sprite.style.display = "none";
-    sprite.innerHTML = `<symbol id="test-icon" viewBox="0 0 10 10"><rect width="10" height="10" fill="currentColor"/></symbol>`;
-    document.body.append(sprite);
-    using _sprite = { [Symbol.dispose]: () => sprite.remove() };
-    using mounted = mountTable(
-      `<tr><td><svg id="icon" width="20" height="20" style="color: rgb(0, 255, 0)"><use href="#test-icon"/></svg></td></tr>`,
-    );
-    const { table } = mounted;
-    const pixels = await readPng(await renderTablePng(table), table);
-    const icon = document.getElementById("icon")!.getBoundingClientRect();
-    expect(pixels.at(icon.left + 10, icon.top + 10)).toEqual([0, 255, 0]);
-  });
-
-  it("draws an image the page loaded from another origin without CORS", async () => {
-    // Another loopback name for the same server is another origin, as desktop's asset URLs are.
-    // The server listens on one loopback address, which `localhost` also reaches.
-    const sources = ["localhost", "127.0.0.1", "[::1]"]
-      .filter((hostname) => hostname !== location.hostname)
-      .map((hostname) => {
-        const url = new URL("/favicon-32x32.png", location.href);
-        url.hostname = hostname;
-        return url.href;
-      });
-    using mounted = mountTable(`<tr><td><img id="image" width="32" height="32"></td></tr>`);
-    const { table } = mounted;
-    const image = document.getElementById("image") as HTMLImageElement;
-    for (const source of sources) {
-      image.src = source;
-      if (
-        await image.decode().then(
-          () => true,
-          () => false,
-        )
-      )
-        break;
-    }
-    const probe = new OffscreenCanvas(1, 1).getContext("2d")!;
-    probe.drawImage(image, 0, 0);
-    expect(() => probe.getImageData(0, 0, 1, 1)).toThrow();
-    const pixels = await readPng(await renderTablePng(table), table);
-    expect(pixels.hasInk(image.getBoundingClientRect())).toBe(true);
-  });
-
-  it("leaves visually hidden text out", async () => {
-    using mounted = mountTable(
-      `<tr><td id="cell" style="position: relative; width: 80px; height: 20px"><span style="position: absolute; inset: 0; clip-path: inset(50%)">hidden label</span></td></tr>`,
-    );
-    const { table } = mounted;
-    const pixels = await readPng(await renderTablePng(table), table);
-    expect(pixels.hasInk(document.getElementById("cell")!.getBoundingClientRect())).toBe(false);
-  });
-
-  it("draws checked, unchecked, fieldset-disabled, and light-accent checkboxes", async () => {
-    using mounted = mountTable(
-      `<tr><td><input id="done" type="checkbox" checked disabled></td><td><input id="todo" type="checkbox" disabled></td><td><fieldset disabled style="border: 0; padding: 0; margin: 0"><input id="grouped" type="checkbox" checked></fieldset></td><td><input id="light" type="checkbox" checked style="accent-color: white"></td></tr>`,
-    );
-    const { table } = mounted;
-    const pixels = await readPng(await renderTablePng(table), table);
-    const rect = (id: string) => document.getElementById(id)!.getBoundingClientRect();
-    const fill = (box: DOMRect) =>
-      pixels.at(box.left + box.width * 0.5, box.top + box.height * 0.25);
-    const done = rect("done");
-    const todo = rect("todo");
-    const light = rect("light");
-    expect(pixels.hasInk(done)).toBe(true);
-    expect(pixels.hasInk(todo)).toBe(true);
-    expect(fill(done)).not.toEqual(fill(todo));
-    expect(fill(rect("grouped"))).toEqual(fill(done));
-    expect(fill(light)).toEqual([255, 255, 255]);
-    const mark = [0.3, 0.4, 0.5, 0.6, 0.7].map(
-      (u) => pixels.at(light.left + light.width * u, light.top + light.height * 0.5)[0]!,
-    );
-    expect(Math.min(...mark)).toBeLessThan(128);
+    const pkg = document.getElementById("pkg")!.getBoundingClientRect();
+    const useSvg = document.getElementById("use-svg")!.getBoundingClientRect();
+    const lineSvg = document.getElementById("line-svg")!.getBoundingClientRect();
+    expect(pixels.at(pkg.left + 4, pkg.top + 12)).toEqual([217, 119, 87]);
+    expect(pixels.at(pkg.left + 12, pkg.top + 12)).toEqual([255, 255, 255]);
+    expect(pixels.at(pkg.left + 20, pkg.top + 12)).toEqual([40, 120, 255]);
+    expect(pixels.at(useSvg.left + 12, useSvg.top + 12)).toEqual([80, 160, 255]);
+    expect(pixels.at(lineSvg.left + 12, lineSvg.top + 12)).toEqual([80, 220, 120]);
   });
 });

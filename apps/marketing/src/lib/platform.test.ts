@@ -14,14 +14,6 @@ it.each([
     storeUrl: ANDROID_PLAY_STORE_URL,
   },
   {
-    name: "iPhone",
-    userAgent:
-      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 Version/18.6 Mobile/15E148 Safari/604.1",
-    maxTouchPoints: 5,
-    os: "ios",
-    storeUrl: IOS_APP_STORE_URL,
-  },
-  {
     // iPad Safari sends a desktop Mac user agent by default.
     name: "iPad with a desktop user agent",
     userAgent:

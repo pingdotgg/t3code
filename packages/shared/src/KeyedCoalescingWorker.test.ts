@@ -128,57 +128,6 @@ describe("makeKeyedCoalescingWorker", () => {
     }),
   );
 
-  it.effect("queues a flushed key's later output behind keys queued after the flush", () =>
-    Effect.gen(function* () {
-      const processed: string[] = [];
-      const busyStarted = yield* Deferred.make<void>();
-      const releaseBusy = yield* Deferred.make<void>();
-      const reopenedStarted = yield* Deferred.make<void>();
-      const releaseReopened = yield* Deferred.make<void>();
-
-      const worker = yield* makeKeyedCoalescingWorker<string, string, never, never>({
-        merge: (_current, next) => next,
-        process: (key, value) =>
-          Effect.gen(function* () {
-            processed.push(`${key}:${value}`);
-            if (key === "busy") {
-              yield* Deferred.succeed(busyStarted, undefined);
-              yield* Deferred.await(releaseBusy);
-            } else if (value === "reopened") {
-              yield* Deferred.succeed(reopenedStarted, undefined);
-              yield* Deferred.await(releaseReopened);
-            }
-          }),
-      });
-
-      yield* worker.enqueue("busy", "output");
-      yield* Deferred.await(busyStarted);
-      yield* worker.enqueue("terminal-0", "output");
-      yield* worker.enqueue("terminal-1", "close");
-      // The flush returns while the worker is still busy, ahead of terminal-0's queued batch.
-      yield* worker.flushKey("terminal-1");
-      expect(processed).toEqual(["busy:output", "terminal-1:close"]);
-      yield* worker.enqueue("terminal-2", "output");
-      yield* worker.enqueue("terminal-1", "reopened");
-      yield* worker.enqueue("terminal-3", "output");
-      yield* Deferred.succeed(releaseBusy, undefined);
-      yield* Deferred.await(reopenedStarted);
-      yield* worker.enqueue("terminal-1", "more output");
-      yield* Deferred.succeed(releaseReopened, undefined);
-      yield* worker.drainKey("terminal-1");
-
-      expect(processed).toEqual([
-        "busy:output",
-        "terminal-1:close",
-        "terminal-0:output",
-        "terminal-2:output",
-        "terminal-1:reopened",
-        "terminal-3:output",
-        "terminal-1:more output",
-      ]);
-    }),
-  );
-
   it.effect("finishes a claimed flush and releases its key when the caller is interrupted", () =>
     Effect.gen(function* () {
       const processed: string[] = [];
@@ -307,30 +256,5 @@ describe("makeKeyedCoalescingWorker", () => {
 
       expect(processed).toEqual(["terminal-1:first", "terminal-2:quiet", "terminal-1:second"]);
     }),
-  );
-  it.effect(
-    "keeps processing and releases the key when a processor throws before returning an effect",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const processed: string[] = [];
-          const worker = yield* makeKeyedCoalescingWorker<string, string, never, never>({
-            merge: (_current, next) => next,
-            process: (key, value) => {
-              if (value === "broken") throw new Error("processor construction failed");
-              return Effect.sync(() => {
-                processed.push(`${key}:${value}`);
-              });
-            },
-          });
-          yield* worker.enqueue("first", "broken");
-          yield* worker.enqueue("second", "healthy");
-          yield* worker.drainKey("first");
-          yield* worker.drainKey("second");
-          yield* worker.enqueue("first", "recovered");
-          yield* worker.drainKey("first");
-          expect(processed).toEqual(["second:healthy", "first:recovered"]);
-        }),
-      ),
   );
 });

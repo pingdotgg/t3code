@@ -337,6 +337,7 @@ public final class T3StartupPrefetch: @unchecked Sendable {
       URLQueryItem(name: "connectionMethod", value: "direct"),
       URLQueryItem(name: "orchestrationProtocol", value: "2"),
       URLQueryItem(name: "frameParts", value: "1"),
+      URLQueryItem(name: "ackWindow", value: "4"),
       URLQueryItem(name: "clientCapabilities", value: "settingsSecretReferences,httpUsageLimitSources"),
     ]
     return components.url
@@ -357,7 +358,9 @@ public final class T3StartupPrefetch: @unchecked Sendable {
     guard items["connectionMethod"] == "direct",
       items["orchestrationProtocol"] == "2"
     else { return nil }
-    return "\(scheme)://\(host):\(port)\(path)"
+    let frameParts = items["frameParts"] ?? ""
+    let ackWindow = items["ackWindow"] ?? "1"
+    return "\(scheme)://\(host):\(port)\(path)?frameParts=\(frameParts)&ackWindow=\(ackWindow)"
   }
 
   private static func normalize(url: String) -> String {

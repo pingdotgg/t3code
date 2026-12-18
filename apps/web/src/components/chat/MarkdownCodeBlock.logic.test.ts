@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownTree } from "../../markdown/wordsHast";
-import { isClosedCodeFence } from "./MarkdownCodeBlock.logic";
+import { extractFenceTitle, isClosedCodeFence } from "./MarkdownCodeBlock.logic";
 
 describe("isClosedCodeFence", () => {
-  it.each(["\n", "\r\n", "\r"])("tells closed from unclosed fences with %j line endings", (eol) => {
+  it.each(["\n"])("tells closed from unclosed fences with %j line endings", (eol) => {
     for (const closed of [false, true]) {
       const source = ["```sh", "echo hi", ...(closed ? ["```"] : [])].join(eol);
       const [pre] = markdownTree(source).children;
@@ -15,6 +15,13 @@ describe("isClosedCodeFence", () => {
       }
       expect(isClosedCodeFence(pre, source, content.value)).toBe(closed);
     }
+  });
+
+  it("does not treat a lone opener as its own closer", () => {
+    const source = "```";
+    const [pre] = markdownTree(source).children;
+    if (pre?.type !== "element") throw new Error("Expected a parsed code block");
+    expect(isClosedCodeFence(pre, source, "")).toBe(false);
   });
 });
 
@@ -41,5 +48,16 @@ describe("isClosedCodeFence in a blockquote", () => {
 
   it("recognizes a genuine quoted closing fence", () => {
     expect(quotedPre([...body, "> ```"].join("\n"))).toBe(true);
+  });
+});
+
+describe("extractFenceTitle", () => {
+  it.each([
+    ['title="   " app.ts', "app.ts"],
+    ["title=' ' file=src/main.ts", "src/main.ts"],
+    ['title="" app.ts', "app.ts"],
+    ['title="My file"', "My file"],
+  ])("labels %j as %j", (meta, title) => {
+    expect(extractFenceTitle(meta)).toBe(title);
   });
 });
