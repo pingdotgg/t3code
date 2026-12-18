@@ -323,6 +323,43 @@ function RoutingProbe({ input, onPrepared }: HarnessProps) {
   );
 }
 
+it.each([false, true])(
+  "waits for a worktree base before sending on the current machine (changed: %s)",
+  async (changed) => {
+    const { a, draftId, input, store } = fanoutSetup();
+    store.setDraftThreadContext(draftId, { branch: null });
+    resources.refsEnvironment = a;
+    resources.refs = [{ name: "trunk", current: true, isDefault: true, worktreePath: null }];
+    const read = Promise.withResolvers<void>();
+    resources.beforeRefs.mockReturnValue(read.promise);
+    const prepared = vi.fn();
+    await using screen = await render(
+      <Harness
+        input={{
+          ...input,
+          automaticEnvironment: false,
+          draftThread: store.getDraftSession(draftId),
+        }}
+        onPrepared={prepared}
+      />,
+    );
+    await screen.getByRole("button", { name: "Send" }).click();
+    expect(prepared).not.toHaveBeenCalled();
+    if (changed) {
+      await act(async () => store.setDraftThreadContext(draftId, { branch: "chosen" }));
+    }
+    await act(async () => read.resolve());
+    await vi.waitFor(() => expect(prepared).toHaveBeenCalledWith(!changed));
+    expect(store.getDraftSession(draftId)).toMatchObject({
+      branch: changed ? "chosen" : "trunk",
+      environmentId: a,
+      environmentSelection: "manual",
+    });
+    expect(resources.refreshSelection).not.toHaveBeenCalled();
+    expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
+  },
+);
+
 it("refreshes a stored automatic choice before sending an unsent draft", async () => {
   const { a, b, draftId, input, store } = fanoutSetup();
   resources.refs = [{ name: "main", current: true, isDefault: true, worktreePath: null }];

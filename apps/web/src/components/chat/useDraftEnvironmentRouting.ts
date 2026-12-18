@@ -231,13 +231,19 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     return result._tag === "Success" ? resolveDefaultWorktreeBaseBranch(result.value.refs) : null;
   };
   const readWorktreeBaseStable = useStableCallback(readWorktreeBase);
-  const refreshBeforeSend = () => {
+  const refreshBeforeSend = (isGitRepo = true) => {
+    if (!draftId || !draftThread || draftThread.promotedTo) return null;
+    const shouldBalance =
+      automaticEnvironment &&
+      draftThread.loadBalancedEnvironmentId != null &&
+      !composerHasAttachments;
     if (
-      !automaticEnvironment ||
-      !draftId ||
-      !draftThread?.loadBalancedEnvironmentId ||
-      draftThread.promotedTo ||
-      composerHasAttachments
+      !shouldBalance &&
+      (!isGitRepo ||
+        activeProjectIsScratch ||
+        draftThread.envMode !== "worktree" ||
+        draftThread.worktreePath !== null ||
+        draftThread.branch !== null)
     )
       return null;
     const originalDraft = getDraftSession(draftId);
@@ -261,8 +267,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           }));
       return mountedRoutingScope.current === scope &&
         current.input.draftId === draftId &&
-        current.input.automaticEnvironment &&
-        !current.input.composerHasAttachments &&
+        current.input.automaticEnvironment === automaticEnvironment &&
+        current.input.composerHasAttachments === composerHasAttachments &&
         current.input.activeProjectKey === activeProjectKey &&
         current.input.selectedProvider === selectedProvider &&
         current.input.activeProviderInstanceId === activeProviderInstanceId &&
@@ -274,6 +280,25 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         ? current
         : null;
     };
+    // A first send can beat the branch picker even when the machine is already chosen.
+    // Use the same bounded ref lookup as a move, then let the normal send validate the base.
+    if (!shouldBalance) {
+      const projectRef = scopeProjectRef(originalDraft.environmentId, originalDraft.projectId);
+      return readWorktreeBase(projectRef, null).then((branch) => {
+        if (!readCurrentRouting()) return false;
+        const currentBranch = getDraftSession(draftId)?.branch;
+        if (currentBranch != null) return currentBranch === branch;
+        if (branch !== null) {
+          flushSync(() =>
+            setDraftThreadContext(draftId, {
+              branch,
+              environmentSelection: originalDraft.environmentSelection ?? "auto",
+            }),
+          );
+        }
+        return true;
+      });
+    }
     return loadBalancing.refreshSelection(loadBalancingCandidates).then(async (environmentId) => {
       const current = readCurrentRouting();
       if (!current) return false;
