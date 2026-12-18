@@ -158,6 +158,13 @@ export interface TranscriptionPostProcessingResult {
 }
 
 export interface ProviderTextGeneration {
+  readonly assessTurnCompletion?: (input: {
+    cwd: string;
+    context: string;
+    modelSelection: ModelSelection;
+    projectId?: ProjectId | null | undefined;
+  }) => Effect.Effect<{ continue: boolean; reason: string }, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

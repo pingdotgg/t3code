@@ -30,6 +30,7 @@ import {
   TranscriptionPostProcessingOutput,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
+  buildTurnCompletionPrompt,
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildCommitPlanPrompt,
@@ -410,6 +411,15 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
+    assessTurnCompletion: Effect.fn("MuseTextGeneration.assessTurnCompletion")(function (input) {
+      return runMuseJson({
+        operation: "assessTurnCompletion",
+        ...buildTurnCompletionPrompt(input.context),
+        modelSelection: input.modelSelection,
+      }).pipe(
+        timeoutResponse({ operation: "assessTurnCompletion", responseTimeout: "30 seconds" }),
+      );
+    }),
     generateCommitMessage,
     generateCommitPlan,
     generatePrContent,

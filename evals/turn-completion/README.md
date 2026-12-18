@@ -1,0 +1,14 @@
+# Turn completion
+
+Runs the production completion-assessment prompt through Codex text generation. Cases cover a
+premature stop on native texture matching (the reported failure), promises without action, and
+controls for finished work, questions, blockers, approvals, background waits and prompt injection.
+All conversation content is synthetic.
+
+From `evals/`, run `pnpm turn-completion --model <configured Luna model> --out runs/completion`.
+Use `--case <id> --samples 1` for setup, then three samples per case. `--baseline <results.json>`
+retains an earlier result beside the candidate for comparison. Each row has an expected decision;
+a case fails when half or more of its samples fail. The runner imports the production prompt via
+the production text-generation operation, never a copy. Supported models are the Luna models
+available through your configured Codex login. This uses subscription quota; no API key is needed.
+The CLI does not expose a dollar cost.

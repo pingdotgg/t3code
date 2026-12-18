@@ -1,5 +1,6 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
+  TextGenerationError,
   ProviderDriverKind,
   settingsSecretLiteral,
   type ServerProviderModel,
@@ -219,6 +220,25 @@ function selectOpenCodeRuntimeTextGeneration(
   v2: ProviderTextGeneration,
 ): ProviderTextGeneration {
   return {
+    assessTurnCompletion: (input) =>
+      byOpenCodeRuntime(resolve, {
+        v1:
+          v1.assessTurnCompletion?.(input) ??
+          Effect.fail(
+            new TextGenerationError({
+              operation: "assessTurnCompletion",
+              detail: "This runtime cannot assess turn completion.",
+            }),
+          ),
+        v2:
+          v2.assessTurnCompletion?.(input) ??
+          Effect.fail(
+            new TextGenerationError({
+              operation: "assessTurnCompletion",
+              detail: "This runtime cannot assess turn completion.",
+            }),
+          ),
+      }),
     generateCommitMessage: (input) =>
       byOpenCodeRuntime(resolve, {
         v1: v1.generateCommitMessage(input),

@@ -1,3 +1,4 @@
+import { AUTOMATIC_CONTINUATION_PREFIX } from "./automaticContinuation.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
@@ -784,6 +785,20 @@ export interface ProjectionStoreV2Shape {
     messageIds: ReadonlyArray<MessageId>,
   ) => Effect.Effect<
     ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>,
+    ProjectionStoreV2Error
+  >;
+  readonly getAutomaticContinuationCount: (
+    threadId: ThreadId,
+  ) => Effect.Effect<number, ProjectionStoreV2Error>;
+  readonly getRecentRunActivity: (
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<
+    ReadonlyArray<{
+      readonly type: string;
+      readonly status: string;
+      readonly title: string | null;
+    }>,
     ProjectionStoreV2Error
   >;
   readonly getThreadRecords: <K extends ProjectionRecordField>(
@@ -13444,6 +13459,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getTurnItem: readOnReader(getTurnItem),
       getMessagesById: readOnReader(getMessagesById),
       getForkSourceRunIds: readOnReader(getForkSourceRunIds),
+      getAutomaticContinuationCount: readOnReader(
+        Effect.fn("ProjectionStore.getAutomaticContinuationCount")((threadId: ThreadId) =>
+          sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${threadId} AND ordinal > COALESCE((
+            SELECT ordinal FROM orchestration_v2_projection_runs
+            WHERE thread_id = ${threadId}
+              AND COALESCE(json_extract(payload_json, '$.userMessageId'), '') NOT LIKE ${`${AUTOMATIC_CONTINUATION_PREFIX}%`}
+            ORDER BY ordinal DESC LIMIT 1
+          ), 0)
+        `.pipe(
+            Effect.map((rows) => rows[0]?.count ?? 0),
+            Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+          ),
+        ),
+      ),
+      getRecentRunActivity: readOnReader(
+        Effect.fn("ProjectionStore.getRecentRunActivity")((threadId: ThreadId, runId: RunId) =>
+          sql<{ readonly type: string; readonly status: string; readonly title: string | null }>`
+          SELECT type, json_extract(payload_json, '$.status') AS status,
+            json_extract(payload_json, '$.title') AS title
+          FROM orchestration_v2_projection_turn_items
+          WHERE thread_id = ${threadId} AND run_id = ${runId}
+            AND type IN ('command_execution', 'dynamic_tool', 'file_change', 'web_search')
+          ORDER BY ordinal DESC, turn_item_id DESC
+          LIMIT 12
+        `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
+        ),
+      ),
       getThreadRecords: (threadId, fields, filter) =>
         getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
       getRuntimeRequest: readOnReader(getRuntimeRequest),

@@ -1,0 +1,470 @@
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as ServerSettings from "../serverSettings.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as EventSink from "./EventSink.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as AutomaticContinuationService from "./AutomaticContinuationService.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import { AUTOMATIC_CONTINUATION_PREFIX } from "./automaticContinuation.ts";
+
+const projectId = ProjectId.make("project:automatic-continuation");
+const threadId = ThreadId.make("thread:automatic-continuation");
+const runId = RunId.make("run:automatic-continuation");
+const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "test-model" };
+const adapter = {
+  instanceId: modelSelection.instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  openSession: () => Effect.die("Automatic continuation tests do not start providers."),
+};
+
+function harness(
+  assessTurnCompletion: NonNullable<
+    TextGeneration.TextGeneration["Service"]["assessTurnCompletion"]
+  >,
+  enabled = true,
+  maxRetries = 2,
+) {
+  const database = SqlitePersistence.layerMemory;
+  const runtime = ProviderReplayHarness.layerWithRegistry(
+    { name: "automatic-continuation" },
+    ProviderAdapterRegistry.layerSingle(adapter),
+    {
+      databaseLayer: database,
+      runEffectWorker: false,
+      settings: {
+        automaticContinuationEnabled: enabled,
+        automaticContinuationMaxRetries: maxRetries,
+      },
+      textGeneration: { assessTurnCompletion },
+    },
+  );
+  return AutomaticContinuationService.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        runtime,
+        ProjectStore.layer.pipe(Layer.provide(database)),
+        ServerSettings.layerTest({
+          automaticContinuationEnabled: enabled,
+          automaticContinuationMaxRetries: maxRetries,
+        }),
+      ),
+    ),
+  );
+}
+
+const setup = Effect.gen(function* () {
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  yield* projects.apply({
+    sequence: 0,
+    eventId: EventId.make("project-created"),
+    aggregateKind: "project",
+    aggregateId: projectId,
+    occurredAt: "2026-12-01T00:00:00.000Z",
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    type: "project.created",
+    payload: {
+      projectId,
+      title: "Project",
+      workspaceRoot: "/repo",
+      defaultModelSelection: modelSelection,
+      scripts: [],
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    },
+  });
+  const engine = yield* Orchestrator.OrchestratorV2;
+  yield* engine.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("create"),
+    threadId,
+    projectId,
+    title: "Continue test",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  yield* recordRun({
+    threadId,
+    runId,
+    ordinal: 1,
+    user: "Finish implementing native matching.",
+    assistant: "Candidate signatures are ready. The live whitelist is not connected yet.",
+  });
+  const records = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
+    "runs",
+  ]);
+  return {
+    id: EventId.make("completed"),
+    type: "run.updated",
+    threadId,
+    runId,
+    occurredAt: yield* DateTime.now,
+    payload: records.runs[0]!,
+  } satisfies OrchestrationV2DomainEvent;
+});
+
+function recordRun(input: {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly ordinal: number;
+  readonly user: string;
+  readonly assistant: string;
+  readonly status?: "completed" | "rolled_back";
+  readonly userMessageId?: MessageId;
+  readonly manualContinuationOfRunId?: RunId;
+  readonly restartContinuationOfRunId?: RunId;
+}) {
+  return Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const providerThreadId = ProviderThreadId.make(`${input.threadId}:provider`);
+    const message = (role: "user" | "assistant", text: string) => ({
+      id: EventId.make(`${input.runId}:${role}`),
+      type: "message.updated" as const,
+      threadId: input.threadId,
+      runId: input.runId,
+      occurredAt: now,
+      payload: {
+        id:
+          role === "user"
+            ? (input.userMessageId ?? MessageId.make(`${input.runId}:${role}`))
+            : MessageId.make(`${input.runId}:${role}`),
+        threadId: input.threadId,
+        runId: input.runId,
+        nodeId: null,
+        role,
+        text,
+        attachments: [],
+        streaming: false,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(`${input.runId}:created`),
+          type: "run.created",
+          threadId: input.threadId,
+          runId: input.runId,
+          occurredAt: now,
+          payload: {
+            ...(input.manualContinuationOfRunId === undefined
+              ? {}
+              : { manualContinuationOfRunId: input.manualContinuationOfRunId }),
+            ...(input.restartContinuationOfRunId === undefined
+              ? {}
+              : { restartContinuationOfRunId: input.restartContinuationOfRunId }),
+            id: input.runId,
+            threadId: input.threadId,
+            ordinal: input.ordinal,
+            providerInstanceId: modelSelection.instanceId,
+            modelSelection,
+            providerThreadId,
+            userMessageId: input.userMessageId ?? MessageId.make(`${input.runId}:user`),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: input.status ?? "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make(`${input.runId}:provider-thread`),
+          type: "provider-thread.updated",
+          threadId: input.threadId,
+          occurredAt: now,
+          payload: {
+            id: providerThreadId,
+            driver: adapter.driver,
+            providerInstanceId: modelSelection.instanceId,
+            providerSessionId: null,
+            appThreadId: input.threadId,
+            ownerNodeId: null,
+            nativeThreadRef: { driver: adapter.driver, nativeId: "native", strength: "strong" },
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: 1,
+            lastRunOrdinal: input.ordinal,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        message("user", input.user),
+        message("assistant", input.assistant),
+      ],
+    });
+  });
+}
+
+it.effect(
+  "continues unfinished work once and enforces the dispatch guard after a new user turn",
+  () =>
+    Effect.gen(function* () {
+      const event = yield* setup;
+      const service = yield* AutomaticContinuationService.AutomaticContinuationService;
+      yield* service.handle(event);
+      yield* service.handle(event);
+      const records = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
+        "messages",
+        "runs",
+      ]);
+      assert.strictEqual(
+        records.messages.filter((message) => message.id.startsWith(AUTOMATIC_CONTINUATION_PREFIX))
+          .length,
+        1,
+      );
+      assert.strictEqual(records.runs.length, 2);
+      const engine = yield* Orchestrator.OrchestratorV2;
+      yield* engine.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("stale-verdict"),
+        threadId,
+        messageId: MessageId.make("stale-verdict"),
+        automaticContinuationOfRunId: runId,
+        text: "Continue",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      const after = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
+        "messages",
+      ]);
+      assert.isFalse(after.messages.some((message) => message.id === "stale-verdict"));
+    }).pipe(
+      Effect.provide(
+        harness(() => Effect.succeed({ continue: true, reason: "Unfinished implementation" })),
+      ),
+      Effect.scoped,
+    ),
+);
+
+it.effect("leaves completed answers alone and respects the off switch", () =>
+  Effect.gen(function* () {
+    const event = yield* setup;
+    yield* (yield* AutomaticContinuationService.AutomaticContinuationService).handle(event);
+    const records = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
+      "runs",
+    ]);
+    assert.strictEqual(records.runs.length, 1);
+  }).pipe(
+    Effect.provide(harness(() => Effect.die("Disabled assessment must not run"), false)),
+    Effect.scoped,
+  ),
+);
+
+it.effect("cancels the assessment when the thread resumes and ignores its late answer", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const cancelled = yield* Deferred.make<void>();
+    const reply = yield* Deferred.make<{ continue: boolean; reason: string }>();
+    yield* Effect.gen(function* () {
+      const event = yield* setup;
+      const service = yield* AutomaticContinuationService.AutomaticContinuationService;
+      yield* service.start();
+      yield* (yield* EventSink.EventSinkV2).write({ events: [event] });
+      yield* Deferred.await(started);
+      yield* (yield* Orchestrator.OrchestratorV2).dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("new-user-message"),
+        threadId,
+        messageId: MessageId.make("new-user-message"),
+        text: "Change direction",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* Deferred.await(cancelled);
+      yield* Deferred.succeed(reply, { continue: true, reason: "Late verdict" });
+      const records = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
+        "messages",
+      ]);
+      assert.isFalse(
+        records.messages.some((message) => message.id.startsWith(AUTOMATIC_CONTINUATION_PREFIX)),
+      );
+    }).pipe(
+      Effect.provide(
+        harness(() =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(reply)),
+            Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+          ),
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each([0, 1, 2, 4, 10, 25])(
+  "stops at the configured limit of %i automatic retries",
+  (maxRetries) =>
+    Effect.gen(function* () {
+      yield* setup;
+      for (let ordinal = 2; ordinal <= maxRetries + 1; ordinal++) {
+        yield* recordRun({
+          threadId,
+          runId: RunId.make(`run:auto:${ordinal}`),
+          ordinal,
+          userMessageId: MessageId.make(`${AUTOMATIC_CONTINUATION_PREFIX}${ordinal}`),
+          user: "Continue",
+          assistant: "There is still work to do.",
+        });
+      }
+      const records = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
+        "runs",
+      ]);
+      const run = records.runs.find((run) => run.ordinal === maxRetries + 1)!;
+      yield* (yield* AutomaticContinuationService.AutomaticContinuationService).handle({
+        id: EventId.make("cap-completed"),
+        type: "run.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: yield* DateTime.now,
+        payload: run,
+      });
+      const after = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
+        "runs",
+      ]);
+      assert.strictEqual(after.runs.length, maxRetries + 1);
+    }).pipe(
+      Effect.provide(
+        harness(() => Effect.die("Retry limit must skip assessment"), true, maxRetries),
+      ),
+      Effect.scoped,
+    ),
+);
+
+it.effect.each(["manualContinuationOfRunId", "restartContinuationOfRunId"] as const)(
+  "resets the retry allowance after %s",
+  (interaction) =>
+    Effect.gen(function* () {
+      yield* setup;
+      for (const ordinal of [2, 3]) {
+        yield* recordRun({
+          threadId,
+          runId: RunId.make(`run:auto:${ordinal}`),
+          ordinal,
+          userMessageId: MessageId.make(`${AUTOMATIC_CONTINUATION_PREFIX}${ordinal}`),
+          user: "Continue",
+          assistant: "There is still work to do.",
+        });
+      }
+      const manualRunId = RunId.make("run:manual-resume");
+      yield* recordRun({
+        threadId,
+        runId: manualRunId,
+        ordinal: 4,
+        [interaction]: RunId.make("run:auto:3"),
+        user: "",
+        assistant: "Still working on the next step.",
+      });
+      const records = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
+        "runs",
+      ]);
+      yield* (yield* AutomaticContinuationService.AutomaticContinuationService).handle({
+        id: EventId.make("resumed-completed"),
+        type: "run.updated",
+        threadId,
+        runId: manualRunId,
+        occurredAt: yield* DateTime.now,
+        payload: records.runs.find((run) => run.id === manualRunId)!,
+      });
+      const after = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
+        "runs",
+      ]);
+      assert.strictEqual(after.runs.length, 5);
+    }).pipe(
+      Effect.provide(harness(() => Effect.succeed({ continue: true, reason: "Still unfinished" }))),
+      Effect.scoped,
+    ),
+);
+
+it.effect("allows more than two retries when the configured cap is higher", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    for (const ordinal of [2, 3, 4]) {
+      yield* recordRun({
+        threadId,
+        runId: RunId.make(`run:auto:${ordinal}`),
+        ordinal,
+        userMessageId: MessageId.make(`${AUTOMATIC_CONTINUATION_PREFIX}${ordinal}`),
+        user: "Continue",
+        assistant: "Still unfinished.",
+      });
+    }
+    const records = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
+      "runs",
+    ]);
+    const run = records.runs.find((run) => run.ordinal === 4)!;
+    yield* (yield* AutomaticContinuationService.AutomaticContinuationService).handle({
+      id: EventId.make("custom-cap-completed"),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: yield* DateTime.now,
+      payload: run,
+    });
+    const after = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
+      "runs",
+    ]);
+    assert.strictEqual(after.runs.length, 5);
+  }).pipe(
+    Effect.provide(
+      harness(() => Effect.succeed({ continue: true, reason: "Still unfinished" }), true, 4),
+    ),
+    Effect.scoped,
+  ),
+);
+
+it.effect("keeps a completed answer stopped when assessment says no", () =>
+  Effect.gen(function* () {
+    const event = yield* setup;
+    yield* (yield* AutomaticContinuationService.AutomaticContinuationService).handle(event);
+    const records = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
+      "runs",
+    ]);
+    assert.strictEqual(records.runs.length, 1);
+  }).pipe(
+    Effect.provide(harness(() => Effect.succeed({ continue: false, reason: "Finished" }))),
+    Effect.scoped,
+  ),
+);

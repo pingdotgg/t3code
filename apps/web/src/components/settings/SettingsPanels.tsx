@@ -490,6 +490,14 @@ export function useSettingsRestore(onRestored?: () => void) {
   const isBackgroundActivityDirty = hasChangedBackgroundActivitySettings(settings);
 
   const changedSettingLabels = [
+    ...(settings.automaticContinuationMaxRetries !==
+    DEFAULT_UNIFIED_SETTINGS.automaticContinuationMaxRetries
+      ? [gt`Automatic continuation limit`]
+      : []),
+    ...(settings.automaticContinuationEnabled !==
+    DEFAULT_UNIFIED_SETTINGS.automaticContinuationEnabled
+      ? [gt`Continue unfinished work`]
+      : []),
     ...(hiddenNavigationEntries.length > 0 ? [gt`Navigation entries`] : []),
     ...(theme !== "system" ? [gt`Theme`] : []),
     ...(!followSystem ? [gt`Follow system`] : []),
@@ -767,6 +775,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
+      automaticContinuationMaxRetries: DEFAULT_UNIFIED_SETTINGS.automaticContinuationMaxRetries,
+      automaticContinuationEnabled: DEFAULT_UNIFIED_SETTINGS.automaticContinuationEnabled,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
@@ -2300,6 +2310,50 @@ export function ThreadsSettingsPanel() {
       ) : null}
 
       <SettingsSection id="text-generation" title={gt`Text generation`}>
+        <SettingsRow
+          serverScoped
+          settingKeys={["automaticContinuationEnabled"]}
+          {...setting("automatic-continuation")}
+          description={gt`Use the text generation model to detect premature stops and continue unfinished work. Enabled by default.`}
+          control={
+            <Switch
+              checked={settings.automaticContinuationEnabled}
+              disabled={!hasServerTargets}
+              onCheckedChange={(checked) =>
+                updateSettings({ automaticContinuationEnabled: checked })
+              }
+              aria-label={gt`Continue unfinished work`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["automaticContinuationMaxRetries"]}
+          {...setting("automatic-continuation-limit")}
+          description={gt`Maximum automatic retries before stopping. Manual Continue or restart resets the limit.`}
+          control={
+            <Input
+              key={settings.automaticContinuationMaxRetries}
+              type="number"
+              min={0}
+              step={1}
+              defaultValue={String(settings.automaticContinuationMaxRetries)}
+              disabled={!hasServerTargets}
+              aria-label={gt`Automatic continuation limit`}
+              onBlur={(event) => {
+                const value = Number(event.currentTarget.value);
+                if (
+                  event.currentTarget.value.trim() &&
+                  Number.isSafeInteger(value) &&
+                  value >= 0 &&
+                  value < Number.MAX_SAFE_INTEGER
+                ) {
+                  updateSettings({ automaticContinuationMaxRetries: value });
+                } else event.currentTarget.value = String(settings.automaticContinuationMaxRetries);
+              }}
+            />
+          }
+        />
         <SettingsRow
           serverScoped
           settingKeys={["textGenerationModelSelection"]}

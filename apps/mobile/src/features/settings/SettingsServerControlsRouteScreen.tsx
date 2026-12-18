@@ -1,3 +1,4 @@
+import { NumberField } from "../../components/ui/NumberField";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
@@ -50,10 +51,7 @@ import {
   alwaysAllowedCount,
   projectToolApprovals,
   revokeToolApprovalWrites,
-  supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
-import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
@@ -69,6 +67,8 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
     "responseStreamingMode",
+    "automaticContinuationEnabled",
+    "automaticContinuationMaxRetries",
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
@@ -392,6 +392,26 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
+                <SettingsSection title={gt`Automatic continuation`}>
+                  <SettingsSwitchRow
+                    icon="arrow.clockwise"
+                    label={gt`Continue unfinished work`}
+                    subtitle={gt`Use the text generation model to detect premature stops and continue unfinished work. Enabled by default.`}
+                    value={uniform("automaticContinuationEnabled")}
+                    disabled={disabledFor("automaticContinuationEnabled")}
+                    onValueChange={(value) => write({ automaticContinuationEnabled: value })}
+                  />
+                </SettingsSection>
+                <SettingsSection title={gt`Automatic continuation limit`}>
+                  <NumberField
+                    label={gt`Automatic continuation limit`}
+                    min={0}
+                    max={Number.MAX_SAFE_INTEGER - 1}
+                    value={uniform("automaticContinuationMaxRetries") ?? 2}
+                    disabled={disabledFor("automaticContinuationMaxRetries")}
+                    onValueChange={(value) => write({ automaticContinuationMaxRetries: value })}
+                  />
+                </SettingsSection>
                 <SettingsSection title={gt`Preview browser`}>
                   <SettingsSwitchRow
                     icon="globe"
@@ -526,7 +546,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 <SettingsSection title={gt`Default branch`}>
                   <SettingsSwitchRow
                     icon="arrow.triangle.branch"
-                    label="Create a feature branch on the main ref"
+                    label={gt`Create a feature branch on the main ref`}
                     subtitle={managedSubtitle(
                       "createFeatureBranchOnMain",
                       "Create a feature branch before committing or pushing from the main ref. Turn off to commit and push directly to it.",

@@ -44,6 +44,7 @@ export class TextGeneration extends Context.Service<TextGeneration, ProviderText
 ) {}
 
 type TextGenerationOp =
+  | "assessTurnCompletion"
   | "generateCommitPlan"
   | "generateCommitMessage"
   | "generatePrContent"
@@ -177,6 +178,21 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    assessTurnCompletion: Effect.fn("TextGeneration.assessTurnCompletion")(function (input) {
+      return generate(
+        "assessTurnCompletion",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) =>
+          service.assessTurnCompletion?.({ ...input, modelSelection }) ??
+          Effect.fail(
+            new TextGenerationError({
+              operation: "assessTurnCompletion",
+              detail: "This provider cannot assess turn completion.",
+            }),
+          ),
+      );
+    }),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
         "generateCommitMessage",

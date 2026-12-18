@@ -210,11 +210,26 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
       );
 
     return {
+      assessTurnCompletion: (input) =>
+        Effect.flatMap(
+          resolve("assessTurnCompletion"),
+          (service) =>
+            service.assessTurnCompletion?.(input) ??
+            Effect.fail(
+              new TextGenerationError({
+                operation: "assessTurnCompletion",
+                detail: "This provider cannot assess turn completion.",
+              }),
+            ),
+        ),
       generateTranscriptionPostProcessing: (input) =>
         Effect.flatMap(resolve("generateTranscriptionPostProcessing"), (service) =>
           service.generateTranscriptionPostProcessing(input),
         ),
-      generateCommitPlan: (input) => Effect.flatMap(resolve("generateCommitPlan"), (service) => service.generateCommitPlan(input)),
+      generateCommitPlan: (input) =>
+        Effect.flatMap(resolve("generateCommitPlan"), (service) =>
+          service.generateCommitPlan(input),
+        ),
       generateCommitMessage: (input) =>
         Effect.flatMap(resolve("generateCommitMessage"), (service) =>
           service.generateCommitMessage(input),

@@ -70,6 +70,8 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
     "responseStreamingMode",
+    "automaticContinuationEnabled",
+    "automaticContinuationMaxRetries",
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
@@ -717,6 +719,43 @@ export function ServerSettingsScreen() {
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
+            <GroupedSection title={m(msg("Automatic continuation"))}>
+              {toggle(
+                "automaticContinuationEnabled",
+                m(msg("Continue unfinished work")),
+                m(
+                  msg(
+                    "Use the text generation model to detect premature stops and continue unfinished work. Enabled by default.",
+                  ),
+                ),
+              )}
+            </GroupedSection>
+            <GroupedSection title={m(msg("Automatic continuation limit"))}>
+              <GroupedRow
+                title={m(msg("Automatic continuation limit"))}
+                accessory={
+                  <Button
+                    label={String(uniform("automaticContinuationMaxRetries") ?? 2)}
+                    disabled={disabledFor("automaticContinuationMaxRetries")}
+                    onPress={async () => {
+                      const raw = await prompt({
+                        title: m(msg("Automatic continuation limit")),
+                        initialValue: String(uniform("automaticContinuationMaxRetries") ?? 2),
+                        confirmText: m(msg("Save")),
+                      });
+                      if (raw === undefined || !raw.trim()) return;
+                      const value = Number(raw);
+                      if (
+                        Number.isSafeInteger(value) &&
+                        value >= 0 &&
+                        value < Number.MAX_SAFE_INTEGER
+                      )
+                        write({ automaticContinuationMaxRetries: value });
+                    }}
+                  />
+                }
+              />
+            </GroupedSection>
             <GroupedSection title={m(msg("Preview browser"))}>
               {toggle(
                 "enableAgentBrowserAccess",
