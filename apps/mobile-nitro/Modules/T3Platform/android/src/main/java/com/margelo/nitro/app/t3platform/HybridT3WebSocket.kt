@@ -5,9 +5,10 @@ import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import okhttp3.Call
 import okhttp3.ConnectionPool
-import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -234,6 +235,7 @@ class HybridT3WebSocket private constructor(
 
 internal object T3AndroidNetwork {
   private val connectionPool = ConnectionPool(8, 10, TimeUnit.SECONDS)
+  private val activePrefetchCalls = ConcurrentHashMap.newKeySet<Call>()
 
   // RealWebSocket forces HTTP/1.1 and the pool only reuses connections whose protocols match,
   // so prefetch must also pin HTTP/1.1 to hand its warm socket to the WebSocket.
@@ -244,17 +246,29 @@ internal object T3AndroidNetwork {
     .readTimeout(0, TimeUnit.MILLISECONDS)
     .build()
 
-  // Separate dispatcher so cancelling in-flight prefetches on network change leaves WebSockets alone.
   val prefetchClient: OkHttpClient = webSocketClient.newBuilder()
-    .dispatcher(Dispatcher())
     .pingInterval(0, TimeUnit.MILLISECONDS)
     .connectTimeout(3, TimeUnit.SECONDS)
     .readTimeout(3, TimeUnit.SECONDS)
     .build()
 
-  // Cancels in-flight prefetches and evicts idle pooled connections; live WebSockets are unaffected.
+  fun trackPrefetchCall(call: Call) {
+    activePrefetchCalls.add(call)
+  }
+
+  fun untrackPrefetchCall(call: Call) {
+    activePrefetchCalls.remove(call)
+  }
+
+  // Cancels tracked prefetches (including body reads) and evicts idle sockets; live WebSockets stay open.
   fun resetPrefetchNetwork() {
-    prefetchClient.dispatcher.cancelAll()
+    for (call in activePrefetchCalls) {
+      call.cancel()
+    }
+    connectionPool.evictAll()
+  }
+
+  fun evictIdleConnections() {
     connectionPool.evictAll()
   }
 }

@@ -741,7 +741,6 @@ private object AndroidStartupPrefetch {
   private val networkLock = Any()
   private var networkCallbackRegistered = false
   private var activeNetwork: Network? = null
-  private var activeLinkSignature: String? = null
   private val networkGeneration = AtomicLong(0L)
 
   private val executor = Executors.newCachedThreadPool { r ->
@@ -751,8 +750,8 @@ private object AndroidStartupPrefetch {
   private val entries = ConcurrentHashMap<String, Entry>()
 
   fun start(appContext: Context) {
-    registerNetworkCallback(appContext)
     executor.execute {
+      registerNetworkCallback(appContext)
       val raw = AndroidSecureStore.getWithContext(appContext, CATALOG_KEY) ?: return@execute
       val urls = extractDescriptorUrls(raw)
       for (url in urls.take(MAX_PREFETCH_HOSTS)) {
@@ -774,7 +773,9 @@ private object AndroidStartupPrefetch {
     if (!entry.future.isDone) return null
     if (!entry.claimed.compareAndSet(false, true)) return null
     entries.remove(key, entry)
-    return runCatching { entry.future.getNow(null) }.getOrNull()
+    val response = runCatching { entry.future.getNow(null) }.getOrNull()
+    if (entry.generation != networkGeneration.get()) return null
+    return response
   }
 
   fun take(rawUrl: String): PrefetchedHttpResponse? {
@@ -800,9 +801,11 @@ private object AndroidStartupPrefetch {
     return response
   }
 
-  fun clearEntries() {
-    for (key in entries.keys) {
-      entries.remove(key)?.future?.complete(null)
+  private fun clearEntries(maxGeneration: Long) {
+    for ((key, entry) in entries) {
+      if (entry.generation <= maxGeneration && entries.remove(key, entry)) {
+        entry.future.complete(null)
+      }
     }
   }
 
@@ -813,7 +816,6 @@ private object AndroidStartupPrefetch {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
           ?: return@runCatching false
         activeNetwork = cm.activeNetwork
-        activeLinkSignature = cm.activeNetwork?.let { cm.getLinkProperties(it)?.linkSignature() }
         cm.registerDefaultNetworkCallback(
           object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
@@ -821,23 +823,7 @@ private object AndroidStartupPrefetch {
               val changed = synchronized(networkLock) {
                 val previous = activeNetwork
                 activeNetwork = network
-                activeLinkSignature = null
                 previous != null && previous != network
-              }
-              if (changed) resetNetworkState()
-            }
-
-            override fun onLinkPropertiesChanged(
-              network: Network,
-              linkProperties: android.net.LinkProperties,
-            ) {
-              // Under a VPN (e.g. Tailscale), underlay switches keep the same Network handle.
-              val signature = linkProperties.linkSignature()
-              val changed = synchronized(networkLock) {
-                if (activeNetwork != network) return@synchronized false
-                val previous = activeLinkSignature
-                activeLinkSignature = signature
-                previous != null && previous != signature
               }
               if (changed) resetNetworkState()
             }
@@ -845,10 +831,7 @@ private object AndroidStartupPrefetch {
             override fun onLost(network: Network) {
               val lost = synchronized(networkLock) {
                 val isActive = activeNetwork == network
-                if (isActive) {
-                  activeNetwork = null
-                  activeLinkSignature = null
-                }
+                if (isActive) activeNetwork = null
                 isActive
               }
               if (lost) resetNetworkState()
@@ -861,13 +844,10 @@ private object AndroidStartupPrefetch {
     }
   }
 
-  private fun android.net.LinkProperties.linkSignature(): String =
-    "${interfaceName.orEmpty()}|${linkAddresses.joinToString(",") { it.toString() }}"
-
   private fun resetNetworkState() {
-    networkGeneration.incrementAndGet()
+    val prevGeneration = networkGeneration.getAndIncrement()
     T3AndroidNetwork.resetPrefetchNetwork()
-    clearEntries()
+    clearEntries(prevGeneration)
   }
 
   private fun beginPrefetch(url: String) {
@@ -877,27 +857,45 @@ private object AndroidStartupPrefetch {
     val entry = Entry(SystemClock.elapsedRealtime(), generation, future)
     entries[key] = entry
     executor.execute {
-      if (networkGeneration.get() != generation) {
-        future.complete(null)
-        return@execute
-      }
-      val result = runCatching {
+      val call = runCatching {
         val req = Request.Builder()
           .url(url)
           .get()
           .header("Cache-Control", "no-cache")
           .build()
-        T3AndroidNetwork.prefetchClient.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          val contentType = resp.header("Content-Type") ?: "application/json"
-          PrefetchedHttpResponse(
-            status = resp.code.toDouble(),
-            body = body,
-            contentType = contentType,
-          )
-        }
+        T3AndroidNetwork.prefetchClient.newCall(req)
       }.getOrNull()
-      future.complete(if (networkGeneration.get() == generation) result else null)
+      if (call == null) {
+        future.complete(null)
+        return@execute
+      }
+      try {
+        T3AndroidNetwork.trackPrefetchCall(call)
+        if (networkGeneration.get() != generation) {
+          call.cancel()
+          future.complete(null)
+          return@execute
+        }
+        val result = runCatching {
+          call.execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            val contentType = resp.header("Content-Type") ?: "application/json"
+            PrefetchedHttpResponse(
+              status = resp.code.toDouble(),
+              body = body,
+              contentType = contentType,
+            )
+          }
+        }.getOrNull()
+        future.complete(if (networkGeneration.get() == generation) result else null)
+      } finally {
+        T3AndroidNetwork.untrackPrefetchCall(call)
+        if (networkGeneration.get() != generation) {
+          entries.remove(key, entry)
+          future.complete(null)
+          T3AndroidNetwork.evictIdleConnections()
+        }
+      }
     }
   }
 
