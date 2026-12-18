@@ -1101,9 +1101,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     names.add(key.name);
     return false;
   });
-  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const supportsPastedSecretFiles = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.pastedSecretFiles === true,
+  );
   const permitted = useAtomValue(serverEnvironment.storePastedSecret.permissionAtom(environmentId));
-  const canStorePastedSecrets = canOperateThread && permitted && config?.pastedSecretFiles === true;
+  const canStorePastedSecrets = canOperateThread && permitted && supportsPastedSecretFiles;
   const storeKey = useAtomCommand(serverEnvironment.storePastedSecret, {
     label: "store pasted secret",
     // Failure causes can contain the key.
