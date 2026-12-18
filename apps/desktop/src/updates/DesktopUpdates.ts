@@ -70,6 +70,8 @@ const CHANNEL_CHANGE_RETRIES = 30;
 const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
 const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
 const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
+const DOWNLOAD_RETRY_DELAY_MS = 24 * 60 * 60_000;
+const DOWNLOAD_HISTORY_LIMIT = 8;
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
@@ -106,6 +108,13 @@ const DesktopUpdateInstallRecord = Schema.fromJsonString(
 );
 const decodeInstallRecord = Schema.decodeUnknownEffect(DesktopUpdateInstallRecord);
 const encodeInstallRecord = Schema.encodeEffect(DesktopUpdateInstallRecord);
+
+// A null retry time means both attempts were used. Only an explicit retry can try again.
+const DownloadAttempts = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ version: Schema.String, retryAt: Schema.NullOr(Schema.Number) })),
+);
+const decodeDownloadAttempts = Schema.decodeUnknownOption(DownloadAttempts);
+const encodeDownloadAttempts = Schema.encodeEffect(DownloadAttempts);
 
 const decodeAppUpdateYmlConfig = Schema.decodeUnknownEffect(AppUpdateYmlConfig);
 const decodeUpdateInfo = Schema.decodeUnknownEffect(UpdateInfo);
@@ -718,18 +727,38 @@ export const make = Effect.gen(function* () {
 
   const updateRestartMarkerDir = environment.path.join(environment.baseDir, "runtime");
 
-  // Record the attempt before transferring bytes. A quit or crash can skip every failure handler.
-  const recordDownloadAttempt = Effect.fn("desktop.updates.recordDownloadAttempt")(
-    function* (path: string, version: string) {
-      const previous = yield* fileSystem.readFileString(path).pipe(
+  const updateDownloadAttempts = Effect.fn("desktop.updates.updateDownloadAttempts")(
+    function* (path: string, version: string, action: "background" | "explicit" | "complete") {
+      const attempts = yield* fileSystem.readFileString(path).pipe(
+        Effect.map(decodeDownloadAttempts),
         Effect.catchIf(
           (error) => error.reason._tag === "NotFound",
-          () => Effect.succeed(null),
+          () => Effect.succeedNone,
         ),
+        Effect.map(Option.getOrElse(() => [])),
       );
-      if (previous === version) return false;
+      const previous = attempts.find((attempt) => attempt.version === version);
+      const remaining = attempts.filter((attempt) => attempt.version !== version);
+      if (action !== "complete") {
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        if (
+          action === "background" &&
+          previous &&
+          (previous.retryAt === null || now < previous.retryAt)
+        ) {
+          return false;
+        }
+        // A lagging mirror can alternate between failed offers. Keep each one's retry budget.
+        remaining.unshift({ version, retryAt: previous ? null : now + DOWNLOAD_RETRY_DELAY_MS });
+      }
+      if (remaining.length === 0) {
+        yield* fileSystem.remove(path, { force: true });
+        return true;
+      }
       yield* fileSystem.makeDirectory(updateRestartMarkerDir, { recursive: true });
-      yield* fileSystem.writeFileString(path, version);
+      const contents = yield* encodeDownloadAttempts(remaining.slice(0, DOWNLOAD_HISTORY_LIMIT));
+      yield* fileSystem.writeFileString(`${path}.tmp`, contents);
+      yield* fileSystem.rename(`${path}.tmp`, path);
       return true;
     },
     (effect) =>
@@ -816,8 +845,9 @@ export const make = Effect.gen(function* () {
         updateRestartMarkerDir,
         `desktop-update-download-${state.channel}`,
       );
-      const firstAttempt = yield* recordDownloadAttempt(attemptPath, state.availableVersion);
-      if (!firstAttempt && source === "background") {
+      // Record before transferring bytes. A quit or crash can skip every failure handler.
+      const recorded = yield* updateDownloadAttempts(attemptPath, state.availableVersion, source);
+      if (!recorded && source === "background") {
         return { accepted: false, completed: false };
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
@@ -827,7 +857,7 @@ export const make = Effect.gen(function* () {
       yield* logUpdaterInfo("downloading update");
       yield* electronUpdater.downloadUpdate;
       // A later launch can let electron-updater validate and reuse its completed cache entry.
-      yield* fileSystem.remove(attemptPath, { force: true }).pipe(Effect.ignore);
+      yield* updateDownloadAttempts(attemptPath, state.availableVersion, "complete");
       return { accepted: true, completed: true };
     }).pipe(
       Effect.catchTags({
