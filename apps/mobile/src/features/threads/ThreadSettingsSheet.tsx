@@ -126,7 +126,10 @@ import {
   searchCatalogModels,
   providerSectionIsCollapsed,
 } from "./thread-settings-sheet-state";
-import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
+import {
+  formatProviderUpdateRequiredNotice,
+  groupUpdateRequiredNotices,
+} from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import type { MessageResolver } from "../../i18n/messages";
 
 /** Keep measured size changes stable; let catalog mutations return underflowing filtered lists to the top. */
@@ -776,6 +779,7 @@ function buildThreadSettingsCatalogItems(
   const searching = session.searchQuery.trim().length > 0;
   const groups = session.providerGroups;
   const items: ThreadSettingsCatalogItem[] = [];
+  const notices: Array<{ notice: string; instanceName: string; badged: boolean }> = [];
   if (searching || session.rail === FAVORITES_SECTION_KEY) {
     const models = searching
       ? searchCatalogModels(groups, session.searchQuery, session.favoriteKeys)
@@ -803,14 +807,23 @@ function buildThreadSettingsCatalogItems(
       }
     }
     if (group.updateRequired) {
-      const text = formatProviderUpdateRequiredNotice(
+      const notice = formatProviderUpdateRequiredNotice(
         group.updateRequired,
         session.searchQuery,
         resolve,
         locale,
       );
-      if (text) items.push({ kind: "notice", key: `notice:${group.providerKey}`, text });
+      if (notice) {
+        notices.push({
+          notice,
+          instanceName: group.providerLabel,
+          badged: searching && group.models.some((model) => model.providerBadge?.showBadge),
+        });
+      }
     }
+  }
+  for (const { text } of groupUpdateRequiredNotices(notices, resolve, locale)) {
+    items.push({ kind: "notice", key: `notice:${text}`, text });
   }
   if (!items.some((item) => item.kind !== "header"))
     return [...items, { kind: "empty", key: "empty" }];

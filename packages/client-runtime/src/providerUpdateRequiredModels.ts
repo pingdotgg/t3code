@@ -113,3 +113,32 @@ export function formatProviderUpdateRequiredNotice(
     )}`,
   );
 }
+
+/**
+ * Shows each notice once however many instances raise it. If any of them is badged, it names all
+ * of them so the reader can tell which instances need the update.
+ */
+export function groupUpdateRequiredNotices<
+  T extends { readonly notice: string; readonly instanceName: string; readonly badged: boolean },
+>(notices: ReadonlyArray<T>, resolve: M = mSource, locale = "en") {
+  const groups = new Map<string, T[]>();
+  for (const entry of notices) {
+    const group = groups.get(entry.notice);
+    if (group) group.push(entry);
+    else groups.set(entry.notice, [entry]);
+  }
+  return Array.from(groups, ([notice, entries]) => ({
+    text: entries.some((entry) => entry.badged)
+      ? resolve(
+          msg`${{
+            instances: formatConjunctionList(
+              entries.map((entry) => entry.instanceName),
+              locale,
+              resolve,
+            ),
+          }}: ${{ notice }}`,
+        )
+      : notice,
+    entries,
+  }));
+}

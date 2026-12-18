@@ -12,10 +12,10 @@ import { resolveSelectableModel } from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
+  groupUpdateRequiredNotices,
   providerUpdateChannelLags,
 } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
-import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { useNavigate } from "@tanstack/react-router";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
@@ -31,7 +31,6 @@ import {
 import { ChevronRightIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
-import { groupUpdateRequiredNotices } from "./ProviderModelPicker.logic";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
 import {
@@ -216,13 +215,12 @@ function ModelPickerProviderNotices({
 }: {
   setupEntries: ReadonlyArray<ProviderInstanceEntry>;
   emptyLabel: string;
-  updateRequiredNotices: ReturnType<typeof groupUpdateRequiredNotices>;
+  updateRequiredNotices: ReadonlyArray<{ text: string; canUpdateInSettings: boolean }>;
   onRequestClose: (() => void) | undefined;
   onOpenProviderSetup: ((instanceId: ProviderInstanceId) => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const locale = useLocale();
   const navigate = useNavigate();
   return (
     <>
@@ -250,16 +248,12 @@ function ModelPickerProviderNotices({
       ) : (
         <ComboboxEmpty className="empty:h-0">{emptyLabel}</ComboboxEmpty>
       )}
-      {updateRequiredNotices.map(({ notice, instanceNames, canUpdateInSettings }) => (
+      {updateRequiredNotices.map(({ text, canUpdateInSettings }) => (
         <p
-          key={notice}
+          key={text}
           className="shrink-0 border-t border-border/70 px-3 py-2 text-xs leading-snug text-muted-foreground"
         >
-          {instanceNames.length > 0
-            ? gt({
-                context: "provider instance names, then the update notice that applies to them",
-              })`${{ instances: formatConjunctionList(instanceNames, locale, messages) }}: ${{ notice }}`
-            : notice}
+          {text}
           {canUpdateInSettings ? (
             <>
               {" "}
@@ -852,7 +846,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           ]
         : [];
     }),
-  );
+    messages,
+    locale,
+  ).map(({ text, entries }) => ({
+    text,
+    canUpdateInSettings: entries.some((entry) => entry.canUpdateInSettings),
+  }));
 
   const modelJumpModelKeys = visibleModels
     .filter((model) => !getModelDisabledReason?.(model.instanceId, model.slug))
