@@ -202,6 +202,7 @@ const make = Effect.gen(function* () {
       readonly existingDirs: ReadonlySet<string>;
     },
     markRefreshing: boolean,
+    reusedScannedAtMs?: number,
   ): ProviderUsageScan[] => {
     const scanned: ProviderUsageScan[] = [];
     for (const dir of dirs) {
@@ -219,6 +220,7 @@ const make = Effect.gen(function* () {
         status: failed ? "partial" : "ok",
         ...(failed ? { message: "Some Antigravity history could not be read." } : {}),
         ...(markRefreshing && hasRecords ? { refreshing: true as const } : {}),
+        ...(reusedScannedAtMs === undefined ? {} : { reusedScannedAtMs }),
       });
     }
     return scanned;
@@ -284,7 +286,7 @@ const make = Effect.gen(function* () {
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
         Effect.provideService(Path.Path, path),
       );
-      return buildScanned(dirs, cachedResult, false);
+      return buildScanned(dirs, cachedResult, false, cache.lastScannedAtMs);
     }
 
     return yield* scanLock.withPermit(
@@ -302,7 +304,7 @@ const make = Effect.gen(function* () {
             windowStartMs,
             cache,
           ).pipe(Effect.provideService(Path.Path, path));
-          return buildScanned(dirs, cachedResult, false);
+          return buildScanned(dirs, cachedResult, false, cache.lastScannedAtMs);
         }
         const result = yield* readAntigravityUsage(dirs, windowStartMs, cache).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),

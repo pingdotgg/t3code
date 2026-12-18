@@ -965,6 +965,13 @@ export const make = Effect.gen(function* () {
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
   let scanCacheEvicted = false;
+  // The saved scan files' stat when they last matched memory, and the version memory had then.
+  // Loading the same files again keeps that version, which the saved summaries are checked against.
+  let savedScan: { readonly fingerprint: string; readonly fileCacheVersion: number } | undefined;
+  const scanFilesFingerprint = Effect.all([
+    statFingerprint(scanCachePath),
+    statFingerprint(changesPath),
+  ]).pipe(Effect.map((files) => files.map(({ size, mtimeMs }) => `${size}:${mtimeMs}`).join("/")));
   let unmergedLegacyPath: string | undefined;
   // Serialize writes so concurrently finished window scans cannot overwrite newer snapshots.
   const persistLock = yield* Semaphore.make(1);
@@ -989,6 +996,7 @@ export const make = Effect.gen(function* () {
         return yield* decodeScanCacheFile(raw).pipe(Effect.catchCause(() => Effect.succeed(null)));
       });
       let loadedBase: typeof base;
+      const fingerprint = yield* scanFilesFingerprint;
       let document = yield* readDocument(scanCachePath);
       const current = document !== null;
       let legacyPath: string | undefined;
@@ -1060,7 +1068,11 @@ export const make = Effect.gen(function* () {
       }
       base = loadedBase;
       for (const [path, entry] of decoded) setFileCache(path, entry);
-      if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
+      if (current && !cacheDirty) {
+        if (savedScan?.fingerprint === fingerprint) fileCacheVersion = savedScan.fileCacheVersion;
+        persistedFileCacheVersion = fileCacheVersion;
+        savedScan = { fingerprint, fileCacheVersion };
+      }
       scanCacheLoaded = true;
       scanCacheEvicted = false;
       const sources = decodeCachedSources(document);
@@ -1077,6 +1089,7 @@ export const make = Effect.gen(function* () {
     // Under the persist lock, so a save in progress finishes with the entries it is encoding.
     evict: Effect.sync(() => {
       if (!scanCacheLoaded || cacheDirty || inflightScans.size > 0) return;
+      if (savedScan?.fileCacheVersion !== fileCacheVersion) savedScan = undefined;
       fileCache.clear();
       dedupeKeyCounts.clear();
       sourceCache.clear();
@@ -1286,6 +1299,10 @@ export const make = Effect.gen(function* () {
         base = snapshot;
         persistedFileCacheVersion = snapshotFileCacheVersion;
         if (changes === undefined) yield* fileSystem.remove(changesPath).pipe(Effect.ignore);
+        savedScan = {
+          fingerprint: yield* scanFilesFingerprint,
+          fileCacheVersion: snapshotFileCacheVersion,
+        };
       }).pipe(
         Effect.andThen(
           Effect.suspend(() => {
@@ -1604,6 +1621,7 @@ export const make = Effect.gen(function* () {
     /** Every transcript path the walk listed, in walk order, whatever its mtime. */
     readonly walked?: readonly string[];
     readonly refreshing?: true;
+    readonly reusedScannedAtMs?: number;
   }
 
   const scanTranscriptDir = Effect.fn("UsageService.scanTranscriptDir")(function* (
@@ -1761,9 +1779,6 @@ export const make = Effect.gen(function* () {
       maxStaleMs > 0 &&
       lastScanReaderFreshAtMs > 0 &&
       startedAtMs - lastScanReaderFreshAtMs <= maxStaleMs;
-    if (scanReadersCouldReuse && lastScanReaderFreshAtMs < oldestReusedScanAtMs) {
-      oldestReusedScanAtMs = lastScanReaderFreshAtMs;
-    }
 
     const scans = Effect.forEach(
       scanReaders,
@@ -1844,6 +1859,12 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
     const flattenedScanDirs = scanDirs.flat();
+    // Being allowed to reuse is not reuse: a reader whose cache was evicted scans again.
+    for (const { reusedScannedAtMs } of flattenedScanDirs) {
+      if (reusedScannedAtMs !== undefined && reusedScannedAtMs < oldestReusedScanAtMs) {
+        oldestReusedScanAtMs = reusedScannedAtMs;
+      }
+    }
     if (
       !scansFromMemory &&
       !scanReadersCouldReuse &&

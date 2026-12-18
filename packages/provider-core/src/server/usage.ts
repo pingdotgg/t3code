@@ -97,6 +97,8 @@ export interface ProviderUsageScan {
     | readonly { readonly path: string; readonly records: readonly UsageRecord[] }[]
     | null;
   readonly refreshing?: true;
+  /** When the scan this source reuses under `maxStaleMs` ran; absent for a scan made now. */
+  readonly reusedScannedAtMs?: number;
 }
 
 export interface ProviderUsageScanInput<Config> {

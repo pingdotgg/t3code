@@ -3853,6 +3853,25 @@ describe("UsageService", () => {
       }),
   );
 
+  // A service whose scan cache files can be stat'ed but, while `readable` says no, not read.
+  const makeWithScanCacheReads = (readable: () => boolean) =>
+    UsageService.make.pipe(
+      Effect.updateService(FileSystem.FileSystem, (fileSystem) => ({
+        ...fileSystem,
+        readFileString: (filePath, encoding) =>
+          !readable() && NodePath.basename(filePath).startsWith(SCAN_CACHE_FILE_NAME)
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "Unknown",
+                  module: "FileSystem",
+                  method: "readFileString",
+                  pathOrDescriptor: filePath,
+                }),
+              )
+            : fileSystem.readFileString(filePath, encoding),
+      })),
+    );
+
   it.effect(
     "drops the saved scan cache after five idle minutes and reloads it without losing history",
     () =>
@@ -3860,29 +3879,13 @@ describe("UsageService", () => {
         yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
         const { transcript, settings, home } = yield* setup;
         const prefix = "usage-service-idle-eviction-test";
-        const cachePath = NodePath.join(home, prefix, "userdata", SCAN_CACHE_FILE_NAME);
         yield* Effect.promise(async () => {
           await NodeFSP.writeFile(transcript, claudeLine(1, 18));
           await writeAntigravityStep(NodePath.join(home, "antigravity", "conversations"));
         });
         let cacheUnreadable = false;
         yield* Effect.gen(function* () {
-          const service = yield* UsageService.make.pipe(
-            Effect.updateService(FileSystem.FileSystem, (fileSystem) => ({
-              ...fileSystem,
-              readFileString: (filePath, encoding) =>
-                cacheUnreadable && filePath.startsWith(cachePath)
-                  ? Effect.fail(
-                      PlatformError.systemError({
-                        _tag: "Unknown",
-                        module: "FileSystem",
-                        method: "readFileString",
-                        pathOrDescriptor: filePath,
-                      }),
-                    )
-                  : fileSystem.readFileString(filePath, encoding),
-            })),
-          );
+          const service = yield* makeWithScanCacheReads(() => !cacheUnreadable);
           const claudeStatus = (summary: UsageSummary) =>
             summary.sources.find((source) => source.fingerprint.provider === "claude")?.status;
           // Clients ask for a provisional answer first, before any summary has been saved.
@@ -3928,6 +3931,81 @@ describe("UsageService", () => {
               prefix,
               home,
               settings: withDefaultInstances(settings, "antigravity"),
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect("keeps another window's saved summary when reloaded files are unchanged", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 18)));
+      const week = { ...WINDOW, sinceDay: UsageDay.make("2026-07-27") };
+      let cacheUnreadable = false;
+      yield* Effect.gen(function* () {
+        const service = yield* makeWithScanCacheReads(() => !cacheUnreadable);
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(week)), 18);
+        yield* service.awaitPersisted;
+
+        // Saving the second window after a reload must not drop the first one's summary.
+        yield* TestClock.adjust("6 minutes");
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
+        yield* service.awaitPersisted;
+
+        yield* TestClock.adjust("6 minutes");
+        cacheUnreadable = true;
+        const provisional = yield* service.readSummary({ ...week, provisional: true });
+        assert.strictEqual(totalOutputTokens(provisional), 18);
+        assert.isTrue(provisional.sources.some((source) => source.refreshing === true));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-service-idle-windows-test", home, settings })),
+      );
+    }),
+  );
+
+  it.effect(
+    "dates an answer by the scans its readers reused, not by the ones they could have",
+    () =>
+      Effect.gen(function* () {
+        const noon = Date.parse("2026-08-02T12:00:00Z");
+        yield* TestClock.setTime(noon);
+        const { home } = yield* setup;
+        yield* Effect.promise(() =>
+          writeAntigravityStep(NodePath.join(home, "antigravity", "conversations")),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const first = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(first), 7);
+          assert.strictEqual(Date.parse(first.readAt), noon);
+          yield* service.awaitPersisted;
+
+          // Another window, so the answer comes from the reader's cache and not a saved summary.
+          yield* TestClock.adjust("1 minute");
+          const reused = yield* service.readSummary({
+            ...WINDOW,
+            sinceDay: UsageDay.make("2026-08-01"),
+            maxStaleMs: 600_000,
+          });
+          assert.strictEqual(totalOutputTokens(reused), 7);
+          assert.strictEqual(Date.parse(reused.readAt), noon);
+          yield* service.awaitPersisted;
+
+          // The reader's cache is gone after six idle minutes, so it scans again.
+          yield* TestClock.adjust("6 minutes");
+          const rescanned = yield* service.readSummary({ ...WINDOW, maxStaleMs: 600_000 });
+          assert.strictEqual(totalOutputTokens(rescanned), 7);
+          assert.strictEqual(Date.parse(rescanned.readAt), noon + 7 * 60_000);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-reused-scan-time-test",
+              home,
+              settings: withDefaultInstances({ providerInstances: {} }, "antigravity"),
             }),
           ),
         );
