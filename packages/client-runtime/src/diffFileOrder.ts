@@ -339,7 +339,7 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
 export function diffFileTreePositions(paths: ReadonlyArray<string>): ReadonlyMap<string, number> {
   const positions = new Map<string, number>();
   paths.forEach((path, index) => {
-    positions.set(path, index);
+    if (!positions.has(path)) positions.set(path, index);
     let directory = "";
     for (const segment of path.split("/").slice(0, -1)) {
       directory += `${segment}/`;
