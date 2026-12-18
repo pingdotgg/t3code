@@ -889,7 +889,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       row.run_id,
       cause === undefined ? "A step failed." : text(Cause.squash(cause)),
       undefined,
-      { pauses: Number(row.pauses), updatedAt: row.updated_at },
+      {
+        pauses: Number(row.pauses),
+        updatedAt: row.updated_at,
+        held: Number(row.held),
+        status: row.status,
+      },
     );
     if (paused) yield* placesFreed;
   });

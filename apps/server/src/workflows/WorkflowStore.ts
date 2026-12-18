@@ -283,7 +283,12 @@ export class WorkflowStore extends Context.Service<
       runId: string,
       detail: string,
       held?: boolean,
-      current?: { readonly pauses: number; readonly updatedAt: string },
+      current?: {
+        readonly pauses: number;
+        readonly updatedAt: string;
+        readonly held?: number;
+        readonly status?: WorkflowRunStatus;
+      },
     ) => Effect.Effect<boolean>;
     /**
      * A paused run is running again. With `current`, only while that is still the pause: the
@@ -975,7 +980,14 @@ export const make = Effect.gen(function* () {
                 held = ${held === undefined ? sql`held` : held ? 1 : 0}, updated_at = ${at}
               WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
                 AND (${current === undefined ? 1 : 0} = 1
-                  OR (pauses = ${current?.pauses ?? 0} AND updated_at = ${current?.updatedAt ?? ""}))
+                  OR (pauses = ${current?.pauses ?? 0}
+                    AND updated_at = ${current?.updatedAt ?? ""}
+                    AND (${current?.held === undefined ? 1 : 0} = 1 OR held = ${current?.held ?? 0})
+                    AND (${current?.status === undefined ? 1 : 0} = 1 OR status = ${current?.status ?? ""})
+                    AND NOT EXISTS (
+                      SELECT 1 FROM workflow_pool_places
+                      WHERE run_id = ${runId} AND state IN ('returning', 'back')
+                    )))
               RETURNING run_id
             `;
             // Nothing of a paused run goes on, so the places it holds go to the next in line.
@@ -1017,7 +1029,7 @@ export const make = Effect.gen(function* () {
           Effect.gen(function* () {
             yield* sql`
               UPDATE workflow_runs SET held = 0, updated_at = ${at}
-              WHERE run_id = ${runId} AND status != 'paused'
+              WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
             `;
             yield* sql`
               UPDATE workflow_pool_places SET state = 'held' WHERE run_id = ${runId} AND state = 'back'
