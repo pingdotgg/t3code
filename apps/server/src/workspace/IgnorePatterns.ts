@@ -14,6 +14,7 @@ type Token =
   | { readonly type: "folders" };
 
 interface Pattern {
+  readonly basenameOnly: boolean;
   readonly prefix: string;
   readonly tokens: ReadonlyArray<Token>;
   readonly fast: ((relativePath: string) => boolean) | undefined;
@@ -126,7 +127,11 @@ function parseLine(rawLine: string): Pattern | undefined {
       prefix += token.char;
     }
   }
-  return { tokens, fast, prefix, negated, folderOnly };
+  // After the leading `folders`, no token of a slash-free rule can consume `/`, so it can only
+  // match the last segment.
+  const basenameOnly =
+    !anchored && !line.includes("/") && !tokens.some((token) => token.type === "any");
+  return { tokens, fast, prefix, negated, folderOnly, basenameOnly };
 }
 
 /**
@@ -193,13 +198,19 @@ export function parseIgnoreFile(contents: string): IgnoreFile {
   return {
     decide: (relativePath, isFolder) => {
       let path: string | undefined;
+      let basename: string | undefined;
       for (let index = patterns.length - 1; index >= 0; index -= 1) {
         const pattern = patterns[index]!;
         if (pattern.folderOnly && !isFolder) continue;
         if (pattern.prefix && !relativePath.startsWith(pattern.prefix)) continue;
         const matched = pattern.fast
           ? pattern.fast(relativePath)
-          : matches(pattern.tokens, (path ??= globBytes(relativePath)));
+          : matches(
+              pattern.tokens,
+              pattern.basenameOnly
+                ? (basename ??= globBytes(relativePath.slice(relativePath.lastIndexOf("/") + 1)))
+                : (path ??= globBytes(relativePath)),
+            );
         if (matched) return pattern.negated ? "included" : "ignored";
       }
       return undefined;

@@ -1,9 +1,12 @@
+import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import {
   chatMarkdownClipboardPayload,
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
+  serializeTableElementToMarkdown,
 } from "./markdown-clipboard";
+import { markdownTree } from "./markdown/wordsHast";
 
 describe("restoring pasted Markdown links", () => {
   it.each([
@@ -64,6 +67,27 @@ describe("restoring pasted Markdown links", () => {
 });
 
 describe("copying rendered links", () => {
+  it.each([
+    { cell: "<ops@example.com>+<admin@example.com>", text: "ops@example.com+admin@example.com" },
+    { cell: "<ops@example.com><admin@example.com>", text: "ops@example.comadmin@example.com" },
+    {
+      cell: "<ops@example.com> + <admin@example.com>",
+      text: "ops@example.com + admin@example.com",
+    },
+    { cell: "<admin@example.com>.team", text: "admin@example.com.team" },
+  ])("keeps email destinations in a copied table cell $cell", ({ cell, text }) => {
+    const root = document.createElement("div");
+    const render = (markdown: string) => {
+      root.innerHTML = toHtml(markdownTree(markdown, { singleTilde: false }));
+    };
+    render(`| Team |\n| --- |\n| ${cell} |`);
+    const hrefs = () => [...root.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+    const expected = hrefs();
+    render(serializeTableElementToMarkdown(root.querySelector("table")!));
+    expect(root.querySelector("td")?.textContent).toBe(text);
+    expect(hrefs()).toEqual(expected);
+  });
+
   it("keeps query-like text after chat's link wrapper outside the URL", () => {
     const container = document.createElement("div");
     container.innerHTML =
