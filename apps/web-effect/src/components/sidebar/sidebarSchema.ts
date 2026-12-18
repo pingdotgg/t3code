@@ -284,6 +284,8 @@ export const SidebarModel = Schema.Struct({
         icon: Schema.optional(ProjectIconOverride),
         /** Edit group's icon draft makes no valid icon yet, which holds back Save. */
         iconInvalid: Schema.optional(Schema.Boolean),
+        /** Changes are saving; the dialog closes once every thread moved. */
+        saving: Schema.optional(Schema.Boolean),
       }),
     ),
   ),
@@ -466,6 +468,11 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   /** The group dialog's submit; `group` joins that listed group instead of the typed name. */
   SubmittedGroupDialog: { group: Schema.optional(ThreadGroup) },
   ClosedGroupDialog: {},
+  /** The group dialog's changes finished; `failed` are the threads that did not move. */
+  SavedGroupDialog: {
+    failed: Schema.Array(ScopedThreadRef),
+    message: Schema.NullOr(Schema.String),
+  },
   /** A thread group's heading chevron, in the section it lists in. */
   ToggledThreadGroup: {
     section: Schema.Literals(["pinned", "active", "working", "snoozed", "settled"]),

@@ -28,6 +28,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 
 import { messagesFor } from "../../i18n/messages.ts";
@@ -162,6 +164,55 @@ export class RunSidebarOperations extends Command.Service<RunSidebarOperations>(
               SidebarMessage.FailedSidebarOperation({ message: operationErrorText(error) }),
           }),
         );
+    }),
+  );
+}
+
+/**
+ * apps/web's useSetThreadGroups: each thread moves on its own environment, and the reply names
+ * the threads that failed so the group dialog can stay open for them.
+ */
+export class SaveThreadGroups extends Command.Service<SaveThreadGroups>()(
+  "sidebar/SaveThreadGroups",
+  {
+    args: { operations: Schema.Array(SidebarOperation) },
+    success: SidebarMessage,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const run = yield* makeOperationRunner;
+      return ({ operations }) =>
+        Effect.gen(function* () {
+          const changes: Array<SidebarOperation & { readonly _tag: "SetThreadGroup" }> = [];
+          for (const operation of operations) {
+            if (operation._tag === "SetThreadGroup") changes.push(operation);
+            else if (operation._tag === "JoinNewThreadGroup") {
+              // One id for every machine: a group is joined across environments by id.
+              const group = {
+                id: yield* Effect.sync(() => SecureRandom.uuidV4Unsafe()),
+                name: operation.name,
+              };
+              for (const { thread, expectedGroup } of operation.threads) {
+                changes.push(SidebarOperation.SetThreadGroup({ thread, group, expectedGroup }));
+              }
+            }
+          }
+          const failures = yield* Effect.forEach(
+            changes,
+            (change) =>
+              Effect.map(Effect.result(run(change)), (result) =>
+                Result.isFailure(result) ? [{ thread: change.thread, error: result.failure }] : [],
+              ),
+            { concurrency: "unbounded" },
+          ).pipe(Effect.map((outcomes) => outcomes.flat()));
+          const first = failures[0];
+          return SidebarMessage.SavedGroupDialog({
+            failed: failures.map(({ thread }) => thread),
+            message: first === undefined ? null : operationErrorText(first.error),
+          });
+        });
     }),
   );
 }
@@ -561,6 +612,10 @@ export function canTurnIntoProject(ctx: Ctx, thread: SidebarThread): boolean {
 /** The Command that runs `operations`, or none for an empty list. */
 const operationsRun = (operations: ReadonlyArray<SidebarOperation>) =>
   operations.length === 0 ? [] : [RunSidebarOperations.make({ operations })];
+
+const groupSaveRun = (operations: ReadonlyArray<SidebarOperation>) => [
+  SaveThreadGroups.make({ operations }),
+];
 
 const silent = () => Component.noop;
 
@@ -1360,10 +1415,10 @@ export const listedGroups = (ctx: Ctx) => joinableThreadGroups(ctx.props.threads
 export const submittedGroupDialog = (picked: ThreadGroup | undefined) =>
   SidebarDef.update(($) => {
     const dialog = $.model.groupDialog;
-    if (dialog === null || dialog === undefined) return $.model;
+    if (dialog === null || dialog === undefined || dialog.saving === true) return $.model;
     const ctx = ctxFor($);
     const name = dialog.name.trim();
-    const close = { groupDialog: null };
+    const saving = { groupDialog: { ...dialog, saving: true } };
     if (dialog.kind !== "add") {
       const group = dialog.group;
       if (
@@ -1376,8 +1431,8 @@ export const submittedGroupDialog = (picked: ThreadGroup | undefined) =>
         dialog.kind === "rename"
           ? { id: group.id, name, ...(dialog.icon === undefined ? {} : { icon: dialog.icon }) }
           : null;
-      return $.evolve(close).run(
-        ...operationsRun(
+      return $.evolve(saving).run(
+        ...groupSaveRun(
           groupMembersOf(ctx, group.id).map((thread) =>
             SidebarOperation.SetThreadGroup({
               thread: thread.ref,
@@ -1396,8 +1451,8 @@ export const submittedGroupDialog = (picked: ThreadGroup | undefined) =>
       thread: ref,
       expectedGroup: threadOf(ctx.derived, ref)?.group ?? null,
     }));
-    return $.evolve(close).run(
-      ...operationsRun(
+    return $.evolve(saving).run(
+      ...groupSaveRun(
         target === undefined
           ? [SidebarOperation.JoinNewThreadGroup({ threads, name })]
           : threads.map(({ thread, expectedGroup }) =>
@@ -1405,6 +1460,20 @@ export const submittedGroupDialog = (picked: ThreadGroup | undefined) =>
             ),
       ),
     );
+  });
+
+/** apps/web's ThreadGroupDialog: closes once every thread moved, else keeps the failed ones. */
+export const savedGroupDialog = (failed: ReadonlyArray<ScopedThreadRef>, message: string | null) =>
+  SidebarDef.update(($) => {
+    const dialog = $.model.groupDialog;
+    if (dialog == null || dialog.saving !== true) return $.model;
+    if (failed.length === 0) return $.evolve({ groupDialog: null });
+    // Moved threads no longer match their snapshot group, so a retry resends only the rest.
+    const { saving: _saved, ...rest } = dialog;
+    return $.evolve({
+      groupDialog: dialog.kind === "add" ? { ...rest, threads: failed } : rest,
+      error: message ?? $.model.error,
+    });
   });
 
 function pickPreset(ctx: Ctx, presetId: string): string | null {

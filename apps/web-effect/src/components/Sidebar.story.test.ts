@@ -54,7 +54,10 @@ import {
   menuItemsFor,
   RestoreDrafts,
   RunSidebarOperations,
+  SaveThreadGroups,
 } from "./sidebar/sidebarUpdate.ts";
+
+const saved = SidebarMessage.SavedGroupDialog({ failed: [], message: null });
 import { Toast } from "../ui/index.ts";
 import type { SidebarProps } from "./sidebar/sidebarSchema.ts";
 
@@ -882,7 +885,7 @@ describe("Sidebar", () => {
       .send(SidebarMessage.PressedMenuItem({ menuItemId: "group" }))
       .send(SidebarMessage.UpdatedGroupName({ value: " Launch " }))
       .send(SidebarMessage.SubmittedGroupDialog({}))
-      .expectExact(RunSidebarOperations);
+      .expectExact(SaveThreadGroups);
     assert.deepStrictEqual(s.current.pending[0]?.command.args, {
       operations: [
         SidebarOperation.JoinNewThreadGroup({
@@ -891,9 +894,10 @@ describe("Sidebar", () => {
         }),
       ],
     });
-    assert.isNull(s.model.groupDialog);
+    // apps/web: the dialog stays open until every thread moved.
+    assert.isTrue(s.model.groupDialog?.saving);
     const group = { id: "g1", name: "Launch" };
-    s.resolve(RunSidebarOperations, Component.noop).props((current) => ({
+    s.resolve(SaveThreadGroups, saved).props((current) => ({
       ...current,
       threads: current.threads.map((row) =>
         threadKey(row.ref) === threadKey(first!.ref) ? { ...row, group } : row,
@@ -908,6 +912,44 @@ describe("Sidebar", () => {
       ],
     });
     s.resolve(RunSidebarOperations, Component.noop);
+  });
+
+  it("keeps the group dialog open for the threads that failed to move, as apps/web (#58559)", () => {
+    const s = story().loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({ settings: { threadGroupsEnabled: true } }),
+    );
+    const second = threads[1]!;
+    s.send(SidebarMessage.ReceivedGroupRequest({ threads: [first!.ref, second.ref] }))
+      .send(SidebarMessage.UpdatedGroupName({ value: "Launch" }))
+      .send(SidebarMessage.SubmittedGroupDialog({}))
+      .expectExact(SaveThreadGroups);
+    // Neither Cancel nor a second submit acts while the changes save.
+    s.send(SidebarMessage.ClosedGroupDialog()).send(SidebarMessage.SubmittedGroupDialog({}));
+    assert.strictEqual(s.current.pending.length, 1);
+    const group = { id: "g1", name: "Launch" };
+    s.resolve(
+      SaveThreadGroups,
+      SidebarMessage.SavedGroupDialog({ failed: [second.ref], message: "Offline" }),
+    ).props((current) => ({
+      ...current,
+      threads: current.threads.map((row) =>
+        threadKey(row.ref) === threadKey(first!.ref) ? { ...row, group } : row,
+      ),
+    }));
+    assert.deepStrictEqual(s.model.groupDialog?.threads, [second.ref]);
+    assert.notStrictEqual(s.model.groupDialog?.saving, true);
+    assert.strictEqual(s.model.error, "Offline");
+    // The retry joins the group the moved thread is now in, and resends only the other thread.
+    s.send(SidebarMessage.SubmittedGroupDialog({})).expectExact(SaveThreadGroups);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [
+        SidebarOperation.SetThreadGroup({ thread: second.ref, group, expectedGroup: null }),
+      ],
+    });
+    s.resolve(SaveThreadGroups, saved);
+    assert.isNull(s.model.groupDialog);
   });
 
   it("typing a settled group's name starts a new group, as apps/web (#54720)", () => {
@@ -925,7 +967,7 @@ describe("Sidebar", () => {
       .send(SidebarMessage.PressedMenuItem({ menuItemId: "group" }))
       .send(SidebarMessage.UpdatedGroupName({ value: "launch" }))
       .send(SidebarMessage.SubmittedGroupDialog({}))
-      .expectExact(RunSidebarOperations);
+      .expectExact(SaveThreadGroups);
     assert.deepStrictEqual(s.current.pending[0]?.command.args, {
       operations: [
         SidebarOperation.JoinNewThreadGroup({
@@ -934,7 +976,7 @@ describe("Sidebar", () => {
         }),
       ],
     });
-    s.resolve(RunSidebarOperations, Component.noop);
+    s.resolve(SaveThreadGroups, saved);
   });
 
   it("a group heading's menu settles, renames and ungroups its threads, as apps/web (#51000, #51169)", () => {
@@ -964,7 +1006,7 @@ describe("Sidebar", () => {
     });
     s.send(SidebarMessage.UpdatedGroupName({ value: "Ship" }))
       .send(SidebarMessage.SubmittedGroupDialog({}))
-      .expectExact(RunSidebarOperations);
+      .expectExact(SaveThreadGroups);
     assert.deepStrictEqual(s.current.pending[0]?.command.args, {
       operations: grouped.map((row) =>
         SidebarOperation.SetThreadGroup({
@@ -974,7 +1016,7 @@ describe("Sidebar", () => {
         }),
       ),
     });
-    s.resolve(RunSidebarOperations, Component.noop);
+    s.resolve(SaveThreadGroups, saved);
   });
 
   it("Edit group keeps a group's icon on rename, and picks or removes it, as apps/web (#51385)", () => {
@@ -991,9 +1033,9 @@ describe("Sidebar", () => {
         .send(SidebarMessage.OpenedGroupMenu({ groupId: "g1", section: "active", x: 10, y: 10 }))
         .send(SidebarMessage.PressedMenuItem({ menuItemId: "rename-group" }));
     const submitted = () => {
-      s.send(SidebarMessage.SubmittedGroupDialog({})).expectExact(RunSidebarOperations);
+      s.send(SidebarMessage.SubmittedGroupDialog({})).expectExact(SaveThreadGroups);
       const operations = s.current.pending[0]?.command.args;
-      s.resolve(RunSidebarOperations, Component.noop);
+      s.resolve(SaveThreadGroups, saved);
       return operations;
     };
     edit().send(SidebarMessage.UpdatedGroupName({ value: "Ship" }));

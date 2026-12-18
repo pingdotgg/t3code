@@ -229,6 +229,8 @@ import {
   revealedSelectedThread,
   resizeByKey,
   RunSidebarOperations,
+  SaveThreadGroups,
+  savedGroupDialog,
   runUndo,
   loadedOlderSettled,
   retryOlderSettled,
@@ -1094,7 +1096,9 @@ export const SidebarNoDeps = SidebarDef.make({
         },
       }),
     SubmittedGroupDialog: ($, { group }) => $.combine(submittedGroupDialog(group)),
-    ClosedGroupDialog: ($) => $.evolve({ groupDialog: null }),
+    ClosedGroupDialog: ($) =>
+      $.model.groupDialog?.saving === true ? $.model : $.evolve({ groupDialog: null }),
+    SavedGroupDialog: ($, { failed, message }) => $.combine(savedGroupDialog(failed, message)),
     DroppedOnGroupHeading: ($, { groupId, section, dragged }) =>
       $.combine(droppedOnGroupHeading(groupId, section, dragged)),
     DroppedGroup: ($, input) => $.combine(droppedGroup(input)),
@@ -2750,6 +2754,7 @@ export const Sidebar = SidebarNoDeps.pipe(
     ShowNativeSidebarMenu.layer,
     ReturnToMainApp.layer,
     RunSidebarOperations.layer,
+    SaveThreadGroups.layer,
     DiscardDraft.layer,
     RestoreDrafts.layer,
     SearchThreadMessages.layer,
