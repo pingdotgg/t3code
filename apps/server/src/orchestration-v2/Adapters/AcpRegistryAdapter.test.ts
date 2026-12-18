@@ -1077,6 +1077,36 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("strips T3 instructions from a long echoed prompt before the display limit", () =>
+    Effect.gen(function* () {
+      const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;
+      const envelope = t3AcpPromptWithInstructions({
+        prompt,
+        state: {
+          interactionMode: "default",
+          hasT3Mcp: false,
+          hasDeviceTools: false,
+          hasBrowserTools: false,
+        },
+      });
+      const reg = yield* openRegistryHarness({
+        continuationEnabled: false,
+        runtime: {
+          onPrompt: emitPrompt(u.user("long-echo", envelope), u.idle()),
+        },
+      });
+      const { turn } = yield* reg.thread.turn(prompt);
+      const texts = reg.harness
+        .eventsOf("message.updated")
+        .filter((e) => e.message.role === "user" && e.message.runId === turn.runId)
+        .map((e) => e.message.text);
+      assert.isNotEmpty(texts);
+      for (const text of texts) {
+        assert.notInclude(text, "<t3_code_instructions>");
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["before", "after"] as const)(
     "reconciles a full prompt echo %s acknowledgment",
     (ordering) =>
