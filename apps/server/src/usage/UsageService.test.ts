@@ -34,6 +34,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -3848,6 +3849,87 @@ describe("UsageService", () => {
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-service-revision-test", home, settings })),
+        );
+      }),
+  );
+
+  it.effect(
+    "drops the saved scan cache after five idle minutes and reloads it without losing history",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        const prefix = "usage-service-idle-eviction-test";
+        const cachePath = NodePath.join(home, prefix, "userdata", SCAN_CACHE_FILE_NAME);
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 18));
+          await writeAntigravityStep(NodePath.join(home, "antigravity", "conversations"));
+        });
+        let cacheUnreadable = false;
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make.pipe(
+            Effect.updateService(FileSystem.FileSystem, (fileSystem) => ({
+              ...fileSystem,
+              readFileString: (filePath, encoding) =>
+                cacheUnreadable && filePath.startsWith(cachePath)
+                  ? Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "Unknown",
+                        module: "FileSystem",
+                        method: "readFileString",
+                        pathOrDescriptor: filePath,
+                      }),
+                    )
+                  : fileSystem.readFileString(filePath, encoding),
+            })),
+          );
+          const claudeStatus = (summary: UsageSummary) =>
+            summary.sources.find((source) => source.fingerprint.provider === "claude")?.status;
+          // Clients ask for a provisional answer first, before any summary has been saved.
+          yield* service.readSummary({ ...WINDOW, provisional: true });
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 25);
+
+          // From here the saved cache holds the only copy of the Claude usage.
+          yield* Effect.promise(() =>
+            NodeFSP.rm(NodePath.join(home, "claude", "projects"), { recursive: true }),
+          );
+          const saved = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(saved), 25);
+          yield* service.awaitPersisted;
+
+          // A read restarts the five minutes: eight minutes after the first, nothing is reloaded.
+          yield* TestClock.adjust("4 minutes");
+          yield* service.readSummary(WINDOW);
+          yield* service.awaitPersisted;
+          yield* TestClock.adjust("4 minutes");
+          cacheUnreadable = true;
+          const warm = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(warm), 25);
+          assert.strictEqual(claudeStatus(warm), "ok");
+          yield* service.awaitPersisted;
+
+          yield* TestClock.adjust("6 minutes");
+          const unread = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(unread), 7);
+          assert.strictEqual(claudeStatus(unread), "partial");
+          yield* service.awaitPersisted;
+          const provisional = yield* service.readSummary({ ...WINDOW, provisional: true });
+          assert.strictEqual(totalOutputTokens(provisional), 25);
+          assert.isTrue(provisional.sources.some((source) => source.refreshing === true));
+
+          cacheUnreadable = false;
+          const reloaded = yield* service.readSummary(WINDOW);
+          assert.deepStrictEqual(reloaded.buckets, saved.buckets);
+          assert.deepStrictEqual(reloaded.sources, saved.sources);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix,
+              home,
+              settings: withDefaultInstances(settings, "antigravity"),
+            }),
+          ),
         );
       }),
   );

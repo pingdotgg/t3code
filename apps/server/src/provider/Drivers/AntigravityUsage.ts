@@ -21,6 +21,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { makeIdleCache } from "../../usage/idleCache.ts";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
@@ -62,17 +63,32 @@ const make = Effect.gen(function* () {
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
 
-  const ensureLoaded = yield* Effect.cached(
-    fileSystem.readFileString(cachePath).pipe(
+  let loaded = false;
+  let activeScans = 0;
+  // Entries of removed databases are pruned by every scan, so a file that cannot be read loads
+  // as an empty cache and the next scan rebuilds it.
+  const idleCache = yield* makeIdleCache({
+    isLoaded: () => loaded,
+    load: fileSystem.readFileString(cachePath).pipe(
       Effect.flatMap((raw) => decodeCacheFile(raw)),
       Effect.catchCause(() => Effect.succeed(null)),
       Effect.map((document) => {
         for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
           cache.databases.set(canonical, entry);
         }
+        loaded = true;
       }),
     ),
-  );
+    // Under the persist lock, so a save in progress finishes with the entries it is encoding.
+    evict: Effect.sync(() => {
+      if (!loaded || activeScans > 0 || cache.dirty) return;
+      cache.databases.clear();
+      cache.resolved = undefined;
+      cache.provisional = undefined;
+      cache.lastScannedAtMs = 0;
+      loaded = false;
+    }).pipe(persistLock.withPermit),
+  });
 
   const persistNow = Effect.gen(function* () {
     if (!cache.dirty) return;
@@ -208,16 +224,14 @@ const make = Effect.gen(function* () {
     return scanned;
   };
 
-  const scan: AntigravityUsage["Service"]["scan"] = Effect.fn("AntigravityUsage.scan")(function* ({
+  const scanLoaded = Effect.fn("AntigravityUsage.scan")(function* ({
     instances,
     unreadInstanceIds,
     windowStartMs,
     fromMemory = false,
     maxStaleMs,
-  }) {
-    // No allowed instance means nothing to count, not even T3's own Antigravity profiles.
-    if (instances.length === 0) return [];
-    yield* ensureLoaded;
+  }: Parameters<AntigravityUsage["Service"]["scan"]>[0]) {
+    yield* idleCache.ensureLoaded;
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
     for (const { instanceId } of instances) {
@@ -301,6 +315,21 @@ const make = Effect.gen(function* () {
       }),
     );
   });
+
+  const scan: AntigravityUsage["Service"]["scan"] = (input) =>
+    // No allowed instance means nothing to count, not even T3's own Antigravity profiles.
+    input.instances.length === 0
+      ? Effect.succeed([])
+      : Effect.acquireUseRelease(
+          Effect.sync(() => {
+            activeScans += 1;
+          }),
+          () => scanLoaded(input),
+          () =>
+            Effect.sync(() => {
+              activeScans -= 1;
+            }).pipe(Effect.andThen(idleCache.touch)),
+        );
 
   return AntigravityUsage.of({ scan, awaitPersisted });
 });

@@ -84,6 +84,7 @@ import {
   type CachedFile,
   type ScanCache,
 } from "./usageScanCache.ts";
+import { makeIdleCache } from "./idleCache.ts";
 
 const LITELLM_RATES_URL =
   "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
@@ -963,15 +964,31 @@ export const make = Effect.gen(function* () {
 
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
+  let scanCacheEvicted = false;
   let unmergedLegacyPath: string | undefined;
-  // Share first loads so concurrent readers cannot scan against a still-empty cache.
-  const ensureScanCacheLoaded = yield* Effect.cached(
-    Effect.gen(function* () {
-      const readDocument = (filePath: string) =>
-        fileSystem.readFileString(filePath).pipe(
-          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchCause(() => Effect.succeed(null)),
+  // Serialize writes so concurrently finished window scans cannot overwrite newer snapshots.
+  const persistLock = yield* Semaphore.make(1);
+  const inflightScans = new Map<string, Deferred.Deferred<UsageSummary, UsageReadError>>();
+  // Loads are shared so concurrent readers cannot scan against a still-empty cache.
+  const scanCache = yield* makeIdleCache({
+    isLoaded: () => scanCacheLoaded,
+    load: Effect.gen(function* () {
+      // After an eviction the files hold the only copy of deleted transcripts' usage. Loading a
+      // failed read as empty would count without them and then save over them, so the load
+      // fails and the next read tries again. A file that is gone or corrupt starts over.
+      const reloading = scanCacheEvicted;
+      const readDocument = Effect.fnUntraced(function* (filePath: string) {
+        const raw = yield* fileSystem.readFileString(filePath).pipe(
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+          Effect.catchIf(
+            () => !reloading,
+            () => Effect.succeed(null),
+          ),
         );
+        if (raw === null) return null;
+        return yield* decodeScanCacheFile(raw).pipe(Effect.catchCause(() => Effect.succeed(null)));
+      });
+      let loadedBase: typeof base;
       let document = yield* readDocument(scanCachePath);
       const current = document !== null;
       let legacyPath: string | undefined;
@@ -983,13 +1000,14 @@ export const make = Effect.gen(function* () {
       }
       if (document === null) {
         scanCacheLoaded = true;
+        scanCacheEvicted = false;
         return;
       }
       const snapshot = decodeSnapshot(document);
       const decoded = snapshot.files;
       let complete = snapshot.complete;
       if (current && snapshot.id !== undefined) {
-        if (complete) base = scanCacheBase(snapshot.id, decoded);
+        if (complete) loadedBase = scanCacheBase(snapshot.id, decoded);
         const changes = yield* readDocument(changesPath);
         if (changes !== null) {
           const patch = decodeSnapshot(changes);
@@ -1040,9 +1058,11 @@ export const make = Effect.gen(function* () {
           }
         }
       }
+      base = loadedBase;
       for (const [path, entry] of decoded) setFileCache(path, entry);
       if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
       scanCacheLoaded = true;
+      scanCacheEvicted = false;
       const sources = decodeCachedSources(document);
       if (Option.isSome(sources)) {
         for (const [key, source] of Object.entries(sources.value.sources))
@@ -1054,7 +1074,21 @@ export const make = Effect.gen(function* () {
         }
       }
     }),
-  );
+    // Under the persist lock, so a save in progress finishes with the entries it is encoding.
+    evict: Effect.sync(() => {
+      if (!scanCacheLoaded || cacheDirty || inflightScans.size > 0) return;
+      fileCache.clear();
+      dedupeKeyCounts.clear();
+      sourceCache.clear();
+      coveredSince.clear();
+      lastFullScans.clear();
+      summaryCache.clear();
+      base = undefined;
+      scanCacheLoaded = false;
+      scanCacheEvicted = true;
+    }).pipe(persistLock.withPermit),
+  });
+  const ensureScanCacheLoaded = scanCache.ensureLoaded;
 
   interface PersistedSummaryEntry {
     readonly summary: UsageSummary;
@@ -1202,9 +1236,6 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.ignoreCause),
   );
 
-  // Serialize writes so concurrently finished window scans cannot overwrite newer snapshots.
-  const persistLock = yield* Semaphore.make(1);
-
   // The saved cache supersedes older versions. Temp folders an aborted write left behind are
   // removed once idle for an hour, so a write in progress from another server survives.
   let supersededFilesRemoved = false;
@@ -1238,7 +1269,8 @@ export const make = Effect.gen(function* () {
 
   // Clear dirty before encoding to retain concurrent changes; restore it on failure for retry.
   const persistCaches = Effect.gen(function* () {
-    if (cacheDirty) {
+    // Without the saved files in memory there is nothing complete to write over them.
+    if (cacheDirty && scanCacheLoaded) {
       cacheDirty = false;
       const snapshotFileCacheVersion = fileCacheVersion;
       yield* Effect.gen(function* () {
@@ -1306,6 +1338,13 @@ export const make = Effect.gen(function* () {
           };
           yield* encodePersistedSummaryCache(payload).pipe(
             Effect.flatMap((contents) => writeCacheFile(summaryCachePath, contents)),
+            // The summaries kept in memory now match these files, so a provisional read can
+            // answer from them once the scan cache is evicted.
+            Effect.andThen(
+              Effect.sync(() => {
+                persistedFingerprint = fingerprint;
+              }),
+            ),
             Effect.catchCause(() =>
               Effect.sync(() => {
                 summaryCacheDirty = true;
@@ -1898,9 +1937,10 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    // On a restarted server before the large scan cache is parsed, answer a provisional daily
-    // read straight from the persisted summary snapshot (validated against scan/rates cache stat)
-    // and warm the raw caches in the background for the follow-up exact scan.
+    // Before the large scan cache is parsed, on a restarted server or after its idle eviction,
+    // answer a provisional daily read straight from the persisted summary snapshot (validated
+    // against scan/rates cache stat) and warm the raw caches in the background for the follow-up
+    // exact scan.
     if (provisional && input.resolution !== "hour" && !scanCacheLoaded) {
       yield* ensurePersistedSummariesLoaded;
       const saved = persistedSummaries.get(persistedSummaryKey(input, settings))?.summary;
@@ -1924,6 +1964,7 @@ export const make = Effect.gen(function* () {
           });
           if (markedRefreshing) {
             yield* Effect.all([ensureScanCacheLoaded, loadSavedRates], { concurrency: 2 }).pipe(
+              Effect.ignore,
               Effect.forkIn(serviceScope),
             );
             const finishedAtMs = yield* Clock.currentTimeMillis;
@@ -1942,7 +1983,14 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    yield* ensureScanCacheLoaded;
+    // A failed reload leaves the saved files untouched: transcript sources report partial below
+    // instead of a total that lacks the saved history, and the other sources are still read.
+    const savedHistoryUnread = yield* ensureScanCacheLoaded.pipe(
+      Effect.as(false),
+      Effect.catch((cause) =>
+        Effect.logWarning("failed to reload the usage scan cache", { cause }).pipe(Effect.as(true)),
+      ),
+    );
     const maxStaleMs = provisional ? undefined : input.maxStaleMs;
     if (maxStaleMs !== undefined && maxStaleMs > 0) {
       yield* loadSavedRates;
@@ -2012,7 +2060,7 @@ export const make = Effect.gen(function* () {
                 ? ensureRates(false)
                 : Effect.void,
           collectDirs(
-            resolved,
+            savedHistoryUnread ? { ...resolved, dirs: [] } : resolved,
             windowStartMs,
             settings,
             retentionCutoffMs,
@@ -2025,8 +2073,16 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 2 },
       );
+      const unreadTranscripts = (savedHistoryUnread ? resolved.dirs : []).map(
+        ({ format: _format, fileName: _fileName, ...source }): ScannedDir => ({
+          ...source,
+          files: [],
+          status: "partial",
+          message: "Saved usage history could not be read; usage may be incomplete.",
+        }),
+      );
       return {
-        scannedDirs: collected.scanned,
+        scannedDirs: [...unreadTranscripts, ...collected.scanned],
         effectiveScannedAtMs: collected.effectiveScannedAtMs,
         fromMemory,
         skipsPricing,
@@ -2605,8 +2661,6 @@ export const make = Effect.gen(function* () {
       : summary;
   });
 
-  const inflightScans = new Map<string, Deferred.Deferred<UsageSummary, UsageReadError>>();
-
   const scanKey = (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
@@ -2648,6 +2702,7 @@ export const make = Effect.gen(function* () {
         yield* readWindow(input, settings, provisional).pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => inflightScans.delete(key)).pipe(
+              Effect.andThen(scanCache.touch),
               Effect.andThen(Exit.isSuccess(exit) ? schedulePersist : Effect.void),
               Effect.andThen(Deferred.done(created, exit)),
             ),
