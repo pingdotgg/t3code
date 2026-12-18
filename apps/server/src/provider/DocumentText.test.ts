@@ -284,13 +284,21 @@ describe("DocumentText", () => {
           "{\\rtf1\\ansi Ca}{\\cs22\\super\r\n2+}{\r\n and H}{\\cs23\\sub\r\n2}{\r\nO, x}{\\cs22\\super\r\nn-1}\r\n\\par }",
           "Ca²⁺ and H₂O, xn-1",
         ],
+        [
+          "word-unicode-minus",
+          // Word splits a raised −3 in two, prefixes East Asian fonts with a long run of controls, and
+          // can switch font or weight between the sign and the digit.
+          // With \uc0 nothing after \u8722 is fallback text, so a literal µ keeps the run unraised.
+          String.raw`{\rtf1\ansi 10}{\super\insrsid1\charrsid1 \u8722\'2d}{\super 3}{, SO}{\sub 4}{\super 2\u8722\'2d}{, 10}{\super\loch\af59\hich\af59\dbch\af11\insrsid2490633\charrsid2490633 \loch\af59\dbch\af11\hich\f59 \u8722\'2d}{\super 6}{, 10}{\super\uc2\u8722\'81\'7c9}{, 10}{\super\uc0\u8722 7}{, x}{\super\u8722\'2dn}{, 10}{\super\uc0\u8722\'b5}{, 10}{\super\uc0\u8722\f0 3}{, 10}{\sub\uc0\u8722\b 3}{, 5 \u8722\'2d 3\par}`,
+          "10⁻³, SO₄²⁻, 10⁻⁶, 10⁻⁹, 10⁻⁷, x−n, 10−µ, 10⁻³, 10₋₃, 5 − 3",
+        ],
       ] as const;
 
       for (const [name, source, expected] of cases) {
         const path = NodePath.join(config.attachmentsDir, `${name}.rtf`);
         NodeFS.writeFileSync(path, source);
         // Text cached before raised digits were kept is extracted again.
-        if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v7.txt", "Area 106 m");
+        if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
         expect(yield* Effect.promise(() => extractDocumentText(path, ".rtf"))).toBe(expected);
         expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
         expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(expected);
@@ -496,6 +504,61 @@ describe("DocumentText", () => {
       expect(errorLimited.match(/\[Extracted text truncated/g)).toHaveLength(1);
       expect(errorLimited).not.toContain("After limit");
       expect(errorLimited).not.toContain("\u001b");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("preserves Office Math group characters and refreshes stale extracts", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
+      const group = (base: string, properties = "") =>
+        `<eq:groupChr>${properties}<eq:e>${mathRun(base)}</eq:e></eq:groupChr>`;
+      // The shape Pandoc emits for an annotated overbrace.
+      const annotated = `<eq:limUpp><eq:e>${group("x+y", '<eq:groupChrPr><eq:chr eq:val="⏞"/><eq:pos eq:val="top"/><eq:vertJc eq:val="bot"/></eq:groupChrPr>')}</eq:e><eq:lim>${mathRun("sum")}</eq:lim></eq:limUpp>`;
+      const cases = [
+        [annotated, "(overbrace(x+y))^sum"],
+        [group("a+b"), "underbrace(a+b)"],
+        [
+          group("A", '<eq:groupChrPr><eq:chr eq:val="→"/><eq:pos eq:val="top"/></eq:groupChrPr>'),
+          "above[→](A)",
+        ],
+        [group("q", "<eq:groupChrPr><eq:chr/></eq:groupChrPr>"), "q"],
+        [
+          "<eq:sSup><eq:e><eq:r><eq:t>y</eq:t></eq:r></eq:e><eq:sup><eq:r><eq:t>2</eq:t></eq:r></eq:sup></eq:sSup>",
+          "y^2",
+        ],
+      ] as const;
+      for (const extension of [".docx", ".pptx"] as const) {
+        const word = extension === ".docx";
+        const para = word ? "w:p" : "a:p";
+        const body = cases
+          .map(([source]) => `<${para}><eq:oMath>${source}</eq:oMath></${para}>`)
+          .join("");
+        const path = NodePath.join(config.attachmentsDir, `groups${extension}`);
+        const { local, central, end } = buildZip(
+          word
+            ? {
+                "word/document.xml": `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>${body}</w:body></w:document>`,
+              }
+            : {
+                "ppt/presentation.xml":
+                  '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+                "ppt/_rels/presentation.xml.rels":
+                  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+                "ppt/slides/slide1.xml": `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody>${body}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+              },
+        );
+        NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+        const stale = path + (word ? "-v20.txt" : "-v19.txt");
+        NodeFS.writeFileSync(stale, "(x+y)^sum");
+        const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
+        expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
+        const current = path + (word ? "-v21.txt" : "-v20.txt");
+        expect(yield* documents.ensure(path)).toBe(current);
+        expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
+        expect(attachmentStoragePaths(path)).toContain(stale);
+      }
     }).pipe(Effect.provide(layer)),
   );
 
@@ -950,9 +1013,9 @@ describe("DocumentText", () => {
             item.ext === "odt"
               ? path + "-v6.txt"
               : item.ext === "docx"
-                ? path + "-v20.txt"
+                ? path + "-v21.txt"
                 : item.ext === "pptx"
-                  ? path + "-v19.txt"
+                  ? path + "-v20.txt"
                   : item.ext === "epub"
                     ? path + "-v13.txt"
                     : extractedTextPath(path);
