@@ -477,8 +477,12 @@ describe("DocumentText", () => {
         `<eq:f>${properties}<eq:num>${numerator}</eq:num><eq:den>${denominator}</eq:den></eq:f>`;
       const power = (base: string, exponent: string) =>
         `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${exponent}</eq:sup></eq:sSup>`;
+      const prescript = (base: string, lower: string, upper: string) =>
+        `<eq:sPre><eq:sPrePr><eq:ctrlPr/></eq:sPrePr><eq:sub>${lower}</eq:sub><eq:sup>${upper}</eq:sup><eq:e>${base}</eq:e></eq:sPre>`;
       const accent = (value: string, mark?: string) =>
         `<eq:acc>${mark === undefined ? "" : `<eq:accPr><eq:chr eq:val="${mark}"/></eq:accPr>`}<eq:e>${mathRun(value)}</eq:e></eq:acc>`;
+      const limit = (kind: "Low" | "Upp", base: string, value: string) =>
+        `<eq:lim${kind}><eq:e>${mathRun(base)}</eq:e><eq:lim>${mathRun(value)}</eq:lim></eq:lim${kind}>`;
       const padding = `<eq:phant><eq:phantPr><eq:show eq:val="off"/></eq:phantPr><eq:e>${mathRun("−")}</eq:e></eq:phant>`;
       const series = (symbol: string, operand = mathRun("i")) =>
         `<eq:nary><eq:naryPr><eq:chr eq:val="${symbol}"/></eq:naryPr><eq:sub>${mathRun("i=1")}</eq:sub>` +
@@ -489,6 +493,8 @@ describe("DocumentText", () => {
       const matrix = (first: string, second: string) =>
         `<eq:m><eq:mr><eq:e>${first && mathRun(first)}</eq:e><eq:e>${mathRun(second)}</eq:e></eq:mr>` +
         `<eq:mr><eq:e>${mathRun("4")}</eq:e><eq:e>${mathRun("5")}</eq:e></eq:mr></eq:m>`;
+      const equations = (...rows: string[]) =>
+        `<eq:eqArr><eq:eqArrPr><eq:ctrlPr/></eq:eqArrPr>${rows.map((row) => `<eq:e>${row && mathRun(row)}</eq:e>`).join("")}</eq:eqArr>`;
       const odtSalesTable =
         "<table:table><table:table-row><table:table-cell><text:p>Item</text:p></table:table-cell><table:table-cell><text:p>Q1</text:p></table:table-cell><table:table-cell><text:p>Q2</text:p></table:table-cell></table:table-row>" +
         "<table:table-row><table:table-cell><text:p>Revenue</text:p></table:table-cell><table:table-cell><text:p>100</text:p></table:table-cell><table:table-cell><text:p>200</text:p></table:table-cell></table:table-row></table:table>";
@@ -534,11 +540,14 @@ describe("DocumentText", () => {
               `<w:p><eq:oMath>${mathRun("2")}<eq:rad><eq:radPr><eq:degHide/></eq:radPr><eq:deg>${mathRun("3")}</eq:deg><eq:e>${half}</eq:e></eq:rad></eq:oMath></w:p>` +
               `<w:p><eq:oMath>${power(mathRun("10"), mathRun("3"))}${mathRun(" vs 103")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath><eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t+1")}</eq:sub></eq:sSub>${mathRun("=")}<eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t")}</eq:sub></eq:sSub>${mathRun("+1")}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${prescript(mathRun("C"), mathRun("6"), mathRun("14"))}${mathRun(" vs ")}${prescript(mathRun("C"), mathRun("6"), mathRun("12"))}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${mathRun("x vs ")}${accent("x", "&#x307;")}${mathRun(" vs ")}${accent("x", "&#x308;")}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath><eq:func><eq:fName>${limit("Low", "lim", "n→∞")}</eq:fName><eq:e>${mathRun("a")}</eq:e></eq:func>${mathRun("=0")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${mathRun("Signs: ")}${padding}${mathRun("42 vs ")}<eq:phant><eq:e>${mathRun("−")}</eq:e></eq:phant>${mathRun("42")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${series("∏", boxed)}${mathRun(" vs ")}${series("∑")}${mathRun("+1")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${matrix("1", "23")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${mathRun("2")}<eq:d><eq:e>${mathRun("3+4")}</eq:e></eq:d>${mathRun(" vs 23+4")}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${equations("x+y=5", "x−y=1")}</eq:oMath></w:p>` +
               '<w:p><w:r><w:t>log</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>' +
               '<w:r><w:t>16 = 4; 10</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>-3</w:t></w:r></w:p>' +
               '<w:p><w:r><w:t>Ca</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2+</w:t></w:r><w:r><w:t> and SO</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>4</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2−</w:t></w:r></w:p>' +
@@ -557,11 +566,14 @@ describe("DocumentText", () => {
             "2 sqrt(1/2)",
             "10^3 vs 103",
             "y_(t+1)=y_t+1",
+            "{}_6^14 C vs {}_6^12 C",
             "x vs x\u0307 vs x\u0308",
+            "lim_(n→∞) a=0",
             "Signs: 42 vs −42",
             "∏_(i=1)^4 (i+1) vs ∑_(i=1)^4 i+1",
             "[[1, 23], [4, 5]]",
             "2(3+4) vs 23+4",
+            "x+y=5; x−y=1",
             "log₂16 = 4; 10⁻³",
             "Ca²⁺ and SO₄²⁻",
           ],
@@ -615,11 +627,14 @@ describe("DocumentText", () => {
               `<a:p><eq:oMath>${power(mathRun("2"), half)}${mathRun("x")}</eq:oMath></a:p>` +
               `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${mathRun("i")}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
               `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${padding}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
+              `<a:p><eq:oMath>${prescript(mathRun("T+U"), padding, mathRun("2j+1"))}</eq:oMath></a:p>` +
               `<a:p><eq:oMath>${accent("x+y")}${mathRun(" vs ")}${accent("x", "&#x20D7;")}</eq:oMath></a:p>` +
+              `<a:p><eq:oMath>${limit("Low", "max", "x∈S")}${mathRun(" vs ")}${limit("Upp", "y", "2")}</eq:oMath></a:p>` +
               `<a:p><eq:oMath><eq:nary><eq:sub>${mathRun("0")}</eq:sub><eq:sup>${mathRun("1")}</eq:sup><eq:e>${mathRun("x")}</eq:e></eq:nary></eq:oMath></a:p>` +
               `<a:p><eq:oMath>${matrix("", "123")}</eq:oMath></a:p>` +
               '<a:p><eq:oMath><eq:d><eq:dPr><eq:begChr eq:val="["/><eq:sepChr eq:val=","/><eq:endChr eq:val=")"/></eq:dPr>' +
               `<eq:e>${mathRun("0")}</eq:e><eq:e>${mathRun("1")}</eq:e></eq:d></eq:oMath></a:p>` +
+              `<a:p><eq:oMath>${equations("2x=4", "", "y=3x")}</eq:oMath></a:p>` +
               `<a:p><eq:oMath><eq:rad><eq:deg>${mathRun("3")}</eq:deg><eq:e>${mathRun("125")}</eq:e></eq:rad></eq:oMath></a:p>` +
               `<a:p><eq:oMath>${fraction(mathRun("1"), mathRun("𝑥"))}${mathRun("𝑦 vs ")}${fraction(mathRun("1"), mathRun("𝑥𝑦"))}</eq:oMath></a:p></p:txBody></p:sp>` +
               '<p:pic><p:nvPicPr><p:cNvPr id="3" name="Delivery trend" descr="Weekly deliveries rose from 22 to 31"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>' +
@@ -632,7 +647,7 @@ describe("DocumentText", () => {
               '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
           },
           expected: [
-            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nCa²⁺\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\naccent[◌\u0302](x+y) vs x\u20D7\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
+            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nCa²⁺\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\n{}^(2j+1) (T+U)\naccent[◌\u0302](x+y) vs x\u20D7\nmax_(x∈S) vs y^2\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\n2x=4; y=3x\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
           ],
           absent: ["Hidden numbers", "Only decoration", "UnnamedImage.png"],
         },
@@ -813,22 +828,30 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v12.txt", "Signs: −42 vs −42");
             NodeFS.writeFileSync(path + "-v13.txt", "x vs x vs x");
             NodeFS.writeFileSync(path + "-v14.txt", "Ca2+ and SO₄2−");
+            NodeFS.writeFileSync(path + "-v15.txt", "x+y=5x−y=1");
+            NodeFS.writeFileSync(path + "-v16.txt", "limn→∞a=0");
+            NodeFS.writeFileSync(path + "-v17.txt", "614C vs 612C");
           }
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
             NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
             NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
             NodeFS.writeFileSync(path + "-v4.txt", "log₂16 = 4; H₂O; Ca2+");
+            NodeFS.writeFileSync(path + "-v5.txt", "Report\n\nchart.png");
           }
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
             NodeFS.writeFileSync(path + "-v2.txt", "106 vs 106 users");
+            NodeFS.writeFileSync(path + "-v3.txt", "Slide text\n\nphoto.png");
           }
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "xlsx")
             NodeFS.writeFileSync(path + "-v2.txt", "## Sheet: Inventory\nWest\t9");
-          if (item.ext === "ods") NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
+          if (item.ext === "ods") {
+            NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
+            NodeFS.writeFileSync(path + "-v3.txt", "Sheet text\n\nchart.png");
+          }
           if (item.ext === "pptx") {
             NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
             NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
@@ -843,6 +866,9 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v11.txt", "x_(−)^2");
             NodeFS.writeFileSync(path + "-v12.txt", "x+y vs x");
             NodeFS.writeFileSync(path + "-v13.txt", "Ca2+");
+            NodeFS.writeFileSync(path + "-v14.txt", "2x=4y=3x");
+            NodeFS.writeFileSync(path + "-v15.txt", "maxx∈S vs y2");
+            NodeFS.writeFileSync(path + "-v16.txt", "2j+1T+U");
           }
           if (item.ext === "epub") {
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
@@ -858,11 +884,11 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v5.txt"
+              ? path + "-v6.txt"
               : item.ext === "docx"
-                ? path + "-v15.txt"
+                ? path + "-v18.txt"
                 : item.ext === "pptx"
-                  ? path + "-v14.txt"
+                  ? path + "-v17.txt"
                   : item.ext === "epub"
                     ? path + "-v12.txt"
                     : extractedTextPath(path);
@@ -915,6 +941,37 @@ describe("DocumentText", () => {
       expect(extracted).toContain("Body text after figure.");
       expect(extracted).toContain("Item\tQ1");
       expect(extracted).not.toContain("[Skipped document part:");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("omits picture file names saved as descriptions from ODP text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      // LibreOffice saves a PowerPoint picture's descr, often just its file name, as svg:desc.
+      const frame = (description: string) =>
+        '<draw:frame draw:name="Picture 2"><draw:image xlink:href="Pictures/1.png"><text:p/></draw:image>' +
+        `<svg:desc>${description}</svg:desc></draw:frame>`;
+      const { local, central, end } = buildZip({
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+          '<office:body><office:presentation><draw:page draw:name="page1">' +
+          "<draw:frame><draw:text-box><text:p>Quarterly results</text:p></draw:text-box></draw:frame>" +
+          frame("photo.png") +
+          frame("Weekly deliveries rose from 22 to 31") +
+          frame("File: Proposed budget for next year") +
+          frame("/orders returns the current customer’s orders") +
+          frame("See the revised wiring diagram in diagrams/flow.png") +
+          "</draw:page></office:presentation></office:body></office:document-content>",
+      });
+      const path = NodePath.join(config.attachmentsDir, "picture-file-name.odp");
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const extracted = yield* Effect.promise(() => extractDocumentText(path, ".odp"));
+      expect(extracted).toContain("Quarterly results");
+      expect(extracted).toContain("Weekly deliveries rose from 22 to 31");
+      expect(extracted).toContain("File: Proposed budget for next year");
+      expect(extracted).toContain("/orders returns the current customer’s orders");
+      expect(extracted).toContain("See the revised wiring diagram in diagrams/flow.png");
+      expect(extracted).not.toContain("photo.png");
     }).pipe(Effect.provide(layer)),
   );
 });
