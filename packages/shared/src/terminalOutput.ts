@@ -53,6 +53,8 @@ const LIVE_LINES = 64;
 const MAX_PLAIN_LINES = 65_536;
 
 const MAX_PENDING_ESCAPE = 64;
+// Bounds the walk over pending deletes that each further delete makes.
+const MAX_PENDING_DELETES = 256;
 
 const ESC = "\u001b";
 
@@ -285,6 +287,58 @@ function writeLine(
   for (const run of sliceLine(line, insert ? col : col + width, length, false)) pushRun(runs, run);
   lineWidths.set(runs, insert ? length + width : Math.max(length, col + width));
   return runs;
+}
+
+interface ColumnSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Removes column spans (in order, apart, inside the line) in one pass over the line.
+ * The cells of a wide glyph that a span cuts in half become spaces, as in `sliceLine`. */
+function deleteColumns(line: Line, spans: ReadonlyArray<ColumnSpan>): Array<Run> {
+  const out: Array<Run> = [];
+  const keepLeadingMarks = spans[0]!.start > 0;
+  let next = 0;
+  // Callers ask in column order, so the spans are walked once.
+  const deleted = (start: number, end: number): ColumnSpan | undefined => {
+    while (next < spans.length && spans[next]!.end <= start) next += 1;
+    const span = spans[next];
+    return span !== undefined && span.start < end ? span : undefined;
+  };
+  let col = 0;
+  let baseKept: boolean | undefined;
+  for (const run of line) {
+    let text = "";
+    if (ASCII.test(run.text)) {
+      const runEnd = col + run.text.length;
+      for (let at = col; at < runEnd;) {
+        const span = deleted(at, runEnd);
+        text += run.text.slice(at - col, Math.max(at, span?.start ?? runEnd) - col);
+        at = span?.end ?? runEnd;
+      }
+      if (runEnd > col) baseKept = deleted(runEnd - 1, runEnd) === undefined;
+      col = runEnd;
+    } else {
+      for (const character of run.text) {
+        const width = characterWidth(character);
+        if (width === 0) {
+          if (baseKept ?? keepLeadingMarks) text += character;
+          continue;
+        }
+        baseKept = deleted(col, col + width) === undefined;
+        if (baseKept) text += character;
+        else {
+          for (let cell = col; cell < col + width; cell += 1) {
+            if (deleted(cell, cell + 1) === undefined) text += " ";
+          }
+        }
+        col += width;
+      }
+    }
+    pushRun(out, { pen: run.pen, text });
+  }
+  return out;
 }
 
 /** Erase in line: 0 cursor to end, 1 start to cursor, 2 whole line. */
@@ -548,9 +602,11 @@ class Terminal {
   readonly maxChars: number;
   /** Lines created during this feed, which it may extend in place. */
   private readonly owned = new WeakSet<Line>();
-  // Cells to delete at the cursor. Each delete rebuilds the line, so deletes add up here until
-  // something reads or changes the line or the cursor.
-  private deleting = 0;
+  // Spans of the cursor's line that Delete Character removed, in that line's columns. Applying one
+  // rebuilds the line, so they collect here until something reads or changes the line or the
+  // cursor leaves it. `col` already counts columns as they are after the deletes.
+  private readonly deletes: Array<ColumnSpan> = [];
+  private deleted = 0;
 
   constructor(screen: TerminalScreen, maxChars: number) {
     this.maxChars = maxChars;
@@ -562,17 +618,43 @@ class Terminal {
     this.saved = screen.saved;
   }
 
-  private applyDeletes(): void {
-    const count = this.deleting;
-    if (count === 0) return;
-    this.deleting = 0;
-    const line = this.lines[this.row]!;
-    const width = lineWidth(line);
+  private deleteCharacters(count: number): void {
+    const spans = this.deletes;
+    const width = lineWidth(this.lines[this.row]!) - this.deleted;
     if (this.col >= width) return;
-    const runs = sliceLine(line, 0, this.col);
-    for (const run of sliceLine(line, this.col + count, width)) pushRun(runs, run);
-    lineWidths.set(runs, width - Math.min(count, width - this.col));
+    let start = this.col;
+    let index = 0;
+    while (index < spans.length && spans[index]!.start <= start) {
+      start += spans[index]!.end - spans[index]!.start;
+      index += 1;
+    }
+    let left = Math.min(count, width - this.col);
+    this.deleted += left;
+    // The cells removed are the next `left` ones still there, so later spans in reach join this one.
+    let end = start;
+    let last = index;
+    while (last < spans.length && spans[last]!.start - end <= left) {
+      left -= spans[last]!.start - end;
+      end = spans[last]!.end;
+      last += 1;
+    }
+    end += left;
+    if (index > 0 && spans[index - 1]!.end === start) {
+      index -= 1;
+      start = spans[index]!.start;
+    }
+    spans.splice(index, last - index, { start, end });
+    if (spans.length > MAX_PENDING_DELETES) this.applyDeletes();
+  }
+
+  private applyDeletes(): void {
+    if (this.deletes.length === 0) return;
+    const line = this.lines[this.row]!;
+    const runs = deleteColumns(line, this.deletes);
+    lineWidths.set(runs, lineWidth(line) - this.deleted);
     this.lines[this.row] = runs;
+    this.deletes.length = 0;
+    this.deleted = 0;
   }
 
   write(text: string, insert = false): void {
@@ -645,8 +727,9 @@ class Terminal {
   }
 
   moveTo(row: number, col: number): void {
-    this.applyDeletes();
-    this.row = Math.max(0, Math.min(this.lines.length - 1, row));
+    const next = Math.max(0, Math.min(this.lines.length - 1, row));
+    if (next !== this.row) this.applyDeletes();
+    this.row = next;
     // A huge column (ESC[999999999C) would otherwise pad a line past any string limit.
     this.col = Math.max(0, Math.min(2 * TERMINAL_OUTPUT_TAIL_CHARS, col));
   }
@@ -668,10 +751,7 @@ class Terminal {
     }
     const numbers = params === "" ? [] : csiParams(params);
     const count = Math.max(1, numbers[0] || 1);
-    if (final === "P") {
-      this.deleting += count;
-      return;
-    }
+    if (final === "P") return this.deleteCharacters(count);
     if ("@bXKMJL".includes(final)) this.applyDeletes();
     switch (final) {
       case "@":
@@ -806,10 +886,9 @@ class Terminal {
 
   private control(code: number): boolean {
     if (code === 0x0a || code === 0x0b || code === 0x0c) this.newline();
-    else if (code === 0x0d || code === 0x08) {
-      this.applyDeletes();
-      this.col = code === 0x0d ? 0 : Math.max(0, this.col - 1);
-    } else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
+    else if (code === 0x0d) this.col = 0;
+    else if (code === 0x08) this.col = Math.max(0, this.col - 1);
+    else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
     return true;
   }
 

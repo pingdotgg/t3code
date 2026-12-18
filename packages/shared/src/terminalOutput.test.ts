@@ -79,9 +79,11 @@ describe("appendTerminalOutput", () => {
       "\u001b[0;31med\u001b[0m blue",
     );
     expect(feed(["short\r\u001b[3C\u001b[9P"]).text).toBe("sho");
-    // Deletes at one cursor position add up, whatever leaves the line and cursor alone in between.
+    // Deletes collect until the line is used, across sequences and cursor moves that leave it alone.
     expect(feed(["abcdefg\r\u001b[2P\u009bP\u001b[0m\u001b[0P", "\u001b[Px"]).text).toBe("xg");
     expect(feed(["abcdefg\r\u001b[2P\u001b[C\u001b[2Px"]).text).toBe("cxg");
+    expect(feed(["abcdefgh\u001b[3D\u001b[P\u001b[2D\u001b[P\r\u001b[Px"]).text).toBe("xcegh");
+    expect(feed(["a界界b\r\u001b[2C\u001b[P\u001b[D\u001b[2P"]).text).toBe("a b");
   });
 
   it("moves to an absolute row without changing the column", () => {
