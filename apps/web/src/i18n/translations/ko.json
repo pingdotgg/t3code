@@ -16748,7 +16748,6 @@
     "을(를) 업데이트하세요."
   ],
   "d7acad5dde4c1d1b": "API 키를 확인하는 중…",
-  "8257030da7a4ad4e": "모델",
   "e3202f9db28aaf1c": [
     {
       "i": 1,
@@ -23271,6 +23270,7 @@
   "9a1ec08550155982": ["Reorder ", ["provider"]],
   "cc6325e1a85d9d81": "Cue cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "3d1a925936e6cce2": "Reset order",
+  "9958b689e92283da": "API estimate",
   "d57eef71f53204b9": "비용",
   "794c799ae95f95cd": "가격 없음",
   "f22f04439026c7a9": "토큰",
@@ -23296,11 +23296,11 @@
   ],
   "982fab1ffc4881b4": [["label"], "(", ["shortcut"], ")"],
   "8b0f4fd2fc72dc41": [["start"], "~", ["end"]],
-  "40093c0b46900f0d": "사용량 이동 경로",
   "5adbe01453656c71": "사용량 기간",
   "8751a5e7387b6e20": "사용량 지표",
   "5261e23d30fab800": "한도 새로 고침",
   "956bbf714c7aa12a": "사용량 새로 고침",
+  "5d8894c32f5dda1f": "Limit display mode",
   "d2da9b34a4ad54f6": "한도를 보려면 환경을 연결하세요.",
   "7c77c69eb7aa0d05": "사용량을 보려면 환경을 연결하세요.",
   "9f69134e21a5865e": "사용량을 보려면 환경을 선택하세요.",
@@ -23314,18 +23314,34 @@
       }
     ]
   ],
-  "d818fe0e2e529c56": "API 추정치",
   "5966626a3cd05f14": "가격 없는 사용량 세부 정보",
-  "a9f93d88f46da966": ["비용의 ", ["share"], " · 토큰 ", ["tokens"], "개"],
-  "537e46319d96bb6d": ["토큰의 ", ["share"], " · ", ["cost"]],
   "68fe54fc4a6d82fb": "시간별 처리 토큰",
   "f1c45cccbcfd7a51": "시간별 비용",
   "0c581a229e4b9f18": "일별 처리 토큰",
   "49d64133cd934a93": "일별 비용",
+  "15eae30cbfa8e18a": "Cost by provider",
+  "d1237235d811dd36": "Tokens by provider",
+  "4dc585042a46a498": [
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "one": "token",
+        "other": "tokens"
+      }
+    ]
+  ],
+  "3206b0ba2b4a389a": "Summary totals",
   "1970dd579f8318a4": "처리된 토큰",
+  "98b0f9618afc5408": "Avg per session",
+  "06208f59f3b17570": "Speed premium",
+  "7b88ada393f23b79": "Unpriced share",
   "30337227be32fc13": "캐시된 입력",
   "75c9bfc379dc7215": "캐시되지 않은 입력",
   "4d2f2a8680252882": "출력",
+  "1adfdd96198cbffa": "Cache hit rate",
   "3871b65032981a52": "캐시 절감액",
   "d31a081b889a9bd7": "사용량 분석",
   "867635f7b1a0258b": "시간",
@@ -23359,6 +23375,8 @@
     ]
   ],
   "19ace67a44293eba": "사용량",
+  "d6c6785efcb57d23": "Remaining",
+  "2f05db04cf099059": "Used",
   "735721dc1728e03f": [
     "API 추정치에는 가격 없는 기록 ",
     {
@@ -23368,10 +23386,8 @@
     "개가 제외되어 있습니다."
   ],
   "6753deea17e91bf5": "ChatGPT 공유 사용량",
-  "b3481abb98960bd9": "합계",
   "8a86175b5560c0b4": "분석",
   "f144193ca84271f5": "비용",
-  "fc41173bcd7495a4": "비율",
   "b4ae29a86f8a6ade": "토큰",
   "49c4cd88ca4d260a": "이 기간에 활동이 없습니다.",
   "0a492183a4c7bb3d": "가격 없음",

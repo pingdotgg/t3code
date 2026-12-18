@@ -14,11 +14,15 @@ export function UsageShareBar({
   segments,
   format,
   aside,
+  hideHeader = false,
+  hideLegend = false,
 }: {
   readonly label: string;
   readonly segments: readonly ShareSegment[];
   readonly format: (value: number) => string;
   readonly aside?: ReactNode;
+  readonly hideHeader?: boolean;
+  readonly hideLegend?: boolean;
 }) {
   const m = useMessages();
   const locale = useLocale();
@@ -28,18 +32,20 @@ export function UsageShareBar({
 
   return (
     <div className="flex min-w-0 flex-col gap-2.5">
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-sm font-medium text-foreground">{label}</h3>
-        {aside}
-      </div>
-      {/* The legend below carries every figure; the bar's tooltips are pointer-only. */}
-      <div aria-hidden className="flex h-2 gap-0.5">
+      {hideHeader ? null : (
+        <div className="flex items-baseline justify-between gap-3">
+          <h3 className="text-sm font-semibold text-foreground">{label}</h3>
+          {aside}
+        </div>
+      )}
+      {/* The legend or adjacent rows carry every figure; the bar's tooltips are pointer-only. */}
+      <div aria-hidden className="flex h-2 gap-0.5 overflow-hidden rounded-full bg-muted/60">
         {visible.map((segment) => (
           <SharedTooltipTrigger
             key={m(segment.label)}
             render={
               <div
-                className="h-full min-w-1 rounded-xs first:rounded-l-full last:rounded-r-full"
+                className="h-full min-w-1 first:rounded-s-full last:rounded-e-full"
                 // Grow by percent share: flex-grow values summing under 1 leave part of the track empty.
                 style={{
                   flex: `${(segment.value / total) * 100} 1 0`,
@@ -56,22 +62,26 @@ export function UsageShareBar({
           />
         ))}
       </div>
-      <ul aria-label={label} className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        {visible.map((segment) => (
-          <li key={m(segment.label)} className="flex items-center gap-1.5">
-            <span
-              aria-hidden
-              className="size-2 rounded-xs"
-              style={{ backgroundColor: segment.color }}
-            />
-            <span className="text-muted-foreground">{m(segment.label)}</span>{" "}
-            <span className="text-foreground tabular-nums">{format(segment.value)}</span>
-            <span className="sr-only">
-              , {formatPercent(segment.value / total, undefined, locale)}
-            </span>
-          </li>
-        ))}
-      </ul>
+      {hideLegend ? null : (
+        <ul aria-label={label} className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
+          {visible.map((segment) => (
+            <li key={m(segment.label)} className="flex items-center gap-1.5">
+              <span
+                aria-hidden
+                className="size-2 rounded-full"
+                style={{ backgroundColor: segment.color }}
+              />
+              <span className="text-muted-foreground">{m(segment.label)}</span>{" "}
+              <span className="font-semibold text-foreground tabular-nums">
+                {format(segment.value)}
+              </span>
+              <span className="sr-only">
+                , {formatPercent(segment.value / total, undefined, locale)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

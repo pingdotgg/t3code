@@ -6,6 +6,7 @@ import {
   mergeAnsweredUsage,
   type EnvironmentUsageStatus,
 } from "@t3tools/client-runtime/state/usage-selection";
+import { cn } from "../../lib/utils";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import {
@@ -71,6 +72,15 @@ export function UsageModelDialog({
       ? null
       : { label: gt`Cache hit`, value: formatPercent(hitRate, undefined, locale) },
   ].filter((stat) => stat !== null);
+  const costSegments = costUnknown ? [] : costTypeSegments(usage.categoryCost);
+  const tokenSegments = tokenTypeSegments(model.tokens);
+  const speedSegments =
+    usage.speedCost.fast + usage.speedCost.ultrafast > 0 ? speedCostSegments(usage.speedCost) : [];
+  const hasCostSegments = costSegments.some((segment) => segment.value > 0);
+  const hasTokenSegments = tokenSegments.some((segment) => segment.value > 0);
+  const hasSpeedSegments = speedSegments.some((segment) => segment.value > 0);
+  const visibleBreakdowns =
+    Number(hasCostSegments) + Number(hasTokenSegments) + Number(hasSpeedSegments);
 
   return (
     <Dialog
@@ -81,73 +91,107 @@ export function UsageModelDialog({
     >
       <DialogPopup className="max-w-3xl">
         <DialogHeader>
-          <div className="flex items-center gap-2">
-            <ProviderInstanceIcon
-              driverKind={presentation.driverKind}
-              displayName={presentation.label}
-              iconClassName="size-5"
-            />
-            <DialogTitle>{model.model}</DialogTitle>
+          <div className="flex items-center gap-3 pe-8">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted/60">
+              <ProviderInstanceIcon
+                driverKind={presentation.driverKind}
+                displayName={presentation.label}
+                iconClassName="size-5"
+              />
+            </span>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <DialogTitle>{model.model}</DialogTitle>
+              <DialogDescription>
+                <span className="tabular-nums">
+                  {presentation.label}
+                  {costUnknown
+                    ? ""
+                    : ` · ${gt`${{ share: formatPercent(model.costShare, undefined, locale) }} of cost`}`}
+                </span>
+              </DialogDescription>
+            </div>
           </div>
-          <DialogDescription>
-            {presentation.label}
-            {costUnknown
-              ? ""
-              : ` · ${gt`${{ share: formatPercent(model.costShare, undefined, locale) }} of cost`}`}
-          </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <div className="flex flex-col gap-8">
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+          <div className="flex flex-col gap-5">
+            <dl
+              className={cn(
+                "grid grid-cols-2 gap-3",
+                stats.length >= 4 && "sm:grid-cols-4",
+                stats.length === 3 && "sm:grid-cols-3",
+              )}
+            >
               {stats.map((stat) => (
-                <div key={stat.label} className="flex min-w-0 flex-col gap-0.5">
-                  <dt className="text-xs text-muted-foreground">{stat.label}</dt>
-                  <dd className="text-2xl font-semibold text-foreground">{stat.value}</dd>
+                <div
+                  key={stat.label}
+                  className="flex min-w-0 flex-col gap-1 rounded-xl bg-muted/50 px-3.5 py-3 dark:border dark:border-border/50"
+                >
+                  <dt className="text-xs font-medium text-muted-foreground">{stat.label}</dt>
+                  <dd className="text-xl font-semibold tracking-tight text-foreground tabular-nums sm:text-2xl">
+                    {stat.value}
+                  </dd>
                 </div>
               ))}
             </dl>
 
-            {/* Unpriced cost is unknown, not zero, so its trend shows tokens. */}
-            <UsageProviderChart
-              providers={providers}
-              days={chartWindow.days}
-              daily={usage.daily}
-              hours={chartWindow.hours}
-              hourly={usage.hourly}
-              metric={costUnknown ? "tokens" : metric}
-              referenceTime={chartWindow.referenceTime}
-              resolution={chartWindow.resolution}
-              timeZone={chartWindow.timeZone}
-              hour12={chartWindow.hour12}
-            />
-
-            <div className="grid gap-x-10 gap-y-8 sm:grid-cols-2">
-              {costUnknown ? null : (
-                <UsageShareBar
-                  label={gt`Cost by type`}
-                  segments={costTypeSegments(usage.categoryCost)}
-                  format={(value: number) => formatUsd(value, locale)}
-                />
-              )}
-              <UsageShareBar
-                label={gt`Tokens by type`}
-                segments={tokenTypeSegments(model.tokens)}
-                format={(value) => formatTokens(value, locale)}
+            <div className="rounded-xl border border-border/50 bg-card/60 p-4">
+              {/* Unpriced cost is unknown, not zero, so its trend shows tokens. */}
+              <UsageProviderChart
+                providers={providers}
+                days={chartWindow.days}
+                daily={usage.daily}
+                hours={chartWindow.hours}
+                hourly={usage.hourly}
+                metric={costUnknown ? "tokens" : metric}
+                referenceTime={chartWindow.referenceTime}
+                resolution={chartWindow.resolution}
+                timeZone={chartWindow.timeZone}
+                hour12={chartWindow.hour12}
               />
-              {usage.speedCost.fast + usage.speedCost.ultrafast > 0 ? (
-                <UsageShareBar
-                  label={gt`Cost by speed`}
-                  segments={speedCostSegments(usage.speedCost)}
-                  format={(value: number) => formatUsd(value, locale)}
-                  aside={<SpeedPremium premiumUsd={usage.speedCost.premium} />}
-                />
-              ) : null}
             </div>
+
+            {visibleBreakdowns > 0 ? (
+              <div className={cn("grid gap-3", visibleBreakdowns > 1 && "sm:grid-cols-2")}>
+                {hasCostSegments ? (
+                  <div className="rounded-xl border border-border/50 bg-card/60 p-4">
+                    <UsageShareBar
+                      label={gt`Cost by type`}
+                      segments={costSegments}
+                      format={(value: number) => formatUsd(value, locale)}
+                    />
+                  </div>
+                ) : null}
+                {hasTokenSegments ? (
+                  <div className="rounded-xl border border-border/50 bg-card/60 p-4">
+                    <UsageShareBar
+                      label={gt`Tokens by type`}
+                      segments={tokenSegments}
+                      format={(value) => formatTokens(value, locale)}
+                    />
+                  </div>
+                ) : null}
+                {hasSpeedSegments ? (
+                  <div
+                    className={cn(
+                      "rounded-xl border border-border/50 bg-card/60 p-4",
+                      visibleBreakdowns === 3 && "sm:col-span-2",
+                    )}
+                  >
+                    <UsageShareBar
+                      label={gt`Cost by speed`}
+                      segments={speedSegments}
+                      format={(value: number) => formatUsd(value, locale)}
+                      aside={<SpeedPremium premiumUsd={usage.speedCost.premium} />}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </DialogPanel>
         {model.unpricedTokens > 0 ? (
           <DialogFooter variant="bare" className="items-center sm:justify-between">
-            <span className="text-xs text-muted-foreground sm:flex-1">
+            <span className="text-xs text-muted-foreground tabular-nums sm:flex-1">
               {gt`${plural(
                 { n: Math.round(model.unpricedTokens) },
                 {
@@ -172,7 +216,7 @@ export function SpeedPremium({ premiumUsd }: { readonly premiumUsd: number }) {
     <span className="text-xs text-muted-foreground">
       <T>
         Premium{" "}
-        <span className="text-foreground tabular-nums">
+        <span className="font-semibold text-foreground tabular-nums">
           <Var>{formatUsd(premiumUsd, locale)}</Var>
         </span>
       </T>

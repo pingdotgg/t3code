@@ -32,7 +32,7 @@ import {
   formatResetsIn,
 } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useMessages } from "gt-react";
-import { AlertTriangleIcon, ExternalLinkIcon, GripVerticalIcon, RotateCcwIcon } from "lucide-react";
+import { AlertTriangleIcon, ExternalLinkIcon, GripVerticalIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { environmentPresentations } from "../../state/presentation";
@@ -101,25 +101,26 @@ function SortableProviderLedger({
     <button
       type="button"
       aria-label={gt`Reorder ${{ provider: label }}`}
-      className="-ms-1 flex size-5 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground/35 transition-colors group-hover/provider:text-muted-foreground hover:text-foreground focus-visible:text-foreground active:cursor-grabbing"
+      className={cn(
+        "-ms-1.5 flex size-6 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/provider:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset active:cursor-grabbing pointer-coarse:opacity-70",
+        isDragging && "opacity-100",
+      )}
       {...attributes}
       {...listeners}
     >
-      <GripVerticalIcon className="size-4" aria-hidden="true" />
+      <GripVerticalIcon className="size-3.5" aria-hidden="true" />
     </button>
   ) : null;
 
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className={cn(
-        "min-w-0",
-        isDragging &&
-          "relative z-30 rounded-xl bg-background/95 shadow-md ring-1 ring-border/70 ring-inset",
-      )}
-    >
-      <UsageLimitLedger pool={pool} now={now} showMachine={showMachine} dragHandle={dragHandle} />
+    <div ref={setNodeRef} style={style} className={cn("min-w-0", isDragging && "relative z-30")}>
+      <UsageLimitLedger
+        pool={pool}
+        now={now}
+        showMachine={showMachine}
+        dragHandle={dragHandle}
+        isDragging={isDragging}
+      />
     </div>
   );
 }
@@ -135,7 +136,6 @@ export function UsageLimitsSection({
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const providerOrder = useClientSettings((settings) => settings.usageLimitsProviderOrder);
-  const accountOrder = useClientSettings((settings) => settings.usageLimitsAccountOrder);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -147,8 +147,6 @@ export function UsageLimitsSection({
   const pools = orderBySavedKeys(defaultPools, (pool) => String(pool.driver), providerOrder);
   const poolKeys = pools.map((pool) => String(pool.driver));
   const sortablePools = pools.length > 1;
-  const hasCustomOrder =
-    providerOrder.length > 0 || Object.values(accountOrder).some((keys) => keys.length > 0);
   const quotaSources = collectHttpQuotaSources(presentations);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   const hasBalances =
@@ -171,25 +169,7 @@ export function UsageLimitsSection({
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-6">
-      {hasCustomOrder && pools.length > 0 ? (
-        <div className="flex justify-end -mb-3">
-          <Button
-            type="button"
-            variant="ghost-muted"
-            size="xs"
-            onClick={() =>
-              updateClientSettings({
-                usageLimitsProviderOrder: [],
-                usageLimitsAccountOrder: {},
-              })
-            }
-          >
-            <RotateCcwIcon className="size-3" aria-hidden="true" />
-            <T>Reset order</T>
-          </Button>
-        </div>
-      ) : null}
+    <div className="flex min-w-0 flex-col gap-5">
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -209,44 +189,80 @@ export function UsageLimitsSection({
         </SortableContext>
       </DndContext>
       {quotaSources.map((source) => (
-        <section key={source.key} className="space-y-2">
-          <h2 className="text-base font-semibold">{source.label}</h2>
-          {source.quotaAccounts?.map((account) => (
-            <div key={account.id} className="space-y-1 border-t border-border/70 py-3">
-              <h3 className="text-sm font-medium">{account.label}</h3>
-              {account.windows.map((window) => {
-                const remaining = remainingPercent(window);
-                const reset = formatResetsIn(window, now, m);
-                return (
-                  <div
-                    key={window.id}
-                    className="flex justify-between gap-3 text-sm text-muted-foreground"
-                  >
-                    <span>{window.label}</span>
-                    <span>
-                      {showUsed
-                        ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
-                        : gt`${{ remaining }}% left`}
-                      {reset ? ` · ${reset}` : ""}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
+        <section
+          key={source.key}
+          className="min-w-0 rounded-2xl bg-card p-5 shadow-xs dark:border dark:border-border/60"
+        >
+          <h2 className="mb-4 text-base font-semibold tracking-tight text-foreground">
+            {source.label}
+          </h2>
+          <div>
+            {source.quotaAccounts?.map((account) => (
+              <div
+                key={account.id}
+                className="border-t border-border/40 py-3.5 first:border-t-0 first:pt-0 last:pb-0"
+              >
+                <h3 className="text-sm font-medium text-foreground">{account.label}</h3>
+                <div className="mt-2.5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {account.windows.map((window) => {
+                    const remaining = remainingPercent(window);
+                    const displayed = usageLimitDisplayPercent(remaining, showUsed);
+                    const reset = formatResetsIn(window, now, m);
+                    const empty = remaining === 0;
+                    const low = !empty && remaining <= 15;
+                    return (
+                      <div key={window.id} className="flex min-w-0 flex-col gap-1.5 tabular-nums">
+                        <span className="truncate text-xs font-medium text-muted-foreground">
+                          {window.label}
+                        </span>
+                        <span
+                          className={cn(
+                            "text-base leading-tight font-semibold text-foreground",
+                            empty && "text-destructive",
+                            low && "text-warning-foreground",
+                          )}
+                        >
+                          {showUsed ? gt`${{ used: displayed }}% used` : gt`${{ remaining }}% left`}
+                        </span>
+                        <div
+                          className="relative h-1.5 rounded-full bg-foreground/8 dark:bg-foreground/10"
+                          aria-hidden
+                        >
+                          <div
+                            className={cn(
+                              "absolute inset-y-0 start-0 rounded-full",
+                              empty
+                                ? "bg-destructive"
+                                : low
+                                  ? "bg-warning-foreground"
+                                  : "bg-primary",
+                            )}
+                            style={{ width: `${displayed}%` }}
+                          />
+                        </div>
+                        {reset && <span className="text-xs text-muted-foreground">{reset}</span>}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
       ))}
       {externalLinks.map((link) => (
         <section
           key={`${link.driver}:${link.url}`}
-          className="flex flex-wrap items-center justify-between gap-3"
+          className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-2xl bg-card p-5 shadow-xs dark:border dark:border-border/60"
         >
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {link.url === CHATGPT_USAGE_URL ? (
               <OpenAI className="size-5 shrink-0" aria-hidden="true" />
             ) : null}
             <div className="min-w-0 space-y-1">
-              <h2 className="text-base font-semibold">{link.label}</h2>
+              <h2 className="text-base font-semibold tracking-tight text-foreground">
+                {link.label}
+              </h2>
               <p className="text-xs break-words text-muted-foreground">
                 {link.accounts.join(", ")}
               </p>
@@ -261,7 +277,9 @@ export function UsageLimitsSection({
       {prompts.length > 0 ? (
         <UsageAccessQuestion prompts={prompts} />
       ) : !hasBalances && externalLinks.length === 0 && notices.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{gt`No limits reported.`}</p>
+        <p className="rounded-2xl bg-card p-6 text-center text-sm text-muted-foreground shadow-xs dark:border dark:border-border/60">
+          {gt`No limits reported.`}
+        </p>
       ) : null}
       <LimitNotices notices={notices} />
     </div>

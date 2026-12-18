@@ -1,7 +1,6 @@
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import type { UsageProviderKind } from "@t3tools/contracts";
 import { T, useGT, useLocale, useMessages } from "gt-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import type { DailyTotals, HourlyTotals } from "@t3tools/shared/usageMerge";
 import {
@@ -17,7 +16,7 @@ import { observeResize } from "~/lib/observeResize";
 
 const VIEW_WIDTH = 960;
 const VIEW_HEIGHT = 260;
-const TICK_COUNT = 4;
+const TICK_COUNT = 3;
 const PLOT_TOP = 8;
 const NONE_LOADING: ReadonlySet<UsageProviderKind> = new Set();
 
@@ -231,6 +230,16 @@ function buildChart(
   return { columns, scale, stepX, paths: paths.toSorted((a, b) => b.total - a.total) };
 }
 
+function areaGradientStops(
+  seriesIndex: number,
+  visibleSeriesCount: number,
+): { readonly top: number; readonly bottom: number } {
+  if (visibleSeriesCount <= 1) {
+    return { top: 0.18, bottom: 0.01 };
+  }
+  return seriesIndex === 0 ? { top: 0.14, bottom: 0 } : { top: 0.05, bottom: 0 };
+}
+
 function UsageChartTooltip({
   tooltipRef,
   label,
@@ -250,44 +259,60 @@ function UsageChartTooltip({
   return (
     <div
       ref={tooltipRef}
-      className="surface-glass pointer-events-none absolute z-10 min-w-36 max-w-full rounded-xl border border-border/50 px-2.5 py-2 text-xs shadow-lg"
+      className="pointer-events-none absolute z-10 min-w-36 max-w-full rounded-xl border border-border/60 bg-popover px-3 py-2 text-xs shadow-md"
       style={{
         left: "var(--usage-tooltip-left, 0px)",
         top: "var(--usage-tooltip-top, 0px)",
       }}
     >
-      <div className="mb-1 text-muted-foreground">{label}</div>
-      {providers.map((provider) => {
-        const { label: providerLabel, driverKind } = PROVIDER_PRESENTATION[provider];
-        return (
-          <div key={provider} className="flex items-center justify-between gap-3">
-            <span className="flex items-center gap-1.5 text-muted-foreground">
-              <ProviderInstanceIcon
-                driverKind={driverKind}
-                displayName={providerLabel}
-                iconClassName="size-3"
-              />
-              {providerLabel}
-            </span>
-            <span
-              className={cn(
-                "tabular-nums",
-                loadingProviders.has(provider) ? "text-muted-foreground" : "text-foreground",
-              )}
-            >
-              {format(column?.bands.find((band) => band.provider === provider)?.value ?? 0)}
-            </span>
-          </div>
-        );
-      })}
-      <div className="mt-1 flex items-center justify-between gap-3 border-t border-border pt-1">
-        <span className="text-muted-foreground">
-          <T>Total</T>
-        </span>
-        <span className={cn("tabular-nums", partial ? "text-muted-foreground" : "text-foreground")}>
-          {format(column?.total ?? 0)}
-        </span>
-      </div>
+      <div className="mb-1.5 text-2xs font-medium text-muted-foreground">{label}</div>
+      {providers.length > 0 ? (
+        <div className="flex flex-col gap-1">
+          {providers.map((provider) => {
+            const { label: providerLabel, color } = PROVIDER_PRESENTATION[provider];
+            return (
+              <div key={provider} className="flex items-center justify-between gap-4">
+                <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                  <span
+                    aria-hidden
+                    className="size-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: color }}
+                  />
+                  <span className="truncate">{providerLabel}</span>
+                </span>
+                <span
+                  className={cn(
+                    "shrink-0 font-semibold tabular-nums",
+                    loadingProviders.has(provider) ? "text-muted-foreground" : "text-foreground",
+                  )}
+                >
+                  {format(column?.bands.find((band) => band.provider === provider)?.value ?? 0)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+      {providers.length !== 1 ? (
+        <div
+          className={cn(
+            "flex items-center justify-between gap-4",
+            providers.length > 1 && "mt-1.5 border-t border-border/60 pt-1.5",
+          )}
+        >
+          <span className="text-muted-foreground">
+            <T>Total</T>
+          </span>
+          <span
+            className={cn(
+              "shrink-0 font-semibold tabular-nums",
+              partial ? "text-muted-foreground" : "text-foreground",
+            )}
+          >
+            {format(column?.total ?? 0)}
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -397,7 +422,7 @@ function UsageChartPlot({
             y2={VIEW_HEIGHT}
             stroke="currentColor"
             strokeWidth={1}
-            className="text-muted-foreground"
+            className="text-border/80"
             vectorEffect="non-scaling-stroke"
           />
         )}
@@ -430,6 +455,7 @@ export function UsageProviderChart({
   timeZone,
   hour12,
 }: UsageProviderChartProps) {
+  const chartId = useId().replaceAll(":", "");
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
@@ -445,6 +471,8 @@ export function UsageProviderChart({
     providers,
     loadingProviders,
   );
+  const visibleSeriesCount = paths.filter((entry) => entry.total > 0).length;
+  const areaGradientId = (provider: UsageProviderKind) => `${chartId}-area-${provider}`;
 
   const toY = (value: number) => valueToY(value, scale.max);
   const seriesClassName = (loading: boolean) =>
@@ -461,14 +489,14 @@ export function UsageProviderChart({
       : formatPeriod(period);
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-2">
       <div className="flex gap-2">
         <div aria-hidden className="relative h-56 w-14 shrink-0">
           {scale.labeled
             ? scale.ticks.map((tick) => (
                 <span
                   key={tick}
-                  className="absolute right-0 -translate-y-1/2 text-3xs text-muted-foreground tabular-nums"
+                  className="absolute right-0 -translate-y-1/2 text-2xs text-muted-foreground tabular-nums"
                   style={{ top: `${(toY(tick) / VIEW_HEIGHT) * 100}%` }}
                 >
                   {tick === 0 ? "0" : format(tick)}
@@ -486,6 +514,26 @@ export function UsageProviderChart({
           format={format}
           formatTooltipPeriod={formatTooltipPeriod}
         >
+          <defs>
+            {paths.map(({ provider }, index) => {
+              const { top, bottom } = areaGradientStops(index, visibleSeriesCount);
+              const color = PROVIDER_PRESENTATION[provider].color;
+              return (
+                <linearGradient
+                  key={provider}
+                  id={areaGradientId(provider)}
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="1"
+                >
+                  <stop offset="0%" style={{ stopColor: color }} stopOpacity={top} />
+                  <stop offset="100%" style={{ stopColor: color }} stopOpacity={bottom} />
+                </linearGradient>
+              );
+            })}
+          </defs>
+
           {scale.ticks.map((tick) => {
             const y = toY(tick);
             return (
@@ -497,7 +545,7 @@ export function UsageProviderChart({
                 y2={y}
                 stroke="currentColor"
                 strokeWidth={1}
-                className="text-border"
+                className={tick === 0 ? "text-border/70" : "text-border/50"}
                 vectorEffect="non-scaling-stroke"
               />
             );
@@ -508,8 +556,7 @@ export function UsageProviderChart({
               key={provider}
               d={area}
               className={seriesClassName(loading)}
-              fill={PROVIDER_PRESENTATION[provider].color}
-              fillOpacity={0.12}
+              fill={`url(#${areaGradientId(provider)})`}
             />
           ))}
           {paths.map(({ provider, loading, line }) => (
@@ -520,6 +567,8 @@ export function UsageProviderChart({
               fill="none"
               stroke={PROVIDER_PRESENTATION[provider].color}
               strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
               vectorEffect="non-scaling-stroke"
             />
           ))}
@@ -528,7 +577,7 @@ export function UsageProviderChart({
 
       <div
         aria-hidden
-        className="flex justify-between pl-16 text-3xs text-muted-foreground uppercase"
+        className="flex justify-between pl-16 text-2xs text-muted-foreground tabular-nums"
       >
         <span>{periods[0] === undefined ? "" : formatPeriod(periods[0])}</span>
         <span>

@@ -10,7 +10,13 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  CircleAlertIcon,
+  InfoIcon,
+  RotateCcwIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -38,7 +44,11 @@ import {
   useSetEnvironmentPinned,
 } from "../../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
-import { usePrimarySettings } from "../../hooks/useSettings";
+import {
+  updateClientSettings,
+  useClientSettings,
+  usePrimarySettings,
+} from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
@@ -78,12 +88,7 @@ import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import {
-  WorkspaceBreadcrumb,
-  WorkspaceBreadcrumbItem,
-  WorkspaceBreadcrumbSeparator,
-  WorkspaceBreadcrumbText,
-} from "../WorkspaceBreadcrumb";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
@@ -184,6 +189,14 @@ export function UsagePage() {
   const [preferences, setPreferences] = useState(readUsagePagePreferences);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
+  const usageLimitsShowUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const usageLimitsProviderOrder = useClientSettings(
+    (settings) => settings.usageLimitsProviderOrder,
+  );
+  const usageLimitsAccountOrder = useClientSettings((settings) => settings.usageLimitsAccountOrder);
+  const hasCustomLimitsOrder =
+    usageLimitsProviderOrder.length > 0 ||
+    Object.values(usageLimitsAccountOrder).some((keys) => keys.length > 0);
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
@@ -385,119 +398,153 @@ export function UsagePage() {
       ? gt`${{ start: formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale) }}`
       : gt`${{ start: formatDayShort(shownWindow.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
   const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
-  const topbarContent = (
-    <>
-      <h1 className="shrink-0 text-sm font-medium @max-xs/usage-header:sr-only">
-        <T>Usage</T>
-      </h1>
-      {!showingLimits && (
-        <div className="order-last flex min-w-0 basis-full items-center gap-3 @4xl/usage-header:order-none @4xl/usage-header:flex-1">
-          <WorkspaceBreadcrumb ariaLabel={gt`Usage breadcrumb`}>
-            <WorkspaceBreadcrumbSeparator className="hidden @4xl/usage-header:block" />
-            <WorkspaceBreadcrumbItem className="min-w-10 shrink">
-              <UsageEnvironmentFilter
-                environments={environments}
-                selectedEnvironments={selectedEnvironments}
-                selectedEnvironmentIds={selectedEnvironmentIds}
-                onSelectionChange={setEnvironmentFilter}
-                refreshing={refreshingUsage}
-                isPartial={isPartial}
-                duplicateSources={merged.duplicateSources}
-                contractMismatches={merged.contractMismatches}
-                onOpenModelPrices={() => setPriceDialog({})}
-              />
-            </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator />
-            <WorkspaceBreadcrumbItem current className="min-w-10">
-              <UsageProviderFilter
-                hiddenProviders={hiddenProviders}
-                onChange={(next) => updatePreferences({ hiddenProviders: next })}
-              />
-            </WorkspaceBreadcrumbItem>
-          </WorkspaceBreadcrumb>
-          <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
-            {windowLabel}
-          </span>
-          <div className="ms-auto hidden shrink-0 @4xl/usage-header:block">
-            <ToggleGroup
-              aria-label={gt`Usage period`}
-              variant="segmented"
-              value={[String(windowDays)]}
-              onValueChange={(next) => {
-                const value = next[0];
-                if (value) selectWindow(Number(value));
-              }}
-            >
-              {WINDOW_OPTIONS.map((option) => (
-                <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
-                  {m(option.label)}
-                </Toggle>
-              ))}
-            </ToggleGroup>
-          </div>
-          <div className="ms-auto shrink-0 @4xl/usage-header:hidden">
-            <Select
-              value={String(windowDays)}
-              onValueChange={(value) => selectWindow(Number(value))}
-            >
-              <SelectTrigger aria-label={gt`Usage period`} size="compact" variant="ghost">
-                <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {WINDOW_OPTIONS.map((option) => (
-                  <SelectItem
-                    key={option.days}
-                    value={String(option.days)}
-                    title={shortcutTitle(option)}
-                  >
-                    {m(option.label)}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </div>
-        </div>
-      )}
-      <nav
-        aria-label={gt`Usage metric`}
-        className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-4 gap-y-1 text-sm"
-      >
-        {METRIC_OPTIONS.map((option) => (
-          <InlineButton
-            key={option.value}
-            tone={metric === option.value ? "picker" : "muted"}
-            aria-current={metric === option.value ? "page" : undefined}
-            title={shortcutTitle(option)}
-            onClick={() => selectMetric(option.value)}
-            touchTarget="padded"
-          >
-            <span className={cn(metric === option.value && "underline underline-offset-4")}>
-              {m(option.label)}
-            </span>
-          </InlineButton>
-        ))}
-      </nav>
-      <div className="flex shrink-0 items-center gap-1">
-        <Button
-          onClick={refreshWindow}
-          aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
-          aria-busy={isRefreshing}
-          disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
-          size="icon-sm"
-          variant="ghost"
-        >
-          <RefreshIcon size="sm" refreshing={isRefreshing} />
-        </Button>
-        <AppRouteModalClose />
-      </div>
-    </>
-  );
+  const resolvedWindowOptionLabel = windowOptionLabel ? m(windowOptionLabel) : "";
 
   return (
     <AppRouteModal label={gt`Usage`} actionsRef={modalActionsRef}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="@container/usage-header flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b py-2 ps-5 pe-2 [reading-flow:flex-visual]">
-          {topbarContent}
+        <header className="@container/usage-header flex shrink-0 flex-col border-b">
+          <div className="flex min-h-12 items-center gap-3 py-2 ps-5 pe-2.5">
+            <h1 className="shrink-0 text-base font-semibold tracking-tight text-foreground @max-xs/usage-header:sr-only">
+              <T>Usage</T>
+            </h1>
+            <ToggleGroup
+              aria-label={gt`Usage metric`}
+              variant="segmented"
+              value={[metric]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (value === "cost" || value === "tokens" || value === "limits") {
+                  selectMetric(value);
+                }
+              }}
+            >
+              {METRIC_OPTIONS.map((option) => (
+                <Toggle key={option.value} value={option.value} title={shortcutTitle(option)}>
+                  {m(option.label)}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+            <div className="ms-auto flex shrink-0 items-center gap-1">
+              <Button
+                onClick={refreshWindow}
+                aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
+                aria-busy={isRefreshing}
+                disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
+                size="icon-sm"
+                variant="ghost"
+              >
+                <RefreshIcon size="sm" refreshing={isRefreshing} />
+              </Button>
+              <AppRouteModalClose />
+            </div>
+          </div>
+
+          <div className="flex min-h-10 flex-wrap items-center gap-2 border-t border-border/50 px-5 py-2">
+            {showingLimits ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <ToggleGroup
+                    aria-label={gt`Limit display mode`}
+                    variant="segmented"
+                    value={[usageLimitsShowUsed ? "used" : "remaining"]}
+                    onValueChange={(next) => {
+                      const value = next[0];
+                      if (value === "remaining" || value === "used") {
+                        void updateClientSettings({ usageLimitsShowUsed: value === "used" });
+                      }
+                    }}
+                  >
+                    <Toggle value="remaining">
+                      <T>Remaining</T>
+                    </Toggle>
+                    <Toggle value="used">
+                      <T>Used</T>
+                    </Toggle>
+                  </ToggleGroup>
+                </div>
+                {hasCustomLimitsOrder ? (
+                  <div className="ms-auto flex items-center gap-2">
+                    <Button
+                      variant="ghost-muted"
+                      size="xs"
+                      onClick={() =>
+                        void updateClientSettings({
+                          usageLimitsProviderOrder: [],
+                          usageLimitsAccountOrder: {},
+                        })
+                      }
+                    >
+                      <RotateCcwIcon className="size-3" aria-hidden="true" />
+                      <T>Reset order</T>
+                    </Button>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <UsageEnvironmentFilter
+                    environments={environments}
+                    selectedEnvironments={selectedEnvironments}
+                    selectedEnvironmentIds={selectedEnvironmentIds}
+                    onSelectionChange={setEnvironmentFilter}
+                    refreshing={refreshingUsage}
+                    isPartial={isPartial}
+                    duplicateSources={merged.duplicateSources}
+                    contractMismatches={merged.contractMismatches}
+                    onOpenModelPrices={() => setPriceDialog({})}
+                  />
+                  <UsageProviderFilter
+                    hiddenProviders={hiddenProviders}
+                    onChange={(next) => updatePreferences({ hiddenProviders: next })}
+                  />
+                </div>
+                <div className="ms-auto hidden shrink-0 @2xl/usage-header:block">
+                  <ToggleGroup
+                    aria-label={gt`Usage period`}
+                    variant="segmented"
+                    value={[String(windowDays)]}
+                    onValueChange={(next) => {
+                      const value = next[0];
+                      if (value) selectWindow(Number(value));
+                    }}
+                  >
+                    {WINDOW_OPTIONS.map((option) => (
+                      <Toggle
+                        key={option.days}
+                        value={String(option.days)}
+                        title={shortcutTitle(option)}
+                      >
+                        {m(option.label)}
+                      </Toggle>
+                    ))}
+                  </ToggleGroup>
+                </div>
+                <div className="ms-auto shrink-0 @2xl/usage-header:hidden">
+                  <Select
+                    value={String(windowDays)}
+                    onValueChange={(value) => selectWindow(Number(value))}
+                  >
+                    <SelectTrigger aria-label={gt`Usage period`} size="compact" variant="ghost">
+                      <SelectValue>{resolvedWindowOptionLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="end" alignItemWithTrigger={false}>
+                      {WINDOW_OPTIONS.map((option) => (
+                        <SelectItem
+                          key={option.days}
+                          value={String(option.days)}
+                          title={shortcutTitle(option)}
+                        >
+                          {m(option.label)}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </div>
+              </>
+            )}
+          </div>
         </header>
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
@@ -518,7 +565,7 @@ export function UsagePage() {
             ) : accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />
             ) : shown === null ? (
-              <UsageSkeleton />
+              <UsageSkeleton metric={metric === "tokens" ? "tokens" : "cost"} />
             ) : !canReadDiagnostics ? (
               <div className="space-y-2 py-12 text-center text-sm text-muted-foreground">
                 {selectedEnvironments.map((environment) => (
@@ -533,6 +580,8 @@ export function UsagePage() {
               <UsageOverview
                 merged={merged}
                 shownWindow={shownWindow}
+                windowLabel={windowLabel}
+                windowOptionLabel={resolvedWindowOptionLabel}
                 hour12={hour12}
                 days={days}
                 hours={hours}
@@ -581,6 +630,8 @@ export function UsagePage() {
 function UsageOverview({
   merged,
   shownWindow,
+  windowLabel,
+  windowOptionLabel,
   hour12,
   days,
   hours,
@@ -594,6 +645,8 @@ function UsageOverview({
 }: {
   readonly merged: MergedUsage;
   readonly shownWindow: UsageSummaryInput;
+  readonly windowLabel: string;
+  readonly windowOptionLabel: string;
   readonly hour12: boolean;
   readonly days: readonly string[];
   readonly hours: readonly string[];
@@ -648,29 +701,109 @@ function UsageOverview({
     0,
   );
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
+  const providerSegments = rankedProviders.map((provider) => {
+    const totals = merged.providers.find((entry) => entry.provider === provider);
+    return {
+      label: PROVIDER_PRESENTATION[provider].label,
+      value: metric === "cost" ? (totals?.costUsd ?? 0) : (totals?.totalTokens ?? 0),
+      color: PROVIDER_PRESENTATION[provider].color,
+    };
+  });
+  const hasProviderShareBar = providerSegments.some((segment) => segment.value > 0);
+
+  const totalInputTokens = merged.cachedInputTokens + merged.uncachedInputTokens;
+  const cacheHitRate = totalInputTokens > 0 ? merged.cachedInputTokens / totalInputTokens : 0;
+  const hasSpeedCost = merged.speedCost.fast + merged.speedCost.ultrafast > 0;
+  const statTiles =
+    metric === "tokens"
+      ? [
+          {
+            label: gt`Cached input`,
+            value: formatTokens(merged.cachedInputTokens, locale),
+          },
+          {
+            label: gt`Uncached input`,
+            value: formatTokens(merged.uncachedInputTokens, locale),
+          },
+          {
+            label: gt({ context: "output tokens" })`Output`,
+            value: formatTokens(merged.outputTokens, locale),
+          },
+          {
+            label: gt`Cache hit rate`,
+            value: formatPercent(cacheHitRate, undefined, locale),
+          },
+        ]
+      : [
+          {
+            label: gt`Cache savings`,
+            value: formatUsd(merged.costQuality.cacheSavingsUsd, locale),
+          },
+          {
+            label: gt`Processed tokens`,
+            value: formatTokens(merged.totalTokens, locale),
+          },
+          {
+            label: gt`Avg per session`,
+            value: formatUsd(merged.sessions > 0 ? merged.costUsd / merged.sessions : 0, locale),
+          },
+          hasSpeedCost
+            ? {
+                label: gt`Speed premium`,
+                value: formatUsd(merged.speedCost.premium, locale),
+              }
+            : merged.costQuality.unpricedShare > 0
+              ? {
+                  label: gt`Unpriced share`,
+                  value: unpricedShare,
+                }
+              : {
+                  label: gt`Cache hit rate`,
+                  value: formatPercent(cacheHitRate, undefined, locale),
+                },
+        ];
+
+  const tokenSegments = metric === "tokens" ? tokenTypeSegments(merged) : [];
+  const costSegments = metric === "cost" ? costTypeSegments(merged.categoryCost) : [];
+  const speedSegments = metric === "cost" ? speedCostSegments(merged.speedCost) : [];
+  const hasTokenBar = tokenSegments.some((segment) => segment.value > 0);
+  const hasCostBar = costSegments.some((segment) => segment.value > 0);
+  const hasSpeedBar =
+    metric === "cost" && hasSpeedCost && speedSegments.some((segment) => segment.value > 0);
+  const showShareBarsCard =
+    merged.totalTokens > 0 && (metric === "tokens" ? hasTokenBar : hasCostBar || hasSpeedBar);
 
   return (
-    <div aria-busy={loadingPartial} className="flex flex-col gap-6">
+    <div aria-busy={loadingPartial} className="flex flex-col gap-5">
       {sourceMessages.map((message) => (
-        <p key={message} className="mb-4 text-sm text-muted-foreground">
+        <p key={message} className="text-sm text-muted-foreground">
           {message}
         </p>
       ))}
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-col gap-5">
-          <div className="flex flex-col gap-1">
-            <p
-              className={cn(
-                "text-4xl font-semibold text-foreground tabular-nums",
-                figureClass(loadingPartial),
-              )}
-            >
-              {metric === "cost"
-                ? formatUsd(merged.costUsd, locale)
-                : formatTokens(merged.totalTokens, locale)}
-            </p>
-            <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-              <span>
+
+      <section className="rounded-2xl bg-card p-5 shadow-xs dark:border dark:border-border/60">
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)] lg:items-start">
+          <div className="flex min-w-0 flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <p
+                className={cn(
+                  "text-4xl font-semibold leading-none tracking-tight text-foreground tabular-nums",
+                  figureClass(loadingPartial),
+                )}
+              >
+                {metric === "cost"
+                  ? formatUsd(merged.costUsd, locale)
+                  : formatTokens(merged.totalTokens, locale)}
+              </p>
+              <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+                {windowOptionLabel ? (
+                  <>
+                    <span>{windowOptionLabel}</span>
+                    <span aria-hidden>·</span>
+                  </>
+                ) : null}
+                <span>{windowLabel}</span>
+                <span aria-hidden>·</span>
                 <span className={figureClass(loadingPartial)}>
                   {gt`${plural(
                     { count: merged.sessions },
@@ -680,187 +813,204 @@ function UsageOverview({
                     },
                   )}`}
                 </span>
-                {metric === "cost" && ` · ${gt`API estimate`}`}
-              </span>
-              {metric === "cost" && merged.costQuality.unpricedShare > 0 && (
-                <Popover>
-                  <PopoverTrigger
-                    openOnHover
-                    render={<InlineButton tone="muted" />}
-                    aria-label={gt`Unpriced usage details`}
-                  >
-                    <InfoIcon className="size-3" aria-hidden />
-                  </PopoverTrigger>
-                  <PopoverPopup side="top" tooltipStyle>
-                    <T>
-                      API estimate excludes <Var>{unpricedShare}</Var> unpriced records.
-                    </T>
-                  </PopoverPopup>
-                </Popover>
-              )}
-            </p>
+                {metric === "cost" ? (
+                  <>
+                    <span aria-hidden>·</span>
+                    <span>
+                      <T>API estimate</T>
+                    </span>
+                  </>
+                ) : null}
+                {metric === "cost" && merged.costQuality.unpricedShare > 0 ? (
+                  <Popover>
+                    <PopoverTrigger
+                      openOnHover
+                      render={<InlineButton tone="muted" />}
+                      aria-label={gt`Unpriced usage details`}
+                    >
+                      <InfoIcon className="size-3" aria-hidden />
+                    </PopoverTrigger>
+                    <PopoverPopup side="top" tooltipStyle>
+                      <T>
+                        API estimate excludes <Var>{unpricedShare}</Var> unpriced records.
+                      </T>
+                    </PopoverPopup>
+                  </Popover>
+                ) : null}
+              </p>
+            </div>
+
+            {showChatGptSharing ? (
+              <div className="mt-1 flex items-center justify-between gap-2 rounded-xl bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                <span>
+                  <T>ChatGPT shared usage</T>
+                </span>
+                <ChatGptUsageButton size="xs" />
+              </div>
+            ) : null}
           </div>
 
-          {showChatGptSharing ? (
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>
-                <T>ChatGPT shared usage</T>
-              </span>
-              <ChatGptUsageButton size="xs" />
-            </div>
-          ) : null}
+          <div className="flex min-w-0 flex-col gap-2">
+            <h2 className="text-xs font-medium text-muted-foreground">
+              {shownHourly
+                ? metric === "tokens"
+                  ? gt`Hourly processed tokens`
+                  : gt`Hourly cost`
+                : metric === "tokens"
+                  ? gt`Daily processed tokens`
+                  : gt`Daily cost`}
+            </h2>
+            <UsageProviderChart
+              providers={activeProviders}
+              loadingProviders={chartLoadingProviders}
+              days={days}
+              daily={merged.daily}
+              hours={hours}
+              hourly={merged.hourly}
+              metric={metric}
+              referenceTime={shownWindow.untilTime}
+              resolution={shownHourly ? "hour" : "day"}
+              timeZone={shownWindow.timeZone}
+              hour12={hour12}
+            />
+          </div>
+        </div>
 
-          {rankedProviders.map((provider) => {
-            const totals = merged.providers.find((entry) => entry.provider === provider);
-            const share = metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
-            const providerSessions = totals?.sessions ?? 0;
-            const formatted = formatCount(providerSessions, locale);
-            const sessionLabel = gt`${plural(
-              { count: providerSessions },
-              { one: part`${{ formatted }} session`, other: part`${{ formatted }} sessions` },
-            )}`;
-            const providerLoading = loadingProviders.has(provider);
-            const awaitingData = providerLoading && !providersWithData.has(provider);
-            return (
-              <div key={provider} className="flex flex-col gap-1">
-                <dl className="flex items-baseline justify-between gap-4">
-                  <dt className="flex min-w-0 items-center gap-2 text-sm text-foreground">
-                    <span
-                      aria-hidden
-                      className="size-2 shrink-0 rounded-full"
-                      style={{
-                        backgroundColor: PROVIDER_PRESENTATION[provider].color,
-                      }}
-                    />
-                    <ProviderMark provider={provider} className="size-4" />
-                    <span className="flex min-w-0 items-baseline gap-1.5">
-                      <span className="truncate">{PROVIDER_PRESENTATION[provider].label}</span>
-                      <span
-                        className={cn(
-                          "shrink-0 whitespace-nowrap text-2xs text-muted-foreground tabular-nums",
-                          figureClass(providerLoading),
-                          awaitingData && "invisible",
-                        )}
-                      >
-                        {sessionLabel}
-                      </span>
-                    </span>
-                  </dt>
-                  <dd
-                    className={cn(
-                      "shrink-0 text-sm font-medium text-foreground tabular-nums",
-                      figureClass(providerLoading),
-                    )}
-                  >
-                    {awaitingData
-                      ? "-"
-                      : metric === "cost"
-                        ? formatUsd(totals?.costUsd ?? 0, locale)
-                        : formatTokens(totals?.totalTokens ?? 0, locale)}
-                  </dd>
-                </dl>
-                <p
-                  className={cn(
-                    "text-xs text-muted-foreground",
-                    figureClass(providerLoading),
-                    awaitingData && "invisible",
-                  )}
-                >
-                  {metric === "cost"
-                    ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
+        {rankedProviders.length > 0 ? (
+          <div className="mt-5 flex flex-col gap-3.5 border-t border-border/50 pt-5">
+            {hasProviderShareBar ? (
+              <div className={figureClass(loadingPartial)}>
+                <UsageShareBar
+                  label={metric === "cost" ? gt`Cost by provider` : gt`Tokens by provider`}
+                  segments={providerSegments}
+                  format={(value) =>
+                    metric === "cost" ? formatUsd(value, locale) : formatTokens(value, locale)
+                  }
+                  hideHeader
+                  hideLegend
+                />
+              </div>
+            ) : null}
+
+            <div className="flex flex-col gap-1">
+              {rankedProviders.map((provider) => {
+                const totals = merged.providers.find((entry) => entry.provider === provider);
+                const share =
+                  metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
+                const providerSessions = totals?.sessions ?? 0;
+                const formatted = formatCount(providerSessions, locale);
+                const sessionLabel = gt`${plural(
+                  { count: providerSessions },
+                  {
+                    one: part`${{ formatted }} session`,
+                    other: part`${{ formatted }} sessions`,
+                  },
+                )}`;
+                const secondaryMetric =
+                  metric === "cost"
+                    ? gt`${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
                         { n: Math.round(totals?.totalTokens ?? 0) },
                         {
                           one: "token",
                           other: "tokens",
                         },
                       )}`
-                    : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(totals?.costUsd ?? 0, locale) }}`}
-                </p>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-3">
-          <h2 className="text-sm font-medium text-foreground">
-            {shownHourly
-              ? metric === "tokens"
-                ? gt`Hourly processed tokens`
-                : gt`Hourly cost`
-              : metric === "tokens"
-                ? gt`Daily processed tokens`
-                : gt`Daily cost`}
-          </h2>
-          <UsageProviderChart
-            providers={activeProviders}
-            loadingProviders={chartLoadingProviders}
-            days={days}
-            daily={merged.daily}
-            hours={hours}
-            hourly={merged.hourly}
-            metric={metric}
-            referenceTime={shownWindow.untilTime}
-            resolution={shownHourly ? "hour" : "day"}
-            timeZone={shownWindow.timeZone}
-            hour12={hour12}
-          />
-        </div>
+                    : formatUsd(totals?.costUsd ?? 0, locale);
+                const providerLoading = loadingProviders.has(provider);
+                const awaitingData = providerLoading && !providersWithData.has(provider);
+                return (
+                  <SharedTooltipTrigger
+                    key={provider}
+                    disabled={awaitingData}
+                    render={
+                      <div className="flex items-center justify-between gap-3 rounded-xl px-2.5 py-2 transition-colors hover:bg-muted/50" />
+                    }
+                    label={`${sessionLabel} · ${secondaryMetric}`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <ProviderMark provider={provider} className="size-4 shrink-0" />
+                      <span className="truncate text-sm font-medium text-foreground">
+                        {PROVIDER_PRESENTATION[provider].label}
+                      </span>
+                    </div>
+                    <div
+                      className={cn(
+                        "flex shrink-0 items-baseline gap-3 tabular-nums",
+                        figureClass(providerLoading),
+                      )}
+                    >
+                      <span className="text-sm font-semibold text-foreground">
+                        {awaitingData
+                          ? "-"
+                          : metric === "cost"
+                            ? formatUsd(totals?.costUsd ?? 0, locale)
+                            : formatTokens(totals?.totalTokens ?? 0, locale)}
+                      </span>
+                      <span
+                        className={cn(
+                          "w-12 text-right text-xs text-muted-foreground",
+                          awaitingData && "invisible",
+                        )}
+                      >
+                        {formatPercent(share, undefined, locale)}
+                      </span>
+                    </div>
+                  </SharedTooltipTrigger>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
       </section>
 
-      <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-foreground">
-          <T>Totals</T>
-        </h2>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
-          <Metric
-            loading={loadingPartial}
-            label={gt`Processed tokens`}
-            value={formatTokens(merged.totalTokens, locale)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={gt`Cached input`}
-            value={formatTokens(merged.cachedInputTokens, locale)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={gt`Uncached input`}
-            value={formatTokens(merged.uncachedInputTokens, locale)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={gt({ context: "output tokens" })`Output`}
-            value={formatTokens(merged.outputTokens, locale)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={gt`Cache savings`}
-            value={formatUsd(merged.costQuality.cacheSavingsUsd, locale)}
-          />
+      <section aria-label={gt`Summary totals`}>
+        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {statTiles.map((tile) => (
+            <div
+              key={tile.label}
+              className="rounded-xl bg-card px-4 py-3.5 shadow-xs dark:border dark:border-border/60"
+            >
+              <dt className="text-xs text-muted-foreground">{tile.label}</dt>
+              <dd
+                className={cn(
+                  "mt-1 text-lg font-semibold tracking-tight text-foreground tabular-nums",
+                  figureClass(loadingPartial),
+                )}
+              >
+                {tile.value}
+              </dd>
+            </div>
+          ))}
         </dl>
       </section>
 
-      {merged.totalTokens > 0 ? (
+      {showShareBarsCard ? (
         <section
-          className={cn("grid gap-x-12 gap-y-8 lg:grid-cols-2", figureClass(loadingPartial))}
+          className={cn(
+            "rounded-2xl bg-card p-5 shadow-xs dark:border dark:border-border/60",
+            hasCostBar && hasSpeedBar && "grid gap-x-10 gap-y-6 lg:grid-cols-2",
+            figureClass(loadingPartial),
+          )}
         >
           {metric === "tokens" ? (
             <UsageShareBar
               label={gt`Tokens by type`}
-              segments={tokenTypeSegments(merged)}
+              segments={tokenSegments}
               format={(value) => formatTokens(value, locale)}
             />
           ) : (
             <>
-              <UsageShareBar
-                label={gt`Cost by type`}
-                segments={costTypeSegments(merged.categoryCost)}
-                format={(value: number) => formatUsd(value, locale)}
-              />
-              {merged.speedCost.fast + merged.speedCost.ultrafast > 0 ? (
+              {hasCostBar ? (
+                <UsageShareBar
+                  label={gt`Cost by type`}
+                  segments={costSegments}
+                  format={(value: number) => formatUsd(value, locale)}
+                />
+              ) : null}
+              {hasSpeedBar ? (
                 <UsageShareBar
                   label={gt`Cost by speed`}
-                  segments={speedCostSegments(merged.speedCost)}
+                  segments={speedSegments}
                   format={(value: number) => formatUsd(value, locale)}
                   aside={<SpeedPremium premiumUsd={merged.speedCost.premium} />}
                 />
@@ -870,9 +1020,9 @@ function UsageOverview({
         </section>
       ) : null}
 
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-medium text-foreground">
+      <section className="rounded-2xl bg-card p-5 shadow-xs dark:border dark:border-border/60">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-foreground">
             <T>Breakdown</T>
           </h2>
           <ToggleGroup
@@ -898,113 +1048,102 @@ function UsageOverview({
         </div>
 
         {breakdown === "model" ? (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border text-right text-xs text-muted-foreground">
-                <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
-                <th className="w-full py-2 text-left font-normal">
-                  <T>Model</T>
-                </th>
-                <th className="py-2 pl-6 font-normal">
-                  <T>Cost</T>
-                </th>
-                <th className="hidden py-2 pl-6 font-normal sm:table-cell">
-                  <T context="column heading, percentage share">Share</T>
-                </th>
-                <th className="py-2 pr-2 pl-6 font-normal">
-                  <T>Tokens</T>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {breakdownModels.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-6 text-center text-muted-foreground">
-                    <T>No activity in this window.</T>
-                  </td>
-                </tr>
-              ) : (
-                breakdownModels.map((model, index) => {
-                  const key = `${model.provider}:${model.model}`;
-                  const value = metric === "tokens" ? model.totalTokens : model.costUsd;
-                  const hasBar = value > 0 && breakdownPeak > 0;
-                  const share = modelShare(model, metric === "tokens" ? "tokens" : "cost");
-                  const rowFigures = figureClass(loadingProviders.has(model.provider));
-                  return (
-                    <tr
-                      key={key}
-                      className="relative border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50"
-                    >
-                      <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
-                      <td className="py-2.5 text-left whitespace-normal">
-                        <button
-                          type="button"
-                          onClick={() => onSelectModel(key)}
-                          className={cn(
-                            "flex items-center gap-2 text-left text-foreground outline-none after:absolute after:inset-0",
-                            !hasBar && "py-1",
-                          )}
-                        >
-                          <ProviderMark provider={model.provider} className="size-3.5" />
-                          {model.model}
-                        </button>
-                        {hasBar ? (
-                          <div aria-hidden className={cn("mt-1.5 h-0.5 max-w-48", rowFigures)}>
-                            <div
-                              className="h-full rounded-full"
-                              style={{
-                                width: `max(0.5rem, ${(value / breakdownPeak) * 100}%)`,
-                                backgroundColor: PROVIDER_PRESENTATION[model.provider].color,
-                              }}
-                            />
-                          </div>
-                        ) : null}
-                      </td>
-                      <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
-                        {isModelCostUnknown(model) ? (
-                          <span className="text-muted-foreground">
-                            <T>Unpriced</T>
-                          </span>
-                        ) : (
-                          formatUsd(model.costUsd, locale)
+          breakdownModels.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              <T>No activity in this window.</T>
+            </p>
+          ) : (
+            <div className="flex flex-col gap-1">
+              {breakdownModels.map((model) => {
+                const key = `${model.provider}:${model.model}`;
+                const value = metric === "tokens" ? model.totalTokens : model.costUsd;
+                const hasBar = value > 0 && breakdownPeak > 0;
+                const share = modelShare(model, metric === "tokens" ? "tokens" : "cost");
+                const rowFigures = figureClass(loadingProviders.has(model.provider));
+                const sharePrefix =
+                  share !== null ? `${formatPercent(share, undefined, locale)} · ` : "";
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => onSelectModel(key)}
+                    className="group relative flex w-full cursor-pointer items-center justify-between gap-3 overflow-hidden rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    {hasBar ? (
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "pointer-events-none absolute inset-y-0 start-0 rounded-xl",
+                          rowFigures,
                         )}
-                      </td>
-                      <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
-                        {share === null ? "" : formatPercent(share, undefined, locale)}
-                      </td>
-                      <td className={cn("py-2.5 pr-2 pl-6", rowFigures)}>
-                        {formatTokens(model.totalTokens, locale)}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                        style={{
+                          width: `max(0.75rem, ${(value / breakdownPeak) * 100}%)`,
+                          backgroundColor: `color-mix(in srgb, ${PROVIDER_PRESENTATION[model.provider].color} 8%, transparent)`,
+                        }}
+                      />
+                    ) : null}
+                    <span className="relative z-10 flex min-w-0 items-center gap-3">
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted/70">
+                        <ProviderMark provider={model.provider} className="size-4" />
+                      </span>
+                      <span className="truncate text-sm font-medium text-foreground">
+                        {model.model}
+                      </span>
+                    </span>
+                    <span className="relative z-10 flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
+                      <span className={cn("text-sm font-semibold text-foreground", rowFigures)}>
+                        {metric === "cost" ? (
+                          isModelCostUnknown(model) ? (
+                            <span className="font-medium text-muted-foreground">
+                              <T>Unpriced</T>
+                            </span>
+                          ) : (
+                            formatUsd(model.costUsd, locale)
+                          )
+                        ) : (
+                          formatTokens(model.totalTokens, locale)
+                        )}
+                      </span>
+                      <span className={cn("text-xs text-muted-foreground", rowFigures)}>
+                        {metric === "cost"
+                          ? `${sharePrefix}${formatTokens(model.totalTokens, locale)}`
+                          : `${sharePrefix}${isModelCostUnknown(model) ? gt`Unpriced` : formatUsd(model.costUsd, locale)}`}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )
         ) : (
           <div
-            className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="overflow-x-auto rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             role="region"
             aria-label={gt`Usage breakdown by time`}
             tabIndex={0}
           >
-            <table className="w-full text-sm whitespace-nowrap">
+            <table className="w-full border-separate border-spacing-0 text-sm whitespace-nowrap">
               <colgroup>
                 <col className="w-2/5" />
               </colgroup>
               <thead>
-                <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-2 font-normal">{shownHourly ? gt`Hour` : gt`Day`}</th>
+                <tr className="text-left text-xs text-muted-foreground">
+                  <th className="border-b border-border/40 py-2 ps-2.5 font-normal">
+                    {shownHourly ? gt`Hour` : gt`Day`}
+                  </th>
                   {activeProviders.map((provider) => (
-                    <th key={provider} className="py-2 pl-4 text-right font-normal">
+                    <th
+                      key={provider}
+                      className="border-b border-border/40 py-2 ps-4 text-right font-normal"
+                    >
                       {PROVIDER_PRESENTATION[provider].label}
                     </th>
                   ))}
-                  <th className="py-2 pl-4 text-right font-normal">
+                  <th className="border-b border-border/40 py-2 ps-4 text-right font-normal">
                     <T>Total</T>
                   </th>
-                  <th className="py-2 pr-2 pl-4 text-right font-normal">
-                    <T>Tokens</T>
+                  <th className="border-b border-border/40 py-2 ps-4 pe-2.5 text-right font-normal">
+                    {metric === "tokens" ? <T>Cost</T> : <T>Tokens</T>}
                   </th>
                 </tr>
               </thead>
@@ -1013,7 +1152,7 @@ function UsageOverview({
                   <tr>
                     <td
                       colSpan={activeProviders.length + 3}
-                      className="py-6 text-center text-muted-foreground"
+                      className="py-8 text-center text-muted-foreground"
                     >
                       <T>No activity in this window.</T>
                     </td>
@@ -1022,9 +1161,9 @@ function UsageOverview({
                   breakdownPeriods.map((period) => (
                     <tr
                       key={"hourStart" in period ? period.hourStart : period.day}
-                      className="border-b border-border/50 transition-colors hover:bg-muted/50"
+                      className="group"
                     >
-                      <td className="py-2 pl-2 text-foreground">
+                      <td className="py-2.5 ps-2.5 font-medium text-foreground transition-colors first:rounded-s-lg group-hover:bg-muted/50">
                         {"hourStart" in period
                           ? breakdownHourLabel(
                               period.hourStart,
@@ -1035,32 +1174,41 @@ function UsageOverview({
                             )
                           : formatDayShort(period.day, locale)}
                       </td>
-                      {activeProviders.map((provider) => (
-                        <td
-                          key={provider}
-                          className={cn(
-                            "py-2 pl-4 text-right text-muted-foreground tabular-nums",
-                            figureClass(loadingProviders.has(provider)),
-                          )}
-                        >
-                          {formatUsd(period.byProvider.get(provider)?.costUsd ?? 0, locale)}
-                        </td>
-                      ))}
+                      {activeProviders.map((provider) => {
+                        const providerTotals = period.byProvider.get(provider);
+                        return (
+                          <td
+                            key={provider}
+                            className={cn(
+                              "py-2.5 ps-4 text-right text-muted-foreground tabular-nums transition-colors group-hover:bg-muted/50",
+                              figureClass(loadingProviders.has(provider)),
+                            )}
+                          >
+                            {metric === "tokens"
+                              ? formatTokens(providerTotals?.totalTokens ?? 0, locale)
+                              : formatUsd(providerTotals?.costUsd ?? 0, locale)}
+                          </td>
+                        );
+                      })}
                       <td
                         className={cn(
-                          "py-2 pl-4 text-right text-foreground tabular-nums",
+                          "py-2.5 ps-4 text-right font-semibold text-foreground tabular-nums transition-colors group-hover:bg-muted/50",
                           figureClass(loadingPartial),
                         )}
                       >
-                        {formatUsd(period.costUsd, locale)}
+                        {metric === "tokens"
+                          ? formatTokens(period.totalTokens, locale)
+                          : formatUsd(period.costUsd, locale)}
                       </td>
                       <td
                         className={cn(
-                          "py-2 pr-2 pl-4 text-right text-muted-foreground tabular-nums",
+                          "py-2.5 ps-4 pe-2.5 text-right text-muted-foreground tabular-nums transition-colors last:rounded-e-lg group-hover:bg-muted/50",
                           figureClass(loadingPartial),
                         )}
                       >
-                        {formatTokens(period.totalTokens, locale)}
+                        {metric === "tokens"
+                          ? formatUsd(period.costUsd, locale)
+                          : formatTokens(period.totalTokens, locale)}
                       </td>
                     </tr>
                   ))
@@ -1093,27 +1241,6 @@ function ProviderMark({
 
 function figureClass(loading: boolean) {
   return cn("transition-opacity", loading && "opacity-40 delay-150");
-}
-
-function Metric({
-  label,
-  value,
-  loading,
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly loading: boolean;
-}) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd
-        className={cn("text-base font-medium text-foreground tabular-nums", figureClass(loading))}
-      >
-        {value}
-      </dd>
-    </div>
-  );
 }
 
 function UsageCoverageNotice({
@@ -1210,8 +1337,15 @@ function UsageEnvironmentFilter({
 
   return (
     <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-      <MenuTrigger render={<InlineButton />} className="group/usage-environment min-w-0 max-w-full">
-        <WorkspaceBreadcrumbText>{label}</WorkspaceBreadcrumbText>
+      <MenuTrigger
+        render={
+          <button
+            type="button"
+            className="inline-flex h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-full bg-muted/65 px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted data-popup-open:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          />
+        }
+      >
+        <span className="min-w-0 truncate">{label}</span>
         <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
           {hasIssue ? (
             <CircleAlertIcon
@@ -1219,10 +1353,7 @@ function UsageEnvironmentFilter({
               aria-label={gt`Some environments could not report usage`}
             />
           ) : (
-            <ChevronDownIcon
-              className="size-3.5 opacity-60 transition-opacity group-hover/usage-environment:opacity-100 group-focus-visible/usage-environment:opacity-100 group-data-popup-open/usage-environment:opacity-100"
-              aria-hidden
-            />
+            <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           )}
         </span>
       </MenuTrigger>
@@ -1362,12 +1493,16 @@ function UsageProviderFilter({
 
   return (
     <Menu>
-      <MenuTrigger render={<InlineButton />} className="group/usage-provider min-w-0 max-w-full">
+      <MenuTrigger
+        render={
+          <button
+            type="button"
+            className="inline-flex h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-full bg-muted/65 px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted data-popup-open:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          />
+        }
+      >
         <span className="min-w-0 truncate">{label}</span>
-        <ChevronDownIcon
-          className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/usage-provider:opacity-100 group-focus-visible/usage-provider:opacity-100 group-data-popup-open/usage-provider:opacity-100"
-          aria-hidden
-        />
+        <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       </MenuTrigger>
       <MenuPopup align="start">
         <MenuCheckboxItem
@@ -1402,85 +1537,105 @@ function UsageProviderFilter({
   );
 }
 
-function UsageSkeleton() {
+function UsageSkeleton({ metric }: { readonly metric: "tokens" | "cost" }) {
   const gt = useGT();
+  const statLabels =
+    metric === "tokens"
+      ? [
+          gt`Cached input`,
+          gt`Uncached input`,
+          gt({ context: "output tokens" })`Output`,
+          gt`Cache hit rate`,
+        ]
+      : [gt`Cache savings`, gt`Processed tokens`, gt`Avg per session`, gt`Cache hit rate`];
+
   return (
-    <>
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-5">
-          <div className="flex flex-col gap-1">
-            <Skeleton className="h-10 w-36" />
-            <Skeleton className="h-4 w-32" />
-          </div>
-          {PROVIDER_ORDER.map((provider) => (
-            <div key={provider} className="flex flex-col gap-1">
-              <div className="flex min-h-5 items-center justify-between gap-4">
-                <span className="flex items-center gap-2">
-                  <Skeleton shape="pill" className="size-2 shrink-0" />
-                  <Skeleton shape="pill" className="size-4 shrink-0" />
-                  <Skeleton className="h-3.5 w-20" />
-                </span>
-                <Skeleton className="h-3.5 w-14" />
-              </div>
-              <Skeleton className="h-4 w-36" />
+    <div className="flex flex-col gap-5">
+      <section className="rounded-2xl bg-card p-5 shadow-xs dark:border dark:border-border/60">
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)] lg:items-start">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Skeleton className="h-9 w-36" />
+              <Skeleton className="h-4 w-48" />
             </div>
-          ))}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <Skeleton className="h-4 w-24" />
+            <div className="flex flex-col gap-1">
+              <Skeleton className="ml-16 h-56" />
+              <Skeleton className="ml-16 h-4" />
+            </div>
+          </div>
         </div>
 
-        <div className="flex flex-col gap-3">
-          <Skeleton className="h-5 w-24" />
+        <div className="mt-5 flex flex-col gap-3.5 border-t border-border/50 pt-5">
+          <Skeleton shape="pill" className="h-2 w-full" />
           <div className="flex flex-col gap-1">
-            <Skeleton className="ml-16 h-56" />
-            <Skeleton className="ml-16 h-4" />
+            {PROVIDER_ORDER.slice(0, 3).map((provider) => (
+              <div
+                key={provider}
+                className="flex items-center justify-between gap-3 rounded-xl px-2.5 py-2"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Skeleton shape="pill" className="size-4 shrink-0" />
+                  <Skeleton className="h-4 w-24" />
+                </span>
+                <span className="flex items-baseline gap-3">
+                  <Skeleton className="h-4 w-16" />
+                  <Skeleton className="h-3.5 w-10" />
+                </span>
+              </div>
+            ))}
           </div>
         </div>
       </section>
 
-      <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-foreground">
-          <T>Totals</T>
-        </h2>
-        <MetricSkeletons
-          labels={[
-            gt`Processed tokens`,
-            gt`Cached input`,
-            gt`Uncached input`,
-            gt({ context: "output tokens" })`Output`,
-            gt`Cache savings`,
-          ]}
-        />
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {statLabels.map((label) => (
+          <div
+            key={label}
+            className="rounded-xl bg-card px-4 py-3.5 shadow-xs dark:border dark:border-border/60"
+          >
+            <span className="block text-xs text-muted-foreground">{label}</span>
+            <Skeleton className="mt-1.5 h-6 w-20" />
+          </div>
+        ))}
       </section>
 
-      <section className="grid gap-x-12 gap-y-8 lg:grid-cols-2">
+      <section className="rounded-2xl bg-card p-5 shadow-xs dark:border dark:border-border/60">
         <div className="flex flex-col gap-2.5">
-          <Skeleton className="h-5 w-28" />
-          <Skeleton className="h-2" />
+          <Skeleton className="h-4 w-28" />
+          <Skeleton shape="pill" className="h-2 w-full" />
           <Skeleton className="h-4 w-72" />
         </div>
       </section>
 
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-medium text-foreground">
+      <section className="rounded-2xl bg-card p-5 shadow-xs dark:border dark:border-border/60">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-foreground">
             <T>Breakdown</T>
           </h2>
           <Skeleton shape="card" className="h-7 w-28" />
         </div>
-        <Skeleton className="h-44" />
-      </section>
-    </>
-  );
-}
-
-function MetricSkeletons({ labels }: { readonly labels: readonly string[] }) {
-  return (
-    <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
-      {labels.map((label) => (
-        <div key={label} className="flex flex-col gap-0.5">
-          <span className="text-xs text-muted-foreground">{label}</span>
-          <Skeleton className="h-6 w-16" />
+        <div className="flex flex-col gap-1">
+          {["first", "second", "third"].map((row) => (
+            <div
+              key={row}
+              className="flex items-center justify-between gap-3 rounded-xl px-3 py-2.5"
+            >
+              <span className="flex items-center gap-3">
+                <Skeleton shape="card" className="size-7 shrink-0" />
+                <Skeleton className="h-4 w-40" />
+              </span>
+              <span className="flex flex-col items-end gap-1">
+                <Skeleton className="h-4 w-16" />
+                <Skeleton className="h-3.5 w-20" />
+              </span>
+            </div>
+          ))}
         </div>
-      ))}
+      </section>
     </div>
   );
 }

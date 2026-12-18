@@ -16809,7 +16809,6 @@
     " を更新してください。"
   ],
   "d7acad5dde4c1d1b": "API キーを確認しています…",
-  "8257030da7a4ad4e": "モデル",
   "e3202f9db28aaf1c": [
     {
       "i": 1,
@@ -23394,6 +23393,7 @@
   "9a1ec08550155982": ["Reorder ", ["provider"]],
   "cc6325e1a85d9d81": "Cue cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "3d1a925936e6cce2": "Reset order",
+  "9958b689e92283da": "API estimate",
   "d57eef71f53204b9": "コスト",
   "794c799ae95f95cd": "価格不明",
   "f22f04439026c7a9": "トークン",
@@ -23419,11 +23419,11 @@
   ],
   "982fab1ffc4881b4": [["label"], " (", ["shortcut"], ")"],
   "8b0f4fd2fc72dc41": [["start"], "〜", ["end"]],
-  "40093c0b46900f0d": "使用量のパンくずリスト",
   "5adbe01453656c71": "使用量の期間",
   "8751a5e7387b6e20": "使用量の指標",
   "5261e23d30fab800": "上限を更新",
   "956bbf714c7aa12a": "使用量を更新",
+  "5d8894c32f5dda1f": "Limit display mode",
   "d2da9b34a4ad54f6": "上限を表示するには環境に接続してください。",
   "7c77c69eb7aa0d05": "使用量を表示するには環境に接続してください。",
   "9f69134e21a5865e": "使用量を表示するには環境を選択してください。",
@@ -23437,18 +23437,34 @@
       }
     ]
   ],
-  "d818fe0e2e529c56": "API の推定額",
   "5966626a3cd05f14": "価格不明の使用量の詳細",
-  "a9f93d88f46da966": ["コストの ", ["share"], " · ", ["tokens"], " トークン"],
-  "537e46319d96bb6d": ["トークンの ", ["share"], " · ", ["cost"]],
   "68fe54fc4a6d82fb": "1 時間ごとの処理トークン",
   "f1c45cccbcfd7a51": "1 時間ごとのコスト",
   "0c581a229e4b9f18": "1 日ごとの処理トークン",
   "49d64133cd934a93": "1 日ごとのコスト",
+  "15eae30cbfa8e18a": "Cost by provider",
+  "d1237235d811dd36": "Tokens by provider",
+  "4dc585042a46a498": [
+    ["tokens"],
+    " ",
+    [
+      "n",
+      "plural",
+      {
+        "one": "token",
+        "other": "tokens"
+      }
+    ]
+  ],
+  "3206b0ba2b4a389a": "Summary totals",
   "1970dd579f8318a4": "処理トークン",
+  "98b0f9618afc5408": "Avg per session",
+  "06208f59f3b17570": "Speed premium",
+  "7b88ada393f23b79": "Unpriced share",
   "30337227be32fc13": "キャッシュされた入力",
   "75c9bfc379dc7215": "キャッシュされていない入力",
   "4d2f2a8680252882": "出力",
+  "1adfdd96198cbffa": "Cache hit rate",
   "3871b65032981a52": "キャッシュによる節約",
   "d31a081b889a9bd7": "使用量の内訳",
   "867635f7b1a0258b": "時間",
@@ -23482,6 +23498,8 @@
     ]
   ],
   "19ace67a44293eba": "使用量",
+  "d6c6785efcb57d23": "Remaining",
+  "2f05db04cf099059": "Used",
   "735721dc1728e03f": [
     "API の推定額には価格不明の ",
     {
@@ -23491,10 +23509,8 @@
     " 件のレコードは含まれません。"
   ],
   "6753deea17e91bf5": "ChatGPT の共有使用量",
-  "b3481abb98960bd9": "合計",
   "8a86175b5560c0b4": "内訳",
   "f144193ca84271f5": "コスト",
-  "fc41173bcd7495a4": "割合",
   "b4ae29a86f8a6ade": "トークン",
   "49c4cd88ca4d260a": "この期間にアクティビティはありません。",
   "0a492183a4c7bb3d": "価格不明",

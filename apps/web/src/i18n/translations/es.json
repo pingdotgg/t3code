@@ -17626,7 +17626,6 @@
     " para usar el dictado con OpenRouter."
   ],
   "d7acad5dde4c1d1b": "Buscando una clave de API…",
-  "8257030da7a4ad4e": "Modelo",
   "e3202f9db28aaf1c": [
     "Pide a un administrador de ",
     {
@@ -24345,6 +24344,7 @@
   "9a1ec08550155982": ["Reorder ", ["provider"]],
   "cc6325e1a85d9d81": "Cue cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "3d1a925936e6cce2": "Reset order",
+  "9958b689e92283da": "API estimate",
   "d57eef71f53204b9": "Coste",
   "794c799ae95f95cd": "Sin precio",
   "f22f04439026c7a9": "Tokens",
@@ -24379,11 +24379,11 @@
   ],
   "982fab1ffc4881b4": [["label"], " (", ["shortcut"], ")"],
   "8b0f4fd2fc72dc41": ["Del ", ["start"], " al ", ["end"]],
-  "40093c0b46900f0d": "Ruta de navegación de uso",
   "5adbe01453656c71": "Periodo de uso",
   "8751a5e7387b6e20": "Métrica de uso",
   "5261e23d30fab800": "Actualizar límites",
   "956bbf714c7aa12a": "Actualizar uso",
+  "5d8894c32f5dda1f": "Limit display mode",
   "d2da9b34a4ad54f6": "Conecta un entorno para ver los límites.",
   "7c77c69eb7aa0d05": "Conecta un entorno para ver el uso.",
   "9f69134e21a5865e": "Selecciona un entorno para ver el uso.",
@@ -24398,11 +24398,14 @@
       }
     ]
   ],
-  "d818fe0e2e529c56": "Estimación de API",
   "5966626a3cd05f14": "Detalles del uso sin precio",
-  "a9f93d88f46da966": [
-    ["share"],
-    " del coste · ",
+  "68fe54fc4a6d82fb": "Tokens procesados por hora",
+  "f1c45cccbcfd7a51": "Coste por hora",
+  "0c581a229e4b9f18": "Tokens procesados por día",
+  "49d64133cd934a93": "Coste por día",
+  "15eae30cbfa8e18a": "Cost by provider",
+  "d1237235d811dd36": "Tokens by provider",
+  "4dc585042a46a498": [
     ["tokens"],
     " ",
     [
@@ -24414,15 +24417,15 @@
       }
     ]
   ],
-  "537e46319d96bb6d": [["share"], " de los tokens · ", ["cost"]],
-  "68fe54fc4a6d82fb": "Tokens procesados por hora",
-  "f1c45cccbcfd7a51": "Coste por hora",
-  "0c581a229e4b9f18": "Tokens procesados por día",
-  "49d64133cd934a93": "Coste por día",
+  "3206b0ba2b4a389a": "Summary totals",
   "1970dd579f8318a4": "Tokens procesados",
+  "98b0f9618afc5408": "Avg per session",
+  "06208f59f3b17570": "Speed premium",
+  "7b88ada393f23b79": "Unpriced share",
   "30337227be32fc13": "Entrada en caché",
   "75c9bfc379dc7215": "Entrada sin caché",
   "4d2f2a8680252882": "Salida",
+  "1adfdd96198cbffa": "Cache hit rate",
   "3871b65032981a52": "Ahorro por caché",
   "d31a081b889a9bd7": "Desglose de uso",
   "867635f7b1a0258b": "Hora",
@@ -24458,6 +24461,8 @@
     ]
   ],
   "19ace67a44293eba": "Uso",
+  "d6c6785efcb57d23": "Remaining",
+  "2f05db04cf099059": "Used",
   "735721dc1728e03f": [
     "La estimación de API excluye ",
     {
@@ -24467,10 +24472,8 @@
     " registros sin precio."
   ],
   "6753deea17e91bf5": "Uso compartido de ChatGPT",
-  "b3481abb98960bd9": "Totales",
   "8a86175b5560c0b4": "Desglose",
   "f144193ca84271f5": "Coste",
-  "fc41173bcd7495a4": "Proporción",
   "b4ae29a86f8a6ade": "Tokens",
   "49c4cd88ca4d260a": "No hay actividad en esta ventana.",
   "0a492183a4c7bb3d": "Sin precio",

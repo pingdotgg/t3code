@@ -328,8 +328,8 @@ export function UsagePriceOverrides({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/50 px-3.5 py-2.5 dark:border dark:border-border/50">
+            <div className="flex min-w-0 items-center gap-2.5">
               <Label id="usage-prices-apply-label" className="shrink-0">
                 <T>Apply to</T>
               </Label>
@@ -378,19 +378,21 @@ export function UsagePriceOverrides({
                 </MenuPopup>
               </Menu>
             </div>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs font-medium text-muted-foreground tabular-nums">
               <T>USD / million tokens</T>
             </span>
           </div>
           {selected.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {environments.length === 0
-                ? gt`Connect an environment to set model prices.`
-                : gt`Select an environment to see and change its model prices.`}
-            </p>
+            <div className="rounded-xl border border-border/50 bg-muted/30 px-4 py-8 text-center">
+              <p className="text-sm text-muted-foreground">
+                {environments.length === 0
+                  ? gt`Connect an environment to set model prices.`
+                  : gt`Select an environment to see and change its model prices.`}
+              </p>
+            </div>
           ) : (
             <>
-              <div className="min-w-0 overflow-hidden rounded-lg border border-border">
+              <div className="min-w-0 overflow-hidden rounded-xl border border-border/50 bg-card/60 [&_thead_tr]:bg-muted/35 [&_tr]:border-border/40">
                 <Table className="min-w-180 table-fixed" aria-label={gt`Custom model prices`}>
                   <colgroup>
                     <col className="w-[22%]" />
@@ -403,13 +405,19 @@ export function UsagePriceOverrides({
                   <TableHeader>
                     <TableRow>
                       <TableHead>
-                        <T>Model ID</T>
+                        <span className="font-semibold">
+                          <T>Model ID</T>
+                        </span>
                       </TableHead>
                       <TableHead>
-                        <T>Map to</T>
+                        <span className="font-semibold">
+                          <T>Map to</T>
+                        </span>
                       </TableHead>
                       {USAGE_PRICE_FIELDS.map((field) => (
-                        <TableHead key={field.key}>{messages(field.label)}</TableHead>
+                        <TableHead key={field.key}>
+                          <span className="font-semibold">{messages(field.label)}</span>
+                        </TableHead>
                       ))}
                       <TableHead>
                         <Button
@@ -471,8 +479,8 @@ export function UsagePriceOverrides({
                               ) : (
                                 <span
                                   className={cn(
-                                    "block break-all",
-                                    row.removed && "text-muted-foreground line-through",
+                                    "block break-all font-medium text-foreground",
+                                    row.removed && "font-normal text-muted-foreground line-through",
                                   )}
                                 >
                                   {row.model}
@@ -611,7 +619,7 @@ export function UsagePriceOverrides({
                     <option key={model} value={model} />
                   ))}
               </datalist>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs leading-relaxed text-muted-foreground">
                 {gt`Blank cache rates use the input price. Enter 0 for free tokens. A mapped model’s usage counts as the model it maps to.`}
                 {selected.length > 1
                   ? ` ${gt`Mixed cells keep each environment’s rate until you edit them.`}`
@@ -620,17 +628,27 @@ export function UsagePriceOverrides({
             </>
           )}
           {attempt ? (
-            <div role="status" className="grid gap-1 text-xs">
+            <div
+              role="status"
+              className="flex flex-col divide-y divide-border/40 rounded-xl border border-border/50 bg-muted/40 px-3.5 py-2 text-xs"
+            >
               {attempt.destinations.map((destination) => {
                 const result = attempt.results.get(destination.environmentId);
                 return (
-                  <div key={destination.environmentId} className="flex justify-between gap-3">
-                    <span className="truncate text-muted-foreground">{destination.label}</span>
+                  <div
+                    key={destination.environmentId}
+                    className="flex items-center justify-between gap-3 py-1.5 first:pt-0.5 last:pb-0.5"
+                  >
+                    <span className="truncate font-medium text-foreground">
+                      {destination.label}
+                    </span>
                     <span
                       className={
                         result?.status === "failed"
-                          ? "text-right text-destructive"
-                          : "text-muted-foreground"
+                          ? "text-right font-medium text-destructive"
+                          : result?.status === "saved"
+                            ? "font-medium text-foreground"
+                            : "text-muted-foreground"
                       }
                     >
                       {result?.status === "failed"
@@ -646,7 +664,7 @@ export function UsagePriceOverrides({
           ) : null}
         </DialogPanel>
         <DialogFooter variant="bare" className="items-center sm:justify-between">
-          <span className="text-xs text-muted-foreground sm:flex-1">
+          <span className="text-xs text-muted-foreground tabular-nums sm:flex-1">
             {hasChanges ? gt`Changes apply to ${{ destination: destinationLabel }}` : ""}
           </span>
           <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">

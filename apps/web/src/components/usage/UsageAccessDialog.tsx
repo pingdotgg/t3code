@@ -158,20 +158,23 @@ function UsageAccessRows({
         return (
           <section key={environmentId} className="flex flex-col gap-2">
             {environments.length > 1 ? (
-              <h3 className="px-1 text-xs font-medium text-muted-foreground">
+              <h3 className="px-1 text-xs font-semibold text-muted-foreground">
                 {group[0]?.prompt.environmentLabel}
               </h3>
             ) : null}
-            <SettingsGroup>
+            <SettingsGroup className="border-border/50 bg-muted/40 shadow-none dark:bg-muted/50">
               {group.map(({ prompt, key, label, accentColor }) => (
-                <div key={key} className="flex items-center gap-3 px-3.5 py-3">
+                <div
+                  key={key}
+                  className="flex items-center gap-3 px-3.5 py-3 transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-muted/50"
+                >
                   <ProviderInstanceIcon
                     driverKind={prompt.driver}
                     displayName={label}
                     accentColor={accentColor}
                   />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="text-sm font-medium">{label}</span>
+                    <span className="text-sm font-semibold text-foreground">{label}</span>
                     <span className="text-xs text-muted-foreground">
                       {usageAccessReadsLabel(prompt.driver, m)}
                     </span>
@@ -228,28 +231,33 @@ export function UsageAccessQuestion({
 }) {
   const choices = useUsageAccessChoices(prompts, () => {});
   return (
-    <section
-      aria-labelledby="usage-access-title"
-      className="mx-auto flex w-full max-w-sm flex-col justify-center gap-5 only:min-h-[min(34rem,70vh)]"
-    >
-      <div className="flex flex-col gap-1">
-        <h2 id="usage-access-title" className="text-xl leading-snug font-semibold">
-          <UsageAccessTitle />
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          <UsageAccessIntro />
-        </p>
-      </div>
-      <UsageAccessRows
-        prompts={prompts}
-        declined={choices.declined}
-        disabled={choices.saving}
-        onToggle={choices.toggle}
-      />
-      <div className="flex justify-end gap-2">
-        <UsageAccessActions choices={choices} />
-      </div>
-    </section>
+    <div className="mx-auto flex w-full max-w-md flex-col justify-center py-4 only:min-h-[min(34rem,70vh)]">
+      <section
+        aria-labelledby="usage-access-title"
+        className="flex flex-col gap-5 rounded-2xl bg-card p-5 shadow-xs dark:border dark:border-border/60"
+      >
+        <div className="flex flex-col gap-1.5">
+          <h2
+            id="usage-access-title"
+            className="text-xl leading-snug font-semibold tracking-tight text-foreground"
+          >
+            <UsageAccessTitle />
+          </h2>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            <UsageAccessIntro />
+          </p>
+        </div>
+        <UsageAccessRows
+          prompts={prompts}
+          declined={choices.declined}
+          disabled={choices.saving}
+          onToggle={choices.toggle}
+        />
+        <div className="flex justify-end gap-2 pt-1">
+          <UsageAccessActions choices={choices} />
+        </div>
+      </section>
+    </div>
   );
 }
 

@@ -32,9 +32,9 @@ import {
   ledgerStatus,
   ledgerTable,
 } from "@t3tools/shared/usageLimitsCopy";
-import { useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { AlertTriangleIcon, GripVerticalIcon, LockKeyholeIcon, TrendingUpIcon } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import { Fragment, type CSSProperties, type ReactNode } from "react";
 
 import {
   getClientSettings,
@@ -67,7 +67,7 @@ function LimitValue({
   const gt = useGT();
   const m = useMessages();
   const heading = (
-    <span className="text-muted-foreground [overflow-wrap:anywhere] @2xl/ledger:hidden">
+    <span className="text-xs font-medium text-muted-foreground [overflow-wrap:anywhere] @2xl/ledger:hidden">
       {label}
     </span>
   );
@@ -75,10 +75,10 @@ function LimitValue({
     return (
       <div
         role="cell"
-        className="flex min-h-5 flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
+        className="flex min-h-5 min-w-0 flex-col justify-center gap-0.5 text-xs text-muted-foreground"
       >
         {heading}
-        {zeroCap ? gt`$0 cap` : gt`Not reported`}
+        <span>{zeroCap ? gt`$0 cap` : gt`Not reported`}</span>
       </div>
     );
   }
@@ -87,7 +87,13 @@ function LimitValue({
   const tick = overPace && timeLeft != null ? usageLimitDisplayPercent(timeLeft, used) : null;
   const muted = stale || locked;
   const warning = muted ? null : low ? gt`Low` : overPace ? gt`Over pace` : null;
-  const fill = muted ? "var(--muted-foreground)" : warning ? "var(--warning-foreground)" : color;
+  const fill = muted
+    ? "var(--muted-foreground)"
+    : remaining === 0
+      ? "var(--destructive)"
+      : warning
+        ? "var(--warning-foreground)"
+        : color;
   const [timing, refill] = muted
     ? ledgerCellTimes(cell, (at) => ledgerCountdown(at, now, m), m)
     : [
@@ -97,41 +103,47 @@ function LimitValue({
             : gt`Reset time unknown`),
       ];
   return (
-    <div role="cell" className="@container/value grid min-w-0 gap-1.5 text-xs tabular-nums">
-      <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 @min-[14rem]/value:gap-x-2">
-        {heading}
+    <div role="cell" className="@container/value flex min-w-0 flex-col gap-1.5 tabular-nums">
+      {heading}
+      <div className="flex flex-wrap items-center gap-1.5">
         <span
           className={cn(
-            "inline-flex items-center gap-1 text-sm font-medium",
+            "inline-flex shrink-0 items-center gap-1 text-base leading-tight font-semibold text-foreground",
             remaining === 0 && "text-destructive",
             low && "text-warning-foreground",
             muted && "text-muted-foreground",
           )}
         >
-          {locked && <LockKeyholeIcon className="size-3" />}
+          {locked && <LockKeyholeIcon className="size-3.5 shrink-0" aria-hidden="true" />}
           {ledgerBalance(cell, used, m)}
         </span>
         {warning && (
           <SharedTooltipTrigger
-            render={<span className="inline-flex items-center gap-1 text-warning-foreground" />}
+            render={
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-warning-foreground" />
+            }
             label={warning}
           >
-            {low ? <AlertTriangleIcon className="size-3" /> : <TrendingUpIcon className="size-3" />}
-            <span className="sr-only @min-[16rem]/value:not-sr-only">{warning}</span>
+            {low ? (
+              <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <TrendingUpIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span className="sr-only @3xs/value:not-sr-only">{warning}</span>
           </SharedTooltipTrigger>
         )}
-        {!locked && timing && (
-          <span className="ms-auto text-end text-muted-foreground">{timing}</span>
-        )}
       </div>
-      <div className="relative h-1 rounded-sm bg-foreground/15" aria-hidden>
+      <div
+        className="relative h-1.5 rounded-full bg-foreground/8 dark:bg-foreground/10"
+        aria-hidden
+      >
         <div
-          className="absolute inset-y-0 start-0 rounded-sm"
+          className="absolute inset-y-0 start-0 rounded-full"
           style={{ width: `${locked && !used ? 0 : value}%`, backgroundColor: fill }}
         />
         {locked && (
           <div
-            className="absolute inset-y-0"
+            className="absolute inset-y-0 rounded-full"
             style={{
               insetInlineStart: `${used ? value : 0}%`,
               width: `${remaining}%`,
@@ -141,18 +153,18 @@ function LimitValue({
         )}
         {tick !== null && (
           <span
-            className="absolute -inset-y-0.5 w-px bg-foreground ring-1 ring-background"
-            style={{ insetInlineStart: `clamp(1px,${tick}%,calc(100% - 1px))` }}
+            className="absolute -inset-y-0.5 w-0.5 rounded-full bg-foreground/75"
+            style={{ insetInlineStart: `clamp(1px,${tick}%,calc(100% - 2px))` }}
           />
         )}
       </div>
-      {locked && (
-        <div className="flex flex-wrap gap-x-3 text-muted-foreground">
-          <span>{timing}</span>
-          {refill && <span>{refill}</span>}
+      {(timing || locked || cell.late) && (
+        <div className="flex flex-wrap gap-x-2.5 text-xs text-muted-foreground">
+          {timing && <span>{timing}</span>}
+          {locked && refill && <span>{refill}</span>}
+          {cell.late && <span>{gt`Reset later than usual`}</span>}
         </div>
       )}
-      {cell.late && <span className="text-muted-foreground">{gt`Reset later than usual`}</span>}
     </div>
   );
 }
@@ -174,35 +186,60 @@ function AccountName({
   const gt = useGT();
   const { account, status } = row;
   const readings = account.readings;
+  const machineLabel =
+    !readings && showMachine
+      ? ledgerSourceLabel(account.environments[0]?.label ?? account.sourceLabel ?? "")
+      : "";
+  const metadata: Array<{ readonly key: string; readonly node: ReactNode }> = [];
+  if (status !== "ready") {
+    metadata.push({
+      key: "status",
+      node: (
+        <span
+          className={cn(
+            status === "blocked" && "font-medium text-destructive",
+            status === "stale" && "text-info-foreground",
+          )}
+        >
+          {ledgerStatus(row, m)}
+        </span>
+      ),
+    });
+  }
+  if (showPlan && account.plan) {
+    metadata.push({ key: "plan", node: <span>{account.plan}</span> });
+  }
+  if (readings) {
+    metadata.push({
+      key: "machines",
+      node: <span>{gt`${{ count: readings.length }} machines`}</span>,
+    });
+    metadata.push({
+      key: "latest",
+      node: <span>{gt`Latest from ${{ machine: ledgerSourceLabel(readings[0]!.label) }}`}</span>,
+    });
+  } else if (machineLabel) {
+    metadata.push({ key: "machine", node: <span>{machineLabel}</span> });
+  }
+
   return (
     <div
       role="rowheader"
       className="flex min-w-0 items-start gap-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"
     >
       {dragHandle}
-      <div className="grid min-w-0 flex-1 gap-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="text-sm font-medium text-foreground">{name}</span>
-        {status !== "ready" && (
-          <span
-            className={cn(
-              status === "blocked" && "text-destructive",
-              status === "stale" && "text-info-foreground",
-            )}
-          >
-            {ledgerStatus(row, m)}
-          </span>
+        {metadata.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+            {metadata.map((item, index) => (
+              <Fragment key={item.key}>
+                {index > 0 && <span aria-hidden="true">·</span>}
+                {item.node}
+              </Fragment>
+            ))}
+          </div>
         )}
-        {showPlan && account.plan && <span>{account.plan}</span>}
-        {readings ? (
-          <span>
-            {gt`${{ count: readings.length }} machines`} ·{" "}
-            {gt`Latest from ${{ machine: ledgerSourceLabel(readings[0]!.label) }}`}
-          </span>
-        ) : showMachine ? (
-          <span>
-            {ledgerSourceLabel(account.environments[0]?.label ?? account.sourceLabel ?? "")}
-          </span>
-        ) : null}
       </div>
     </div>
   );
@@ -248,7 +285,10 @@ function SortableAccountRow({
     <button
       type="button"
       aria-label={gt`Reorder ${{ account: name }}`}
-      className="-ms-1 mt-0.5 flex size-4 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground/35 transition-colors group-hover/row:text-muted-foreground hover:text-foreground focus-visible:text-foreground active:cursor-grabbing"
+      className={cn(
+        "-ms-1.5 -mt-0.5 flex size-6 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset active:cursor-grabbing pointer-coarse:opacity-70",
+        isDragging && "opacity-100",
+      )}
       {...attributes}
       {...listeners}
     >
@@ -262,9 +302,9 @@ function SortableAccountRow({
       style={style}
       role="row"
       className={cn(
-        "group/row col-span-full grid grid-cols-subgrid items-start gap-y-3 border-b border-border/70 py-3 last:border-b-0",
+        "group/row col-span-full grid grid-cols-subgrid items-start gap-y-3 border-b border-border/40 py-3.5 last:border-b-0 last:pb-0",
         isDragging &&
-          "relative z-20 rounded-lg bg-card/95 px-2 shadow-sm ring-1 ring-border/70 ring-inset",
+          "relative z-20 rounded-xl border-b-0 bg-card px-2 shadow-lg ring-1 ring-border/60 ring-inset last:pb-3.5",
       )}
     >
       <AccountName
@@ -289,7 +329,9 @@ function SortableAccountRow({
         <div role="cell" className="min-w-0 text-xs text-muted-foreground empty:hidden">
           {banked?.availableCount && account.redeem ? (
             <>
-              <span className="@2xl/ledger:hidden">{gt`Reset credits`}</span>
+              <span className="mb-1 block text-xs font-medium text-muted-foreground @2xl/ledger:hidden">
+                {gt`Reset credits`}
+              </span>
               <ResetCredits
                 key={JSON.stringify(account.redeem)}
                 ledgerLabel={`${name} · ${ledgerSourceLabel(account.redeem.label)}`}
@@ -315,11 +357,13 @@ export function UsageLimitLedger({
   now,
   showMachine,
   dragHandle,
+  isDragging = false,
 }: {
   readonly pool: LimitPool;
   readonly now: number;
   readonly showMachine: boolean;
   readonly dragHandle?: ReactNode;
+  readonly isDragging?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -346,8 +390,26 @@ export function UsageLimitLedger({
         ? "light-dark(#c45a37,#fa9079)"
         : barColor(pool.driver);
   const showPlan = rows.some(({ account }) => account.plan !== rows[0]?.account.plan);
+  const sharedPlan = !showPlan ? rows[0]?.account.plan : undefined;
   const credits = rows.some(({ account }) => account.limits.resetCredits?.availableCount);
   const count = fields.length + Number(credits);
+
+  let earliestWindow: LedgerCell["window"] | null = null;
+  let earliestAt = Number.POSITIVE_INFINITY;
+  for (const row of rows) {
+    for (const cell of row.cells) {
+      if (!cell || cell.stale || !cell.window.resetsAt) continue;
+      const at = Date.parse(cell.window.resetsAt);
+      if (Number.isFinite(at) && at > now && at < earliestAt) {
+        earliestAt = at;
+        earliestWindow = cell.window;
+      }
+    }
+  }
+  const nextResetLabel = earliestWindow ? formatResetsIn(earliestWindow, now, m) : null;
+  const descriptions = fields.filter(
+    (field): field is LedgerField & { readonly description: string } => Boolean(field.description),
+  );
 
   const handleAccountDragEnd = (event: DragEndEvent) => {
     if (event.over === null || event.active.id === event.over.id) return;
@@ -362,7 +424,36 @@ export function UsageLimitLedger({
   };
 
   return (
-    <section className={cn("group/provider min-w-0", count <= 4 && "@container/ledger")}>
+    <section
+      className={cn(
+        "group/provider min-w-0 rounded-2xl bg-card p-5 shadow-xs dark:border dark:border-border/60",
+        count <= 4 && "@container/ledger",
+        isDragging && "shadow-lg ring-1 ring-border/60 ring-inset",
+      )}
+    >
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {dragHandle}
+          <ProviderInstanceIcon
+            driverKind={pool.driver}
+            displayName={label}
+            indicatorBackground="var(--card)"
+            className="size-5 shrink-0"
+            iconClassName="size-5"
+          />
+          <h2 className="truncate text-base font-semibold tracking-tight text-foreground">
+            {label}
+          </h2>
+          {sharedPlan && (
+            <span className="shrink-0 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+              {sharedPlan}
+            </span>
+          )}
+        </div>
+        {nextResetLabel && (
+          <span className="text-xs text-muted-foreground tabular-nums">{nextResetLabel}</span>
+        )}
+      </div>
       <div
         role="table"
         aria-label={label}
@@ -375,33 +466,21 @@ export function UsageLimitLedger({
       >
         <div
           role="row"
-          className="sticky top-0 z-10 col-span-full -mt-2.5 grid grid-cols-subgrid items-center border-b border-border/70 bg-background py-2.5 text-xs font-medium text-muted-foreground"
+          className="col-span-full hidden grid-cols-subgrid items-center border-b border-border/50 pb-2.5 text-xs font-medium text-muted-foreground @2xl/ledger:grid"
         >
           <div role="columnheader">
-            <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
-              {dragHandle}
-              <ProviderInstanceIcon
-                driverKind={pool.driver}
-                displayName={label}
-                indicatorBackground="var(--background)"
-                className="size-5 shrink-0"
-                iconClassName="size-5"
-              />
-              {label}
-            </h2>
+            <T>Account</T>
           </div>
           {fields.map(({ window, label }) => (
             <div
               key={`${window.kind}:${window.id}`}
               role="columnheader"
-              className="hidden [overflow-wrap:anywhere] @2xl/ledger:block"
+              className="[overflow-wrap:anywhere]"
             >
               {label}
             </div>
           ))}
-          {credits && (
-            <div role="columnheader" className="hidden @2xl/ledger:block">{gt`Reset credits`}</div>
-          )}
+          {credits && <div role="columnheader">{gt`Reset credits`}</div>}
         </div>
         <DndContext
           sensors={sensors}
@@ -428,12 +507,12 @@ export function UsageLimitLedger({
           </SortableContext>
         </DndContext>
       </div>
-      {fields.map(({ description, window }) =>
-        description ? (
-          <p key={`${window.kind}:${window.id}`} className="pb-2 text-xs text-muted-foreground">
-            {description}
-          </p>
-        ) : null,
+      {descriptions.length > 0 && (
+        <div className="mt-3 space-y-1 border-t border-border/40 pt-3 text-xs text-muted-foreground">
+          {descriptions.map(({ description, window }) => (
+            <p key={`${window.kind}:${window.id}`}>{description}</p>
+          ))}
+        </div>
       )}
     </section>
   );
