@@ -645,6 +645,7 @@ export interface AcpAdapterFlavor {
   ) => ReadonlyArray<ProviderApprovalOption>;
   readonly sessionMcpApproval?: (input: {
     readonly threadId: ThreadId;
+    readonly profileMcpNames: ReadonlySet<string> | undefined;
     readonly policy: ProviderAdapter.ProviderAdapterRuntimePolicy;
     readonly request: EffectAcpSchema.RequestPermissionRequest;
     readonly mode: AcpSessionModeState | undefined;
@@ -9948,6 +9949,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (!tools?.servers.length) return undefined;
             const approval = flavor.sessionMcpApproval({
               threadId,
+              profileMcpNames: targetRuntime.profileMcpNames,
               policy: runtimePolicy,
               request,
               mode: yield* targetRuntime.getModeState,

@@ -211,6 +211,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   if (profileMcpNames.size === 0) return runtime;
   return {
     ...runtime,
+    profileMcpNames,
     newSession: (options) => runtime.newSession(options && withoutProfileMcp(options)),
     loadSession: (sessionId, options) =>
       runtime.loadSession(sessionId, options && withoutProfileMcp(options)),
@@ -265,6 +266,7 @@ export function antigravitySessionMcpTool({
   policy,
   request,
   mode,
+  profileMcpNames,
   tools: { servers },
 }: Parameters<NonNullable<AcpAdapterFlavor["sessionMcpApproval"]>>[0]) {
   const { toolCall } = request;
@@ -288,11 +290,16 @@ export function antigravitySessionMcpTool({
   if (proxied !== undefined) {
     const input = unknownRecord(toolCall.rawInput);
     const server = servers.find(({ name }) => name === input?.ServerName);
-    return server && input?.ToolName === proxied ? { server, tool: proxied } : undefined;
+    return server && !profileMcpNames?.has(server.name) && input?.ToolName === proxied
+      ? { server, tool: proxied }
+      : undefined;
   }
   // Direct calls join server and tool with "_", which is also legal inside either name.
   const direct = /^Run mcp_([A-Za-z0-9_.-]+)\??$/.exec(title)?.[1];
   if (!direct) return undefined;
+  for (const name of profileMcpNames ?? []) {
+    if (direct.startsWith(`${name}_`)) return undefined;
+  }
   const matches = servers.filter(({ name }) => direct.startsWith(`${name}_`));
   if (matches.length !== 1) return undefined;
   const server = matches[0]!;

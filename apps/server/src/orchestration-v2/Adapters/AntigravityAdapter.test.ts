@@ -362,6 +362,7 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
 });
 
 interface OpenAgyOptions {
+  readonly profileMcpNames?: ReadonlySet<string>;
   readonly instanceId?: ProviderInstanceId;
   readonly threadId?: ThreadId;
   readonly cwd?: string;
@@ -433,7 +434,10 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
         });
         controllers.push(fake.controller);
         yield* Effect.addFinalizer(() => fake.controller.close());
-        return fake.attach(runtimeInput);
+        const runtime = fake.attach(runtimeInput);
+        return options.profileMcpNames
+          ? { ...runtime, profileMcpNames: options.profileMcpNames }
+          : runtime;
       }),
   };
 
@@ -3087,10 +3091,11 @@ describe("AntigravityAdapter runtime mode ceiling", () => {
       yield* configure();
       const finish = yield* Queue.unbounded<void>();
       let sessionId = SESSION_ID;
-      const open = () =>
+      const open = (...profileServers: string[]) =>
         openAgyHarness({
           threadId,
           instanceId,
+          profileMcpNames: new Set(profileServers),
           runtimeMode: "auto",
           runtime: {
             sessionId,
@@ -3162,20 +3167,9 @@ describe("AntigravityAdapter runtime mode ceiling", () => {
         });
       });
       const docs = { ServerName: "docs", ToolName: "search" };
-      yield* answer(
-        "one",
-        "MCP Tool search",
-        { ...docs, Arguments: { query: "staging", token: "private" } },
-        "accept",
-        true,
-      );
-      yield* answer(
-        "two",
-        "Run mcp_docs_search?",
-        { toolSummary: "Search the runbook", query: "staging" },
-        "acceptForSession",
-        true,
-      );
+      const query = { query: "staging", toolSummary: "Search the runbook" };
+      yield* answer("one", "MCP Tool search", { ...docs, Arguments: query }, "accept", true);
+      yield* answer("two", "Run mcp_docs_search?", query, "acceptForSession", true);
       yield* endTurn();
       yield* Scope.close(first, Exit.void);
       agy = yield* open();
@@ -3187,31 +3181,12 @@ describe("AntigravityAdapter runtime mode ceiling", () => {
       ]) {
         assert.deepEqual((yield* call).outcome, { outcome: "selected", optionId: "once" });
       }
-      yield* answer(
-        "write",
-        "Run mcp_docs_write",
-        { toolSummary: "Edit" },
-        "decline",
-        true,
-        " Update the runbook ",
-      );
-      yield* answer(
-        "wiki",
-        "MCP Tool search",
-        { ...docs, ServerName: "wiki", Arguments: { toolSummary: "Search the wiki" } },
-        "decline",
-        true,
-      );
+      yield* answer("write", "Run mcp_docs_write", {}, "decline", true, " Update the runbook ");
+      const wiki = { ...docs, ServerName: "wiki" };
+      yield* answer("wiki", "MCP Tool search", wiki, "decline", true);
       for (const trigger of ["effective_grant", "force_ask_hook", null]) {
-        yield* answer(
-          trigger ?? "legacy",
-          "MCP Tool search",
-          docs,
-          "decline",
-          false,
-          undefined,
-          trigger,
-        );
+        const id = trigger ?? "legacy";
+        yield* answer(id, "MCP Tool search", docs, "decline", false, undefined, trigger);
       }
       yield* answer("shell", "Run mcp_docs_search", { CommandLine: "pwd" }, "decline", false);
       yield* answer("ambiguous", "Run mcp_docs_team_search", {}, "decline", false);
@@ -3230,6 +3205,14 @@ describe("AntigravityAdapter runtime mode ceiling", () => {
       yield* answer("replacement", "MCP Tool search", docs, "decline", true);
       yield* endTurn();
       yield* configure();
+      agy = yield* open("docs", "wiki_team");
+      turn = yield* agy.thread.startTurn("use the profile servers");
+      yield* turn.awaitStarted();
+      yield* answer("profile-prefix", "Run mcp_wiki_team_search", {}, "decline", false);
+      yield* answer("profile-direct", "Run mcp_docs_search", {}, "decline", false);
+      yield* answer("unshadowed", "MCP Tool search", wiki, "decline", true);
+      yield* answer("profile-proxy", "MCP Tool search", docs, "decline", false);
+      yield* endTurn();
       sessionId = "fresh-session";
       agy = yield* open();
       turn = yield* agy.thread.startTurn("fresh conversation");
