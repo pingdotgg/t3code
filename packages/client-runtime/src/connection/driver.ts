@@ -458,7 +458,7 @@ export const make = Effect.gen(function* () {
     yield* reportProgress({ stage: "preparing" });
     const previous = options?.replacing;
     const check =
-      previous && !remote.canResumeWithUpgrade(previous)
+      previous && !(yield* remote.canResumeWithUpgrade(previous))
         ? yield* Effect.cached(checkResumeHost(previous))
         : undefined;
     const resumeCheck = (route: ConnectionRoute) =>
