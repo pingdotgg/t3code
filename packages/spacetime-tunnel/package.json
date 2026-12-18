@@ -1,0 +1,51 @@
+{
+  "name": "@t3tools/spacetime-tunnel",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./bindings": {
+      "types": "./src/bindings/index.ts",
+      "import": "./src/bindings/index.ts"
+    },
+    "./client": {
+      "types": "./src/client.ts",
+      "import": "./src/client.ts"
+    },
+    "./files": {
+      "types": "./src/files.ts",
+      "import": "./src/files.ts"
+    },
+    "./http": {
+      "types": "./src/http.ts",
+      "import": "./src/http.ts"
+    },
+    "./protocol": {
+      "types": "./src/protocol.ts",
+      "import": "./src/protocol.ts"
+    },
+    "./spacetime": {
+      "types": "./src/spacetime.ts",
+      "import": "./src/spacetime.ts"
+    },
+    "./moduleBundle": {
+      "types": "./src/moduleBundle.ts",
+      "import": "./src/moduleBundle.ts"
+    }
+  },
+  "scripts": {
+    "module:build": "cd module && spacetime build",
+    "generate": "node scripts/generate.ts",
+    "bench": "node scripts/bench.ts",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "probe": "node scripts/probe.ts"
+  },
+  "dependencies": {
+    "effect": "catalog:",
+    "spacetimedb": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

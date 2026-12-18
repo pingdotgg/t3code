@@ -222,10 +222,19 @@ export interface PreviewStreamTarget {
   readonly interactive?: boolean;
   /** Starts with frame streaming paused while keeping viewer presence attached. */
   readonly paused?: boolean;
+  /** EXPERIMENT: asks for H.264 video (`avc`) instead of JPEGs; servers may ignore it. */
+  readonly video?: { readonly codec: string; readonly bitrate?: number };
+}
+
+export interface PreviewStreamVideoConfig {
+  readonly codec: string;
+  readonly width: number;
+  readonly height: number;
 }
 
 export interface PreviewStreamEvents {
   readonly onFrame: (jpeg: ArrayBuffer) => void;
+  readonly onVideoConfig?: (config: PreviewStreamVideoConfig) => void;
   readonly onViewport: (viewport: PreviewStreamViewport) => void;
   readonly onProbe?: (probe: PreviewStreamProbe) => void;
   readonly onPointer?: (pointer: PreviewStreamPointer) => void;
@@ -253,12 +262,14 @@ export interface PreviewStreamClient {
    * False when the server cannot (an older one, or not connected yet): reconnect instead.
    */
   readonly setFrameCap: (maxWidth: number, maxHeight: number) => boolean;
+  readonly requestKeyFrame: () => void;
   readonly stop: () => void;
 }
 
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
 const PAUSE_MESSAGE = JSON.stringify({ type: "pause" });
 const RESUME_MESSAGE = JSON.stringify({ type: "resume" });
+const KEY_FRAME_MESSAGE = JSON.stringify({ type: "keyFrame" });
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
   events: PreviewStreamEvents,
@@ -276,6 +287,10 @@ export function createPreviewStreamClient(
     });
     if (target.interactive === false) query.set("interactive", "false");
     if (paused) query.set("paused", "true");
+    if (target.video) {
+      query.set("video", target.video.codec);
+      if (target.video.bitrate) query.set("videoBitrate", String(target.video.bitrate));
+    }
     return withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
   };
   let stopped = false;
@@ -324,7 +339,8 @@ export function createPreviewStreamClient(
         ws.send(ACK_MESSAGE);
         // An empty message is the server timing the link by its ack.
         if (event.data.byteLength === 0) return;
-        if (paused) pausedFrame = event.data;
+        // Video frames build on each other, so none may be skipped while paused.
+        if (paused && !target.video) pausedFrame = event.data;
         else events.onFrame(event.data);
         return;
       }
@@ -338,6 +354,7 @@ export function createPreviewStreamClient(
       if (typeof message !== "object" || message === null) return;
       const {
         type,
+        codec,
         x,
         y,
         width,
@@ -362,6 +379,13 @@ export function createPreviewStreamClient(
       } = message as Record<string, unknown>;
       if (type === "frameCapSupported") {
         frameCapSupported = true;
+      } else if (
+        type === "video" &&
+        typeof codec === "string" &&
+        typeof width === "number" &&
+        typeof height === "number"
+      ) {
+        events.onVideoConfig?.({ codec, width, height });
       } else if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
       } else if (type === "unavailable" && typeof reason === "string") {
@@ -515,6 +539,9 @@ export function createPreviewStreamClient(
       socket.send(JSON.stringify({ type: "frameCap", maxWidth, maxHeight }));
       return true;
     },
+    requestKeyFrame: () => {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(KEY_FRAME_MESSAGE);
+    },
     stop: () => {
       stopped = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
@@ -530,19 +557,82 @@ export function createPreviewStreamClient(
 }
 
 export interface PreviewFramePainter {
-  readonly paint: (jpeg: ArrayBuffer) => void;
+  /** A JPEG, or a video frame: a first byte of 1 (key) or 0 (delta), then the encoded data. */
+  readonly paint: (frame: ArrayBuffer) => void;
+  readonly configureVideo: (config: PreviewStreamVideoConfig) => void;
   readonly stop: () => void;
 }
 
-/** One decode at a time, keeping only the latest waiting frame for slow viewers. */
+const JPEG_FIRST_BYTE = 0xff;
+
+/** JPEGs: one decode at a time, keeping only the latest waiting frame for slow viewers. */
 export function createPreviewFramePainter(
   canvas: HTMLCanvasElement,
   onPainted?: () => void,
+  onNeedKeyFrame?: () => void,
 ): PreviewFramePainter {
   const context = canvas.getContext("2d");
   let stopped = false;
   let decoding = false;
   let waiting: ArrayBuffer | null = null;
+  let videoConfig: PreviewStreamVideoConfig | null = null;
+  let decoder: VideoDecoder | null = null;
+  let needKeyFrame = true;
+  let keyFrameRequested = false;
+  let timestamp = 0;
+  let preferSoftware = true;
+  const askForKeyFrame = () => {
+    needKeyFrame = true;
+    if (keyFrameRequested) return;
+    keyFrameRequested = true;
+    onNeedKeyFrame?.();
+  };
+  const openDecoder = (config: PreviewStreamVideoConfig) => {
+    if (decoder && decoder.state !== "closed") decoder.close();
+    let decoded = false;
+    decoder = new VideoDecoder({
+      output: (frame) => {
+        decoded = true;
+        if (stopped || !context) {
+          frame.close();
+          return;
+        }
+        if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+          canvas.width = frame.displayWidth;
+          canvas.height = frame.displayHeight;
+        }
+        context.drawImage(frame, 0, 0);
+        frame.close();
+        onPainted?.();
+      },
+      error: () => {
+        decoder = null;
+        // A browser without a software decoder fails before its first frame; use any decoder.
+        if (!decoded) preferSoftware = false;
+        askForKeyFrame();
+      },
+    });
+    decoder.configure({
+      codec: config.codec,
+      codedWidth: config.width,
+      codedHeight: config.height,
+      optimizeForLatency: true,
+      // Chrome's GPU decoders (picked for large frames) shift the encoder's full-range colours.
+      ...(preferSoftware ? { hardwareAcceleration: "prefer-software" as const } : {}),
+    });
+    needKeyFrame = true;
+  };
+  const paintVideo = (frame: ArrayBuffer) => {
+    const key = new Uint8Array(frame, 0, 1)[0] === 1;
+    if (!videoConfig) return;
+    if (!decoder || decoder.state !== "configured") openDecoder(videoConfig);
+    if (needKeyFrame && !key) return askForKeyFrame();
+    needKeyFrame = false;
+    if (key) keyFrameRequested = false;
+    const data = new Uint8Array(frame, 1);
+    decoder?.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp, data }));
+    timestamp += 1;
+  };
   const draw = (jpeg: ArrayBuffer) => {
     decoding = true;
     void createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }))
@@ -568,14 +658,23 @@ export function createPreviewFramePainter(
       });
   };
   return {
-    paint: (jpeg) => {
+    paint: (frame) => {
       if (stopped) return;
-      if (decoding) waiting = jpeg;
-      else draw(jpeg);
+      if (frame.byteLength > 0 && new Uint8Array(frame, 0, 1)[0] !== JPEG_FIRST_BYTE) {
+        return paintVideo(frame);
+      }
+      if (decoding) waiting = frame;
+      else draw(frame);
+    },
+    configureVideo: (config) => {
+      videoConfig = config;
+      if (!stopped && typeof VideoDecoder === "function") openDecoder(config);
     },
     stop: () => {
       stopped = true;
       waiting = null;
+      if (decoder && decoder.state !== "closed") decoder.close();
+      decoder = null;
     },
   };
 }

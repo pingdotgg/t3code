@@ -24,6 +24,8 @@ it.effect("resolves T3CODE_FEATURE_FLAGS lists", () =>
         secretProviders: false,
         homeWidgets: false,
         githubAppClientId: Option.none(),
+        spacetimeTunnels: false,
+        spacetimeUrl: "http://127.0.0.1:3000",
         ...expected,
       });
     }

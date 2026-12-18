@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -265,12 +266,24 @@ export function createAssetEnvironmentAtoms<R, E>(
     readonly environmentId: EnvironmentId;
     readonly httpBaseUrl: string;
   } | null>,
+  /**
+   * Swaps a minted URL for one the page can load, for environments the page reaches through
+   * something it cannot load from directly (the experimental Spacetime tunnel). A failure keeps
+   * the minted URL.
+   */
+  loadableUrl?: (url: string) => Promise<string>,
 ) {
   const execute = Effect.fn("assets.createUrl")(function* (input: AssetCreateUrlInput) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const minter = yield* AssetUrlMinter.AssetUrlMinter;
     const result = yield* minter.mint(input).pipe(Effect.result);
-    if (Result.isSuccess(result)) return result.success;
+    if (Result.isSuccess(result)) {
+      const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+      if (loadableUrl === undefined || Option.isNone(prepared)) return result.success;
+      const minted = new URL(result.success.relativeUrl, prepared.value.httpBaseUrl).href;
+      const loadable = yield* Effect.promise(() => loadableUrl(minted).catch(() => minted));
+      return loadable === minted ? result.success : { ...result.success, relativeUrl: loadable };
+    }
     const error = result.failure;
     const resource = input.resource;
     const local = localMediaEnvironment

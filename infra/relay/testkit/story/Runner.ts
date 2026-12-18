@@ -96,7 +96,7 @@ export interface LinkedHostState {
   readonly endpoint: {
     readonly httpBaseUrl: string;
     readonly wsBaseUrl: string;
-    readonly providerKind: "manual" | "cloudflare_tunnel" | "t3_relay";
+    readonly providerKind: "manual" | "cloudflare_tunnel" | "spacetime_tunnel" | "t3_relay";
   };
   readonly hostname: string;
   readonly tunnelId: string | null;

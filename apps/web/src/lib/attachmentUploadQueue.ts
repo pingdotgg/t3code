@@ -7,6 +7,7 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { tunnelDatabase } from "@t3tools/spacetime-tunnel/protocol";
 import { translatableError, errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
@@ -150,6 +151,10 @@ function uploadBytes(input: {
   readonly onProgress: (progress: number) => void;
   readonly onTransportFailure: () => void;
 }): Promise<void> {
+  const hostname = URL.parse(input.url)?.hostname;
+  if (hostname !== undefined && tunnelDatabase(hostname) !== undefined) {
+    return uploadBytesThroughTunnel(input);
+  }
   const xhr = new XMLHttpRequest();
   return new Promise<void>((resolve, reject) => {
     xhr.open("POST", input.url, true);
@@ -183,6 +188,29 @@ function uploadBytes(input: {
     input.signal.addEventListener("abort", () => xhr.abort(), { once: true });
     xhr.send(input.file);
   });
+}
+
+/** Spacetime tunnels carry `fetch` but not XMLHttpRequest, so these uploads report no progress. */
+async function uploadBytesThroughTunnel(input: Parameters<typeof uploadBytes>[0]): Promise<void> {
+  const timeout = AbortSignal.timeout(UPLOAD_STALL_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch(input.url, {
+      method: "POST",
+      headers: { "Content-Type": input.mimeType },
+      body: input.file,
+      signal: AbortSignal.any([input.signal, timeout]),
+    });
+  } catch {
+    if (input.signal.aborted) throw translatableError(msg("Upload cancelled"));
+    input.onTransportFailure();
+    if (timeout.aborted) throw translatableError(msg("Upload timed out"));
+    throw translatableError(msg("Upload failed"));
+  }
+  if (!response.ok) {
+    throw translatableError(msg`Upload rejected (${{ status: response.status }})`);
+  }
+  input.onProgress(1);
 }
 
 const canOperate = (environmentId: EnvironmentId) =>

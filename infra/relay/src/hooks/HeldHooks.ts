@@ -11,6 +11,7 @@ import {
 import { validateManagedEndpoint } from "../environments/EnvironmentConnector.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
+import * as SpacetimeTunnels from "../environments/SpacetimeTunnels.ts";
 import * as HookInbox from "./HookInbox.ts";
 
 export const endpointKeyForTunnelName = (namespace: string, tunnelName: string): string | null => {
@@ -27,6 +28,8 @@ interface HookEndpoint {
   readonly httpBaseUrl: string;
   readonly environmentId: string;
   readonly holdWhileOffline: boolean;
+  /** Set for a Spacetime host, which the relay reaches only through its control database. */
+  readonly spacetimeHost?: SpacetimeTunnels.HostKey;
 }
 
 export class HeldHooks extends Context.Service<
@@ -35,7 +38,12 @@ export class HeldHooks extends Context.Service<
     /** Hash user and environment so endpoint keys cannot be claimed by another account. */
     readonly resolveEndpoint: (
       endpointKey: string,
-    ) => Effect.Effect<HookEndpoint | null, PersistenceError>;
+    ) => Effect.Effect<
+      HookEndpoint | null,
+      | PersistenceError
+      | EnvironmentLinks.EnvironmentLinkLookupPersistenceError
+      | SpacetimeTunnels.SpacetimeTunnelError
+    >;
     readonly setHoldWhileOffline: (input: {
       readonly environmentId: string;
       readonly environmentPublicKey: string;
@@ -53,10 +61,11 @@ const make = Effect.gen(function* () {
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const settings = yield* RelayConfiguration.RelayConfiguration;
   const inbox = yield* HookInbox.HookInbox;
+  const spacetimeTunnels = yield* SpacetimeTunnels.current;
 
-  const resolveEndpoint: HeldHooks["Service"]["resolveEndpoint"] = Effect.fn(
-    "relay.hooks.resolve_endpoint",
-  )(function* (endpointKey) {
+  const resolveCloudflareEndpoint = Effect.fn("relay.hooks.resolve_cloudflare_endpoint")(function* (
+    endpointKey: string,
+  ) {
     if (!settings.managedEndpointNamespace) return null;
     const allocation = yield* allocations.getByTunnelName(
       managedEndpointTunnelNameForKey(settings.managedEndpointNamespace, endpointKey),
@@ -78,6 +87,31 @@ const make = Effect.gen(function* () {
       environmentId: allocation.environmentId,
       holdWhileOffline: link.holdWebhooksWhileOffline,
     };
+  });
+
+  const resolveSpacetimeEndpoint = Effect.fn("relay.hooks.resolve_spacetime_endpoint")(function* (
+    endpointKey: string,
+  ) {
+    const host = yield* spacetimeTunnels.hookHost(endpointKey);
+    if (host === null) return null;
+    const link = yield* links.getForUser(host);
+    if (link?.endpoint.providerKind !== "spacetime_tunnel") return null;
+    return {
+      httpBaseUrl: link.endpoint.httpBaseUrl,
+      environmentId: host.environmentId,
+      // Held requests go out from the inbox, which cannot reach a control database yet.
+      holdWhileOffline: false,
+      spacetimeHost: host,
+    };
+  });
+
+  const resolveEndpoint: HeldHooks["Service"]["resolveEndpoint"] = Effect.fn(
+    "relay.hooks.resolve_endpoint",
+  )(function* (endpointKey) {
+    return (
+      (yield* resolveCloudflareEndpoint(endpointKey)) ??
+      (yield* resolveSpacetimeEndpoint(endpointKey))
+    );
   });
 
   /** Only links proven by this environment key count; other accounts can claim the same environment id. */
@@ -113,7 +147,7 @@ const make = Effect.gen(function* () {
   const wake: HeldHooks["Service"]["wake"] = Effect.fn("relay.hooks.wake")(function* (input) {
     let pending = false;
     for (const endpointKey of yield* ownEndpointKeys(input)) {
-      const endpoint = yield* resolveEndpoint(endpointKey);
+      const endpoint = yield* resolveCloudflareEndpoint(endpointKey);
       if (endpoint === null) continue;
       if (yield* inbox.wake({ endpointKey, baseUrl: endpoint.httpBaseUrl })) {
         pending = true;

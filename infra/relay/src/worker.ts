@@ -525,6 +525,7 @@ export const layer = Api.make(
         [
           RelayRuntime.runRelayCronPrune,
           RelayRuntime.runRelayCronAccountDeletions,
+          RelayRuntime.runRelayCronSpacetimeSweep,
           Effect.gen(function* () {
             const planetscale =
               Option.isSome(planetscaleMetricsTokenId) && Option.isSome(planetscaleMetricsToken)

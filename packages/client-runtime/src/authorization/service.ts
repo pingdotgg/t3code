@@ -193,6 +193,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const cloudSession = yield* ClientCapabilities.CloudSession;
   const deviceIdentity = yield* ClientCapabilities.RelayDeviceIdentity;
   const presentation = yield* ClientCapabilities.ClientPresentation;
+  const spacetimeTunnelAccess = yield* ClientCapabilities.SpacetimeTunnelAccess;
   const tokenStore = yield* TokenStore.RemoteDpopAccessTokenStore;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const httpClient = yield* HttpClient.HttpClient;
@@ -395,6 +396,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       });
     }
     yield* assertSession(identity);
+    if (connected.spacetime) {
+      yield* spacetimeTunnelAccess.remember({
+        httpBaseUrl: connected.endpoint.httpBaseUrl,
+        ...connected.spacetime,
+      });
+    }
     return connected;
   });
 

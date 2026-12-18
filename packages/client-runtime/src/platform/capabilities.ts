@@ -54,6 +54,21 @@ export class AnalyticsDevice extends Context.Reference<{
 }) {}
 
 /**
+ * Experimental: keeps the SpacetimeDB access the relay hands out with a `spacetime_tunnel`
+ * endpoint, so this client can route that endpoint's origin through its tunnel database. Clients
+ * without a Spacetime transport leave the default, and such endpoints stay unreachable there.
+ */
+export class SpacetimeTunnelAccess extends Context.Reference<{
+  readonly remember: (input: {
+    readonly httpBaseUrl: string;
+    readonly server: string;
+    readonly token: string;
+  }) => Effect.Effect<void>;
+}>("@t3tools/client-runtime/platform/capabilities/SpacetimeTunnelAccess", {
+  defaultValue: () => ({ remember: () => Effect.void }),
+}) {}
+
+/**
  * The client's timeline draws history gaps. A thread whose newest turn is too long to load
  * then opens with that turn's prompt, a gap, and its latest rows.
  */

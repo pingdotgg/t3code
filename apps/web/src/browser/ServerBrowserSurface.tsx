@@ -49,6 +49,19 @@ import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
 
+// EXPERIMENT: localStorage "t3:browser-video" = "avc", optionally ":<kbps>", asks the server for
+// H.264 video instead of JPEGs. Read once; reload to change it.
+const EXPERIMENTAL_VIDEO = (() => {
+  try {
+    const value = globalThis.localStorage?.getItem("t3:browser-video");
+    if (!value || typeof VideoDecoder !== "function") return undefined;
+    const [codec = "", kbps] = value.split(":");
+    return { codec, ...(kbps ? { bitrate: Number(kbps) * 1000 } : {}) };
+  } catch {
+    return undefined;
+  }
+})();
+
 export interface ServerBrowserHandle {
   readonly navigate: (url: string) => void;
   readonly history: (delta: -1 | 1) => void;
@@ -528,13 +541,17 @@ export function ServerBrowserSurface(props: {
     )
       return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    const painter = createPreviewFramePainter(canvas, () => {
-      if (hasFrameRef.current) return;
-      hasFrameRef.current = true;
-      syncNoFrameTimer(true);
-      setFramesStalled(false);
-      firstFrame();
-    });
+    const painter = createPreviewFramePainter(
+      canvas,
+      () => {
+        if (hasFrameRef.current) return;
+        hasFrameRef.current = true;
+        syncNoFrameTimer(true);
+        setFramesStalled(false);
+        firstFrame();
+      },
+      () => client.requestKeyFrame(),
+    );
     const client = createPreviewStreamClient(
       {
         access,
@@ -543,12 +560,14 @@ export function ServerBrowserSurface(props: {
         maxWidth: cap.width,
         maxHeight: cap.height,
         paused: getDocumentHidden(),
+        ...(EXPERIMENTAL_VIDEO ? { video: EXPERIMENTAL_VIDEO } : {}),
       },
       {
         onFrame: (jpeg) => {
           unauthorizedRef.current = 0;
           painter.paint(jpeg);
         },
+        onVideoConfig: (config) => painter.configureVideo(config),
         onProbe: (result) => {
           if (controlRef.current?.controller !== "you") return;
           lastProbeRef.current = { ...result, at: performance.now() };

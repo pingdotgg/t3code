@@ -1,0 +1,357 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "62878772-c2c2-4bad-b68f-e1a87f967b58",
+  "prevIds": ["d1d96f84-d617-4b9b-8301-4849eb81cd21"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "relay_spacetime_hosts"],
+      "writes": [
+        "s|tbl|public.relay_spacetime_hosts",
+        "n|tbl|public.relay_spacetime_hosts",
+        "e|tbl|public.relay_spacetime_hosts",
+        "n|rel|public.relay_spacetime_hosts",
+        "n|type|public.relay_spacetime_hosts",
+        "n|rel|public.relay_spacetime_hosts_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "relay_spacetime_tunnels"],
+      "writes": [
+        "s|tbl|public.relay_spacetime_tunnels",
+        "n|tbl|public.relay_spacetime_tunnels",
+        "e|tbl|public.relay_spacetime_tunnels",
+        "n|rel|public.relay_spacetime_tunnels",
+        "n|type|public.relay_spacetime_tunnels",
+        "n|rel|public.relay_spacetime_tunnels_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_spacetime_tunnels",
+        "idx_relay_spacetime_tunnels_database"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_spacetime_tunnels_database",
+        "n|idx|public.idx_relay_spacetime_tunnels_database",
+        "e|idx|public.idx_relay_spacetime_tunnels_database",
+        "n|rel|public.idx_relay_spacetime_tunnels_database"
+      ],
+      "reads": [
+        "n|tbl|public.relay_spacetime_tunnels",
+        "n|sch|public",
+        "n|col|public.relay_spacetime_tunnels.database"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_spacetime_tunnels",
+        "idx_relay_spacetime_tunnels_allowed_until"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_spacetime_tunnels_allowed_until",
+        "n|idx|public.idx_relay_spacetime_tunnels_allowed_until",
+        "e|idx|public.idx_relay_spacetime_tunnels_allowed_until",
+        "n|rel|public.idx_relay_spacetime_tunnels_allowed_until"
+      ],
+      "reads": [
+        "n|tbl|public.relay_spacetime_tunnels",
+        "n|sch|public",
+        "n|col|public.relay_spacetime_tunnels.allowed_until"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "relay_spacetime_hosts",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "relay_spacetime_tunnels",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_hosts",
+        "name": "user_id",
+        "type": "varchar(191)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_hosts",
+        "name": "environment_id",
+        "type": "varchar(191)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_hosts",
+        "name": "server",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_hosts",
+        "name": "control_database",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_hosts",
+        "name": "host_identity",
+        "type": "varchar(66)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_hosts",
+        "name": "created_at",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_tunnels",
+        "name": "user_id",
+        "type": "varchar(191)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_tunnels",
+        "name": "environment_id",
+        "type": "varchar(191)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_tunnels",
+        "name": "client_proof_key_thumbprint",
+        "type": "varchar(128)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_tunnels",
+        "name": "database",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_tunnels",
+        "name": "allowed_until",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_tunnels",
+        "name": "created_at",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_tunnels",
+        "name": "idx_relay_spacetime_tunnels_database",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "database",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_tunnels",
+        "name": "idx_relay_spacetime_tunnels_allowed_until",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "allowed_until",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_hosts",
+        "name": "relay_spacetime_hosts_pkey",
+        "columns": ["user_id", "environment_id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_spacetime_tunnels",
+        "name": "relay_spacetime_tunnels_pkey",
+        "columns": ["user_id", "environment_id", "client_proof_key_thumbprint"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import {
@@ -35,6 +36,11 @@ const PREVIEW_STREAM_ROUTE_PREFIX = "/api/preview-stream";
 const TAB_GONE_CODE = 4404;
 
 const DEFAULT_QUALITY = 70;
+// EXPERIMENT (opt-in `video` param): the encoder's source frames never leave the machine.
+const VIDEO_SOURCE_QUALITY = 90;
+// Measured on scrolling text in screen-content mode: ~19 KB a frame, sharper than q70 JPEG.
+const DEFAULT_VIDEO_BITRATE = 3_000_000;
+const MAX_VIDEO_BITRATE = 20_000_000;
 const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
 const LATENCY_PROBE = new Uint8Array(0);
 const textDecoder = new TextDecoder();
@@ -58,6 +64,12 @@ const isAck = (message: unknown) =>
 
 const isPause = (message: unknown) =>
   typeof message === "object" && message !== null && "type" in message && message.type === "pause";
+
+const isKeyFrameRequest = (message: unknown) =>
+  typeof message === "object" &&
+  message !== null &&
+  "type" in message &&
+  message.type === "keyFrame";
 
 const isResume = (message: unknown) =>
   typeof message === "object" && message !== null && "type" in message && message.type === "resume";
@@ -113,8 +125,29 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
   const sessions = yield* SessionStore.SessionStore;
+  const wantsVideo = params.get("video") === "avc";
   const stream = Effect.scoped(
     Effect.gen(function* () {
+      const videoBitrate = intParam(
+        params,
+        "videoBitrate",
+        DEFAULT_VIDEO_BITRATE,
+        MAX_VIDEO_BITRATE,
+      );
+      const encoder =
+        wantsVideo && browser.openVideoEncoder
+          ? yield* browser.openVideoEncoder(videoBitrate).pipe(
+              Effect.tap(() =>
+                Effect.logInfo("preview video stream (text mode, no stills)", { videoBitrate }),
+              ),
+              Effect.catchTags({
+                ServerBrowserLaunchError: (error) =>
+                  Effect.logWarning("preview video encoder unavailable; sending JPEG", {
+                    cause: error.cause,
+                  }).pipe(Effect.as(null)),
+              }),
+            )
+          : null;
       const attached = yield* browser
         .attachViewer({
           threadId,
@@ -122,8 +155,14 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           canOperate,
           maxWidth: intParam(params, "maxWidth", 1280, MAX_FRAME_WIDTH),
           maxHeight: intParam(params, "maxHeight", 800, MAX_FRAME_HEIGHT),
-          quality: intParam(params, "quality", DEFAULT_QUALITY, 100),
+          quality: intParam(
+            params,
+            "quality",
+            encoder ? VIDEO_SOURCE_QUALITY : DEFAULT_QUALITY,
+            100,
+          ),
           ...(paused ? { paused: true } : {}),
+          ...(encoder ? { video: true } : {}),
         })
         .pipe(
           Effect.map((viewer) => ({ _tag: "attached" as const, viewer })),
@@ -199,6 +238,33 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       const write = (data: Uint8Array | string) => writeAll([data]);
       // Clients older servers never told this keep reconnecting to change the cap.
       yield* write(FRAME_CAP_SUPPORTED);
+      // Video frames depend on the ones before them, so encoding and writing keep one order.
+      // A first byte of 1 (key) or 0 (delta) tells them from JPEGs, which start with 0xFF.
+      const videoGate = yield* Semaphore.make(1);
+      let announcedVideo = "";
+      let wantKeyFrame = true;
+      const toWire = (jpeg: Uint8Array): Effect.Effect<Uint8Array> =>
+        encoder === null
+          ? Effect.succeed(jpeg)
+          : Effect.tryPromise({
+              try: () => encoder.encode(jpeg, wantKeyFrame),
+              catch: (cause) => new ServerBrowser.ServerBrowserLaunchError({ cause }),
+            }).pipe(
+              Effect.flatMap((encoded) => {
+                // An empty message keeps acks matched to sends when nothing was encoded.
+                if (encoded === null) return Effect.succeed(LATENCY_PROBE);
+                wantKeyFrame = false;
+                const message = new Uint8Array(encoded.data.byteLength + 1);
+                message[0] = encoded.key ? 1 : 0;
+                message.set(encoded.data, 1);
+                const { codec, width, height } = encoded;
+                const config = JSON.stringify({ type: "video", codec, width, height });
+                if (config === announcedVideo) return Effect.succeed(message);
+                announcedVideo = config;
+                return write(config).pipe(Effect.as(message));
+              }),
+              Effect.orElseSucceed(() => LATENCY_PROBE),
+            );
       // Frames are frequent and share the session span.
       const sendFrame = Effect.fnUntraced(function* (frame: Frame, now: number) {
         // Viewers ack every binary message and cannot decode an empty one, so it paints
@@ -211,7 +277,10 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         const release = window.fast();
         held.push(release ? null : frame.ack);
         // One write, so no other frame can come between the empty message and its image.
-        yield* writeAll(probing ? [LATENCY_PROBE, frame.data] : [frame.data]);
+        const send = toWire(frame.data).pipe(
+          Effect.flatMap((data) => writeAll(probing ? [LATENCY_PROBE, data] : [data])),
+        );
+        yield* encoder === null ? send : videoGate.withPermit(send);
         if (release) yield* Effect.forkScoped(frame.ack);
       });
       const sendOutput = Effect.zip(Queue.take(viewer.output), Clock.currentTimeMillis).pipe(
@@ -273,6 +342,10 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           return yield* viewer
             .setFrameCap(frameCap.maxWidth, frameCap.maxHeight)
             .pipe(Effect.forkScoped, Effect.asVoid);
+        }
+        if (isKeyFrameRequest(message)) {
+          wantKeyFrame = true;
+          return;
         }
         // Ownership serializes actions in the service. Keep reading so dialog
         // replies and takeover can unblock an action already waiting on the page.

@@ -15,6 +15,7 @@ import {
   type RelayEnvironmentLinkProofPayload,
   RelayEnvironmentLinkChallengeResponse,
   RelayEnvironmentLinkResponse,
+  isManagedTunnelProviderKind,
   type RelayEnvironmentMintResponse,
   type RelayEnvironmentMintResponseProofPayload,
   type RelayLinkProofRequest,
@@ -25,6 +26,7 @@ import {
   type RelayManagedEndpointRuntimeConfig,
   RelayOkResponse,
 } from "@t3tools/contracts/relay";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
   decodeRelayJwt,
@@ -619,9 +621,22 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     return origin;
   });
 
+  // Experimental: a host with this flag asks the relay for a SpacetimeDB tunnel instead.
+  const spacetimeTunnels = Option.match(yield* Effect.serviceOption(FeatureFlags.FeatureFlags), {
+    onNone: () => false,
+    onSome: (flags) => flags.spacetimeTunnels,
+  });
+
   const makeCloudLinkProof = Effect.fn("environment.cloud.makeLinkProof")(function* (
-    request: RelayLinkProofRequest,
+    requested: RelayLinkProofRequest,
   ) {
+    const request =
+      spacetimeTunnels && isManagedTunnelProviderKind(requested.endpoint.providerKind)
+        ? {
+            ...requested,
+            endpoint: { ...requested.endpoint, providerKind: "spacetime_tunnel" as const },
+          }
+        : requested;
     if (!isSupportedLinkProviderKind(request)) {
       return yield* new CloudLinkOriginInvalidError({ origin: "endpoint" });
     }
@@ -750,7 +765,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         ]);
         if (Option.isNone(runtimeBytes)) return false;
         const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeBytes.value)));
-        if (config === null || config.providerKind !== "cloudflare_tunnel") return false;
+        if (config === null || !isManagedTunnelProviderKind(config.providerKind)) return false;
         // The tunnel's ingress targets the origin the relay confirmed, and another process can
         // hold any other port, so only a confirmed match for this config and listener starts it.
         if (Option.isNone(markerBytes)) return false;
@@ -789,7 +804,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       // Reject unsupported runtimes before they can stop a healthy tunnel.
       if (
         payload.endpointRuntime !== null &&
-        payload.endpointRuntime.providerKind !== "cloudflare_tunnel"
+        !isManagedTunnelProviderKind(payload.endpointRuntime.providerKind)
       ) {
         return yield* new CloudLinkEndpointUnavailableError({
           reason: "runtime-not-started",
@@ -1277,7 +1292,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
 
   const applyRelayConfig = Effect.fn("environment.cloud.relayConfig")(
     function* (payload: RelayEnvironmentConfigRequest) {
-      const result = yield* applyCloudRelayConfig(payload, { replaceRevokedLink: true });
+      // A Spacetime tunnel serves this server's own loopback origin; there is nothing to confirm.
+      const result = yield* applyCloudRelayConfig(payload, {
+        replaceRevokedLink: true,
+        ...(payload.endpointRuntime?.providerKind === "spacetime_tunnel"
+          ? { confirmedOrigin: yield* serverLoopbackOrigin }
+          : {}),
+      });
       if (payload.endpointRuntime?.providerKind === "cloudflare_tunnel") {
         const address = httpServer.address;
         if (typeof address === "string" || !("port" in address)) {

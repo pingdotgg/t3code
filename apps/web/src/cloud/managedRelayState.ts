@@ -17,6 +17,7 @@ import {
   DEFAULT_MANAGED_TUNNEL_LIMIT,
   T3CHAT_PLAN_TUNNEL_LIMITS,
   type RelayClientDeviceRecord,
+  isManagedTunnelProviderKind,
   type RelayClientEnvironmentRecord,
   type RelayHostRequest,
   type RelayT3ChatLinkResponse,
@@ -217,8 +218,8 @@ export function useManagedTunnelUsage() {
   const used =
     environments.accountId === null
       ? null
-      : (environments.data?.filter(
-          (environment) => environment.endpoint.providerKind === "cloudflare_tunnel",
+      : (environments.data?.filter((environment) =>
+          isManagedTunnelProviderKind(environment.endpoint.providerKind),
         ).length ?? null);
   const cap = t3Chat.accountId !== null && t3Chat.data ? managedTunnelCap(t3Chat.data) : null;
   const firstLoad = (query: { accountId: string | null; data: unknown; isPending: boolean }) =>

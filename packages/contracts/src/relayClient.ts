@@ -17,6 +17,8 @@ export const RelayClientStatusSchema = Schema.Union([
     arch: Schema.String,
     version: Schema.String,
   }),
+  // A host on the experimental Spacetime tunnels connects without a relay client.
+  Schema.Struct({ status: Schema.Literal("not_needed") }),
 ]);
 export type RelayClientStatus = typeof RelayClientStatusSchema.Type;
 

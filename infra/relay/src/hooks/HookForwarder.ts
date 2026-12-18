@@ -23,6 +23,7 @@ import {
 import * as RelayConfiguration from "../Config.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import { MANAGED_ENDPOINT_KEY_PATTERN } from "../deploymentConfig.ts";
+import * as SpacetimeTunnels from "../environments/SpacetimeTunnels.ts";
 import * as HeldHooks from "./HeldHooks.ts";
 import * as HookInbox from "./HookInbox.ts";
 import { sendUpstream, TUNNEL_OFFLINE_STATUS } from "./upstream.ts";
@@ -241,6 +242,7 @@ const make = Effect.gen(function* () {
   const inbox = yield* HookInbox.HookInbox;
   const random = yield* SecureRandom.SecureRandom;
   const mint = yield* CloudMintSigner.CloudMintSigner;
+  const spacetimeTunnels = yield* SpacetimeTunnels.current;
 
   const signDeliveryProof = Effect.fn("HookForwarder.signDeliveryProof")(
     function* (input: {
@@ -390,8 +392,14 @@ const make = Effect.gen(function* () {
       return HttpServerResponse.jsonUnsafe({ queued: true }, { status: 202 });
     });
 
+    const upstreamClient = endpoint.spacetimeHost
+      ? yield* spacetimeTunnels.hostClient(endpoint.spacetimeHost).pipe(Effect.option)
+      : Option.some(httpClient);
+    if (Option.isNone(upstreamClient)) {
+      return yield* holdOrFail(503, "environment_unavailable");
+    }
     const upstream = yield* sendUpstream(endpoint.httpBaseUrl, hook).pipe(
-      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(HttpClient.HttpClient, upstreamClient.value),
       Effect.result,
     );
     if (Result.isFailure(upstream)) {
