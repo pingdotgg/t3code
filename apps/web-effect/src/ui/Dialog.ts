@@ -107,7 +107,7 @@ export const Content = <M, C extends View.Children<M>>(
               mergeClasses(
                 options.position === "top"
                   ? "pointer-events-none fixed inset-0 z-50 flex flex-col items-center px-4 pt-[max(--spacing(4),4vh)] pb-[max(--spacing(4),4vh)] sm:pt-[max(min(25vh,calc(90vh-26.25rem)),10vh)] sm:pb-[10vh] [&>[data-slot=dialog-popup]]:pointer-events-auto [&>[data-slot=dialog-popup]]:max-h-105 [&>[data-slot=dialog-popup]]:max-sm:rounded-2xl [&>[data-slot=dialog-popup]]:max-sm:border"
-                  : "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
+                  : "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 [-webkit-app-region:no-drag] max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
               ),
             ),
         )
