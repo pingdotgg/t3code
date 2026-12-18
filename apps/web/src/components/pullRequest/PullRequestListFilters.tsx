@@ -1,5 +1,6 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Spinner } from "~/components/ui/spinner";
+import { PULL_REQUEST_LIST_PROJECT_LIMIT } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   ProjectId,
@@ -576,7 +577,8 @@ export function PullRequestFiltersMenu({
   projectId,
   projectEnvironmentId,
   unavailable,
-  onProject,
+  projectScopes,
+  onProjects,
 }: {
   onOpenChange?: (open: boolean) => void;
   state: PullRequestListState;
@@ -600,7 +602,14 @@ export function PullRequestFiltersMenu({
   projectId: ProjectId | undefined;
   projectEnvironmentId: EnvironmentId | undefined;
   unavailable: ReadonlyMap<string, string>;
-  onProject: (projectId: ProjectId | undefined, environmentId: EnvironmentId | undefined) => void;
+  projectScopes?:
+    | ReadonlyArray<{ readonly projectId: ProjectId; readonly environmentId: EnvironmentId }>
+    | undefined;
+  onProjects: (
+    scopes:
+      | ReadonlyArray<{ readonly projectId: ProjectId; readonly environmentId: EnvironmentId }>
+      | undefined,
+  ) => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -611,7 +620,7 @@ export function PullRequestFiltersMenu({
     involvement !== "all",
     host,
     showsServerFilter && server,
-    projectId,
+    projectId || projectScopes?.length,
     filters.draft,
     filters.review,
     filters.checks,
@@ -628,10 +637,16 @@ export function PullRequestFiltersMenu({
     updateFilters({
       [key]: value === UNFILTERED_VALUE ? undefined : value,
     } as Partial<PullRequestListFilters>);
-  const projectValue =
-    projectId === undefined || projectEnvironmentId === undefined
-      ? ALL_PROJECTS_VALUE
-      : pullRequestProjectKey({ id: projectId, environmentId: projectEnvironmentId });
+  const selectedProjects = projectScopes?.length
+    ? projectScopes
+    : projectId && projectEnvironmentId
+      ? [{ projectId, environmentId: projectEnvironmentId }]
+      : [];
+  const selectedProjectKeys = new Set(
+    selectedProjects.map((scope) =>
+      pullRequestProjectKey({ id: scope.projectId, environmentId: scope.environmentId }),
+    ),
+  );
   const projectOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
     { value: ALL_PROJECTS_VALUE, label: gt`All projects`, Icon: LayersIcon },
     ...projects
@@ -736,16 +751,89 @@ export function PullRequestFiltersMenu({
           </>
         ) : null}
         <MenuSeparator />
-        <PullRequestFilterRadioSubmenu
-          label={gt({ context: "pull request filter" })`Project`}
-          value={projectValue}
-          options={projectOptions}
-          onChange={(next) => {
-            const project = projects.find((candidate) => pullRequestProjectKey(candidate) === next);
-            if (project) onProject(project.id, project.environmentId);
-            else if (projectId !== undefined) onProject(undefined, undefined);
-          }}
-        />
+        <MenuSub>
+          <MenuSubTrigger>
+            <LayersIcon aria-hidden className="size-3.5" />
+            <span className="flex-1">{gt({ context: "pull request filter" })`Project`}</span>
+            <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
+              {selectedProjects.length === 0
+                ? gt`All projects`
+                : selectedProjects.length === 1
+                  ? projectOptions.find((option) => selectedProjectKeys.has(option.value))?.label
+                  : gt`${plural(
+                      { count: selectedProjects.length },
+                      {
+                        one: part`${{ count: selectedProjects.length }} selected`,
+                        other: part`${{ count: selectedProjects.length }} selected`,
+                      },
+                    )}`}
+            </span>
+          </MenuSubTrigger>
+          <MenuSubPopup>
+            {projectOptions.map((option) => {
+              const item = (
+                <MenuCheckboxItem
+                  key={option.value}
+                  className={option.unavailable ? "data-disabled:pointer-events-auto" : undefined}
+                  checked={
+                    option.value === ALL_PROJECTS_VALUE
+                      ? selectedProjects.length === 0
+                      : selectedProjectKeys.has(option.value)
+                  }
+                  disabled={
+                    option.value !== ALL_PROJECTS_VALUE &&
+                    !selectedProjectKeys.has(option.value) &&
+                    (Boolean(option.unavailable) ||
+                      selectedProjects.length >= PULL_REQUEST_LIST_PROJECT_LIMIT)
+                  }
+                  onCheckedChange={(checked) => {
+                    if (option.value === ALL_PROJECTS_VALUE) {
+                      onProjects(undefined);
+                      return;
+                    }
+                    const project = projects.find(
+                      (candidate) => pullRequestProjectKey(candidate) === option.value,
+                    );
+                    if (!project) return;
+                    const next = checked
+                      ? [
+                          ...selectedProjects,
+                          { projectId: project.id, environmentId: project.environmentId },
+                        ]
+                      : selectedProjects.filter(
+                          (scope) =>
+                            pullRequestProjectKey({
+                              id: scope.projectId,
+                              environmentId: scope.environmentId,
+                            }) !== option.value,
+                        );
+                    onProjects(next.length ? next : undefined);
+                  }}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <PullRequestFilterOptionIcon option={option} />
+                    <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                    {option.unavailable ? (
+                      <span className="shrink-0">
+                        · {gt({ context: "filter option" })`Unavailable`}
+                      </span>
+                    ) : null}
+                  </span>
+                </MenuCheckboxItem>
+              );
+              return option.unavailable ? (
+                <SharedTooltipTrigger
+                  key={option.value}
+                  render={item}
+                  label={option.unavailable}
+                  disabled={false}
+                />
+              ) : (
+                item
+              );
+            })}
+          </MenuSubPopup>
+        </MenuSub>
       </MenuPopup>
     </Menu>
   );
