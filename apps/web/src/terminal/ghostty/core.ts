@@ -735,18 +735,17 @@ export class GhosttyTerminalCore {
     );
 
     const text = [...event.key].length === 1 ? event.key : "";
-    const textBytes = encoder.encode(text);
-    const textPointer = textBytes.length === 0 ? 0 : this.runtime.alloc(textBytes.length);
-    if (textPointer !== 0) this.runtime.bytes(textPointer, textBytes.length).set(textBytes);
-    // GhosttyString { ptr, len }; the event borrows the bytes until the encode below.
-    const utf8 = this.runtime.alloc(8);
-    const utf8View = this.runtime.view(utf8, 8);
-    utf8View.setUint32(0, textPointer, true);
-    utf8View.setUint32(4, textBytes.length, true);
+    // Scratch holds GhosttyString, up to four UTF-8 bytes for a single
+    // Unicode code point, and the wasm32 byte count until encode returns.
+    const utf8 = this.scratch;
+    const textPointer = utf8 + 8;
+    const length = text ? encoder.encodeInto(text, this.runtime.bytes(textPointer, 4)).written : 0;
+    const view = this.runtime.memoryDataView();
+    view.setUint32(utf8, length ? textPointer : 0, true);
+    view.setUint32(utf8 + 4, length, true);
     this.runtime.call("ghostty_key_event_set_utf8", this.keyEvent, utf8);
-    this.runtime.free(utf8, 8);
-
-    const written = this.runtime.alloc(USIZE_BYTES);
+    const written = utf8 + 12;
+    view.setUint32(written, 0, true);
     const encoded = decoder.decode(
       this.encodeOutput(written, (output, outputSize) =>
         this.runtime.call(
@@ -759,8 +758,6 @@ export class GhosttyTerminalCore {
         ),
       ),
     );
-    this.runtime.free(written, USIZE_BYTES);
-    if (textPointer !== 0) this.runtime.free(textPointer, textBytes.length);
     return MODIFIED_F3.test(encoded) && this.modeEnabled(66) && this.kittyKeyboardFlags() === 0
       ? encoded.replace(MODIFIED_F3, "\x1b[1;$1R")
       : encoded;
