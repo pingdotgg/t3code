@@ -158,8 +158,9 @@ export async function listTranscriptFiles(
       continue;
     }
     const listing = await walk(dir, realDir);
-    candidates.push(...listing.files);
-    pending.push(...listing.links);
+    // A loop, not push(...files): spreading a large tree exceeds the engine's argument limit.
+    for (const file of listing.files) candidates.push(file);
+    for (const link of listing.links) pending.push(link);
   }
 
   const found: Array<TranscriptFile | undefined> = Array.from({ length: candidates.length });
