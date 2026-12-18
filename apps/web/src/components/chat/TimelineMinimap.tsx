@@ -1,66 +1,20 @@
 import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
-import {
-  useImperativeHandle,
-  useRef,
-  useState,
-  type CSSProperties,
-  type MouseEvent,
-  type Ref,
-} from "react";
+import { useImperativeHandle, useRef, useState, type MouseEvent, type Ref } from "react";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
-import { isElectron } from "~/env";
-import { setMinimapAudioActive, useMinimapAudioSync } from "./minimapAudioSync";
 import { Button } from "../ui/button";
 import {
-  resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapHeightStyle,
   resolveTimelineMinimapIndexFromPointer,
   resolveTimelineMinimapMarkCount,
   resolveTimelineMinimapMarkIndex,
+  resolveTimelineMinimapNavigationInteractive,
   resolveTimelineMinimapTopPercent,
   TIMELINE_MINIMAP_MIN_ITEMS,
 } from "./MessagesTimeline.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
-import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";
 import { observeResize } from "~/lib/observeResize";
-import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
-
-function observeSyncedWave(wave: HTMLSpanElement | null) {
-  return observeMinimapWave(wave, true);
-}
-
-function observeMinimapWave(wave: HTMLSpanElement | null, sync = false) {
-  const view = wave?.ownerDocument.defaultView;
-  const rail = wave?.parentElement;
-  if (!wave || !view || !rail) return;
-  const motion = sync ? view.matchMedia("(prefers-reduced-motion: reduce)") : null;
-  const update = () => {
-    const { visible, focused } = getDocumentActivity(view);
-    wave.hidden = !visible || !focused;
-    if (motion)
-      setMinimapAudioActive(
-        rail,
-        !wave.hidden && wave.hasAttribute("data-in-view") && !motion.matches,
-      );
-  };
-  update();
-  motion?.addEventListener("change", update);
-  const unsubscribe = subscribeDocumentActivity(update, view);
-  const observer = new view.IntersectionObserver((entries) => {
-    wave.toggleAttribute("data-in-view", entries.at(-1)?.isIntersecting ?? false);
-    update();
-  });
-  observer.observe(wave);
-  return () => {
-    motion?.removeEventListener("change", update);
-    if (motion) setMinimapAudioActive(rail, false);
-    unsubscribe();
-    observer.takeRecords();
-    observer.disconnect();
-  };
-}
 
 // A release outside the window can skip `mouseup`, so the next button-free
 // `mousemove` also counts.
@@ -82,13 +36,15 @@ function onMouseButtonsReleased(target: HTMLElement, onRelease: () => void): () 
 
 export function TimelineMinimap({
   ref,
-  gutter,
+  hasPersistentGutter,
+  hitStrip: { left: hitStripLeft, width: hitStripWidth },
   items,
   stripMap,
   onWheel,
   onSelect,
 }: {
-  gutter: number;
+  hasPersistentGutter: boolean;
+  hitStrip: { left: number; width: number };
   ref: Ref<{
     setCurrentIndex(index: number | null): void;
     setAtEnd(atEnd: boolean): void;
@@ -100,7 +56,6 @@ export function TimelineMinimap({
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
   const gt = useGT();
-  const [sync] = useMinimapAudioSync();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
   const [currentIndex, setCurrentIndex] = useState<number | null>(null);
@@ -128,10 +83,8 @@ export function TimelineMinimap({
   const activeItem = resolveTimelineMinimapPreview(
     resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
   );
-  const hasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(gutter);
-  // The arrows fit at 46px, even when the rail still needs hover to appear.
-  const hasNavigationRoom = gutter >= 46;
-  const navigationInteractive = hasNavigationRoom && !passThrough;
+  const navigationInteractive =
+    resolveTimelineMinimapNavigationInteractive(hitStripWidth) && !passThrough;
   const activeTopPercent =
     resolvedActiveIndex === null
       ? 0
@@ -193,36 +146,20 @@ export function TimelineMinimap({
   return (
     <div
       className={cn(
-        "pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40",
+        "group/minimap pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40 w-18",
         hasPersistentGutter
           ? "opacity-100"
           : "hidden opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100 [@media(pointer:fine)]:block",
       )}
       data-testid="timeline-minimap"
-      style={{ width: gutter }}
       data-persistent-gutter={hasPersistentGutter ? "true" : "false"}
       ref={wheelTargetRef}
     >
-      <div
-        className={cn(
-          "grid h-full w-full items-center select-none",
-          // Keep the arrows clear of the collapsed sidebar handle, which ends at x=24px.
-          hasNavigationRoom && "grid-cols-[minmax(0,max-content)_minmax(1rem,1fr)]",
-        )}
-      >
-        {hasNavigationRoom ? (
-          <span
-            className={cn(
-              "pl-(--workspace-gutter-start) [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-            )}
-          />
-        ) : null}
+      <div className="relative h-full w-full select-none">
         <div
           className={cn(
-            "relative w-full",
-            hasNavigationRoom ? "max-w-10" : "max-w-2",
-            gutter > 0 && !passThrough ? "pointer-events-auto" : "pointer-events-none",
+            "absolute top-1/2 -translate-y-1/2",
+            hitStripWidth > 0 && !passThrough ? "pointer-events-auto" : "pointer-events-none",
           )}
           ref={railRef}
           onMouseDown={(event) => {
@@ -237,7 +174,11 @@ export function TimelineMinimap({
             setPassThrough(true);
             onMouseButtonsReleased(event.currentTarget, () => setPassThrough(false));
           }}
-          style={{ height: resolveTimelineMinimapHeightStyle(items.length) }}
+          style={{
+            height: resolveTimelineMinimapHeightStyle(items.length),
+            left: hitStripLeft,
+            width: hitStripWidth,
+          }}
         >
           <TimelineMinimapNavigationButton
             direction="previous"
@@ -252,12 +193,15 @@ export function TimelineMinimap({
             className="absolute inset-y-0 left-0 w-full cursor-pointer bg-transparent before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
             onBlur={() => setActiveIndex(null)}
             onClick={(event) => {
-              const nextIndex = resolveActiveIndexFromPointer(event);
+              const withoutPointer = event.detail === 0;
+              const nextIndex = withoutPointer
+                ? (resolvedActiveIndex ?? resolvedCurrentIndex ?? 0)
+                : resolveActiveIndexFromPointer(event);
               const selectedItem = nextIndex === null ? null : (items[nextIndex] ?? null);
               if (selectedItem) {
                 onSelect(selectedItem);
               }
-              event.currentTarget.blur();
+              if (!withoutPointer) event.currentTarget.blur();
             }}
             onFocus={() => setActiveIndex((current) => current ?? resolvedCurrentIndex ?? 0)}
             // Capture so Escape dismisses the preview before embedded side-chat bubble listeners.
@@ -281,11 +225,6 @@ export function TimelineMinimap({
               } else if (event.key === "End") {
                 event.preventDefault();
                 setActiveIndex(items.length - 1);
-              } else if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                if (activeItem) {
-                  onSelect(activeItem);
-                }
               }
             }}
             onMouseLeave={() => setActiveIndex(null)}
@@ -296,14 +235,6 @@ export function TimelineMinimap({
             onMouseDown={(event) => event.preventDefault()}
             type="button"
           >
-            {hasPersistentGutter && railHeight > 0 ? (
-              <span
-                aria-hidden="true"
-                ref={isElectron && sync ? observeSyncedWave : observeMinimapWave}
-                className="minimap-wave pointer-events-none absolute -inset-y-px right-0 left-[min(0.5rem,33.333%)] max-w-3 overflow-hidden"
-                style={{ maskSize: `100% ${railHeight / (markCount - 1)}px` }}
-              />
-            ) : null}
             {marks.map((markItems, index) => {
               const top = `${resolveTimelineMinimapTopPercent(index, markCount)}%`;
               const activeDistance =
@@ -317,7 +248,6 @@ export function TimelineMinimap({
                   aria-hidden="true"
                   className={cn(
                     "pointer-events-none absolute left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150 after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100",
-                    hasNavigationRoom && "max-w-full",
                     activeDistance === 0 ? "bg-muted-foreground/60" : "bg-muted-foreground/25",
                     activeDistance === 0
                       ? "scale-x-100"
@@ -339,12 +269,7 @@ export function TimelineMinimap({
                       }
                     };
                   }}
-                  style={
-                    {
-                      top,
-                      "--beat": `var(--beat-${5 - Math.abs((index % 10) - 5)}, 0.333)`,
-                    } as CSSProperties
-                  }
+                  style={{ top }}
                 />
               );
             })}

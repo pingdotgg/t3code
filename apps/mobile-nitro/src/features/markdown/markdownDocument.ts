@@ -12,6 +12,7 @@ import {
   parseMarkdownFileLink,
   visitMarkdownLines,
 } from "@t3tools/shared/markdownLinks";
+import { markdownWithNativeAutolinks as wrapNativeAutolinks } from "@t3tools/shared/markdownNativeAutolinks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
 const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
@@ -655,6 +656,21 @@ function splitParagraphLineImages(
 
 const mediaScanSource = cached(maskMultilineCodeSpans);
 
+export function markdownWithReadOnlyTasks(markdown: string): string {
+  if (!/\[[ xX]\]/.test(markdown)) return markdown;
+  let result = "";
+  let cursor = 0;
+  visitMarkdownLines(mediaScanSource(markdown), (line, start, code) => {
+    if (code) return;
+    const task = /^(?:[ \t>]*(?:[-+*]|\d{1,9}[.)])[ \t])+[ \t]*\[([ xX])\](?=\s|$)/.exec(line);
+    if (!task) return;
+    const end = start + task[0].length;
+    result += markdown.slice(cursor, end - 3) + (task[1] === " " ? "☐" : "☑");
+    cursor = end;
+  });
+  return result + markdown.slice(cursor);
+}
+
 /**
  * The document split around block & trailing images outside code, the ones apps/mobile draws
  * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
@@ -909,6 +925,9 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
     aliases,
   };
 }
+
+/** Every bare URL written as `<url>`, so md4c links it where web does, like apps/mobile. */
+export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 
 /** The document with its inline HTML `<img>` tags as Markdown images. */
 export const markdownWithHtmlImages = cached((markdown: string): string =>

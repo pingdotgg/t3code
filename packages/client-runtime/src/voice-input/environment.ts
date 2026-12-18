@@ -87,14 +87,18 @@ export const getEnvironmentSpeechStatus = (prepared: PreparedConnection) =>
     run: ({ client, headers }) => client.status({ headers }),
   });
 
-export const getCloudSpeechKeys = (prepared: PreparedConnection) =>
-  request({
+const readCloudSpeechKeys = (prepared: PreparedConnection, warm?: CloudSpeechProvider) => {
+  const query = warm === undefined ? {} : { warm };
+  return request({
     group: "voice",
     prepared,
     method: "GET",
-    path: (urls) => urls.cloudKeys(),
-    run: ({ client, headers }) => client.cloudKeys({ headers }),
+    path: (urls) => urls.cloudKeys({ query }),
+    run: ({ client, headers }) => client.cloudKeys({ headers, query }),
   });
+};
+
+export const getCloudSpeechKeys = (prepared: PreparedConnection) => readCloudSpeechKeys(prepared);
 
 export const getCloudSpeechModels = (prepared: PreparedConnection) =>
   request({
@@ -109,7 +113,7 @@ export const requireCloudSpeechKey = (
   prepared: PreparedConnection,
   provider: CloudSpeechProvider,
 ) =>
-  getCloudSpeechKeys(prepared).pipe(
+  readCloudSpeechKeys(prepared, provider === "openrouter" ? "openrouter" : undefined).pipe(
     Effect.flatMap((keys) =>
       keys[provider]
         ? Effect.void

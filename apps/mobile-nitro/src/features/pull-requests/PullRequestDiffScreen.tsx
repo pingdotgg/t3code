@@ -3,6 +3,7 @@ import {
   pullRequestReviewKey,
   reviewDraftReplacement,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -96,9 +97,23 @@ export function PullRequestDiffScreen() {
 
   const reload = () => {
     if (resetOnReload) navigation.setParams(resetOnReload);
-    diff.refresh();
-    appAtomRegistry.refresh(pullRequests.activity(pullRequest));
-    setDiffHead({ scopeKey, sha: detail?.headSha ?? null });
+    // The host keeps each file's revision for a while and would answer a changed file as viewed.
+    void runAtomCommand(
+      appAtomRegistry,
+      pullRequests.invalidate,
+      { environmentId: pullRequest.environmentId, input: { reference: pullRequest.input } },
+      { reportFailure: false },
+    ).finally(() => {
+      diff.refresh();
+      appAtomRegistry.refresh(pullRequests.activity(pullRequest));
+      // Set with the diff refresh, not before it: until then the old rows are still on screen and
+      // must stay marked stale so a tap cannot anchor a comment to them under the new head.
+      const head = AsyncResult.getOrElse(
+        appAtomRegistry.get(pullRequests.detail(pullRequest)),
+        () => null,
+      )?.headSha;
+      setDiffHead({ scopeKey, sha: head ?? null });
+    });
   };
   const commentOnLine = (rowId: string) => {
     const row = data.rows.find((entry) => entry.id === rowId);

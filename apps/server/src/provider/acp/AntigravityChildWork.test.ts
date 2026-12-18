@@ -1523,6 +1523,109 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
   );
 
   it.effect(
+    "keeps a coordinator at work while a grandchild the root woke directly after its idle notice still runs",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const grandchild = "7c1e93de-c853-4e8c-8c0f-239a29e5bb04";
+        // /teamwork interview: the Interviewer asks the root directly and goes idle (agy reports
+        // that to the coordinator), then the root answers the Interviewer with send_message.
+        const profile = yield* detachedChildProfile({
+          lastStep: {
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-12-06T23:14:00Z",
+            content: "Waiting for the Interviewer.",
+          },
+          parentMessages: [
+            {
+              id: "status",
+              recipient: ROOT,
+              sender: CHILD,
+              priority: "MESSAGE_PRIORITY_HIGH",
+              timestamp: "2026-12-06T23:13:59.665Z",
+              content: "STATUS: interview started",
+              sourceMetadata: {
+                tool: {
+                  conversationId: CHILD,
+                  toolCall: { id: "call_status", name: "send_message" },
+                },
+              },
+            },
+          ],
+        });
+        const write = (segments: ReadonlyArray<string>, body: string) => {
+          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, body)));
+        };
+        const idleNotice = (id: string, timestamp: string) =>
+          write(
+            [CHILD, ".system_generated", "messages", `${id}.json`],
+            JSON.stringify({
+              id,
+              sender: "system",
+              recipient: CHILD,
+              timestamp,
+              content: "Subagent Interviewer has gone idle.",
+              sourceMetadata: { conversationId: grandchild, rootConversationId: ROOT },
+            }),
+          );
+        yield* write(
+          [CHILD, ".system_generated", "subagents", `${grandchild}.json`],
+          JSON.stringify({
+            conversationId: grandchild,
+            subagentDescriptor: { typeName: "self", role: "Interviewer" },
+            state: "SUBAGENT_STATE_ALIVE",
+          }),
+        );
+        yield* write(
+          [grandchild, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            id: "launch",
+            sender: CHILD,
+            recipient: grandchild,
+            timestamp: "2026-12-06T23:13:58Z",
+            content: "Interview the user through the root agent.",
+            sourceMetadata: {
+              tool: {
+                conversationId: CHILD,
+                toolCall: { id: "call_interviewer", name: "invoke_subagent" },
+              },
+            },
+          }),
+        );
+        yield* idleNotice("interviewer-idle", "2026-12-06T23:15:00Z");
+        yield* write(
+          [grandchild, ".system_generated", "messages", "answers.json"],
+          JSON.stringify({
+            id: "answers",
+            sender: ROOT,
+            recipient: grandchild,
+            priority: "MESSAGE_PRIORITY_HIGH",
+            timestamp: "2026-12-06T23:16:00Z",
+            content: "Answers: 1) yes 2) no",
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: { id: "call_answers", name: "send_message" },
+              },
+              rootConversationId: ROOT,
+            },
+          }),
+        );
+        expect(yield* childAtWork(profile)).toEqual(AT_WORK);
+        // The Interviewer's next idle notice settles the tree again.
+        yield* idleNotice("interviewer-idle-2", "2026-12-06T23:17:00Z");
+        expect(yield* childAtWork(profile)).toEqual(STOPPED);
+      }),
+  );
+
+  it.effect(
     "reports active swarm worker transcript progress and open tools, ignoring parked, killed, and coordinator members",
     () =>
       Effect.gen(function* () {

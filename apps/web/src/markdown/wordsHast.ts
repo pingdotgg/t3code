@@ -16,7 +16,7 @@ import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation"
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { absoluteFilePathMatches, escapeFileLinkDollars } from "@t3tools/shared/markdownLinks";
+import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -26,6 +26,7 @@ import {
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
+import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
 
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
@@ -447,46 +448,29 @@ function hasRawHeading(source: string, options: RenderOptions): boolean {
  * HTML escaped, and a range claimed more often than that is trusted for none of its claimants.
  */
 function parse(markdown: string, options: RenderOptions): Root {
-  const original = parseSource(markdown, options);
-  if (!options.math) return original;
-  const escaped = escapeFileLinkDollars(markdown, (links) => mathRanges(original, links));
-  return escaped ? parseSource(markdown, options, escaped) : original;
-}
-
-function parseSource(
-  markdown: string,
-  options: RenderOptions,
-  escaped?: ReturnType<typeof escapeFileLinkDollars>,
-) {
-  const source = escaped ? escaped.source : markdown;
-  const utf16 = utf16Offsets(source);
-  const offsetOf = escaped ? (byte: number) => escaped.toOriginal(utf16(byte)) : utf16;
+  const offsetOf = utf16Offsets(markdown);
   const render = (escapeHtml?: true) =>
     tokenize(
       decoder.decode(
-        renderToHtml(
-          source,
-          {
-            ...options,
-            ...(escapeHtml ? { escapeHtml } : {}),
-            sourcePositions: true,
-          },
-          markdown,
-        ),
+        renderToHtml(markdown, {
+          ...options,
+          ...(escapeHtml ? { escapeHtml } : {}),
+          sourcePositions: true,
+        }),
       ),
       offsetOf,
     );
   const { root, positioned, hardBreaks } = render();
   // Only alert detection asks which breaks are Markdown's, so skip the probe render without a marker.
-  if (hardBreaks.length > 0 && source.includes("[!")) {
-    if (options.escapeHtml || options.skipHtml || !source.includes("<br />")) {
+  if (hardBreaks.length > 0 && markdown.includes("[!")) {
+    if (options.escapeHtml || options.skipHtml || !markdown.includes("<br />")) {
       for (const { element } of hardBreaks) markdownHardBreaks.add(element);
     } else {
       const rawBreakTag = `<br data-t3-raw-br-${Math.random().toString(36).slice(2)} />`;
       const probed = tokenize(
         decoder.decode(
           renderToHtml(
-            source.replaceAll("<br />", rawBreakTag),
+            markdown.replaceAll("<br />", rawBreakTag),
             { ...options, sourcePositions: true },
             markdown,
           ),
@@ -499,9 +483,23 @@ function parseSource(
       }
     }
   }
-  if (options.escapeHtml || options.skipHtml || !/data-sourcepos/i.test(markdown)) return root;
+  if (!options.escapeHtml && !options.skipHtml && /data-sourcepos/i.test(markdown)) {
+    verifyPositions(positioned, render(true).positioned);
+  }
+  if (options.math && markdown.includes("$")) {
+    for (const node of positioned) {
+      if (node.tagName !== "a" || !node.position || typeof node.properties.href !== "string")
+        continue;
+      const value = literalFileLinkLabel(markdown, node.properties.href, node.children);
+      if (value !== null) node.children = [{ type: "text", value }];
+    }
+  }
+  return root;
+}
+
+function verifyPositions(positioned: Element[], escaped: Element[]) {
   const generated = new Map<string, number>();
-  for (const node of render(true).positioned) {
+  for (const node of escaped) {
     const key = positionKey(node);
     generated.set(key, (generated.get(key) ?? 0) + 1);
   }
@@ -514,7 +512,6 @@ function parseSource(
     const key = positionKey(node);
     if (claimed.get(key)! > (generated.get(key) ?? 0)) delete node.position;
   }
-  return root;
 }
 
 /** The stack index of the `<p>` an HTML parser would close, or -1 when none is in scope. */
@@ -569,7 +566,22 @@ const windowsPath = (url: string) => {
   return /^[A-Za-z]:[\\/]/.test(path) ? path : undefined;
 };
 
-const driveFileUrl = (path: string) => `file:///${path.replaceAll("\\", "/")}`;
+const normalizeDriveSegment = (value: string) => {
+  const escaped = value.replace(/%(?![0-9A-Fa-f]{2})/g, "%25");
+  try {
+    decodeURIComponent(escaped);
+    return normalizeUri(escaped);
+  } catch {
+    return normalizeUri(value.replaceAll("%", "%25"));
+  }
+};
+
+const driveFileUrl = (path: string) =>
+  `file:///${path
+    .replaceAll("\\", "/")
+    .split(/([?#])/)
+    .map(normalizeDriveSegment)
+    .join("")}`;
 
 const isElement = (node: unknown, tagName?: string): node is Element =>
   (node as Element | undefined)?.type === "element" &&
@@ -1185,7 +1197,7 @@ function breakLines(paragraph: Element, breaks: boolean) {
 }
 
 /**
- * The wrapper copying reads (markdown-clipboard's MATH_SELECTOR): the formula's TeX, as the source
+ * The wrapper copying reads (markdownClipboard's MATH_SELECTOR): the formula's TeX, as the source
  * Words drew it from, so copying any part of a formula copies the whole of it.
  */
 // A formula wider than its block scrolls, with room for the glyphs that reach past its box; in a
@@ -1726,15 +1738,10 @@ export function markdownTree(
 /** The formulas Words reads in `text`, as source offsets, for editors that keep math as source. */
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
   if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(text)) return [];
-  return mathRanges(parse(text, { math: true, texDelimiters: true }));
-}
-
-function mathRanges(tree: Root, linkStarts?: Set<number>) {
   const ranges: Array<{ start: number; end: number }> = [];
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
-      if (child.tagName === "a" && child.position) linkStarts?.add(child.position.start.offset!);
       if (child.tagName === "svg") {
         if (child.position) {
           ranges.push({ start: child.position.start.offset!, end: child.position.end.offset! });
@@ -1744,7 +1751,7 @@ function mathRanges(tree: Root, linkStarts?: Set<number>) {
       visit(child);
     }
   };
-  visit(tree);
+  visit(parse(text, { math: true, texDelimiters: true }));
   return ranges;
 }
 
@@ -1881,3 +1888,10 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
   visit(parse(probe, { windowsPaths: true }));
   return definitions;
 }
+
+// Copy and paste ask Words where a bare URL ends: a trailing "?" stays outside, but "?q" joins it.
+setBareLinkMeasure((text) => {
+  const [paragraph] = markdownTree(text, { singleTilde: false }).children;
+  const link = paragraph?.type === "element" ? paragraph.children[0] : undefined;
+  return link?.type === "element" && link.tagName === "a" ? link.position?.end.offset : undefined;
+});
