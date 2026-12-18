@@ -587,8 +587,11 @@ async function collectProductionDependencyPackages(
   };
   const visited = new Set<string>();
 
-  const visitManifest = async (packageJsonPath: string, bundle: string): Promise<void> => {
-    const packageJson = await readPackageJson(packageJsonPath);
+  const visitManifest = async (
+    packageJsonPath: string,
+    bundle: string,
+    packageJson: PackageJson,
+  ): Promise<void> => {
     for (const dependencyName of dependencyNames(packageJson)) {
       const resolved = await resolveDependencyPackage(dependencyName, packageJsonPath);
       if (!resolved) continue;
@@ -617,12 +620,13 @@ async function collectProductionDependencyPackages(
         }
       }
 
-      await visitManifest(dependencyPackageJsonPath, bundle);
+      await visitManifest(dependencyPackageJsonPath, bundle, resolved.packageJson);
     }
   };
 
   for (const manifest of packageManifests) {
-    await visitManifest(asPath(manifest.path), manifest.bundle);
+    const path = asPath(manifest.path);
+    await visitManifest(path, manifest.bundle, await readPackageJson(path));
   }
   return collection;
 }
