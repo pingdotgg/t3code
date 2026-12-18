@@ -26,7 +26,10 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import {
+  replaceComposerContextReferences,
+  restoreAttachmentOnlyBootstrapPrompt,
+} from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -260,6 +263,22 @@ export function composerDraftKey(ref: ThreadRef): string {
   return edit === null ? key : queuedEditDraftKey(key, edit.runId);
 }
 
+/** `text` without the chips of the queued message's attachments that `dropped` picks. */
+function withoutAttachmentChips(
+  text: string,
+  edit: QueuedRunEdit,
+  dropped: (attachmentId: string) => boolean = () => true,
+): string {
+  const chipIds = new Set(
+    edit.context?.records.flatMap((record) =>
+      "attachmentId" in record && dropped(record.attachmentId) ? [record.contextId] : [],
+    ),
+  );
+  return replaceComposerContextReferences(text, (reference) =>
+    chipIds.has(reference.contextId) ? "" : reference.source,
+  );
+}
+
 function discardEditDraft(ref: ThreadRef, runId: RunId) {
   const editKey = queuedEditDraftKey(threadKey(ref), runId);
   clearComposerDraft(editKey);
@@ -278,11 +297,13 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const draft = readComposerDraft(editKey);
   const attachments = readDraftAttachments(editKey);
   const threadDraft = readComposerDraft(key);
+  // The started message keeps its own attachments, so their chips must not follow the edit back.
+  const recoveredText = withoutAttachmentChips(draft.text, edit);
   const exit = resolveQueuedEditExit({
     editChanged: draft.text !== edit.originalText || attachments.length > 0,
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
-      (draft.text.trim() !== "" || attachments.length > 0) &&
+      (recoveredText.trim() !== "" || attachments.length > 0) &&
       threadDraft.text.trim() === "" &&
       readDraftAttachments(key).length === 0,
   });
@@ -290,6 +311,7 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     discardEditDraft(ref, edit.runId);
     return;
   }
+  setComposerDraftText(editKey, recoveredText);
   moveComposerDraft(editKey, key);
   moveDraftAttachments(editKey, key, ref.environmentId);
 }
@@ -330,6 +352,15 @@ export function endQueuedRunEdit(ref: ThreadRef) {
 
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */
 export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: string) {
+  const edit = queuedRunEdits.get(threadKey(ref));
+  if (edit === null) return;
+  // Its chip goes too, or the saved message keeps a reference to an attachment it no longer has.
+  const editKey = queuedEditDraftKey(threadKey(ref), edit.runId);
+  const text = readComposerDraft(editKey).text;
+  setComposerDraftText(
+    editKey,
+    withoutAttachmentChips(text, edit, (id) => id === attachmentId),
+  );
   queuedRunEdits.update(threadKey(ref), (edit) => ({
     ...edit,
     existingAttachments: edit.existingAttachments.filter(
