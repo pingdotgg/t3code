@@ -102,11 +102,12 @@ function ProgressBar({ fraction, label }: { readonly fraction: number; readonly 
   );
 }
 
-function StallHint({ lastOutputAt }: { readonly lastOutputAt: number }) {
+function StallHint(props: { readonly lastOutputAt: number; readonly className?: string }) {
+  const { lastOutputAt } = props;
   const resolve = useMessages();
   return (
     <span
-      className="shrink-0 text-warning-foreground empty:hidden"
+      className={cn("shrink-0 text-warning-foreground empty:hidden", props.className)}
       ref={tickTextContent((nowMs) => {
         const quiet = nowMs - lastOutputAt;
         return quiet < STALL_AFTER_MS
@@ -155,36 +156,34 @@ export function CommandProgressDetail(props: {
   const fraction = progress?.fraction;
   const lastOutputAt = view?.lastOutputAt;
   const stall = props.awaited && lastOutputAt !== undefined;
-  if (fraction === undefined && !stall) return null;
+  if (fraction === undefined || !progress) {
+    // Hidden while empty, so a quiet row keeps no padding until the hint shows.
+    return stall ? (
+      <StallHint lastOutputAt={lastOutputAt} className={cn("block text-xs", props.className)} />
+    ) : null;
+  }
   const label = gt`Command progress`;
   const source =
-    progress?.recognizer && NAMED_SOURCES.has(progress.recognizer)
-      ? progress.recognizer
-      : undefined;
+    progress.recognizer && NAMED_SOURCES.has(progress.recognizer) ? progress.recognizer : undefined;
+  const hint = stall ? <StallHint lastOutputAt={lastOutputAt} /> : null;
   if (props.layout === "row") {
     return (
       <div className={cn("flex items-center gap-2 text-xs text-muted-foreground", props.className)}>
-        {fraction === undefined || !progress ? null : (
-          <>
-            <ProgressBar fraction={fraction} label={label} />
-            <ProgressMeta progress={progress} />
-          </>
-        )}
-        {stall ? <StallHint lastOutputAt={lastOutputAt} /> : null}
+        <ProgressBar fraction={fraction} label={label} />
+        <ProgressMeta progress={progress} />
+        {hint}
       </div>
     );
   }
   return (
     <div className={cn("space-y-1 text-xs text-muted-foreground", props.className)}>
-      {fraction === undefined || !progress ? null : (
-        <div className="flex">
-          <ProgressBar fraction={fraction} label={label} />
-        </div>
-      )}
+      <div className="flex">
+        <ProgressBar fraction={fraction} label={label} />
+      </div>
       <div className="flex min-w-0 items-baseline gap-2">
-        {fraction === undefined || !progress ? null : <ProgressMeta progress={progress} />}
-        {stall ? <StallHint lastOutputAt={lastOutputAt} /> : null}
-        {fraction !== undefined && source ? (
+        <ProgressMeta progress={progress} />
+        {hint}
+        {source ? (
           <span className="ms-auto shrink-0 text-muted-foreground/60">{gt`from ${{ source }} output`}</span>
         ) : null}
       </div>
