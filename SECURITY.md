@@ -102,15 +102,13 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   within the agent's mode is the provider's concern; one that lets it act above
   that mode is in scope (see 3).
 - A compromised relay signing key can mint for linked environments. That is
-  the stated trust assumption; device approval is the mitigation. That includes
-  any key the relay's signed key manifests made current: an environment trusts
-  the key it pinned at link time until a manifest signed by a current key
-  replaces the set, and only the newest set it has followed. A stolen current
-  key can sign manifests of its own; a retirement manifest served from the
-  relay origin limits it, and relinking removes it.
-  It is a finding when a key the newest followed manifest omits still verifies,
-  when a manifest not signed by a current key is followed, or when a relink
-  leaves keys from the earlier link trusted.
+  the stated trust assumption; device approval is the mitigation. An
+  environment trusts the key it pinned at link time, then the keys in the
+  newest key manifest it has followed, which must be signed by a key it already
+  trusts. A stolen key works until a new manifest from the relay drops it or
+  the environment relinks. It is a finding when a dropped key still verifies,
+  when an environment follows a manifest no trusted key signed, or when a
+  relink leaves keys from the earlier link trusted.
 - `T3CODE_DEV_AUTH_TOKEN` and dev startup URLs are administrative by design and
   ignored outside development servers.
 - A webhook URL is a credential for one task. Unless the task requires a

@@ -24,32 +24,26 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   bound to the request nonce and client proof key so nothing behind the tunnel can impersonate the
   environment ([`CloudLink.ts`](../../apps/server/src/cloud/CloudLink.ts),
   [`EnvironmentConnector.ts`](../../infra/relay/src/environments/EnvironmentConnector.ts)).
-- **Mint key rotation follows signed manifests, not TLS.** An environment pins the relay's mint
-  key at link time. Relay tokens name their key by `kid`. For an unknown one, and on the first
-  verified token after start and then daily, the environment fetches the relay's key manifests and
-  advances through each generation signed by a key of its current set
-  ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)). A manifest is the complete
-  key set: keys it omits, the pinned key included, stop verifying tokens and lose authority over
-  later manifests, so a migration can retire classical keys for good. The relay must keep serving
-  every generation after the oldest one an environment may still hold; dropping a step strands
-  environments behind it.
-- **Rotations are published ahead and switched later.** Keys of algorithms a build does not
-  implement are carried but never used, so a manifest can add an ML-DSA key before old builds can
-  verify it. The update deadline for those builds is when the relay starts signing tokens only with
-  keys they cannot verify, not the later manifest that drops their keys. Publish a successor well
-  before signing with it; an environment that sees no traffic in between learns of it from the
-  first token with the new `kid`. Discovery is rate limited because unknown `kid`s arrive on public
-  routes, bounded in size, and times out inside the relay's webhook and mint budgets. A token
-  naming a key discovery has not produced is "not yet", never "forged": webhooks get a retryable
-  503 so the relay redelivers with the delivery id intact, and health and mint requests get a 500
-  instead of a 401.
-- **A stolen mint key forges tokens until environments retire it.** Its holder can sign tokens and
-  manifests, but environments fetch manifests only from the relay URL. Publishing a manifest that
-  drops the stolen key, signed by it, and switching signing to the successor retires it on each
-  environment at the first token with the new `kid`; that recovery relies on the relay origin
-  staying uncompromised. Relinking is the recovery that relies on nothing the thief could hold, and
-  it drops the followed manifest. Linking itself still pins an Ed25519 key, so a relay without one
-  needs a link field for its manifest first.
+- **Mint key rotation uses signed key manifests.** An environment pins the relay's mint key when it
+  links, and every relay token names its signing key (`kid`). A manifest is the full list of keys to
+  trust, with a generation number, signed by a key the environment already trusts. Environments
+  fetch manifests when a token names an unknown key, once after starting, and then daily, and follow
+  each generation in order ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)). A key
+  the newest manifest leaves out stops working, the pinned key included. The relay keeps serving
+  every generation so environments that fell behind can catch up.
+- **Rotating the mint key.**
+  1. Publish a manifest with the old and new keys, signed by the old key. Builds that do not
+     support the new key's algorithm keep it and ignore it, so a post-quantum key can be published
+     before every build supports it.
+  2. Wait while environments pick it up.
+  3. Sign with the new key. This is the update deadline: builds that cannot verify it stop working.
+  4. Publish a manifest with only the new key, signed by the new key.
+- **An unknown key means "retry", not "forged".** When a token names a key the environment has not
+  discovered yet, webhooks get 503 so the relay retries with the same delivery id, and health and
+  mint requests get 500 instead of 401.
+- **A stolen mint key works until it is rotated out.** Its holder can sign tokens and manifests.
+  Rotating as above retires it, as long as the relay's origin is not also compromised. Relinking
+  is the fallback that needs nothing from the relay. Linking still pins an Ed25519 key.
 - **Explicit trust assumption & device approval.** DPoP protects an honest exchange, not a
   compromised relay signing key. Enabling `requireConnectDeviceApproval` shifts trust from the relay
   to approved DPoP key thumbprints: untrusted keys mint credentials that cannot be spent until
