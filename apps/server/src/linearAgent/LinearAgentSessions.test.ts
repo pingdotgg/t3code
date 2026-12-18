@@ -401,3 +401,148 @@ it.effect("holds every prompt to the team's rules, not only the first mention", 
     }),
   );
 });
+
+const machine = { environmentId: "env-w", label: "Workshop Mac" };
+
+/** A linked machine that can take chats, and the project it would clone. */
+const withMachine = (state: FakeState) => {
+  state.machines = [machine];
+  state.projects = [
+    {
+      id: "project-1",
+      name: "j4code",
+      folder: "/x/j4code",
+      repository: "acme/j4code",
+      hostname: "github.com",
+      remoteUrl: "https://github.com/acme/j4code.git",
+    },
+  ];
+};
+
+it.effect("sends a chat to the machine with the fewest active sessions and pins it there", () => {
+  const state = makeState();
+  withMachine(state);
+  withMachine(state);
+  return run(state, (sink) =>
+    Effect.gen(function* () {
+      const store = yield* LinearAgentStore;
+      yield* seedOrganization("org-1");
+      // Both machines are idle: the tie stays here. The next chat has a quieter machine to go to.
+      yield* sink.handle(createdEvent({ sessionId: "s-main" }));
+      yield* sink.handle(createdEvent({ sessionId: "s-remote" }));
+      yield* sink.handle(createdEvent({ sessionId: "s-tie" }));
+
+      assert.isNull((yield* store.getSession("s-main"))?.environmentId);
+      const remote = yield* store.getSession("s-remote");
+      assert.strictEqual(remote?.environmentId, "env-w");
+      assert.strictEqual(remote?.threadId, "remote-thread-s-remote");
+      assert.isNull((yield* store.getSession("s-tie"))?.environmentId);
+      assert.deepStrictEqual(
+        calls(state, "remote.launchChat").map((call) => call["sessionId"]),
+        ["s-remote"],
+      );
+      // The thread there is not linked to the issue: the other machine has no Linear access.
+      assert.deepStrictEqual(
+        calls(state, "host.linkThread").map((call) => call["threadId"]),
+        ["thread-s-main", "thread-s-tie"],
+      );
+      assert.isTrue(yield* store.isMirrored("s-remote", "linked"));
+    }),
+  );
+});
+
+it.effect("keeps a pinned session's follow-ups and stop on its own machine", () => {
+  const state = makeState();
+  withMachine(state);
+  state.interruptedRun = "run-w";
+  return run(state, (sink) =>
+    Effect.gen(function* () {
+      const store = yield* LinearAgentStore;
+      yield* seedOrganization("org-1");
+      yield* sink.handle(createdEvent({ sessionId: "s-main" }));
+      yield* sink.handle(createdEvent({ sessionId: "s-remote" }));
+      yield* sink.handle(promptedEvent("s-remote", "and add a test"));
+      assert.strictEqual(calls(state, "remote.sendMessage")[0]?.["environmentId"], "env-w");
+      assert.strictEqual(
+        calls(state, "remote.sendMessage")[0]?.["threadId"],
+        "remote-thread-s-remote",
+      );
+      assert.strictEqual(calls(state, "host.sendMessage").length, 0);
+
+      yield* sink.handle(promptedEvent("s-remote", "", "stop"));
+      assert.strictEqual(calls(state, "remote.interrupt").length, 1);
+      assert.strictEqual(calls(state, "host.interrupt").length, 0);
+      assert.strictEqual((yield* store.getSession("s-remote"))?.state, "stopped");
+    }),
+  );
+});
+
+it.effect("runs the chat here when the machine ran nothing, and says so", () => {
+  const state = makeState();
+  withMachine(state);
+  state.remoteLaunch = "nothing-ran";
+  return run(state, (sink) =>
+    Effect.gen(function* () {
+      const store = yield* LinearAgentStore;
+      yield* seedOrganization("org-1");
+      yield* sink.handle(createdEvent({ sessionId: "s-main" }));
+      yield* sink.handle(createdEvent({ sessionId: "s-remote" }));
+      const session = yield* store.getSession("s-remote");
+      assert.isNull(session?.environmentId);
+      assert.strictEqual(session?.threadId, "thread-s-remote");
+      assert.include(texts(state).join("\n"), "Running on this machine because Workshop Mac");
+    }),
+  );
+});
+
+it.effect("does not start the work twice when the outcome on the machine is unknown", () => {
+  const state = makeState();
+  withMachine(state);
+  state.remoteLaunch = "unknown";
+  return run(state, (sink) =>
+    Effect.gen(function* () {
+      const store = yield* LinearAgentStore;
+      yield* seedOrganization("org-1");
+      yield* sink.handle(createdEvent({ sessionId: "s-main" }));
+      yield* sink.handle(createdEvent({ sessionId: "s-remote" }));
+      assert.strictEqual(calls(state, "host.launchChat").length, 1);
+      assert.strictEqual((yield* store.getSession("s-remote"))?.state, "error");
+    }),
+  );
+});
+
+it.effect("tells Linear which machine could not be reached for a follow-up", () => {
+  const state = makeState();
+  withMachine(state);
+  return run(state, (sink) =>
+    Effect.gen(function* () {
+      const store = yield* LinearAgentStore;
+      yield* seedOrganization("org-1");
+      yield* sink.handle(createdEvent({ sessionId: "s-main" }));
+      yield* sink.handle(createdEvent({ sessionId: "s-remote" }));
+      state.remoteError = "Workshop Mac is unreachable; try again when it is back.";
+      yield* sink.handle(promptedEvent("s-remote", "anything new?"));
+      assert.include(texts(state).join("\n"), "Workshop Mac is unreachable");
+      // The session stays pinned and active.
+      const session = yield* store.getSession("s-remote");
+      assert.strictEqual(session?.environmentId, "env-w");
+      assert.strictEqual(session?.state, "working");
+    }),
+  );
+});
+
+it.effect("always runs a pipeline here", () => {
+  const state = makeState();
+  withMachine(state);
+  state.issue = { ...state.issue, labels: ["j4:pipeline/Review"] };
+  return run(state, (sink) =>
+    Effect.gen(function* () {
+      const store = yield* LinearAgentStore;
+      yield* seedOrganization("org-1");
+      yield* sink.handle(createdEvent({ sessionId: "s-main" }));
+      yield* sink.handle(createdEvent({ sessionId: "s-pipe" }));
+      assert.strictEqual(calls(state, "remote.launchChat").length, 0);
+      assert.isNull((yield* store.getSession("s-pipe"))?.environmentId);
+    }),
+  );
+});

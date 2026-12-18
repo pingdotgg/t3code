@@ -145,10 +145,11 @@ export function formatLinearAppInstructions(
   ];
 }
 
-/** Project and pipeline names by id, when the server could list them. */
+/** Project, pipeline and linked environment names by id, when the server could list them. */
 export interface StatusNames {
   readonly projects?: ReadonlyMap<string, string>;
   readonly pipelines?: ReadonlyMap<string, string>;
+  readonly environments?: ReadonlyMap<string, string>;
 }
 
 const routeLine = (route: LinearAgentTeamRoute, names: StatusNames) => {
@@ -251,6 +252,10 @@ export function formatStatus(
   lines.push("Routes:");
   if (status.routes.length === 0) lines.push("  none");
   for (const route of status.routes) lines.push(routeLine(route, names));
+  if (status.workerEnvironmentIds.length > 0) {
+    const machines = status.workerEnvironmentIds.map((id) => names.environments?.get(id) ?? id);
+    lines.push(`Machines that take Linear work: this machine, ${machines.join(", ")}`);
+  }
   return lines;
 }
 
@@ -495,6 +500,11 @@ const makeLinearApi = (client: RpcClientOf, http: HttpClient, baseDir: Option.Op
         Effect.map((head) => (Option.isSome(head) ? head.value.pipelines : [])),
       ),
     ).pipe(Effect.orElseSucceed(() => [])),
+    /** Linked environments by label, to name the machines that take Linear work. */
+    environments: call(client[WS_METHODS.peerLinksList]({})).pipe(
+      Effect.map((listed) => listed.links),
+      Effect.orElseSucceed(() => []),
+    ),
   };
 };
 type LinearApi = ReturnType<typeof makeLinearApi>;
@@ -778,12 +788,14 @@ const statusCommand = Command.make("status", { ...projectLocationFlags }, (flags
         status.routes.length === 0
           ? [[], []]
           : yield* Effect.all([api.projects, api.pipelines], { concurrency: 2 });
+      const environments = status.workerEnvironmentIds.length === 0 ? [] : yield* api.environments;
       yield* printLines(
         formatStatus(
           status,
           {
             projects: new Map(projects.map((project) => [project.id, project.title])),
             pipelines: new Map(pipelines.map((pipeline) => [pipeline.id, pipeline.name])),
+            environments: new Map(environments.map((link) => [link.environmentId, link.label])),
           },
           publicAccess,
         ),

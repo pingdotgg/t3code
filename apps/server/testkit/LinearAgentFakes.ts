@@ -44,6 +44,12 @@ export interface FakeState {
   createdSessionId: string;
   /** Issue links per thread, as `threadLinks` reads them. */
   links: Map<string, ReadonlyArray<LinearAgentHost.HostIssueLink>>;
+  /** The linked machines that can take a new chat now; none by default. */
+  machines: Array<{ environmentId: string; label: string }>;
+  /** What launching on a machine does: start the chat, run nothing, or lose the reply. */
+  remoteLaunch: "ok" | "nothing-ran" | "unknown";
+  /** The failure every action on a machine meets, such as an unreachable machine. */
+  remoteError: string | null;
 }
 
 const defaultIssue: LinearAgentIssue = {
@@ -79,24 +85,15 @@ export const makeState = (): FakeState => ({
   duringCreateSession: null,
   createdSessionId: "session-attached",
   links: new Map(),
+  machines: [],
+  remoteLaunch: "ok",
+  remoteError: null,
 });
 
 export const activities = (state: FakeState) =>
   state.sent.flatMap((row) =>
     row.payload.kind === "activity" ? [{ sessionId: row.sessionId, ...row.payload }] : [],
   );
-
-/** No machine takes Linear work: every chat runs here, as before linked environments could. */
-const noRemoteMachines = Layer.succeed(LinearAgentRemoteHost.LinearAgentRemoteHost, {
-  candidates: Effect.succeed([]),
-  selected: Effect.succeed([]),
-  launchChat: () => Effect.die("No machine takes Linear work."),
-  forEnvironment: () => {
-    throw new Error("No machine takes Linear work.");
-  },
-  watch: () => Stream.empty,
-  label: () => Effect.succeed(null),
-});
 
 const unused = (name: string) => () => Effect.die(`${name} is not faked`);
 
@@ -161,6 +158,59 @@ export const makeLayers = (state: FakeState) => {
     teams: unused("teams"),
   } as unknown as LinearAgentApi["Service"]);
 
+  const remoteFails = Effect.suspend(() =>
+    state.remoteError === null
+      ? Effect.void
+      : Effect.fail(new LinearAgentHost.LinearAgentHostError({ message: state.remoteError })),
+  );
+  const remoteHost = Layer.succeed(LinearAgentRemoteHost.LinearAgentRemoteHost, {
+    candidates: Effect.sync(() => state.machines),
+    selected: Effect.sync(() => state.machines.map((machine) => machine.environmentId)),
+    launchChat: (input) =>
+      Effect.suspend(() => {
+        record("remote.launchChat", { machine: input.machine.environmentId, ...input.request });
+        return state.remoteLaunch === "ok"
+          ? Effect.succeed({ threadId: `remote-thread-${input.request.sessionId}` })
+          : Effect.fail(
+              new LinearAgentRemoteHost.RemoteLaunchError({
+                message: `${input.machine.label} could not start it`,
+                outcome: state.remoteLaunch,
+              }),
+            );
+      }),
+    forEnvironment: (environmentId) => ({
+      sendMessage: (input) =>
+        remoteFails.pipe(
+          Effect.tap(() =>
+            Effect.sync(() => record("remote.sendMessage", { environmentId, ...input })),
+          ),
+        ),
+      interrupt: (threadId) =>
+        remoteFails.pipe(
+          Effect.tap(() =>
+            Effect.sync(() => record("remote.interrupt", { environmentId, threadId })),
+          ),
+          Effect.as({ runId: state.interruptedRun }),
+        ),
+      respondApproval: (input) =>
+        Effect.sync(() => record("remote.respondApproval", { environmentId, ...input })),
+      respondInput: (input) =>
+        Effect.sync(() => record("remote.respondInput", { environmentId, ...input })),
+      openUrl: (threadId) =>
+        Effect.succeed(
+          state.publicUrl === null
+            ? null
+            : `${state.publicUrl}/linked/env-1/${environmentId}/${threadId}`,
+        ),
+      readThread: (threadId) => remoteFails.pipe(Effect.as(state.threads.get(threadId) ?? null)),
+    }),
+    watch: () => Stream.empty,
+    label: (environmentId) =>
+      Effect.succeed(
+        state.machines.find((machine) => machine.environmentId === environmentId)?.label ?? null,
+      ),
+  });
+
   const failIfBroken = Effect.suspend(() =>
     state.launchError === null
       ? Effect.void
@@ -224,7 +274,7 @@ export const makeLayers = (state: FakeState) => {
 
   return {
     /** Everything the handler and the mirror need, over a fresh in-memory database. */
-    base: Layer.mergeAll(outbox, oauth, api, host, noRemoteMachines).pipe(
+    base: Layer.mergeAll(outbox, oauth, api, host, remoteHost).pipe(
       Layer.provideMerge(LinearAgentStore.layer),
       Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
     ),

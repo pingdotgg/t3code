@@ -357,7 +357,10 @@ const make = Effect.gen(function* () {
     if (session.origin === "test") return yield* here();
     const machines = yield* remote.candidates;
     if (machines.length === 0) return yield* here();
-    const machine = pickMachine({ machines, counts: yield* store.activeSessionCounts });
+    const machine = pickMachine({
+      machines,
+      counts: yield* store.activeSessionCounts(session.sessionId),
+    });
     if (machine === null) return yield* here();
     const project = (yield* host.listProjects).find(
       (candidate) => candidate.id === request.projectId,

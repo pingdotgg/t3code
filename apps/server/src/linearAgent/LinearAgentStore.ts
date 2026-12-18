@@ -297,8 +297,13 @@ export class LinearAgentStore extends Context.Service<
     readonly listChatSessions: (threadId: string) => Effect.Effect<ReadonlyArray<SessionRow>>;
 
     readonly insertSession: (session: SessionRow) => Effect.Effect<boolean>;
-    /** Active chat and pipeline sessions per environment id; this machine is the null key. */
-    readonly activeSessionCounts: Effect.Effect<ReadonlyMap<string | null, number>>;
+    /**
+     * Active chat and pipeline sessions per environment id; this machine is the null key. The
+     * session being placed is active already, so it is left out of its own count.
+     */
+    readonly activeSessionCounts: (
+      exceptSessionId: string,
+    ) => Effect.Effect<ReadonlyMap<string | null, number>>;
     readonly getSession: (sessionId: string) => Effect.Effect<SessionRow | null>;
     readonly findByThread: (threadId: string) => Effect.Effect<SessionRow | null>;
     readonly findByRun: (runId: string) => Effect.Effect<SessionRow | null>;
@@ -656,12 +661,16 @@ const make = Effect.gen(function* () {
     if (rows.length > 0) yield* notifySessionsChanged;
     return rows.length > 0;
   });
-  const activeSessionCounts: LinearAgentStore["Service"]["activeSessionCounts"] = run(
-    sql<{ readonly environment_id: string | null; readonly count: number }>`
+  const activeSessionCounts: LinearAgentStore["Service"]["activeSessionCounts"] = (
+    exceptSessionId,
+  ) =>
+    run(
+      sql<{ readonly environment_id: string | null; readonly count: number }>`
       SELECT environment_id, COUNT(*) AS count FROM linear_agent_sessions
-      WHERE state IN ('working', 'awaiting-input') GROUP BY environment_id
+      WHERE state IN ('working', 'awaiting-input') AND session_id != ${exceptSessionId}
+      GROUP BY environment_id
     `,
-  ).pipe(Effect.map((rows) => new Map(rows.map((row) => [row.environment_id, row.count]))));
+    ).pipe(Effect.map((rows) => new Map(rows.map((row) => [row.environment_id, row.count]))));
   const getSession: LinearAgentStore["Service"]["getSession"] = Effect.fn(
     "LinearAgentStore.getSession",
   )(function* (sessionId) {
