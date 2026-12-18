@@ -18,6 +18,8 @@ const POPOVER_RESET =
   "all:initial;margin:0;padding:0;border:0;background:transparent;overflow:visible;inset:auto;animation:none;transition:none;";
 
 /** Draw in guest coordinates; Chromium's native cursor ignores webview CSS placement/scale. Hide it to avoid duplicates. */
+const MODIFIER_KEYS = new Set(["Meta", "Control", "Alt", "Shift"]);
+
 export function installRecordingCursor(
   document: Document,
   window: Window,
@@ -212,7 +214,9 @@ export function installRecordingCursor(
     heldKeyCode = event.code || event.key;
   };
   const keyUp = (event: KeyboardEvent) => {
-    if (!options.showKeyPresses || heldKeyCode !== (event.code || event.key)) return;
+    if (!options.showKeyPresses || heldKeyCode === null) return;
+    // macOS never sends keyup for a key pressed with Command, so a modifier release ends it too.
+    if (heldKeyCode !== (event.code || event.key) && !MODIFIER_KEYS.has(event.key)) return;
     heldKeyCode = null;
     emit({
       type: "key",
