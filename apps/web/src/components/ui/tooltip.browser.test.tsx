@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
@@ -196,6 +197,43 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
   await expect.element(label).toBeVisible();
   await vi.waitFor(() => expect(document.getAnimations()).toEqual([]));
   expect(popup.getBoundingClientRect().left).toBeCloseTo(popupLeft, 0);
+});
+
+it("fades a shared tooltip in place when pressing its trigger removes the trigger", async () => {
+  function RemovedOnPress() {
+    const [saved, setSaved] = useState(false);
+    return (
+      <SharedTooltipProvider>
+        <div className="p-40">
+          {saved ? null : (
+            <SharedTooltipTrigger
+              label="Save citation"
+              render={<button type="button" onClick={() => setSaved(true)} />}
+            >
+              Save
+            </SharedTooltipTrigger>
+          )}
+        </div>
+      </SharedTooltipProvider>
+    );
+  }
+  await using screen = await render(<RemovedOnPress />);
+
+  const trigger = screen.getByRole("button", { name: "Save" });
+  await userEvent.hover(trigger);
+  const label = page.getByText("Save citation");
+  await expect.element(label).toBeVisible();
+  const positioner = label.element().closest<HTMLElement>('[data-slot="tooltip-positioner"]')!;
+  const placement = () =>
+    `${positioner.style.top} ${positioner.style.left} ${positioner.style.transform}`;
+  const placements = [placement()];
+  const observer = new MutationObserver(() => placements.push(placement()));
+  observer.observe(positioner, { attributes: true, attributeFilter: ["style"] });
+
+  await userEvent.click(trigger);
+  await expect.element(label).not.toBeInTheDocument();
+  observer.disconnect();
+  expect(new Set(placements)).toEqual(new Set([placements[0]]));
 });
 
 it("shows a disabled-reason tooltip on a disabled trigger that opts in", async () => {
