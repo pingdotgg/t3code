@@ -30,6 +30,7 @@ import {
   useLinearAgentWorkspaceActions,
   WorkspaceActions,
 } from "./linearAgentShared";
+import { LinearAgentMachines } from "./LinearAgentMachines";
 import { openLinearAgentWizard } from "./linearAgentWizardStore";
 
 const CHIP_VARIANT: Record<LinearAgentChipTone, "outline" | "success" | "warning" | "error"> = {
@@ -276,6 +277,7 @@ function LinearAgentBlock({
               ))}
             </ul>
           ) : null}
+          <LinearAgentMachines environmentId={environmentId} status={status} disabled={locked} />
         </fieldset>
       ) : null}
       {failure ? <p className="text-xs text-destructive">{failure}</p> : null}

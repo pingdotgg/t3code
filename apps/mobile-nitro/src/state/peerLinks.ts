@@ -156,3 +156,10 @@ export async function mintPairingCodeOn(
     ? Result.succeed(result.value)
     : Result.fail(squashAtomCommandFailure(result));
 }
+
+/** Whether `environmentId` offers links to other environments at all. */
+export function useOffersLinkedEnvironments(environmentId: EnvironmentId): boolean {
+  return useAtomValue(environmentServerConfigsAtom, (configs) =>
+    offersLinkedEnvironments(configs.get(environmentId)),
+  );
+}

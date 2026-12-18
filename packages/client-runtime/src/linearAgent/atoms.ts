@@ -22,6 +22,8 @@ export interface LinearAgentSessionIndex {
   readonly byPipelineRunId: ReadonlyMap<PipelineRunId, LinearAgentSessionLink>;
   /** `liveThreadIssueKey` of every session that has not ended: those threads are already mirrored. */
   readonly liveThreadIssues: ReadonlySet<string>;
+  /** Sessions whose chat runs on a linked environment, as the stream lists them. */
+  readonly remote: ReadonlyArray<LinearAgentSessionLink>;
 }
 
 export const liveThreadIssueKey = (threadId: string, issueIdentifier: string) =>
@@ -49,7 +51,12 @@ export function indexLinearAgentSessions(
         byPipelineRunId.set(link.pipelineRunId, link);
     }
   }
-  return { byThreadId, byPipelineRunId, liveThreadIssues };
+  return {
+    byThreadId,
+    byPipelineRunId,
+    liveThreadIssues,
+    remote: sessions.filter((link) => link.environmentId !== null),
+  };
 }
 
 /**

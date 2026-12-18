@@ -32,6 +32,7 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { RUNTIME_MODE_CHOICES } from "../../threads/thread-settings-options";
 import type { SettingsTarget } from "../settings-environment-filter";
 import { SelectRow } from "../SettingsScheduledTasksRouteScreen";
+import { LinearAgentMachines } from "./LinearAgentMachines";
 import { LinearProjectDefaults } from "./LinearProjectDefaults";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -195,6 +196,7 @@ function LinearAgentBlock(props: {
           />
         ))}
       </SettingsSection>
+      <LinearAgentMachines environmentId={environmentId} status={status} locked={locked} />
       {status.installs
         .filter((install) => install.status === "connected")
         .map((install) => (
