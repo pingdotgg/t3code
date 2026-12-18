@@ -21,7 +21,7 @@ export const TANSTACK_SOURCE_HOST = "source.tanstack.com";
 const CHANGE_REQUEST_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
 const ISSUE_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
-const REPOSITORY_PAGE_PATH = /^\/(@[^/@]+\/[^/]+)\/(?:tree|blob)\/[^/]/u;
+const REPOSITORY_PAGE_PATH = /^\/(@[^/@]+\/[^/]+)\/(?:tree|blob|pull|issues|commit)\/[^/]/u;
 const CHECKOUT_COMMAND = /^src\s+pr\s+checkout\s+(.+)$/iu;
 
 const KIND = SourceControlProviderKind.make("tanstack-source");
