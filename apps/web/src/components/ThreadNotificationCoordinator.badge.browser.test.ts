@@ -105,7 +105,7 @@ import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
-const noRequestsAtom = Atom.make(new Map());
+const noRequestsAtom = Atom.make<ReadonlyMap<string, "approval" | "user_input">>(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 const projectsAtom = Atom.make(
   ["project", "other"].map((id) => ({
@@ -231,6 +231,7 @@ function setup() {
   useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
   stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
   registry.set(environmentIdsAtom, ["one", "two"]);
+  registry.set(noRequestsAtom, new Map());
   state.shells.set("one", shell());
   state.shells.set("two", shell());
   focused = false;
@@ -270,6 +271,22 @@ function setup() {
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
+
+it("notifies for a request added while a cursor-only snapshot keeps the thread list", async () => {
+  await using app = setup();
+  const initial = shell();
+  app.setEnvironmentIds(["one"]);
+  state.shells.set("one", initial);
+  app.start();
+
+  state.shells.set("one", {
+    ...initial,
+    snapshot: Option.map(initial.snapshot, (value) => ({ ...value, snapshotSequence: 1 })),
+  });
+  registry.set(noRequestsAtom, new Map([["thread", "approval"]]));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.title).toBe("Approval needed");
+});
 
 it.each(["hasPendingApprovals"] as const)(
   "badges %s and clears when notifications are disabled",

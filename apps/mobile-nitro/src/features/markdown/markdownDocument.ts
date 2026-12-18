@@ -48,7 +48,8 @@ export function joinLinksJson(first: string, second: string): string {
   if (second === "") return first;
   return `${first.slice(0, -1)},${second.slice(1)}`;
 }
-const SCHEME = /^[a-z][a-z\d+.-]*:/i;
+// A digit after the colon is a line (`Makefile:3`), not a scheme; drive paths (`C:/`) stay out.
+const SCHEME = /^[a-z][a-z\d+.-]*:(?!\d)/i;
 const MAX_CACHED = 256;
 
 /** Memoizes by markdown string: rows rebind the same messages as they scroll. */
@@ -653,6 +654,21 @@ function splitParagraphLineImages(
 }
 
 const mediaScanSource = cached(maskMultilineCodeSpans);
+
+export function markdownWithReadOnlyTasks(markdown: string): string {
+  if (!/\[[ xX]\]/.test(markdown)) return markdown;
+  let result = "";
+  let cursor = 0;
+  visitMarkdownLines(mediaScanSource(markdown), (line, start, code) => {
+    if (code) return;
+    const task = /^(?:[ \t>]*(?:[-+*]|\d{1,9}[.)])[ \t])+[ \t]*\[([ xX])\](?=\s|$)/.exec(line);
+    if (!task) return;
+    const end = start + task[0].length;
+    result += markdown.slice(cursor, end - 3) + (task[1] === " " ? "☐" : "☑");
+    cursor = end;
+  });
+  return result + markdown.slice(cursor);
+}
 
 /**
  * The document split around block & trailing images outside code, the ones apps/mobile draws
