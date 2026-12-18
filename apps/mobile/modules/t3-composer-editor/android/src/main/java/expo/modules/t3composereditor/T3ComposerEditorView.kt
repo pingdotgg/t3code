@@ -321,6 +321,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
         View.NO_ID
       } else {
         ViewCompat.addAccessibilityAction(editor, placeholderHint) { _, _ ->
+          if (editor.readOnly || !editor.text.isNullOrEmpty()) return@addAccessibilityAction false
           onComposerPlaceholderHintPress(emptyMap<String, Any>())
           true
         }
@@ -760,6 +761,8 @@ internal class SelectionAwareEditText(
 
   /** Whether ([x], [y]) falls on the hint pill that ends a wrapped placeholder, padded to 48 dp. */
   fun hintPillContains(x: Float, y: Float): Boolean {
+    // Using the suggestion is input too; a read-only editor's pill is part of the placeholder.
+    if (readOnly) return false
     val layout = wrappedHintLayout() ?: return false
     val pillStart = layout.text.length - placeholderHint.length
     val line = layout.getLineForOffset(pillStart)

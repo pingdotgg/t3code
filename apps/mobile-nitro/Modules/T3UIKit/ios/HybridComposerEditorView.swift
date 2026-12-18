@@ -609,7 +609,8 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
       // VoiceOver cannot aim a tap at the pill, so the hint is also an action.
       textView.accessibilityCustomActions = [
         UIAccessibilityCustomAction(name: placeholderHint) { [weak self] _ in
-          self?.onPlaceholderHintPress?.callAndForget()
+          guard let self, self.value.isEmpty else { return false }
+          self.onPlaceholderHintPress?.callAndForget()
           return true
         },
       ]

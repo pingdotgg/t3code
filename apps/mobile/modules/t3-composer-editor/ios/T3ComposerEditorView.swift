@@ -877,7 +877,8 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       // VoiceOver cannot aim a tap at the pill, so the hint is also an action.
       textView.accessibilityCustomActions = [
         UIAccessibilityCustomAction(name: placeholderHint) { [weak self] _ in
-          self?.onComposerPlaceholderHintPress()
+          guard let self, !self.isReadOnly, self.value.isEmpty else { return false }
+          self.onComposerPlaceholderHintPress()
           return true
         },
       ]
@@ -933,6 +934,8 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   func setReadOnly(_ readOnly: Bool) {
     isReadOnly = readOnly
     textView.isReadOnly = readOnly
+    // Using the suggestion is input too; a read-only editor's pill is part of the placeholder.
+    placeholderLabel.isUserInteractionEnabled = !readOnly
   }
 
   func setScrollEnabled(_ scrollEnabled: Bool) {

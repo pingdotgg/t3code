@@ -67,6 +67,7 @@ private constructor(
           View.NO_ID
         } else {
           ViewCompat.addAccessibilityAction(editor, value) { _, _ ->
+            if (!editor.text.isNullOrEmpty()) return@addAccessibilityAction false
             onPlaceholderHintPress?.callAndForget()
             true
           }
