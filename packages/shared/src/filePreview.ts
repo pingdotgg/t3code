@@ -216,7 +216,10 @@ export function filePreviewEncoding(bytes: Uint8Array) {
   }
   // Binary fields can be valid UTF-8. Allow ordinary whitespace and occasional controls in logs.
   let controls = 0;
-  for (const byte of sample) {
+  for (let i = 0; i < sample.length; i++) {
+    const byte = sample[i]!;
+    // Terminal logs often color each word with an ANSI escape sequence.
+    if (byte === 0x1b && (sample[i + 1] === 0x5b || sample[i + 1] === 0x5d)) continue;
     if (isControlByte(byte)) controls++;
   }
   return controls * 10 > sample.length ? "binary" : "utf-8";

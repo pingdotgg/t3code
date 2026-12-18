@@ -114,7 +114,9 @@ async function* textChunks(
   parts.length = 0;
   const detected = filePreviewEncoding(prefix);
   if (detected === "binary") throw new PreviewError({ code: "text-binary" });
-  const decoder = detected === "utf-8" ? null : new TextDecoder(detected, { fatal: true });
+  // Keep the BOM here. The first page and Copy each strip it when reading the index.
+  const decoder =
+    detected === "utf-8" ? null : new TextDecoder(detected, { fatal: true, ignoreBOM: true });
   const encoder = new TextEncoder();
   let chunk = prefix;
   while (true) {
@@ -210,7 +212,6 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       prefix = undefined;
       if (next.done) break;
       const value = next.value;
-      if (size + value.length > limit) throw new PreviewError({ code: "document-too-large" });
       chunks.push({ start: size, blob: new Blob([value]) });
       await checkEncoding(value);
       for (let i = 0; i < value.length; i++) {

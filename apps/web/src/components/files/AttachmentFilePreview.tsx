@@ -466,7 +466,7 @@ export function AttachmentFilePreview(props: {
         isLocalFile={isLocalFile}
       />
     </Suspense>
-  ) : kind === "pdf" || kind === "html" ? (
+  ) : kind === "pdf" || (kind === "html" && rendered) ? (
     <BrowserDocumentFrame
       src={url}
       title={props.name}

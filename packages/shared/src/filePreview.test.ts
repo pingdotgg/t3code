@@ -387,6 +387,10 @@ describe("attachment preview classification", () => {
       expect(decodeFilePreviewText(new Uint8Array(bytes)).text).toBe(text);
     }
   });
+  it("keeps ANSI color sequences in UTF-8 logs", () => {
+    const log = "\x1b[31mFAIL\x1b[0m\n".repeat(50);
+    expect(decodeFilePreviewText(new TextEncoder().encode(log)).text).toBe(log);
+  });
   it("still prefers UTF-8 when the bytes are valid UTF-8", () => {
     expect(decodeFilePreviewText(new TextEncoder().encode("// 中文注释\n")).text).toBe(
       "// 中文注释\n",

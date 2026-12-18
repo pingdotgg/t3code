@@ -88,12 +88,10 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
 });
 
 it("indexes UTF-16 CSV rows across split code units and checks the original download size", async () => {
-  const bytes = new TextEncoder().encode("name,value\n" + "a,b\n".repeat(80));
-  const utf16 = new Uint8Array(2 + bytes.length * 2);
-  utf16.set([0xfe, 0xff]);
-  bytes.forEach((byte, i) => {
-    utf16[3 + i * 2] = byte;
-  });
+  const text = "\uFEFF\uFEFFname,value\n" + "中文,内容\n".repeat(80);
+  const utf16 = new Uint8Array(text.length * 2);
+  const view = new DataView(utf16.buffer);
+  for (let i = 0; i < text.length; i++) view.setUint16(i * 2, text.charCodeAt(i));
   const body = new ReadableStream({
     start(controller) {
       controller.enqueue(utf16.subarray(0, 1));
@@ -108,8 +106,8 @@ it("indexes UTF-16 CSV rows across split code units and checks the original down
   );
   try {
     const page = await openWorker({ src: "/utf16.csv", delimiter: "," });
-    expect((await page(0))[0]).toEqual(["name", "value"]);
-    expect((await page(2)).at(-1)).toEqual(["a", "b"]);
+    expect((await page(0))[0]).toEqual(["\uFEFFname", "value"]);
+    expect((await page(2)).at(-1)).toEqual(["中文", "内容"]);
   } finally {
     vi.unstubAllGlobals();
   }
