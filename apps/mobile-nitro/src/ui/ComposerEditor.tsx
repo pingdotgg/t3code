@@ -105,6 +105,8 @@ export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "s
   readonly placeholder: string;
   /** Follows the placeholder, dimmed; the placeholder then wraps to show whole. */
   readonly placeholderHint?: string | undefined;
+  /** The hint was tapped. The tap does not focus the editor. */
+  readonly onPlaceholderHintPress?: () => void;
   readonly textColor: string;
   readonly placeholderColor: string;
   readonly fontSize: number;
@@ -165,6 +167,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
     );
     view.setOnPasteText((text, state) => handlers.current.onPasteText?.(text, state));
     view.setOnChipPress((source, start, end) => handlers.current.onChipPress?.(source, start, end));
+    view.setOnPlaceholderHintPress(() => handlers.current.onPlaceholderHintPress?.());
     view.setOnContentSizeChange((width, height, viewWidth) =>
       handlers.current.onContentSizeChange?.(width, height, viewWidth),
     );
@@ -189,6 +192,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       view.setOnPasteImages(undefined);
       view.setOnPasteText(undefined);
       view.setOnChipPress(undefined);
+      view.setOnPlaceholderHintPress(undefined);
       view.setOnContentSizeChange(undefined);
     };
   });

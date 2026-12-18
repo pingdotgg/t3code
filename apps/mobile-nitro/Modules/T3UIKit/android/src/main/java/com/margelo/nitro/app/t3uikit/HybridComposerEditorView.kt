@@ -21,6 +21,7 @@ import android.text.TextWatcher
 import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -59,7 +60,19 @@ private constructor(
       if (field == value) return
       field = value
       applyPlaceholder()
+      // A screen reader cannot aim a tap at the pill, so the hint is also an accessibility action.
+      if (hintActionId != View.NO_ID) ViewCompat.removeAccessibilityAction(editor, hintActionId)
+      hintActionId =
+        if (value.isEmpty()) {
+          View.NO_ID
+        } else {
+          ViewCompat.addAccessibilityAction(editor, value) { _, _ ->
+            onPlaceholderHintPress?.callAndForget()
+            true
+          }
+        }
     }
+  private var hintActionId = View.NO_ID
 
   // A hinted placeholder is an offer the user can take: it shows whole, and an empty draft reports
   // its size, so the composer grows to fit it.
@@ -88,6 +101,31 @@ private constructor(
       .setLineSpacing(editor.lineSpacingExtra, editor.lineSpacingMultiplier)
       .setIncludePad(editor.includeFontPadding)
       .build()
+  }
+
+  /** Whether ([x], [y]) falls on the hint pill that ends a hinted placeholder, padded to 48 dp. */
+  private fun hintPillContains(x: Float, y: Float): Boolean {
+    val layout = wrappedHintLayout() ?: return false
+    val pillStart = layout.text.length - placeholderHint.length
+    val line = layout.getLineForOffset(pillStart)
+    val start = layout.getPrimaryHorizontal(pillStart)
+    val end = layout.getPrimaryHorizontal(layout.text.length)
+    val pill =
+      RectF(minOf(start, end), layout.getLineTop(line).toFloat(), maxOf(start, end), layout.getLineBottom(line).toFloat())
+    val target = 48 * editor.resources.displayMetrics.density
+    pill.inset(minOf(0f, (pill.width() - target) / 2), minOf(0f, (pill.height() - target) / 2))
+    // TextView offsets a short hint by its vertical gravity.
+    val box = editor.height - editor.extendedPaddingTop - editor.extendedPaddingBottom
+    val gravityOffset =
+      when (editor.gravity and Gravity.VERTICAL_GRAVITY_MASK) {
+        Gravity.CENTER_VERTICAL -> (box - layout.height) / 2
+        Gravity.BOTTOM -> box - layout.height
+        else -> 0
+      }.coerceAtLeast(0)
+    return pill.contains(
+      x + editor.scrollX - editor.compoundPaddingLeft,
+      y + editor.scrollY - editor.extendedPaddingTop - gravityOffset,
+    )
   }
 
   override var textColor: String = ""
@@ -176,6 +214,7 @@ private constructor(
   private var onPasteImages: Callback<(urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>? = null
   private var onPasteText: Callback<(text: String, state: ComposerEditorState) -> Unit>? = null
   private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
+  private var onPlaceholderHintPress: Callback<() -> Unit>? = null
   private var onContentSizeChange: Callback<(width: Double, height: Double, viewWidth: Double) -> Unit>? = null
   private var lastHeight = -1.0
   private var lastLineWidth = -1.0
@@ -190,6 +229,20 @@ private constructor(
     editor.onSelection = { onSelectionChange?.callAndForget(readDocument()) }
     editor.onChipTapped = { chip ->
       onChipPress?.callAndForget(chip.source, chip.start.toDouble(), chip.end.toDouble())
+    }
+    // A touch that starts on the hint pill uses the offer, and the editor never sees it, so it
+    // stays unfocused.
+    var pressingHint = false
+    editor.setOnTouchListener { _, event ->
+      if (event.actionMasked == MotionEvent.ACTION_DOWN) pressingHint = hintPillContains(event.x, event.y)
+      if (!pressingHint) return@setOnTouchListener false
+      if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+        pressingHint = false
+        if (event.actionMasked == MotionEvent.ACTION_UP && hintPillContains(event.x, event.y)) {
+          onPlaceholderHintPress?.callAndForget()
+        }
+      }
+      true
     }
     editor.onLargeTextPaste = { pastedText ->
       onPasteText?.callAndForget(pastedText, readDocument())
@@ -351,6 +404,10 @@ private constructor(
     listener: Callback<(source: String, start: Double, end: Double) -> Unit>?,
   ) {
     onChipPress = listener
+  }
+
+  override fun setOnPlaceholderHintPress(listener: Callback<() -> Unit>?) {
+    onPlaceholderHintPress = listener
   }
 
   override fun setOnContentSizeChange(

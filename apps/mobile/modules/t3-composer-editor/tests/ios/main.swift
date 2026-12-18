@@ -11,6 +11,7 @@ func check(_ passed: Bool, _ message: String) {
 extension T3ComposerEditorView {
   var editor: UITextView { textView }
   var text: String { textView.serializedText() }
+  var placeholderView: UILabel { placeholderLabel }
   func chip(at location: Int) -> NSTextAttachment? {
     textView.textStorage.attribute(.attachment, at: location, effectiveRange: nil) as? NSTextAttachment
   }
@@ -200,6 +201,25 @@ do {
   check(view.chip(at: 3) === restored, "The parent's echo of the restored chip rebuilt the text and dropped Redo")
   view.editor.undoManager?.redo()
   check(view.text == "hi ok", "Redo did not cut again: \(view.text)")
+}
+
+do {
+  let view = T3ComposerEditorView()
+  view.frame = CGRect(x: 0, y: 0, width: 320, height: 88)
+  view.setPlaceholder("Run the full test suite again and fix whatever still fails")
+  view.setPlaceholderHint("Tap to use")
+  view.setControlledDocumentJson(document("", revision: 0))
+  view.layoutIfNeeded()
+  let label = view.placeholderView
+  let lastLine = label.convert(CGPoint(x: 0, y: label.bounds.maxY - 4), to: view)
+  let pill = (0..<Int(view.bounds.width)).reversed().lazy
+    .map { CGPoint(x: CGFloat($0), y: lastLine.y) }
+    .first { view.hitTest($0, with: nil) === label }
+  check(pill != nil, "A tap on the hint pill must go to the placeholder, not the editor")
+  check(view.hitTest(CGPoint(x: 4, y: 4), with: nil) !== label, "A tap on the placeholder text must still focus the editor")
+  view.setControlledDocumentJson(document("draft", revision: 0))
+  view.layoutIfNeeded()
+  check(view.hitTest(pill!, with: nil) !== label, "A hidden placeholder must not take taps")
 }
 
 print("composer editor tests passed")
