@@ -12,6 +12,8 @@ import {
   type EnvironmentId,
   type ProjectIconOverride,
   type ProjectId,
+  type ScheduledTask,
+  type ScheduledTaskUpsertSchedule,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
@@ -20,6 +22,7 @@ import { T, useGT } from "gt-react";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
+  BrainIcon,
   CalendarClockIcon,
   CheckIcon,
   FilePlus2Icon,
@@ -30,7 +33,9 @@ import {
   LayersIcon,
   MoreHorizontalIcon,
   PaletteIcon,
+  PauseIcon,
   PencilIcon,
+  PlayIcon,
   PlusIcon,
   SaveIcon,
   SearchIcon,
@@ -71,7 +76,27 @@ const ProjectIconPickerDialog = lazy(() =>
 
 const STUDIO_INSTRUCTIONS_PATH = "INSTRUCTIONS.md";
 const STUDIO_FILES_DIR = "files";
+const STUDIO_MEMORY_DIR = "memory";
 const MAX_UPLOAD_BYTES = 1_000_000;
+
+type InlineScheduleCadence = "daily" | "weekdays" | "weekly" | "hourly";
+
+function buildInlineSchedule(
+  cadence: InlineScheduleCadence,
+  timeOfDay: string,
+): ScheduledTaskUpsertSchedule {
+  const safeTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(timeOfDay) ? timeOfDay : "09:00";
+  switch (cadence) {
+    case "hourly":
+      return { type: "interval", everyMs: 60 * 60 * 1000 };
+    case "weekdays":
+      return { type: "fixed_time", timeOfDay: safeTime, weekdays: [1, 2, 3, 4, 5] };
+    case "weekly":
+      return { type: "fixed_time", timeOfDay: safeTime, weekdays: [1] };
+    case "daily":
+      return { type: "fixed_time", timeOfDay: safeTime };
+  }
+}
 
 function sanitizeNoteFileName(raw: string): string {
   const trimmed = raw.trim().replace(/[/\\]+/g, "-");
@@ -117,6 +142,12 @@ export function StudioContextPanel({
   });
   const filesResult = useAtomValue(filesDirAtom);
 
+  const memoryDirAtom = projectEnvironment.listEntries({
+    environmentId,
+    input: { cwd: workspaceRoot, directoryPath: STUDIO_MEMORY_DIR },
+  });
+  const memoryResult = useAtomValue(memoryDirAtom);
+
   const rootEntriesAtom = projectEnvironment.listEntries({
     environmentId,
     input: { cwd: workspaceRoot, directoryPath: "" },
@@ -130,6 +161,13 @@ export function StudioContextPanel({
   const writeFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
   const updateProject = useAtomCommand(projectEnvironment.update);
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
+  const upsertScheduledTask = useAtomCommand(serverEnvironment.upsertScheduledTask, {
+    reportFailure: false,
+  });
+  const setScheduledTaskEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled);
+  const runScheduledTaskNow = useAtomCommand(serverEnvironment.runScheduledTaskNow, {
+    reportFailure: false,
+  });
 
   const loadedInstructions = AsyncResult.match(instructionsResult, {
     onInitial: () => "",
@@ -157,12 +195,25 @@ export function StudioContextPanel({
   const [folderPathDraft, setFolderPathDraft] = useState("");
   const [deletingStudio, setDeletingStudio] = useState(false);
 
+  const [addingMemory, setAddingMemory] = useState(false);
+  const [newMemoryName, setNewMemoryName] = useState("");
+  const [savingMemory, setSavingMemory] = useState(false);
+
+  const [addingSchedule, setAddingSchedule] = useState(false);
+  const [scheduleTitle, setScheduleTitle] = useState("");
+  const [schedulePrompt, setSchedulePrompt] = useState("");
+  const [scheduleCadence, setScheduleCadence] = useState<InlineScheduleCadence>("daily");
+  const [scheduleTime, setScheduleTime] = useState("09:00");
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [runningScheduleId, setRunningScheduleId] = useState<string | null>(null);
+
   const instructionsValue = draftInstructions ?? loadedInstructions;
   const instructionsDirty =
     draftInstructions !== null && draftInstructions.trim() !== loadedInstructions.trim();
 
   const refreshStudioFiles = () => {
     appAtomRegistry.refresh(filesDirAtom);
+    appAtomRegistry.refresh(memoryDirAtom);
     appAtomRegistry.refresh(rootEntriesAtom);
   };
 
@@ -457,6 +508,134 @@ export function StudioContextPanel({
     onFailure: () => [],
     onSuccess: ({ value }) => value.entries.filter((entry) => entry.kind === "file"),
   });
+
+  const memoryFiles = AsyncResult.match(memoryResult, {
+    onInitial: () => [],
+    onFailure: () => [],
+    onSuccess: ({ value }) => value.entries.filter((entry) => entry.kind === "file"),
+  });
+
+  const createMemoryFile = async () => {
+    if (!studio || savingMemory) return;
+    const fileName = sanitizeNoteFileName(newMemoryName);
+    if (!fileName) return;
+    const relativePath = `${STUDIO_MEMORY_DIR}/${fileName}`;
+    setSavingMemory(true);
+    const result = await writeFile({
+      environmentId,
+      input: {
+        cwd: studio.workspaceRoot,
+        relativePath,
+        contents: `# ${fileName.replace(/\.[^.]+$/, "")}\n\n`,
+      },
+    });
+    setSavingMemory(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not create memory file`,
+            description: plainErrorSentence(squashAtomCommandFailure(result)),
+          }),
+        );
+      }
+      return;
+    }
+    setNewMemoryName("");
+    setAddingMemory(false);
+    appAtomRegistry.refresh(memoryDirAtom);
+    useRightPanelStore.getState().openFile(threadRef, relativePath);
+  };
+
+  const defaultScheduleModel =
+    allThreads.find(
+      (thread) => thread.environmentId === environmentId && thread.id === threadRef.threadId,
+    )?.modelSelection ??
+    studio?.defaultModelSelection ??
+    null;
+
+  const createInlineSchedule = async () => {
+    if (!studio || savingSchedule || !defaultScheduleModel) return;
+    const title = scheduleTitle.trim();
+    const prompt = schedulePrompt.trim();
+    if (!title || !prompt) return;
+    setSavingSchedule(true);
+    const result = await upsertScheduledTask({
+      environmentId,
+      input: {
+        title,
+        prompt,
+        enabled: true,
+        schedule: buildInlineSchedule(scheduleCadence, scheduleTime),
+        projectId: studio.id,
+        threadMode: "new_thread",
+        workspaceStrategy: { type: "root" },
+        modelSelection: defaultScheduleModel,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+      },
+    });
+    setSavingSchedule(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not create scheduled task`,
+            description: plainErrorSentence(squashAtomCommandFailure(result)),
+          }),
+        );
+      }
+      return;
+    }
+    setScheduleTitle("");
+    setSchedulePrompt("");
+    setAddingSchedule(false);
+    toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title: gt`Scheduled task created`,
+      }),
+    );
+  };
+
+  const handleToggleSchedule = (task: ScheduledTask) => {
+    void setScheduledTaskEnabled({
+      environmentId,
+      input: { id: task.id, enabled: !task.enabled },
+    });
+  };
+
+  const handleRunScheduleNow = async (task: ScheduledTask) => {
+    if (runningScheduleId !== null) return;
+    setRunningScheduleId(task.id);
+    const result = await runScheduledTaskNow({
+      environmentId,
+      input: { id: task.id },
+    });
+    setRunningScheduleId(null);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not run scheduled task`,
+            description: plainErrorSentence(squashAtomCommandFailure(result)),
+          }),
+        );
+      }
+      return;
+    }
+    toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title: gt`Started ${{ title: task.title }}`,
+      }),
+    );
+  };
 
   const rootDocs = AsyncResult.match(rootEntriesResult, {
     onInitial: () => [],
@@ -938,48 +1117,254 @@ export function StudioContextPanel({
             />
           </section>
 
-          {/* Quiet Scheduled tasks section */}
+          {/* Self-updating Studio Memory */}
+          <section className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h3 className="text-xs font-medium text-muted-foreground">
+                <T>Memory</T>
+              </h3>
+              <button
+                type="button"
+                aria-label={gt`Add memory file`}
+                onClick={() => setAddingMemory((value) => !value)}
+                className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <PlusIcon className="size-3.5" />
+              </button>
+            </div>
+
+            {addingMemory ? (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void createMemoryFile();
+                }}
+                className="flex items-center gap-1.5 rounded-xl bg-muted/45 px-2.5 py-1.5"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  placeholder={gt`e.g. preferences.md or decisions.md`}
+                  value={newMemoryName}
+                  onChange={(event) => setNewMemoryName(event.target.value)}
+                  className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                />
+                <Button
+                  type="submit"
+                  size="xs"
+                  disabled={savingMemory || newMemoryName.trim().length === 0}
+                >
+                  <T>Add</T>
+                </Button>
+                <button
+                  type="button"
+                  aria-label={gt`Cancel`}
+                  onClick={() => {
+                    setAddingMemory(false);
+                    setNewMemoryName("");
+                  }}
+                  className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
+                >
+                  <XIcon className="size-3.5" />
+                </button>
+              </form>
+            ) : null}
+
+            {memoryFiles.length > 0 ? (
+              <div className="flex flex-col gap-0.5">
+                {memoryFiles.map((entry) => (
+                  <button
+                    key={entry.path}
+                    type="button"
+                    onClick={() => useRightPanelStore.getState().openFile(threadRef, entry.path)}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/50"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-2.5">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-guest/12 text-guest">
+                        <BrainIcon className="size-3.5" />
+                      </span>
+                      <span className="truncate text-sm text-foreground">
+                        {entry.path.replace(/^memory\//, "")}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="px-1 text-xs text-muted-foreground/80">
+                <T>
+                  Studio threads automatically save durable learnings here so future threads inherit
+                  them.
+                </T>
+              </p>
+            )}
+          </section>
+
+          {/* Scheduled tasks section with inline creation and quick actions */}
           <section className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2 px-1">
               <h3 className="text-xs font-medium text-muted-foreground">
                 <T>Scheduled tasks</T>
               </h3>
-              <button
-                type="button"
-                onClick={() =>
-                  void router.navigate({
-                    to: "/settings/scheduled-tasks",
-                  })
-                }
-                className="cursor-pointer rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                <T>Manage</T>
-              </button>
+              <div className="flex items-center gap-1">
+                {defaultScheduleModel ? (
+                  <button
+                    type="button"
+                    aria-label={gt`New scheduled task`}
+                    onClick={() => setAddingSchedule((value) => !value)}
+                    className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <PlusIcon className="size-3.5" />
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void router.navigate({
+                      to: "/settings/scheduled-tasks",
+                    })
+                  }
+                  className="cursor-pointer rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <T>Manage</T>
+                </button>
+              </div>
             </div>
+
+            {addingSchedule ? (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void createInlineSchedule();
+                }}
+                className="flex flex-col gap-2 rounded-xl border border-border/60 bg-muted/35 p-2.5"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  placeholder={gt`Task title (e.g. Morning standup summary)`}
+                  value={scheduleTitle}
+                  onChange={(event) => setScheduleTitle(event.target.value)}
+                  className="w-full rounded-lg bg-background px-2.5 py-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                />
+                <textarea
+                  rows={2}
+                  placeholder={gt`What should run on schedule?`}
+                  value={schedulePrompt}
+                  onChange={(event) => setSchedulePrompt(event.target.value)}
+                  className="w-full resize-none rounded-lg bg-background px-2.5 py-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      ["daily", gt`Daily`],
+                      ["weekdays", gt`Weekdays`],
+                      ["weekly", gt`Weekly`],
+                      ["hourly", gt`Hourly`],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setScheduleCadence(value)}
+                      className={cn(
+                        "cursor-pointer rounded-md px-2 py-1 text-2xs font-medium transition-colors",
+                        scheduleCadence === value
+                          ? "bg-foreground text-background"
+                          : "bg-background text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  {scheduleCadence !== "hourly" ? (
+                    <input
+                      type="time"
+                      aria-label={gt`Time of day`}
+                      value={scheduleTime}
+                      onChange={(event) => setScheduleTime(event.target.value)}
+                      className="rounded-md bg-background px-2 py-0.5 text-2xs text-foreground outline-none"
+                    />
+                  ) : null}
+                </div>
+                <div className="flex items-center justify-end gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setAddingSchedule(false)}
+                  >
+                    <T>Cancel</T>
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="xs"
+                    disabled={
+                      savingSchedule ||
+                      scheduleTitle.trim().length === 0 ||
+                      schedulePrompt.trim().length === 0
+                    }
+                  >
+                    {savingSchedule ? <T>Saving…</T> : <T>Create</T>}
+                  </Button>
+                </div>
+              </form>
+            ) : null}
+
             {studioSchedules.length > 0 ? (
               <div className="flex flex-col gap-0.5">
                 {studioSchedules.map((task) => (
                   <div
                     key={task.id}
-                    className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm"
+                    className={cn(
+                      "group flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-muted/50",
+                      !task.enabled && "opacity-60",
+                    )}
                   >
                     <span className="inline-flex min-w-0 items-center gap-2.5">
-                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-guest/12 text-guest">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-info/12 text-info">
                         <CalendarClockIcon className="size-3.5" />
                       </span>
                       <span className="truncate text-foreground">{task.title}</span>
                     </span>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {scheduleLabel(task.schedule, timestampFormat)}
+                    <span className="shrink-0 text-xs text-muted-foreground group-hover:hidden">
+                      {task.enabled ? scheduleLabel(task.schedule, timestampFormat) : <T>Paused</T>}
                     </span>
+                    <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex focus-within:flex">
+                      <button
+                        type="button"
+                        aria-label={gt`Run ${{ title: task.title }} now`}
+                        disabled={runningScheduleId !== null}
+                        onClick={() => void handleRunScheduleNow(task)}
+                        className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50"
+                      >
+                        <PlayIcon className="size-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={
+                          task.enabled
+                            ? gt`Pause ${{ title: task.title }}`
+                            : gt`Resume ${{ title: task.title }}`
+                        }
+                        onClick={() => handleToggleSchedule(task)}
+                        className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
+                      >
+                        {task.enabled ? (
+                          <PauseIcon className="size-3" />
+                        ) : (
+                          <CheckIcon className="size-3" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
-            ) : (
+            ) : !addingSchedule ? (
               <p className="px-1 text-xs text-muted-foreground/80">
                 <T>No recurring tasks yet.</T>
               </p>
-            )}
+            ) : null}
           </section>
         </div>
       </ScrollArea>

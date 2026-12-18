@@ -6,6 +6,7 @@ import { ArrowRightIcon } from "lucide-react";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useVisibleThreadShells } from "~/state/entities";
 import { childThreadApprovalsAtom } from "~/state/threads";
+import { isStudioChildThread } from "./studioThreads";
 
 export function StudioNeedsYouBar({
   threadRef,
@@ -27,9 +28,11 @@ export function StudioNeedsYouBar({
   const waitingThreads = allThreads
     .filter((thread) => {
       if (
-        thread.environmentId !== environmentId ||
-        thread.projectId !== projectId ||
-        thread.id === threadRef.threadId
+        !isStudioChildThread(thread, {
+          environmentId,
+          projectId,
+          mainThreadId: threadRef.threadId,
+        })
       ) {
         return false;
       }

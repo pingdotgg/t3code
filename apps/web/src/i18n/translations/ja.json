@@ -17497,6 +17497,7 @@
   "1ee723c0197d6afc": "スパン名を読み込んでいます...",
   "ee028b4f46a2c336": "CPU",
   "09cc0b4b5cb9b64b": "メモリ",
+  "09b5c6fae6c40625": "Studio threads automatically save durable learnings here so future threads inherit them.",
   "eb630eef24d5c30a": "PID",
   "6d1395f41c06e0c9": "種類",
   "a2d779b25fa4a143": "強制終了",
@@ -21310,6 +21311,7 @@
   "212001feef0dc379": "Linked projects & folders",
   "df1fb90eb9a77fbf": "Scheduled tasks",
   "9f90d63bcad3e2a7": "Manage",
+  "6e1cf7870eb5af9c": "Paused",
   "40d67fc6c13cb392": "No recurring tasks yet.",
   "a38f2f1647c48335": "Open Studio threads",
   "0b14253833dffd58": "Studio main chat",
@@ -21354,6 +21356,13 @@
   ],
   "630b52fce2da4d1c": "In the Context tab",
   "bee2f44a31f0e957": "Add instructions",
+  "4ff97d33f9b248ad": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " memory files"
+  ],
   "66f4d8054ba84956": [
     {
       "i": 1,
@@ -23721,6 +23730,10 @@
   "91dee2838b314c13": [["name"], " exceeds the 1 MB text upload limit."],
   "8f8a14b76775ab7e": ["Could not save ", ["name"]],
   "029b88fb9b54b4d1": ["Added ", ["count"], " files to Studio"],
+  "763408900176e42e": "Could not create memory file",
+  "4e883f7a1141d14d": "Could not create scheduled task",
+  "9e117b1170a70b13": "Scheduled task created",
+  "56b27b19f6d3d51a": "Could not run scheduled task",
   "584ee0b90e6a53e9": "Change Studio icon",
   "4da6e040d1b01cac": "Save name",
   "6e981fbe3388f56a": "Cancel rename",
@@ -23729,6 +23742,13 @@
   "eefd685aaf077e8c": ["Unlink ", ["title"]],
   "e2f5deed4583ed68": ["Remove folder ", ["name"]],
   "ddee0050812f3d85": "Add rules, preferences, or goals shared across every thread in this Studio…",
+  "9d5fe916ff43eb14": "Add memory file",
+  "b28916b9f816185c": "e.g. preferences.md or decisions.md",
+  "323911d52a848a99": "New scheduled task",
+  "90d9b532bb5035ff": "Task title (e.g. Morning standup summary)",
+  "621ec41c5eedaa9e": "What should run on schedule?",
+  "d1a4bc08377537c4": "Weekdays",
+  "21beda4e14f1c956": "Time of day",
   "6638e46e14af70ba": "Studio context unavailable.",
   "918a19298ead847a": "Change icon",
   "489aee51fff970b6": "Restore Studio",

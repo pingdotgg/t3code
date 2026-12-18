@@ -25,33 +25,129 @@ import * as ProjectService from "./ProjectService.ts";
 
 const MAX_STUDIO_FOLDER_ATTEMPTS = 100;
 const MAX_STUDIO_INSTRUCTIONS_CHARS = 12_000;
+const MAX_STUDIO_MEMORY_FILES = 20;
+const MAX_STUDIO_MEMORY_CHARS = 8_000;
+const MAX_STUDIO_CONTEXT_FILES = 30;
 export const STUDIO_INSTRUCTIONS_FILE = "INSTRUCTIONS.md";
 export const STUDIO_FILES_DIR = "files";
+export const STUDIO_MEMORY_DIR = "memory";
+
+export interface StudioMemoryEntry {
+  readonly name: string;
+  readonly content: string;
+}
+
+export interface StudioTurnLinkedProject {
+  readonly id: ProjectId;
+  readonly title: string;
+  readonly workspaceRoot: string;
+}
+
+export interface StudioTurnTrackedFolder {
+  readonly name: string;
+  readonly path: string;
+}
+
+export interface StudioTurnThreadSummary {
+  readonly id: ThreadId;
+  readonly title: string;
+  readonly status: "needs-you" | "active" | "idle" | "resolved";
+  readonly projectTitle?: string;
+}
+
+export interface StudioTurnContextInput {
+  readonly studioTitle: string;
+  readonly studioWorkspaceRoot?: string;
+  readonly isMainChat: boolean;
+  readonly instructions: string;
+  readonly memoryFiles?: ReadonlyArray<StudioMemoryEntry>;
+  readonly contextFiles?: ReadonlyArray<string>;
+  readonly linkedProjects?: ReadonlyArray<StudioTurnLinkedProject>;
+  readonly trackedFolders?: ReadonlyArray<StudioTurnTrackedFolder>;
+  readonly threads?: ReadonlyArray<StudioTurnThreadSummary>;
+}
+
+export const readStudioTurnContextFiles = Effect.fn("StudioService.readStudioTurnContextFiles")(
+  function* (fileSystem: FileSystem.FileSystem, path: Path.Path, workspaceRoot: string) {
+    const instructions = yield* fileSystem
+      .readFileString(path.join(workspaceRoot, STUDIO_INSTRUCTIONS_FILE))
+      .pipe(Effect.orElseSucceed(() => ""));
+
+    const memoryDir = path.join(workspaceRoot, STUDIO_MEMORY_DIR);
+    const memoryNames = yield* fileSystem.readDirectory(memoryDir).pipe(
+      Effect.map((entries) =>
+        entries
+          .filter((name) => !name.startsWith(".") && /\.(md|markdown|txt)$/i.test(name))
+          .toSorted()
+          .slice(0, MAX_STUDIO_MEMORY_FILES),
+      ),
+      Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+    );
+    const memoryFiles: Array<StudioMemoryEntry> = [];
+    let remainingMemoryChars = MAX_STUDIO_MEMORY_CHARS;
+    for (const name of memoryNames) {
+      if (remainingMemoryChars <= 0) break;
+      const raw = yield* fileSystem
+        .readFileString(path.join(memoryDir, name))
+        .pipe(Effect.orElseSucceed(() => ""));
+      const trimmed = raw.trim();
+      if (trimmed.length === 0) continue;
+      const content =
+        trimmed.length > remainingMemoryChars
+          ? `${trimmed.slice(0, remainingMemoryChars)}\n[truncated]`
+          : trimmed;
+      remainingMemoryChars -= content.length;
+      memoryFiles.push({ name, content });
+    }
+
+    const filesDir = path.join(workspaceRoot, STUDIO_FILES_DIR);
+    const contextFiles = yield* fileSystem.readDirectory(filesDir).pipe(
+      Effect.map((entries) =>
+        entries
+          .filter((name) => !name.startsWith("."))
+          .toSorted()
+          .slice(0, MAX_STUDIO_CONTEXT_FILES),
+      ),
+      Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+    );
+
+    return { instructions, memoryFiles, contextFiles } as const;
+  },
+);
 
 export const studioFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "studios");
 
-export function buildStudioTurnInstructions(input: {
-  readonly studioTitle: string;
-  readonly isMainChat: boolean;
-  readonly instructions: string;
-}): string {
+export function buildStudioTurnInstructions(input: StudioTurnContextInput): string {
   const parts: string[] = [];
+  const filesLocation =
+    input.studioWorkspaceRoot !== undefined
+      ? `${input.studioWorkspaceRoot}/${STUDIO_FILES_DIR}/`
+      : `${STUDIO_FILES_DIR}/`;
+  const memoryLocation =
+    input.studioWorkspaceRoot !== undefined
+      ? `${input.studioWorkspaceRoot}/${STUDIO_MEMORY_DIR}/`
+      : `${STUDIO_MEMORY_DIR}/`;
+
   if (input.isMainChat) {
     parts.push(
       `## Cue Studio: ${input.studioTitle}\n\n` +
         "You are the main coordinator chat for this Studio. Answer quick questions directly. " +
-        "For larger or multi-part work, split independent tasks into parallel threads with `delegate_task` " +
-        '(use `isolation: "worktree"` for code edits in linked projects) so work progresses side by side. ' +
-        `Save durable notes and deliverables in \`${STUDIO_FILES_DIR}/\` so they appear in the Context tab, ` +
-        "and post concise roll-up updates when delegated threads finish or need a decision from the user.",
+        "For larger or multi-part work, split independent tasks into parallel threads with `delegate_task` so work progresses side by side. " +
+        'For code edits in a linked project listed below, pass `target: { projectId: "<id>" }` with `isolation: "worktree"` so each thread works in its own git worktree while staying tracked in this Studio. ' +
+        "Before starting new threads, check existing Studio threads below and inspect or steer them with `t3_thread_read` / `t3_thread_send` rather than duplicating work. " +
+        `Record durable preferences, project decisions, and recurring constraints as concise markdown files in \`${memoryLocation}\` so future threads inherit them automatically. ` +
+        `Save deliverables and shared notes in \`${filesLocation}\` so they appear in the Context tab, ` +
+        "and post concise roll-up updates when threads finish or need a decision from the user.",
     );
   } else {
     parts.push(
       `## Cue Studio: ${input.studioTitle}\n\n` +
-        `This thread belongs to the Studio "${input.studioTitle}". Follow the Studio instructions below and save shared deliverables in \`${STUDIO_FILES_DIR}/\` when appropriate.`,
+        `This thread belongs to the Studio "${input.studioTitle}". Follow the Studio instructions and memory below. ` +
+        `Save shared deliverables in \`${filesLocation}\` and record durable learnings or decisions in \`${memoryLocation}\` when appropriate.`,
     );
   }
+
   const trimmed = input.instructions.trim();
   if (trimmed.length > 0) {
     const body =
@@ -60,6 +156,45 @@ export function buildStudioTurnInstructions(input: {
         : trimmed;
     parts.push(`### Studio instructions\n\n${body}`);
   }
+
+  const memoryFiles = input.memoryFiles ?? [];
+  if (memoryFiles.length > 0) {
+    const memoryBody = memoryFiles
+      .map((entry) => `#### ${entry.name}\n\n${entry.content}`)
+      .join("\n\n");
+    parts.push(`### Studio memory (\`${memoryLocation}\`)\n\n${memoryBody}`);
+  }
+
+  const linkedProjects = input.linkedProjects ?? [];
+  if (linkedProjects.length > 0) {
+    const projectLines = linkedProjects.map(
+      (project) =>
+        `- ${project.title} (projectId: \`${project.id}\`, path: \`${project.workspaceRoot}\`)`,
+    );
+    parts.push(`### Linked projects\n\n${projectLines.join("\n")}`);
+  }
+
+  const trackedFolders = input.trackedFolders ?? [];
+  if (trackedFolders.length > 0) {
+    const folderLines = trackedFolders.map((folder) => `- ${folder.name} (\`${folder.path}\`)`);
+    parts.push(`### Local folders\n\n${folderLines.join("\n")}`);
+  }
+
+  const contextFiles = input.contextFiles ?? [];
+  if (contextFiles.length > 0) {
+    const fileLines = contextFiles.map((name) => `- \`${STUDIO_FILES_DIR}/${name}\``);
+    parts.push(`### Studio files (\`${filesLocation}\`)\n\n${fileLines.join("\n")}`);
+  }
+
+  const threads = input.threads ?? [];
+  if (input.isMainChat && threads.length > 0) {
+    const threadLines = threads.map(
+      (thread) =>
+        `- [${thread.status}] ${thread.title} (threadId: \`${thread.id}\`${thread.projectTitle ? `, project: ${thread.projectTitle}` : ""})`,
+    );
+    parts.push(`### Studio threads\n\n${threadLines.join("\n")}`);
+  }
+
   return parts.join("\n\n");
 }
 
@@ -145,6 +280,9 @@ const make = Effect.gen(function* () {
       if (claimed) {
         yield* fileSystem
           .makeDirectory(path.join(candidate, STUDIO_FILES_DIR), { recursive: true })
+          .pipe(Effect.mapError((cause) => new StudioFolderError({ folder: candidate, cause })));
+        yield* fileSystem
+          .makeDirectory(path.join(candidate, STUDIO_MEMORY_DIR), { recursive: true })
           .pipe(Effect.mapError((cause) => new StudioFolderError({ folder: candidate, cause })));
         return candidate;
       }

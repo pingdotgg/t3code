@@ -56,7 +56,11 @@ import {
 import { deliveredTurnContextMarker, turnContextFor } from "./TurnContext.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { buildStudioTurnInstructions, STUDIO_INSTRUCTIONS_FILE } from "../project/StudioService.ts";
+import {
+  buildStudioTurnInstructions,
+  readStudioTurnContextFiles,
+  type StudioTurnThreadSummary,
+} from "../project/StudioService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2159,29 +2163,114 @@ export const layer: Layer.Layer<
       });
       const studioNote = commandMessageIds.has(run.userMessageId)
         ? ""
-        : yield* projectService.getById(projection.thread.projectId).pipe(
-            Effect.flatMap(
-              Option.match({
-                onNone: () => Effect.succeed(""),
-                onSome: (project) => {
-                  if (project.studioMainThreadId == null) return Effect.succeed("");
-                  return fileSystem
-                    .readFileString(path.join(project.workspaceRoot, STUDIO_INSTRUCTIONS_FILE))
-                    .pipe(
-                      Effect.orElseSucceed(() => ""),
-                      Effect.map((instructions) =>
-                        buildStudioTurnInstructions({
-                          studioTitle: project.title,
-                          isMainChat: project.studioMainThreadId === projection.thread.id,
-                          instructions,
-                        }),
-                      ),
-                    );
-                },
-              }),
-            ),
-            Effect.orElseSucceed(() => ""),
-          );
+        : yield* Effect.gen(function* () {
+            const ownProject = yield* projectService
+              .getById(projection.thread.projectId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            let studio =
+              Option.isSome(ownProject) && ownProject.value.studioMainThreadId != null
+                ? ownProject.value
+                : null;
+            if (
+              studio === null &&
+              projection.thread.lineage.rootThreadId !== projection.thread.id
+            ) {
+              const rootThread = yield* projectionStore
+                .findThread(projection.thread.lineage.rootThreadId)
+                .pipe(Effect.orElseSucceed(() => null));
+              if (rootThread !== null) {
+                const rootProject = yield* projectService
+                  .getById(rootThread.projectId)
+                  .pipe(Effect.orElseSucceed(() => Option.none()));
+                if (Option.isSome(rootProject) && rootProject.value.studioMainThreadId != null) {
+                  studio = rootProject.value;
+                }
+              }
+            }
+            if (studio === null || studio.studioMainThreadId == null) return "";
+
+            const isMainChat = studio.studioMainThreadId === projection.thread.id;
+            const { instructions, memoryFiles, contextFiles } = yield* readStudioTurnContextFiles(
+              fileSystem,
+              path,
+              studio.workspaceRoot,
+            );
+
+            const linkedProjectIds = studio.linkedProjectIds ?? [];
+            const linkedProjectRows =
+              linkedProjectIds.length > 0
+                ? yield* projectService
+                    .listShells({ projectIds: linkedProjectIds })
+                    .pipe(Effect.orElseSucceed(() => []))
+                : [];
+            const linkedProjects = linkedProjectRows.map((linked) => ({
+              id: linked.id,
+              title: linked.title,
+              workspaceRoot: linked.workspaceRoot,
+            }));
+            const projectTitlesById = new Map(
+              linkedProjectRows.map((linked) => [linked.id, linked.title] as const),
+            );
+
+            let threads: ReadonlyArray<StudioTurnThreadSummary> = [];
+            if (isMainChat) {
+              const [ownSnapshot, familySnapshot] = yield* Effect.all([
+                projectionStore
+                  .getShellSnapshot({ location: "active", projectId: studio.id })
+                  .pipe(Effect.orElseSucceed(() => null)),
+                projectionStore
+                  .getShellSnapshot({ location: "active", familyOf: studio.studioMainThreadId })
+                  .pipe(Effect.orElseSucceed(() => null)),
+              ]);
+              const seen = new Map<ThreadId, NonNullable<typeof ownSnapshot>["threads"][number]>();
+              for (const shell of [
+                ...(ownSnapshot?.threads ?? []),
+                ...(familySnapshot?.threads ?? []),
+              ]) {
+                if (shell.id === studio.studioMainThreadId) continue;
+                seen.set(shell.id, shell);
+              }
+              threads = [...seen.values()]
+                .toSorted(
+                  (left, right) =>
+                    DateTime.toEpochMillis(right.updatedAt) -
+                    DateTime.toEpochMillis(left.updatedAt),
+                )
+                .slice(0, 15)
+                .map((shell) => {
+                  const status: StudioTurnThreadSummary["status"] =
+                    shell.pendingRuntimeRequest !== null
+                      ? "needs-you"
+                      : shell.activeRunId !== null || shell.activityRunStatus != null
+                        ? "active"
+                        : shell.settledAt !== null
+                          ? "resolved"
+                          : "idle";
+                  const projectTitle =
+                    shell.projectId !== studio.id
+                      ? projectTitlesById.get(shell.projectId)
+                      : undefined;
+                  return {
+                    id: shell.id,
+                    title: shell.title,
+                    status,
+                    ...(projectTitle !== undefined ? { projectTitle } : {}),
+                  };
+                });
+            }
+
+            return buildStudioTurnInstructions({
+              studioTitle: studio.title,
+              studioWorkspaceRoot: studio.workspaceRoot,
+              isMainChat,
+              instructions,
+              memoryFiles,
+              contextFiles,
+              linkedProjects,
+              trackedFolders: studio.trackedFolders ?? [],
+              threads,
+            });
+          }).pipe(Effect.orElseSucceed(() => ""));
       const combinedTurnInstructions = [onboardingNote, studioNote]
         .filter((part) => part !== "")
         .join("\n\n");

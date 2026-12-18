@@ -1,7 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, ProjectId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  CommandId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -106,6 +112,29 @@ describe("StudioService", () => {
               path.join(created.workspaceRoot, StudioService.STUDIO_FILES_DIR),
             ),
           );
+          assert.isTrue(
+            yield* fileSystem.exists(
+              path.join(created.workspaceRoot, StudioService.STUDIO_MEMORY_DIR),
+            ),
+          );
+          yield* fileSystem.writeFileString(
+            path.join(created.workspaceRoot, StudioService.STUDIO_MEMORY_DIR, "decisions.md"),
+            "Ship v2 in June.\n",
+          );
+          yield* fileSystem.writeFileString(
+            path.join(created.workspaceRoot, StudioService.STUDIO_FILES_DIR, "launch-plan.md"),
+            "# Launch Plan\n",
+          );
+          const readManifest = yield* StudioService.readStudioTurnContextFiles(
+            fileSystem,
+            path,
+            created.workspaceRoot,
+          );
+          assert.strictEqual(readManifest.instructions, "Keep copy concise.\n");
+          assert.deepStrictEqual(readManifest.memoryFiles, [
+            { name: "decisions.md", content: "Ship v2 in June." },
+          ]);
+          assert.deepStrictEqual(readManifest.contextFiles, ["launch-plan.md"]);
           const savedInstructions = yield* fileSystem.readFileString(
             path.join(created.workspaceRoot, StudioService.STUDIO_INSTRUCTIONS_FILE),
           );
@@ -164,23 +193,59 @@ describe("StudioService", () => {
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it("formats main chat and child thread instructions", () => {
+  it("formats main chat and child thread instructions with Studio manifest", () => {
     const main = StudioService.buildStudioTurnInstructions({
       studioTitle: "Spring Offsite",
+      studioWorkspaceRoot: "/studios/spring-offsite",
       isMainChat: true,
       instructions: "Keep budget under $15k.",
+      memoryFiles: [{ name: "preferences.md", content: "Prefer Melbourne venues." }],
+      linkedProjects: [
+        {
+          id: ProjectId.make("repo-app"),
+          title: "Offsite Site",
+          workspaceRoot: "/code/offsite-site",
+        },
+      ],
+      trackedFolders: [{ name: "assets", path: "/Users/luke/assets" }],
+      contextFiles: ["venues.md"],
+      threads: [
+        {
+          id: ThreadId.make("thread-1"),
+          title: "Compare hotels",
+          status: "active",
+          projectTitle: "Offsite Site",
+        },
+      ],
     });
     assert.include(main, "main coordinator chat");
     assert.include(main, "delegate_task");
     assert.include(main, "Keep budget under $15k.");
+    assert.include(main, "#### preferences.md");
+    assert.include(main, "Prefer Melbourne venues.");
+    assert.include(main, "projectId: `repo-app`");
+    assert.include(main, "/Users/luke/assets");
+    assert.include(main, "`files/venues.md`");
+    assert.include(main, "[active] Compare hotels");
 
     const child = StudioService.buildStudioTurnInstructions({
       studioTitle: "Spring Offsite",
+      studioWorkspaceRoot: "/studios/spring-offsite",
       isMainChat: false,
       instructions: "Keep budget under $15k.",
+      memoryFiles: [{ name: "preferences.md", content: "Prefer Melbourne venues." }],
+      threads: [
+        {
+          id: ThreadId.make("thread-1"),
+          title: "Compare hotels",
+          status: "active",
+        },
+      ],
     });
     assert.notInclude(child, "main coordinator chat");
     assert.include(child, 'belongs to the Studio "Spring Offsite"');
     assert.include(child, "Keep budget under $15k.");
+    assert.include(child, "Prefer Melbourne venues.");
+    assert.notInclude(child, "### Studio threads");
   });
 });

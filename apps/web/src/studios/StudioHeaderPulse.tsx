@@ -9,6 +9,7 @@ import { Button } from "~/components/ui/button";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useVisibleThreadShells } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { isStudioChildThread } from "./studioThreads";
 
 export function StudioHeaderPulse({
   threadRef,
@@ -28,11 +29,12 @@ export function StudioHeaderPulse({
   const gt = useGT();
   const router = useRouter();
   const threads = useVisibleThreadShells();
-  const childThreads = threads.filter(
-    (thread) =>
-      thread.environmentId === environmentId &&
-      thread.projectId === projectId &&
-      thread.id !== mainThreadId,
+  const childThreads = threads.filter((thread) =>
+    isStudioChildThread(thread, {
+      environmentId,
+      projectId,
+      mainThreadId,
+    }),
   );
   const runningCount = childThreads.filter((thread) =>
     threadRuntimeIsActive(thread.runtime),

@@ -31,10 +31,11 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { useVisibleThreadShells } from "~/state/entities";
+import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { isStudioChildThread } from "./studioThreads";
 
 type StudioThreadFilter = "all" | "needs-you" | "active" | "resolved";
 
@@ -116,13 +117,21 @@ export function StudioThreadsPanel({
   );
 
   const allThreads = useVisibleThreadShells();
+  const allProjects = useProjects();
+  const projectTitlesById = new Map(
+    allProjects
+      .filter((project) => project.environmentId === environmentId)
+      .map((project) => [project.id, project.title] as const),
+  );
   const studioThreads = allThreads
     .filter(
       (thread) =>
         projectId !== null &&
-        thread.environmentId === environmentId &&
-        thread.projectId === projectId &&
-        thread.id !== threadRef.threadId,
+        isStudioChildThread(thread, {
+          environmentId,
+          projectId,
+          mainThreadId: threadRef.threadId,
+        }),
     )
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 
@@ -173,6 +182,10 @@ export function StudioThreadsPanel({
       : thread.hasPendingUserInput
         ? gt`Input`
         : null;
+    const linkedProjectTitle =
+      projectId !== null && thread.projectId !== projectId
+        ? projectTitlesById.get(thread.projectId)
+        : undefined;
     return (
       <div
         key={thread.id}
@@ -198,6 +211,11 @@ export function StudioThreadsPanel({
             )}
           </span>
           <span className="min-w-0 flex-1 truncate text-sm text-foreground">{thread.title}</span>
+          {linkedProjectTitle ? (
+            <span className="max-w-24 shrink-0 truncate rounded-md bg-muted px-1.5 py-0.5 text-3xs font-medium text-muted-foreground">
+              {linkedProjectTitle}
+            </span>
+          ) : null}
           {attention ? (
             <span className="shrink-0 rounded-full bg-warning/15 px-1.5 py-0.5 text-3xs font-medium text-warning">
               {attention}

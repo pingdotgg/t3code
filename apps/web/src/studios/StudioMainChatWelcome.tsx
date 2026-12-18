@@ -7,6 +7,7 @@ import { AsyncResult } from "effect/reactivity";
 import { T, useGT, Var } from "gt-react";
 import {
   ArrowRightIcon,
+  BrainIcon,
   CalendarClockIcon,
   CheckCircle2Icon,
   CornerDownLeftIcon,
@@ -24,9 +25,11 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { useProject, useVisibleThreadShells } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
+import { isStudioChildThread } from "./studioThreads";
 
 const STUDIO_INSTRUCTIONS_PATH = "INSTRUCTIONS.md";
 const STUDIO_FILES_DIR = "files";
+const STUDIO_MEMORY_DIR = "memory";
 
 export function StudioMainChatWelcome({
   threadRef,
@@ -62,6 +65,16 @@ export function StudioMainChatWelcome({
     }),
   );
 
+  const memoryResult = useAtomValue(
+    projectEnvironment.listEntries({
+      environmentId,
+      input: {
+        cwd: studio?.workspaceRoot ?? ".",
+        directoryPath: STUDIO_MEMORY_DIR,
+      },
+    }),
+  );
+
   const scheduledTasksResult = useAtomValue(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
@@ -79,6 +92,12 @@ export function StudioMainChatWelcome({
     onSuccess: ({ value }) => value.entries.filter((entry) => entry.kind === "file").length,
   });
 
+  const memoryCount = AsyncResult.match(memoryResult, {
+    onInitial: () => 0,
+    onFailure: () => 0,
+    onSuccess: ({ value }) => value.entries.filter((entry) => entry.kind === "file").length,
+  });
+
   const scheduleCount = AsyncResult.match(scheduledTasksResult, {
     onInitial: () => 0,
     onFailure: () => 0,
@@ -86,11 +105,12 @@ export function StudioMainChatWelcome({
   });
 
   const childThreads = allThreads
-    .filter(
-      (thread) =>
-        thread.environmentId === environmentId &&
-        thread.projectId === projectId &&
-        thread.id !== threadRef.threadId,
+    .filter((thread) =>
+      isStudioChildThread(thread, {
+        environmentId,
+        projectId,
+        mainThreadId: threadRef.threadId,
+      }),
     )
     .toSorted((left, right) => {
       const leftRank =
@@ -187,6 +207,31 @@ export function StudioMainChatWelcome({
             </span>
             <span className="truncate text-sm font-medium text-foreground">
               {hasInstructions ? <T>Instructions</T> : <T>Add instructions</T>}
+            </span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <T>In the Context tab</T>
+            <ArrowRightIcon className="size-3.5" />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openPanelTab("studio-context")}
+          className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-muted/50"
+        >
+          <span className="inline-flex min-w-0 items-center gap-3">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-guest/12 text-guest">
+              <BrainIcon className="size-3.5" />
+            </span>
+            <span className="truncate text-sm font-medium text-foreground">
+              {memoryCount > 0 ? (
+                <T>
+                  <Var>{memoryCount}</Var> memory files
+                </T>
+              ) : (
+                <T>Memory</T>
+              )}
             </span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
