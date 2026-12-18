@@ -445,9 +445,11 @@ function deliveredSystemMessageBody(content: string): string | undefined {
 /**
  * Extracts the delivered body from an inter-agent `<SYSTEM_MESSAGE>[Message] ... content=...</SYSTEM_MESSAGE>`.
  * Runtime notices (`sender=system`) and the child's own background task finish notices are not
- * messages another agent sent, so they yield nothing.
+ * messages another agent sent, so they are marked `notice`.
  */
-function extractDeliveredSystemMessage(content: string | undefined): string | undefined {
+function extractDeliveredSystemMessage(
+  content: string | undefined,
+): { readonly text: string; readonly notice: boolean } | undefined {
   if (content === undefined) return undefined;
   const inner =
     deliveredSystemMessageBody(content) ??
@@ -456,10 +458,12 @@ function extractDeliveredSystemMessage(content: string | undefined): string | un
   const contentMarker = " content=";
   const contentIndex = inner.indexOf(contentMarker);
   if (contentIndex === -1) return undefined;
-  if (messageSender(inner.slice(0, contentIndex)) === "system") return undefined;
-  if (finishedBackgroundTask(inner) !== undefined) return undefined;
   const text = inner.slice(contentIndex + contentMarker.length).trim();
-  return text.length > 0 ? text : undefined;
+  if (text.length === 0) return undefined;
+  const notice =
+    messageSender(inner.slice(0, contentIndex)) === "system" ||
+    finishedBackgroundTask(inner) !== undefined;
+  return { text, notice };
 }
 
 /** Strips Antigravity's repeated `Created At:` / `Completed At:` header lines from `GENERIC` outputs. */
@@ -785,11 +789,13 @@ export function transcriptToSubagentEntries(
 
     if (step.type === "SYSTEM_MESSAGE") {
       const delivered = extractDeliveredSystemMessage(step.content);
-      if (delivered !== undefined) {
+      if (delivered?.notice === true) {
+        entries.push({ kind: "wake", itemId: `${prefix}step:${step.step_index}:wake`, createdAt });
+      } else if (delivered !== undefined) {
         entries.push({
           kind: "user_message",
           itemId: `${prefix}step:${step.step_index}:user`,
-          text: capText(delivered, ASSISTANT_TEXT_CAP),
+          text: capText(delivered.text, ASSISTANT_TEXT_CAP),
           createdAt,
         });
       }

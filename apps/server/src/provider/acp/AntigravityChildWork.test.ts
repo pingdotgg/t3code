@@ -1223,7 +1223,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     expect(entries.filter((entry) => entry.kind === "user_message")).toEqual([]);
   });
 
-  it("does not project a runtime notice mid-transcript as a follow-up user message", () => {
+  it("projects a runtime notice mid-transcript as a wake, not a follow-up user message", () => {
     const transcript = [
       { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Working." },
       {
@@ -1237,7 +1237,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       .join("\n");
 
     const entries = transcriptToSubagentEntries(transcript, { prompt: "Go.", finalize: true });
-    expect(entries.map((entry) => entry.kind)).toEqual(["assistant_message"]);
+    expect(entries.map((entry) => entry.kind)).toEqual(["assistant_message", "wake"]);
   });
 
   it("skips a swarm worker's assignment that orders the task before the brief", () => {

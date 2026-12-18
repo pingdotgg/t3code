@@ -1045,6 +1045,12 @@ export type AcpSubagentTranscriptEntry = (
       readonly message: string;
       readonly createdAt?: DateTime.Utc | undefined;
     }
+  | {
+      /** Input that woke the child but is no message to show; its reply is still to come. */
+      readonly kind: "wake";
+      readonly itemId: string;
+      readonly createdAt?: DateTime.Utc | undefined;
+    }
 ) & {
   /** Names the transcript an entry came from when one subagent call runs several children. */
   readonly childKey?: string | undefined;
@@ -2409,6 +2415,8 @@ function acpSubagentTranscriptEntryFingerprint(entry: AcpSubagentTranscriptEntry
       return JSON.stringify([entry.kind, entry.text]);
     case "error":
       return JSON.stringify([entry.kind, entry.message]);
+    case "wake":
+      return JSON.stringify([entry.kind]);
     case "tool":
       return JSON.stringify([
         entry.kind,
@@ -5073,6 +5081,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return false;
           }
           subagent.transcriptEntryFingerprints.set(entry.itemId, fingerprint);
+          if (entry.kind === "wake") return true;
           const nativeTaskId = subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
           const nativeItemId = `${subagent.rootSessionId}:${nativeTaskId}:transcript:${entry.itemId}`;
           const now = yield* DateTime.now;

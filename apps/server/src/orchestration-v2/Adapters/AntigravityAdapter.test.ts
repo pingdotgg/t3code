@@ -2695,6 +2695,70 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "captures a subagent's closing reply that follows its own background task finish notice",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-ag-sub-task-done-");
+        yield* profile.seedSubagent("child-1", { role: "Runner", content: "Run the command" });
+        const reportedSteps = [
+          tStep(0, "SYSTEM_MESSAGE", "Run the command"),
+          tStep(1, "PLANNER_RESPONSE", undefined, {
+            tool_calls: [{ name: "send_message", args: { Message: '"Started."' } }],
+          }),
+          tStep(2, "GENERIC", "Message sent."),
+        ];
+        yield* profile.writeTranscript("child-1", reportedSteps);
+        yield* profile.writeJson(SESSION_ID, "messages", "report.json", { sender: "child-1" });
+
+        const agy = yield* openRunningCommand(
+          {},
+          { profileDirectory: profile.dir, detachedChild: true },
+        );
+        yield* agy.thread.startTurn("run");
+        yield* agy.awaitPromptSettled();
+        const childThreadId = agy.harness.eventsOf("app_thread.created")[0]?.appThread.id;
+        assert.isDefined(childThreadId);
+        assert.equal(agy.harness.subagents().at(-1)?.status, "idle");
+
+        const noticeSteps = [
+          ...reportedSteps,
+          tStep(3, "PLANNER_RESPONSE", "Waiting for the background task to finish."),
+          tStep(
+            4,
+            "SYSTEM_MESSAGE",
+            'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-18T09:38:14Z sender=child-1/task-23 priority=MESSAGE_PRIORITY_HIGH content=Task id "child-1/task-23" finished with result:\nCommand exited with code 0.\ndone\n</SYSTEM_MESSAGE>',
+          ),
+        ];
+        yield* profile.writeTranscript("child-1", noticeSteps);
+        const childReply = (text: string) =>
+          agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) =>
+              e.turnItem.threadId === childThreadId &&
+              e.turnItem.type === "assistant_message" &&
+              e.turnItem.text === text,
+          );
+        yield* TestClock.adjust("1 second");
+        yield* childReply("Waiting for the background task to finish.");
+
+        // The closing reply lands only after a read that ended at the finish notice.
+        yield* profile.writeTranscript("child-1", [
+          ...noticeSteps,
+          tStep(5, "PLANNER_RESPONSE", "The command printed done."),
+        ]);
+        yield* TestClock.adjust("2 seconds");
+        yield* childReply("The command printed done.");
+        assert.deepEqual(
+          agy.harness
+            .eventsOf("message.updated")
+            .filter((e) => e.message.threadId === childThreadId && e.message.role === "user")
+            .map((e) => e.message.text),
+          ["Read it"],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   const swarmAddTool = (
     id: string,
     name: string,
