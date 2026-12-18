@@ -56,13 +56,14 @@ export const NativeWorkerGate = Context.Reference<NativeWorkerGateState>(
 );
 
 // Inline source runs from bundles, asar archives, and single-executable builds without extra files.
-// Uses koffi inside a worker thread so volume queries stay off the event loop without sharing
-// ffi-rs's unsynchronized global library map across threads.
+// Uses koffi inside a persistent unref'd worker thread so volume queries stay off the event loop
+// without re-spawning a worker and reloading kernel32.dll on every periodic telemetry refresh.
 const fixedDrivesWorkerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
 const DRIVE_FIXED = 3;
 const VOLUME_NAME_MAX_CHARS = 261;
 
+let readDrives = null;
 try {
   const koffi = require(workerData.koffiModulePath);
   const kernel32 = koffi.load("kernel32.dll");
@@ -78,12 +79,11 @@ try {
     "void *",
     "uint32",
   ]);
+  const volumeNameBuf = Buffer.alloc(VOLUME_NAME_MAX_CHARS * 2);
 
-  const mask = GetLogicalDrives();
-  if (!Number.isFinite(mask) || mask === 0) {
-    parentPort.postMessage(null);
-  } else {
-    const volumeNameBuf = Buffer.alloc(VOLUME_NAME_MAX_CHARS * 2);
+  readDrives = () => {
+    const mask = GetLogicalDrives();
+    if (!Number.isFinite(mask) || mask === 0) return null;
     const drives = [];
     let fixedDriveCount = 0;
 
@@ -115,63 +115,156 @@ try {
       drives.push({ mount: root, label });
     }
 
-    parentPort.postMessage(fixedDriveCount > 0 && drives.length === 0 ? null : drives);
-  }
+    return fixedDriveCount > 0 && drives.length === 0 ? null : drives;
+  };
 } catch {
-  parentPort.postMessage(null);
+  readDrives = null;
 }
+
+parentPort.on("message", (id) => {
+  if (readDrives === null) {
+    parentPort.postMessage({ id, result: null });
+    return;
+  }
+  try {
+    parentPort.postMessage({ id, result: readDrives() });
+  } catch {
+    parentPort.postMessage({ id, result: null });
+  }
+});
 `;
+
+interface PooledFixedDrivesWorker {
+  readonly koffiModulePath: string;
+  readonly worker: NodeWorkerThreads.Worker;
+}
+
+const pooledWorkers = new WeakMap<NativeWorkerGateState, PooledFixedDrivesWorker>();
+let nextFixedDrivesRequestId = 1;
 
 const runFixedDrivesWorker = Effect.fn("resourceTelemetry.runWindowsFixedDrivesWorker")(function* (
   koffiModulePath: string,
   gate: NativeWorkerGateState,
 ) {
   return yield* Effect.callback<ReadonlyArray<WindowsFixedDrive> | null>((resume) => {
-    // Keep one admission slot occupied until the previous worker exits so stalled volume
-    // queries cannot accumulate workers across cache retries.
+    // Keep one admission slot occupied while a query runs (and until exit if interrupted/timed out)
+    // so stalled volume queries cannot accumulate workers across cache retries.
     if (gate.inFlight) {
       resume(Effect.succeed(null));
       return;
     }
     gate.inFlight = true;
 
-    let settled = false;
-    let worker: NodeWorkerThreads.Worker;
-    try {
-      worker = new NodeWorkerThreads.Worker(fixedDrivesWorkerSource, {
-        eval: true,
-        workerData: { koffiModulePath },
-      });
-    } catch {
-      gate.inFlight = false;
-      resume(Effect.succeed(null));
-      return;
+    let entry = pooledWorkers.get(gate);
+    if (entry !== undefined && entry.koffiModulePath !== koffiModulePath) {
+      pooledWorkers.delete(gate);
+      void entry.worker.terminate().catch(() => {});
+      entry = undefined;
     }
 
-    const finish = (result: ReadonlyArray<WindowsFixedDrive> | null) => {
+    let worker: NodeWorkerThreads.Worker;
+    if (entry !== undefined) {
+      worker = entry.worker;
+    } else {
+      try {
+        worker = new NodeWorkerThreads.Worker(fixedDrivesWorkerSource, {
+          eval: true,
+          workerData: { koffiModulePath },
+        });
+      } catch {
+        gate.inFlight = false;
+        resume(Effect.succeed(null));
+        return;
+      }
+      const created: PooledFixedDrivesWorker = { koffiModulePath, worker };
+      pooledWorkers.set(gate, created);
+      worker.once("exit", () => {
+        if (pooledWorkers.get(gate)?.worker === worker) {
+          pooledWorkers.delete(gate);
+        }
+      });
+    }
+
+    const requestId = nextFixedDrivesRequestId++;
+    let settled = false;
+    worker.ref();
+
+    const cleanup = () => {
+      worker.off("message", onMessage);
+      worker.off("error", onError);
+      worker.off("exit", onExit);
+    };
+
+    const finish = (result: ReadonlyArray<WindowsFixedDrive> | null, releaseGate: boolean) => {
       if (settled) return;
       settled = true;
+      cleanup();
+      if (releaseGate) {
+        gate.inFlight = false;
+      }
       worker.unref();
       resume(Effect.succeed(result));
     };
 
-    worker.once("message", (payload) => {
-      const decoded = decodeWorkerResult(payload);
-      finish(Option.isSome(decoded) ? decoded.value : null);
-    });
-    worker.on("error", () => finish(null));
-    worker.once("exit", () => {
-      gate.inFlight = false;
-      finish(null);
-    });
+    const onMessage = (payload: unknown) => {
+      if (
+        typeof payload !== "object" ||
+        payload === null ||
+        !("id" in payload) ||
+        payload.id !== requestId
+      ) {
+        return;
+      }
+      const decoded = decodeWorkerResult("result" in payload ? payload.result : null);
+      finish(Option.isSome(decoded) ? decoded.value : null, true);
+    };
+
+    const onError = () => {
+      if (pooledWorkers.get(gate)?.worker === worker) {
+        pooledWorkers.delete(gate);
+      }
+      finish(null, true);
+    };
+
+    const onExit = () => {
+      if (pooledWorkers.get(gate)?.worker === worker) {
+        pooledWorkers.delete(gate);
+      }
+      finish(null, true);
+    };
+
+    worker.on("message", onMessage);
+    worker.once("error", onError);
+    worker.once("exit", onExit);
+
+    try {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+      worker.postMessage(requestId);
+    } catch {
+      if (pooledWorkers.get(gate)?.worker === worker) {
+        pooledWorkers.delete(gate);
+      }
+      finish(null, true);
+      return;
+    }
 
     // Do not await termination on interruption or timeout: a blocked Win32 volume query
     // cannot abort until the kernel call returns, so detach immediately while keeping
     // `gate.inFlight` occupied until `exit`.
     return Effect.sync(() => {
+      if (settled) return;
       settled = true;
+      cleanup();
+      if (pooledWorkers.get(gate)?.worker === worker) {
+        pooledWorkers.delete(gate);
+      }
+      worker.once("exit", () => {
+        gate.inFlight = false;
+      });
       worker.unref();
-      void worker.terminate().catch(() => {});
+      void worker.terminate().catch(() => {
+        gate.inFlight = false;
+      });
     });
   }).pipe(Effect.timeoutOption(NATIVE_LOOKUP_TIMEOUT), Effect.map(Option.getOrElse(() => null)));
 });
