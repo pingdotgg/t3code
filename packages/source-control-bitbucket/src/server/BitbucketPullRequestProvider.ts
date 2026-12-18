@@ -262,6 +262,10 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("getChangeRequestChecks")),
       ),
 
+    getCheckLogs: (input) => api.readCheckLogs(input).pipe(Effect.mapError(fail("getCheckLogs"))),
+
+    rerunChecks: (input) => api.rerunChecks(input).pipe(Effect.mapError(fail("rerunChecks"))),
+
     getChangeRequestPreview: (input) =>
       api.getPullRequest({ repository: input.repository, number: input.number }).pipe(
         Effect.mapError(fail("getChangeRequestPreview")),
