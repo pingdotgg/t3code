@@ -11,6 +11,8 @@ export interface WslCliCommandReport {
   readonly error: string | null;
 }
 
+const PATH_MARKER = "__T3CODE_LOGIN_PATH__";
+
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 // The runtime folder changes with every app version, so the command follows the link the backend
@@ -20,8 +22,10 @@ const LAUNCHER = [
   `# ${MARKER}`,
   // Lets the CLI name this launcher, not the versioned runtime, in the commands it suggests.
   'export T3CODE_CLI_PATH="$0"',
-  `runtime="\${T3CODE_HOME:-$HOME/.t3}/wsl-runtime/${WSL_RUNTIME_CURRENT_LINK}/t3"`,
-  'if [ ! -x "$runtime" ]; then',
+  // Exec the resolved folder: pruning keeps a runtime only while a process names its real path.
+  `runtime_dir=$(cd -P "\${T3CODE_HOME:-$HOME/.t3}/wsl-runtime/${WSL_RUNTIME_CURRENT_LINK}" 2>/dev/null && pwd -P)`,
+  'runtime="$runtime_dir/t3"',
+  'if [ -z "$runtime_dir" ] || [ ! -x "$runtime" ]; then',
   '  echo "T3 Code has not started its server in WSL yet. Open the app once to set up this command." >&2',
   "  exit 127",
   "fi",
@@ -38,16 +42,17 @@ export const buildWslCliCommandScript = (action: WslCliCommandAction) =>
     'home_bin="$HOME/bin"',
     // wsl.exe --exec skips the profile, and a new terminal runs it, so ask the login shell for PATH.
     // Its output goes to a file: a profile that leaves a child running would hold a pipe open.
+    // PATH is the line after a marker, so a profile that prints a banner cannot take its place.
     "login_path() {",
     '  shell=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)',
     '  [ -x "${shell:-}" ] || shell=/bin/sh',
     "  out=$(mktemp) || return 0",
     "  if command -v timeout >/dev/null 2>&1; then",
-    `    timeout -k 1 10 "$shell" -lc 'printenv PATH' </dev/null >"$out" 2>/dev/null`,
+    `    timeout -k 1 10 "$shell" -lc 'echo ${PATH_MARKER}; printenv PATH' </dev/null >"$out" 2>/dev/null`,
     "  else",
-    `    "$shell" -lc 'printenv PATH' </dev/null >"$out" 2>/dev/null`,
+    `    "$shell" -lc 'echo ${PATH_MARKER}; printenv PATH' </dev/null >"$out" 2>/dev/null`,
     "  fi",
-    '  head -n 1 "$out"',
+    `  awk 'found { print; exit } $0 == "${PATH_MARKER}" { found = 1 }' "$out"`,
     '  rm -f "$out"',
     "}",
     "is_ours() {",

@@ -289,6 +289,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const linuxHome = yield* fs.makeTempDirectoryScoped();
         const distroPath = `${linuxHome}/.local/bin:/usr/bin:/bin`;
         const distroEnv = { HOME: linuxHome, PATH: distroPath, WSL_DISTRO_NAME: "Ubuntu" };
+        for (const profile of [".profile", ".zprofile"]) {
+          yield* fs.writeFileString(path.join(linuxHome, profile), "echo 'Welcome to Ubuntu'\n");
+        }
         // Stands in for wsl.exe: the script runs in a real shell, and nothing else may be spawned.
         const real = yield* ChildProcessSpawner.ChildProcessSpawner;
         const wslArgs: Array<ReadonlyArray<unknown>> = [];
@@ -325,16 +328,17 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
           yield* fs.makeDirectory(path.join(runtimes, id), { recursive: true });
           yield* fs.writeFileString(
             path.join(runtimes, id, "t3"),
-            `#!/bin/sh\necho "${id} $* via $T3CODE_CLI_PATH"\n`,
-            {
-              mode: 0o755,
-            },
+            `#!/bin/sh\necho "$0 $* via $T3CODE_CLI_PATH"\n`,
+            { mode: 0o755 },
           );
           yield* fs.remove(path.join(runtimes, "current")).pipe(Effect.ignore);
           yield* fs.symlink(id, path.join(runtimes, "current"));
         }
         yield* fs.remove(path.join(runtimes, "sha256-old"), { recursive: true });
-        expect(runT3().stdout).toBe(`sha256-new --version via ${installed}\n`);
+        // Pruning spares a runtime only while a process names its real folder.
+        expect(runT3().stdout).toBe(
+          `${path.join(yield* fs.realPath(runtimes), "sha256-new", "t3")} --version via ${installed}\n`,
+        );
 
         const theirs = path.join(linuxHome, "bin", "t3");
         yield* fs.makeDirectory(path.dirname(theirs), { recursive: true });
