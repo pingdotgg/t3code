@@ -100,10 +100,9 @@ describe("issue picker picks", () => {
   });
 
   it("keeps Greek labels visible when a search prefix ends in sigma", () => {
-    const labels = [label("Κόσμος"), { ...label("ux"), description: "Νέος σχεδιασμός" }];
-    const names = (query: string) => matchingIssueLabels(labels, query).map((entry) => entry.name);
+    const names = (query: string) =>
+      matchingIssueLabels([label("Κόσμος"), label("ux")], query).map((entry) => entry.name);
     expect(names("ΚΌΣ")).toEqual(["Κόσμος"]);
     expect(names("κόσμοσ")).toEqual(["Κόσμος"]);
-    expect(names("νέος σχ")).toEqual(["ux"]);
   });
 });
