@@ -1232,7 +1232,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       isEditorLocked ||
                       !ownsActiveDraft() ||
                       // The editor turns read-only a render after an import starts.
-                      appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
+                      appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
+                      // A finished import can write the draft before this render's suggestion is replaced.
+                      getComposerDraftSnapshot(composerDraftKey).text.length > 0
                     ) {
                       return;
                     }
