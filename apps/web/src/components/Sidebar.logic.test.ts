@@ -38,6 +38,7 @@ import {
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  activeSortKeys,
   activeThreadSortKey,
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
@@ -651,19 +652,55 @@ describe("Working shelf (beta)", () => {
       const writable = new Set(keysById.keys());
 
       it.each([
-        { name: "under a heading", drag: "a", over: "g1", group: "G", order: "a g1 g2" },
-        { name: "between members", drag: "a", over: "g2", group: "G", order: "g1 a g2" },
+        {
+          name: "under a heading",
+          drag: "a",
+          over: "g1",
+          group: "G",
+          order: "a g1 g2",
+          writes: "a",
+        },
+        {
+          name: "between members",
+          drag: "a",
+          over: "g2",
+          group: "G",
+          order: "g1 a g2",
+          writes: "a g1",
+        },
         {
           name: "after the last member",
           drag: "a",
           over: "group-end:active:G",
           group: "G",
           order: "g1 g2 a",
+          writes: "a g1",
         },
-        { name: "out of its group", drag: "g2", over: "b", group: null, order: "b g2 c" },
-        { name: "last in its own group", drag: "g1", over: "g2", group: "G", order: "g2 g1 h1" },
-        { name: "on a collapsed heading", drag: "c", over: "heading:H", group: "H", order: "c h1" },
-      ])("a thread dropped $name ends in group $group", ({ drag, over, group, order }) => {
+        {
+          name: "out of its group",
+          drag: "g2",
+          over: "b",
+          group: null,
+          order: "b g2 c",
+          writes: "g2",
+        },
+        {
+          name: "last in its own group",
+          drag: "g1",
+          over: "g2",
+          group: "G",
+          order: "g2 g1 h1",
+          writes: "g1 g2",
+        },
+        {
+          name: "on a collapsed heading",
+          drag: "c",
+          over: "heading:H",
+          group: "H",
+          order: "c h1",
+          writes: "c",
+        },
+      ])("a thread dropped $name ends in group $group", ({ drag, over, group, order, writes }) => {
         const target = resolveSidebarDropTarget(grouped, drag, over)!;
         expect(target.group).toBe(group);
         expect(target.activeOrder.join(" ")).toContain(order);
@@ -678,9 +715,9 @@ describe("Working shelf (beta)", () => {
           reorderableKeys: writable,
         });
         // The neighbor rows can hold keys out of order. Only the thread is written, plus the
-        // member that takes over as first in the group it led.
+        // member that takes over as first in the group it led or keeps first in the group it joins.
         const assignments = plan.kind === "move-active" ? plan.assignments : [];
-        expect(assignments.map(({ id }) => id)).toEqual(drag === "g1" ? ["g1", "g2"] : [drag]);
+        expect(assignments.map(({ id }) => id).join(" ")).toBe(writes);
         const keys = new Map([...keysById, ...assignments.map((a) => [a.id, a.orderKey] as const)]);
         const groups = new Map([
           ["g1", "G"],
@@ -700,21 +737,58 @@ describe("Working shelf (beta)", () => {
         expect(listed.map(({ key }) => key)).toEqual(target.activeOrder);
       });
 
-      it("rewrites the key of a thread that joins a group without moving", () => {
-        // As if a listed directly below G: the order is unchanged, but a's key ("b") sorts before g1 ("d").
-        const target = resolveSidebarDropTarget(grouped, "a", "group-end:active:G")!;
+      it("keeps a group's order when an older thread joins it last from directly below", () => {
+        // a is older than both members, so once it joins it becomes the group's oldest member.
+        type Row = {
+          id: string;
+          createdAt: string;
+          group: { id: string; name: string } | null;
+          activeOrderKey: string | null;
+          activeOrderAt?: string;
+        };
+        const G = { id: "G", name: "G" };
+        const rows: Row[] = [
+          { id: "a", createdAt: "2026-01-01T00:00:00.000Z", group: null, activeOrderKey: null },
+          { id: "g1", createdAt: "2026-01-02T00:00:00.000Z", group: G, activeOrderKey: null },
+          { id: "g2", createdAt: "2026-01-03T00:00:00.000Z", group: G, activeOrderKey: null },
+        ];
+        const listed = (threads: readonly Row[]) =>
+          adjacentGroupMembers(sortActiveThreadsByOrderKey(threads), true).map(({ id }) => id);
+        expect(listed(rows)).toEqual(["g1", "g2", "a"]);
+        const list: readonly SidebarListItem[] = [
+          marker("pinned-divider"),
+          heading("G"),
+          member("g1", "G"),
+          member("g2", "G"),
+          groupEnd("G"),
+          row("a", "active"),
+          marker("settled-header"),
+        ];
+        const target = resolveSidebarDropTarget(list, "a", "group-end:active:G")!;
         const plan = planSidebarThreadDrop({
           activeKey: "a",
           activeSection: "active",
           target,
           pinnedOrder: [],
-          activeOrder: target.activeOrder,
+          activeOrder: ["g1", "g2", "a"],
           pinnedKeysById: new Map(),
-          activeKeysById: keysById,
-          reorderableKeys: writable,
+          activeKeysById: new Map(
+            [...activeSortKeys(rows)].map(([thread, key]) => [thread.id, key] as const),
+          ),
+          reorderableKeys: new Set(["a", "g1", "g2"]),
         });
-        const key = plan.kind === "move-active" ? plan.assignments[0]?.orderKey : undefined;
-        expect(key !== undefined && key > keysById.get("g2")!).toBe(true);
+        const saved = new Map(
+          (plan.kind === "move-active" ? plan.assignments : []).map((x) => [x.id, x.orderKey]),
+        );
+        expect(saved.has("a")).toBe(true);
+        const after = rows.map((thread) => ({
+          ...thread,
+          group: thread.id === "a" ? G : thread.group,
+          ...(saved.has(thread.id)
+            ? { activeOrderKey: saved.get(thread.id)!, activeOrderAt: "2026-02-01T00:00:00.000Z" }
+            : {}),
+        }));
+        expect(listed(after)).toEqual(["g1", "g2", "a"]);
       });
 
       it("drops at the visible edges of a collapsed group that shows only the open thread", () => {

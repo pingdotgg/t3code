@@ -693,7 +693,17 @@ export function planSidebarThreadDrop(input: {
             );
       if (keys) {
         const moved = run.map((id, index) => ({ id, orderKey: keys[index]! }));
-        return [moved.at(-1)!, ...(heir ? [heir] : []), ...moved.slice(0, -1)];
+        // An Active group sits at its oldest member and derives keyless members' keys from it.
+        // A joiner older than the members would pull the group to its own key, so the current
+        // first member keeps its place as a key of its own.
+        const anchor =
+          target.section === "active" && target.regrouped ? target.above?.[0] : undefined;
+        const anchorKey = anchor === undefined ? undefined : placed.get(anchor);
+        const kept =
+          anchor !== undefined && anchorKey != null && writable.has(anchor)
+            ? [{ id: anchor, orderKey: anchorKey }]
+            : [];
+        return [moved.at(-1)!, ...(heir ? [heir] : []), ...kept, ...moved.slice(0, -1)];
       }
       // With no key to write, a thread that changes section takes that section's default place.
       return activeSection === target.section ? null : [];
