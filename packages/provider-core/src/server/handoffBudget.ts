@@ -274,19 +274,34 @@ const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "propos
 const ACTIVE_HISTORICAL_STATUSES = new Set(["pending", "running", "waiting"]);
 const MAX_HANDOFF_BACKGROUND_TASKS = 10;
 const MAX_HANDOFF_BACKGROUND_TASK_DESCRIPTION_CHARS = 200;
+const MAX_HANDOFF_BACKGROUND_TASK_ID_CHARS = 120;
 const MAX_HANDOFF_BACKGROUND_TASKS_BYTES = 1_200;
 const ACTIVE_BACKGROUND_TASKS_HEADING =
   "Active background tasks still running from earlier runs in this thread (owned by this thread; T3 will deliver completion notifications here when they finish):";
 
-function compactBackgroundDescription(text: string): string {
+function compactBackgroundText(text: string, maxChars: number): string {
   const compacted = text.replace(/\s+/g, " ").trim();
-  if (compacted.length <= MAX_HANDOFF_BACKGROUND_TASK_DESCRIPTION_CHARS) {
+  if (compacted.length <= maxChars) {
     return compacted;
   }
-  let end = MAX_HANDOFF_BACKGROUND_TASK_DESCRIPTION_CHARS - 3;
+  let end = maxChars - 3;
   const last = compacted.charCodeAt(end - 1);
   if (last >= 0xd800 && last <= 0xdbff) end -= 1;
   return `${compacted.slice(0, end)}...`;
+}
+
+function truncateUtf8(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  if (maxBytes <= 3) return "...".slice(0, Math.max(0, maxBytes));
+  let out = "";
+  let bytes = 0;
+  for (const ch of text) {
+    const chBytes = Buffer.byteLength(ch);
+    if (bytes + chBytes > maxBytes - 3) break;
+    out += ch;
+    bytes += chBytes;
+  }
+  return `${out}...`;
 }
 
 function formatActiveBackgroundTasks(
@@ -301,18 +316,26 @@ function formatActiveBackgroundTasks(
   const maxListed = Math.min(tasks.length, MAX_HANDOFF_BACKGROUND_TASKS);
   for (let index = 0; index < maxListed; index++) {
     const task = tasks[index]!;
-    const description = task.description ? compactBackgroundDescription(task.description) : "";
+    const description = task.description
+      ? compactBackgroundText(task.description, MAX_HANDOFF_BACKGROUND_TASK_DESCRIPTION_CHARS)
+      : "";
+    const taskId = compactBackgroundText(task.taskId, MAX_HANDOFF_BACKGROUND_TASK_ID_CHARS);
     const child =
-      task.kind === "subagent" && task.childThreadId ? `; child-thread=${task.childThreadId}` : "";
-    const line =
+      task.kind === "subagent" && task.childThreadId
+        ? `; child-thread=${compactBackgroundText(task.childThreadId, MAX_HANDOFF_BACKGROUND_TASK_ID_CHARS)}`
+        : "";
+    let line =
       description.length > 0
-        ? `- [${task.kind}] ${description} (task=${task.taskId}${child})`
-        : `- [${task.kind}] task=${task.taskId}${child}`;
-    const lineBytes = Buffer.byteLength(`\n${line}`);
+        ? `- [${task.kind}] ${description} (task=${taskId}${child})`
+        : `- [${task.kind}] task=${taskId}${child}`;
     const hasMoreAfter = index + 1 < tasks.length;
     const limit = hasMoreAfter
       ? MAX_HANDOFF_BACKGROUND_TASKS_BYTES - reserveSummaryBytes
       : MAX_HANDOFF_BACKGROUND_TASKS_BYTES;
+    if (lines.length === 0 && usedBytes + Buffer.byteLength(`\n${line}`) > limit) {
+      line = truncateUtf8(line, limit - usedBytes - 1);
+    }
+    const lineBytes = Buffer.byteLength(`\n${line}`);
     if (lines.length > 0 && usedBytes + lineBytes > limit) {
       break;
     }
