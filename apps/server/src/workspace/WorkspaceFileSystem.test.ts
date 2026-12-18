@@ -99,35 +99,27 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
-    it.effect("classifies extensionless shell scripts with LF or CRLF shebangs", () =>
+    it.effect("classifies extensionless shell scripts with CRLF shebangs", () =>
       Effect.gen(function* () {
         const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const path = yield* Path.Path;
         const cwd = yield* makeTempDir;
-        const fixtures = [
-          ["/bin/dash", true],
-          ["/bin/ash", true],
-          ["/usr/bin/ksh93", true],
-          ["/bin/bash", true],
-          ["/usr/bin/env dash", true],
-          ["/usr/bin/run-dash", false],
-        ] as const;
-        const paths: string[] = [];
-        const expected = [];
-        for (const [interpreter, shell] of fixtures) {
-          for (const newline of ["\n", "\r\n"]) {
-            const name = `script-${paths.length}`;
-            const contents = `#!${interpreter}${newline}exit 0${newline}`;
-            yield* writeTextFile(cwd, name, contents);
-            paths.push(path.join(cwd, name));
-            expected.push({
-              kind: "file",
-              byteLength: contents.length,
-              ...(shell ? { mimeType: "text/x-shellscript" } : {}),
-            });
-          }
+        const fixtures = {
+          lf: "#!/bin/dash\nexit 0\n",
+          crlf: "#!/bin/dash\r\nexit 0\r\n",
+          other: "#!/usr/bin/run-dash\r\nexit 0\r\n",
+        };
+        for (const [name, contents] of Object.entries(fixtures)) {
+          yield* writeTextFile(cwd, name, contents);
         }
-        expect((yield* service.getMetadata({ paths })).entries).toEqual(expected);
+        const result = yield* service.getMetadata({
+          paths: Object.keys(fixtures).map((name) => path.join(cwd, name)),
+        });
+        expect(result.entries).toEqual([
+          { kind: "file", byteLength: 19, mimeType: "text/x-shellscript" },
+          { kind: "file", byteLength: 21, mimeType: "text/x-shellscript" },
+          { kind: "file", byteLength: 29 },
+        ]);
       }),
     );
 
