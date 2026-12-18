@@ -47,7 +47,7 @@ function textSidecars(path: string): [string, ...string[]] {
       v2,
       legacy,
     ];
-    if (extension === ".rtf") return [`${base}-v8.txt`, ...v7];
+    if (extension === ".rtf") return [`${base}-v9.txt`, `${base}-v8.txt`, ...v7];
     const v10: [string, ...string[]] = [
       `${base}-v10.txt`,
       `${base}-v9.txt`,

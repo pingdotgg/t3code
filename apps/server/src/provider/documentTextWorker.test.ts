@@ -669,6 +669,15 @@ it("keeps raised and lowered digits in RTF attachments", async () => {
       "{\\rtf1\\ansi Ca}{\\cs22\\super\r\n2+}{\r\n and H}{\\cs23\\sub\r\n2}{\r\nO, x}{\\cs22\\super\r\nn-1}\r\n\\par }",
     );
     expect(await extractDocumentText(libreOffice, ".rtf")).toBe("Ca²⁺ and H₂O, xn-1");
+
+    const unicodeMinus = NodePath.join(folder, "word-unicode-minus.rtf");
+    await NodeFSP.writeFile(
+      unicodeMinus,
+      String.raw`{\rtf1\ansi 10}{\super\insrsid1\charrsid1 \u8722\'2d}{\super 3}{, SO}{\sub 4}{\super 2\u8722\'2d}{, 10}{\super\loch\af59\hich\af59\dbch\af11\insrsid2490633\charrsid2490633 \loch\af59\dbch\af11\hich\f59 \u8722\'2d}{\super 6}{, 10}{\super\uc2\u8722\'81\'7c9}{, 10}{\super\uc0\u8722 7}{, x}{\super\u8722\'2dn}{, 10}{\super\uc0\u8722\'b5}{, 10}{\super\uc0\u8722\f0 3}{, 10}{\sub\uc0\u8722\b 3}{, 5 \u8722\'2d 3\par}`,
+    );
+    expect(await extractDocumentText(unicodeMinus, ".rtf")).toBe(
+      "10⁻³, SO₄²⁻, 10⁻⁶, 10⁻⁹, 10⁻⁷, x−n, 10−µ, 10⁻³, 10₋₃, 5 − 3",
+    );
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
