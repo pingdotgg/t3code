@@ -51,6 +51,273 @@ const pathEntries = (value: string | undefined, separator: string) =>
 const sameWindowsPath = (left: string, right: string) =>
   left.replace(/[\\/]+$/, "").toLowerCase() === right.replace(/[\\/]+$/, "").toLowerCase();
 
+const HKEY_CURRENT_USER = -0x7fffffff;
+const REG_SZ = 1;
+const REG_EXPAND_SZ = 2;
+const ERROR_SUCCESS = 0;
+const ERROR_FILE_NOT_FOUND = 2;
+const ERROR_MORE_DATA = 234;
+const RRF_NOEXPAND = 0x10000000;
+const RRF_RT_STRING = 0x6; // RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ
+const KEY_QUERY_VALUE = 0x0001;
+const KEY_SET_VALUE = 0x0002;
+const HWND_BROADCAST = 0xffff;
+const WM_SETTINGCHANGE = 0x001a;
+const SMTO_ABORTIFHUNG = 0x0002;
+const BROADCAST_TIMEOUT_MS = 5000;
+const INITIAL_USER_PATH_BYTES = 64 * 1024;
+const MAX_USER_PATH_BYTES = 256 * 1024;
+
+type KoffiUserPathModule = Pick<typeof import("koffi"), "load" | "out" | "pointer">;
+
+interface UserPathRegistryBindings {
+  readonly getValue: (
+    root: number,
+    subKey: string,
+    valueName: string,
+    flags: number,
+    data: Buffer,
+    bytes: Buffer,
+  ) => Promise<number>;
+  readonly createKey: (
+    root: number,
+    subKey: string,
+    access: number,
+    handleOut: [unknown],
+  ) => Promise<number>;
+  readonly queryValueType: (handle: unknown, valueName: string, typeBuf: Buffer) => number;
+  readonly setValue: (
+    handle: unknown,
+    valueName: string,
+    type: number,
+    data: Buffer,
+  ) => Promise<number>;
+  readonly closeKey: (handle: unknown) => number;
+  readonly broadcastEnvironmentChange: () => Promise<void>;
+}
+
+export interface WindowsUserPathStoreService {
+  readonly read: () => Promise<string>;
+  readonly write: (value: string) => Promise<void>;
+}
+
+const decodeUtf16LeRegistryValue = (buffer: Buffer, byteLength: number): string => {
+  const clamped = Math.min(byteLength, buffer.length);
+  const raw = buffer.subarray(0, clamped).toString("utf16le");
+  const nulIndex = raw.indexOf("\0");
+  return nulIndex >= 0 ? raw.slice(0, nulIndex) : raw;
+};
+
+export function makeWindowsUserPathStore(
+  loadKoffi: () => Promise<KoffiUserPathModule>,
+  subKey = "Environment",
+): WindowsUserPathStoreService {
+  let bindingsPromise: Promise<UserPathRegistryBindings> | undefined;
+
+  const getBindings = () =>
+    (bindingsPromise ??= loadKoffi()
+      .then((koffi): UserPathRegistryBindings => {
+        const advapi32 = koffi.load("advapi32.dll");
+        const user32 = koffi.load("user32.dll");
+        const regGetValueW = advapi32.func("__stdcall", "RegGetValueW", "int32", [
+          "intptr_t",
+          "str16",
+          "str16",
+          "uint32",
+          "void *",
+          "void *",
+          "void *",
+        ]);
+        const regCreateKeyExW = advapi32.func("__stdcall", "RegCreateKeyExW", "int32", [
+          "intptr_t",
+          "str16",
+          "uint32",
+          "str16",
+          "uint32",
+          "uint32",
+          "void *",
+          koffi.out(koffi.pointer("void *")),
+          "void *",
+        ]);
+        const regQueryValueExW = advapi32.func("__stdcall", "RegQueryValueExW", "int32", [
+          "void *",
+          "str16",
+          "void *",
+          "void *",
+          "void *",
+          "void *",
+        ]);
+        const regSetValueExW = advapi32.func("__stdcall", "RegSetValueExW", "int32", [
+          "void *",
+          "str16",
+          "uint32",
+          "uint32",
+          "void *",
+          "uint32",
+        ]);
+        const regCloseKey = advapi32.func("__stdcall", "RegCloseKey", "int32", ["void *"]);
+        const sendMessageTimeoutW = user32.func("__stdcall", "SendMessageTimeoutW", "intptr_t", [
+          "intptr_t",
+          "uint32",
+          "uintptr_t",
+          "str16",
+          "uint32",
+          "uint32",
+          koffi.out(koffi.pointer("uintptr_t")),
+        ]);
+
+        return {
+          getValue: (root, key, valueName, flags, data, bytes) =>
+            new Promise<number>((resolve, reject) => {
+              regGetValueW.async(
+                root,
+                key,
+                valueName,
+                flags,
+                null,
+                data,
+                bytes,
+                (error: Error | null, status: number) => (error ? reject(error) : resolve(status)),
+              );
+            }),
+          createKey: (root, key, access, handleOut) =>
+            new Promise<number>((resolve, reject) => {
+              regCreateKeyExW.async(
+                root,
+                key,
+                0,
+                null,
+                0,
+                access,
+                null,
+                handleOut,
+                null,
+                (error: Error | null, status: number) => (error ? reject(error) : resolve(status)),
+              );
+            }),
+          queryValueType: (handle, valueName, typeBuf) =>
+            regQueryValueExW(handle, valueName, null, typeBuf, null, null) as number,
+          setValue: (handle, valueName, type, data) =>
+            new Promise<number>((resolve, reject) => {
+              regSetValueExW.async(
+                handle,
+                valueName,
+                0,
+                type,
+                data,
+                data.length,
+                (error: Error | null, status: number) => (error ? reject(error) : resolve(status)),
+              );
+            }),
+          closeKey: (handle) => regCloseKey(handle) as number,
+          broadcastEnvironmentChange: () =>
+            new Promise<void>((resolve) => {
+              const resultOut: [number] = [0];
+              sendMessageTimeoutW.async(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                0,
+                "Environment",
+                SMTO_ABORTIFHUNG,
+                BROADCAST_TIMEOUT_MS,
+                resultOut,
+                () => resolve(),
+              );
+            }),
+        };
+      })
+      .catch((error) => {
+        bindingsPromise = undefined;
+        throw error;
+      }));
+
+  const readBuffer = async (bindings: UserPathRegistryBindings, bufferSize: number) => {
+    const data = Buffer.alloc(bufferSize);
+    const bytes = Buffer.alloc(4);
+    bytes.writeUInt32LE(data.length, 0);
+    const status = await bindings.getValue(
+      HKEY_CURRENT_USER,
+      subKey,
+      "Path",
+      RRF_NOEXPAND | RRF_RT_STRING,
+      data,
+      bytes,
+    );
+    return { status, data, bytes: bytes.readUInt32LE(0) };
+  };
+
+  return {
+    read: async () => {
+      const bindings = await getBindings();
+      let response = await readBuffer(bindings, INITIAL_USER_PATH_BYTES);
+      if (response.status === ERROR_MORE_DATA) {
+        if (response.bytes <= 0 || response.bytes > MAX_USER_PATH_BYTES) {
+          throw new Error("Windows user PATH exceeds buffer limit");
+        }
+        response = await readBuffer(bindings, response.bytes);
+      }
+      if (response.status === ERROR_FILE_NOT_FOUND) return "";
+      if (response.status !== ERROR_SUCCESS) {
+        throw new Error(`RegGetValueW failed with status ${response.status}`);
+      }
+      return decodeUtf16LeRegistryValue(response.data, response.bytes);
+    },
+    write: async (value: string) => {
+      const bindings = await getBindings();
+      const handleOut: [unknown] = [null];
+      const createStatus = await bindings.createKey(
+        HKEY_CURRENT_USER,
+        subKey,
+        KEY_QUERY_VALUE | KEY_SET_VALUE,
+        handleOut,
+      );
+      if (createStatus !== ERROR_SUCCESS || handleOut[0] === null || handleOut[0] === undefined) {
+        throw new Error(`RegCreateKeyExW failed with status ${createStatus}`);
+      }
+      try {
+        let kind = REG_EXPAND_SZ;
+        const typeBuf = Buffer.alloc(4);
+        const queryStatus = bindings.queryValueType(handleOut[0], "Path", typeBuf);
+        if (
+          (queryStatus === ERROR_SUCCESS || queryStatus === ERROR_MORE_DATA) &&
+          typeBuf.readUInt32LE(0) === REG_SZ
+        ) {
+          kind = REG_SZ;
+        }
+        const encoded = Buffer.from(`${value}\0`, "utf16le");
+        const setStatus = await bindings.setValue(handleOut[0], "Path", kind, encoded);
+        if (setStatus !== ERROR_SUCCESS) {
+          throw new Error(`RegSetValueExW failed with status ${setStatus}`);
+        }
+      } finally {
+        bindings.closeKey(handleOut[0]);
+      }
+      await bindings.broadcastEnvironmentChange();
+    },
+  };
+}
+
+const defaultWindowsUserPathStore = makeWindowsUserPathStore(() => import("koffi"));
+
+/** Reads/writes `HKCU\Environment\Path` via `koffi`; `null` forces the PowerShell fallback. */
+export const WindowsUserPathStore = Context.Reference<WindowsUserPathStoreService | null>(
+  "@t3tools/desktop/app/DesktopCliCommand/WindowsUserPathStore",
+  {
+    defaultValue: () => defaultWindowsUserPathStore,
+  },
+);
+
+const resolveWindowsRoot = (env: NodeJS.ProcessEnv): string | undefined => {
+  let windir: string | undefined;
+  for (const [key, value] of Object.entries(env)) {
+    if (!value) continue;
+    const upper = key.toUpperCase();
+    if (upper === "SYSTEMROOT") return value;
+    if (upper === "WINDIR") windir ??= value;
+  }
+  return windir;
+};
+
 // Preserve REG_EXPAND_SZ and %VAR% expansion; notify Explorer with WM_SETTINGCHANGE.
 // Failed reads must exit nonzero to prevent replacing PATH wholesale.
 const WINDOWS_USER_PATH_SCRIPT = `
@@ -94,6 +361,7 @@ export const make = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+  const userPathStore = yield* WindowsUserPathStore;
   const path = environment.path;
   const windows = environment.platform === "win32";
   const launcher = DesktopCliShim.launcherPath(environment);
@@ -143,7 +411,7 @@ export const make = Effect.gen(function* () {
   const powershell = (overrides: Record<string, string>) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const root = env.SystemRoot ?? env.WINDIR;
+        const root = resolveWindowsRoot(env);
         const handle = yield* spawner.spawn(
           ChildProcess.make(
             root ? `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe` : "powershell.exe",
@@ -160,15 +428,31 @@ export const make = Effect.gen(function* () {
       }),
     );
   // Explicit, so an inherited T3_SET=1 can never turn a read into a PATH write.
-  const readUserPath = powershell({ T3_SET: "0" }).pipe(
-    Effect.map((encoded) => Buffer.from(encoded.trim(), "base64").toString("utf8")),
-    Effect.mapError(() => fail("Could not read your PATH, so it was left unchanged.")),
-  );
-  const writeUserPath = (value: string) =>
-    powershell({ T3_SET: "1", T3_PATH: value }).pipe(
-      Effect.asVoid,
-      Effect.mapError(() => fail("Could not update your PATH.")),
+  const readUserPath = Effect.gen(function* () {
+    if (userPathStore !== null) {
+      const nativeValue = yield* Effect.tryPromise({
+        try: () => userPathStore.read(),
+        catch: () => "UserPathReadFailed" as const,
+      }).pipe(Effect.option);
+      if (Option.isSome(nativeValue)) return nativeValue.value;
+    }
+    return yield* powershell({ T3_SET: "0" }).pipe(
+      Effect.map((encoded) => Buffer.from(encoded.trim(), "base64").toString("utf8")),
     );
+  }).pipe(Effect.mapError(() => fail("Could not read your PATH, so it was left unchanged.")));
+  const writeUserPath = Effect.fn("DesktopCliCommand.writeUserPath")(
+    function* (value: string) {
+      if (userPathStore !== null) {
+        const nativeWritten = yield* Effect.tryPromise({
+          try: () => userPathStore.write(value),
+          catch: () => "UserPathWriteFailed" as const,
+        }).pipe(Effect.option);
+        if (Option.isSome(nativeWritten)) return;
+      }
+      yield* powershell({ T3_SET: "1", T3_PATH: value }).pipe(Effect.asVoid);
+    },
+    Effect.mapError(() => fail("Could not update your PATH.")),
+  );
 
   const isExecutableFile = Effect.fn("DesktopCliCommand.isExecutableFile")(
     function* (target: string) {

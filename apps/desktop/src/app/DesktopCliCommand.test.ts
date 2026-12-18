@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -48,6 +49,7 @@ const commandIn = (
     localEnvironmentEnabled?: boolean;
   },
   spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"],
+  userPathStore: DesktopCliCommand.WindowsUserPathStoreService | null = null,
 ) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -60,6 +62,7 @@ const commandIn = (
         environmentFor(path, { ...input, baseDir }),
       ),
       Effect.provideService(HostProcess.Environment, input.env ?? { PATH: "", SHELL: "/bin/zsh" }),
+      Effect.provideService(DesktopCliCommand.WindowsUserPathStore, userPathStore),
       Effect.provide(
         Layer.mergeAll(
           DesktopAppSettings.layerTest({
@@ -280,6 +283,232 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       yield* reader.install;
       expect(inherited.registry).toMatchObject({ path: `${userPath};${launcherDir}`, writes: 1 });
     }),
+  );
+
+  it.effect(
+    "reads and updates HKCU\\Environment\\Path natively via koffi without spawning PowerShell",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const launcherDir = DesktopCliShim.launcherPath(
+          environmentFor(path, { home, baseDir: `${home}/.t3`, platform: "win32" }),
+        ).replace(/[\\/]t3\.cmd$/, "");
+
+        const state: {
+          value: string | undefined;
+          kind: number | undefined;
+          closedHandles: Array<string>;
+          broadcasts: number;
+          failSet: boolean;
+        } = {
+          value: undefined,
+          kind: undefined,
+          closedHandles: [],
+          broadcasts: 0,
+          failSet: false,
+        };
+        let nextHandle = 1;
+        const store = DesktopCliCommand.makeWindowsUserPathStore(
+          async () =>
+            ({
+              out: (type: unknown) => type,
+              pointer: (type: unknown) => type,
+              load: (library: string | null) => {
+                if (library === "advapi32.dll") {
+                  return {
+                    func: (_cc: string, name: string) => {
+                      if (name === "RegGetValueW") {
+                        return Object.assign(() => 0, {
+                          async: (
+                            _root: number,
+                            _subKey: string,
+                            _valueName: string,
+                            _flags: number,
+                            _typeOut: null,
+                            data: Buffer,
+                            bytes: Buffer,
+                            callback: (error: Error | null, status: number) => void,
+                          ) => {
+                            if (state.value === undefined) {
+                              callback(null, 2);
+                              return;
+                            }
+                            const encoded = Buffer.from(`${state.value}\0`, "utf16le");
+                            const capacity = bytes.readUInt32LE(0);
+                            bytes.writeUInt32LE(encoded.length, 0);
+                            if (encoded.length > capacity) {
+                              callback(null, 234);
+                              return;
+                            }
+                            encoded.copy(data);
+                            callback(null, 0);
+                          },
+                        });
+                      }
+                      if (name === "RegCreateKeyExW") {
+                        return Object.assign(() => 0, {
+                          async: (
+                            _root: number,
+                            _subKey: string,
+                            _reserved: number,
+                            _cls: null,
+                            _options: number,
+                            _access: number,
+                            _sec: null,
+                            handleOut: [unknown],
+                            _disp: null,
+                            callback: (error: Error | null, status: number) => void,
+                          ) => {
+                            handleOut[0] = `hkey-${nextHandle++}`;
+                            callback(null, 0);
+                          },
+                        });
+                      }
+                      if (name === "RegQueryValueExW") {
+                        return (
+                          _handle: unknown,
+                          _valueName: string,
+                          _reserved: null,
+                          typeBuf: Buffer,
+                        ) => {
+                          if (state.kind === undefined) return 2;
+                          typeBuf.writeUInt32LE(state.kind, 0);
+                          return 0;
+                        };
+                      }
+                      if (name === "RegSetValueExW") {
+                        return Object.assign(() => 0, {
+                          async: (
+                            _handle: unknown,
+                            _valueName: string,
+                            _reserved: number,
+                            type: number,
+                            data: Buffer,
+                            byteLength: number,
+                            callback: (error: Error | null, status: number) => void,
+                          ) => {
+                            if (state.failSet) {
+                              callback(null, 5);
+                              return;
+                            }
+                            state.kind = type;
+                            const raw = data.subarray(0, byteLength).toString("utf16le");
+                            state.value = raw.endsWith("\0") ? raw.slice(0, -1) : raw;
+                            callback(null, 0);
+                          },
+                        });
+                      }
+                      if (name === "RegCloseKey") {
+                        return (handle: string) => {
+                          state.closedHandles.push(handle);
+                          return 0;
+                        };
+                      }
+                      throw new Error(`Unexpected advapi32 call: ${name}`);
+                    },
+                  };
+                }
+                if (library === "user32.dll") {
+                  return {
+                    func: (_cc: string, name: string) => {
+                      expect(name).toBe("SendMessageTimeoutW");
+                      return Object.assign(() => 1, {
+                        async: (
+                          hwnd: number,
+                          msg: number,
+                          _wParam: number,
+                          lParam: string,
+                          flags: number,
+                          timeout: number,
+                          _resultOut: [number],
+                          callback: (error: Error | null, res: number) => void,
+                        ) => {
+                          expect(hwnd).toBe(0xffff);
+                          expect(msg).toBe(0x001a);
+                          expect(lParam).toBe("Environment");
+                          expect(flags).toBe(0x0002);
+                          expect(timeout).toBe(5000);
+                          state.broadcasts += 1;
+                          callback(null, 1);
+                        },
+                      });
+                    },
+                  };
+                }
+                throw new Error(`Unexpected library: ${String(library)}`);
+              },
+            }) as unknown as typeof import("koffi"),
+        );
+
+        const noSpawn = ChildProcessSpawner.make(() =>
+          Effect.die("PowerShell should not be spawned when koffi succeeds"),
+        );
+        const command = yield* commandIn({ home, platform: "win32" }, noSpawn, store);
+
+        // Missing Path reads as empty, writes as REG_EXPAND_SZ (2), closes HKEY, and broadcasts.
+        expect((yield* command.install).onPath).toBe(true);
+        expect(state.value).toBe(launcherDir);
+        expect(state.kind).toBe(2);
+        expect(state.broadcasts).toBe(1);
+        expect(state.closedHandles).toEqual(["hkey-1"]);
+
+        // Existing REG_SZ (1) is preserved across uninstall.
+        state.kind = 1;
+        state.value = `C:\\Tools;${launcherDir}`;
+        expect((yield* command.uninstall).installedPath).toBeNull();
+        expect(state.value).toBe("C:\\Tools");
+        expect(state.kind).toBe(1);
+        expect(state.broadcasts).toBe(2);
+        expect(state.closedHandles).toEqual(["hkey-1", "hkey-2"]);
+
+        // Failed RegSetValueExW still closes HKEY and falls back to PowerShell.
+        state.failSet = true;
+        const fallback = fakePowerShell("C:\\Tools");
+        const fallbackCmd = yield* commandIn({ home, platform: "win32" }, fallback.spawner, store);
+        yield* fallbackCmd.install;
+        expect(state.closedHandles).toEqual(["hkey-1", "hkey-2", "hkey-3"]);
+        expect(fallback.registry.path).toBe(`C:\\Tools;${launcherDir}`);
+
+        // Runtime koffi load failure falls back cleanly to PowerShell.
+        const brokenStore = DesktopCliCommand.makeWindowsUserPathStore(() =>
+          Promise.reject(new Error("koffi unavailable")),
+        );
+        const fallbackOnLoad = fakePowerShell("C:\\Tools");
+        const fallbackLoadCmd = yield* commandIn(
+          { home, platform: "win32" },
+          fallbackOnLoad.spawner,
+          brokenStore,
+        );
+        yield* fallbackLoadCmd.install;
+        expect(fallbackOnLoad.registry.path).toBe(`C:\\Tools;${launcherDir}`);
+
+        // On Windows hosts, round-trip a throwaway HKCU subkey (never HKCU\Environment).
+        if ((yield* HostProcess.Platform) === "win32") {
+          const tmpSubKey = `Software\\T3CodeCliPathTest_${process.pid}_${yield* Random.nextIntBetween(0, 0xffffff)}`;
+          const koffi = yield* Effect.promise(() => import("koffi"));
+          const advapi32 = koffi.load("advapi32.dll");
+          const regDeleteKeyW = advapi32.func("__stdcall", "RegDeleteKeyW", "int32", [
+            "intptr_t",
+            "str16",
+          ]);
+          const liveStore = DesktopCliCommand.makeWindowsUserPathStore(
+            () => import("koffi"),
+            tmpSubKey,
+          );
+          yield* Effect.acquireRelease(Effect.void, () =>
+            Effect.sync(() => {
+              regDeleteKeyW(-0x7fffffff, tmpSubKey);
+            }),
+          );
+          expect(yield* Effect.promise(() => liveStore.read())).toBe("");
+          yield* Effect.promise(() => liveStore.write("C:\\Alpha;%USERPROFILE%\\Beta"));
+          expect(yield* Effect.promise(() => liveStore.read())).toBe(
+            "C:\\Alpha;%USERPROFILE%\\Beta",
+          );
+        }
+      }),
   );
   it.effect.skipIf(!hasPosixShell)(
     "in WSL-only mode installs t3 in the distro, where it follows the backend's runtime",
