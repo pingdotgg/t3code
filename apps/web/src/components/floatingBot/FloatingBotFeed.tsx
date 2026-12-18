@@ -54,6 +54,9 @@ import {
   type FloatingBotOptimisticMessage,
 } from "./floatingBotTimeline";
 
+// Below this the jump pill would stick out of the feed, over the header.
+const JUMP_LATEST_MIN_FEED_HEIGHT_PX = 48;
+
 interface ScrollAnchorSnapshot {
   readonly bubbleId: string;
   readonly offsetTop: number;
@@ -189,10 +192,12 @@ export function FloatingBotFeed({
       stickToBottomRef.current = false;
     }
 
+    const viewportHeight = scroller.parentElement?.clientHeight ?? scroller.clientHeight;
     const nextJump =
       !jumpingToLatestRef.current &&
       distanceFromBottom > 72 &&
-      scroller.scrollHeight - scroller.clientHeight > 60;
+      scroller.scrollHeight - scroller.clientHeight > 60 &&
+      viewportHeight >= JUMP_LATEST_MIN_FEED_HEIGHT_PX;
     setShowJumpLatest((current) => (current === nextJump ? current : nextJump));
 
     const scrollbarWidth = scroller.offsetWidth - scroller.clientWidth;
@@ -205,7 +210,6 @@ export function FloatingBotFeed({
     setScrolledFromTop((current) => (current === nextScrolled ? current : nextScrolled));
 
     const fade = computeFloatingBotFeedFade({ scrollTop: scroller.scrollTop, distanceFromBottom });
-    const viewportHeight = scroller.parentElement?.clientHeight ?? scroller.clientHeight;
     const fadeKey = `${fade.top}:${fade.bottom}:${viewportHeight}`;
     if (appliedFadeKeyRef.current !== fadeKey) {
       appliedFadeKeyRef.current = fadeKey;

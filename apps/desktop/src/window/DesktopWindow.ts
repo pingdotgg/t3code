@@ -601,6 +601,8 @@ export const make = Effect.gen(function* () {
       next.height !== last.height
     ) {
       gesture.last = next;
+      // The panel left the place it was expanded at, so there is no top to collapse back to.
+      floatingBotCollapsedYByDisplay.clear();
       if (gesture.kind === "move") panel.setPosition(next.x, next.y, false);
       else panel.setBounds(next, false);
     }
@@ -1373,7 +1375,6 @@ export const make = Effect.gen(function* () {
       if (Option.isNone(kind) || !panel || panel.isDestroyed()) return;
       stopFloatingBotGesture();
       stopFloatingBotHoverWatch();
-      floatingBotCollapsedYByDisplay.clear();
       floatingBotIgnoreMouse = false;
       panel.setIgnoreMouseEvents(false);
       if (kind.value !== "move") panel.setResizable(true);
