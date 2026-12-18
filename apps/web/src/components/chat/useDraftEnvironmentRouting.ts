@@ -257,14 +257,17 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const draftMatches =
         latestDraft === originalDraft ||
         // The picker may fill an empty base while any of the routing reads are pending.
-        // Its automatic write keeps the routing mode; a manual pick switches it to manual.
+        // A local pick also switches to manual. Accept that only when staying on this machine.
         (originalDraft.envMode === "worktree" &&
           originalDraft.branch === null &&
           latestDraft?.branch != null &&
           shallow(latestDraft, {
             ...originalDraft,
             branch: latestDraft.branch,
-            environmentSelection: originalDraft.environmentSelection ?? "auto",
+            environmentSelection:
+              !shouldBalance && latestDraft.environmentSelection === "manual"
+                ? "manual"
+                : (originalDraft.environmentSelection ?? "auto"),
           }));
       return mountedRoutingScope.current === scope &&
         current.input.draftId === draftId &&
@@ -291,8 +294,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         if (!readCurrentRouting()) return "changed";
         const branch = resolveDefaultWorktreeBaseBranch(refs);
         const currentBranch = getDraftSession(draftId)?.branch;
-        // On a manually selected machine a manual pick also leaves the routing mode unchanged.
-        if (currentBranch != null) return currentBranch === branch ? true : "changed";
+        // A failed or empty lookup cannot contradict a base the user has already picked.
+        if (currentBranch != null)
+          return branch === null || currentBranch === branch ? true : "changed";
         if (branch !== null) {
           flushSync(() =>
             setDraftThreadContext(draftId, {

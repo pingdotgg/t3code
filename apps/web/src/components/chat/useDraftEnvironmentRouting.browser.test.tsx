@@ -168,6 +168,7 @@ function holdProjectFile() {
 
 function setup() {
   resources.refreshSelection.mockReset();
+  resources.listRefs.mockReset();
   resources.getProjectFileQueryAtom.mockReset().mockReturnValue(projectFileAtom("{}"));
   resources.refs = [];
   resources.refsEnvironment = "machine-b";
@@ -326,14 +327,20 @@ function RoutingProbe({ input, onPrepared }: HarnessProps) {
 }
 
 it.each([
-  { picked: null, expected: true },
-  { picked: "trunk", expected: true },
-  { picked: "chosen", expected: "changed" },
+  { picked: null, base: "trunk", auto: false, expected: true },
+  { picked: "trunk", base: "trunk", auto: false, expected: true },
+  { picked: "chosen", base: "trunk", auto: false, expected: "changed" },
+  { picked: "chosen", base: "trunk", auto: true, expected: "changed" },
+  { picked: "chosen", base: null, auto: false, expected: true },
+  { picked: "chosen", base: null, auto: true, expected: true },
 ])(
-  "waits for the worktree base on this machine (picker wrote $picked)",
-  async ({ picked, expected }) => {
+  "checks a concurrent pick of $picked against base $base (auto: $auto)",
+  async ({ picked, base, auto, expected }) => {
     const { a, draftId, input, store } = fanoutSetup();
-    store.setDraftThreadContext(draftId, { branch: null });
+    store.setDraftThreadContext(draftId, {
+      branch: null,
+      environmentSelection: auto ? "auto" : "manual",
+    });
     const page = Atom.make<AsyncResult.AsyncResult<{ refs: VcsRef[] }>>(AsyncResult.initial());
     resources.listRefs.mockReturnValue(page);
     const prepared = vi.fn();
@@ -356,13 +363,13 @@ it.each([
       appAtomRegistry.set(
         page,
         AsyncResult.success({
-          refs: [{ name: "trunk", current: true, isDefault: true, worktreePath: null }],
+          refs: base ? [{ name: base, current: true, isDefault: true, worktreePath: null }] : [],
         }),
       ),
     );
     await vi.waitFor(() => expect(prepared).toHaveBeenCalledWith(expected));
     expect(store.getDraftSession(draftId)).toMatchObject({
-      branch: picked ?? "trunk",
+      branch: picked ?? base,
       environmentId: a,
       environmentSelection: "manual",
     });
