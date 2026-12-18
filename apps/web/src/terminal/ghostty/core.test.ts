@@ -217,6 +217,15 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.selectionText()).toBe("end");
   });
 
+  it("maps points between viewport and screen across repeated conversions", async () => {
+    const core = await createCore();
+    core.write("a\r\nb\r\nc\r\nd\r\ne");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(core.viewportPointToScreen(1, 0)).toEqual({ x: 1, y: 2 });
+      expect(core.screenPointToViewport(3, 4)).toEqual({ x: 3, y: 2 });
+    }
+  });
+
   it("encodes Kitty keys with the keyboard layout active at keypress time", async () => {
     let layout = new Map([["KeyQ", "q"]]);
     const keyboard = Object.assign(new EventTarget(), {
