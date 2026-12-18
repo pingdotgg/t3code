@@ -158,11 +158,12 @@ function ThreadDetailsPanelContents(props: ThreadDetailsPanelProps) {
   const folderIsRepo = props.isGitRepo && taskFolder?.projectIsWorktree !== false;
   // A No project thread's folder sits inside the shared scratch root, so it must never get git.
   // Until the config and project load, a No project thread looks like any other folder.
-  const offersGit =
-    props.gitCwd !== null &&
+  const scratch =
     serverConfig !== undefined &&
     project !== null &&
-    !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+    isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+  const offersGit =
+    props.gitCwd !== null && serverConfig !== undefined && project !== null && !scratch;
   const branchToolbarProps = {
     showGitControls: folderIsRepo,
     environmentId: props.environmentId,
@@ -252,12 +253,14 @@ function ThreadDetailsPanelContents(props: ThreadDetailsPanelProps) {
         } satisfies ComponentProps<typeof BranchToolbar>;
         const showWorkspace =
           show.workspace && (!props.envLocked || !show.environment || !offersGit);
+        const editorInMachineRow = scratch && show.environment;
         const scripts =
           show.scripts && props.activeProjectScripts ? (
             <ProjectScriptsControl
               environmentId={props.environmentId}
               displayMode="panel"
               overflow
+              showScriptIcon={editorInMachineRow}
               scripts={props.activeProjectScripts}
               repositories={project?.workspaceConfig?.roots}
               fileScripts={t3File.scripts}
@@ -372,6 +375,7 @@ function ThreadDetailsPanelContents(props: ThreadDetailsPanelProps) {
                   </div>
                 ) : null}
                 {scripts}
+                {editorInMachineRow ? editor : null}
               </div>
             ) : null,
           workspace: showWorkspace ? (
@@ -381,7 +385,7 @@ function ThreadDetailsPanelContents(props: ThreadDetailsPanelProps) {
               machineRowHidden={!show.environment}
             />
           ) : null,
-          openIn: summary ? null : editor,
+          openIn: summary || editorInMachineRow ? null : editor,
           scripts: null,
           branch:
             !workspace &&

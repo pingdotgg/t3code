@@ -71,7 +71,6 @@ import {
   BotRouterHeaderAddon,
   BotRouterHeaderTrailing,
 } from "./BotRouterHeader";
-import { BotSideSheets, type BotSideSheet } from "./BotSideSheets";
 import { BotWatchdogPanel } from "./BotWatchdogPanel";
 import { BOT_TOPBAR_ROW_CLASS } from "./botTopbar";
 import { useBotInboxActions, type BotInboxActions } from "./useBotInboxActions";
@@ -438,7 +437,6 @@ function BotRouterView({
   const [missionPanelOpen, setMissionPanelOpen] = useState(() =>
     typeof window === "undefined" ? true : !window.matchMedia("(max-width: 767px)").matches,
   );
-  const [sideSheet, setSideSheet] = useState<BotSideSheet | null>(null);
   const [fallbackDetailsOpen, setFallbackDetailsOpen] = useState(false);
   const fallbackHeaderRef = useRef<HTMLElement | null>(null);
   const ensuredAttemptKeyRef = useRef<string | null>(null);
@@ -548,9 +546,6 @@ function BotRouterView({
     setDetailsView("memory");
     controls.setOpen(true);
   };
-  const toggleSideSheet = (sheet: BotSideSheet) => {
-    setSideSheet((current) => (current === sheet ? null : sheet));
-  };
   const headerAddonFor = (onOpenMissionPanel: (tab: BotMissionPanelTab) => void) => (
     <BotRouterHeaderAddon
       pendingCount={pendingCount}
@@ -566,24 +561,23 @@ function BotRouterView({
       <BotRouterHeaderTrailing
         memoryActive={fallbackDetailsOpen && detailsView === "memory"}
         onOpenMemory={() => openMemoryPanel(fallbackControls)}
-        settingsActive={sideSheet === "settings"}
-        onOpenSettings={() => toggleSideSheet("settings")}
+        settingsActive={fallbackDetailsOpen && detailsView === "settings"}
+        onOpenSettings={() => {
+          setDetailsView("settings");
+          setFallbackDetailsOpen(!fallbackDetailsOpen || detailsView !== "settings");
+        }}
         missionPanelOpen={fallbackDetailsOpen && detailsView === "mission"}
         pendingCount={pendingCount}
         hasDanger={inbox.badge.danger}
         onToggleMissionPanel={() => {
           setDetailsView("mission");
-          setFallbackDetailsOpen((open) => !open);
+          setFallbackDetailsOpen(!fallbackDetailsOpen || detailsView !== "mission");
         }}
       />
     </div>
   );
   const readyTrailing = (
     <BotRouterHeaderTrailing
-      memoryActive={sideSheet === "memory"}
-      onOpenMemory={() => toggleSideSheet("memory")}
-      settingsActive={sideSheet === "settings"}
-      onOpenSettings={() => toggleSideSheet("settings")}
       missionPanelOpen={missionPanelOpen}
       pendingCount={pendingCount}
       hasDanger={inbox.badge.danger}
@@ -697,15 +691,6 @@ function BotRouterView({
           />
         ) : null}
       </div>
-      <BotSideSheets
-        environmentId={environmentId}
-        botName={botName}
-        botIcon={botIcon}
-        open={sideSheet}
-        onOpenChange={setSideSheet}
-        memoryTab={memoryTab}
-        onMemoryTabChange={setMemoryTab}
-      />
     </div>
   );
 }

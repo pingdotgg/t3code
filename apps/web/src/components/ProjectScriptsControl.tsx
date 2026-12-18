@@ -75,6 +75,7 @@ const NO_FILE_SCRIPTS: ReadonlyArray<T3ProjectFileScript> = [];
 
 interface ProjectScriptsControlProps {
   overflow?: boolean;
+  showScriptIcon?: boolean;
   displayMode?: "toolbar" | "panel";
   presentation?: "toolbar" | "menu";
   onRequestMenuClose?: () => void;
@@ -99,6 +100,7 @@ interface ProjectScriptsControlProps {
 
 export default function ProjectScriptsControl({
   overflow = false,
+  showScriptIcon = false,
   displayMode = "toolbar",
   presentation = "toolbar",
   onRequestMenuClose,
@@ -307,6 +309,7 @@ export default function ProjectScriptsControl({
     <>
       {overflow ? (
         <ProjectOverflowMenu
+          triggerIcon={showScriptIcon ? <ScriptIcon icon="play" className="size-4" /> : undefined}
           label={t("Project scripts")}
           chooseLabel={t("Script actions")}
           open={actionsMenuOpen.scripts}
