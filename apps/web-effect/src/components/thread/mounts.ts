@@ -35,7 +35,11 @@ import {
   captureAssistantTextSelection,
   resolveAssistantCitationRange,
 } from "../../lib/assistantTextSelection.ts";
-import { isSelectionRectVisible, observeSelectionActions } from "../../lib/selectionActions.ts";
+import {
+  isSelectionRectVisible,
+  observeSelectionActions,
+  type SelectionPoint,
+} from "../../lib/selectionActions.ts";
 import { PlaceSelectionToolbar, SelectionPlacement } from "../../lib/selectionToolbar.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -351,7 +355,7 @@ export const WatchCiteSelection = Mount.makeStream(
           }
           return false;
         };
-        const update = () => {
+        const update = (release: SelectionPoint | null) => {
           const captured = captureAssistantTextSelection(viewport, document.getSelection());
           const messageId = captured?.source.dataset.assistantCitationSource;
           if (!captured || !messageId) return report(CiteSelectionReport.Cleared());
@@ -378,7 +382,9 @@ export const WatchCiteSelection = Mount.makeStream(
                 },
                 selectionTop: rect.top,
                 selectionBottom: rect.bottom,
+                // The message's own edge, so selections without a release point share one column.
                 anchorLeft: captured.source.getBoundingClientRect().left,
+                release,
               },
             }),
           );
