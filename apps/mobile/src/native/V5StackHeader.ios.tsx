@@ -122,21 +122,22 @@ function convertItems(items: NativeStackHeaderItem[], prefix: string): HeaderIte
           type: "item",
           id,
           identifier: item.identifier,
-          title: item.label || item.accessibilityLabel || undefined,
+          title: item.accessibilityLabel || item.label || undefined,
           axisBehavior: item.axisBehavior,
           icon: convertIcon(item.icon),
           menu: item.disabled ? undefined : convertMenu(item.menu, `${id}:menu`),
           disabled: item.disabled,
           variant: item.variant,
           tintColor: item.tintColor,
-          hidesSharedBackground: item.hidesSharedBackground,
+          hidesSharedBackground:
+            item.hidesSharedBackground ?? (item.sharesBackground === false ? true : undefined),
         };
       case "button":
         return {
           type: "item",
           id,
           identifier: item.identifier,
-          title: item.label || item.accessibilityLabel || undefined,
+          title: item.accessibilityLabel || item.label || undefined,
           axisBehavior: item.axisBehavior,
           icon: convertIcon(item.icon),
           onPress: item.disabled ? undefined : item.onPress,
@@ -145,7 +146,8 @@ function convertItems(items: NativeStackHeaderItem[], prefix: string): HeaderIte
             item.visibilityPriority === "default" ? "standard" : item.visibilityPriority,
           variant: item.variant,
           tintColor: item.tintColor,
-          hidesSharedBackground: item.hidesSharedBackground,
+          hidesSharedBackground:
+            item.hidesSharedBackground ?? (item.sharesBackground === false ? true : undefined),
         };
     }
   });

@@ -74,16 +74,21 @@ internal class SplitButtonGroup(context: Context, private val palette: AndroidNa
     return addSegment(label, onClick) { it.addView(image, FrameLayout.LayoutParams(size, size, Gravity.CENTER)) }
   }
 
-  fun addText(text: String, onClick: (View) -> Unit): View {
-    val label = TextView(context).apply {
+  fun addText(
+    text: String,
+    label: String = text,
+    textColor: Int = palette.headerFg,
+    onClick: (View) -> Unit,
+  ): View {
+    val textView = TextView(context).apply {
       this.text = text
-      setTextColor(palette.headerFg)
+      setTextColor(textColor)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
       setPadding(context.dp(14f), 0, context.dp(14f), 0)
       gravity = Gravity.CENTER
     }
-    return addSegment(text, onClick) {
-      it.addView(label, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    return addSegment(label, onClick) {
+      it.addView(textView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
   }
 

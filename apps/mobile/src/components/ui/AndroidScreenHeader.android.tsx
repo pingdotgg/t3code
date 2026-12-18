@@ -2,7 +2,7 @@ import { AppActivityIndicator } from "./AppActivityIndicator";
 import { Column, Text as NativeText, RNHostView } from "@expo/ui/jetpack-compose";
 import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { View, type ColorValue } from "react-native";
 
 import type { AppSymbolName } from "./AppSymbol";
 import { NativeAppBar } from "./NativeAppBar.android";
@@ -15,12 +15,15 @@ import { useControlTheme } from "./useControlTheme";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 
 export interface AndroidHeaderAction {
+  readonly id?: string;
+  readonly title?: string;
   readonly accessibilityLabel: string;
   readonly icon: AppSymbolName;
   readonly onPress: () => void;
   readonly disabled?: boolean;
   readonly loading?: boolean;
   readonly selected?: boolean;
+  readonly tintColor?: ColorValue;
   readonly subtitle?: string;
   readonly destructive?: boolean;
   readonly iconScale?: number;
@@ -33,9 +36,38 @@ export function AndroidHeaderIconButton(props: {
   readonly onPress?: () => void;
   readonly disabled?: boolean;
   readonly selected?: boolean;
+  readonly tintColor?: ColorValue;
   readonly iconScale?: number;
 }) {
   return <IconButton {...props} tintColorClassName="accent-header-foreground" />;
+}
+
+export function AndroidHeaderActionButton(props: { readonly action: AndroidHeaderAction }) {
+  const { action } = props;
+  if (action.loading) {
+    return (
+      <View
+        accessibilityLabel={action.accessibilityLabel}
+        className="size-12 items-center justify-center"
+      >
+        <AppActivityIndicator
+          color={action.tintColor}
+          colorClassName={action.tintColor !== undefined ? undefined : "accent-header-foreground"}
+        />
+      </View>
+    );
+  }
+  return (
+    <AndroidHeaderIconButton
+      accessibilityLabel={action.accessibilityLabel}
+      disabled={action.disabled}
+      selected={action.selected}
+      tintColor={action.tintColor}
+      icon={action.icon}
+      iconScale={action.iconScale}
+      onPress={action.onPress}
+    />
+  );
 }
 
 export function AndroidScreenHeader(props: {
@@ -43,6 +75,7 @@ export function AndroidScreenHeader(props: {
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
   readonly subtitleAccent?: boolean;
+  readonly pinnedActions?: ReactNode;
   readonly actions?: ReadonlyArray<AndroidHeaderAction>;
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
@@ -137,34 +170,23 @@ export function AndroidScreenHeader(props: {
           )
         }
         actions={
-          visibleActions.length > 0 || overflowActions.length > 0 || props.trailing ? (
+          props.pinnedActions ||
+          visibleActions.length > 0 ||
+          overflowActions.length > 0 ||
+          props.trailing ? (
             <View collapsable={false} className="flex-row items-center">
-              {visibleActions.map((action) =>
-                action.loading ? (
-                  <View
-                    key={action.accessibilityLabel}
-                    accessibilityLabel={action.accessibilityLabel}
-                    className="size-12 items-center justify-center"
-                  >
-                    <AppActivityIndicator colorClassName="accent-header-foreground" />
-                  </View>
-                ) : (
-                  <AndroidHeaderIconButton
-                    key={action.accessibilityLabel}
-                    accessibilityLabel={action.accessibilityLabel}
-                    disabled={action.disabled}
-                    selected={action.selected}
-                    icon={action.icon}
-                    iconScale={action.iconScale}
-                    onPress={action.onPress}
-                  />
-                ),
-              )}
+              {props.pinnedActions}
+              {visibleActions.map((action) => (
+                <AndroidHeaderActionButton
+                  key={action.id ?? action.accessibilityLabel}
+                  action={action}
+                />
+              ))}
               {overflowActions.length > 0 ? (
                 <AndroidAnchoredMenu
                   actions={overflowActions.map((action, index) => ({
                     id: String(index),
-                    title: action.accessibilityLabel,
+                    title: action.title ?? action.accessibilityLabel,
                     subtitle: action.subtitle,
                     state: action.selected ? "on" : undefined,
                     attributes: {

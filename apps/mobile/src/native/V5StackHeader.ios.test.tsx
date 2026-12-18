@@ -74,3 +74,80 @@ it.each(["leadingItems", "trailingItems", "toolbarItems"] as const)(
     }
   },
 );
+
+it("prefers accessibilityLabel over label for button and menu items while keeping menu.title", () => {
+  bridge.ios = undefined;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  const onPress = () => {};
+  try {
+    const items: NativeStackHeaderItem[] = [
+      {
+        type: "button",
+        label: "Side chats",
+        accessibilityLabel: "1 side chat, needs approval",
+        tintColor: "#f59e0b",
+        sharesBackground: false,
+        onPress,
+      },
+      {
+        type: "menu",
+        label: "Side chats",
+        accessibilityLabel: "2 side chats, needs approval",
+        tintColor: "#f59e0b",
+        sharesBackground: false,
+        menu: {
+          title: "Side chats",
+          items: [{ type: "action", label: "Fix mobile build", onPress }],
+        },
+      },
+      {
+        type: "menu",
+        label: "Git",
+        sharesBackground: true,
+        menu: {
+          title: "Git",
+          items: [{ type: "action", label: "Commit", onPress }],
+        },
+      },
+    ];
+    act(() =>
+      root.render(
+        <V5StackHeader
+          canGoBack={false}
+          options={{
+            unstable_headerRightItems: () => items,
+          }}
+        />,
+      ),
+    );
+    const nativeItems = (bridge.ios as StackHeaderConfigProps["ios"])?.trailingItems ?? [];
+    expect(nativeItems).toHaveLength(3);
+    const [buttonItem, menuItem, fallbackMenu] = nativeItems;
+    if (
+      !buttonItem ||
+      buttonItem.type !== "item" ||
+      "render" in buttonItem ||
+      !menuItem ||
+      menuItem.type !== "item" ||
+      "render" in menuItem ||
+      !fallbackMenu ||
+      fallbackMenu.type !== "item" ||
+      "render" in fallbackMenu
+    ) {
+      throw new Error("Expected native bar items");
+    }
+    expect(buttonItem.title).toBe("1 side chat, needs approval");
+    expect(buttonItem.tintColor).toBe("#f59e0b");
+    expect(buttonItem.hidesSharedBackground).toBe(true);
+    expect(menuItem.title).toBe("2 side chats, needs approval");
+    expect(menuItem.tintColor).toBe("#f59e0b");
+    expect(menuItem.hidesSharedBackground).toBe(true);
+    expect(menuItem.menu?.title).toBe("Side chats");
+    expect(fallbackMenu.title).toBe("Git");
+    expect(fallbackMenu.hidesSharedBackground).toBeUndefined();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

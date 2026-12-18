@@ -143,6 +143,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
   private var appliedActionKey: String?
   private var appliedHasMenu = false
   private var appliedGroupedTrailing = false
+  private var appliedFoldPinnedIntoMore = false
   private var appliedBottomFilter = false
   private var ownsBottomSearchToolbar = false
   private var keyboardVisible = false
@@ -289,6 +290,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     appliedActionKey = nil
     appliedHasMenu = false
     appliedGroupedTrailing = false
+    appliedFoldPinnedIntoMore = false
     filterButton = nil
     composeButton = nil
     configuredItem = nil
@@ -450,9 +452,41 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     return nil
   }
 
-  private static func isStandaloneAction(_ id: String) -> Bool {
-    id == "inspector-close" || id == "maximize" || id == "host-pressure" || id == "devices"
-      || id == "browser" || id.hasPrefix("__sep__:")
+  private static func isStandaloneAction(_ action: NavigationAction) -> Bool {
+    action.pinOutsideDuoMore == true
+      || action.id == "inspector-close"
+      || action.id == "maximize"
+      || action.id == "host-pressure"
+      || action.id == "devices"
+      || action.id == "browser"
+      || action.id.hasPrefix("__sep__:")
+  }
+
+  private func makeActionButton(_ action: NavigationAction) -> UIBarButtonItem {
+    let button: UIBarButtonItem
+    if action.id.hasPrefix("__menu__:") {
+      let menuKey = action.id
+      let menuTitle = action.title
+      let deferred = UIMenu(children: [
+        UIDeferredMenuElement.uncached { [weak self] completion in
+          completion(self?.encodedMenuElements(for: menuKey, title: menuTitle) ?? [])
+        }
+      ])
+      button = UIBarButtonItem(image: UIImage(systemName: action.systemImage), menu: deferred)
+    } else {
+      button = UIBarButtonItem(
+        image: UIImage(systemName: action.systemImage),
+        primaryAction: UIAction(title: action.title) { [weak self] _ in
+          self?.onActionSelected?.callAndForget(action.id)
+        })
+    }
+    let label = action.accessibilityLabel
+    button.accessibilityLabel = (label?.isEmpty == false ? label : nil) ?? action.title
+    button.tintColor = action.tintColor.flatMap(cssColor)
+    if #available(iOS 26.0, *), Self.isStandaloneAction(action) {
+      button.sharesBackground = false
+    }
+    return button
   }
 
   private func apply() {
@@ -627,57 +661,56 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     // Inline menu buttons are encoded via action id "__menu__:<menuId>" paired with menuItems
     // prefixed "__menu__:<menuId>:". Unprefixed menuItems render a trailing ellipsis menu.
     // On iPhone Duo, UIKit's vertical rail never overflows and slides extra tools under the tabs,
-    // so >1 trailing tools collapse into a single "More actions" menu (matching apps/mobile's AppBar).
-    let unprefixedMenuItems = menuItems.filter { !$0.id.hasPrefix("__menu__:") }
-    let hasOverflowMenu = !unprefixedMenuItems.isEmpty
-    let totalTrailingTools = actions.count + (hasOverflowMenu ? 1 : 0)
-    let groupTrailing =
-      ComposeTab.isDuoDevice && !inInspector && !isPresentedModal && totalTrailingTools > 1
-    let actionKey = actions.map { "\($0.id)|\($0.title)|\($0.systemImage)" }.joined(separator: "\u{1F}")
+    // so >1 collapsible trailing tools collapse into a single "More actions" menu while pinned
+    // actions stay visible below it except when the software keyboard crowds the vertical rail.
+    let hasOverflowMenu = menuItems.contains { !$0.id.hasPrefix("__menu__:") }
+    let isDuoBar = ComposeTab.isDuoDevice && !inInspector && !isPresentedModal
+    let foldPinnedIntoMore =
+      isDuoBar && keyboardVisible
+      && (posture == "duo-folded" || posture == "duo-unfolded-landscape")
+    var pinnedCount = 0
+    if isDuoBar && !foldPinnedIntoMore {
+      for action in actions where action.pinOutsideDuoMore == true {
+        pinnedCount += 1
+      }
+    }
+    let collapsibleTools = (actions.count - pinnedCount) + (hasOverflowMenu ? 1 : 0)
+    let groupTrailing = isDuoBar && collapsibleTools > 1
+    let actionKey = actions.map {
+      "\($0.id)|\($0.title)|\($0.systemImage)|\($0.tintColor ?? "")|\($0.accessibilityLabel ?? "")|\($0.pinOutsideDuoMore == true)"
+    }.joined(separator: "\u{1F}")
     let buttonsChanged =
       appliedActionKey != actionKey || appliedHasMenu != hasOverflowMenu
-      || appliedGroupedTrailing != groupTrailing || itemChanged
+      || appliedGroupedTrailing != groupTrailing
+      || appliedFoldPinnedIntoMore != foldPinnedIntoMore
+      || itemChanged
     if buttonsChanged {
       appliedActionKey = actionKey
       appliedHasMenu = hasOverflowMenu
       appliedGroupedTrailing = groupTrailing
+      appliedFoldPinnedIntoMore = foldPinnedIntoMore
       let others = (item.rightBarButtonItems ?? []).filter { button in
         !actionButtons.contains { $0 === button }
       }
       if groupTrailing {
+        let pinnedActions =
+          foldPinnedIntoMore ? [] : actions.filter { $0.pinOutsideDuoMore == true }
         let deferred = UIMenu(children: [
           UIDeferredMenuElement.uncached { [weak self] completion in
-            completion(self?.groupedDuoMenuElements() ?? [])
+            guard let self else {
+              completion([])
+              return
+            }
+            completion(self.groupedDuoMenuElements(includePinned: self.appliedFoldPinnedIntoMore))
           }
         ])
-        let button = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: deferred)
-        button.accessibilityLabel = "More actions"
-        actionButtons = [button]
+        let moreButton = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: deferred)
+        moreButton.accessibilityLabel = "More actions"
+        // actionButtons is reversed below, so appending pinned buttons puts them at index 0
+        // (directly below More actions on the vertical rail).
+        actionButtons = [moreButton] + pinnedActions.map { makeActionButton($0) }
       } else {
-        actionButtons = actions.map { action in
-          let button: UIBarButtonItem
-          if action.id.hasPrefix("__menu__:") {
-            let menuKey = action.id
-            let menuTitle = action.title
-            let deferred = UIMenu(children: [
-              UIDeferredMenuElement.uncached { [weak self] completion in
-                completion(self?.encodedMenuElements(for: menuKey, title: menuTitle) ?? [])
-              }
-            ])
-            button = UIBarButtonItem(image: UIImage(systemName: action.systemImage), menu: deferred)
-          } else {
-            button = UIBarButtonItem(
-              image: UIImage(systemName: action.systemImage),
-              primaryAction: UIAction(title: action.title) { [weak self] _ in
-                self?.onActionSelected?.callAndForget(action.id)
-              })
-          }
-          button.accessibilityLabel = action.title
-          if #available(iOS 26.0, *), Self.isStandaloneAction(action.id) {
-            button.sharesBackground = false
-          }
-          return button
-        }
+        actionButtons = actions.map { makeActionButton($0) }
         if hasOverflowMenu {
           let deferred = UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
@@ -964,23 +997,44 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     return actions
   }
 
-  /// Combines all trailing actions, inline menus, and overflow menu items into one "More actions"
-  /// menu on iPhone Duo so tools never overflow behind the vertical rail's workspace tabs.
-  private func groupedDuoMenuElements() -> [UIMenuElement] {
+  private func foldedActionSubtitle(for action: NavigationAction) -> String? {
+    guard let label = action.accessibilityLabel, !label.isEmpty, label != action.title else {
+      return nil
+    }
+    let prefix = "\(action.title), "
+    if label.hasPrefix(prefix) {
+      let rest = String(label.dropFirst(prefix.count))
+      return rest.isEmpty ? nil : rest
+    }
+    return label
+  }
+
+  private func foldedActionImage(for action: NavigationAction) -> UIImage? {
+    let base = UIImage(systemName: action.systemImage)
+    guard let tint = action.tintColor.flatMap(cssColor) else { return base }
+    return base?.withTintColor(tint, renderingMode: .alwaysOriginal)
+  }
+
+  private func groupedDuoMenuElements(includePinned: Bool) -> [UIMenuElement] {
     var elements: [UIMenuElement] = []
-    for action in actions {
+    let groupedActions = includePinned ? actions : actions.filter { $0.pinOutsideDuoMore != true }
+    for action in groupedActions {
+      let subtitle = foldedActionSubtitle(for: action)
+      let image = foldedActionImage(for: action)
       if action.id.hasPrefix("__menu__:") {
         let children = encodedMenuElements(for: action.id, title: "")
         elements.append(
           UIMenu(
             title: action.title,
-            image: UIImage(systemName: action.systemImage),
+            subtitle: subtitle,
+            image: image,
             children: children))
       } else {
         elements.append(
           UIAction(
             title: action.title,
-            image: UIImage(systemName: action.systemImage)
+            subtitle: subtitle,
+            image: image
           ) { [weak self] _ in
             self?.onActionSelected?.callAndForget(action.id)
           })

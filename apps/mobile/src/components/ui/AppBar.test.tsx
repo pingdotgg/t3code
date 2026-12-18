@@ -7,6 +7,9 @@ const header = vi.hoisted(() => ({ options: {} as Record<string, unknown> }));
 vi.mock("react-native", () => ({
   View: (props: { readonly children?: ReactNode }) => props.children,
 }));
+vi.mock("react-native-keyboard-controller", () => ({
+  useKeyboardState: () => false,
+}));
 vi.mock("gt-react-native", () => ({
   useGT: () => (text: unknown) => String(text),
   useLocale: () => "en",
@@ -35,7 +38,10 @@ vi.mock("./useControlTheme", () => ({ useControlTheme: () => ({ colors: {} }) })
 vi.mock("../../native/NativeWorkspaceColumns", () => ({
   useNativeWorkspaceColumnsSupported: () => false,
 }));
-vi.mock("../../native/native-layout-metrics", () => ({ useDeviceType: () => "phone" }));
+vi.mock("../../native/native-layout-metrics", () => ({
+  useDeviceType: () => "phone",
+  useNativeLayoutMetrics: () => null,
+}));
 vi.mock("../../native/use-native-mail-search-toolbar", () => ({
   useNativeMailSearchToolbar: () => false,
 }));

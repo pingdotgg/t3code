@@ -39,6 +39,7 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+import type { SideChatsControl } from "./sideChatsControl";
 
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
@@ -47,6 +48,7 @@ export function ThreadHeader(props: {
   readonly subtitleAccent?: boolean;
   readonly gitControls: ThreadGitControlsProps;
   readonly activityMenu?: AppBarMenu | null;
+  readonly sideChatsControl?: SideChatsControl | null;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
   readonly hasThreadCwd: boolean;
@@ -127,6 +129,9 @@ export function ThreadHeader(props: {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
+  if (props.sideChatsControl?.kind === "action") {
+    actions.push(props.sideChatsControl.action);
+  }
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
@@ -161,7 +166,11 @@ export function ThreadHeader(props: {
     gitMenu && props.activityMenu
       ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
       : (gitMenu ?? props.activityMenu);
-  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
+  const menus = [
+    props.sideChatsControl?.kind === "menu" ? props.sideChatsControl.menu : null,
+    threadMenu,
+    terminalMenu,
+  ].filter((menu): menu is AppBarMenu => menu != null);
 
   const bar = (
     <AppBar

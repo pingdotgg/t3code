@@ -31,6 +31,7 @@ import {
 } from "./models.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
+import { resolveSideChatStatus } from "./threadStatus.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
@@ -1048,8 +1049,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-child-thread-inputs:${key}`));
   });
 
-  // A parent's side chats. Rows read only ids, titles and whether one needs the user, so
-  // streaming updates keep the old array.
   const sideChatsAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
     let previous = EMPTY_THREAD_SHELLS;
@@ -1060,25 +1059,26 @@ export function createEnvironmentThreadShellAtoms(input: {
         return previous;
       }
       const subagentRequests = get(pendingSubagentRequestsAtom(ref.environmentId));
+      const connectionPhase = get(input.connectionPhaseAtom(ref.environmentId));
+      const remote = get(remoteWorkAtom);
       const next = sideChats.map((thread) =>
-        scopedThread(
-          ref.environmentId,
-          thread,
-          subagentRequests,
-          get(input.connectionPhaseAtom(ref.environmentId)),
-        ),
+        scopedThread(ref.environmentId, thread, subagentRequests, connectionPhase, remote),
       );
       if (
         previous.length === next.length &&
-        previous.every(
-          (thread, index) =>
-            thread.id === next[index]?.id &&
-            thread.title === next[index]?.title &&
-            thread.hasPendingApprovals === next[index]?.hasPendingApprovals &&
-            thread.hasPendingUserInput === next[index]?.hasPendingUserInput &&
-            thread.pendingGuestMessageCount === next[index]?.pendingGuestMessageCount &&
-            thread.pendingSubagentRequest === next[index]?.pendingSubagentRequest,
-        )
+        previous.every((thread, index) => {
+          const candidate = next[index];
+          return (
+            candidate !== undefined &&
+            thread.id === candidate.id &&
+            thread.title === candidate.title &&
+            thread.hasPendingApprovals === candidate.hasPendingApprovals &&
+            thread.hasPendingUserInput === candidate.hasPendingUserInput &&
+            thread.pendingGuestMessageCount === candidate.pendingGuestMessageCount &&
+            thread.pendingSubagentRequest === candidate.pendingSubagentRequest &&
+            resolveSideChatStatus(thread) === resolveSideChatStatus(candidate)
+          );
+        })
       ) {
         return previous;
       }

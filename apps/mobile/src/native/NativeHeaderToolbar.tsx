@@ -159,6 +159,7 @@ function convertToolbarChild(
       disabled: Boolean(child.props.disabled),
       icon: iconFromProp(child.props.icon),
       onPress: register(child.props.onPress),
+      hidesSharedBackground: Boolean(child.props.separateBackground),
       sharesBackground: !child.props.separateBackground,
       tintColor: child.props.tintColor as ColorValue | undefined,
       variant:
@@ -185,6 +186,7 @@ function convertToolbarChild(
         title: typeof child.props.title === "string" ? child.props.title : undefined,
         items: collectMenuItems(child.props.children, register),
       },
+      hidesSharedBackground: Boolean(child.props.separateBackground),
       sharesBackground: !child.props.separateBackground,
       tintColor: child.props.tintColor as ColorValue | undefined,
       variant:

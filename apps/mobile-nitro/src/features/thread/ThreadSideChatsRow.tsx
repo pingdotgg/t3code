@@ -75,7 +75,6 @@ export function ThreadSideChatsRow(props: {
               >
                 <Pressable
                   onPress={() => {
-                    props.onClose?.();
                     if (openInspectorPreview !== null) {
                       openInspectorPreview({
                         type: "thread",

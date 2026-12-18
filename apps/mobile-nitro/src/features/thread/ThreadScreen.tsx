@@ -1,6 +1,7 @@
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
+  type EnvironmentThreadShell,
   resolveThreadWorkingStartedAt,
   type ThreadStructure,
   threadRuntimeCanArchive,
@@ -56,6 +57,7 @@ import {
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { imageMimeType } from "@t3tools/shared/image";
 import { formatModelSlugName } from "@t3tools/shared/model";
@@ -65,7 +67,16 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -119,7 +130,7 @@ import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../p
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { type NavigationAction, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
@@ -171,6 +182,12 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
+import {
+  buildSideChatsControl,
+  expandedSideChatsRowStore,
+  SIDE_CHATS_CONTROL_ID,
+  threadHeaderTrailingButtonCount,
+} from "./sideChatsControl.logic.ts";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
 import {
@@ -699,30 +716,82 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     shell.handoff?.state !== "departing";
 
   const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(threadRef));
-  const pendingSideChats = sideChats.filter(resolveThreadRequest);
+  const pendingSideChats = useMemo(() => sideChats.filter(resolveThreadRequest), [sideChats]);
+  const readLiveSideChat = useCallback(
+    (sideChatId: ThreadId): EnvironmentThreadShell | null =>
+      appAtomRegistry
+        .get(environmentThreadShells.sideChatsAtom(threadRef))
+        .find((candidate) => candidate.id === sideChatId) ?? null,
+    [threadRef],
+  );
+  const sideChatsControl = useMemo(
+    () =>
+      buildSideChatsControl({
+        sideChats,
+        inspectorPreview: inspectorPreview !== undefined,
+        label: m(msg("Side chats")),
+        resolve: m,
+        colors: {
+          approval: theme.warningForeground,
+          input: theme.input,
+        },
+        canUseInspectorColumn,
+        resolveLiveSideChat: readLiveSideChat,
+        onOpenInInspector: openInspectorPreview,
+        onPushThread: (nextParams) => navigation.push("Thread", nextParams),
+      }),
+    [
+      canUseInspectorColumn,
+      inspectorPreview,
+      m,
+      navigation,
+      openInspectorPreview,
+      readLiveSideChat,
+      sideChats,
+      theme.input,
+      theme.warningForeground,
+    ],
+  );
   const backgroundTasks = shell?.pendingBackgroundTasks ?? [];
   const hasComposer = !isProviderSubagent && !handoffClosesComposer;
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground =
     hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
   const canShowSideChats = hasComposer && sideChats.length > pendingSideChats.length;
-  const [accessory, setAccessory] = useState<"side-chats" | "background" | null>(null);
+  const parentThreadKey = scopedThreadKey(threadRef);
+  const sideChatsRowPersisted = useSyncExternalStore(
+    expandedSideChatsRowStore.subscribe,
+    () => expandedSideChatsRowStore.isExpanded(parentThreadKey),
+    () => false,
+  );
+  const showSideChatsRow = canShowSideChats && sideChatsRowPersisted;
+  const canDismissSideChatsRow = hasComposer && sideChats.length > 0 && sideChatsRowPersisted;
+  const canToggleSideChatsRow = canShowSideChats || canDismissSideChatsRow;
+  const hideSideChatsRow = useCallback(
+    () => expandedSideChatsRowStore.setExpanded(parentThreadKey, false),
+    [parentThreadKey],
+  );
+  const toggleSideChatsRow = useCallback(() => {
+    expandedSideChatsRowStore.toggleExpanded(parentThreadKey);
+  }, [parentThreadKey]);
+  const [backgroundWorkThreadKey, setBackgroundWorkThreadKey] = useState<string | null>(null);
   if (
-    (accessory === "side-chats" && !canShowSideChats) ||
-    (accessory === "background" && !canShowBackground)
+    backgroundWorkThreadKey !== null &&
+    (backgroundWorkThreadKey !== parentThreadKey || !canShowBackground)
   ) {
-    setAccessory(null);
+    setBackgroundWorkThreadKey(null);
   }
-  const hideAccessory = useCallback(() => setAccessory(null), []);
+  const showBackgroundWork = canShowBackground && backgroundWorkThreadKey === parentThreadKey;
+  const hideBackgroundWork = useCallback(() => setBackgroundWorkThreadKey(null), []);
   const activityMenuItems = [
-    ...(canShowSideChats
+    ...(canToggleSideChatsRow
       ? [
           {
             id: "thread-side-chats",
             title: m(msg("Side chats")),
             icon: "bubble.left.and.bubble.right",
-            selected: accessory === "side-chats",
-            onPress: () => setAccessory(accessory === "side-chats" ? null : "side-chats"),
+            selected: sideChatsRowPersisted,
+            onPress: toggleSideChatsRow,
           },
         ]
       : []),
@@ -732,8 +801,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             id: "thread-background-work",
             title: m(msg("Background work")),
             icon: "terminal",
-            selected: accessory === "background",
-            onPress: () => setAccessory(accessory === "background" ? null : "background"),
+            selected: showBackgroundWork,
+            onPress: () => setBackgroundWorkThreadKey(showBackgroundWork ? null : parentThreadKey),
           },
         ]
       : []),
@@ -1065,7 +1134,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       };
 
   // apps/mobile shows these beside its floating working control; here they are header buttons.
-  const headerActions = [
+  const headerActions: ReadonlyArray<NavigationAction> = [
+    ...(sideChatsControl?.kind === "action" ? [sideChatsControl.action] : []),
     ...(inspectorPreview?.onBackToAgents === undefined
       ? []
       : [
@@ -1188,11 +1258,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           title,
           subtitle,
           contentSides.contentWidth,
-          headerActions.length + 1 + Number(terminalMenuItems.length > 0),
+          threadHeaderTrailingButtonCount({
+            inspectorPreview: inspectorPreview !== undefined,
+            headerActionCount: headerActions.length,
+            hasTerminalMenu: terminalMenuItems.length > 0,
+            hasSideChatsMenu: sideChatsControl?.kind === "menu",
+            hasInspectorMoreMenu: activityMenuItems.length > 0,
+          }),
         )
       : { title, subtitle };
 
-  const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
+  const sideChatsShown = showSideChatsRow ? sideChats : pendingSideChats;
   const openThreadReview = useCallback(
     () =>
       canUseInspectorColumn
@@ -1252,15 +1328,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         {sideChatsShown.length > 0 ? (
           <ThreadSideChatsRow
             sideChats={sideChatsShown}
-            onClose={accessory === "side-chats" ? hideAccessory : null}
+            onClose={canDismissSideChatsRow ? hideSideChatsRow : null}
           />
         ) : null}
         {backgroundTasks.length > 0 ? (
           <BackgroundWorkLines
             threadRef={threadRef}
             canOperate={canOperate}
-            showBackground={accessory === "background"}
-            onClose={accessory === "background" ? hideAccessory : null}
+            showBackground={showBackgroundWork}
+            onClose={showBackgroundWork ? hideBackgroundWork : null}
           />
         ) : null}
         <ThreadInlineWorkflowCards threadRef={threadRef} />
@@ -1281,18 +1357,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       </>
     ),
     [
-      accessory,
       approval,
       backgroundTasks.length,
+      canDismissSideChatsRow,
       canOperate,
       canUseInspectorColumn,
       environmentId,
       guestShare,
-      hideAccessory,
+      hideBackgroundWork,
+      hideSideChatsRow,
       missingWorkspace,
       openThreadReview,
       runControls.queuedCount,
       shell,
+      showBackgroundWork,
       sideChatsShown,
       threadRef,
       toggleAgentsInspector,
@@ -1317,6 +1395,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
             : {
                 menus: [
+                  ...(sideChatsControl?.kind === "menu" ? [sideChatsControl.menu] : []),
                   {
                     id: "git",
                     title: gitMenu.title,
@@ -1341,7 +1420,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 actions: {
                   items: headerActions,
                   onSelect: (id) => {
-                    if (id === "back-to-agents") {
+                    if (id === SIDE_CHATS_CONTROL_ID && sideChatsControl?.kind === "action") {
+                      sideChatsControl.onPress();
+                    } else if (id === "back-to-agents") {
                       inspectorPreview?.onBackToAgents?.();
                     } else if (id === "maximize") {
                       inspectorPreview?.onMaximize();

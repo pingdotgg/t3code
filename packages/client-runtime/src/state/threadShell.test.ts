@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  MessageId,
   ProjectId,
   RunId,
   RuntimeRequestId,
@@ -22,7 +23,7 @@ import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
-import { resolveThreadListStatus } from "./threadStatus.ts";
+import { resolveSideChatStatus, resolveThreadListStatus } from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
@@ -525,6 +526,140 @@ describe("v2 thread shell lists", () => {
     disposeInputs();
     disposeParent();
     registry.dispose();
+  });
+
+  it("emits side chat status transitions and remote working while ignoring streaming ticks", () => {
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const root = v2ThreadShell;
+    const runId = RunId.make("side-chat-run");
+    const idleSideChat: OrchestrationV2ThreadShell = {
+      ...root,
+      id: ThreadId.make("side-chat-reactive"),
+      title: "Side chat",
+      status: "completed",
+      activeRunId: null,
+      latestRunId: runId,
+      activityRunStatus: null,
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "fork",
+        sideChat: true,
+      },
+    };
+    const parentRef = { environmentId, threadId: root.id };
+    const sideChatsAtom = threads.sideChatsAtom(parentRef);
+    const at = (seconds: number) => DateTime.add(v2Now, { seconds });
+    const setLocal = (sideChat: OrchestrationV2ThreadShell, sequence: number) =>
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: sequence,
+        threads: [root, sideChat],
+      });
+
+    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [] });
+    setLocal(idleSideChat, 1);
+    const dispose = registry.mount(sideChatsAtom);
+    try {
+      const initial = registry.get(sideChatsAtom);
+      expect(initial).toHaveLength(1);
+      expect(resolveSideChatStatus(initial[0]!)).toBeNull();
+
+      const runningSideChat: OrchestrationV2ThreadShell = {
+        ...idleSideChat,
+        status: "running",
+        activeRunId: runId,
+        activityRunStatus: "running",
+        itemCount: 1,
+        visibleItemCount: 1,
+      };
+      setLocal(runningSideChat, 2);
+      const running = registry.get(sideChatsAtom);
+      expect(running).not.toBe(initial);
+      expect(resolveSideChatStatus(running[0]!)).toBe("running");
+
+      setLocal(
+        {
+          ...runningSideChat,
+          updatedAt: at(5),
+          itemCount: 8,
+          visibleItemCount: 6,
+          latestVisibleMessage: {
+            id: MessageId.make("side-chat-stream-msg"),
+            role: "assistant",
+            text: "Streaming update",
+            updatedAt: at(5),
+          },
+        },
+        3,
+      );
+      expect(registry.get(sideChatsAtom)).toBe(running);
+
+      setLocal(
+        {
+          ...runningSideChat,
+          updatedAt: at(6),
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("approve-cmd"),
+            kind: "command",
+            createdAt: at(6),
+          },
+        },
+        4,
+      );
+      const needsApproval = registry.get(sideChatsAtom);
+      expect(needsApproval).not.toBe(running);
+      expect(resolveSideChatStatus(needsApproval[0]!)).toBe("approval");
+
+      setLocal({ ...runningSideChat, updatedAt: at(7), pendingRuntimeRequest: null }, 5);
+      const resumed = registry.get(sideChatsAtom);
+      expect(resumed).not.toBe(needsApproval);
+      expect(resolveSideChatStatus(resumed[0]!)).toBe("running");
+
+      setLocal({ ...idleSideChat, updatedAt: at(8) }, 6);
+      const finished = registry.get(sideChatsAtom);
+      expect(finished).not.toBe(resumed);
+      expect(resolveSideChatStatus(finished[0]!)).toBeNull();
+
+      const delegatedTask: OrchestrationV2ThreadShell = {
+        ...v2ThreadShell,
+        id: ThreadId.make("side-chat-remote-task"),
+        creationSource: "mcp",
+        status: "running",
+        activeRunId: RunId.make("remote-run"),
+        latestRunId: RunId.make("remote-run"),
+        activityRunStatus: "running",
+        delegatedFrom: {
+          environmentId,
+          threadId: idleSideChat.id,
+          title: idleSideChat.title,
+        },
+      };
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: 1,
+        threads: [delegatedTask],
+      });
+      const remoteRunning = registry.get(sideChatsAtom);
+      expect(remoteRunning).not.toBe(finished);
+      expect(remoteRunning[0]?.remoteWorking).toBe(true);
+      expect(resolveSideChatStatus(remoteRunning[0]!)).toBe("running");
+
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: 2,
+        threads: [
+          { ...delegatedTask, status: "completed", activeRunId: null, activityRunStatus: null },
+        ],
+      });
+      const remoteDone = registry.get(sideChatsAtom);
+      expect(remoteDone).not.toBe(remoteRunning);
+      expect(remoteDone[0]?.remoteWorking).toBe(false);
+      expect(resolveSideChatStatus(remoteDone[0]!)).toBeNull();
+    } finally {
+      dispose();
+      registry.dispose();
+    }
   });
 
   it("shows a provider-native subagent working while its runless work is active", () => {

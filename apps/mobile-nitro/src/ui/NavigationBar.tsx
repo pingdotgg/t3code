@@ -5,12 +5,20 @@ import {
   type NavigationMenuItem,
 } from "app-t3uikit";
 import { msg } from "gt-i18n";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { useMessages } from "../i18n/messages.ts";
 import { useInspectorPane } from "../navigation/splitView.ts";
+import {
+  encodeNavigationBarItems,
+  type HeaderMenu,
+  type MenuItem,
+  sameAction,
+  sameFilter,
+  sameMenuItem,
+} from "./navigationBar.logic.ts";
 import { useTheme } from "./theme.ts";
 
 interface NativeProps extends SharedViewProps {
@@ -49,32 +57,6 @@ function sameArray<T>(
     if (!equal(prev[index]!, next[index]!)) return false;
   }
   return true;
-}
-
-function sameFilter(a: NavigationFilter, b: NavigationFilter): boolean {
-  return (
-    a.id === b.id &&
-    a.title === b.title &&
-    a.group === b.group &&
-    a.on === b.on &&
-    a.subtitle === b.subtitle
-  );
-}
-
-function sameAction(a: NavigationAction, b: NavigationAction): boolean {
-  return a.id === b.id && a.title === b.title && a.systemImage === b.systemImage;
-}
-
-function sameMenuItem(a: NavigationMenuItem, b: NavigationMenuItem): boolean {
-  return (
-    a.id === b.id &&
-    a.title === b.title &&
-    a.systemImage === b.systemImage &&
-    a.subtitle === b.subtitle &&
-    a.destructive === b.destructive &&
-    a.disabled === b.disabled &&
-    a.on === b.on
-  );
 }
 
 const lastFilters = new WeakMap<NavigationBarItems, ReadonlyArray<NavigationFilter>>();
@@ -151,27 +133,7 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
 
 const BAR_LAYOUT = { position: "absolute", width: 0, height: 0 } as const;
 
-export type { NavigationAction, NavigationFilter };
-
-/** One row of the bar's menu; `onPress` runs when it is chosen. */
-export type MenuItem = {
-  readonly id: string;
-  readonly title: string;
-  readonly icon: string;
-  readonly subtitle?: string;
-  readonly destructive?: boolean;
-  readonly disabled?: boolean;
-  readonly selected?: boolean;
-  readonly onPress: () => void;
-};
-
-/** A named icon button in the header that opens a native menu (matching apps/mobile's AppBarMenu). */
-export type HeaderMenu = {
-  readonly id: string;
-  readonly title: string;
-  readonly icon: string;
-  readonly items: ReadonlyArray<MenuItem>;
-};
+export type { HeaderMenu, MenuItem, NavigationAction, NavigationFilter };
 
 /**
  * The screen's native navigation bar, like apps/mobile's headers: inline title, a search field
@@ -258,51 +220,23 @@ export function NavigationBar(props: {
     },
     [],
   );
-  const visibleMenus = (menus ?? []).filter((entry) => entry.items.length > 0);
-  const encodeInlineMenus =
-    (Platform.OS === "ios" || props.androidMenuButtons === true) && visibleMenus.length > 0;
-  const inlineMenuActions: NavigationAction[] = encodeInlineMenus
-    ? visibleMenus.map((entry) => ({
-        id: `__menu__:${entry.id}`,
-        title: entry.title,
-        systemImage: entry.icon,
-      }))
-    : [];
-  const hasInspectorClose =
-    inspectorPane !== null &&
-    !props.hideInspectorClose &&
-    actions?.items.some((item) => item.id === "inspector-close") !== true;
-  const effectiveActions: NavigationAction[] = [
-    ...(props.menusFirst === true ? inlineMenuActions : []),
-    ...(actions === undefined ? [] : actions.items),
-    ...(props.menusFirst === true ? [] : inlineMenuActions),
-    ...(hasInspectorClose
-      ? [{ id: "inspector-close", title: m(msg("Close")), systemImage: "xmark" }]
-      : []),
-  ];
-  const allMenuLookup: ReadonlyArray<MenuItem> = [
-    ...(menu === undefined ? [] : menu.items),
-    ...visibleMenus.flatMap((entry) => entry.items),
-  ];
-  const toNativeMenuItem = (item: MenuItem, id = item.id): NavigationMenuItem => ({
-    id,
-    title: item.title,
-    systemImage: item.icon,
-    ...(item.subtitle === undefined ? {} : { subtitle: item.subtitle }),
-    destructive: item.destructive === true,
-    disabled: item.disabled === true,
-    on: item.selected === true,
-  });
-  const effectiveMenuItems: NavigationMenuItem[] = [
-    ...(menu === undefined ? [] : menu.items.map((item) => toNativeMenuItem(item))),
-    ...(encodeInlineMenus
-      ? visibleMenus.flatMap((entry) =>
-          entry.items.map((item) => toNativeMenuItem(item, `__menu__:${entry.id}:${item.id}`)),
-        )
-      : visibleMenus.flatMap((entry) => entry.items.map((item) => toNativeMenuItem(item)))),
-  ];
-  const effectiveMenuTitle =
-    menu?.title ?? (encodeInlineMenus ? undefined : visibleMenus[0]?.title);
+  const inspectorCloseTitle =
+    inspectorPane !== null && !props.hideInspectorClose ? m(msg("Close")) : null;
+  const { effectiveActions, effectiveMenuItems, effectiveMenuTitle, allMenuLookup } = useMemo(
+    () =>
+      encodeNavigationBarItems({
+        platformOs: Platform.OS,
+        ...(actions === undefined ? {} : { actions: actions.items }),
+        ...(menu === undefined ? {} : { menu }),
+        ...(menus === undefined ? {} : { menus }),
+        ...(props.menusFirst === undefined ? {} : { menusFirst: props.menusFirst }),
+        ...(props.androidMenuButtons === undefined
+          ? {}
+          : { androidMenuButtons: props.androidMenuButtons }),
+        inspectorCloseTitle,
+      }),
+    [actions, inspectorCloseTitle, menu, menus, props.androidMenuButtons, props.menusFirst],
+  );
   const onAction = (id: string) => {
     if (id === "inspector-close" && inspectorPane !== null) {
       inspectorPane.close();

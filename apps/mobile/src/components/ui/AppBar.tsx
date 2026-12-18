@@ -9,14 +9,15 @@ import type {
   StackHeaderMenuIOS,
 } from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
-import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { use, useId, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { View } from "react-native";
+import { useKeyboardState } from "react-native-keyboard-controller";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { ScreenHeaderButton } from "./ScreenHeaderButton";
 import { NativeStackScreenOptions, useScreenOptionsWriter } from "../../native/StackHeader";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
-import { useDeviceType } from "../../native/native-layout-metrics";
-import { isDuoDevice } from "../../lib/device-type";
+import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
+import { isDuoDevice, type DeviceType } from "../../lib/device-type";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/AdaptiveWorkspaceLayout";
 import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
@@ -25,7 +26,13 @@ import {
   NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED,
 } from "../../features/layout/native-mail-search-toolbar";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
-import type { AppBarMenu, AppBarMenuItem, AppBarProps } from "./AppBar.types";
+import type {
+  AppBarAction,
+  AppBarConfirm,
+  AppBarMenu,
+  AppBarMenuItem,
+  AppBarProps,
+} from "./AppBar.types";
 import type { AppSymbolName } from "./AppSymbol";
 import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
 import { useControlTheme } from "./useControlTheme";
@@ -62,6 +69,190 @@ function mailMenuItems(items: ReadonlyArray<AppBarMenuItem>): MailMenu["items"] 
           disabled: item.disabled,
           onPress: item.onPress,
         },
+  );
+}
+
+function actionToMenuItem(action: AppBarAction): AppBarMenuItem {
+  return {
+    id: action.id ?? action.accessibilityLabel,
+    title: action.title ?? action.accessibilityLabel,
+    icon: iosIcon(action.icon),
+    subtitle: action.subtitle,
+    disabled: action.disabled || action.loading,
+    selected: action.selected,
+    destructive: action.destructive,
+    onPress: action.onPress,
+  };
+}
+
+function menuToMenuItem(menu: AppBarMenu): AppBarMenuItem {
+  return {
+    id: menu.title,
+    title: menu.title,
+    icon: iosIcon(menu.icon),
+    items: menu.items,
+  };
+}
+
+function renderHeaderAction(action: AppBarAction) {
+  const key = action.id ?? action.accessibilityLabel;
+  if (action.loading) {
+    return (
+      <Toolbar.Custom key={key}>
+        <View
+          accessibilityLabel={action.accessibilityLabel}
+          className="size-9 items-center justify-center"
+        >
+          <AppActivityIndicator color={action.tintColor} />
+        </View>
+      </Toolbar.Custom>
+    );
+  }
+  return (
+    <ScreenHeaderButton
+      key={key}
+      accessibilityLabel={action.accessibilityLabel}
+      disabled={action.disabled}
+      selected={action.selected}
+      tintColor={action.tintColor}
+      onPress={action.onPress}
+      icon={iosIcon(action.icon)}
+      separateBackground={action.separateBackground ?? true}
+    />
+  );
+}
+
+interface TrailingToolbarProps {
+  readonly pinnedActions: ReadonlyArray<AppBarAction>;
+  readonly pinnedMenus: ReadonlyArray<AppBarMenu>;
+  readonly collapsibleActions: ReadonlyArray<AppBarAction>;
+  readonly collapsibleMenus: ReadonlyArray<AppBarMenu>;
+  readonly verticalRail: boolean;
+  readonly groupTrailing: boolean;
+  readonly foldPinnedIntoMore: boolean;
+  readonly moreActionsTitle: string;
+  readonly trailing?: ReactNode;
+  readonly confirm?: AppBarConfirm;
+  readonly confirmTintColor?: string;
+  readonly closeInspector: (() => void) | null;
+  readonly closeInspectorLabel: string;
+}
+
+function TrailingToolbar(props: TrailingToolbarProps) {
+  const visiblePinnedActions =
+    props.groupTrailing && props.foldPinnedIntoMore ? [] : props.pinnedActions;
+  const visiblePinnedMenus =
+    props.groupTrailing && props.foldPinnedIntoMore ? [] : props.pinnedMenus;
+  const visibleCollapsibleActions = props.groupTrailing ? [] : props.collapsibleActions;
+  const visibleCollapsibleMenus: ReadonlyArray<AppBarMenu> = props.groupTrailing
+    ? [
+        {
+          title: props.moreActionsTitle,
+          icon: "ellipsis",
+          items: [
+            ...(props.foldPinnedIntoMore ? props.pinnedActions.map(actionToMenuItem) : []),
+            ...(props.foldPinnedIntoMore ? props.pinnedMenus.map(menuToMenuItem) : []),
+            ...props.collapsibleActions.map(actionToMenuItem),
+            ...props.collapsibleMenus.map(menuToMenuItem),
+          ],
+        },
+      ]
+    : props.collapsibleMenus;
+
+  if (
+    !visiblePinnedActions.length &&
+    !visiblePinnedMenus.length &&
+    !visibleCollapsibleActions.length &&
+    !visibleCollapsibleMenus.length &&
+    !props.trailing &&
+    !props.confirm &&
+    !props.closeInspector
+  ) {
+    return null;
+  }
+
+  const pinnedNodes = [
+    ...visiblePinnedActions.map(renderHeaderAction),
+    ...visiblePinnedMenus.map(createNativeHeaderMenu),
+  ];
+  const collapsibleNodes = [
+    ...visibleCollapsibleActions.map(renderHeaderAction),
+    ...visibleCollapsibleMenus.map(createNativeHeaderMenu),
+  ];
+
+  // UIKit lays rightBarButtonItems out from the trailing edge inward: index 0 is bottom on the
+  // Duo vertical rail (directly below More actions) and rightmost on horizontal bars (where higher
+  // indices sit left of / before workspace tools).
+  return (
+    <Toolbar placement="right">
+      {props.verticalRail ? pinnedNodes : collapsibleNodes}
+      {props.verticalRail ? collapsibleNodes : pinnedNodes}
+      {props.trailing}
+      {props.confirm?.loading ? (
+        <Toolbar.Custom>
+          <View
+            className="size-11 items-center justify-center"
+            accessible
+            accessibilityLabel={props.confirm.label}
+            accessibilityState={{ busy: true }}
+          >
+            <AppActivityIndicator colorClassName="accent-prominent-action" />
+          </View>
+        </Toolbar.Custom>
+      ) : props.confirm ? (
+        <Toolbar.Button
+          icon="checkmark"
+          variant="prominent"
+          visibilityPriority="high"
+          tintColor={props.confirmTintColor}
+          accessibilityLabel={props.confirm.label}
+          disabled={props.confirm.disabled}
+          onPress={props.confirm.onPress}
+        />
+      ) : null}
+      {props.closeInspector ? (
+        <ScreenHeaderButton
+          accessibilityLabel={props.closeInspectorLabel}
+          icon="xmark"
+          onPress={props.closeInspector}
+          separateBackground
+        />
+      ) : null}
+    </Toolbar>
+  );
+}
+
+function ShortRailKeyboardTrailingToolbar(
+  props: Omit<TrailingToolbarProps, "groupTrailing" | "foldPinnedIntoMore">,
+) {
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
+  const collapsibleCount = props.collapsibleActions.length + props.collapsibleMenus.length;
+  const pinnedCount = props.pinnedActions.length + props.pinnedMenus.length;
+  const groupTrailing = (keyboardVisible ? pinnedCount + collapsibleCount : collapsibleCount) > 1;
+  return (
+    <TrailingToolbar
+      {...props}
+      groupTrailing={groupTrailing}
+      foldPinnedIntoMore={keyboardVisible}
+    />
+  );
+}
+
+function DuoFoldableTrailingToolbar(
+  props: Omit<TrailingToolbarProps, "groupTrailing" | "foldPinnedIntoMore"> & {
+    readonly deviceType: DeviceType;
+  },
+) {
+  const nativeMetrics = useNativeLayoutMetrics();
+  const shortRail =
+    props.deviceType === "duo-folded" ||
+    !(nativeMetrics !== null && nativeMetrics.height > nativeMetrics.width);
+  if (shortRail) {
+    return <ShortRailKeyboardTrailingToolbar {...props} />;
+  }
+  const collapsibleCount = props.collapsibleActions.length + props.collapsibleMenus.length;
+  return (
+    <TrailingToolbar {...props} groupTrailing={collapsibleCount > 1} foldPinnedIntoMore={false} />
   );
 }
 
@@ -131,40 +322,30 @@ export function AppBar(props: AppBarProps) {
     (search.compactToolbar ?? !layout.usesSplitView) &&
     usesNativeMailSearchToolbar;
   const trailingMenus = compactSearch ? (menus?.slice(1) ?? []) : (menus ?? []);
+  const pinnedActions: AppBarAction[] = [];
+  const collapsibleActions: AppBarAction[] = [];
+  for (const action of props.actions ?? []) {
+    if (action.pinOutsideDuoMore === true) pinnedActions.push(action);
+    else collapsibleActions.push(action);
+  }
+  const pinnedMenus: AppBarMenu[] = [];
+  const collapsibleMenus: AppBarMenu[] = [];
+  for (const trailingMenu of trailingMenus) {
+    if (trailingMenu.pinOutsideDuoMore === true) pinnedMenus.push(trailingMenu);
+    else collapsibleMenus.push(trailingMenu);
+  }
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
-  // and a Live Activity pushes them down further. More than one tool shares one menu there.
-  const groupTrailing =
+  // and a Live Activity pushes them down further. More than one collapsible tool shares one menu
+  // there, while pinned items sit below More actions (folding in only while the keyboard is open
+  // on short Duo rails).
+  const isDuoRail =
     usesNativeWorkspaceColumns &&
     isDuoDevice(deviceType) &&
     props.onClose === undefined &&
-    (props.actions?.length ?? 0) + trailingMenus.length > 1;
-  const actions = groupTrailing ? [] : (props.actions ?? []);
-  const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
-    ? [
-        {
-          title: gt`More actions`,
-          icon: "ellipsis",
-          items: [
-            ...(props.actions ?? []).map((action) => ({
-              id: action.accessibilityLabel,
-              title: action.accessibilityLabel,
-              icon: iosIcon(action.icon),
-              subtitle: action.subtitle,
-              disabled: action.disabled || action.loading,
-              selected: action.selected,
-              destructive: action.destructive,
-              onPress: action.onPress,
-            })),
-            ...trailingMenus.map((menu) => ({
-              id: menu.title,
-              title: menu.title,
-              icon: iosIcon(menu.icon),
-              items: menu.items,
-            })),
-          ],
-        },
-      ]
-    : trailingMenus;
+    !ownsInspectorBar;
+  const groupTrailing = isDuoRail && collapsibleActions.length + collapsibleMenus.length > 1;
+  const trailingCount =
+    pinnedActions.length + pinnedMenus.length + collapsibleActions.length + collapsibleMenus.length;
   // Where the mail toolbar isn't used, the Duo keeps search at the bottom of the pane like its
   // workspace lists; elsewhere inline search is a button in the bar.
   const duoBottomSearch =
@@ -179,9 +360,23 @@ export function AppBar(props: AppBarProps) {
           props.title,
           props.subtitle ?? "",
           props.titleMenu.paneWidth,
-          actions.length + visibleMenus.length,
+          trailingCount,
         )
       : props;
+  const sharedTrailingProps: Omit<TrailingToolbarProps, "groupTrailing" | "foldPinnedIntoMore"> = {
+    pinnedActions,
+    pinnedMenus,
+    collapsibleActions,
+    collapsibleMenus,
+    verticalRail: isDuoRail,
+    moreActionsTitle: gt`More actions`,
+    trailing: props.trailing,
+    confirm: props.confirm,
+    confirmTintColor: colors["--color-prominent-action"],
+    closeInspector,
+    closeInspectorLabel: gt`Close inspector`,
+  };
+  const hasPinnedControls = pinnedActions.length > 0 || pinnedMenus.length > 0;
   return (
     <>
       <NativeStackScreenOptions
@@ -284,65 +479,15 @@ export function AppBar(props: AppBarProps) {
           ) : null}
         </Toolbar>
       ) : null}
-      {actions.length ||
-      visibleMenus.length ||
-      props.trailing ||
-      props.confirm ||
-      closeInspector ? (
-        <Toolbar placement="right">
-          {actions.map(({ loading, ...action }) =>
-            loading ? (
-              <Toolbar.Custom key={action.accessibilityLabel}>
-                <View
-                  accessibilityLabel={action.accessibilityLabel}
-                  className="size-9 items-center justify-center"
-                >
-                  <AppActivityIndicator color={action.tintColor} />
-                </View>
-              </Toolbar.Custom>
-            ) : (
-              <ScreenHeaderButton
-                key={action.accessibilityLabel}
-                {...action}
-                icon={iosIcon(action.icon)}
-                separateBackground={action.separateBackground ?? true}
-              />
-            ),
-          )}
-          {visibleMenus.map(createNativeHeaderMenu)}
-          {props.trailing}
-          {props.confirm?.loading ? (
-            <Toolbar.Custom>
-              <View
-                className="size-11 items-center justify-center"
-                accessible
-                accessibilityLabel={props.confirm.label}
-                accessibilityState={{ busy: true }}
-              >
-                <AppActivityIndicator colorClassName="accent-prominent-action" />
-              </View>
-            </Toolbar.Custom>
-          ) : props.confirm ? (
-            <Toolbar.Button
-              icon="checkmark"
-              variant="prominent"
-              visibilityPriority="high"
-              tintColor={colors["--color-prominent-action"]}
-              accessibilityLabel={props.confirm.label}
-              disabled={props.confirm.disabled}
-              onPress={props.confirm.onPress}
-            />
-          ) : null}
-          {closeInspector ? (
-            <ScreenHeaderButton
-              accessibilityLabel={gt`Close inspector`}
-              icon="xmark"
-              onPress={closeInspector}
-              separateBackground
-            />
-          ) : null}
-        </Toolbar>
-      ) : null}
+      {isDuoRail && hasPinnedControls && trailingCount > 1 ? (
+        <DuoFoldableTrailingToolbar deviceType={deviceType} {...sharedTrailingProps} />
+      ) : (
+        <TrailingToolbar
+          {...sharedTrailingProps}
+          groupTrailing={groupTrailing}
+          foldPinnedIntoMore={false}
+        />
+      )}
       {duoBottomSearch ? (
         <Toolbar placement="bottom">
           <Toolbar.SearchBarSlot />
