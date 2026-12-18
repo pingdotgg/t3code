@@ -159,10 +159,27 @@ function isProviderUpdateWaiting(provider: Pick<ServerProvider, "updateState">):
   );
 }
 
+function dedupeWaitingProvidersByOperation(
+  providers: ReadonlyArray<ServerProvider>,
+): ServerProvider[] {
+  const seen = new Set<string>();
+  const deduped: ServerProvider[] = [];
+  for (const provider of providers) {
+    const key =
+      provider.updateState?.startedAt != null
+        ? `${provider.driver}:${provider.updateState.startedAt}:${provider.updateState.waitReason ?? ""}`
+        : provider.instanceId;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(provider);
+  }
+  return deduped;
+}
+
 export function collectWaitingUpdateProviders(
   providers: ReadonlyArray<ServerProvider>,
 ): ReadonlyArray<ServerProvider> {
-  return dedupeProvidersByDriver(providers.filter(isProviderUpdateWaiting));
+  return dedupeWaitingProvidersByOperation(providers.filter(isProviderUpdateWaiting));
 }
 
 function collectProviderUpdateCandidates(
@@ -452,13 +469,14 @@ export function getProviderUpdateSidebarPillView(
           : resolve(
               msg`${{ providers: formatProviderList(activeProviders, resolve) }} updates are in progress.`,
             );
-    const cancelTargets: ProviderUpdateSidebarPillCancelTarget[] = dedupeProvidersByDriver(
-      activeInstances.filter((provider) => isProviderUpdateCancellable(provider.updateState)),
-    ).map((provider) => ({
-      driver: provider.driver,
-      instanceId: provider.instanceId,
-      providerName: PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver,
-    }));
+    const cancelTargets: ProviderUpdateSidebarPillCancelTarget[] =
+      dedupeWaitingProvidersByOperation(
+        activeInstances.filter((provider) => isProviderUpdateCancellable(provider.updateState)),
+      ).map((provider) => ({
+        driver: provider.driver,
+        instanceId: provider.instanceId,
+        providerName: PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver,
+      }));
     return {
       key: `loading:${activeProviders
         .map((provider) => `${provider.driver}:${provider.updateState?.status ?? "idle"}`)

@@ -357,14 +357,14 @@ export const make = (marker: InstallingMarker) => {
           Array.from(new Set(instanceIds)).sort(),
           gateFor,
         );
-        // Drop immediately before holding turnstile when a session is already busy or pinned.
-        const busyReason = yield* inspectSessionWaitReason(instanceGates);
-        if (busyReason !== null) {
-          return Option.none<A>();
-        }
-        const drainFiber = yield* acquireDrainedGate(instanceGates, options.onWaiting).pipe(
-          Effect.forkChild,
-        );
+        // Cover both the initial session probe and gate drain under one timeout budget.
+        const drainFiber = yield* Effect.gen(function* () {
+          const busyReason = yield* inspectSessionWaitReason(instanceGates);
+          if (busyReason !== null) {
+            return null;
+          }
+          return yield* acquireDrainedGate(instanceGates, options.onWaiting);
+        }).pipe(Effect.forkChild);
         const exit = yield* Fiber.await(drainFiber).pipe(
           Effect.timeoutOrElse({
             duration: options.drainTimeout,
@@ -376,6 +376,9 @@ export const make = (marker: InstallingMarker) => {
           return Option.none<A>();
         }
         const drained = yield* Fiber.join(drainFiber);
+        if (drained === null) {
+          return Option.none<A>();
+        }
         if (options.onDrained) {
           yield* options.onDrained(drained);
         }

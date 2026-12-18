@@ -2,6 +2,7 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as KeepAwake from "../background/KeepAwake.ts";
@@ -74,7 +75,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     if (now < release.installAt || release.attempts >= 2) continue;
     if (!(yield* isEligible)) return;
     const finishedAt = next.updateState?.finishedAt;
-    yield* runner
+    const outcome = yield* runner
       .updateProvider({
         provider: next.driver,
         instanceId,
@@ -86,7 +87,10 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
             ? isEligible
             : Effect.succeed(false),
       })
-      .pipe(Effect.ignore);
+      .pipe(Effect.option);
+    if (Option.isSome(outcome) && outcome.value.cancelled === true) {
+      continue;
+    }
     // A dropped update puts back the state it replaced, so only a finished attempt counts.
     const after = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
     if (after?.updateState?.finishedAt !== finishedAt) {

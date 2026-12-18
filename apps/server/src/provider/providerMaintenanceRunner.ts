@@ -604,10 +604,12 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         lockKey,
         capabilities.installPath,
       );
-      const busyReason = yield* installationGate.describeWaitReason(initialSharingInstances, {
-        ignoreIdleSessions: true,
-      });
-      if (busyReason !== null) {
+      const busyReason = yield* installationGate
+        .describeWaitReason(initialSharingInstances, {
+          ignoreIdleSessions: true,
+        })
+        .pipe(Effect.timeoutOption(drainTimeout));
+      if (Option.isNone(busyReason) || busyReason.value !== null) {
         return { providers: yield* providerRegistry.getProviders };
       }
     }
@@ -621,14 +623,12 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         { enabledOnly: true },
       );
     const stateRecipientsRef = yield* Ref.make(yield* siblingsOnInstallation(targetKey));
-    const previousUpdateState =
-      (yield* providerRegistry.getProviders).find(
-        (candidate) => candidate.instanceId === instanceId,
-      )?.updateState ?? null;
-    const restoredUpdateState =
-      previousUpdateState?.status === "queued" || previousUpdateState?.status === "running"
-        ? null
-        : previousUpdateState;
+    const priorProviders = yield* providerRegistry.getProviders;
+    const restoredUpdateStateFor = (id: ProviderInstanceId): ServerProviderUpdateState | null => {
+      const prior =
+        priorProviders.find((candidate) => candidate.instanceId === id)?.updateState ?? null;
+      return prior?.status === "queued" || prior?.status === "running" ? null : prior;
+    };
 
     const startedAtRef = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make(false);
@@ -667,6 +667,19 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             Effect.map((providers) => ({ providers })),
             Effect.uninterruptible,
           );
+        const restoreRecipients = Effect.gen(function* () {
+          yield* Ref.set(settled, true);
+          const recipients = yield* Ref.get(stateRecipientsRef);
+          for (const recipientId of recipients) {
+            yield* providerRegistry.setProviderMaintenanceActionState({
+              instanceIds: [recipientId],
+              action: "update",
+              state: restoredUpdateStateFor(recipientId),
+              targetVersion,
+            });
+          }
+          return { providers: yield* providerRegistry.getProviders };
+        }).pipe(Effect.uninterruptible);
 
         const runCommandAndVerify = Effect.fn("ProviderMaintenanceRunner.runCommandAndVerify")(
           function* () {
@@ -772,7 +785,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             // The wait for another installer can outlast the reason an automatic update was
             // started, and a newer release can land after it was chosen.
             if (canStart && !(yield* canStart(candidateVersion))) {
-              return yield* finish(restoredUpdateState);
+              return yield* restoreRecipients;
             }
 
             const checkAlreadyCurrent = Effect.fn("ProviderMaintenanceRunner.checkAlreadyCurrent")(
@@ -1082,7 +1095,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               return { ...payload, cancelled: true };
             }
             if (drainedOut) {
-              return yield* finish(restoredUpdateState);
+              return yield* restoreRecipients;
             }
             const finishedAt = yield* nowIso;
             if (postDrainAlreadyCurrent !== null) {
@@ -1204,7 +1217,6 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
           Effect.ensuring(
             cleanupActiveCancelHandle.pipe(
               Effect.andThen(Deferred.succeed(installStatePublished, undefined)),
-              Effect.andThen(Deferred.succeed(cancelSettled, undefined)),
             ),
           ),
         );
@@ -1237,12 +1249,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             Effect.ensuring(
               cleanupActiveCancelHandle.pipe(
                 Effect.andThen(Deferred.succeed(installStatePublished, undefined)),
-                Effect.andThen(Deferred.succeed(cancelSettled, undefined)),
               ),
             ),
             Effect.ignore,
           ),
         ),
+        // Resolve cancelSettled only after withCommandLock releases the target reservation.
+        Effect.ensuring(Deferred.succeed(cancelSettled, undefined)),
         Effect.forkIn(serviceScope),
       );
     return yield* Fiber.join(updateFiber).pipe(

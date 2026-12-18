@@ -787,7 +787,7 @@ export const layerWithOptions = (
       };
       const checkWhenIdle = Effect.fnUntraced(function* (
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
-        check: Effect.Effect<void | "retry">,
+        check: (input?: { readonly drainOnly?: boolean }) => Effect.Effect<void | "retry">,
         providerThreadId?: ProviderThreadId,
         superseded?: Deferred.Deferred<void>,
         drainRelease?: RevocableDrainSignal,
@@ -847,6 +847,7 @@ export const layerWithOptions = (
                   : undefined;
           const ready = wake === undefined ? yield* wait : yield* Effect.raceFirst(wait, wake);
           if (ready === false) return;
+          let drainOnly = false;
           if (ready === "superseded") {
             supersededSignal = undefined;
           } else if (typeof ready === "object") {
@@ -854,8 +855,9 @@ export const layerWithOptions = (
             if (drainRelease && !(yield* drainRelease.isActive)) {
               continue;
             }
+            drainOnly = true;
           }
-          if ((yield* check) !== "retry") return;
+          if ((yield* check({ drainOnly })) !== "retry") return;
         }
       });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
@@ -2131,6 +2133,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly idleFiber: Fiber.Fiber<unknown, unknown>;
+          readonly drainOnly?: boolean | undefined;
         }): Effect.fn.Return<void | "retry"> {
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
@@ -2181,6 +2184,14 @@ export const layerWithOptions = (
               pinnedForMs: now - pinnedSinceMs,
             });
           }
+          const drainRevoked = Effect.gen(function* () {
+            if (input.drainOnly !== true || entry.drainRelease === undefined) return false;
+            if (entry.superseded && (yield* Deferred.isDone(entry.superseded))) return false;
+            return !(yield* entry.drainRelease.isActive);
+          });
+          if (yield* drainRevoked) {
+            return "retry";
+          }
           // Closing skips the threads' own idle unloads, so archive delivered children first.
           yield* Effect.forEach(
             entry.idleThreadUnloads,
@@ -2194,6 +2205,9 @@ export const layerWithOptions = (
               }),
             { discard: true },
           );
+          if (yield* drainRevoked) {
+            return "retry";
+          }
           // Adapter probes yield; guard busyTurns and idleFiber atomically when removing the entry.
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
@@ -2261,7 +2275,12 @@ export const layerWithOptions = (
           yield* cancelIdleFiber(previous);
           yield* checkWhenIdle(
             entry.runtime,
-            releaseIfStillIdle({ providerSessionId, idleFiber }),
+            (wake) =>
+              releaseIfStillIdle({
+                providerSessionId,
+                idleFiber,
+                drainOnly: wake?.drainOnly,
+              }),
             undefined,
             entry.superseded,
             entry.drainRelease,
@@ -2610,12 +2629,13 @@ export const layerWithOptions = (
           const generation = pending.generation + 1;
           const fiber = yield* checkWhenIdle(
             entry.runtime,
-            unloadIdleThread({
-              providerSessionId,
-              threadId: pending.threadId,
-              providerThreadId,
-              generation,
-            }),
+            () =>
+              unloadIdleThread({
+                providerSessionId,
+                threadId: pending.threadId,
+                providerThreadId,
+                generation,
+              }),
             providerThreadId,
           ).pipe(Effect.forkIn(entry.scope));
           const previous = yield* updateIdleThreadUnload(
@@ -3925,11 +3945,26 @@ export const layerWithOptions = (
                         closed: sessionClosed,
                         // Read-only drain wait probe called inside ProviderInstallationGate's span.
                         getWaitReason: Effect.fnUntraced(function* () {
-                          const currentEntry = (yield* Ref.get(sessions)).get(key);
-                          if (currentEntry === undefined || currentEntry.scope !== sessionScope) {
+                          for (let attempt = 0; attempt < 2; attempt += 1) {
+                            const currentEntry = (yield* Ref.get(sessions)).get(key);
+                            if (currentEntry === undefined || currentEntry.scope !== sessionScope) {
+                              return null;
+                            }
+                            const attachedBefore = currentEntry.attachedThreadIds;
+                            const result = yield* inspectSessionPendingWork(currentEntry);
+                            const latestEntry = (yield* Ref.get(sessions)).get(key);
+                            if (latestEntry === undefined || latestEntry.scope !== sessionScope) {
+                              return null;
+                            }
+                            if (latestEntry.attachedThreadIds === attachedBefore) {
+                              return result.waitReason;
+                            }
+                          }
+                          const latestEntry = (yield* Ref.get(sessions)).get(key);
+                          if (latestEntry === undefined || latestEntry.scope !== sessionScope) {
                             return null;
                           }
-                          return (yield* inspectSessionPendingWork(currentEntry)).waitReason;
+                          return (yield* inspectSessionPendingWork(latestEntry)).waitReason;
                         }),
                       }
                     : undefined,
