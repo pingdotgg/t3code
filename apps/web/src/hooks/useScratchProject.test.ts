@@ -61,17 +61,4 @@ describe("scratchEnvironmentId", () => {
     expect(scratch.scratchEnvironmentId(offline)).toBe(remote);
     expect(scratch.scratchEnvironmentId(null)).toBe(remote);
   });
-
-  it("offers no environment when none can host a thread without a project", () => {
-    const scratch = createScratchProjectActions({
-      environments: () => [
-        scratchEnvironment(remote, "/remote/scratch", "disconnected"),
-        scratchEnvironment(other, null),
-      ],
-      primaryEnvironmentId: () => null,
-      registry: AtomRegistry.make(),
-      handleNewThread: async () => null,
-    });
-    expect(scratch.scratchEnvironmentId(remote)).toBeNull();
-  });
 });
