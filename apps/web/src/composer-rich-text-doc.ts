@@ -1130,6 +1130,15 @@ export function buildTiptapContent(
       openQuote.content.push(entry.quote.inline);
       continue;
     }
+    // Keep a comment's lazy continuation inside the preceding item. A separate
+    // paragraph would add a blank line to the saved Markdown even without an edit.
+    if (options?.literalText && "line" in entry && !entry.line.list && entry.line.inline.length) {
+      const previous = openQuote?.content.at(-1) ?? stack.at(-1)?.list.items.at(-1)?.content;
+      if (previous) {
+        previous.push({ type: "hardBreak" }, ...entry.line.inline);
+        continue;
+      }
+    }
     // The serializer separates a quote or list from the prose after it with one blank line; it is not an empty paragraph.
     // After a list it precedes any empty paragraphs the user left, so those survive.
     // Markdown reads a numbered item that does not start at 1 straight after a line as more of that line.

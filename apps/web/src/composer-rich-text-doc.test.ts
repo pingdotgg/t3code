@@ -316,6 +316,16 @@ describe("composer rich text document model", () => {
     expect(roundTrip(value).value).toBe(value);
   });
 
+  it("round-trips a rich comment's list continuation without adding a blank line", () => {
+    const source = "- first\n**second**";
+    const doc = ProseMirrorNode.fromJSON(
+      schema,
+      buildDocJson(source, () => null, { literalText: true, styling: true }),
+    );
+    doc.check();
+    expect(serializeEditorDoc(doc).value).toBe(source);
+  });
+
   it("keeps a ten-digit number at line start as a paragraph, not an ordered list", () => {
     const json = buildDocJson("1234567890. call me", () => null);
     expect(json.content?.[0]?.type).toBe("paragraph");
