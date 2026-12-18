@@ -591,6 +591,31 @@ static void T3BindTextTapRecognizer(EnrichedMarkdownInternalText *view, id targe
   }
 }
 
+// TextKit 1 can keep a narrow width's usedRect height after a text with inline attachments widens,
+// even though every line fragment is laid out again at the new width. Drop that stale excess.
+static CGFloat T3MeasureTextSegmentHeight(EnrichedMarkdownInternalText *text, CGFloat width)
+{
+  CGFloat height = [text measureSize:width].height;
+  NSLayoutManager *layoutManager = text.textView.layoutManager;
+  NSTextContainer *container = text.textView.textContainer;
+  NSRange glyphs = [layoutManager glyphRangeForTextContainer:container];
+  if (glyphs.length == 0) {
+    return height;
+  }
+  CGFloat laidBottom =
+      CGRectGetMaxY([layoutManager lineFragmentRectForGlyphAtIndex:NSMaxRange(glyphs) - 1 effectiveRange:NULL]);
+  CGRect extraLine = layoutManager.extraLineFragmentRect;
+  if (!CGRectIsEmpty(extraLine)) {
+    laidBottom = MAX(laidBottom, CGRectGetMaxY(extraLine));
+  }
+  CGFloat stale = CGRectGetMaxY([layoutManager usedRectForTextContainer:container]) - laidBottom;
+  if (stale <= 0) {
+    return height;
+  }
+  CGFloat scale = UIScreen.mainScreen.scale;
+  return ceil((height - stale) * scale) / scale;
+}
+
 static void T3SyncTextSegmentViewport(EnrichedMarkdownInternalText *text, ENRMVisibleArea *area, BOOL forceLayout,
                                       BOOL refresh)
 {
@@ -1797,8 +1822,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
       EnrichedMarkdownInternalText *text = (EnrichedMarkdownInternalText *)segment;
       text.allowTrailingMargin = addBottomMargin;
-      CGSize size = [text measureSize:width];
-      height = size.height;
+      height = T3MeasureTextSegmentHeight(text, width);
     } else if ([segment isKindOfClass:[TableContainerView class]]) {
       y += _config.tableMarginTop;
       height = [(TableContainerView *)segment measureHeight:width];
