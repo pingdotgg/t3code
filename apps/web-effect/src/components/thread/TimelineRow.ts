@@ -2427,23 +2427,26 @@ const DETAIL_PRE =
 function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps, model: Model) {
   const theme = props.theme;
   if (entry.qa.length > 0) {
-    return h.div.class("space-y-2 pt-1").children(
-      entry.qa.map((pair, index) =>
-        h.div
-          .key(String(index))
-          .class("space-y-1")
-          .children(
-            pair.question &&
-              h.p
-                .class("whitespace-pre-wrap text-sm text-muted-foreground")
-                .children(pair.question),
-            qaAnswer(pair, m) &&
-              h.p
-                .class("ms-3 whitespace-pre-wrap text-sm text-muted-foreground")
-                .children(qaAnswer(pair, m)),
-          ),
-      ),
-    );
+    return h.div
+      .attr("data-thread-find-text", "true")
+      .class("space-y-2 pt-1")
+      .children(
+        entry.qa.map((pair, index) =>
+          h.div
+            .key(String(index))
+            .class("space-y-1")
+            .children(
+              pair.question &&
+                h.p
+                  .class("whitespace-pre-wrap text-sm text-muted-foreground")
+                  .children(pair.question),
+              qaAnswer(pair, m) &&
+                h.p
+                  .class("ms-3 whitespace-pre-wrap text-sm text-muted-foreground")
+                  .children(qaAnswer(pair, m)),
+            ),
+        ),
+      );
   }
   if (entry.itemType === "web_search") {
     return h.div.class("space-y-1.5 py-1 text-xs").children(
@@ -2630,7 +2633,10 @@ function renderEntry(
     entryHasDetail(entry) ||
     (entry.action === "read" && workEntryReadOutput(entry, props.cwd) !== null);
   const state = toggle(model, `entry:${entry.id}`, false);
-  const open = state.open;
+  // apps/web: find reaches into an answered question card, so a match opens it.
+  const open =
+    state.open ||
+    entry.qa.some((pair) => matches(props, pair.question) || matches(props, qaAnswer(pair, m)));
   const read = threadReadOf(entry, props, model, false);
   // apps/web: a thought reads as the start of its text while shut, as Thought once open.
   const thoughtHeading = isThreadActiveStatus(entry.status)

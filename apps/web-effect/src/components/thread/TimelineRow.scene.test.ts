@@ -932,6 +932,58 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect("a find match inside an answered question card opens it, as apps/web", () =>
+    Effect.gen(function* () {
+      const answered: WorkEntry = {
+        id: "q",
+        createdAt: "",
+        itemType: "user_input_request",
+        label: "Which database?",
+        detail: "",
+        command: "",
+        status: "completed",
+        failed: false,
+        action: "",
+        output: "",
+        fileName: "",
+        diffStr: "",
+        oldStr: "",
+        newStr: "",
+        additions: 0,
+        deletions: 0,
+        steps: [],
+        answer: "Postgres with pgvector",
+        qa: [
+          {
+            question: "Which database?",
+            text: "Postgres with pgvector",
+            files: [],
+            noneSelected: false,
+          },
+        ],
+        links: [],
+        fetch: null,
+      };
+      const row = ThreadRow.WorkGroup({
+        id: "group:q",
+        foldId: null,
+        summary: "Asked a question",
+        hasFailure: false,
+        live: false,
+        kind: "other",
+        entries: [answered],
+      });
+      const shut = yield* HtmlScene.make(TimelineRow, { ...base, row });
+      shut.expect(HtmlLocator.role("button", { expanded: false })).toExist();
+      const found = yield* HtmlScene.make(TimelineRow, { ...base, row, findQuery: "pgvector" });
+      found
+        .expect(HtmlLocator.role("button", { expanded: true }))
+        .toExist()
+        .expect(Locator.attr("data-thread-find-text", "true"))
+        .toExist();
+    }),
+  );
+
   it.effect("drops a live thought's italic markers around a snake_case name, as apps/web", () =>
     Effect.gen(function* () {
       const thought: WorkEntry = {
