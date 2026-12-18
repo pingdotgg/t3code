@@ -127,6 +127,8 @@ function parseLine(rawLine: string): Pattern | undefined {
       prefix += token.char;
     }
   }
+  // After the leading `folders`, no token of a slash-free rule can consume `/`, so it can only
+  // match the last segment.
   const basenameOnly =
     !anchored && !line.includes("/") && !tokens.some((token) => token.type === "any");
   return { tokens, fast, prefix, negated, folderOnly, basenameOnly };
