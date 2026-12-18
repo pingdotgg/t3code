@@ -860,12 +860,16 @@ function lineHash(line: string): number {
  */
 function ffmpegInputSeconds(lines: ReadonlyArray<string>): number | null | undefined {
   let start = -1;
+  let laterInput = false;
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     if (lines[index]!.startsWith("Input #0,")) {
       start = index;
       break;
     }
+    if (/^Input #\d+,/u.test(lines[index]!)) laterInput = true;
   }
+  // A block cut off before its first input can't say whether the inputs agree; keep what was read.
+  if (start === -1 && laterInput) return undefined;
   const durations = new Set<number>();
   for (let index = Math.max(start, 0); index < lines.length; index += 1) {
     const match = FFMPEG_DURATION.exec(lines[index]!);
@@ -1071,7 +1075,8 @@ export function parseCommandProgress(
   }
   if (generic) {
     const prior = previous?.candidate;
-    const seen = lineHash(lines.join("\n"));
+    // Trailing spaces are padding, not a new report.
+    const seen = lineHash(lines.map((line) => line.trimEnd()).join("\n"));
     const confirmed =
       prior?.key === generic.key &&
       (prior.seen === seen ? prior.confirmed : prior.value <= generic.value);

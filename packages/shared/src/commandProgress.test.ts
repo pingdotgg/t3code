@@ -449,9 +449,11 @@ describe("parseCommandProgress", () => {
       recognizer: "generic",
     });
     // Reparsing the same lines, as after a trailing newline or a rebuilt screen, is no new frame.
-    expect(parseCommandProgress("CPU 93%\n", parseCommandProgress("CPU 93%")).progress).toEqual({
-      lastLine: "CPU 93%",
-    });
+    for (const reread of ["CPU 93%\n", "CPU 93% "]) {
+      expect(parseCommandProgress(reread, parseCommandProgress("CPU 93%")).progress).toEqual({
+        lastLine: "CPU 93%",
+      });
+    }
     expect(parseCommandProgress("[3/30] step\n[4/30] step\n", second).progress).toMatchObject({
       current: 4,
       recognizer: "generic",
@@ -466,6 +468,11 @@ describe("parseCommandProgress", () => {
       "  Duration: 00:10:00.00, bitrate: 1411 kb/s",
       "frame=1440 fps=240 time=00:01:00.00 bitrate=1159.4kbits/s speed=10x",
     ].join("\n");
+    // The tail can later drop the first input and keep only the second one's duration.
+    const cut = tail.split("\n").slice(2).join("\n");
+    expect(parseCommandProgress(cut, parseCommandProgress(tail)).progress).toEqual(
+      parseCommandProgress(tail).progress,
+    );
     expect(parseCommandProgress(tail).progress).toEqual({
       current: 60,
       unit: "seconds",
