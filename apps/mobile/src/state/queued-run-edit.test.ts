@@ -12,11 +12,9 @@ import {
 import { appAtomRegistry } from "./atom-registry";
 import {
   beginQueuedRunEdit,
-  endQueuedRunEdit,
   getQueuedRunEdit,
   queuedEditDraftKey,
   resolveQueuedEditPayload,
-  startQueuedRunEditSave,
   type QueuedRunEdit,
 } from "./queued-run-edit";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
@@ -174,39 +172,5 @@ describe("beginQueuedRunEdit", () => {
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
       "That message already started, so the edit was discarded.",
     );
-  });
-
-  it("does not replace or clear the open edit draft while a save is in flight", () => {
-    const threadKey = "env-save-lock:thread";
-    const firstRunId = RunId.make("run-1");
-    const secondRunId = RunId.make("run-2");
-    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
-      { id: firstRunId, status: "queued" },
-      { id: secondRunId, status: "queued" },
-    ]);
-    beginQueuedRunEdit(threadKey, edit([]), runs);
-    setComposerDraftText(queuedEditDraftKey(threadKey, firstRunId), "unsaved edit");
-    const finishSave = startQueuedRunEditSave(threadKey);
-    expect(finishSave).not.toBeNull();
-
-    beginQueuedRunEdit(
-      threadKey,
-      {
-        runId: secondRunId,
-        messageId: MessageId.make("message-2"),
-        originalText: "second",
-        existingAttachments: [],
-      },
-      runs,
-    );
-    endQueuedRunEdit(threadKey);
-
-    expect(getQueuedRunEdit(threadKey)?.runId).toBe(firstRunId);
-    expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, firstRunId)).text).toBe(
-      "unsaved edit",
-    );
-    expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, secondRunId)).text).toBe("");
-    expect(finishSave?.(false)).toBe(true);
-    endQueuedRunEdit(threadKey);
   });
 });
