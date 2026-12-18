@@ -65,7 +65,16 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -156,6 +165,7 @@ import {
   ThreadAgentsScreen,
   ThreadInlineWorkflowCards,
   ThreadStatusPills,
+  useThreadActiveAgentCount,
   useThreadHasSubagents,
 } from "./ThreadAgentsScreen.tsx";
 import {
@@ -184,6 +194,7 @@ import {
   isAutomationMessage,
   LoadEarlier,
   PendingGuestMessageRow,
+  ThreadActiveAgentCountContext,
   type TimelineActions,
   TimelineContext,
   TimelineEntry,
@@ -258,6 +269,7 @@ const sameEntryRow = (
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
+  left.data.isLatestRunFold === right.data.isLatestRunFold &&
   left.data.dimmed === right.data.dimmed &&
   sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
 
@@ -1404,6 +1416,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           >
             <ThreadHandoffCard thread={shell} />
             <ChildThreadApprovals threadRef={threadRef} />
+            <ThreadInlineWorkflowCards threadRef={threadRef} />
+            <ThreadStatusPills
+              threadRef={threadRef}
+              queuedCount={runControls.queuedCount}
+              onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+            />
             <ProviderSubagentBar
               provider={providerSubagentProvider}
               modelLabel={
@@ -1448,6 +1466,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             }}
           >
             <ThreadHandoffCard thread={shell} />
+            <ThreadInlineWorkflowCards threadRef={threadRef} />
+            <ThreadStatusPills
+              threadRef={threadRef}
+              queuedCount={runControls.queuedCount}
+              onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+            />
           </View>
         ) : (
           <Composer
@@ -1704,6 +1728,14 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     const setupFoldRowId = showSetupFoldChip
       ? presented.find((entry) => entry.type === "run-fold" && entry.workingSince !== undefined)?.id
       : undefined;
+    let latestRunFoldId: string | undefined;
+    for (let index = presented.length - 1; index >= 0; index -= 1) {
+      const entry = presented[index]!;
+      if (entry.type === "run-fold") {
+        latestRunFoldId = entry.id;
+        break;
+      }
+    }
     const setupAnchorIndex = resolveWorktreeSetupAnchorIndex(
       presented,
       worktreeSetupProps !== null && worktreeSetupHandedOff(worktreeSetupProps)
@@ -1737,6 +1769,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
           dimmed: syncingMessages,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
+          ...(entry.id === latestRunFoldId ? { isLatestRunFold: true } : {}),
         },
       };
     };
@@ -2041,13 +2074,28 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   return (
     <TimelineContext.Provider value={actions}>
-      {timeline}
-      {showEmptyPlaceholder ? (
-        <EmptyThreadPlaceholder left={contentSidesLeft} right={contentSidesRight} />
-      ) : null}
+      <ThreadActiveAgentCountProvider threadRef={threadRef}>
+        {timeline}
+        {showEmptyPlaceholder ? (
+          <EmptyThreadPlaceholder left={contentSidesLeft} right={contentSidesRight} />
+        ) : null}
+      </ThreadActiveAgentCountProvider>
     </TimelineContext.Provider>
   );
 });
+
+/** Isolates child-shell subscriptions so child updates do not re-render ThreadTimelinePane. */
+function ThreadActiveAgentCountProvider(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly children: ReactNode;
+}) {
+  const count = useThreadActiveAgentCount(props.threadRef);
+  return (
+    <ThreadActiveAgentCountContext.Provider value={count}>
+      {props.children}
+    </ThreadActiveAgentCountContext.Provider>
+  );
+}
 
 /** Mounted only when the thread is empty, so reading top safe area never runs during timeline scroll. */
 function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: number }) {

@@ -105,16 +105,21 @@ export function isLiveSubagentTurnItem(item: OrchestrationV2TurnItem): boolean {
   return item.type === "subagent" && isOrchestrationV2WorkActive(item.status);
 }
 
-/** Follow-ups queued to one linked-environment thread are separate items but one subagent. */
+/** Follow-ups queued to one child or linked-environment thread are separate items but one subagent. */
 export function countLiveSubagentTurnItems(items: Iterable<OrchestrationV2TurnItem>): number {
   let count = 0;
-  const remoteThreads = new Set<string>();
+  const seenThreads = new Set<string>();
   for (const item of items) {
     if (item.type !== "subagent" || !isOrchestrationV2WorkActive(item.status)) continue;
-    if (item.remoteChild !== undefined) {
-      const key = `${item.remoteChild.environmentId}:${item.remoteChild.threadId}`;
-      if (remoteThreads.has(key)) continue;
-      remoteThreads.add(key);
+    const threadKey =
+      item.remoteChild !== undefined
+        ? `remote:${item.remoteChild.environmentId}:${item.remoteChild.threadId}`
+        : item.childThreadId !== null
+          ? `child:${item.childThreadId}`
+          : null;
+    if (threadKey !== null) {
+      if (seenThreads.has(threadKey)) continue;
+      seenThreads.add(threadKey);
     }
     count += 1;
   }

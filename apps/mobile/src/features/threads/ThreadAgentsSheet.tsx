@@ -2,7 +2,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
-  deriveThreadSubagentsOverview,
+  deriveThreadSubagentsOverviewCached,
   hasAnyThreadSubagents,
   subagentThreadTarget,
   type SubagentThreadTarget,
@@ -27,12 +27,13 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
-import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
+import { part, plural, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { use, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SheetPane } from "../../components/ui/SheetPane";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -41,7 +42,8 @@ import type { TreeRowProps, TreeRowStop } from "../../components/ui/TreeRow.type
 import { cn } from "../../lib/cn";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
+import { useEnvironmentServerConfig, useQuietThreadShell } from "../../state/entities";
+import { environmentProjects } from "../../state/projects";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -65,6 +67,7 @@ import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const CARD_RADIUS = LIST_SECTION_RADIUS;
+const EARLIER_AGENTS_PAGE_SIZE = 20;
 
 type AgentNode = {
   readonly row: ThreadSubagentOverviewRow;
@@ -93,6 +96,12 @@ type AgentsListItem =
       readonly row: ThreadSubagentOverviewRow;
       readonly group: SubagentWorkflowGroup;
       readonly subagent: OrchestrationV2Subagent;
+      readonly gapBefore: boolean;
+    }
+  | {
+      readonly kind: "show-earlier";
+      readonly key: string;
+      readonly remainingCount: number;
       readonly gapBefore: boolean;
     };
 
@@ -286,7 +295,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const closeInspectorSheet = use(InspectorSheetContext);
   const insets = useSafeAreaInsets();
   const gt = useGT();
+  const locale = useLocale();
   const messages = useMessages();
+  const [earlierLimit, setEarlierLimit] = useState(0);
 
   useMountThreadFamily(target, "sheet");
   const familyReadState = threadFamilyRead(
@@ -295,29 +306,29 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
-  const parentShell = useQuietThreadShell(target)?.source ?? null;
+  const parentEnvShell = useQuietThreadShell(target);
+  const parentShell = parentEnvShell?.source ?? null;
   const serverConfig = useEnvironmentServerConfig(target.environmentId);
-  const allProjects = useProjects();
+  const projectsById = useAtomValue(
+    environmentProjects.environmentProjectIndexAtom(target.environmentId),
+  );
 
   const providerLookup = buildSubagentProviderLookup(serverConfig);
-  const projectsById = new Map<ProjectId, OrchestrationProjectShell>();
-  for (const project of allProjects) {
-    if (project.environmentId === target.environmentId) {
-      projectsById.set(project.id, project);
-    }
-  }
   const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
   if (parentShell !== null) shellsById.set(parentShell.id, parentShell);
   for (const shell of descendantShells) {
     shellsById.set(shell.id, shell);
   }
 
-  const overview = deriveThreadSubagentsOverview({
+  const overview = deriveThreadSubagentsOverviewCached({
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
     childShellsComplete: familyReadState === "settled",
+    includeEarlier: earlierLimit > 0,
+    earlierLimit: earlierLimit > 0 ? earlierLimit : undefined,
     resolve: messages,
+    resolveKey: locale,
   });
   const reachSubagents = [
     ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
@@ -395,7 +406,14 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   };
 
   const listItems: AgentsListItem[] = flattenOverviewToListItems(overview.rows, false);
-
+  if (overview.remainingEarlierCount > 0) {
+    listItems.push({
+      kind: "show-earlier",
+      key: "show-earlier",
+      remainingCount: overview.remainingEarlierCount,
+      gapBefore: listItems.length > 0,
+    });
+  }
   const content = (
     <LegendList
       renderScrollComponent={NativeScrollView}
@@ -408,6 +426,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       }
       extraData={{ tree, selectedPhaseByWorkflow }}
       keyExtractor={(item) => item.key}
+      getItemType={(item) => item.kind}
       estimatedItemSize={76}
       recycleItems
       // UIKit must inset content beneath the floating translucent iOS header.
@@ -418,11 +437,19 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
         paddingBottom: Math.max(insets.bottom, 16) + 8,
       }}
       renderItem={({ item }) => {
+        if (item.kind === "show-earlier") {
+          return (
+            <ShowEarlierAgentsRow
+              remainingCount={item.remainingCount}
+              gapBefore={item.gapBefore}
+              onPress={() => setEarlierLimit((current) => current + EARLIER_AGENTS_PAGE_SIZE)}
+            />
+          );
+        }
         if (item.kind === "workflow") {
           return (
             <View style={item.gapBefore ? { marginTop: 16 } : undefined}>
               <ThreadWorkflowGroup
-                key={item.key}
                 environmentId={target.environmentId}
                 subagent={item.subagent}
                 group={item.group}
@@ -467,10 +494,11 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     />
   );
 
-  const count = overview.liveCount;
-  const subtitle = hasLiveAgent
-    ? gt`${plural({ count }, { one: part`${{ count }} running`, other: part`${{ count }} running` })}`
-    : undefined;
+  const count = Math.max(overview.liveCount, parentEnvShell?.runningSubagentCount ?? 0);
+  const subtitle =
+    count > 0
+      ? gt`${plural({ count }, { one: part`${{ count }} running`, other: part`${{ count }} running` })}`
+      : undefined;
 
   if (isInspector) {
     return (
@@ -550,6 +578,31 @@ function AgentBranches(props: {
   });
 }
 
+function ShowEarlierAgentsRow(props: {
+  readonly remainingCount: number;
+  readonly gapBefore: boolean;
+  readonly onPress: () => void;
+}) {
+  const gt = useGT();
+  const label = `${gt`Load earlier`} (${props.remainingCount})`;
+  return (
+    <RowPressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={props.onPress}
+      className="min-h-11 items-center justify-center overflow-hidden border-continuous border-border bg-grouped-card px-4 py-3 active:opacity-70"
+      style={{
+        marginTop: props.gapBefore ? 16 : 0,
+        borderRadius: CARD_RADIUS,
+      }}
+    >
+      <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+        {label}
+      </Text>
+    </RowPressable>
+  );
+}
+
 function AgentRow(props: {
   readonly row: ThreadSubagentOverviewRow;
   readonly level: number;
@@ -559,7 +612,7 @@ function AgentRow(props: {
   readonly tree: AgentTreeContext;
 }) {
   if (props.row.stopTarget !== null) {
-    return <StoppableAgentRow key={props.row.key} {...props} />;
+    return <StoppableAgentRow {...props} />;
   }
   return <AgentRowBody {...props} stop={null} />;
 }

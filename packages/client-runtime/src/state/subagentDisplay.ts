@@ -229,16 +229,37 @@ export function subagentCardDetail(detail: string | null | undefined): string | 
   return markdownText(detail).replace(/\s+/g, " ").trim() || null;
 }
 
+const MARKDOWN_PREVIEW_PREFIX_LIMIT = 4096;
+
+function stripPreviewMarkdown(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trimStart();
+  if (!trimmed) return null;
+  if (trimmed.length <= MARKDOWN_PREVIEW_PREFIX_LIMIT) {
+    return markdownText(trimmed).trimStart() || null;
+  }
+  let end = MARKDOWN_PREVIEW_PREFIX_LIMIT;
+  const lastCode = trimmed.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff && end < trimmed.length) end += 1;
+  const stripped = markdownText(trimmed.slice(0, end)).trimStart();
+  const collapsed = stripped.replace(/\s+/g, " ").trim();
+  // Fall back to the full string only when link-dense markup or a long URL ate the 280-char window.
+  if (collapsed.length > 280 && !collapsed.slice(0, 320).includes("](")) {
+    return stripped;
+  }
+  return markdownText(trimmed).trimStart() || null;
+}
+
 /** The one-line preview of a subagent's progress or result, as plain text. */
 export function subagentCardPreview(input: {
   readonly status: OrchestrationV2TurnItemStatus;
   readonly result?: string | null | undefined;
   readonly progress?: string | null | undefined;
 }): string | null {
-  const preview = subagentDetailPreview({
-    status: input.status,
-    result: input.result && markdownText(input.result),
-    progress: input.progress && markdownText(input.progress),
-  });
+  const terminal = isTerminalSubagentStatus(input.status);
+  const preferred = terminal ? input.result : input.progress;
+  const fallback = terminal ? input.progress : input.result;
+  const text = stripPreviewMarkdown(preferred) ?? stripPreviewMarkdown(fallback);
+  if (text === null) return null;
+  const preview = subagentDetailPreview({ status: "running", progress: text });
   return preview === null || CHILD_TASK_ENDED.test(preview) ? null : preview;
 }

@@ -59,6 +59,8 @@ import {
 import type {
   EnvironmentId,
   MessageId,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
   RuntimeRequestId,
   ScopedThreadRef,
   ServerConfig as T3ServerConfig,
@@ -86,7 +88,11 @@ import {
   presentProviderGoal,
   providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  deriveThreadSubagentsOverviewCached,
+  resolveThreadSubagentsPillSegment,
+} from "@t3tools/client-runtime/state/thread-subagents";
+import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
@@ -188,6 +194,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   threadEnvironment,
+  threadFamilies,
 } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadStreamHaptics } from "./threadStreamHaptics";
@@ -466,6 +473,19 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
 const EMPTY_TIMELINE_SEQUENCE_ATOM = Atom.make(0).pipe(
   Atom.withLabel("mobile-thread-timeline-sequence:empty"),
 );
+const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
+  OrchestrationV2ThreadProjection,
+  "runs" | "subagents"
+> | null>(null).pipe(Atom.withLabel("mobile-thread-detail-subagents-source:empty"));
+const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>(
+  [],
+).pipe(Atom.withLabel("mobile-thread-detail-descendant-subagents:empty"));
+const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
+  Atom.withLabel("mobile-thread-detail-running-subagents:empty"),
+);
+const EMPTY_FAMILY_ATOM = Atom.make(AsyncResult.initial<never, never>()).pipe(
+  Atom.withLabel("mobile-thread-detail-family:empty"),
+);
 
 /**
  * Isolated sibling that owns `isolatedTimelineVisibleTurnItemsAtom` and `buildThreadFeed` so
@@ -548,6 +568,7 @@ function ThreadDetailBody(
   },
 ) {
   const gt = useGT();
+  const locale = useLocale();
   const messages = useMessages();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
@@ -655,9 +676,56 @@ function ThreadDetailBody(
     ? preferences.value.openThreadsAtLastUserMessage === true
     : false;
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
-  const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
-  const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
-  const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);
+  const subagentsTarget = props.selectedThreadDetailRef;
+  const hasSubagents = useThreadHasSubagents(subagentsTarget);
+  const turnSubagents = useThreadTurnSubagents(subagentsTarget);
+  const subagentsSource = useAtomValue(
+    subagentsTarget === null
+      ? EMPTY_SUBAGENTS_SOURCE_ATOM
+      : environmentThreadDetails.subagentsSourceAtom(subagentsTarget),
+  );
+  const descendantShells = useAtomValue(
+    subagentsTarget === null
+      ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
+      : environmentThreadShells.descendantSubagentsAtom(subagentsTarget),
+  );
+  const runningSubagentCount = useAtomValue(
+    subagentsTarget === null
+      ? EMPTY_THREAD_SHELL_ATOM
+      : environmentThreadShells.quietThreadShellAtom(subagentsTarget),
+    (shell) => shell?.runningSubagentCount ?? 0,
+  );
+  const childShellsComplete = useAtomValue(
+    subagentsTarget === null
+      ? EMPTY_FAMILY_ATOM
+      : threadFamilies.familyAtom(subagentsTarget.environmentId, subagentsTarget.threadId),
+    (result) => threadFamilyRead(result) === "settled",
+  );
+  const agentsOverview =
+    subagentsTarget === null
+      ? null
+      : deriveThreadSubagentsOverviewCached({
+          currentThreadId: subagentsTarget.threadId,
+          projection: subagentsSource,
+          shells: descendantShells,
+          childShellsComplete,
+          includeEarlier: false,
+          resolve: messages,
+          resolveKey: locale,
+        });
+  const threadActiveAgentCount =
+    subagentsTarget === null ? 0 : Math.max(agentsOverview?.liveCount ?? 0, runningSubagentCount);
+  const agentsSegment =
+    agentsOverview === null
+      ? null
+      : resolveThreadSubagentsPillSegment(
+          {
+            overview: agentsOverview,
+            turn: turnSubagents,
+            runningSubagentCount,
+          },
+          messages,
+        );
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
@@ -1786,6 +1854,7 @@ function ThreadDetailBody(
     detailRef: props.selectedThreadDetailRef,
     workspaceRoot: props.threadCwd,
     childThreadInputs,
+    threadActiveAgentCount,
     onOpenAgents: hasSubagents
       ? () => {
           Keyboard.dismiss();

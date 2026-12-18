@@ -42,6 +42,8 @@ export interface ThreadTurnSubagents {
 export interface SubagentPillSegment {
   readonly label: string;
   readonly accessibilityLabel: string;
+  readonly active: boolean;
+  readonly liveCount: number;
 }
 
 function orderKey(subagent: Subagent): number {
@@ -137,6 +139,8 @@ export function resolveSubagentPillSegment(
           },
         )}`,
       ),
+      active: true,
+      liveCount: turn.liveCount,
     };
   }
   return {
@@ -150,7 +154,36 @@ export function resolveSubagentPillSegment(
         },
       )}`,
     ),
+    active: false,
+    liveCount: 0,
   };
+}
+
+export function resolveThreadSubagentsPillSegment(
+  input: {
+    readonly overview: Pick<
+      ThreadSubagentsOverview,
+      "liveCount" | "settledCount" | "totalCount" | "rows"
+    >;
+    readonly turn?: ThreadTurnSubagents | null | undefined;
+    readonly runningSubagentCount?: number | undefined;
+  },
+  resolve: M = mSource,
+): SubagentPillSegment | null {
+  const liveCount = Math.max(input.overview.liveCount, input.runningSubagentCount ?? 0);
+  if (liveCount > 0) {
+    const label = resolve(
+      msg`${plural(
+        { count: liveCount },
+        {
+          one: part`${{ count: liveCount }} active agent`,
+          other: part`${{ count: liveCount }} active agents`,
+        },
+      )}`,
+    );
+    return { label, accessibilityLabel: label, active: true, liveCount };
+  }
+  return resolveSubagentPillSegment(input.turn ?? null, resolve);
 }
 
 export interface SubagentThreadTarget {
@@ -598,11 +631,7 @@ function resolveFocusSubagentRunId(
   return latestUpdated.runId;
 }
 
-/**
- * Builds the subagent overview (active first, then focus turn, then earlier history).
- * Passing `includeEarlier: false` skips materializing older settled subtrees while keeping counts exact.
- */
-export function deriveThreadSubagentsOverview(input: {
+export interface DeriveThreadSubagentsOverviewInput {
   readonly currentThreadId: ThreadId;
   readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -614,7 +643,100 @@ export function deriveThreadSubagentsOverview(input: {
   readonly focusedSettledLimit?: number | undefined;
   readonly earlierLimit?: number | undefined;
   readonly resolve?: M;
-}): ThreadSubagentsOverview {
+  /** Stable cache key (such as locale) when callers create fresh `resolve` closures per mount. */
+  readonly resolveKey?: string | undefined;
+}
+
+interface OverviewCacheEntry {
+  readonly currentThreadId: ThreadId;
+  readonly childShellsComplete: boolean;
+  readonly includeEarlier: boolean;
+  readonly focusedSettledLimit: number;
+  readonly earlierLimit: number;
+  readonly mergedOrder: boolean;
+  readonly reopenedRemoteTaskIds: ReadonlySet<NodeId> | undefined;
+  readonly isThreadHidden: ((threadId: ThreadId) => boolean) | undefined;
+  readonly usesResolve: boolean;
+  readonly resolve: M;
+  readonly resolveKey: string | undefined;
+  readonly result: ThreadSubagentsOverview;
+}
+
+const NULL_PROJECTION_KEY = {};
+const overviewCache = new WeakMap<
+  object,
+  WeakMap<ReadonlyArray<OrchestrationV2ThreadShell>, OverviewCacheEntry[]>
+>();
+
+export function deriveThreadSubagentsOverviewCached(
+  input: DeriveThreadSubagentsOverviewInput,
+): ThreadSubagentsOverview {
+  const projectionKey: object = input.projection ?? NULL_PROJECTION_KEY;
+  let byShells = overviewCache.get(projectionKey);
+  if (byShells === undefined) {
+    byShells = new WeakMap();
+    overviewCache.set(projectionKey, byShells);
+  }
+  let entries = byShells.get(input.shells);
+  if (entries === undefined) {
+    entries = [];
+    byShells.set(input.shells, entries);
+  }
+  const childShellsComplete = input.childShellsComplete === true;
+  const includeEarlier = input.includeEarlier ?? true;
+  const focusedSettledLimit = Math.max(
+    0,
+    input.focusedSettledLimit ?? DEFAULT_FOCUSED_SETTLED_SUBAGENT_LIMIT,
+  );
+  const earlierLimit = includeEarlier
+    ? Math.max(0, input.earlierLimit ?? Number.POSITIVE_INFINITY)
+    : 0;
+  const mergedOrder = input.includeEarlier === undefined && input.earlierLimit === undefined;
+  const resolve = input.resolve ?? mSource;
+  const usesResolve = input.projection?.subagents.some((s) => s.workflow !== undefined) === true;
+  const reopened = input.reopenedRemoteTaskIds?.size ? input.reopenedRemoteTaskIds : undefined;
+  const hit = entries.find(
+    (entry) =>
+      entry.currentThreadId === input.currentThreadId &&
+      entry.childShellsComplete === childShellsComplete &&
+      entry.includeEarlier === includeEarlier &&
+      entry.focusedSettledLimit === focusedSettledLimit &&
+      entry.earlierLimit === earlierLimit &&
+      entry.mergedOrder === mergedOrder &&
+      entry.reopenedRemoteTaskIds === reopened &&
+      entry.isThreadHidden === input.isThreadHidden &&
+      (!entry.usesResolve ||
+        (input.resolveKey !== undefined
+          ? entry.resolveKey === input.resolveKey
+          : entry.resolve === resolve)),
+  );
+  if (hit !== undefined) return hit.result;
+  const result = deriveThreadSubagentsOverview(input);
+  if (entries.length >= 8) entries.shift();
+  entries.push({
+    currentThreadId: input.currentThreadId,
+    childShellsComplete,
+    includeEarlier,
+    focusedSettledLimit,
+    earlierLimit,
+    mergedOrder,
+    reopenedRemoteTaskIds: reopened,
+    isThreadHidden: input.isThreadHidden,
+    usesResolve,
+    resolve,
+    resolveKey: input.resolveKey,
+    result,
+  });
+  return result;
+}
+
+/**
+ * Builds the subagent overview (active first, then focus turn, then earlier history).
+ * Passing `includeEarlier: false` skips materializing older settled subtrees while keeping counts exact.
+ */
+export function deriveThreadSubagentsOverview(
+  input: DeriveThreadSubagentsOverviewInput,
+): ThreadSubagentsOverview {
   const resolve = input.resolve ?? mSource;
   const includeEarlier = input.includeEarlier ?? true;
   const focusedSettledLimit = Math.max(

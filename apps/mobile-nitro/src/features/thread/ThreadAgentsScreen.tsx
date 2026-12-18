@@ -7,9 +7,9 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
-  deriveThreadSubagentsOverview,
+  deriveThreadSubagentsOverviewCached,
   hasAnyThreadSubagents,
-  resolveSubagentPillSegment,
+  resolveThreadSubagentsPillSegment,
   type SubagentThreadTarget,
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
@@ -82,6 +82,7 @@ const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
 > | null>(null);
 const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
+const EMPTY_FAMILY_ATOM = Atom.make(AsyncResult.initial<never, never>());
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom = Atom.make(
   new Map(),
@@ -400,6 +401,44 @@ function AgentRowBody(props: {
   );
 }
 
+const EARLIER_AGENTS_PAGE_SIZE = 20;
+
+export function useThreadActiveAgentCount(target: ScopedThreadRef | null): number {
+  const m = useMessages();
+  const subagentsSource = useAtomValue(
+    target === null
+      ? EMPTY_SUBAGENTS_SOURCE_ATOM
+      : environmentThreadDetails.subagentsSourceAtom(target),
+  );
+  const descendantShells = useAtomValue(
+    target === null
+      ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
+      : environmentThreadShells.descendantSubagentsAtom(target),
+  );
+  const runningSubagentCount = useAtomValue(
+    target === null
+      ? EMPTY_THREAD_SHELL_ATOM
+      : environmentThreadShells.quietThreadShellAtom(target),
+    (shell) => shell?.runningSubagentCount ?? 0,
+  );
+  const childShellsComplete = useAtomValue(
+    target === null
+      ? EMPTY_FAMILY_ATOM
+      : threadFamilies.familyAtom(target.environmentId, target.threadId),
+    (result) => threadFamilyRead(result) === "settled",
+  );
+  if (target === null) return 0;
+  const overview = deriveThreadSubagentsOverviewCached({
+    currentThreadId: target.threadId,
+    projection: subagentsSource,
+    shells: descendantShells,
+    childShellsComplete,
+    includeEarlier: false,
+    resolve: m,
+  });
+  return Math.max(overview.liveCount, runningSubagentCount);
+}
+
 /** apps/mobile's ThreadAgentsSheet: all subagents across turns as a connected tree, with Stop. */
 export interface ThreadAgentsInspectorProps {
   readonly environmentId: EnvironmentId;
@@ -428,21 +467,22 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
-  const parentShell =
-    useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef))?.source ?? null;
+  const parentEnvShell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
+  const parentShell = parentEnvShell?.source ?? null;
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
-  const allProjects = useAtomValue(environmentProjects.projectsAtom);
+  const envProjects = useAtomValue(
+    environmentProjects.environmentProjectsAtom(threadRef.environmentId),
+  );
+  const [earlierLimit, setEarlierLimit] = useState(0);
 
   const providerLookup = useMemo(() => buildSubagentProviderLookup(serverConfig), [serverConfig]);
   const projectsById = useMemo(() => {
     const map = new Map<ProjectId, OrchestrationProjectShell>();
-    for (const project of allProjects) {
-      if (project.environmentId === threadRef.environmentId) {
-        map.set(project.id, project);
-      }
+    for (const project of envProjects) {
+      map.set(project.id, project);
     }
     return map;
-  }, [allProjects, threadRef.environmentId]);
+  }, [envProjects]);
   const shellsById = useMemo(() => {
     const map = new Map<ThreadId, OrchestrationV2ThreadShell>();
     if (parentShell !== null) map.set(parentShell.id, parentShell);
@@ -454,14 +494,16 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const overview = useMemo(
     () =>
-      deriveThreadSubagentsOverview({
+      deriveThreadSubagentsOverviewCached({
         currentThreadId: threadRef.threadId,
         projection: subagentsSource,
         shells: descendantShells,
         childShellsComplete: familyReadState === "settled",
+        includeEarlier: earlierLimit > 0,
+        earlierLimit: earlierLimit > 0 ? earlierLimit : undefined,
         resolve: m,
       }),
-    [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
+    [descendantShells, earlierLimit, familyReadState, m, subagentsSource, threadRef.threadId],
   );
   const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
   const reachSubagents = useMemo(
@@ -540,7 +582,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     projectsById,
     onOpen: open,
   };
-  const running = overview.liveCount;
+  const running = Math.max(overview.liveCount, parentEnvShell?.runningSubagentCount ?? 0);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -597,6 +639,27 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             ),
           )
         )}
+        {overview.remainingEarlierCount > 0 ? (
+          <TreeCard key="load-earlier">
+            <Pressable
+              onPress={() => setEarlierLimit((current) => current + EARLIER_AGENTS_PAGE_SIZE)}
+            >
+              <View
+                layout={{
+                  minHeight: 44,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  paddingHorizontal: 16,
+                  paddingVertical: 12,
+                }}
+              >
+                <Text fontSize={13} fontWeight="medium" color={theme.muted}>
+                  {`${m(msg("Load earlier"))} (${overview.remainingEarlierCount})`}
+                </Text>
+              </View>
+            </Pressable>
+          </TreeCard>
+        ) : null}
       </ScrollPage>
     </View>
   );
@@ -614,9 +677,43 @@ export function ThreadStatusPills(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const subagentsSource = useAtomValue(
+    environmentThreadDetails.subagentsSourceAtom(props.threadRef),
+  );
+  const descendantShells = useAtomValue(
+    environmentThreadShells.descendantSubagentsAtom(props.threadRef),
+  );
+  const runningSubagentCount = useAtomValue(
+    environmentThreadShells.quietThreadShellAtom(props.threadRef),
+    (shell) => shell?.runningSubagentCount ?? 0,
+  );
+  const childShellsComplete = useAtomValue(
+    threadFamilies.familyAtom(props.threadRef.environmentId, props.threadRef.threadId),
+    (result) => threadFamilyRead(result) === "settled",
+  );
   const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
-  const agents = resolveSubagentPillSegment(turn, m);
+  const overview = deriveThreadSubagentsOverviewCached({
+    currentThreadId: props.threadRef.threadId,
+    projection: subagentsSource,
+    shells: descendantShells,
+    childShellsComplete,
+    includeEarlier: false,
+    resolve: m,
+  });
+  const agents = resolveThreadSubagentsPillSegment({ overview, turn, runningSubagentCount }, m);
   if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
+  const label =
+    agents.active && props.queuedCount > 0
+      ? m(
+          msg({ context: "number of agents working" })`${plural(
+            { count: agents.liveCount },
+            {
+              one: part`${{ count: agents.liveCount }} active`,
+              other: part`${{ count: agents.liveCount }} active`,
+            },
+          )}`,
+        )
+      : agents.label;
   return (
     <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
       <Pressable
@@ -638,9 +735,13 @@ export function ThreadStatusPills(props: {
             paddingRight: 12,
           }}
         >
-          <Icon name="person.2" size={13} color={theme.foreground} />
+          {agents.active ? (
+            <SubagentStatusDot tone="working" />
+          ) : (
+            <Icon name="person.2" size={13} color={theme.foreground} />
+          )}
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-            {agents.label}
+            {label}
           </Text>
         </GlassSurface>
       </Pressable>

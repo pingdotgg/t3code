@@ -325,6 +325,7 @@ import {
   type RenderReasoning,
   WORK_GROUP_TOGGLE_HEIGHT,
 } from "./thread-work-log";
+import { SubagentStatusDot } from "./SubagentStatusDot";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import {
   appendGuestPendingMessages,
@@ -465,6 +466,7 @@ export interface ThreadFeedHistoryControls {
 
 export interface ThreadFeedProps {
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
+  readonly threadActiveAgentCount?: number;
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
@@ -2271,6 +2273,8 @@ function renderFeedEntry(
     readonly setupDetailsOpen: boolean;
     readonly onOpenSetupDetails: () => void;
     readonly pendingFoldMessageId: string | null;
+    readonly isLatestRunFold: boolean;
+    readonly threadActiveAgentCount: number;
     readonly formatMessageTime: (input: string) => string;
     readonly copiedRowId: string | null;
     readonly expandedWorkRows: Record<string, boolean>;
@@ -2356,19 +2360,42 @@ function renderFeedEntry(
   }
 
   if (entry.type === "run-fold") {
-    const active = !entry.expanded && entry.agents?.active;
-    const count = !entry.expanded && (active || entry.agents?.total);
-    const agentsLabel = entry.agentsOnly
-      ? entry.label
-      : !count
-        ? null
-        : active
-          ? m(
-              msg`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`,
-            )
-          : m(
-              msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
-            );
+    const familyActive = props.isLatestRunFold ? props.threadActiveAgentCount : 0;
+    const turnActive = entry.agents?.active ?? 0;
+    const effectiveActive = !entry.expanded
+      ? Math.max(turnActive, familyActive)
+      : familyActive > turnActive
+        ? familyActive
+        : 0;
+    const settledCount = !entry.expanded ? (entry.agents?.total ?? 0) : 0;
+    const activeCount = entry.agentsOnly
+      ? Math.max(effectiveActive, familyActive)
+      : effectiveActive;
+    const showActiveDot = activeCount > 0;
+    const agentsLabel =
+      activeCount > 0
+        ? m(
+            msg`${plural(
+              { count: activeCount },
+              {
+                one: part`${{ count: activeCount }} active agent`,
+                other: part`${{ count: activeCount }} active agents`,
+              },
+            )}`,
+          )
+        : entry.agentsOnly
+          ? entry.label
+          : settledCount > 0
+            ? m(
+                msg`${plural(
+                  { count: settledCount },
+                  {
+                    one: part`${{ count: settledCount }} agent`,
+                    other: part`${{ count: settledCount }} agents`,
+                  },
+                )}`,
+              )
+            : null;
     return (
       <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
         {entry.agentsOnly ? null : entry.workingSince && !entry.agents ? (
@@ -2396,9 +2423,16 @@ function renderFeedEntry(
             accessibilityLabel={m(msg`Open agents, ${{ agents: agentsLabel }}`)}
             accessibilityHint={m(msg("Opens this turn's subagents"))}
             onPress={props.onOpenAgents}
-            className="min-h-[44px] max-w-[52%] flex-row items-center gap-1 pl-2 active:opacity-70"
+            className="min-h-[44px] max-w-[52%] flex-row items-center gap-1.5 pl-2 active:opacity-70"
           >
-            <Text numberOfLines={1} className="shrink font-t3-medium text-sm text-foreground-muted">
+            {showActiveDot ? <SubagentStatusDot tone="working" placement="inline" halo /> : null}
+            <Text
+              numberOfLines={1}
+              className={cn(
+                "shrink font-t3-medium text-sm",
+                showActiveDot ? "text-foreground tabular-nums" : "text-foreground-muted",
+              )}
+            >
               {agentsLabel}
             </Text>
             <SymbolView name="chevron.right" size={12} tintColor={iconSubtleColor} />
@@ -4530,11 +4564,22 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     (row) => (row.type === "run-fold" && !row.expanded ? row.runId : undefined),
   );
   const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
+  const threadActiveAgentCount = props.threadActiveAgentCount ?? 0;
+  let latestRunFoldId: string | null = null;
+  for (let index = groupedFeed.length - 1; index >= 0; index -= 1) {
+    const entry = groupedFeed[index];
+    if (entry?.type === "run-fold") {
+      latestRunFoldId = entry.id;
+      break;
+    }
+  }
   const historyLoading = props.historyControls?.loading ?? false;
   const listExtraData = {
     appearance: listAppearanceData,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
+    latestRunFoldId,
+    threadActiveAgentCount,
   };
   const onLoadGap = props.historyControls?.onLoadGap;
   const gapControls = (rowId: string | null) =>
@@ -5101,7 +5146,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     switch (entry.type) {
       case "run-fold":
-        if (entry.agents || entry.agentsOnly || entry.deferredWorkItemIds?.length) return undefined;
+        if (
+          entry.agents ||
+          entry.agentsOnly ||
+          entry.deferredWorkItemIds?.length ||
+          (entry.id === latestRunFoldId && threadActiveAgentCount > 0)
+        ) {
+          return undefined;
+        }
         return resolveThreadFeedFixedItemSize(entry.type);
       case "work-toggle":
         return entry.thought || entry.streamingThoughtItemId ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
@@ -5249,6 +5301,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             environmentId: props.environmentId,
             dispatchingMessageId: props.dispatchingMessageId,
             pendingFoldMessageId,
+            isLatestRunFold: info.item.id === latestRunFoldId,
+            threadActiveAgentCount: info.item.id === latestRunFoldId ? threadActiveAgentCount : 0,
             setupFoldRowId,
             worktreeSetup: props.worktreeSetup,
             setupDetailsOpen,
