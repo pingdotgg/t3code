@@ -96,7 +96,7 @@ function PendingVoiceConsent(props: {
         <p className="min-w-0 px-1 text-xs text-muted-foreground">
           <T>
             It speaks short lines on the device you used last, and always shows them as text too.
-            You can turn this off again from the chat menu.
+            You can turn this off again from the command palette.
           </T>
         </p>
         {error === null ? null : (
