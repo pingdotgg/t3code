@@ -17,7 +17,7 @@ import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import { presentThreadShell } from "./models.ts";
+import { type EnvironmentThreadShell, presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
@@ -137,9 +137,17 @@ describe("v2 thread shell lists", () => {
         threads: registry.get(threads.visibleThreadShellsAtom),
         now: DateTime.formatIso(v2Now),
       }).activeThreads.map((thread) => thread.id);
+    const settledOverrides = (atom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>) =>
+      registry.get(atom).map((thread) => [thread.id, thread.settledOverride]);
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [copy] });
     const dispose = registry.mount(threads.navigationThreadShellsAtom);
+    const disposeQuiet = registry.mount(threads.quietThreadShellsAtom);
     try {
+      // A cached destination snapshot from before the move says nothing about the continuation.
+      registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [] });
+      registry.set(shellStateAtom(remoteEnvironmentId), { status: "cached", removedAt: new Map() });
+      expect(activeIds()).toEqual(["thread-left-behind"]);
+
       // The user settled the continuation, then archived it, while the destination was live.
       registry.set(snapshotAtom(remoteEnvironmentId), {
         ...v2ShellSnapshot,
@@ -155,7 +163,11 @@ describe("v2 thread shell lists", () => {
       // The destination becomes unreachable: nothing about the conversation changed.
       registry.set(shellStateAtom(remoteEnvironmentId), { status: "cached", removedAt: new Map() });
       expect(activeIds()).not.toContain("thread-left-behind");
+      for (const list of [threads.quietThreadShellsAtom, threads.navigationThreadShellsAtom]) {
+        expect(settledOverrides(list)).toEqual([["thread-left-behind", "settled"]]);
+      }
     } finally {
+      disposeQuiet();
       dispose();
     }
   });

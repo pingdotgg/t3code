@@ -377,6 +377,7 @@ function sameQuietThreadShell(
     previous.connectionPhase === next.connectionPhase &&
     previous.pendingSubagentRequest === next.pendingSubagentRequest &&
     previous.remoteWorking === next.remoteWorking &&
+    previous.settledOverride === next.settledOverride &&
     sameQuietThread(previous.source, next.source, threadRuntimeIsActive(next.runtime))
   );
 }
@@ -1235,9 +1236,10 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-moved-copy-keys"));
 
-  // A listed copy whose continuation is missing from the destination's loaded shell continues as
-  // an archived, deleted or older settled thread, none of which waits in Active. The copy's own
-  // override is the only settle state it carries, so an explicit one still wins.
+  // A live destination that confirmed a continuation gone is remembered, so the copy that lists
+  // again once the destination is unreachable does not wait in Active. Absence from an old cached
+  // snapshot proves nothing (it may predate the move). The copy's own override still wins.
+  const continuationGoneCopyKeys = new Set<string>();
   let previousSettledCopyKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
   const settledCopyKeysAtom = Atom.make((get) => {
     const next = new Set<string>();
@@ -1245,15 +1247,22 @@ export function createEnvironmentThreadShellAtoms(input: {
     for (const environmentId of enabled) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const handoff = thread.handoff;
-        if (
-          handoff?.state === "departed" &&
-          thread.settledOverride === null &&
-          enabled.has(handoff.environmentId) &&
-          get(input.snapshotAtom(handoff.environmentId)) !== null &&
-          !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId)
-        ) {
-          next.add(threadKey({ environmentId, threadId: thread.id }));
+        if (handoff?.state !== "departed" || !enabled.has(handoff.environmentId)) continue;
+        const key = threadKey({ environmentId, threadId: thread.id });
+        if (get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId)) {
+          continuationGoneCopyKeys.delete(key);
+          continue;
         }
+        if (
+          get(
+            continuationGoneAtom(
+              threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
+            ),
+          )
+        ) {
+          continuationGoneCopyKeys.add(key);
+        }
+        if (thread.settledOverride === null && continuationGoneCopyKeys.has(key)) next.add(key);
       }
     }
     if (
