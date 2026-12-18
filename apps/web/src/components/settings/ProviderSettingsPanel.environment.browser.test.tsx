@@ -250,7 +250,7 @@ async function setup() {
 }
 
 describe("ProviderAuthenticationSection shared Claude config directory", () => {
-  it("explains shared account changes when Claude instances share a config directory", async () => {
+  it("shows the shared-config warning only when Claude instances use the same config directory", async () => {
     await setup();
     const sharedHome = "claude:home:/tmp/claude-shared";
     const existing = {
@@ -267,23 +267,28 @@ describe("ProviderAuthenticationSection shared Claude config directory", () => {
     };
     await setProviders([existing, added]);
 
-    await using screen = await render(
+    const section = (provider: ServerProvider) => (
       <RegistryContext.Provider value={appAtomRegistry}>
         <ProviderAuthenticationSection
           environmentId={environmentId}
           environmentLabel="Remote device"
-          instanceId={added.instanceId}
-          provider={added}
+          instanceId={provider.instanceId}
+          provider={provider}
           readOnly={false}
         />
-      </RegistryContext.Provider>,
+      </RegistryContext.Provider>
     );
 
-    await expect
-      .element(screen.getByRole("note"))
-      .toHaveTextContent(
-        "Claude instances that use this config directory share one sign-in and auto-memory. Signing in, changing accounts, or signing out here affects every instance that uses it. Set a different CLAUDE_CONFIG_DIR path in this instance's settings to use a separate account.",
-      );
+    await using screen = await render(section(added));
+    await expect.element(screen.getByRole("note")).toBeVisible();
+
+    const separate = {
+      ...added,
+      continuation: { groupKey: "claude:home:/tmp/claude-separate" },
+    };
+    await setProviders([existing, separate]);
+    await screen.rerender(section(separate));
+    expect(page.getByRole("note").elements()).toHaveLength(0);
   });
 });
 
