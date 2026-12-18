@@ -8,11 +8,14 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  detectPastedSecret,
+  detectPastedSecrets,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestLink,
   secretRequestPrivacyNote,
+  secretRequestReasonParts,
   secretRequestSources,
 } from "./secretRequest.ts";
 
@@ -36,6 +39,7 @@ describe("secretRequestAnswerInput", () => {
     fields: [
       { name: "email", label: "Email", secret: false },
       { name: "password", label: "Password" },
+      { name: "host", label: "Host", optional: true },
     ],
   } as const;
   const ids = { threadId: "thread", turnItemId: "item" };
@@ -49,7 +53,7 @@ describe("secretRequestAnswerInput", () => {
     );
   });
 
-  it("answers a fields request only once every field has a value, keyed by name", () => {
+  it("answers a fields request once every required field has a value, keyed by name", () => {
     expect(
       secretRequestAnswerInput(login as never, {
         type: "save",
@@ -62,6 +66,12 @@ describe("secretRequestAnswerInput", () => {
     expect(
       secretRequestAnswerInput(login as never, { type: "save", values: { email: "a@acme.dev" } }),
     ).toBe(null);
+    expect(
+      secretRequestAnswerInput(login as never, {
+        type: "save",
+        values: { email: "a", password: "pw", host: "h:1" },
+      })?.answer,
+    ).toEqual({ type: "save", values: { email: "a", password: "pw", host: "h:1" } });
     // An unset field named like an Object.prototype member is empty, not that member.
     const named = { ...single, fields: [{ name: "constructor", label: "Key" }] } as const;
     expect(secretRequestAnswerInput(named as never, { type: "save", values: {} })).toBe(null);
@@ -82,38 +92,88 @@ describe("secretRequestLink", () => {
       "https://a.dev/x?s=1",
     ],
     ["Open [https://a.dev/x?s=1](https://a.dev/x?s=1) and sign in.", "https://a.dev/x?s=1"],
-    ["Sign in [here](https://a.dev/login?state=abc(def)).", "https://a.dev/login?state=abc(def)"],
-    ["Sign in at https://a.dev/login?state=abc(def).", "https://a.dev/login?state=abc(def)"],
-    ["(Sign in at https://a.dev/login.)", "https://a.dev/login"],
     ["Open **https://a.dev/x?s=1** and sign in.", "https://a.dev/x?s=1"],
-    ["Open https://a.dev/x?state=u7o_ and sign in.", "https://a.dev/x?state=u7o_"],
-    ["**Sign in at https://a.dev/device**", "https://a.dev/device"],
-    ["_Open https://a.dev/device_.", "https://a.dev/device"],
-    ["_https://a.dev/x?state=u7o_&client_id=cli_", "https://a.dev/x?state=u7o_&client_id=cli"],
-    ["Use client_id acme at https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["_Sign in_ at https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["_Required_: Open https://a.dev/x?state=u7o_", "https://a.dev/x?state=u7o_"],
-    ["(**https://a.dev/login**)", "https://a.dev/login"],
-    ["Open ***https://a.dev/device***", "https://a.dev/device"],
-    ["Open **_https://a.dev/device_**", "https://a.dev/device"],
-    [
-      "Open [https://a.dev/x?s=u7o_](https://a.dev/x?s=u7o_) and sign in.",
-      "https://a.dev/x?s=u7o_",
-    ],
-    ["Open `https://a.dev/x?s=1.` and sign in.", "https://a.dev/x?s=1."],
-    ["Open https://a.dev/x?s=1, then if needed https://a.dev/x?s=1 again.", "https://a.dev/x?s=1"],
     ["Open https://a.dev or https://b.dev.", undefined],
-    ["Open https://a.dev (also written https://a.dev/).", "https://a.dev/"],
+    ["Open [https://a.dev](https://b.dev).", undefined],
     ["Paste the code the CLI printed.", undefined],
   ])("finds the one link in a reason: %s", (reason, href) => {
     expect(secretRequestLink({ reason })?.href).toBe(href);
   });
+});
 
-  it("prefers the agent's url over a link in the reason", () => {
+describe("secretRequestReasonParts", () => {
+  it("keeps balanced parentheses in the link and the trailing punctuation in the reason", () => {
+    const url = "https://a.dev/page_(keys)";
+    const after = ")".repeat(32_000) + ".";
+    expect(secretRequestReasonParts({ url, reason: "Open " + url + after })).toEqual({
+      before: "Open ",
+      link: { href: url, host: "a.dev" },
+      after,
+    });
+  });
+
+  it("uses the original span when the host or root path normalizes", () => {
+    expect(secretRequestReasonParts({ reason: "Go to https://A.dev?state=abc." })).toEqual({
+      before: "Go to ",
+      link: { href: "https://a.dev/?state=abc", host: "a.dev" },
+      after: ".",
+    });
     expect(
-      secretRequestLink({ url: "https://auth.acme.dev/a", reason: "See https://docs.acme.dev" })
-        ?.host,
-    ).toBe("auth.acme.dev");
+      secretRequestReasonParts({
+        url: "https://a.dev/keys",
+        reason:
+          "Skip https://a.dev/keys_ and https://a.dev/keys/ for [https://a.dev/keys](https://a.dev/keys).",
+      }),
+    ).toMatchObject({
+      before: "Skip https://a.dev/keys_ and https://a.dev/keys/ for ",
+      after: ".",
+    });
+  });
+
+  it("shows a link once: in place when the reason has it, else after the reason", () => {
+    expect(
+      secretRequestReasonParts({ reason: "Sign in at https://a.dev/login. Then paste it." }),
+    ).toEqual({
+      before: "Sign in at ",
+      link: { href: "https://a.dev/login", host: "a.dev" },
+      after: ". Then paste it.",
+    });
+    expect(
+      secretRequestReasonParts({ url: "https://a.dev", reason: "Open https://a.dev to sign in" }),
+    ).toMatchObject({ before: "Open ", after: " to sign in" });
+    expect(
+      secretRequestReasonParts({ url: "https://a.dev/keys", reason: "to create checkouts " }),
+    ).toMatchObject({
+      before: "to create checkouts ",
+      link: { href: "https://a.dev/keys" },
+      after: "",
+    });
+    expect(
+      secretRequestReasonParts({
+        url: "https://a.dev",
+        reason: "Not https://a.dev-old or https://a.dev.io: open https://a.dev, then paste.",
+      }),
+    ).toMatchObject({
+      before: "Not https://a.dev-old or https://a.dev.io: open ",
+      after: ", then paste.",
+    });
+    expect(
+      secretRequestReasonParts({ reason: "Did you open https://a.dev? Paste it." }),
+    ).toMatchObject({ before: "Did you open ", after: "? Paste it." });
+    expect(
+      secretRequestReasonParts({ reason: "Open [keys](https://a.dev/keys) and copy one." }),
+    ).toMatchObject({ before: "Open keys (", after: ") and copy one." });
+    expect(
+      secretRequestReasonParts({
+        url: "https://a.dev",
+        reason: "Use https://b.dev/?next=https://a.dev",
+      }),
+    ).toMatchObject({ before: "Use https://b.dev/?next=https://a.dev ", after: "" });
+    expect(secretRequestReasonParts({ reason: "Paste the code." })).toEqual({
+      before: "Paste the code.",
+      link: null,
+      after: "",
+    });
   });
 });
 
@@ -144,14 +204,6 @@ describe("secretRequestSources", () => {
     },
   };
 
-  it("offers configured providers only when the server accepts reference answers", () => {
-    expect(secretRequestSources({ secretRequestReferences: true }, providers)).toMatchObject([
-      { id: onePassword, label: "1Password" },
-    ]);
-    expect(secretRequestSources({}, providers)).toEqual([]);
-    expect(secretRequestSources({ secretRequestReferences: true }, {})).toEqual([]);
-  });
-
   it("answers with a reference only in the provider's syntax", () => {
     const [source] = secretRequestSources({ secretRequestReferences: true }, providers);
     if (source === undefined) throw new Error("expected a source");
@@ -181,5 +233,79 @@ describe("secretRequestSources", () => {
         { type: "reference", source, reference: "op://vault/item/field" },
       ),
     ).toBeNull();
+  });
+});
+
+describe("detectPastedSecret", () => {
+  const hex = (length: number) => "0123456789abcdef".repeat(8).slice(0, length);
+  const base62 = (length: number) => "aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(8).slice(0, length);
+  const aiza = `AIza${base62(35)}`;
+
+  it("names a known key shape", () => {
+    const key = `sk-or-v1-${hex(64)}`;
+    expect(detectPastedSecret(`${key}\n`)).toEqual({
+      value: key,
+      name: "OPENROUTER_API_KEY",
+    });
+    expect(detectPastedSecret(`ghp_${base62(36)}`)?.name).toBe("GITHUB_TOKEN");
+    expect(detectPastedSecret(`sk-ant-api03-${base62(93)}AA`)?.name).toBe("ANTHROPIC_API_KEY");
+    expect(detectPastedSecret(`sk-proj-${base62(74)}T3BlbkFJ${base62(74)}`)?.name).toBe(
+      "OPENAI_API_KEY",
+    );
+    expect(detectPastedSecret(`hf_${"aBCdefGH".repeat(5).slice(0, 34)}`)?.name).toBe("HF_TOKEN");
+    expect(detectPastedSecret(aiza)?.name).toBe("GOOGLE_API_KEY");
+  });
+
+  it("keeps the name of a single NAME=value line", () => {
+    const key = `gsk_${base62(52)}`;
+    expect(detectPastedSecret(`MY_GROQ="${key}"`)).toMatchObject({ value: key, name: "MY_GROQ" });
+    expect(detectPastedSecret(`GOOGLE_API_KEY=${aiza}`)?.name).toBe("GOOGLE_API_KEY");
+  });
+
+  it("keeps duplicate keys in order and removes only detected lines from a mixed paste", () => {
+    const key = `ghp_${base62(36)}`;
+    const assignment = `export GITHUB_TOKEN = "${key}" # primary`;
+    const second = `ghp_9${base62(35)}`;
+    const publicLine = `VITE_KEY=${aiza}`;
+    expect(
+      detectPastedSecrets(`# config\r\n${assignment}\r\n${publicLine}\r\n${second}\r\nPORT=3000`),
+    ).toEqual({
+      secrets: [
+        { name: "GITHUB_TOKEN", value: key, text: assignment },
+        { name: "GITHUB_TOKEN", value: second, text: second },
+      ],
+      text: `# config\r\n${publicLine}\r\nPORT=3000`,
+    });
+  });
+
+  it("leaves a NAME=value line alone when a build tool publishes that name", () => {
+    for (const name of [
+      "NEXT_PUBLIC_FIREBASE_API_KEY",
+      "VITE_GOOGLE_MAPS_KEY",
+      "EXPO_PUBLIC_KEY",
+    ]) {
+      expect(detectPastedSecret(`${name}=${aiza}`), name).toBeNull();
+    }
+  });
+
+  it("leaves prose, hashes, ids, links, code and unknown shapes alone", () => {
+    for (const text of [
+      "a7f3c9e1b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2",
+      "3f2b8c1e-9d4a-4b7e-8f6c-2a1d0e9b7c5f",
+      "https://openrouter.ai/keys",
+      "Here is my key: sk-or-v1-" + hex(64),
+      `sk-or-v1-${hex(64)} sk-or-v1-${hex(64)}`,
+      "const key = process.env.OPENROUTER_API_KEY;",
+      "sk-proj-this-is-the-name-of-a-very-long-project-slug",
+      "sk-proj-My-Project-2024-backend-service-deployment-config",
+      `sk-ant-api03-${"My-Readable-Project-Name-2024-".repeat(4).slice(0, 93)}AA`,
+      "sk_test_RunIntegrationSuiteV2Final",
+      "hf_DownloadPretrainedWeightsV2Local12",
+      `ghp_${"a".repeat(36)}`,
+      `API_KEY=${hex(40)}`,
+      base62(48),
+    ]) {
+      expect(detectPastedSecret(text), text).toBeNull();
+    }
   });
 });

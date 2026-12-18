@@ -18,6 +18,7 @@ import {
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
+const HOME_WIDGET_SET_TOOL_NAME = "t3_widget_set";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
 
@@ -25,10 +26,13 @@ const MAX_PARSED_BYTES = 16_384;
 const MAX_METADATA_BYTES = 8_192;
 const MAX_ID_LENGTH = 256;
 const MAX_THREADS = 100;
+const MAX_PULL_REQUEST_ITEMS = 100;
 const MAX_CONTENT_BLOCKS = 32;
 const MAX_ENVELOPE_DEPTH = 4;
 const MAX_ENVELOPE_NODES = 128;
 const encoder = new TextEncoder();
+const NON_ASCII = /[\u0080-\uffff]/;
+const JSON_ENVELOPE_START = /^[\t\n\r ]*[{["]/;
 // Antigravity's terminal tool prefixes an `acp-mcp-call` result's stdout with timestamps and exit status.
 const TERMINAL_OUTPUT_MARKER = "\nCommand output:\n";
 
@@ -52,11 +56,16 @@ interface CompactToolOutput {
   status?: "rolled_back";
   htmlRender?: HtmlRenderReference;
   [MCP_APP_OUTPUT_KEY]?: McpAppReference;
-  thread?: { threadId: string };
+  thread?: { threadId: string; title?: string; link?: string };
   threads?: Array<{ threadId?: string; status?: "rolled_back" }>;
   linkedCount?: number;
   unlinkedCount?: number;
+  created?: boolean;
+  state?: "open" | "closed" | "merged";
+  guides?: Array<{ outcome: "started" | "running" | "failed" }>;
+  checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
+  homeWidgetId?: string;
 }
 
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
@@ -69,12 +78,13 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
       budget.exceeded = true;
       return { failed: false };
     }
-    const bytes = encoder.encode(value).byteLength;
+    const bytes = NON_ASCII.test(value) ? encoder.encode(value).byteLength : value.length;
     if (bytes > budget.remainingBytes) {
       budget.exceeded = true;
       return { failed: false };
     }
     budget.remainingBytes -= bytes;
+    if (!JSON_ENVELOPE_START.test(value)) return { failed: false };
     try {
       return readResult(JSON.parse(value), budget, depth + 1);
     } catch {
@@ -127,9 +137,29 @@ function boundedId(value: unknown): string | undefined {
   return Array.from(value).join("");
 }
 
-export function compactDynamicToolOutput(value: unknown): CompactToolOutput | undefined {
+// All or nothing: a partial list would make the summary report wrong counts.
+function readEntries<T>(
+  value: unknown,
+  read: (entry: { readonly [key: string]: unknown }) => T | undefined,
+): T[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_PULL_REQUEST_ITEMS) return undefined;
+  const entries: T[] = [];
+  for (const entry of value) {
+    const compact = Predicate.isObject(entry) ? read(entry) : undefined;
+    if (compact === undefined) return undefined;
+    entries.push(compact);
+  }
+  return entries;
+}
+
+export function compactDynamicToolOutput(
+  value: unknown,
+  toolName?: string | null,
+): CompactToolOutput | undefined {
+  const readsThread = resolveT3McpToolId(toolName) === "t3_thread_read";
   const budget: ResultReadBudget = {
-    remainingBytes: MAX_PARSED_BYTES,
+    // Thread-read pages can exceed the generic envelope budget before JSON escaping.
+    remainingBytes: readsThread ? 128 * 1024 : MAX_PARSED_BYTES,
     remainingNodes: MAX_ENVELOPE_NODES,
     exceeded: false,
   };
@@ -146,6 +176,20 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
       const count = data[key];
       if (typeof count === "number" && Number.isSafeInteger(count)) output[key] = count;
     }
+    if (typeof data.created === "boolean") output.created = data.created;
+    if (data.state === "open" || data.state === "closed" || data.state === "merged") {
+      output.state = data.state;
+    }
+    const guides = readEntries(data.guides, (entry) =>
+      entry.outcome === "started" || entry.outcome === "running" || entry.outcome === "failed"
+        ? ({ outcome: entry.outcome } as const)
+        : undefined,
+    );
+    if (guides !== undefined) output.guides = guides;
+    const checks = readEntries(data.checks, (entry) =>
+      typeof entry.rerun === "boolean" ? { rerun: entry.rerun } : undefined,
+    );
+    if (checks !== undefined) output.checks = checks;
     if (
       typeof data.sentMessage === "string" &&
       data.sentMessage.trim() !== "" &&
@@ -153,14 +197,27 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
     ) {
       output.sentMessage = data.sentMessage;
     }
+    // The wire carries this compact form, which clients compact again.
+    const homeWidgetId = boundedId(
+      Predicate.isObject(data.widget) ? data.widget.id : data.homeWidgetId,
+    );
+    if (homeWidgetId !== undefined) output.homeWidgetId = homeWidgetId;
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
     const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
     if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
-    const nestedThreadId = Predicate.isObject(data.thread)
-      ? boundedId(data.thread.threadId)
-      : undefined;
-    if (nestedThreadId !== undefined) output.thread = { threadId: nestedThreadId };
+    const thread = Predicate.isObject(data.thread) ? data.thread : undefined;
+    const nestedThreadId = boundedId(thread?.threadId);
+    if (nestedThreadId !== undefined) {
+      output.thread = { threadId: nestedThreadId };
+      if (readsThread && !result.failed && thread !== undefined) {
+        const title = typeof thread.title === "string" ? thread.title.trim() : "";
+        if (title.length > 0 && title.length <= 1024) output.thread.title = title;
+        if (typeof thread.link === "string" && thread.link.length <= 2048) {
+          output.thread.link = thread.link;
+        }
+      }
+    }
 
     if (Array.isArray(data.threads)) {
       let complete = data.threads.length <= MAX_THREADS;
@@ -191,18 +248,25 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
       }
     }
   }
+  if (Object.keys(output).length === 0) return undefined;
   const oversized = () => encoder.encode(JSON.stringify(output)).byteLength > MAX_METADATA_BYTES;
-  if (oversized()) {
-    delete output.threads;
-    delete output.threadId;
-    delete output.status;
+  if (!oversized()) {
+    return output;
   }
+  delete output.threads;
+  delete output.threadId;
+  delete output.status;
+  delete output.guides;
+  delete output.checks;
   const app = output[MCP_APP_OUTPUT_KEY];
   if (app?.csp !== undefined && oversized()) {
     const { csp: _csp, ...rest } = app;
     output[MCP_APP_OUTPUT_KEY] = rest;
   }
   if (oversized()) delete output[MCP_APP_OUTPUT_KEY];
+  if (readsThread && output.thread && oversized()) {
+    output.thread = { threadId: output.thread.threadId };
+  }
   return Object.keys(output).length === 0 ? undefined : output;
 }
 
@@ -263,7 +327,7 @@ export function compactT3McpToolOutput(
 ): Record<string, unknown> | undefined {
   const resolved = resolveT3McpToolId(toolName);
   if (resolved === null) return undefined;
-  const compact = compactDynamicToolOutput(value);
+  const compact = compactDynamicToolOutput(value, resolved);
   if (resolved === "preview_recording_stop" && !compact?.isError) {
     const recordingId = previewRecordingIdFromToolItem({ toolName: resolved, output: value });
     if (recordingId !== undefined) {
@@ -278,10 +342,19 @@ export function mcpAppFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): McpAppReference | undefined {
+  // Valid MCP app tool names always carry a server qualifier (`server.tool` or `mcp__server__tool`).
+  const toolName = item.toolName;
+  if (
+    item.output == null ||
+    !toolName ||
+    (!toolName.includes(".") && !toolName.startsWith("mcp__"))
+  ) {
+    return undefined;
+  }
   const app = compactDynamicToolOutput(item.output)?.[MCP_APP_OUTPUT_KEY];
   return app !== undefined &&
-    (item.toolName === `${app.server}.${app.tool}` ||
-      item.toolName === claudeMcpToolName(app.server, app.tool))
+    (toolName === `${app.server}.${app.tool}` ||
+      toolName === claudeMcpToolName(app.server, app.tool))
     ? app
     : undefined;
 }
@@ -300,6 +373,9 @@ export function toolOutputIndicatesFailure(text: string): boolean {
       (/cannot find path/i.test(text) && /because it does not exist/i.test(text)) ||
       (/is not recognized/i.test(text) && /the term '/i.test(text)) ||
       /exit(?:ed)? with exit code\s+[1-9]\d*/i.test(text) ||
+      /^[ \t]*(?:(?:command|process)[ \t]+)?exit(?:ed)? with code[ \t]+[1-9]\d*\.?[ \t]*\r?$/im.test(
+        text,
+      ) ||
       /exit code\s*[:\s]\s*[1-9]\d*\b/i.test(text))
   );
 }
@@ -311,9 +387,12 @@ export function commandIndicatesFailure(command: {
   readonly output?: string | undefined;
 }): boolean {
   if (command.exitCode !== undefined) return command.exitCode !== 0;
+  const output = command.output ?? "";
+  // Exit markers print last, so check the tail as well as the head.
   return (
     command.outputIndicatesFailure === true ||
-    (command.output !== undefined && toolOutputIndicatesFailure(command.output.slice(0, 32_768)))
+    toolOutputIndicatesFailure(output.slice(0, 32_768)) ||
+    (output.length > 32_768 && toolOutputIndicatesFailure(output.slice(-32_768)))
   );
 }
 
@@ -387,4 +466,19 @@ export function omitToolOutputImageData(value: unknown): unknown {
     return { ...value, content: value.content.map(omit) };
   }
   return omit(value);
+}
+
+/** The widget `t3_widget_set` saved, which clients show as a card the user can place. */
+export function homeWidgetIdFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly output?: unknown;
+}): string | undefined {
+  if (
+    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
+    resolveT3McpToolId(item.toolName) !== HOME_WIDGET_SET_TOOL_NAME
+  ) {
+    return undefined;
+  }
+  const output = compactDynamicToolOutput(item.output);
+  return output?.isError ? undefined : output?.homeWidgetId;
 }

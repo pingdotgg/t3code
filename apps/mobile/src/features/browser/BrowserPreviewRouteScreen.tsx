@@ -13,7 +13,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
 import { useContentTopInset } from "../../components/ui/useBarInset";
-import { m } from "../../i18n/messages";
+
 import { useAppForeground } from "../../lib/appState";
 
 import { useThreadServerBrowserTabs } from "../../state/preview";
@@ -63,9 +63,9 @@ function BrowserUnavailableScreen({ onClose }: { readonly onClose: () => void })
       style={{ paddingTop: contentTopInset, paddingBottom: insets.bottom }}
     >
       <SheetHeader
-        title={gt("Browser", { $context: "screen title" })}
+        title={gt({ context: "screen title" })`Browser`}
         onClose={onClose}
-        accessibilityLabel={gt("Close browser")}
+        accessibilityLabel={gt`Close browser`}
       />
     </View>
   );
@@ -109,7 +109,7 @@ function BrowserPreviewScreen({
   }, [focused, loaded, tabs.length, onClose]);
   const onPictureInPicture = (state: PreviewPictureInPictureState, detail?: string) => {
     setPictureInPicture({ supported: state.supported, active: state.active });
-    if (detail) Dialog.alert(m(msg("Picture in picture is unavailable")), detail);
+    if (detail) Dialog.alert(resolveMessage(msg("Picture in picture is unavailable")), detail);
   };
   const selectTab = (next: string) => {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
@@ -145,8 +145,8 @@ function BrowserPreviewScreen({
             const url = normalizedOrNull(value);
             if (url === null)
               Dialog.alert(
-                m(msg("Could not open this address")),
-                m(msg("Enter an http or https URL.")),
+                resolveMessage(msg("Could not open this address")),
+                resolveMessage(msg("Enter an http or https URL.")),
               );
             else command({ type: "navigate", url });
           },
@@ -159,9 +159,7 @@ function BrowserPreviewScreen({
                     android: "visibility",
                   }}
                   accessibilityLabel={
-                    pictureInPicture.active
-                      ? gt("Exit picture in picture")
-                      : gt("Picture in picture")
+                    pictureInPicture.active ? gt`Exit picture in picture` : gt`Picture in picture`
                   }
                   onPress={() => streamRef.current?.togglePictureInPicture()}
                 />
@@ -169,7 +167,7 @@ function BrowserPreviewScreen({
               {tabs.length > 1 ? (
                 <Menu
                   accessible
-                  accessibilityLabel={gt("Tabs", { $context: "browser tabs menu" })}
+                  accessibilityLabel={gt({ context: "browser tabs menu" })`Tabs`}
                   accessibilityRole="button"
                   actions={tabs.map((entry) => ({
                     id: entry.tabId,
@@ -181,7 +179,7 @@ function BrowserPreviewScreen({
                 >
                   <ControlPill
                     icon="square.on.square"
-                    accessibilityLabel={gt("Tabs", { $context: "browser tabs menu" })}
+                    accessibilityLabel={gt({ context: "browser tabs menu" })`Tabs`}
                   />
                 </Menu>
               ) : null}

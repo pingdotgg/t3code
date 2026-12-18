@@ -18,6 +18,10 @@ import {
 } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
+import {
+  providerUpdateCandidatesByEnvironmentAtom,
+  providersByEnvironmentIgnoringCheckedAtAtom,
+} from "./server";
 import { usePreparedConnection } from "./session";
 
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
@@ -25,6 +29,7 @@ export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
   readonly label: string;
   readonly displayUrl: string | null;
   readonly relayManaged: boolean;
+  readonly pinned: boolean;
 }
 
 function projectEnvironmentPresentation(
@@ -37,6 +42,7 @@ function projectEnvironmentPresentation(
     label: presentation.entry.target.label,
     displayUrl: connectionCatalogDisplayUrl(presentation.entry),
     relayManaged: hasRelayRoute(presentation.entry),
+    pinned: presentation.entry.pinned === true,
   };
 }
 
@@ -60,6 +66,16 @@ export function useEnvironments() {
 /** Provider statuses change on every push, so they live apart from the presentations. */
 export function useEnvironmentProviders() {
   return useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+}
+
+/** Provider statuses across environments, ignoring checkedAt-only refreshes. */
+export function useEnvironmentProvidersIgnoringCheckedAt() {
+  return useAtomValue(providersByEnvironmentIgnoringCheckedAtAtom);
+}
+
+/** One-click provider update targets per environment, ignoring checkedAt-only refreshes. */
+export function useProviderUpdateCandidates() {
+  return useAtomValue(providerUpdateCandidatesByEnvironmentAtom);
 }
 
 export function readEnvironmentProviders(environmentId: EnvironmentId) {
@@ -116,6 +132,10 @@ export function useRetainedRelayEnvironments() {
   const emptied = discovery.refreshing && discovery.environments.size === 0;
   if (!emptied && seen !== discovery.environments) setSeen(discovery.environments);
   return emptied ? seen : discovery.environments;
+}
+
+export function useEnvironmentCatalogReady() {
+  return useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
 }
 
 export function useEnvironmentIdentities() {

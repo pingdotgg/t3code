@@ -1,4 +1,5 @@
 import { parseGoalCommand } from "@t3tools/contracts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Effect from "effect/Effect";
 import * as JsonSchema from "effect/JsonSchema";
 import * as Result from "effect/Result";
@@ -31,10 +32,14 @@ const outputSchemaProblem = (schema: OutputSchema): string | null =>
 export const isProviderCommand = (message: {
   readonly text: string;
   readonly attachments?: ReadonlyArray<unknown> | undefined;
-}): boolean =>
-  (message.attachments?.length ?? 0) === 0 &&
-  (["/compact", "/logout"].includes(message.text.trim().toLowerCase()) ||
-    parseGoalCommand(message) !== null);
+}): boolean => {
+  if ((message.attachments?.length ?? 0) !== 0) return false;
+  const text = message.text.trim();
+  return (
+    text.startsWith("/") &&
+    (["/compact", "/logout"].includes(text.toLowerCase()) || parseGoalCommand(message) !== null)
+  );
+};
 
 /** Why a message cannot be asked for a result under this schema, or null when it can. */
 export const outputRequestProblem = (
@@ -61,10 +66,11 @@ export interface OutputRejection {
 }
 
 /** The rejection as told to whoever wrote the value: the problem, then what in it did not fit. */
-export const rejectionText = (rejection: OutputRejection): string =>
-  rejection.cause instanceof Error
-    ? `${rejection.problem}\n${rejection.cause.message.slice(0, 2000)}`
-    : rejection.problem;
+export const rejectionText = (rejection: OutputRejection): string => {
+  if (!(rejection.cause instanceof Error)) return rejection.problem;
+  const { message } = rejection.cause;
+  return `${rejection.problem}\n${message.slice(0, splitsSurrogatePair(message, 2000) ? 1999 : 2000)}`;
+};
 
 /**
  * Checks what an agent submitted against the schema its run declared. The value is kept as

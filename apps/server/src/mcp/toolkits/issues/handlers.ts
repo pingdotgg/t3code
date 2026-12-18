@@ -1,4 +1,5 @@
 import {
+  IssueOperationError,
   threadIssueKeysEqual,
   type IssueDetail,
   type IssueRef,
@@ -121,7 +122,8 @@ const make = Effect.gen(function* () {
     const scope = yield* requireProjectScope(input.projectId, { key: input.key });
     return {
       ...scope,
-      key: input.key,
+      // Every tracker's keys are numbers or case-insensitive like ENG-7; links store them canonical.
+      key: input.key.trim().toUpperCase(),
       url: null,
       writable: true,
     } satisfies ResolvedTarget;
@@ -220,8 +222,9 @@ const make = Effect.gen(function* () {
             author: comment.author?.login ?? null,
             body: comment.body,
             createdAt: comment.createdAt,
+            ...(comment.internal === true ? { internal: true } : {}),
           })),
-          commentsTruncated: detail.commentsCursor !== null,
+          commentsTruncated: detail.commentsCursor !== null || detail.commentsUnavailable === true,
           linkedPullRequests: detail.linkedPullRequests.map((pullRequest) => ({
             url: pullRequest.url,
             title: pullRequest.title,
@@ -252,7 +255,7 @@ const make = Effect.gen(function* () {
     comment_on_issue: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
-        yield* issues.comment({ ...refOf(target), body: input.body });
+        yield* issues.comment({ ...refOf(target), body: input.body, audience: input.audience });
         return identityOf(target);
       }),
     ),
@@ -269,10 +272,16 @@ const make = Effect.gen(function* () {
     link_issue: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
-        const target: ResolvedTarget = yield* resolveTarget({
-          ...input,
-          projectId: input.projectId ?? thread.projectId,
-        });
+        const projectId = input.projectId ?? thread.projectId;
+        const target: ResolvedTarget = yield* resolveTarget({ ...input, projectId });
+        // A project that only lent its tracker to read the issue does not own the link: the
+        // asked-for project's issues would never show it.
+        if (!target.writable && target.projectId !== projectId) {
+          return yield* new IssueOperationError({
+            operation: "link",
+            detail: `Project ${projectId} has no ${target.host} issue tracker for ${target.scope}.`,
+          });
+        }
         // Reading the issue proves it exists and names it for the thread's row.
         const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
         const url = target.url ?? issue.url;

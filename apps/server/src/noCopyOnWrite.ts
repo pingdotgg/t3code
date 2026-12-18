@@ -1,11 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- the service launcher shares this and runs without an Effect runtime
 // The service launcher shares this and runs without an Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 
 const BTRFS_SUPER_MAGIC = 0x9123683e;
 
-async function onBtrfs(target: string): Promise<boolean> {
+export async function onBtrfs(target: string): Promise<boolean> {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Shared with the standalone launcher.
   if (process.platform !== "linux") return false;
   const stats = await NodeFSP.statfs(target).catch(() => undefined);
@@ -26,6 +26,11 @@ const run = (command: string, args: ReadonlyArray<string>) =>
  */
 export async function markNoCopyOnWrite(directory: string): Promise<void> {
   if (await onBtrfs(directory)) await run("chattr", ["+C", directory]);
+}
+
+/** Btrfs only changes the flag on empty files. */
+export async function setNoCopyOnWrite(file: string, enabled: boolean): Promise<void> {
+  if (await onBtrfs(file)) await run("chattr", [enabled ? "+C" : "-C", file]);
 }
 
 export async function isNoCopyOnWrite(file: string): Promise<boolean> {

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem.remove cannot remove an empty directory nonrecursively.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.remove cannot remove an empty directory nonrecursively.
 import * as NodeFSP from "node:fs/promises";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
@@ -12,6 +12,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
+import { resolveEntryType } from "./directoryEntries.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Hex from "effect/encoding/Hex";
@@ -197,6 +198,7 @@ function resolveReleaseAsset(
 }
 
 const VERSION_PATTERN = /\b(\d{4})\.(\d{1,2})\.(\d+)\b/u;
+const MANAGED_VERSION_PATTERN = /^\d{4}\.\d{1,2}\.\d+$/u;
 
 function parseVersion(value: string): readonly [number, number, number] | null {
   const match = VERSION_PATTERN.exec(value);
@@ -361,14 +363,21 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
   // Newer managed folders may belong to another server; never use or prune them.
   const olderManagedVersions = Effect.gen(function* () {
     const entries = yield* fileSystem
-      .readDirectory(managedRoot)
+      .readDirectoryEntries(managedRoot)
       .pipe(Effect.orElseSucceed(() => []));
-    return entries
-      .filter(
-        (entry) =>
-          parseVersion(entry) !== null &&
-          compareCloudflaredVersions(entry, CLOUDFLARED_VERSION) < 0,
-      )
+    const candidates = entries.filter(
+      ({ name }) =>
+        MANAGED_VERSION_PATTERN.test(name) &&
+        compareCloudflaredVersions(name, CLOUDFLARED_VERSION) < 0,
+    );
+    const directories = yield* Effect.filter(candidates, ({ name, type }) =>
+      resolveEntryType(fileSystem, path.join(managedRoot, name), type).pipe(
+        Effect.map((kind) => kind === "Directory"),
+        Effect.orElseSucceed(() => false),
+      ),
+    );
+    return directories
+      .map(({ name }) => name)
       .sort((left, right) => compareCloudflaredVersions(right, left));
   });
 
@@ -384,11 +393,11 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
       // POSIX shells search the working directory for an empty entry. Resolve it now: the
       // connector may be launched from elsewhere.
       const workingDirectoryEntry = directory === "" && platform !== "win32";
-      const trimmed = directory.trim().replace(/^"|"$/gu, "");
-      if (trimmed.length === 0 && !workingDirectoryEntry) continue;
+      const entry = platform === "win32" ? directory.trim().replace(/^"|"$/gu, "") : directory;
+      if (entry.length === 0 && !workingDirectoryEntry) continue;
       const candidate = workingDirectoryEntry
         ? path.resolve(cwd, executableFileName(platform))
-        : path.join(trimmed, executableFileName(platform));
+        : path.join(entry, executableFileName(platform));
       if (!(yield* isExecutableFile(candidate))) continue;
       const available = yield* compatibleCandidate(candidate, "path");
       if (available) return available;
@@ -442,8 +451,11 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     }
   }).pipe(Effect.withSpan("cloudflared.pruneManagedVersions"));
 
+  // Node can finish an in-flight rename after interruption. Wait for each attempt before
+  // releasing the install scope, while keeping Windows retry delays interruptible.
   const renameWhenUnlocked = (from: string, to: string) =>
     fileSystem.rename(from, to).pipe(
+      Effect.uninterruptible,
       Effect.retry({
         times: ACTIVATE_RETRY_COUNT,
         schedule: Schedule.spaced(ACTIVATE_RETRY_DELAY),
@@ -675,12 +687,14 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
 
       const stagedPath = `${managedPath}.${yield* random.uuidV4()}.tmp`;
       yield* report("activating");
+      yield* Effect.addFinalizer(() =>
+        fileSystem.remove(stagedPath, { force: true }).pipe(Effect.ignore),
+      );
       yield* renameWhenUnlocked(executablePath, stagedPath).pipe(
         wrapInstallFailure("write_failed", "Could not stage the relay client."),
       );
       yield* renameWhenUnlocked(stagedPath, managedPath).pipe(
         wrapInstallFailure("write_failed", "Could not activate the relay client."),
-        Effect.ensuring(fileSystem.remove(stagedPath, { force: true }).pipe(Effect.ignore)),
       );
       return {
         status: "available",

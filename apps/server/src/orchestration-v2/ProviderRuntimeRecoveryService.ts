@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -175,6 +176,7 @@ const cancelledItem = (
 
 export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
+  const launches = yield* Effect.serviceOption(DelegateLaunches.DelegateLaunches);
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
@@ -289,35 +291,36 @@ export const make = Effect.gen(function* () {
       const pendingRequests = projection.runtimeRequests.filter(
         (request) => request.status === "pending",
       );
+      const questionItems = new Map(
+        (projection.turnItems ?? []).flatMap((item) =>
+          item.type === "user_input_request" ? [[item.requestId, item] as const] : [],
+        ),
+      );
       // The lost provider callback cannot resume; persisted questions can be
       // answered by a new user message in threads that accept messages.
-      const questions = pendingRequests.filter(
-        (request) =>
+      const questions = pendingRequests.filter((request) => {
+        const item = questionItems.get(request.id);
+        return (
           request.kind === "user_input" &&
           request.responseCapability.type === "live" &&
-          projection.turnItems.some(
-            (item) =>
-              item.type === "user_input_request" &&
-              item.requestId === request.id &&
-              item.nodeId === request.nodeId &&
-              item.questions.length > 0 &&
-              item.questions.every((question) => question.question.trim().length > 0),
-          ) &&
-          !isProviderNativeSubagentThread(projection.thread),
-      );
+          item?.nodeId === request.nodeId &&
+          item.questions.length > 0 &&
+          item.questions.every((question) => question.question.trim().length > 0) &&
+          !isProviderNativeSubagentThread(projection.thread)
+        );
+      });
       const recoveredRequestIds = new Set(questions.map((request) => request.id));
-      const messageRequestNodeIds = new Set(
-        pendingRequests
-          .filter(
-            (request) =>
-              request.responseCapability.type === "message" || recoveredRequestIds.has(request.id),
-          )
-          .map((request) => request.nodeId),
-      );
-      const requests = pendingRequests.filter(
+      // An orphaned message-mode question has no card to answer or dismiss.
+      const messageRequests = pendingRequests.filter(
         (request) =>
-          request.responseCapability.type !== "message" && !recoveredRequestIds.has(request.id),
+          recoveredRequestIds.has(request.id) ||
+          (request.responseCapability.type === "message" &&
+            (request.kind !== "user_input" ||
+              questionItems.get(request.id)?.nodeId === request.nodeId)),
       );
+      const messageRequestIds = new Set(messageRequests.map((request) => request.id));
+      const messageRequestNodeIds = new Set(messageRequests.map((request) => request.nodeId));
+      const requests = pendingRequests.filter((request) => !messageRequestIds.has(request.id));
       // Delegated task rows, items and nodes stay open: the child settles them.
       const delegatedTaskNodeIds = new Set<string>([
         ...(projection.subagents ?? []).filter(isAppOwnedDelegation).map((subagent) => subagent.id),
@@ -371,9 +374,25 @@ export const make = Effect.gen(function* () {
           ownProviderThread?.nativeThreadRef?.nativeId ?? undefined,
         );
         if (work === undefined) return;
-        recordCancelledBackgroundWork(awaitingId, work);
-        if (item.nativeItemRef?.nativeId != null) {
-          cancelledBackgroundNativeIds.add(item.nativeItemRef.nativeId);
+        const nativeId = item.nativeItemRef?.nativeId;
+        // The roster lists this shell too, by its own id or the item's: record it once, keeping its wait.
+        const rosterTask =
+          item.type === "command_execution" && nativeId != null
+            ? projection.providerThreads
+                ?.find((candidate) => candidate.id === awaitingId)
+                ?.pendingBackgroundTasks?.find(
+                  (task) => task.taskId === nativeId || task.nativeItemId === nativeId,
+                )
+            : undefined;
+        recordCancelledBackgroundWork(
+          awaitingId,
+          rosterTask?.awaited === true ? { ...work, awaited: true } : work,
+        );
+        if (nativeId != null) {
+          cancelledBackgroundNativeIds.add(nativeId);
+        }
+        if (rosterTask !== undefined) {
+          cancelledBackgroundNativeIds.add(rosterTask.taskId);
         }
       };
       const unstartedRuns = runs.filter(
@@ -763,6 +782,7 @@ export const make = Effect.gen(function* () {
             candidate.type !== "link_request" &&
             // So does a feedback card, answered from what it recorded.
             candidate.type !== "feedback_request" &&
+            candidate.type !== "handoff_request" &&
             // The orchestrator queues a steer the provider never reported reading.
             !(
               candidate.type === "user_message" &&
@@ -844,6 +864,8 @@ export const make = Effect.gen(function* () {
         });
       }
       const recoveredNonterminalRunIds = new Set(runs.map((run) => run.id));
+      // Past this point nothing belongs to a run this pass cut: the rest ends leftover state.
+      const cutRunEventCount = events.length;
       const cancelledStaleNodeIds = new Set<string>();
       for (const item of projection.turnItems ?? []) {
         if (item.runId !== null && recoveredNonterminalRunIds.has(item.runId)) {
@@ -1061,7 +1083,9 @@ export const make = Effect.gen(function* () {
             threadId: projection.thread.id,
             commandType: "provider-runtime.reconcile",
             acceptedAt: now,
-            events,
+            events: events.map((event, index) =>
+              index < cutRunEventCount ? event : { ...event, cleanup: true as const },
+            ),
             effects,
             cancelUnsettledEffects: {
               effectTypes: EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,
@@ -1094,6 +1118,29 @@ export const make = Effect.gen(function* () {
   const reconcile = Effect.fn("ProviderRuntimeRecoveryService.reconcile")(function* (
     trigger: "startup" | "shutdown",
   ) {
+    if (trigger === "startup" && Option.isSome(launches)) {
+      // Check the current allowance before resending a parked child on this instance.
+      const now = yield* DateTime.now;
+      const limited = yield* projections
+        .getLimitRecoveryCandidates({
+          now,
+          autoResume: false,
+          snooze: false,
+          activeLimitsOnly: true,
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) => new ProviderRuntimeRecoveryError({ operation: "read-projections", cause }),
+          ),
+        );
+      for (const thread of limited) {
+        yield* launches.value.observe(thread.providerInstanceId, {
+          resetAt: thread.usageLimitResetAt ?? null,
+          model: thread.latestRunModel,
+          updatedAt: thread.latestRunCompletedAt ?? thread.updatedAt,
+        });
+      }
+    }
     const continueAfterRestart = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     const threadIds = yield* projections
       .getRecoveryThreadIds("runtime")

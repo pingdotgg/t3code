@@ -59,7 +59,7 @@ const DESCRIPTIONS: Record<MilestoneEventValue["type"], string> = {
   "workflow.run_started": "A workflow run started.",
   "workflow.needs_input": "A workflow run asks a person a question.",
   "workflow.input_resolved":
-    "A workflow run's question was answered, timed out, or ended with its run.",
+    "A workflow run's question was answered, timed out, withdrawn, or ended with its run.",
   "workflow.run_paused": "A workflow run paused: a step failed, or someone paused it.",
   "workflow.run_resumed": "A paused workflow run went on again.",
   "workflow.run_ended": "A workflow run ended: completed, stopped, skipped or cancelled.",
@@ -92,7 +92,7 @@ export const make = Effect.gen(function* () {
     );
     return items.pipe(Stream.interruptWhen(revoked));
   });
-  const digest = yield* Effect.service(Digest.Digest).pipe(Effect.provide(Digest.layerWebCrypto));
+  const digest = yield* Digest.Digest;
   // TODO(#41158): drop this bridge for clients predating SEP-3415 (ChatGPT, @ai-sdk/mcp).
   // They take an event's eventId as its webhook-id, which allows only [A-Za-z0-9_-], so the
   // eventId is a hash of the milestone id, the same in every delivery mode.

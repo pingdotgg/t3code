@@ -11,6 +11,11 @@ import {
   mergeToolActivityData,
 } from "@t3tools/shared/toolActivity";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+import {
+  acpChangedPathsOfToolCall,
+  mergeAcpChangedPaths,
+  type AcpChangedPaths,
+} from "./clientPolicy.ts";
 import type {
   OrchestrationV2ProviderThreadNativeMetadata,
   ThreadTokenUsageSnapshot,
@@ -21,20 +26,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+import {
+  parseSessionModeState,
+  type AcpSessionMode,
+  type AcpSessionModeState,
+  type AcpSessionSetupResponse,
+} from "./sessionConfig.ts";
+export { parseSessionModeState, type AcpSessionMode, type AcpSessionModeState };
+
 // Modes were removed from ACP v2, so the v1 wire schema is the source of truth.
-const isSessionModelState = Schema.is(EffectAcpSchema.SessionModelState);
 const isSessionModeState = Schema.is(EffectAcpSchemaV1.SessionModeState);
-
-export interface AcpSessionMode {
-  readonly id: string;
-  readonly name: string;
-  readonly description?: string;
-}
-
-export interface AcpSessionModeState {
-  readonly currentModeId: string;
-  readonly availableModes: ReadonlyArray<AcpSessionMode>;
-}
 
 export interface AcpToolCallState {
   readonly toolCallId: string;
@@ -44,6 +45,13 @@ export interface AcpToolCallState {
   readonly command?: string;
   readonly detail?: string;
   readonly data: Record<string, unknown>;
+  /**
+   * Every path any notification of this call named, as sent, or unknown; absent when none did.
+   * It only grows: `data.locations` is what the tool card shows and a later update replaces it.
+   */
+  readonly changedPaths?: AcpChangedPaths;
+  /** Full verbatim command kept in memory for ID-only approval cards while `data.rawInput` stays bounded. */
+  readonly approvalCommand?: string;
 }
 
 export interface AcpAgentTerminalState {
@@ -68,16 +76,6 @@ const MAX_ACP_TERMINAL_OUTPUT_BYTES = 4 * MAX_AGENT_TERMINAL_OUTPUT_CHARS;
 const ACP_TERMINAL_OUTPUT_TRIM_BYTES = 256 * 1024;
 const MAX_ACP_TERMINAL_FRAME_BYTES = 16 * 1024 * 1024;
 
-function isBase64DataCode(code: number): boolean {
-  return (
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    (code >= 48 && code <= 57) ||
-    code === 43 ||
-    code === 47
-  );
-}
-
 function decodeBase64TerminalFrame(encoded: string): Uint8Array | undefined {
   if (encoded.length > Math.ceil(MAX_ACP_TERMINAL_FRAME_BYTES / 3) * 4) {
     return undefined;
@@ -92,9 +90,7 @@ function decodeBase64TerminalFrame(encoded: string): Uint8Array | undefined {
   ) {
     return undefined;
   }
-  for (let index = 0; index < dataLength; index += 1) {
-    if (!isBase64DataCode(encoded.charCodeAt(index))) return undefined;
-  }
+  if (/[^A-Za-z0-9+/]/.test(encoded.slice(0, dataLength))) return undefined;
   const decoded = Buffer.from(encoded, "base64");
   return decoded.byteLength <= MAX_ACP_TERMINAL_FRAME_BYTES ? decoded : undefined;
 }
@@ -142,6 +138,11 @@ function appendTerminalOutput(
   const combinedBytes = outputBytes + Buffer.byteLength(text, "utf8");
   const excess = combinedBytes - MAX_ACP_TERMINAL_OUTPUT_BYTES;
   if (excess <= 0) return { output: combined, outputBytes: combinedBytes };
+  // Bytes equal code units only for ASCII, where every unit is one byte.
+  if (combinedBytes === combined.length) {
+    const start = excess + ACP_TERMINAL_OUTPUT_TRIM_BYTES;
+    return { output: combined.slice(start), outputBytes: combinedBytes - start };
+  }
   let start = 0;
   let dropped = 0;
   while (dropped < excess + ACP_TERMINAL_OUTPUT_TRIM_BYTES) {
@@ -393,12 +394,6 @@ function sanitizeAcpToolCallContent(
   });
 }
 
-type AcpSessionSetupResponse =
-  | EffectAcpSchema.ForkSessionResponse
-  | EffectAcpSchema.LoadSessionResponse
-  | EffectAcpSchema.NewSessionResponse
-  | EffectAcpSchema.ResumeSessionResponse;
-
 type AcpToolCallUpdate = Extract<
   EffectAcpSchema.SessionNotification["update"],
   { readonly sessionUpdate: "tool_call" | "tool_call_update" }
@@ -448,54 +443,6 @@ export function collectSessionConfigOptionValues(
   );
 }
 
-export function parseSessionModeState(
-  sessionResponse: AcpSessionSetupResponse,
-): AcpSessionModeState | undefined {
-  const modeConfig = sessionResponse.configOptions?.find(
-    (option) => option.category === "mode" && option.type === "select",
-  );
-  const modes =
-    sessionResponse.modes ??
-    (modeConfig?.type === "select"
-      ? {
-          currentModeId: modeConfig.currentValue,
-          availableModes: modeConfig.options
-            .flatMap((option) => ("options" in option ? option.options : [option]))
-            .map((option) => ({
-              id: option.value,
-              name: option.name,
-              description: option.description,
-            })),
-        }
-      : undefined);
-  if (!modes) return undefined;
-  const currentModeId = modes.currentModeId.trim();
-  if (!currentModeId) {
-    return undefined;
-  }
-  const availableModes: Array<AcpSessionMode> = [];
-  for (const mode of modes.availableModes) {
-    const id = mode.id.trim();
-    const name = mode.name.trim();
-    if (!id || !name) {
-      continue;
-    }
-    const description = mode.description?.trim() || undefined;
-    availableModes.push(
-      description !== undefined
-        ? ({ id, name, description } satisfies AcpSessionMode)
-        : ({ id, name } satisfies AcpSessionMode),
-    );
-  }
-  if (availableModes.length === 0) {
-    return undefined;
-  }
-  return {
-    currentModeId,
-    availableModes,
-  };
-}
-
 function normalizePlanStepStatus(
   raw: unknown,
 ): "pending" | "inProgress" | "completed" | "cancelled" {
@@ -532,9 +479,10 @@ function normalizeToolCallStatus(
   }
 }
 
-function normalizeCommandValue(value: unknown): string | undefined {
+// `verbatim` keeps each string as the agent sent it. An approval shows that text, edges included.
+function normalizeCommandValue(value: unknown, verbatim = false): string | undefined {
   if (typeof value === "string" && value.trim().length > 0) {
-    return value.trim();
+    return verbatim ? value : value.trim();
   }
   if (!Array.isArray(value)) {
     return undefined;
@@ -544,33 +492,35 @@ function normalizeCommandValue(value: unknown): string | undefined {
     if (typeof entry === "string") {
       const part = entry.trim();
       if (part.length > 0) {
-        parts.push(part);
+        parts.push(verbatim ? entry : part);
       }
     }
   }
   return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
-function extractCommandFromTitle(title: string | undefined): string | undefined {
+function extractCommandFromTitle(title: string | undefined, verbatim = false): string | undefined {
   if (!title) {
     return undefined;
   }
-  const match = /`([^`]+)`/.exec(title);
-  return match?.[1]?.trim() || undefined;
+  const command = /`([^`]+)`/.exec(title)?.[1];
+  if (!command?.trim()) return undefined;
+  return verbatim ? command : command.trim();
 }
 
 function extractToolCallCommand(
   rawInput: unknown,
   title: string | undefined,
   kind: string | undefined,
+  verbatim = false,
 ): string | undefined {
   if (isRecord(rawInput)) {
-    const directCommand = normalizeCommandValue(rawInput.command);
+    const directCommand = normalizeCommandValue(rawInput.command, verbatim);
     if (directCommand) {
       return directCommand;
     }
     const executable = typeof rawInput.executable === "string" ? rawInput.executable.trim() : "";
-    const args = normalizeCommandValue(rawInput.args);
+    const args = normalizeCommandValue(rawInput.args, verbatim);
     if (executable && args) {
       return `${executable} ${args}`;
     }
@@ -582,15 +532,14 @@ function extractToolCallCommand(
   if (kind !== "execute") {
     return undefined;
   }
-  return extractCommandFromTitle(title);
+  return extractCommandFromTitle(title, verbatim);
 }
 
 function filePathFromToolValue(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+  return value.trim().length > 0 ? value : undefined;
 }
 
 function locationsFromToolCallInput(input: {
@@ -930,7 +879,12 @@ function makeToolCallState(
     ...(command ? { command } : {}),
     ...(presentation?.detail ? { detail: presentation.detail } : {}),
     data,
+    ...changedPathsField(acpChangedPathsOfToolCall(input)),
   };
+}
+
+function changedPathsField(changedPaths: AcpChangedPaths): Pick<AcpToolCallState, "changedPaths"> {
+  return changedPaths === "unknown" || changedPaths.length > 0 ? { changedPaths } : {};
 }
 
 function parseTypedToolCallState(
@@ -966,6 +920,11 @@ export function mergeToolCallState(
   const status = next.data.status === null ? next.status : (next.status ?? previous?.status);
   const command = next.command ?? previous?.command;
   const detail = next.detail ?? previous?.detail;
+  const approvalCommand =
+    next.data.rawInput === null ||
+    (next.data.rawInput !== undefined && !isEmptyRecord(next.data.rawInput))
+      ? next.approvalCommand
+      : (next.approvalCommand ?? previous?.approvalCommand);
   const data = mergeToolActivityData(previous?.data, next.data) ?? next.data;
   return {
     toolCallId: next.toolCallId,
@@ -974,7 +933,9 @@ export function mergeToolCallState(
     ...(status ? { status } : {}),
     ...(command ? { command } : {}),
     ...(detail ? { detail } : {}),
+    ...(approvalCommand ? { approvalCommand } : {}),
     data,
+    ...changedPathsField(mergeAcpChangedPaths(previous?.changedPaths, next.changedPaths)),
   };
 }
 
@@ -1052,7 +1013,8 @@ export function toolCallVisibleOutputChanged(
     previous.detail !== next.detail ||
     toolCallLocationsChanged(previous, next) ||
     toolCallContentTexts(previous) !== toolCallContentTexts(next) ||
-    JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput)
+    (previous.data.rawOutput !== next.data.rawOutput &&
+      JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput))
   );
 }
 
@@ -1090,496 +1052,16 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/u;
-
-const WINDOWS_ACP_MCP_ENV_LAUNCHER =
-  /^(?:\$(?:env:)?T3_ACP_MCP_CALL|\$\{(?:env:)?T3_ACP_MCP_CALL\}|%T3_ACP_MCP_CALL%)$/iu;
-const WINDOWS_ACP_MCP_CMD_LAUNCHER = /^(?:.+[/\\])?acp-mcp-call\.cmd$/iu;
-const SHELL_ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
-const POWERSHELL_VARIABLE_NAME = /^\$[A-Za-z_][A-Za-z0-9_:]*$/u;
-const CMD_EXE_NAME = /^(?:.+[/\\])?cmd(?:\.exe)?$/iu;
-const CMD_EXE_FLAG = /^\/[a-z](?::\S+)?$/iu;
-const POWERSHELL_EXE_NAME = /^(?:.+[/\\])?(?:powershell|pwsh)(?:\.exe)?$/iu;
-const POWERSHELL_VALUE_FLAG = /^-(?:executionpolicy|ep|windowstyle|w|inputformat|outputformat)$/iu;
-const POSIX_SHELL_NAME = /^(?:.+[/\\])?(?:ba|z)?sh(?:\.exe)?$/iu;
-const POSIX_SHELL_FLAG = /^-[a-z]+$/iu;
-const SHELL_INPUT_REDIRECTION = /^\d*<(?:<<)?$/u;
-const SHELL_INPUT_REDIRECTION_ATTACHED = /^\d*<(?!<<).+$/u;
-
-interface ShellToken {
-  readonly raw: string;
-  readonly value: string;
-  readonly quoted: boolean;
-  readonly singleQuoted: boolean;
-  readonly redirection: boolean;
-  readonly start: number;
-  readonly end: number;
-}
-
-function decodePowerShellSingleQuoted(raw: string): string | undefined {
-  if (raw.length < 2 || !raw.startsWith("'") || !raw.endsWith("'")) return undefined;
-  const inner = raw.slice(1, -1);
-  if (inner.replaceAll("''", "").includes("'")) return undefined;
-  return inner.replaceAll("''", "'");
-}
-
-function isLineContinuation(command: string, index: number): number {
-  const ch = command[index];
-  if (ch !== "`" && ch !== "\\" && ch !== "^") return 0;
-  if (command[index + 1] === "\n") return 2;
-  if (command[index + 1] === "\r" && command[index + 2] === "\n") return 3;
-  return 0;
-}
-
-function splitShellCommandSegments(command: string): Array<Array<ShellToken>> {
-  const segments: Array<Array<ShellToken>> = [];
-  let currentSegment: Array<ShellToken> = [];
-  const pendingHeredocs: Array<{ readonly delimiter: string; readonly stripTabs: boolean }> = [];
-  let index = 0;
-  const length = command.length;
-
-  const flushSegment = () => {
-    if (currentSegment.length === 0) return;
-    segments.push(currentSegment);
-    currentSegment = [];
-  };
-
-  const consumePendingHeredocs = () => {
-    while (pendingHeredocs.length > 0 && index < length) {
-      const { delimiter, stripTabs } = pendingHeredocs.shift()!;
-      while (index < length) {
-        const lineEnd = command.indexOf("\n", index);
-        const rawLine = lineEnd === -1 ? command.slice(index) : command.slice(index, lineEnd);
-        index = lineEnd === -1 ? length : lineEnd + 1;
-        const normalized = (stripTabs ? rawLine.replace(/^\t+/u, "") : rawLine).replace(/\r$/u, "");
-        if (normalized === delimiter) break;
-      }
-    }
-  };
-
-  while (index < length) {
-    const ch = command[index]!;
-    if (ch === "\n") {
-      flushSegment();
-      index += 1;
-      consumePendingHeredocs();
-      continue;
-    }
-    if (/\s/u.test(ch)) {
-      index += 1;
-      continue;
-    }
-    const continuation = isLineContinuation(command, index);
-    if (continuation > 0) {
-      index += continuation;
-      continue;
-    }
-    if (ch === "#") {
-      const lineEnd = command.indexOf("\n", index);
-      index = lineEnd === -1 ? length : lineEnd;
-      continue;
-    }
-    if (ch === "<" && command[index + 1] === "#") {
-      const commentEnd = command.indexOf("#>", index + 2);
-      index = commentEnd === -1 ? length : commentEnd + 2;
-      continue;
-    }
-    if (ch === ";" || ch === "(" || ch === ")") {
-      flushSegment();
-      index += 1;
-      continue;
-    }
-    if (ch === "$" && command[index + 1] === "(") {
-      flushSegment();
-      index += 2;
-      continue;
-    }
-    if (ch === "|" || ch === "&") {
-      flushSegment();
-      index += command[index + 1] === ch ? 2 : 1;
-      continue;
-    }
-    // Keep PowerShell here-strings (`@'...'@` / `@"..."@`) opaque so quoted examples never parse as commands.
-    if (ch === "@" && (command[index + 1] === "'" || command[index + 1] === '"')) {
-      const quote = command[index + 1]!;
-      let probe = index + 2;
-      while (probe < length && (command[probe] === " " || command[probe] === "\t")) probe += 1;
-      if (command[probe] === "\n" || (command[probe] === "\r" && command[probe + 1] === "\n")) {
-        const start = index;
-        index = probe + (command[probe] === "\r" ? 2 : 1);
-        const closing = `${quote}@`;
-        let closedAt: number | undefined;
-        while (index < length) {
-          if (
-            command.startsWith(closing, index) &&
-            (index + 2 === length || /[\s;|&()]/u.test(command[index + 2]!))
-          ) {
-            closedAt = index + 2;
-            break;
-          }
-          const lineEnd = command.indexOf("\n", index);
-          if (lineEnd === -1) break;
-          index = lineEnd + 1;
-        }
-        index = closedAt ?? length;
-        const raw = command.slice(start, index);
-        currentSegment.push({
-          raw,
-          value: raw,
-          quoted: true,
-          singleQuoted: quote === "'",
-          redirection: false,
-          start,
-          end: index,
-        });
-        continue;
-      }
-    }
-    if (ch === "<" && command[index + 1] === "<" && command[index + 2] === "<") {
-      currentSegment.push({
-        raw: "<<<",
-        value: "<<<",
-        quoted: false,
-        singleQuoted: false,
-        redirection: true,
-        start: index,
-        end: index + 3,
-      });
-      index += 3;
-      continue;
-    }
-    if (ch === "<" && command[index + 1] === "<") {
-      const start = index;
-      index += 2;
-      const stripTabs = command[index] === "-";
-      if (stripTabs) index += 1;
-      while (
-        index < length &&
-        command[index] !== "\n" &&
-        command[index] !== "\r" &&
-        /\s/u.test(command[index]!)
-      ) {
-        index += 1;
-      }
-      let delimiter = "";
-      while (index < length && !/[\s;|&()<>]/u.test(command[index]!)) {
-        const c = command[index]!;
-        if (c === "'" || c === '"') {
-          index += 1;
-          while (index < length && command[index] !== c) {
-            delimiter += command[index]!;
-            index += 1;
-          }
-          if (index < length) index += 1;
-        } else if (c === "\\" && index + 1 < length) {
-          delimiter += command[index + 1]!;
-          index += 2;
-        } else {
-          delimiter += c;
-          index += 1;
-        }
-      }
-      if (delimiter.length > 0) pendingHeredocs.push({ delimiter, stripTabs });
-      const raw = command.slice(start, index);
-      currentSegment.push({
-        raw,
-        value: raw,
-        quoted: false,
-        singleQuoted: false,
-        redirection: true,
-        start,
-        end: index,
-      });
-      continue;
-    }
-
-    const start = index;
-    let value = "";
-    let quoted = false;
-    let allSingleQuoted = true;
-    let redirection = false;
-    while (index < length) {
-      const c = command[index]!;
-      if (
-        /[\s;|()]/u.test(c) ||
-        (c === "&" && command[index - 1] !== ">" && command[index - 1] !== "<") ||
-        (c === "$" && command[index + 1] === "(") ||
-        (c === "<" && (command[index + 1] === "#" || command[index + 1] === "<"))
-      ) {
-        break;
-      }
-      if (c === ">" || c === "<") {
-        if (redirection) {
-          if (c === ">" && /^(?:\d+|\*)?>$/u.test(command.slice(start, index))) {
-            value += c;
-            index += 1;
-            continue;
-          }
-          break;
-        }
-        if (index === start || (!quoted && /^(?:\d+|\*)$/u.test(command.slice(start, index)))) {
-          redirection = true;
-          allSingleQuoted = false;
-          value += c;
-          index += 1;
-          continue;
-        }
-        break;
-      }
-      const wordContinuation = isLineContinuation(command, index);
-      if (wordContinuation > 0) {
-        if (c === "\\") {
-          index += wordContinuation;
-          continue;
-        }
-        break;
-      }
-      if (c === "'") {
-        quoted = true;
-        index += 1;
-        while (index < length && command[index] !== "'") {
-          value += command[index]!;
-          index += 1;
-        }
-        if (index < length) index += 1;
-      } else if (c === '"') {
-        quoted = true;
-        allSingleQuoted = false;
-        index += 1;
-        while (index < length) {
-          const inner = command[index]!;
-          if (inner === '"') {
-            index += 1;
-            break;
-          }
-          if (inner === "\\") {
-            const quotedContinuation = isLineContinuation(command, index);
-            if (quotedContinuation > 0) {
-              index += quotedContinuation;
-              continue;
-            }
-          }
-          if ((inner === "\\" || inner === "`") && index + 1 < length) {
-            const next = command[index + 1]!;
-            if (next === '"' || next === inner) {
-              value += next;
-              index += 2;
-              continue;
-            }
-          }
-          value += inner;
-          index += 1;
-        }
-      } else {
-        allSingleQuoted = false;
-        if (
-          (c === "\\" || c === "`" || c === "^") &&
-          index + 1 < length &&
-          (/[;|&\s'"()<>]/u.test(command[index + 1]!) || (c === "^" && command[index + 1] === "^"))
-        ) {
-          value += command[index + 1]!;
-          index += 2;
-        } else {
-          value += c;
-          index += 1;
-        }
-      }
-    }
-    currentSegment.push({
-      raw: command.slice(start, index),
-      value,
-      quoted,
-      singleQuoted: quoted && allSingleQuoted,
-      redirection,
-      start,
-      end: index,
-    });
-  }
-
-  flushSegment();
-  return segments;
-}
-
-const BARE_REDIRECTION_OPERATOR = /^(?:<<<|(?:\d+|\*)?(?:>>?|<<?-?|[<>]&))$/u;
-
-function unwrapShellWrapper(
-  command: string,
-  tokens: ReadonlyArray<ShellToken>,
-  index: number,
-  depth: number,
-):
-  | { readonly kind: "nested"; readonly command: string }
-  | { readonly kind: "advance"; readonly index: number }
-  | { readonly kind: "stop" }
-  | undefined {
-  const token = tokens[index]!;
-  if (CMD_EXE_NAME.test(token.value)) {
-    let next = index + 1;
-    let sawCommandFlag = false;
-    while (
-      next < tokens.length &&
-      !tokens[next]!.quoted &&
-      CMD_EXE_FLAG.test(tokens[next]!.value)
-    ) {
-      const flag = tokens[next]!.value.toLowerCase();
-      next += 1;
-      if (flag === "/c" || flag === "/k") {
-        sawCommandFlag = true;
-        break;
-      }
-    }
-    if (!sawCommandFlag) return undefined;
-    if (depth === 0 && next < tokens.length) {
-      let lastCmdIndex = next - 1;
-      for (let cursor = next; cursor < tokens.length; cursor += 1) {
-        if (tokens[cursor]!.redirection) break;
-        lastCmdIndex = cursor;
-      }
-      if (lastCmdIndex === next && tokens[next]!.quoted) {
-        return { kind: "nested", command: tokens[next]!.value };
-      }
-      if (
-        lastCmdIndex > next &&
-        command[tokens[next]!.start] === '"' &&
-        command[tokens[lastCmdIndex]!.end - 1] === '"' &&
-        (!tokens[next]!.raw.endsWith('"') || tokens[next]!.raw.startsWith('""'))
-      ) {
-        return {
-          kind: "nested",
-          command: command.slice(tokens[next]!.start + 1, tokens[lastCmdIndex]!.end - 1),
-        };
-      }
-    }
-    return { kind: "advance", index: next };
-  }
-  if (POWERSHELL_EXE_NAME.test(token.value)) {
-    let next = index + 1;
-    while (next < tokens.length && !tokens[next]!.quoted && tokens[next]!.value.startsWith("-")) {
-      const flag = tokens[next]!.value.toLowerCase();
-      next += 1;
-      if (flag === "-c" || flag === "-command") {
-        if (depth === 0 && next < tokens.length && tokens[next]!.quoted) {
-          const parts: Array<string> = [];
-          for (let cursor = next; cursor < tokens.length; cursor += 1) {
-            const arg = tokens[cursor]!;
-            if (arg.redirection) {
-              if (BARE_REDIRECTION_OPERATOR.test(arg.raw)) cursor += 1;
-              continue;
-            }
-            parts.push(
-              arg.singleQuoted ? (decodePowerShellSingleQuoted(arg.raw) ?? arg.value) : arg.value,
-            );
-          }
-          if (parts.length > 0) {
-            return { kind: "nested", command: parts.join(" ") };
-          }
-        }
-        return { kind: "advance", index: next };
-      }
-      if (POWERSHELL_VALUE_FLAG.test(flag)) next += 1;
-    }
-    return undefined;
-  }
-  if (POSIX_SHELL_NAME.test(token.value)) {
-    let next = index + 1;
-    while (
-      next < tokens.length &&
-      !tokens[next]!.quoted &&
-      POSIX_SHELL_FLAG.test(tokens[next]!.value)
-    ) {
-      const flag = tokens[next]!.value.toLowerCase();
-      next += 1;
-      if (flag.endsWith("c")) {
-        return depth === 0 && next < tokens.length
-          ? { kind: "nested", command: tokens[next]!.value }
-          : { kind: "stop" };
-      }
-    }
-  }
-  return undefined;
-}
-
-// Windows ACP agents invoke the generated wrapper via T3_ACP_MCP_CALL or acp-mcp-call.cmd;
-// check executable command position so print/inspection commands stay ordinary shell items.
-function extractWindowsAcpMcpFallbackCall(
-  command: string,
-  depth = 0,
-): AcpMcpToolCallIdentity | undefined {
-  for (const tokens of splitShellCommandSegments(command)) {
-    let index = 0;
-    while (index < tokens.length) {
-      const token = tokens[index]!;
-      if (
-        (!token.quoted && (token.value === "." || token.value.toLowerCase() === "call")) ||
-        (token.redirection && SHELL_INPUT_REDIRECTION_ATTACHED.test(token.raw)) ||
-        SHELL_ENV_ASSIGNMENT.test(token.raw)
-      ) {
-        index += 1;
-        continue;
-      }
-      if (
-        (token.redirection && SHELL_INPUT_REDIRECTION.test(token.raw)) ||
-        (!token.quoted &&
-          POWERSHELL_VARIABLE_NAME.test(token.raw) &&
-          tokens[index + 1]?.raw === "=" &&
-          !tokens[index + 1]!.quoted)
-      ) {
-        index += 2;
-        continue;
-      }
-      const unwrapped = unwrapShellWrapper(command, tokens, index, depth);
-      if (unwrapped !== undefined) {
-        if (unwrapped.kind === "nested") {
-          const nested = extractWindowsAcpMcpFallbackCall(unwrapped.command, depth + 1);
-          if (nested !== undefined) return nested;
-          index = tokens.length;
-          break;
-        }
-        if (unwrapped.kind === "stop") {
-          index = tokens.length;
-          break;
-        }
-        index = unwrapped.index;
-        continue;
-      }
-      break;
-    }
-    const launcher = tokens[index];
-    const toolToken = tokens[index + 1];
-    if (launcher === undefined || toolToken === undefined) continue;
-    const isLauncher =
-      (!launcher.singleQuoted && WINDOWS_ACP_MCP_ENV_LAUNCHER.test(launcher.value)) ||
-      WINDOWS_ACP_MCP_CMD_LAUNCHER.test(launcher.value);
-    if (!isLauncher || !T3_MCP_TOOL_NAMES.has(toolToken.value)) continue;
-    const argTokens: Array<ShellToken> = [];
-    for (let argIndex = index + 2; argIndex < tokens.length; argIndex += 1) {
-      const arg = tokens[argIndex]!;
-      if (arg.redirection) break;
-      argTokens.push(arg);
-    }
-    const rawArg =
-      argTokens.length === 0
-        ? undefined
-        : command.slice(argTokens[0]!.start, argTokens.at(-1)!.end);
-    const input =
-      acpMcpFallbackInput(rawArg) ??
-      (argTokens.length === 1
-        ? acpMcpFallbackInput(argTokens[0]!.value)
-        : (acpMcpFallbackInput(argTokens[0]?.raw) ?? acpMcpFallbackInput(argTokens[0]?.value)));
-    return {
-      server: "t3-code",
-      tool: toolToken.value,
-      ...(input === undefined ? {} : { input }),
-    };
-  }
-  return undefined;
-}
+const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?!\S)/gu;
+const SHELL_HEREDOC_START = /(?<![<'"])<<-?\s*['"\\]?([^\s'"\\<>;&|()]+)/u;
 
 function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;
   const trimmed = value.trim();
-  const decodedSingleQuoted = decodePowerShellSingleQuoted(trimmed);
-  const candidates = decodedSingleQuoted === undefined ? [trimmed] : [decodedSingleQuoted];
+  const candidates = [
+    trimmed,
+    ...(trimmed.startsWith("'") && trimmed.endsWith("'") ? [trimmed.slice(1, -1)] : []),
+  ];
   for (const candidate of candidates) {
     try {
       const parsed: unknown = JSON.parse(candidate);
@@ -1596,6 +1078,8 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
 const T3_MCP_TITLE_CALL =
   /^(?:@|mcp[-_]{1,2})?t3[-_ ]?code[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 
+const T3_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
+
 const T3_MCP_TITLE_SUFFIX_CALL =
   /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(t3[-_ ]?code MCP Server\)(?::|$)|[-_.]t3[-_ ]?code$)/i;
 
@@ -1609,6 +1093,40 @@ const T3_MCP_BARE_TITLE_CALL = /^(?<tool>[A-Za-z0-9_]+)(?::\s*\{|$)/;
 // Antigravity titles calls "Running <tool>" or, from agy 1.5.8, "Run mcp_<server>_<tool>"; prompts end in "?".
 const ANTIGRAVITY_TOOL_TITLE = /^Run(?:ning)? (?<name>[^\s?]+)\??$/;
 
+const T3_MCP_TOOL_CALL_PROXY = "tool_call";
+
+function unwrapT3ToolCallProxy(
+  identity: AcpMcpToolCallIdentity,
+  rawInput: Record<string, unknown> | undefined,
+): AcpMcpToolCallIdentity {
+  if (!/^t3[-_ ]?code$/i.test(identity.server) || identity.tool !== T3_MCP_TOOL_CALL_PROXY) {
+    return identity;
+  }
+  // Native MCP wrappers pass `{ name, arguments }` directly; `is_mcp_tool_call` nests them under `arguments`.
+  const innerRaw =
+    typeof rawInput?.name === "string"
+      ? rawInput
+      : isRecord(rawInput?.arguments)
+        ? rawInput.arguments
+        : isRecord(rawInput?.tool_input)
+          ? rawInput.tool_input
+          : undefined;
+  const delegated = typeof innerRaw?.name === "string" ? innerRaw.name.trim() : "";
+  if (
+    delegated.length === 0 ||
+    delegated === T3_MCP_TOOL_CALL_PROXY ||
+    delegated === "tool_search"
+  ) {
+    return identity;
+  }
+  const delegatedInput = isRecord(innerRaw?.arguments) ? innerRaw.arguments : {};
+  return {
+    server: "t3-code",
+    tool: delegated,
+    input: delegatedInput,
+  };
+}
+
 /** ACP lacks typed MCP calls; recognize provider metadata and terminal fallback commands. */
 export function extractMcpToolCallIdentity(
   toolCall: AcpToolCallState,
@@ -1621,7 +1139,7 @@ export function extractMcpToolCallIdentity(
   const server = typeof rawInput?.server === "string" ? rawInput.server.trim() : "";
   const tool = typeof rawInput?.tool === "string" ? rawInput.tool.trim() : "";
   if (meta?.is_mcp_tool_call === true && server.length > 0 && tool.length > 0) {
-    return { server, tool };
+    return unwrapT3ToolCallProxy({ server, tool }, rawInput);
   }
   // Antigravity reaches MCP tools its context budget left out through call_mcp_tool, an execute
   // call titled "MCP Tool <tool>" whose rawInput names the server, tool, and arguments.
@@ -1629,7 +1147,10 @@ export function extractMcpToolCallIdentity(
   const proxiedTool = typeof rawInput?.ToolName === "string" ? rawInput.ToolName.trim() : "";
   if (proxiedServer.length > 0 && proxiedTool.length > 0) {
     const input = isRecord(rawInput?.Arguments) ? rawInput.Arguments : undefined;
-    return { server: proxiedServer, tool: proxiedTool, ...(input === undefined ? {} : { input }) };
+    return unwrapT3ToolCallProxy(
+      { server: proxiedServer, tool: proxiedTool, ...(input === undefined ? {} : { input }) },
+      input,
+    );
   }
   // Kiro names the server in `_meta.kiro.serverName` and the call in `rawInput.tool_id`
   // ("<server>::<tool>"), with the tool's own input under `rawInput.arguments`.
@@ -1652,6 +1173,13 @@ export function extractMcpToolCallIdentity(
   const metaServerId = typeof meta?.serverId === "string" ? meta.serverId.trim() : "";
   const metaToolName = typeof meta?.toolName === "string" ? meta.toolName.trim() : "";
   if (/^t3[-_ ]?code$/i.test(metaServerId) && metaToolName.length > 0) {
+    if (
+      metaToolName === T3_MCP_TOOL_CALL_PROXY ||
+      metaToolName.endsWith(`_${T3_MCP_TOOL_CALL_PROXY}`) ||
+      metaToolName.endsWith(`.${T3_MCP_TOOL_CALL_PROXY}`)
+    ) {
+      return unwrapT3ToolCallProxy({ server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY }, rawInput);
+    }
     for (const knownTool of T3_MCP_TOOL_NAMES) {
       const boundary = metaToolName.length - knownTool.length - 1;
       if (
@@ -1688,7 +1216,17 @@ export function extractMcpToolCallIdentity(
       return { server: "t3-code", tool: deviceTool, ...(input === undefined ? {} : { input }) };
     }
   }
+  // Agents may expose MCP tools as shell commands named after the tool (`mcp__t3_code_<tool> args`);
+  // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
+  const commandCall = T3_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
+  if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
+    const commandTool = T3_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
+    if (commandTool !== undefined && T3_MCP_TOOL_NAMES.has(commandTool)) {
+      return { server: "t3-code", tool: commandTool };
+    }
+  }
   const candidates = [
+    toolCall.data.name,
     meta?.toolName,
     claudeCode?.toolName,
     gooseToolCall?.toolName,
@@ -1709,10 +1247,11 @@ export function extractMcpToolCallIdentity(
     if (qualified?.[1] && qualified[2] && !/^t3[-_ ]?code$/i.test(qualified[1]))
       return { server: qualified[1], tool: qualified[2] };
     const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
-    const match =
-      T3_MCP_TITLE_CALL.exec(name) ??
-      T3_MCP_TITLE_SUFFIX_CALL.exec(name) ??
-      T3_MCP_BARE_TITLE_CALL.exec(name);
+    const qualifiedMatch = T3_MCP_TITLE_CALL.exec(name) ?? T3_MCP_TITLE_SUFFIX_CALL.exec(name);
+    if (qualifiedMatch?.groups?.tool === T3_MCP_TOOL_CALL_PROXY) {
+      return unwrapT3ToolCallProxy({ server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY }, rawInput);
+    }
+    const match = qualifiedMatch ?? T3_MCP_BARE_TITLE_CALL.exec(name);
     const candidateTool = match?.groups?.tool;
     if (candidateTool !== undefined && T3_MCP_TOOL_NAMES.has(candidateTool)) {
       return { server: "t3-code", tool: candidateTool };
@@ -1725,14 +1264,44 @@ export function extractMcpToolCallIdentity(
     ...(options?.embeddedTerminalCommands ?? []),
   ];
   for (const command of commands) {
-    const windowsIdentity = extractWindowsAcpMcpFallbackCall(command);
-    if (windowsIdentity !== undefined) {
-      return windowsIdentity;
+    const identity = acpMcpFallbackCall(command);
+    if (identity !== undefined) return unwrapT3ToolCallProxy(identity, identity.input);
+  }
+  return undefined;
+}
+
+// The first `acp-mcp-call <T3 tool>` in a command. Heredoc bodies and comment lines are text the shell
+// does not run, and other names (`grep "acp-mcp-call" notes.txt`) are mentions, not T3 calls.
+function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined {
+  let heredocEnd: string | undefined;
+  let lineStart = 0;
+  for (const line of command.split("\n")) {
+    const offset = lineStart;
+    lineStart += line.length + 1;
+    if (heredocEnd !== undefined) {
+      if (line.trim() === heredocEnd) heredocEnd = undefined;
+      continue;
     }
-    const match = ACP_MCP_FALLBACK_CALL.exec(command);
-    if (match?.[1] !== undefined) {
-      const input = acpMcpFallbackInput(match[2]);
-      return { server: "t3-code", tool: match[1], ...(input === undefined ? {} : { input }) };
+    if (line.trimStart().startsWith("#")) continue;
+    heredocEnd = SHELL_HEREDOC_START.exec(line)?.[1];
+    for (const match of line.matchAll(ACP_MCP_FALLBACK_CALL)) {
+      const tool = match[1];
+      if (tool === undefined || !(T3_MCP_TOOL_NAMES.has(tool) || tool === T3_MCP_TOOL_CALL_PROXY)) {
+        continue;
+      }
+      // Arguments may span lines (multi-line JSON), end at the line (a following command), or come
+      // from a heredoc on stdin (`acp-mcp-call <tool> - <<'EOF'`).
+      const args = command.slice(offset + match.index + match[0].length);
+      const stdin =
+        heredocEnd === undefined || !/^\s+-(?!\S)/.test(args)
+          ? []
+          : command.slice(lineStart).split("\n");
+      const stdinEnd = stdin.findIndex((stdinLine) => stdinLine.trim() === heredocEnd);
+      const input =
+        acpMcpFallbackInput(args) ??
+        acpMcpFallbackInput(args.split("\n", 1)[0]) ??
+        acpMcpFallbackInput(stdin.slice(0, stdinEnd === -1 ? undefined : stdinEnd).join("\n"));
+      return { server: "t3-code", tool, ...(input === undefined ? {} : { input }) };
     }
   }
   return undefined;
@@ -1752,13 +1321,35 @@ export function embeddedTerminalIdsFromSessionUpdate(
   return terminalIds.length === 0 ? undefined : { toolCallId: update.toolCallId, terminalIds };
 }
 
+function isEmptyRecord(value: unknown): boolean {
+  return isRecord(value) && Object.keys(value).length === 0;
+}
+
 /** ACP lets a permission request name its tool call by ID only; omitted (not null) fields come from the tracked call. */
 export function withTrackedPermissionToolCall(
   params: EffectAcpSchema.RequestPermissionRequest,
   tracked: AcpToolCallState | undefined,
 ): EffectAcpSchema.RequestPermissionRequest {
   if (tracked === undefined) return params;
-  const { title, kind, rawInput } = params.toolCall;
+  const { title, kind, rawInput, locations, content } = params.toolCall;
+  const missingRawInput =
+    rawInput === undefined ||
+    (isEmptyRecord(rawInput) &&
+      tracked.data.rawInput !== null &&
+      !isEmptyRecord(tracked.data.rawInput));
+  const inheritKind =
+    kind === undefined &&
+    tracked.kind !== undefined &&
+    (params.subject?.type !== "command" || tracked.kind === "execute");
+  // Omit synthetic path-less diffs added by normalizers unless the tracked call itself was unknown.
+  const inheritedContent =
+    content === undefined && Array.isArray(tracked.data.content)
+      ? tracked.data.content.filter(
+          (entry) =>
+            tracked.changedPaths === "unknown" ||
+            acpChangedPathsOfToolCall({ content: [entry] }) !== "unknown",
+        )
+      : [];
   return {
     ...params,
     toolCall: {
@@ -1766,13 +1357,243 @@ export function withTrackedPermissionToolCall(
       ...(title === undefined && typeof tracked.data.title === "string"
         ? { title: tracked.data.title }
         : {}),
-      // Unrecognised kinds map to command approvals, so only a tracked execute kind may grant execution.
-      ...(kind === undefined && tracked.kind === "execute" ? { kind: "execute" as const } : {}),
-      ...(rawInput === undefined && tracked.data.rawInput !== undefined
+      ...(inheritKind ? { kind: tracked.kind } : {}),
+      ...(missingRawInput && tracked.data.rawInput !== undefined
         ? { rawInput: tracked.data.rawInput }
+        : {}),
+      ...(locations === undefined &&
+      Array.isArray(tracked.data.locations) &&
+      tracked.data.locations.length > 0
+        ? { locations: tracked.data.locations as ReadonlyArray<EffectAcpSchema.ToolCallLocation> }
+        : {}),
+      ...(inheritedContent.length > 0
+        ? { content: inheritedContent as ReadonlyArray<EffectAcpSchema.ToolCallContent> }
         : {}),
     },
   };
+}
+
+/** A location entry no path can be read from, so the changed paths of a request carrying it are unknown. */
+const UNREADABLE_LOCATION: EffectAcpSchema.ToolCallLocation = { path: "" };
+
+/**
+ * The request with the changed paths of its tracked tool call added to its locations, so policy
+ * reads one request and sees every path either of them named. `tracked` must be the call of the
+ * session that sent the request. Paths the tracked call could not fully name stay unknown here.
+ */
+export function withTrackedChangedPaths(
+  params: EffectAcpSchema.RequestPermissionRequest,
+  tracked: AcpToolCallState | undefined,
+): EffectAcpSchema.RequestPermissionRequest {
+  const seen = tracked?.changedPaths;
+  if (seen === undefined || (seen !== "unknown" && seen.length === 0)) return params;
+  const own: unknown = params.toolCall.locations;
+  const locations =
+    seen === "unknown" || (own !== undefined && own !== null && !Array.isArray(own))
+      ? [UNREADABLE_LOCATION]
+      : [...(params.toolCall.locations ?? []), ...seen.map((path) => ({ path }))];
+  return { ...params, toolCall: { ...params.toolCall, locations } };
+}
+
+const TOOL_CALL_SESSION_UPDATES: ReadonlySet<unknown> = new Set([
+  "tool_call",
+  "tool_call_update",
+  "tool_call_content_chunk",
+]);
+
+/**
+ * What can still be read of a dropped notification that may have described a tool call: the
+ * session and tool call it named, each absent when it is not a non-empty string. Undefined for
+ * a notification of another method or of a kind that is not a tool call; a kind that cannot be
+ * read counts, because it may have been one.
+ */
+export function unreadToolCallUpdate(
+  method: string,
+  payload: unknown,
+): { readonly sessionId?: string; readonly toolCallId?: string } | undefined {
+  if (method !== "session/update") return undefined;
+  const update = isRecord(payload) ? payload.update : undefined;
+  const kind = isRecord(update) ? update.sessionUpdate : undefined;
+  if (typeof kind === "string" && !TOOL_CALL_SESSION_UPDATES.has(kind)) return undefined;
+  const sessionId = isRecord(payload) ? payload.sessionId : undefined;
+  const toolCallId = isRecord(update) ? update.toolCallId : undefined;
+  return {
+    ...(typeof sessionId === "string" && sessionId.length > 0 ? { sessionId } : {}),
+    ...(typeof toolCallId === "string" && toolCallId.length > 0 ? { toolCallId } : {}),
+  };
+}
+
+/** Past this many tool calls with an unread notification, every tool call counts as one. */
+const MAX_UNREAD_TOOL_CALLS = 4096;
+
+/**
+ * The tool calls of one provider session that had a notification dropped before it was read,
+ * so the paths they changed are not all known. Entries are never removed.
+ */
+export interface AcpUnreadToolCalls {
+  /** Records the tool calls a dropped notification may have described. */
+  readonly add: (
+    unread: { readonly sessionId?: string; readonly toolCallId?: string },
+    /** The tool calls tracked for that session, used when the notification names none. */
+    trackedToolCallIds: Iterable<string>,
+  ) => void;
+  readonly has: (sessionId: string, toolCallId: string) => boolean;
+}
+
+export function makeAcpUnreadToolCalls(): AcpUnreadToolCalls {
+  // A notification whose session cannot be read is recorded for every session.
+  const ANY_SESSION = Symbol("any session");
+  const bySession = new Map<string | typeof ANY_SESSION, Set<string>>();
+  let size = 0;
+  return {
+    add: (unread, trackedToolCallIds) => {
+      const session = unread.sessionId ?? ANY_SESSION;
+      const ids = bySession.get(session) ?? new Set<string>();
+      bySession.set(session, ids);
+      for (const id of unread.toolCallId === undefined ? trackedToolCallIds : [unread.toolCallId]) {
+        if (ids.has(id)) continue;
+        if (size < MAX_UNREAD_TOOL_CALLS) ids.add(id);
+        size += 1;
+      }
+    },
+    has: (sessionId, toolCallId) =>
+      size > MAX_UNREAD_TOOL_CALLS ||
+      bySession.get(sessionId)?.has(toolCallId) === true ||
+      bySession.get(ANY_SESSION)?.has(toolCallId) === true,
+  };
+}
+
+/** The tracked tool call as policy should read it when one of its notifications was dropped. */
+export function withUnknownChangedPaths(
+  tracked: AcpToolCallState | undefined,
+  toolCallId: string,
+): AcpToolCallState {
+  return { ...(tracked ?? { toolCallId, data: {} }), changedPaths: "unknown" };
+}
+
+const PERMISSION_RAW_INPUT_PATH_KEYS = [
+  "path",
+  "filePath",
+  "file_path",
+  "relativePath",
+  "filename",
+  "fileName",
+  "newPath",
+  "oldPath",
+] as const;
+
+const GENERIC_TOOL_SUMMARIES = new Set([
+  "Ran command",
+  "Changed files",
+  "Read file",
+  "Searched files",
+  TOOL_FALLBACK_SUMMARY,
+]);
+
+function dedupPermissionPathKey(path: string): string {
+  return path.startsWith("file://") ? path.slice("file://".length) : path;
+}
+
+function isGenericReadTitle(title: string): boolean {
+  const normalized = title.trim().toLowerCase();
+  return normalized === "read file" || normalized === "read files";
+}
+
+function titleNamesReadPath(title: string, path: string): boolean {
+  if (isGenericReadTitle(title)) {
+    return false;
+  }
+  const key = dedupPermissionPathKey(path);
+  if (key.length === 0 || path !== path.trim() || key !== key.trim()) {
+    return false;
+  }
+  let fromIndex = 0;
+  while (fromIndex <= title.length - key.length) {
+    const index = title.indexOf(key, fromIndex);
+    if (index === -1) return false;
+    const before = index === 0 ? undefined : title[index - 1];
+    const after = title[index + key.length];
+    const nextAfter = title[index + key.length + 1];
+    const beforeOk = before === undefined || /[\s"'`([]/u.test(before);
+    const afterOk =
+      after === undefined ||
+      /[\s"'`)\]:,;?!]/u.test(after) ||
+      (after === "." && (nextAfter === undefined || /[\s"'`)\]]/u.test(nextAfter)));
+    if (beforeOk && afterOk) return true;
+    fromIndex = index + 1;
+  }
+  return false;
+}
+
+/**
+ * Every file path named by a permission request's tool call (locations, diff content, and standard
+ * rawInput keys), deduplicated in display order while preserving exact string edges.
+ */
+export function extractPermissionFilePaths(
+  toolCall: EffectAcpSchema.ToolCallUpdate,
+): ReadonlyArray<string> {
+  const entries: Array<string> = [];
+  const seen = new Set<string>();
+  const addPath = (value: unknown) => {
+    const path = filePathFromToolValue(value);
+    if (path === undefined) return;
+    const key = dedupPermissionPathKey(path);
+    if (seen.has(key)) return;
+    seen.add(key);
+    entries.push(path);
+  };
+  const addMove = (oldValue: unknown, newValue: unknown) => {
+    const oldPath = filePathFromToolValue(oldValue);
+    const newPath = filePathFromToolValue(newValue);
+    if (oldPath === undefined || newPath === undefined) return false;
+    const oldKey = dedupPermissionPathKey(oldPath);
+    const newKey = dedupPermissionPathKey(newPath);
+    if (seen.has(oldKey) || seen.has(newKey)) return false;
+    seen.add(oldKey);
+    seen.add(newKey);
+    entries.push(`${oldPath} -> ${newPath}`);
+    return true;
+  };
+
+  if (Array.isArray(toolCall.content)) {
+    for (const entry of toolCall.content) {
+      if (entry.type !== "diff" || !("changes" in entry) || !Array.isArray(entry.changes)) continue;
+      for (const change of entry.changes) {
+        if (change.operation === "move") {
+          addMove(change.oldPath, change.path);
+        }
+      }
+    }
+  }
+  if (toolCall.kind === "move" && isRecord(toolCall.rawInput)) {
+    addMove(toolCall.rawInput.oldPath, toolCall.rawInput.newPath);
+  }
+  if (Array.isArray(toolCall.locations)) {
+    for (const location of toolCall.locations) {
+      addPath(location.path);
+    }
+  }
+  if (Array.isArray(toolCall.content)) {
+    for (const entry of toolCall.content) {
+      if (entry.type !== "diff") continue;
+      if ("changes" in entry && Array.isArray(entry.changes)) {
+        for (const change of entry.changes) {
+          if (change.operation === "move") {
+            addPath(change.oldPath);
+          }
+          addPath(change.path);
+        }
+      } else if ("path" in entry) {
+        addPath(entry.path);
+      }
+    }
+  }
+  if (isRecord(toolCall.rawInput)) {
+    for (const key of PERMISSION_RAW_INPUT_PATH_KEYS) {
+      addPath(toolCall.rawInput[key]);
+    }
+  }
+  return entries;
 }
 
 export function parsePermissionRequest(
@@ -1781,6 +1602,7 @@ export function parsePermissionRequest(
   const toolCall = makeToolCallState(
     {
       toolCallId: params.toolCall.toolCallId,
+      name: params.toolCall.name,
       title: params.toolCall.title,
       kind: params.toolCall.kind,
       status: params.toolCall.status,
@@ -1788,14 +1610,56 @@ export function parsePermissionRequest(
       rawOutput: params.toolCall.rawOutput,
       content: params.toolCall.content,
       locations: params.toolCall.locations,
+      _meta: params.toolCall._meta,
     },
     { fallbackStatus: "pending" },
   );
-  const kind = normalizeToolKind(params.toolCall.kind) ?? "unknown";
+  const kind =
+    params.subject?.type === "command"
+      ? "execute"
+      : (normalizeToolKind(params.toolCall.kind) ?? "unknown");
+  // The person approves the command, path, or title as the agent sent it, so the card gets its
+  // edges too: a trailing carriage return is part of what would run.
+  const subjectCommand =
+    params.subject?.type === "command" &&
+    typeof params.subject.command === "string" &&
+    params.subject.command.trim().length > 0
+      ? params.subject.command
+      : undefined;
+  const rawTitle = params.toolCall.title ?? params.title ?? undefined;
+  const sentTitle =
+    typeof rawTitle === "string" && rawTitle.trim().length > 0 ? rawTitle : undefined;
+  const fileChangePaths =
+    kind === "edit" || kind === "delete" || kind === "move"
+      ? extractPermissionFilePaths(params.toolCall)
+      : [];
+  const readPaths = kind === "read" ? extractPermissionFilePaths(params.toolCall) : [];
+  const readDetail =
+    readPaths.length === 1 &&
+    sentTitle !== undefined &&
+    titleNamesReadPath(sentTitle, readPaths[0]!)
+      ? sentTitle
+      : readPaths.length > 0
+        ? readPaths.map((path) => `Read ${path}`).join("\n")
+        : undefined;
+  const specificPresentationTitle =
+    toolCall?.title !== undefined && !GENERIC_TOOL_SUMMARIES.has(toolCall.title)
+      ? toolCall.title === sentTitle?.trim()
+        ? sentTitle
+        : toolCall.title
+      : undefined;
   const detail =
-    toolCall?.command ??
-    toolCall?.title ??
+    subjectCommand ??
+    (toolCall?.command === undefined
+      ? undefined
+      : (extractToolCallCommand(params.toolCall.rawInput, sentTitle, toolCall.kind, true) ??
+        toolCall.command)) ??
+    (fileChangePaths.length > 0 ? fileChangePaths.join("\n") : undefined) ??
+    readDetail ??
+    specificPresentationTitle ??
+    sentTitle ??
     toolCall?.detail ??
+    toolCall?.title ??
     (typeof params.sessionId === "string" ? `Session ${params.sessionId}` : undefined);
   return {
     kind,
@@ -1873,14 +1737,6 @@ export const waitForSessionLoadReplayIdle = Effect.fn(
   }
 });
 
-export function sessionModelStateFromInitialize(
-  initializeResult: EffectAcpSchema.InitializeResponse,
-): EffectAcpSchema.SessionModelState | undefined {
-  const meta = initializeResult._meta;
-  const modelState = isRecord(meta) ? meta.modelState : undefined;
-  return isSessionModelState(modelState) ? modelState : undefined;
-}
-
 export function syntheticLoadSessionResponseFromInitialize(
   initializeResult: EffectAcpSchema.InitializeResponse,
 ): EffectAcpSchema.LoadSessionResponse {
@@ -1951,7 +1807,8 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
       break;
     }
     case "current_mode_update": {
-      modeId = upd.currentModeId.trim();
+      // An empty ID is a mode an agent can advertise; a whitespace-only ID is not.
+      modeId = upd.currentModeId === "" ? "" : upd.currentModeId.trim() || undefined;
       if (modeId) {
         events.push({
           _tag: "ModeChanged",

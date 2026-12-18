@@ -2,14 +2,26 @@ import type {
   EnvironmentId,
   PullRequestAction,
   PullRequestMergeMethod,
+  PullRequestRef,
   PullRequestUpdateMethod,
 } from "@t3tools/contracts";
-import { CheckIcon, ChevronDownIcon, FolderGit2Icon, GitBranchIcon, PlayIcon } from "lucide-react";
-import { Branch, T, useGT } from "gt-react";
-import type { ReactNode } from "react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  FolderGit2Icon,
+  GitBranchIcon,
+  MessageSquareIcon,
+  PlayIcon,
+} from "lucide-react";
+import { useMessages, msg, Select, T, useGT } from "gt-react";
+import { useId, useState, type ReactNode } from "react";
 
 import { AnimatedWidth } from "~/components/AnimatedWidth";
+
 import { cn } from "~/lib/utils";
+import { pullRequestEnvironment } from "~/state/pullRequests";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -22,11 +34,17 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import type { resolvePullRequestPrimaryControl } from "./pullRequestDetail.logic";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
+import { readableFailure, type resolvePullRequestPrimaryControl } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import type { resolvePullRequestState } from "./pullRequestPresentation";
+import { ApprovalNote, type resolvePullRequestState } from "./pullRequestPresentation";
 import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
+import {
+  pullRequestReviewKey,
+  usePendingReviewComments,
+  usePullRequestReviewStore,
+} from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import type { ChangeRequestTermKind } from "./changeRequestTerm";
@@ -99,38 +117,36 @@ export function PullRequestCheckoutMenu({
   const gt = useGT();
   return (
     <Menu>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <MenuTrigger
-              disabled={handoff !== null || checkoutRoot === null}
-              render={
-                <Button
-                  size="xs"
-                  variant="outline"
-                  aria-label={
-                    handoff?.startsWith("checkout") ? gt("Checking out...") : gt("Check out")
-                  }
-                >
-                  <GitBranchIcon aria-hidden className="size-3.5" />
-                  <span className="@max-[35rem]/pr-header:hidden">
-                    {handoff?.startsWith("checkout") ? gt("Checking out...") : gt("Check out")}
-                  </span>
-                  <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                </Button>
-              }
-            />
-          }
-        />
-        <TooltipPopup>
-          <T>
-            Check out this{" "}
-            <Branch branch={term} mr="merge request" cr="change request">
-              pull request
-            </Branch>
-          </T>
-        </TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        render={
+          <MenuTrigger
+            disabled={handoff !== null || checkoutRoot === null}
+            render={
+              <Button
+                size="xs"
+                variant="outline"
+                aria-label={handoff?.startsWith("checkout") ? gt`Checking out...` : gt`Check out`}
+              >
+                <GitBranchIcon aria-hidden className="size-3.5" />
+                <span className="@max-[35rem]/pr-header:hidden">
+                  {handoff?.startsWith("checkout") ? gt`Checking out...` : gt`Check out`}
+                </span>
+                <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
+              </Button>
+            }
+          />
+        }
+        label={
+          <>
+            <T>
+              Check out this{" "}
+              <Select value={term} mr="merge request" cr="change request">
+                pull request
+              </Select>
+            </T>
+          </>
+        }
+      />
       <MenuPopup align="end" side="bottom">
         <MenuItem disabled={!canPrepareWorktree} onClick={() => onCheckout("worktree")}>
           <GitBranchIcon className="mt-1 size-3.5 shrink-0 self-start" />
@@ -178,29 +194,25 @@ export function PullRequestResolveConflictsButton({
 }) {
   const gt = useGT();
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span className="inline-flex shrink-0">
-            <Button
-              size="xs"
-              variant="destructive-outline"
-              disabled={handoff !== null || unavailable}
-              onClick={onResolve}
-              aria-label={handoff === "conflicts" ? gt("Preparing...") : gt("Resolve conflicts")}
-            >
-              <PullRequestGlyph.conflicting aria-hidden className="size-3.5" />
-              <span className="@max-[30rem]/pr-header:hidden">
-                {handoff === "conflicts" ? gt("Preparing...") : gt("Resolve conflicts")}
-              </span>
-            </Button>
-          </span>
-        }
-      />
-      <TooltipPopup side="top">
-        {handoff === "conflicts" ? gt("Preparing...") : gt("Resolve conflicts")}
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <span className="inline-flex shrink-0">
+          <Button
+            size="xs"
+            variant="destructive-outline"
+            disabled={handoff !== null || unavailable}
+            onClick={onResolve}
+            aria-label={handoff === "conflicts" ? gt`Preparing...` : gt`Resolve conflicts`}
+          >
+            <PullRequestGlyph.conflicting aria-hidden className="size-3.5" />
+            <span className="@max-[30rem]/pr-header:hidden">
+              {handoff === "conflicts" ? gt`Preparing...` : gt`Resolve conflicts`}
+            </span>
+          </Button>
+        </span>
+      }
+      label={handoff === "conflicts" ? gt`Preparing...` : gt`Resolve conflicts`}
+    />
   );
 }
 
@@ -235,178 +247,163 @@ export function PullRequestPrimaryAction({
   const gt = useGT();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const actionPending = pendingAction !== null;
+  const autoMergeButtonLabel = gt`Auto-merge`;
   return (
     <>
       {autoMergeArmed && primaryAction !== "auto-merge-armed" ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Badge size="control" variant="info" role="img" aria-label={armedAutoMergeLabel}>
-                <PullRequestGlyph.merged aria-hidden className="size-3.5" />
-                <span className="@max-[30rem]/pr-header:hidden">{armedAutoMergeLabel}</span>
-              </Badge>
-            }
-          />
-          <TooltipPopup side="top">
-            {gt("{label}: the host will merge this on its own once its requirements are met", {
-              label: armedAutoMergeLabel,
-            })}
-          </TooltipPopup>
-        </Tooltip>
+        <SharedTooltipTrigger
+          render={
+            <Badge size="control" variant="info" role="img" aria-label={armedAutoMergeLabel}>
+              <PullRequestGlyph.merged aria-hidden className="size-3.5" />
+              <span className="@max-[30rem]/pr-header:hidden">{armedAutoMergeLabel}</span>
+            </Badge>
+          }
+          label={gt`${{ label: armedAutoMergeLabel }}: the host will merge this on its own once its requirements are met`}
+        />
       ) : null}
       {primaryAction === "resolve" ? (
         resolveConflicts
       ) : primaryAction === "ready" ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span className="inline-flex shrink-0">
-                <Button
-                  size="xs"
-                  variant="default"
-                  disabled={actionPending}
-                  onClick={() => void perform("ready")}
-                  aria-label={gt("Ready for review")}
-                >
-                  <PullRequestGlyph.pullRequest aria-hidden className="size-3.5" />
-                  <span className="@max-[30rem]/pr-header:hidden">
-                    <T>Ready for review</T>
-                  </span>
-                </Button>
-              </span>
-            }
-          />
-          <TooltipPopup side="top">
-            <T>Ready for review</T>
-          </TooltipPopup>
-        </Tooltip>
+        <SharedTooltipTrigger
+          render={
+            <span className="inline-flex shrink-0">
+              <Button
+                size="xs"
+                variant="default"
+                disabled={actionPending}
+                onClick={() => void perform("ready")}
+                aria-label={gt`Ready for review`}
+              >
+                <PullRequestGlyph.pullRequest aria-hidden className="size-3.5" />
+                <span className="@max-[30rem]/pr-header:hidden">
+                  <T>Ready for review</T>
+                </span>
+              </Button>
+            </span>
+          }
+          label={
+            <>
+              <T>Ready for review</T>
+            </>
+          }
+        />
       ) : primaryAction === "enable-auto-merge" ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span className="inline-flex shrink-0">
-                <Button
-                  size="xs"
-                  variant="default"
-                  disabled={actionPending}
-                  aria-disabled={mergeBlockedReason !== null || undefined}
-                  aria-description={mergeBlockedReason ?? undefined}
-                  {...(mergeBlockedReason === null
-                    ? inlineConfirm.props(
-                        "enable-auto-merge",
-                        () => void perform("enable-auto-merge", selectedMergeMethod),
-                      )
-                    : {})}
-                  aria-label={
-                    pendingAction === "enable-auto-merge"
-                      ? gt("Enabling...")
-                      : inlineConfirm.isArmed("enable-auto-merge")
-                        ? gt("Confirm auto-merge?")
-                        : pendingAutoMergeLabel
-                  }
-                >
-                  {inlineConfirm.isArmed("enable-auto-merge") ? (
-                    <CheckIcon aria-hidden className="size-3.5" />
-                  ) : (
-                    <PullRequestGlyph.merged aria-hidden className="size-3.5" />
-                  )}
-                  <AnimatedWidth className="@max-[30rem]/pr-header:hidden">
-                    <span className="grid">
-                      <span aria-hidden className="invisible col-start-1 row-start-1">
-                        {pendingAutoMergeLabel}
-                      </span>
-                      <span className="col-start-1 row-start-1">
-                        {pendingAction === "enable-auto-merge"
-                          ? gt("Enabling...")
-                          : inlineConfirm.isArmed("enable-auto-merge")
-                            ? gt("Confirm auto-merge?")
-                            : pendingAutoMergeLabel}
-                      </span>
+        <SharedTooltipTrigger
+          render={
+            <span className="inline-flex shrink-0">
+              <Button
+                size="xs"
+                variant="default"
+                disabled={actionPending}
+                aria-disabled={mergeBlockedReason !== null || undefined}
+                aria-description={mergeBlockedReason ?? undefined}
+                {...(mergeBlockedReason === null
+                  ? inlineConfirm.props(
+                      "enable-auto-merge",
+                      () => void perform("enable-auto-merge", selectedMergeMethod),
+                    )
+                  : {})}
+                aria-label={
+                  pendingAction === "enable-auto-merge"
+                    ? gt`Enabling...`
+                    : inlineConfirm.isArmed("enable-auto-merge")
+                      ? gt`Confirm auto-merge?`
+                      : pendingAutoMergeLabel
+                }
+              >
+                {inlineConfirm.isArmed("enable-auto-merge") ? (
+                  <CheckIcon aria-hidden className="size-3.5" />
+                ) : (
+                  <PullRequestGlyph.merged aria-hidden className="size-3.5" />
+                )}
+                <AnimatedWidth className="@max-[30rem]/pr-header:hidden">
+                  <span className="grid">
+                    <span aria-hidden className="invisible col-start-1 row-start-1">
+                      {autoMergeButtonLabel}
                     </span>
-                  </AnimatedWidth>
-                </Button>
-              </span>
-            }
-          />
-          <TooltipPopup side="top">
-            {mergeBlockedReason ??
-              (pendingAction === "enable-auto-merge"
-                ? gt("Enabling...")
-                : inlineConfirm.isArmed("enable-auto-merge")
-                  ? gt("Confirm auto-merge?")
-                  : pendingAutoMergeLabel)}
-          </TooltipPopup>
-        </Tooltip>
+                    <span className="col-start-1 row-start-1">
+                      {pendingAction === "enable-auto-merge"
+                        ? gt`Enabling...`
+                        : inlineConfirm.isArmed("enable-auto-merge")
+                          ? gt`Confirm auto-merge?`
+                          : autoMergeButtonLabel}
+                    </span>
+                  </span>
+                </AnimatedWidth>
+              </Button>
+            </span>
+          }
+          label={
+            mergeBlockedReason ??
+            (pendingAction === "enable-auto-merge"
+              ? gt`Enabling...`
+              : inlineConfirm.isArmed("enable-auto-merge")
+                ? gt`Confirm auto-merge?`
+                : pendingAutoMergeLabel)
+          }
+        />
       ) : primaryAction === "auto-merge-armed" ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Badge size="control" variant="info" role="img" aria-label={armedAutoMergeLabel}>
-                <PullRequestGlyph.merged aria-hidden className="size-3.5" />
-                <span className="@max-[30rem]/pr-header:hidden">{armedAutoMergeLabel}</span>
-              </Badge>
-            }
-          />
-          <TooltipPopup side="top">
-            {gt("{label}: the host will merge this on its own once its requirements are met", {
-              label: armedAutoMergeLabel,
-            })}
-          </TooltipPopup>
-        </Tooltip>
+        <SharedTooltipTrigger
+          render={
+            <Badge size="control" variant="info" role="img" aria-label={armedAutoMergeLabel}>
+              <PullRequestGlyph.merged aria-hidden className="size-3.5" />
+              <span className="@max-[30rem]/pr-header:hidden">{armedAutoMergeLabel}</span>
+            </Badge>
+          }
+          label={gt`${{ label: armedAutoMergeLabel }}: the host will merge this on its own once its requirements are met`}
+        />
       ) : primaryAction === "merge" ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span className="inline-flex shrink-0">
-                <Button
-                  size="xs"
-                  variant="default"
-                  disabled={actionPending}
-                  aria-disabled={mergeBlockedReason !== null || undefined}
-                  aria-description={mergeBlockedReason ?? undefined}
-                  {...(mergeBlockedReason === null
-                    ? inlineConfirm.props("merge", () => void perform("merge", selectedMergeMethod))
-                    : {})}
-                  aria-label={
-                    pendingAction === "merge"
-                      ? gt("Merging...")
-                      : inlineConfirm.isArmed("merge")
-                        ? gt("Confirm merge?")
-                        : selectedMergeMethodLabel
-                  }
-                >
-                  {inlineConfirm.isArmed("merge") ? (
-                    <CheckIcon aria-hidden className="size-3.5" />
-                  ) : (
-                    <PullRequestGlyph.merged aria-hidden className="size-3.5" />
-                  )}
-                  <AnimatedWidth className="@max-[30rem]/pr-header:hidden">
-                    <span className="grid">
-                      <span aria-hidden className="invisible col-start-1 row-start-1">
-                        {selectedMergeMethodLabel}
-                      </span>
-                      <span className="col-start-1 row-start-1">
-                        {pendingAction === "merge"
-                          ? gt("Merging...")
-                          : inlineConfirm.isArmed("merge")
-                            ? gt("Confirm merge?")
-                            : selectedMergeMethodLabel}
-                      </span>
+        <SharedTooltipTrigger
+          render={
+            <span className="inline-flex shrink-0">
+              <Button
+                size="xs"
+                variant="default"
+                disabled={actionPending}
+                aria-disabled={mergeBlockedReason !== null || undefined}
+                aria-description={mergeBlockedReason ?? undefined}
+                {...(mergeBlockedReason === null
+                  ? inlineConfirm.props("merge", () => void perform("merge", selectedMergeMethod))
+                  : {})}
+                aria-label={
+                  pendingAction === "merge"
+                    ? gt`Merging...`
+                    : inlineConfirm.isArmed("merge")
+                      ? gt`Confirm merge?`
+                      : selectedMergeMethodLabel
+                }
+              >
+                {inlineConfirm.isArmed("merge") ? (
+                  <CheckIcon aria-hidden className="size-3.5" />
+                ) : (
+                  <PullRequestGlyph.merged aria-hidden className="size-3.5" />
+                )}
+                <AnimatedWidth className="@max-[30rem]/pr-header:hidden">
+                  <span className="grid">
+                    <span aria-hidden className="invisible col-start-1 row-start-1">
+                      {selectedMergeMethodLabel}
                     </span>
-                  </AnimatedWidth>
-                </Button>
-              </span>
-            }
-          />
-          <TooltipPopup side="top">
-            {mergeBlockedReason ??
-              (pendingAction === "merge"
-                ? gt("Merging...")
-                : inlineConfirm.isArmed("merge")
-                  ? gt("Confirm merge?")
-                  : selectedMergeMethodLabel)}
-          </TooltipPopup>
-        </Tooltip>
+                    <span className="col-start-1 row-start-1">
+                      {pendingAction === "merge"
+                        ? gt`Merging...`
+                        : inlineConfirm.isArmed("merge")
+                          ? gt`Confirm merge?`
+                          : selectedMergeMethodLabel}
+                    </span>
+                  </span>
+                </AnimatedWidth>
+              </Button>
+            </span>
+          }
+          label={
+            mergeBlockedReason ??
+            (pendingAction === "merge"
+              ? gt`Merging...`
+              : inlineConfirm.isArmed("merge")
+                ? gt`Confirm merge?`
+                : selectedMergeMethodLabel)
+          }
+        />
       ) : (primaryAction === "merged" || primaryAction === "closed") &&
         statePresentation !== null ? (
         <Badge size="control" variant="outline">
@@ -433,50 +430,228 @@ export function PullRequestApproveWorkflowsButton({
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const actionPending = pendingAction !== null;
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span className="ml-auto inline-flex shrink-0">
-            <Button
-              size="xs"
-              variant="warning-outline"
-              disabled={actionPending}
-              {...inlineConfirm.props("approve-workflows", () => void perform("approve-workflows"))}
-              aria-label={
-                pendingAction === "approve-workflows"
-                  ? gt("Approving...")
+    <SharedTooltipTrigger
+      render={
+        <span className="ml-auto inline-flex shrink-0">
+          <Button
+            size="xs"
+            variant="warning-outline"
+            disabled={actionPending}
+            {...inlineConfirm.props("approve-workflows", () => void perform("approve-workflows"))}
+            aria-label={
+              pendingAction === "approve-workflows"
+                ? gt`Approving...`
+                : inlineConfirm.isArmed("approve-workflows")
+                  ? gt`Confirm approve?`
+                  : gt`Approve workflows to run`
+            }
+          >
+            <PlayIcon aria-hidden className="size-3.5" />
+            <span className="inline-grid">
+              <span aria-hidden className="invisible col-start-1 row-start-1">
+                <T>Approve workflows to run</T>
+              </span>
+              <span aria-hidden className="invisible col-start-1 row-start-1">
+                <T>Confirm approve?</T>
+              </span>
+              <span className="col-start-1 row-start-1">
+                {pendingAction === "approve-workflows"
+                  ? gt`Approving...`
                   : inlineConfirm.isArmed("approve-workflows")
-                    ? gt("Confirm approve?")
-                    : gt("Approve workflows to run")
-              }
-            >
-              <PlayIcon aria-hidden className="size-3.5" />
-              <span className="inline-grid">
-                <span aria-hidden className="invisible col-start-1 row-start-1">
-                  <T>Approve workflows to run</T>
-                </span>
-                <span aria-hidden className="invisible col-start-1 row-start-1">
-                  <T>Confirm approve?</T>
-                </span>
-                <span className="col-start-1 row-start-1">
-                  {pendingAction === "approve-workflows"
-                    ? gt("Approving...")
-                    : inlineConfirm.isArmed("approve-workflows")
-                      ? gt("Confirm approve?")
-                      : gt("Approve workflows to run")}
-                </span>
+                    ? gt`Confirm approve?`
+                    : gt`Approve workflows to run`}
+              </span>
+            </span>
+          </Button>
+        </span>
+      }
+      label={
+        pendingAction === "approve-workflows"
+          ? gt`Approving...`
+          : inlineConfirm.isArmed("approve-workflows")
+            ? gt`Confirm approve?`
+            : gt`Approve workflows to run`
+      }
+    />
+  );
+}
+
+export function PullRequestApproveAction({
+  environmentId,
+  reference,
+  pullRequestKey,
+  headSha,
+  viewerReview,
+  reviewsReadAt,
+  emphasized,
+  approvalAdvisory,
+  onFinishReview,
+  onApproved,
+}: {
+  environmentId: EnvironmentId;
+  reference: PullRequestRef;
+  pullRequestKey: string;
+  headSha: string | undefined;
+  viewerReview: "approve" | "approved";
+  reviewsReadAt: number;
+  emphasized: boolean;
+  approvalAdvisory: boolean;
+  onFinishReview: () => void;
+  onApproved: () => void;
+}) {
+  const m = useMessages();
+  const gt = useGT();
+  const inlineConfirm = useInlineActionConfirm(pullRequestKey);
+  const approvalNoteId = useId();
+  const [pending, setPending] = useState(false);
+  // Holds the approved state until a subsequent activity read lands or the head moves;
+  // `readAt` latches on the first render after completion so mid-flight refreshes do not clear it.
+  const [approvedHead, setApprovedHead] = useState<{
+    readonly sha: string | undefined;
+    readonly readAt: number | null;
+  } | null>(null);
+  if (approvedHead !== null) {
+    if (approvedHead.sha !== headSha || viewerReview === "approved") {
+      setApprovedHead(null);
+    } else if (approvedHead.readAt === null) {
+      setApprovedHead({ sha: approvedHead.sha, readAt: reviewsReadAt });
+    } else if (approvedHead.readAt !== reviewsReadAt) {
+      setApprovedHead(null);
+    }
+  }
+  const pendingComments = usePendingReviewComments(reference);
+  const reviewKey = pullRequestReviewKey(reference);
+  const summaryStarted = usePullRequestReviewStore(
+    (store) => (store.summaries[reviewKey] ?? "").trim().length > 0,
+  );
+  const submitReview = useAtomCommand(pullRequestEnvironment.submitReview, {
+    reportFailure: false,
+  });
+  const variant = emphasized ? "default" : "outline";
+  const tooltip = (label: string) => {
+    if (!approvalAdvisory) return label;
+    return (
+      <>
+        {label}
+        <span className="mt-0.5 block text-muted-foreground">
+          <ApprovalNote />
+        </span>
+      </>
+    );
+  };
+
+  // A started draft is finished in the composer so one-click approve never leaves it behind.
+  if (pendingComments.length > 0 || summaryStarted) {
+    return (
+      <SharedTooltipTrigger
+        render={
+          <span className="inline-flex shrink-0">
+            <Button size="xs" variant={variant} onClick={onFinishReview}>
+              <MessageSquareIcon aria-hidden className="size-3.5" />
+              <span className="@max-[30rem]/pr-header:sr-only">
+                <T>Finish review</T>
               </span>
             </Button>
           </span>
         }
+        label={
+          <>
+            <T>Finish review</T>
+          </>
+        }
       />
-      <TooltipPopup side="top">
-        {pendingAction === "approve-workflows"
-          ? gt("Approving...")
-          : inlineConfirm.isArmed("approve-workflows")
-            ? gt("Confirm approve?")
-            : gt("Approve workflows to run")}
-      </TooltipPopup>
-    </Tooltip>
+    );
+  }
+
+  if (viewerReview === "approved" || approvedHead !== null) {
+    const approvedLabel = gt`You approved`;
+    return (
+      <SharedTooltipTrigger
+        key="approved"
+        render={
+          <Badge
+            size="control"
+            variant="outline"
+            role="img"
+            aria-label={approvedLabel}
+            tabIndex={approvalAdvisory ? 0 : undefined}
+          >
+            <CheckIcon aria-hidden className="size-3.5" />
+            <span className="@max-[30rem]/pr-header:hidden">{approvedLabel}</span>
+          </Badge>
+        }
+        label={tooltip(approvedLabel)}
+      />
+    );
+  }
+
+  const approve = async () => {
+    if (pending) return;
+    setPending(true);
+    const result = await submitReview({
+      environmentId,
+      input: {
+        ...reference,
+        ...(headSha === undefined ? {} : { expectedHeadSha: headSha }),
+        verdict: "approve",
+        body: "",
+        comments: [],
+      },
+    });
+    setPending(false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: m(msg("The review could not be submitted")),
+        description: readableFailure(
+          squashAtomCommandFailure(result),
+          m(msg("Something went wrong. Try again.")),
+        ),
+      });
+    } else {
+      setApprovedHead({ sha: headSha, readAt: null });
+      toastManager.add({
+        type: "success",
+        title: m(msg("Review submitted")),
+      });
+    }
+    onApproved();
+  };
+
+  const armed = inlineConfirm.isArmed("approve-review");
+  const approveLabel = gt({ context: "review verdict" })`Approve`;
+  const label = pending ? gt`Approving...` : armed ? gt`Confirm approve?` : approveLabel;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span className="inline-flex shrink-0">
+          <Button
+            size="xs"
+            variant={variant}
+            disabled={pending}
+            {...inlineConfirm.props("approve-review", () => void approve())}
+            aria-label={label}
+            aria-describedby={approvalAdvisory ? approvalNoteId : undefined}
+          >
+            <CheckIcon aria-hidden className="size-3.5" />
+            <AnimatedWidth className={cn(!armed && !pending && "@max-[30rem]/pr-header:hidden")}>
+              <span className="grid">
+                <span aria-hidden className="invisible col-start-1 row-start-1">
+                  {approveLabel}
+                </span>
+                <span className="col-start-1 row-start-1">{label}</span>
+              </span>
+            </AnimatedWidth>
+          </Button>
+          {/* The tooltip anchors to the wrapper for disabled hover, so the button needs its own. */}
+          {approvalAdvisory ? (
+            <span id={approvalNoteId} hidden>
+              <ApprovalNote />
+            </span>
+          ) : null}
+        </span>
+      }
+      label={tooltip(label)}
+    />
   );
 }
