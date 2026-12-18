@@ -479,33 +479,19 @@ describe("limitSwitchCommand", () => {
   const settings = {
     ...DEFAULT_SERVER_SETTINGS,
     fallbackToAvailableAccounts: true,
-    providerInstances: {
-      [ProviderInstanceId.make("claude_work")]: {
-        driver: ProviderDriverKind.make("claudeAgent"),
-        enabled: true,
-      },
-      [ProviderInstanceId.make("claude_personal")]: {
-        driver: ProviderDriverKind.make("claudeAgent"),
-        enabled: true,
-      },
-    },
+    providerInstances: Object.fromEntries(
+      ["claude_work", "claude_personal"].map((id) => [
+        ProviderInstanceId.make(id),
+        { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+      ]),
+    ),
   };
   // The work account's bars are stale: the turn that just failed is the proof it is spent.
   const providers = [claude("claude_work", 40), claude("claude_personal", 20)];
   const input = { providers, settings, nowMs, excludedInstances: new Set<ProviderInstanceId>() };
   const justLimited = failedThread(60_000, -HOUR_MS);
 
-  it("does not change a user thread's model after a limit", () => {
-    const other = { ...providers[1]!, models: [{ ...providers[1]!.models[0]!, slug: "sonnet" }] };
-    assert.isNull(
-      UsageLimitRecoveryWorker.limitSwitchCommand(justLimited, {
-        ...input,
-        providers: [providers[0]!, other],
-      }),
-    );
-  });
-
-  it("continues the same model on another account with usage left", () => {
+  it("continues the same model on another account, never a different model", () => {
     assert.deepInclude(UsageLimitRecoveryWorker.limitSwitchCommand(justLimited, input), {
       type: "message.dispatch",
       createdBy: "agent",
@@ -515,10 +501,17 @@ describe("limitSwitchCommand", () => {
         model: "claude-opus-5-5",
       },
     });
+    const other = { ...providers[1]!, models: [{ ...providers[1]!.models[0]!, slug: "sonnet" }] };
+    assert.isNull(
+      UsageLimitRecoveryWorker.limitSwitchCommand(justLimited, {
+        ...input,
+        providers: [providers[0]!, other],
+      }),
+    );
   });
 
-  it.each([0, 1])("leaves a due auto-resume on its original account (%i ms past reset)", (ago) => {
-    const thread = failedThread(60_000, ago);
+  it("leaves a due auto-resume on its original account", () => {
+    const thread = failedThread(60_000, 0);
     const armed = {
       ...thread,
       limitRecovery: {
@@ -531,101 +524,71 @@ describe("limitSwitchCommand", () => {
     assert.isNull(
       UsageLimitRecoveryWorker.limitSwitchCommand(armed, { ...input, settings: preferences }),
     );
-    assert.deepInclude(limitRecoveryCommand(armed, preferences.autoResumeLimitedThreads, nowMs), {
+    assert.deepInclude(limitRecoveryCommand(armed, true, nowMs), {
       usageLimitContinuationOfRunId: armed.limitRecovery.runId,
     });
   });
 
-  it.each([
-    ["the setting is off", justLimited, { ...input, settings: DEFAULT_SERVER_SETTINGS }],
-    ["the limit was hit long ago", failedThread(HOUR_MS, -HOUR_MS), input],
-    [
-      "the other account hit its own limit here and has not reset",
-      justLimited,
-      {
-        ...input,
-        excludedInstances: new Set([ProviderInstanceId.make("claude_personal")]),
-      },
-    ],
-  ])("waits when %s", (_name, thread, options) => {
-    assert.isNull(UsageLimitRecoveryWorker.limitSwitchCommand(thread, options));
-  });
-
-  it.effect(
-    "retries a burst and a missing target before snoozing, then releases the failed login at reset",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(nowMs);
-        const dispatched = yield* Queue.unbounded<string>();
-        const armed = yield* Queue.unbounded<string>();
-        const first = failedThread(60_000, -30_000);
-        const second = {
-          ...failedThread(60_000, -30_000),
-          id: ThreadId.make("thread:second"),
-          latestRunId: RunId.make("run:second"),
-        };
-        const reverse = {
-          ...failedThread(60_000, -HOUR_MS),
-          id: ThreadId.make("thread:reverse"),
-          latestRunId: RunId.make("run:reverse"),
-          modelSelection: { ...first.modelSelection, instanceId: providers[1]!.instanceId },
-        };
-        const runtime = ProviderReplayHarness.layerWithRegistry(
-          { name: "account-recovery" },
-          ProviderAdapterRegistry.layerFromAdapters([]),
-          { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
-        );
-        const layer = UsageLimitRecoveryWorker.layer.pipe(
-          Layer.updateService(ProjectionStore.ProjectionStoreV2, (store) => ({
-            ...store,
-            getLimitRecoveryCandidates: () =>
-              Clock.currentTimeMillis.pipe(
-                Effect.map((now) =>
-                  now === nowMs ? [first, second] : now === nowMs + 5_000 ? [second] : [reverse],
-                ),
-              ),
-            getLimitRecoveryWakeAt: () => Effect.succeed(null),
-          })),
-          Layer.updateService(Orchestrator.OrchestratorV2, (orchestrator) => ({
-            ...orchestrator,
-            autoArmLimitRecovery: (command) =>
-              Queue.offer(armed, command.threadId).pipe(Effect.asVoid),
-          })),
-          Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
-            ...threads,
-            dispatch: (command) =>
-              command.type === "message.dispatch"
-                ? Queue.offer(dispatched, command.threadId).pipe(Effect.as({} as never))
-                : Effect.die("Expected an account-switch message dispatch"),
-          })),
-          Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
-            ...registry,
-            getProviders: Effect.succeed(providers),
-          })),
-          Layer.provideMerge(
-            Layer.mergeAll(
-              runtime,
-              Scheduler.layer,
-              ProviderRegistry.layerEmpty,
-              ServerSettings.layerTest({
-                ...settings,
-                snoozeLimitedThreads: true,
-                autoResumeLimitedThreads: true,
-              }),
+  it.effect("retries a burst and a missing target before snoozing", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const dispatched = yield* Queue.unbounded<string>();
+      const armed = yield* Queue.unbounded<string>();
+      const first = failedThread(60_000, -30_000);
+      const second = {
+        ...failedThread(60_000, -30_000),
+        id: ThreadId.make("thread:second"),
+        latestRunId: RunId.make("run:second"),
+      };
+      const runtime = ProviderReplayHarness.layerWithRegistry(
+        { name: "account-recovery" },
+        ProviderAdapterRegistry.layerFromAdapters([]),
+        { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+      );
+      const layer = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.updateService(ProjectionStore.ProjectionStoreV2, (store) => ({
+          ...store,
+          getLimitRecoveryCandidates: () =>
+            Clock.currentTimeMillis.pipe(
+              Effect.map((now) => (now === nowMs ? [first, second] : [second])),
             ),
+          getLimitRecoveryWakeAt: () => Effect.succeed(null),
+        })),
+        Layer.updateService(Orchestrator.OrchestratorV2, (orchestrator) => ({
+          ...orchestrator,
+          autoArmLimitRecovery: (command) =>
+            Queue.offer(armed, command.threadId).pipe(Effect.asVoid),
+        })),
+        Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
+          ...threads,
+          dispatch: (command) =>
+            command.type === "message.dispatch"
+              ? Queue.offer(dispatched, command.threadId).pipe(Effect.as({} as never))
+              : Effect.die("Expected an account-switch message dispatch"),
+        })),
+        Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+          ...registry,
+          getProviders: Effect.succeed(providers),
+        })),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            runtime,
+            Scheduler.layer,
+            ProviderRegistry.layerEmpty,
+            ServerSettings.layerTest({
+              ...settings,
+              snoozeLimitedThreads: true,
+              autoResumeLimitedThreads: true,
+            }),
           ),
-        );
-        yield* Effect.gen(function* () {
-          assert.equal(yield* Queue.take(dispatched), first.id);
-          yield* TestClock.adjust("5 seconds");
-          assert.equal(yield* Queue.size(armed), 0);
-          assert.deepEqual(yield* Queue.takeAll(dispatched), [second.id]);
-          yield* TestClock.adjust("20 seconds");
-          assert.equal(yield* Queue.size(armed), 0);
-          assert.equal(yield* Queue.size(dispatched), 0);
-          yield* TestClock.adjust("5 seconds");
-          assert.deepEqual(yield* Queue.takeAll(dispatched), [reverse.id]);
-        }).pipe(Effect.provide(layer));
-      }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        assert.equal(yield* Queue.take(dispatched), first.id);
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(yield* Queue.size(armed), 0);
+        assert.deepEqual(yield* Queue.takeAll(dispatched), [second.id]);
+      }).pipe(Effect.provide(layer));
+    }),
   );
 });

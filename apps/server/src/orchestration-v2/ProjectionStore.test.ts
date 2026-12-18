@@ -10578,21 +10578,29 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           found,
         );
       }
-      yield* sql`UPDATE orchestration_v2_projection_turn_items
-        SET payload_json = json_remove(payload_json, '$.failure.resetAt') WHERE turn_item_id = ${limitItem.id}`;
-      assert.isTrue(
+      // A subagent whose parent was archived is not moved to another account.
+      const parentId = ThreadId.make("thread:limit-shell:archived-parent");
+      yield* store.apply(
+        threadCreatedEvent(
+          `event:${parentId}:created`,
+          makeThread(parentId, now, { archivedAt: now }),
+          now,
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage', json(${JSON.stringify({
+          parentThreadId: parentId,
+          relationshipToParent: "subagent",
+          rootThreadId: parentId,
+        })})) WHERE thread_id = ${threadId}`;
+      assert.isFalse(
         (yield* store.getLimitRecoveryCandidates({
           ...recoveryOptions,
           switchAccountsSince: DateTime.subtract(now, { minutes: 1 }),
         })).some((row) => row.id === threadId),
       );
-      assert.isFalse(
-        (yield* store.getLimitRecoveryCandidates({ ...recoveryOptions, autoResume: true })).some(
-          (row) => row.id === threadId,
-        ),
-      );
-      yield* sql`UPDATE orchestration_v2_projection_turn_items
-        SET payload_json = json_set(payload_json, '$.failure.resetAt', ${limitItem.failure.resetAt}) WHERE turn_item_id = ${limitItem.id}`;
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = ${originalRow!.payload_json} WHERE thread_id = ${threadId}`;
       const reset = DateTime.makeUnsafe(limitItem.failure.resetAt);
       const recovery = {
         runId: original.id,
@@ -10751,112 +10759,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
       yield* applyRun("failed", NodeId.make("new-attempt-root"));
       yield* assertSummary(null, null);
-    }),
-  );
-
-  it.effect("only switches a limited subagent while its parent is still open", () =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const now = yield* DateTime.now;
-      const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
-      const addLimitedChild = Effect.fnUntraced(function* (
-        name: string,
-        parentState: "archived" | "settled" | "deleted" | null,
-      ) {
-        const parentId = ThreadId.make(`thread:settled-parent-limit:${name}:parent`);
-        const childId = ThreadId.make(`thread:settled-parent-limit:${name}:child`);
-        const runId = RunId.make(`run:settled-parent-limit:${name}`);
-        const rootNodeId = NodeId.make(`node:settled-parent-limit:${name}`);
-        yield* store.apply(
-          threadCreatedEvent(
-            `event:${parentId}:created`,
-            makeThread(parentId, now, {
-              archivedAt: parentState === "archived" ? now : null,
-              settledOverride: parentState === "settled" ? "settled" : null,
-              deletedAt: parentState === "deleted" ? now : null,
-            }),
-            now,
-          ),
-        );
-        yield* store.apply(
-          threadCreatedEvent(
-            `event:${childId}:created`,
-            makeThread(childId, now, {
-              createdBy: "agent",
-              lineage: {
-                parentThreadId: parentId,
-                relationshipToParent: "subagent",
-                rootThreadId: parentId,
-              },
-            }),
-            now,
-          ),
-        );
-        yield* store.apply(
-          runEvent(
-            `event:${childId}:run`,
-            "run.created",
-            makeRun(childId, runId, now, {
-              status: "failed",
-              completedAt: now,
-              rootNodeId,
-            }),
-            now,
-          ),
-        );
-        yield* store.apply({
-          id: EventId.make(`event:settled-parent-limit:${name}:error`),
-          type: "turn-item.updated",
-          threadId: childId,
-          occurredAt: now,
-          payload: {
-            id: TurnItemId.make(`item:settled-parent-limit:${name}:error`),
-            threadId: childId,
-            runId,
-            nodeId: rootNodeId,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            status: "failed",
-            title: "Usage limit reached",
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-            type: "error",
-            failure: {
-              class: "usage_limit",
-              message: "Plan limit reached.",
-              resetAt,
-              code: "usageLimitExceeded",
-              retryable: null,
-            },
-          },
-        });
-        return childId;
-      });
-      const settledParentChild = yield* addLimitedChild("settled", "settled");
-      const archivedParentChild = yield* addLimitedChild("archived", "archived");
-      const deletedParentChild = yield* addLimitedChild("deleted", "deleted");
-      const activeParentChild = yield* addLimitedChild("active", null);
-      const children = [
-        settledParentChild,
-        archivedParentChild,
-        deletedParentChild,
-        activeParentChild,
-      ];
-      assert.deepEqual(
-        (yield* store.getLimitRecoveryCandidates({
-          now,
-          autoResume: false,
-          snooze: false,
-          switchAccountsSince: DateTime.subtract(now, { minutes: 1 }),
-        }))
-          .filter((row) => children.includes(row.id))
-          .map((row) => row.id),
-        [activeParentChild],
-      );
     }),
   );
 

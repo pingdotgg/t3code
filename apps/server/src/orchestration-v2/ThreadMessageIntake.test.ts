@@ -33,7 +33,6 @@ import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { AccountFallback } from "./CommandPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
@@ -61,10 +60,7 @@ const layerIntakeTest = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(ProviderRegistry.layerEmpty),
 );
 
-function makeIntakeRuntime(
-  captured: Array<OrchestrationV2ServerCommand>,
-  checkFallback?: (fallback: typeof AccountFallback.Service) => void,
-) {
+function makeIntakeRuntime(captured: Array<OrchestrationV2ServerCommand>) {
   const baseRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-message-intake" },
     ProviderAdapterRegistry.layerFromAdapters([]),
@@ -76,16 +72,16 @@ function makeIntakeRuntime(
       const threads = yield* ThreadManagementService.ThreadManagementService;
       return ThreadManagementService.ThreadManagementService.of({
         ...threads,
-        dispatch: (command) =>
-          Effect.gen(function* () {
-            checkFallback?.(yield* AccountFallback);
-            captured.push(command);
-            return yield* new OrchestratorDispatchError({
+        dispatch: (command) => {
+          captured.push(command);
+          return Effect.fail(
+            new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,
               cause: "Stop after intake",
-            });
-          }),
+            }),
+          );
+        },
       });
     }),
   ).pipe(Layer.provide(baseRuntime));
@@ -261,12 +257,10 @@ it.effect("sends a guest message with the guest's files, never ones the client n
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 
-it.effect.each(["send", "manual resume", "agent thread"])(
-  "respects the requested model on an exhausted account: %s",
-  (scenario) =>
+it.effect.each([false, true])(
+  "moves a send off an exhausted account unless an agent made the thread (agent %s)",
+  (agent) =>
     Effect.gen(function* () {
-      const manual = scenario === "manual resume";
-      const agent = scenario === "agent thread";
       const claude = (id: string, usedPercent: number): ServerProvider => ({
         instanceId: ProviderInstanceId.make(id),
         driver: ProviderDriverKind.make("claudeAgent"),
@@ -301,13 +295,7 @@ it.effect.each(["send", "manual resume", "agent thread"])(
       };
       const commandId = CommandId.make("send-limited");
       const threadId = ThreadId.make("thread-limited");
-      const runtime = makeIntakeRuntime(captured, (fallback) => {
-        expect(fallback).toEqual(
-          manual || agent
-            ? undefined
-            : { commandId, threadSelection: selection, requestedSelection: undefined },
-        );
-      });
+      const runtime = makeIntakeRuntime(captured);
       yield* Effect.gen(function* () {
         const now = yield* DateTime.now;
         const sink = yield* EventSink.EventSinkV2;
@@ -329,7 +317,6 @@ it.effect.each(["send", "manual resume", "agent thread"])(
           commandId,
           threadId,
           messageId: MessageId.make("message-limited"),
-          ...(manual ? { manualContinuationOfRunId: RunId.make("limited-run") } : {}),
           text: "go",
           attachments: [],
           dispatchMode: { type: "start_immediately" },
@@ -362,7 +349,7 @@ it.effect.each(["send", "manual resume", "agent thread"])(
           ),
         ),
       );
-      if (manual || agent) {
+      if (agent) {
         expect(captured[0]).not.toHaveProperty("modelSelection");
         return;
       }

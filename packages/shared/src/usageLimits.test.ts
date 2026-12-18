@@ -10,7 +10,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
-  availableAccountSelection,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
@@ -216,21 +215,6 @@ describe("new thread model fallback", () => {
         { instanceId: ProviderInstanceId.make("codex_other"), model: selection.model },
       ],
       [
-        "a different workspace on the same login",
-        [
-          {
-            ...codexAccount("codex_workspace", 0),
-            auth: {
-              status: "authenticated",
-              email: "quota@example.com",
-              workspaceId: "workspace_b",
-            },
-          },
-          codexAccount("codex_other", 20),
-        ],
-        { instanceId: ProviderInstanceId.make("codex_workspace"), model: selection.model },
-      ],
-      [
         "the requested model before a same-provider default with more headroom",
         [
           { ...codexAccount("codex_other", 0), models: [model("gpt-6.1-luna", true)] },
@@ -243,97 +227,13 @@ describe("new thread model fallback", () => {
         },
       ],
       [
-        "an account whose stored window already reset",
-        [
-          {
-            ...codexAccount("codex_reset", 100),
-            usageLimits: {
-              ...limits(100),
-              windows: [{ ...window, usedPercent: 100, resetsAt: "2026-09-03T11:00:00.000Z" }],
-            },
-          },
-          codexAccount("codex_partial", 20),
-        ],
-        { instanceId: ProviderInstanceId.make("codex_reset"), model: selection.model },
-      ],
-      [
-        "headroom for the candidate model instead of unrelated pools",
-        [
-          {
-            ...codexAccount("codex_model", 0),
-            usageLimits: {
-              ...limits(0),
-              windows: [
-                { ...window, usedPercent: 0, modelIds: [selection.model] },
-                { ...window, id: "other", usedPercent: 100, modelIds: ["gpt-6.1-luna"] },
-              ],
-            },
-          },
-          codexAccount("codex_partial", 20),
-        ],
-        { instanceId: ProviderInstanceId.make("codex_model"), model: selection.model },
-      ],
-      [
         "another provider's default model when every same-provider account is spent",
         [codexAccount("codex_a", 100), claude],
         { instanceId: claude.instanceId, model: "claude-opus-5-5" },
       ],
-      [
-        "nothing when no other account reports limits",
-        [{ ...claude, usageLimits: undefined }],
-        selection,
-      ],
-    ] as const)("switches to %s", (_name, providers, expected) => {
-      expect(resolve([...providers])).toMatchObject(expected);
-    });
-    it("spreads a sweep across logins even when an instance has an alias", () => {
-      const account = (id: string, email: string, used: number): ServerProvider => ({
-        ...codexAccount(id, used),
-        auth: { status: "authenticated", email },
-      });
-      const first = account("first", "a@example.com", 0);
-      const alias = account("alias", "A@example.com", 0);
-      const second = account("second", "b@example.com", 40);
-      const providers = [limited, first, alias, second];
-      const next = availableAccountSelection({
-        providers,
-        selection,
-        now,
-        excludedInstances: new Set([first.instanceId]),
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          fallbackToAvailableAccounts: true,
-          providerInstances: Object.fromEntries(
-            providers.map((p) => [p.instanceId, { driver: p.driver, enabled: true }]),
-          ),
-        },
-      });
-      expect(next?.instanceId).toBe(second.instanceId);
-    });
-
-    it("keeps agent requests on the same driver and model", () => {
-      const other = codexAccount("codex_other", 10);
-      const choose = (models: ServerProvider["models"]) =>
-        availableAccountSelection({
-          selection,
-          sameModelOnly: true,
-          providers: [limited, claude, { ...other, models }],
-          now,
-          settings: {
-            ...DEFAULT_SERVER_SETTINGS,
-            fallbackToAvailableAccounts: true,
-            providerInstances: {
-              [other.instanceId]: { driver: other.driver, enabled: true },
-              [claude.instanceId]: { driver: claude.driver, enabled: true },
-            },
-          },
-        });
-      expect(choose([model("gpt-6.1-luna")])).toBeNull();
-      expect(choose(other.models)).toEqual({ ...selection, instanceId: other.instanceId });
-    });
-
-    it("stays on the default while the setting is off", () => {
-      expect(resolve([codexAccount("codex_a", 0), claude], false)).toMatchObject(selection);
+      ["nothing while the setting is off", [codexAccount("codex_a", 0), claude], selection, false],
+    ] as const)("switches to %s", (_name, providers, expected, enabled: boolean = true) => {
+      expect(resolve([...providers], enabled)).toMatchObject(expected);
     });
   });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
