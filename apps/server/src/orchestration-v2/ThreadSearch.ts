@@ -84,10 +84,10 @@ export class ThreadSearchError extends Schema.TaggedError<ThreadSearchError>()(
 // Token lists bind as JSON arrays, so any number of them is one parameter.
 const TokenList = Schema.fromJsonString(Schema.Array(Schema.String));
 const SearchRequest = Schema.Struct({
-  /** The FTS5 query, or null to scan messages instead. */
+  /** The trigram FTS5 query, or null when not querying `orchestration_v2_message_search`. */
   match: Schema.NullOr(Schema.String),
-  /** True when `match` targets `orchestration_v2_message_cjk_search` instead of the trigram index. */
-  useCjkIndex: Schema.Boolean,
+  /** The sparse CJK bigram FTS5 query, or null when not querying `orchestration_v2_message_cjk_search`. */
+  cjkMatch: Schema.NullOr(Schema.String),
   /** Tokens every hit must contain, as typed or as their GLOB folding case and Latin accents. */
   substrings: Schema.fromJsonString(
     Schema.Array(
@@ -216,30 +216,35 @@ function buildMessageSearch(
   const cjkBigramTokens = long.filter(
     (token) => Array.from(token).length === 2 && isCjkBigramToken(token),
   );
-  const useTrigramIndex = hasIndex && trigramTokens.length > 0;
-  const useCjkIndex = !useTrigramIndex && hasCjkIndex && cjkBigramTokens.length > 0;
+  // Every long token must be indexed before applying the 10k candidate cap, or newer hits on the
+  // indexed token alone could crowd out older matches that also contain an unindexed 2-char token.
+  const canUseTrigram = trigramTokens.length === 0 || hasIndex;
+  const canUseCjk = cjkBigramTokens.length === 0 || hasCjkIndex;
+  const allLongIndexed =
+    canUseTrigram && canUseCjk && trigramTokens.length + cjkBigramTokens.length === long.length;
+  const useTrigramIndex = allLongIndexed && trigramTokens.length > 0;
+  const useCjkIndex = allLongIndexed && cjkBigramTokens.length > 0;
   const indexed = useTrigramIndex || useCjkIndex;
   const narrowing = short.filter(isLatinSubstringToken);
-  const indexTokens = useTrigramIndex ? trigramTokens : cjkBigramTokens;
-  const phrases = indexTokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
+  const trigramPhrases = trigramTokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
+  const cjkPhrases = cjkBigramTokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
   // An exact query's words sit together, so the trigram index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
     useTrigramIndex && exact && trigramTokens.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
-  const unindexedLong = useTrigramIndex
-    ? long.filter((token) => Array.from(token).length < 3)
-    : useCjkIndex
-      ? long.filter((token) => !isCjkBigramToken(token))
-      : long;
   return {
-    match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
-    useCjkIndex,
+    match: !useTrigramIndex
+      ? null
+      : near === null
+        ? trigramPhrases
+        : `NEAR(${trigramPhrases}, ${near})`,
+    cjkMatch: !useCjkIndex ? null : cjkPhrases,
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
     hitLimit: exact && words.length > 1 ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_HIT_LIMIT,
-    substrings: [...unindexedLong, ...narrowing].map((token) => ({
+    substrings: (indexed ? narrowing : [...long, ...narrowing]).map((token) => ({
       token,
       accentInsensitive: accentInsensitiveGlob(token),
       needsGlob: Array.from(token).some(
@@ -429,14 +434,16 @@ export const messageHitsQuery = (
   sql: SqlClient.SqlClient,
   {
     match,
-    useCjkIndex,
+    cjkMatch,
     substrings,
     shortSpellings,
     hitLimit,
     projectIds,
     excludedThreadIds,
   }: typeof SearchRequest.Encoded,
-) => sql`
+) => {
+  const indexed = match !== null || cjkMatch !== null;
+  return sql`
     WITH eligible AS MATERIALIZED (
       SELECT threads.thread_id, threads.project_id
       FROM orchestration_v2_projection_threads AS threads
@@ -447,7 +454,7 @@ export const messageHitsQuery = (
         ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
     )${
-      match === null
+      !indexed
         ? sql`
           SELECT
             messages.message_id AS "messageId",
@@ -465,51 +472,54 @@ export const messageHitsQuery = (
               SELECT coalesce(max(rowid), 0) FROM orchestration_v2_projection_messages
             ) - ${MESSAGE_SCAN_LIMIT}
         `
-        : useCjkIndex
-          ? sql`,
-            fts_hits AS (
-              SELECT orchestration_v2_message_cjk_search.rowid AS rowid
-              FROM orchestration_v2_message_cjk_search
-              WHERE orchestration_v2_message_cjk_search MATCH ${match}
-              ORDER BY orchestration_v2_message_cjk_search.rowid DESC
-              LIMIT ${MESSAGE_CANDIDATE_LIMIT}
-            )
-            SELECT
-              messages.message_id AS "messageId",
-              messages.thread_id AS "threadId",
-              eligible.project_id AS "projectId",
-              messages.role AS source,
-              COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
-              messages.search_text IS NOT NULL AS "hasSearchText",
-              messages.created_at AS "messageCreatedAt"
-            FROM fts_hits
-            CROSS JOIN orchestration_v2_projection_messages AS messages
-              ON messages.rowid = fts_hits.rowid
-            INNER JOIN eligible ON eligible.thread_id = messages.thread_id
-            WHERE ${nonPlaceholderMessageCondition(sql)}
-          `
-          : sql`,
-            fts_hits AS (
-              SELECT orchestration_v2_message_search.rowid AS rowid
-              FROM orchestration_v2_message_search
-              WHERE orchestration_v2_message_search MATCH ${match}
-              ORDER BY orchestration_v2_message_search.rowid DESC
-              LIMIT ${MESSAGE_CANDIDATE_LIMIT}
-            )
-            SELECT
-              messages.message_id AS "messageId",
-              messages.thread_id AS "threadId",
-              eligible.project_id AS "projectId",
-              messages.role AS source,
-              COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
-              messages.search_text IS NOT NULL AS "hasSearchText",
-              messages.created_at AS "messageCreatedAt"
-            FROM fts_hits
-            CROSS JOIN orchestration_v2_projection_messages AS messages
-              ON messages.rowid = fts_hits.rowid
-            INNER JOIN eligible ON eligible.thread_id = messages.thread_id
-            WHERE ${nonPlaceholderMessageCondition(sql)}
-          `
+        : sql`,
+          fts_hits AS (
+            ${
+              match !== null && cjkMatch !== null
+                ? sql`
+                  SELECT rowid FROM (
+                    SELECT orchestration_v2_message_cjk_search.rowid AS rowid
+                    FROM orchestration_v2_message_cjk_search
+                    WHERE orchestration_v2_message_cjk_search MATCH ${cjkMatch}
+                    INTERSECT
+                    SELECT orchestration_v2_message_search.rowid AS rowid
+                    FROM orchestration_v2_message_search
+                    WHERE orchestration_v2_message_search MATCH ${match}
+                  )
+                  ORDER BY rowid DESC
+                  LIMIT ${MESSAGE_CANDIDATE_LIMIT}
+                `
+                : cjkMatch !== null
+                  ? sql`
+                    SELECT orchestration_v2_message_cjk_search.rowid AS rowid
+                    FROM orchestration_v2_message_cjk_search
+                    WHERE orchestration_v2_message_cjk_search MATCH ${cjkMatch}
+                    ORDER BY orchestration_v2_message_cjk_search.rowid DESC
+                    LIMIT ${MESSAGE_CANDIDATE_LIMIT}
+                  `
+                  : sql`
+                    SELECT orchestration_v2_message_search.rowid AS rowid
+                    FROM orchestration_v2_message_search
+                    WHERE orchestration_v2_message_search MATCH ${match}
+                    ORDER BY orchestration_v2_message_search.rowid DESC
+                    LIMIT ${MESSAGE_CANDIDATE_LIMIT}
+                  `
+            }
+          )
+          SELECT
+            messages.message_id AS "messageId",
+            messages.thread_id AS "threadId",
+            eligible.project_id AS "projectId",
+            messages.role AS source,
+            COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
+            messages.search_text IS NOT NULL AS "hasSearchText",
+            messages.created_at AS "messageCreatedAt"
+          FROM fts_hits
+          CROSS JOIN orchestration_v2_projection_messages AS messages
+            ON messages.rowid = fts_hits.rowid
+          INNER JOIN eligible ON eligible.thread_id = messages.thread_id
+          WHERE ${nonPlaceholderMessageCondition(sql)}
+        `
     }
       -- Answers to an agent's question show inside its question card, where
       -- neither find nor a jump can reach them.
@@ -572,9 +582,10 @@ export const messageHitsQuery = (
       }
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
-    ORDER BY ${match === null ? sql`messages.rowid` : sql`fts_hits.rowid`} DESC
+    ORDER BY ${!indexed ? sql`messages.rowid` : sql`fts_hits.rowid`} DESC
     LIMIT ${hitLimit}
   `;
+};
 
 const TitleCandidateRow = Schema.Struct({
   thread: Schema.fromJsonString(OrchestrationV2AppThreadJson),

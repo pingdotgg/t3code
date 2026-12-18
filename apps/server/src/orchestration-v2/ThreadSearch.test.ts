@@ -201,7 +201,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         for (const beforeRowid of [undefined, 500]) {
           const plan = yield* sql<{
             readonly detail: string;
-          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, useCjkIndex: false, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
+          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, cjkMatch: null, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
           assert.isFalse(
             plan.some((row) => row.detail.includes("TEMP B-TREE")),
             plan.map((row) => row.detail).join("\n"),
@@ -234,7 +234,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const sql = yield* SqlClient.SqlClient;
       const plan = yield* sql<{
         readonly detail: string;
-      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', useCjkIndex: false, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', cjkMatch: null, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
       assert.isTrue(
         plan.some((row) =>
           row.detail.includes("orchestration_v2_projection_threads_project_settled_idx"),
@@ -249,7 +249,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const sql = yield* SqlClient.SqlClient;
       const plan = yield* sql<{
         readonly detail: string;
-      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', useCjkIndex: false, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', cjkMatch: null, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
       assert.isTrue(
         plan.some((row) =>
           row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
@@ -1075,12 +1075,13 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
           [zh],
         );
 
-        // Confirm EXPLAIN QUERY PLAN uses the sparse CJK FTS5 table instead of scanning messages.
-        const plan = yield* sql<{ readonly detail: string }>`
+        // Confirm EXPLAIN QUERY PLAN uses the sparse CJK FTS5 table for pure CJK queries
+        // and intersects both FTS5 tables before the candidate cap for mixed queries.
+        const cjkPlan = yield* sql<{ readonly detail: string }>`
           EXPLAIN QUERY PLAN
           ${ThreadSearch.messageHitsQuery(sql, {
-            match: '"部署"',
-            useCjkIndex: true,
+            match: null,
+            cjkMatch: '"部署"',
             substrings: "[]",
             shortSpellings: "[]",
             hitLimit: 2000,
@@ -1089,7 +1090,26 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
           })}
         `;
         assert.isTrue(
-          plan.some((row) => row.detail.includes("orchestration_v2_message_cjk_search")),
+          cjkPlan.some((row) => row.detail.includes("orchestration_v2_message_cjk_search")),
+        );
+
+        const mixedPlan = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN
+          ${ThreadSearch.messageHitsQuery(sql, {
+            match: '"deploy"',
+            cjkMatch: '"部署"',
+            substrings: "[]",
+            shortSpellings: "[]",
+            hitLimit: 2000,
+            projectIds: null,
+            excludedThreadIds: "[]",
+          })}
+        `;
+        assert.isTrue(
+          mixedPlan.some((row) => row.detail.includes("orchestration_v2_message_cjk_search")),
+        );
+        assert.isTrue(
+          mixedPlan.some((row) => row.detail.includes("orchestration_v2_message_search")),
         );
 
         // Archiving excludes the thread from CJK search; unarchiving and rebuildMessageSearch restore it.
