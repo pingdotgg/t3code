@@ -884,92 +884,95 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         ),
       )
       .pipe(Effect.map(Hex.encode), Effect.orDie);
-  const access = withSessionLock((assertHeld) =>
-    Effect.gen(function* () {
-      const saved = yield* read;
-      if (Option.isNone(saved))
-        return yield* failure("access", "Sign in with ChatGPT to use managed Codex.");
-      let record = saved.value;
-      const expected = { clientId: record.clientId, refreshToken: record.refreshToken };
-      if (
-        options.expectedProfileKey !== undefined &&
-        (yield* profileKey(record)) !== options.expectedProfileKey
-      )
-        return yield* failure("access", "The ChatGPT connection changed. Start a new session.");
-      if (!record.scopes.includes(REQUIRED_SCOPE))
-        return yield* failure(
-          "sharing",
-          "Token sharing is disabled. Sign in with ChatGPT and enable token sharing.",
-        );
-      const now = yield* Clock.currentTimeMillis;
-      if (record.expiresAt - now > TOKEN_RENEWAL_MARGIN_MS) return record;
-      if (record.earliestRefreshAt !== null && record.earliestRefreshAt > now) {
-        if (record.expiresAt > now) return record;
-        return yield* failure(
-          "refresh",
-          "ChatGPT cannot renew this connection yet. Try again shortly.",
-        );
-      }
-      if (!record.refreshToken) {
-        if (record.expiresAt > now) return record;
+  const accessWithLock = Effect.fnUntraced(function* (
+    assertHeld: Effect.Effect<void, ProviderSetupError>,
+  ) {
+    const saved = yield* read;
+    if (Option.isNone(saved))
+      return yield* failure("access", "Sign in with ChatGPT to use managed Codex.");
+    let record = saved.value;
+    const expected = { clientId: record.clientId, refreshToken: record.refreshToken };
+    if (
+      options.expectedProfileKey !== undefined &&
+      (yield* profileKey(record)) !== options.expectedProfileKey
+    )
+      return yield* failure("access", "The ChatGPT connection changed. Start a new session.");
+    if (!record.scopes.includes(REQUIRED_SCOPE))
+      return yield* failure(
+        "sharing",
+        "Token sharing is disabled. Sign in with ChatGPT and enable token sharing.",
+      );
+    const now = yield* Clock.currentTimeMillis;
+    if (record.expiresAt - now > TOKEN_RENEWAL_MARGIN_MS) return record;
+    if (record.earliestRefreshAt !== null && record.earliestRefreshAt > now) {
+      if (record.expiresAt > now) return record;
+      return yield* failure(
+        "refresh",
+        "ChatGPT cannot renew this connection yet. Try again shortly.",
+      );
+    }
+    if (!record.refreshToken) {
+      if (record.expiresAt > now) return record;
+      yield* remove({ assertHeld, expected });
+      return yield* failure("refresh", "Your ChatGPT connection expired. Sign in again.");
+    }
+    const exchanged = yield* exchange(
+      new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: record.clientId,
+        refresh_token: record.refreshToken,
+        resource,
+      }),
+    ).pipe(Effect.interruptible, Effect.timeout("20 seconds"), Effect.result);
+    if (exchanged._tag === "Failure") {
+      const error = exchanged.failure;
+      // Run revocation cleanup outside the interruptible 20 s exchange timeout so slow
+      // store removal cannot time out into the transient bearer fallback.
+      if (error._tag === "ProviderSetupError" && error.operation === "refresh") {
         yield* remove({ assertHeld, expected });
-        return yield* failure("refresh", "Your ChatGPT connection expired. Sign in again.");
-      }
-      const exchanged = yield* exchange(
-        new URLSearchParams({
-          grant_type: "refresh_token",
-          client_id: record.clientId,
-          refresh_token: record.refreshToken,
-          resource,
-        }),
-      ).pipe(Effect.interruptible, Effect.timeout("20 seconds"), Effect.result);
-      if (exchanged._tag === "Failure") {
-        const error = exchanged.failure;
-        // Run revocation cleanup outside the interruptible 20 s exchange timeout so slow
-        // store removal cannot time out into the transient bearer fallback.
-        if (error._tag === "ProviderSetupError" && error.operation === "refresh") {
-          yield* remove({ assertHeld, expected });
-          return yield* failure(
-            "refresh",
-            "Could not renew the ChatGPT connection. Retry, or sign in again.",
-          );
-        }
-        const transientFailure =
-          error._tag === "TimeoutError" || error._tag === "CodexChatGptTransientExchangeError";
-        // On transient renewal errors, keep returning an unexpired bearer; Codex retries
-        // refresh on the next TOKEN_REFRESH_INTERVAL_MS tick.
-        if (transientFailure && record.expiresAt > (yield* Clock.currentTimeMillis)) {
-          return record;
-        }
-        return yield* error._tag === "ProviderSetupError" && error.operation === "client"
-          ? error
-          : failure("refresh", "Could not renew the ChatGPT connection. Retry, or sign in again.");
-      }
-      const tokens = exchanged.success;
-      if (!tokens.refresh_token || tokens.token_type.toLowerCase() !== "bearer") {
-        return yield* failure("refresh", "ChatGPT returned an invalid renewal. Sign in again.");
-      }
-      record = {
-        ...record,
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token,
-        expiresAt: now + tokens.expires_in * 1000,
-        earliestRefreshAt: earliest(tokens.earliest_refresh_at),
-        scopes: tokens.scope.split(/\s+/).filter(Boolean),
-      };
-      yield* save(record, true, { assertHeld, expected });
-      if (!record.scopes.includes(REQUIRED_SCOPE))
-        return yield* failure(
-          "sharing",
-          "ChatGPT token sharing is no longer enabled. Sign in again.",
-        );
-      if (record.expiresAt <= (yield* Clock.currentTimeMillis))
         return yield* failure(
           "refresh",
           "Could not renew the ChatGPT connection. Retry, or sign in again.",
         );
-      return record;
-    }).pipe(Effect.uninterruptible),
+      }
+      const transientFailure =
+        error._tag === "TimeoutError" || error._tag === "CodexChatGptTransientExchangeError";
+      // On transient renewal errors, keep returning an unexpired bearer; Codex retries
+      // refresh on the next TOKEN_REFRESH_INTERVAL_MS tick.
+      if (transientFailure && record.expiresAt > (yield* Clock.currentTimeMillis)) {
+        return record;
+      }
+      return yield* error._tag === "ProviderSetupError" && error.operation === "client"
+        ? error
+        : failure("refresh", "Could not renew the ChatGPT connection. Retry, or sign in again.");
+    }
+    const tokens = exchanged.success;
+    if (!tokens.refresh_token || tokens.token_type.toLowerCase() !== "bearer") {
+      return yield* failure("refresh", "ChatGPT returned an invalid renewal. Sign in again.");
+    }
+    record = {
+      ...record,
+      accessToken: tokens.access_token,
+      refreshToken: tokens.refresh_token,
+      expiresAt: now + tokens.expires_in * 1000,
+      earliestRefreshAt: earliest(tokens.earliest_refresh_at),
+      scopes: tokens.scope.split(/\s+/).filter(Boolean),
+    };
+    yield* save(record, true, { assertHeld, expected });
+    if (!record.scopes.includes(REQUIRED_SCOPE))
+      return yield* failure(
+        "sharing",
+        "ChatGPT token sharing is no longer enabled. Sign in again.",
+      );
+    if (record.expiresAt <= (yield* Clock.currentTimeMillis))
+      return yield* failure(
+        "refresh",
+        "Could not renew the ChatGPT connection. Retry, or sign in again.",
+      );
+    return record;
+  });
+  const access = withSessionLock((assertHeld) =>
+    accessWithLock(assertHeld).pipe(Effect.uninterruptible),
   ).pipe(lock.withPermit);
   const logout = Effect.fn("CodexChatGptAuth.logout")(function* (
     assertHeld: Effect.Effect<void, ProviderSetupError>,
