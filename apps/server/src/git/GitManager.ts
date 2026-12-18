@@ -1630,7 +1630,12 @@ export const make = Effect.gen(function* () {
     includeBranchChanges: boolean,
   ) {
     const details = yield* gitCore
-      .statusDetailsLocal(cwd, { includeDivergence: false, includeBranchChanges })
+      .statusDetailsLocal(cwd, {
+        includeDivergence: false,
+        includeBranchChanges,
+        // VcsStatusBroadcaster reads again when the driver's statusRevalidations names this cwd.
+        provisional: true,
+      })
       .pipe(
         Effect.catchIf(isNotGitRepositoryError, () => Effect.succeed(nonRepositoryStatusDetails)),
       );

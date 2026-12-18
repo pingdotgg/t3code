@@ -92,6 +92,7 @@ function makeTestWorkflowService(
     invalidateLocalStatus: () => Effect.void,
     invalidateRemoteStatus: () => Effect.void,
     readStatusRefreshRefs: () => Effect.succeed(null),
+    statusRevalidations: Stream.never,
     readStatusPoll: () => Effect.succeed(null),
     readRefSnapshot: () => Effect.succeed(null),
     invalidateStatus: () => Effect.void,
@@ -176,6 +177,7 @@ function layerTestFor(state: {
   beforeHeadPath?: Effect.Effect<void>;
   failLocalStatus?: boolean;
   onLocalStatusFailure?: Effect.Effect<void>;
+  statusRevalidations?: Stream.Stream<string>;
 }) {
   return VcsStatusBroadcaster.layer.pipe(
     Layer.provideMerge(
@@ -194,6 +196,7 @@ function layerTestFor(state: {
       Layer.succeed(
         GitWorkflowService.GitWorkflowService,
         makeTestWorkflowService({
+          ...(state.statusRevalidations ? { statusRevalidations: state.statusRevalidations } : {}),
           localStatus: (_input, options) =>
             Effect.suspend(() => {
               state.localStatusCalls += 1;
@@ -400,6 +403,39 @@ describe("VcsStatusBroadcaster", () => {
       }
     }).pipe(Effect.provide(layerTestFor(state)));
   });
+
+  it.effect("sends a local-only subscriber the status read after a drive-mount refresh", () =>
+    Effect.gen(function* () {
+      const revalidations = yield* Queue.unbounded<string>();
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: baseLocalStatus,
+        currentRemoteStatus: null,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        fileSystem: FileSystem.makeNoop({ realPath: (cwd) => Effect.succeed(cwd) }),
+        statusRevalidations: Stream.fromQueue(revalidations),
+      };
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const messages = yield* Queue.unbounded<VcsStatusStreamEvent>();
+        yield* broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }).pipe(
+          Stream.runForEach((event) => Queue.offer(messages, event)),
+          Effect.forkScoped,
+        );
+        const snapshot = yield* Queue.take(messages);
+        assert.isFalse(snapshot._tag === "snapshot" && snapshot.local.hasWorkingTreeChanges);
+
+        // The relaxed read missed an edit that kept the file's size and mtime.
+        state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true };
+        yield* Queue.offer(revalidations, "/repo");
+
+        const update = yield* Queue.take(messages);
+        assert.isTrue(update._tag === "localUpdated" && update.local.hasWorkingTreeChanges);
+      }).pipe(Effect.provide(layerTestFor(state)));
+    }),
+  );
 
   it.effect("a subscriber that stops reading does not keep every change it missed", () => {
     const state: Parameters<typeof layerTestFor>[0] = {

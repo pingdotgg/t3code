@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
 import {
@@ -123,6 +124,11 @@ export interface GitLocalStatusOptions {
   readonly includeBranchChanges?: boolean;
   /** Git actions can skip line counts. Branch totals still need the shared diff. */
   readonly includeNumstat?: boolean;
+  /**
+   * The caller shows the result and reads again when `statusRevalidations` names its cwd. Only
+   * then may a read on a WSL drive mount compare size and mtime alone while the index refreshes.
+   */
+  readonly provisional?: boolean;
 }
 
 export interface GitRemoteStatusDetails {
@@ -446,6 +452,8 @@ export class GitVcsDriver extends Context.Service<
       cwd: string,
       options?: GitRemoteStatusOptions,
     ) => Effect.Effect<GitRemoteStatusDetails, GitCommandError>;
+    /** Working directories whose last `provisional` status can now be read with Git's full checks. */
+    readonly statusRevalidations: Stream.Stream<string>;
     /** Refs used by an explicit refresh and its branch-picker digest. */
     readonly readStatusRefreshRefs: (cwd: string) => Effect.Effect<string | null>;
     readonly readStatusPoll: (

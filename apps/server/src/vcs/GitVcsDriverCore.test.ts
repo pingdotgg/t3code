@@ -47,6 +47,7 @@ import {
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ServerConfig from "../config.ts";
 import { isNonRepositoryGitStderr, makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
+import { MountInfoPath } from "../workspace/windowsDriveMount.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
@@ -6066,6 +6067,144 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         );
       }),
     );
+
+    describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("on a WSL drive mount", () => {
+      // Declares cwd a drive mount, as WSL lists C:, and records the reads a status poll runs there.
+      const makeDriveMountDriver = Effect.fn("makeDriveMountDriver")(function* (
+        cwd: string,
+        refreshIndex: (
+          command: ChildProcess.StandardCommand,
+        ) => ReturnType<ChildProcessSpawner.ChildProcessSpawner["Service"]["spawn"]>,
+      ) {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const mountInfoPath = pathService.join(yield* makeTmpDir(), "mountinfo");
+        yield* fileSystem.writeFileString(
+          mountInfoPath,
+          `81 24 0:61 / ${cwd} rw,noatime - 9p C:\\134 rw,dirsync,aname=drvfs;path=C:\\;uid=1000\n`,
+        );
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const reads: Array<"refresh" | "relaxed" | "full"> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command)) return delegate.spawn(command);
+          if (command.args.includes("--refresh")) {
+            reads.push("refresh");
+            return refreshIndex(command);
+          }
+          if (["status", "diff-index"].some((name) => command.args.includes(name))) {
+            reads.push(command.args.includes("core.checkStat=minimal") ? "relaxed" : "full");
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(MountInfoPath, mountInfoPath),
+        );
+        const revalidations = yield* Queue.unbounded<string>();
+        yield* driver.statusRevalidations.pipe(
+          Stream.runForEach((revalidated) => Queue.offer(revalidations, revalidated)),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        return {
+          revalidations,
+          poll: Effect.suspend(() => {
+            reads.length = 0;
+            return driver.statusDetailsLocal(cwd, { provisional: true });
+          }).pipe(Effect.map(() => [...new Set(reads)].sort())),
+          driver,
+          reads,
+        };
+      });
+
+      it.effect(
+        "compares size and mtime while the index refresh runs, then asks for a full read",
+        () =>
+          Effect.gen(function* () {
+            const cwd = yield* makeTmpDir();
+            yield* initRepoWithCommit(cwd);
+            const refreshing = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            const upstream = yield* ChildProcessSpawner.ChildProcessSpawner;
+            const { poll, revalidations } = yield* makeDriveMountDriver(cwd, (command) =>
+              Deferred.succeed(refreshing, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(upstream.spawn(command)),
+              ),
+            );
+
+            const first = yield* poll.pipe(Effect.forkScoped);
+            yield* Deferred.await(refreshing);
+            yield* TestClock.adjust("3 seconds");
+            assert.deepStrictEqual(yield* Fiber.join(first), ["refresh", "relaxed"]);
+            // A poll during the refresh neither waits for it nor starts another.
+            assert.deepStrictEqual(yield* poll, ["relaxed"]);
+
+            yield* Deferred.succeed(release, undefined);
+            assert.equal(yield* Queue.take(revalidations), cwd);
+            assert.deepStrictEqual(yield* poll, ["full"]);
+          }),
+      );
+
+      it.effect("keeps the relaxed checks when the refreshed copy cannot replace the index", () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const fileSystem = yield* FileSystem.FileSystem;
+          // As when Git drops an fsmonitor extension the refresh ran without.
+          const { poll, revalidations } = yield* makeDriveMountDriver(cwd, (command) =>
+            fileSystem
+              .writeFileString(String(command.options.env?.GIT_INDEX_FILE), "smaller")
+              .pipe(Effect.orDie, Effect.as(makeSuccessfulHandle(""))),
+          );
+
+          assert.deepStrictEqual(yield* poll, ["refresh", "relaxed"]);
+          // Another refresh of the same index would be rejected again.
+          assert.deepStrictEqual(yield* poll, ["relaxed"]);
+          assert.equal(yield* Queue.size(revalidations), 0);
+        }),
+      );
+
+      it.effect("refreshes again after a refresh that failed", () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const { poll, revalidations } = yield* makeDriveMountDriver(cwd, () =>
+            Effect.succeed(makeNonRepositoryHandle()),
+          );
+
+          assert.deepStrictEqual(yield* poll, ["refresh", "relaxed"]);
+          assert.deepStrictEqual(yield* poll, ["refresh", "relaxed"]);
+          assert.equal(yield* Queue.size(revalidations), 0);
+        }),
+      );
+
+      it.effect("keeps Git's full checks for a read that guards an action", () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const refreshing = yield* Deferred.make<void>();
+          const upstream = yield* ChildProcessSpawner.ChildProcessSpawner;
+          let refreshes = 0;
+          const { driver, reads } = yield* makeDriveMountDriver(cwd, (command) =>
+            ++refreshes === 1
+              ? Deferred.succeed(refreshing, undefined).pipe(Effect.andThen(Effect.never))
+              : upstream.spawn(command),
+          );
+          const provisional = yield* driver
+            .statusDetailsLocal(cwd, { provisional: true })
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(refreshing);
+          yield* TestClock.adjust("3 seconds");
+          yield* Fiber.join(provisional);
+          reads.length = 0;
+
+          yield* driver.statusDetailsLocal(cwd, { includeNumstat: false });
+
+          assert.deepStrictEqual(reads, ["refresh", "full"]);
+        }),
+      );
+    });
 
     it.effect("keeps the real index's shared index when it saves an index refresh", () =>
       Effect.gen(function* () {

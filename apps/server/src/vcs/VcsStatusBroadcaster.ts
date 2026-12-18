@@ -711,6 +711,26 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // A WSL drive-mount read may have compared size and mtime alone while its index refreshed.
+  // Nothing else re-reads a local-only subscription, so its first snapshot would stay as it is.
+  yield* workflow.statusRevalidations.pipe(
+    Stream.runForEach((rawCwd) =>
+      Effect.gen(function* () {
+        const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
+        if (detailedSubscribers.has(cwd)) yield* refreshLocalStatusCore(cwd);
+        else yield* workflow.invalidateLocalStatus(cwd);
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("VCS status revalidation failed", {
+            cwdLength: rawCwd.length,
+            ...remoteRefreshFailureDiagnostics(cause),
+          }),
+        ),
+      ),
+    ),
+    Effect.forkIn(broadcasterScope),
+  );
+
   const refreshLocalStatus: VcsStatusBroadcaster["Service"]["refreshLocalStatus"] = Effect.fn(
     "VcsStatusBroadcaster.refreshLocalStatus",
   )(function* (rawCwd) {
