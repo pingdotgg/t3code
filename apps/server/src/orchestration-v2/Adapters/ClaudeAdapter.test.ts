@@ -9633,6 +9633,38 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("does not report an auto-armed artifact watcher (monitor_ws) as a subagent", () =>
+    Effect.gen(function* () {
+      const WATCHER = "scg05h6s5";
+      const watcher = {
+        task_id: WATCHER,
+        task_type: "monitor_ws",
+        ambient: true,
+        description:
+          "live updates for artifact https://claude.ai/artifact/abc (auto-armed on publish)",
+      };
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Publish an artifact.");
+      yield* h.claude.emitAll([
+        F.bgTasksChanged([watcher]),
+        F.taskStarted({
+          taskId: WATCHER,
+          taskType: "monitor_ws",
+          ambient: true,
+          description: watcher.description,
+        }),
+        F.result({ result: "Published." }),
+      ]);
+      yield* h.awaitTerminal(1);
+
+      assert.isFalse(
+        h.harness
+          .eventsOf("subagent.updated")
+          .some((e) => e.subagent.nativeTaskRef?.nativeId === WATCHER),
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "takes a forked skill's result from its Skill call rather than the notification (foreground & background)",
     () =>
