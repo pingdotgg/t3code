@@ -258,8 +258,8 @@ function WorkspaceColumns(
   const openNewTask = startNewTask;
   // The cover detail rail needs room for thread tools above the fixed tabs.
   const compose = useWorkspaceCompose();
-  // Animating a detail change during prewarm can leave the columns at their pre-rotation size.
-  // The page a tab opens with should also appear in place on first selection.
+  // A hidden, prewarming tab pushes pages in place: an animated push there can leave the split
+  // columns at their pre-rotation size. Pages it opened with also appear in place once shown.
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [shownPages, setShownPages] = useState({ headerOnly, keys: new Set<string>() });
   if (shownPages.headerOnly !== headerOnly)
