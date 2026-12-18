@@ -1736,6 +1736,12 @@ function FilePreviewPanelContent({
                     ? { path: relativePath, requestId: revealRequestId }
                     : null,
                 );
+                // The local flag resets on remount; settle the stored reveal so the choice sticks.
+                if (pressed && requestedPath !== null && attachment === undefined) {
+                  useRightPanelStore
+                    .getState()
+                    .settleFileReveal(threadRef, requestedPath, revealRequestId);
+                }
               }}
             >
               {rendered ? (
