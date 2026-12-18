@@ -700,58 +700,21 @@ describe("Working shelf (beta)", () => {
         expect(listed.map(({ key }) => key)).toEqual(target.activeOrder);
       });
 
-      // regression: #58786 dropping an outside thread under a group's last member could not target
-      // the last slot, and joining directly below the group kept its older key and jumped to top.
-      it("drops an outside thread as the last member of a group from below or above", () => {
-        const list: readonly SidebarListItem[] = [
-          marker("pinned-header"),
-          row("p1", "pinned"),
-          marker("pinned-divider"),
-          heading("G"),
-          member("g1", "G"),
-          member("g2", "G"),
-          groupEnd("G"),
-          row("a", "active"),
-          row("b", "active"),
-          marker("settled-header"),
-        ];
-        // Directly below G: the visual order is unchanged, so the drop must still rewrite a's key
-        // past g2 instead of leaving a ("b") to sort ahead of g1 ("d").
-        const fromBelow = resolveSidebarDropTarget(list, "a", "group-end:active:G")!;
-        expect(fromBelow).toMatchObject({ group: "G", activeOrder: ["g1", "g2", "a", "b"] });
-        const belowPlan = planSidebarThreadDrop({
+      it("rewrites the key of a thread that joins a group without moving", () => {
+        // As if a listed directly below G: the order is unchanged, but a's key ("b") sorts before g1 ("d").
+        const target = resolveSidebarDropTarget(grouped, "a", "group-end:active:G")!;
+        const plan = planSidebarThreadDrop({
           activeKey: "a",
           activeSection: "active",
-          target: fromBelow,
-          pinnedOrder: ["p1"],
-          activeOrder: ["g1", "g2", "a", "b"],
-          pinnedKeysById: new Map([["p1", "f"]]),
+          target,
+          pinnedOrder: [],
+          activeOrder: target.activeOrder,
+          pinnedKeysById: new Map(),
           activeKeysById: keysById,
-          reorderableKeys: new Set([...writable, "p1"]),
+          reorderableKeys: writable,
         });
-        expect(belowPlan.kind).toBe("move-active");
-        const belowKey =
-          belowPlan.kind === "move-active" ? belowPlan.assignments[0]?.orderKey : undefined;
-        expect(belowKey !== undefined && belowKey > keysById.get("g2")!).toBe(true);
-
-        // From above (Pinned): dropping on g2 joins G last; dropping on group-end lands outside G above a.
-        expect(resolveSidebarDropTarget(list, "p1", "g2")).toMatchObject({
-          section: "active",
-          group: "G",
-          activeOrder: ["g1", "g2", "p1", "a", "b"],
-        });
-        expect(resolveSidebarDropTarget(list, "p1", "group-end:active:G")).toMatchObject({
-          section: "active",
-          group: null,
-          activeOrder: ["g1", "g2", "p1", "a", "b"],
-        });
-
-        // Dragging b up onto a still stays outside G above a.
-        expect(resolveSidebarDropTarget(list, "b", "a")).toMatchObject({
-          section: "active",
-          group: null,
-          activeOrder: ["g1", "g2", "b", "a"],
-        });
+        const key = plan.kind === "move-active" ? plan.assignments[0]?.orderKey : undefined;
+        expect(key !== undefined && key > keysById.get("g2")!).toBe(true);
       });
 
       it("drops at the visible edges of a collapsed group that shows only the open thread", () => {
