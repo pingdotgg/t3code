@@ -1235,6 +1235,46 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-moved-copy-keys"));
 
+  // A listed copy whose continuation is missing from the destination's loaded shell continues as
+  // an archived, deleted or older settled thread, none of which waits in Active. The copy's own
+  // override is the only settle state it carries, so an explicit one still wins.
+  let previousSettledCopyKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
+  const settledCopyKeysAtom = Atom.make((get) => {
+    const next = new Set<string>();
+    const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
+    for (const environmentId of enabled) {
+      for (const thread of get(environmentThreadsAtom(environmentId))) {
+        const handoff = thread.handoff;
+        if (
+          handoff?.state === "departed" &&
+          thread.settledOverride === null &&
+          enabled.has(handoff.environmentId) &&
+          get(input.snapshotAtom(handoff.environmentId)) !== null &&
+          !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId)
+        ) {
+          next.add(threadKey({ environmentId, threadId: thread.id }));
+        }
+      }
+    }
+    if (
+      next.size === previousSettledCopyKeys.size &&
+      [...next].every((key) => previousSettledCopyKeys.has(key))
+    ) {
+      return previousSettledCopyKeys;
+    }
+    previousSettledCopyKeys = next;
+    return next;
+  }).pipe(Atom.withLabel("environment-settled-copy-keys"));
+  const settledCopies = new WeakMap<EnvironmentThreadShell, EnvironmentThreadShell>();
+  const asSettledCopy = (thread: EnvironmentThreadShell): EnvironmentThreadShell => {
+    let copy = settledCopies.get(thread);
+    if (copy === undefined) {
+      copy = { ...thread, settledOverride: "settled" };
+      settledCopies.set(thread, copy);
+    }
+    return copy;
+  };
+
   const anyEnvironmentHidingAtom = Atom.make((get) =>
     Array.from(enabledEnvironmentIds(get(input.catalogValueAtom))).some(
       (environmentId) => get(input.hiddenThreadTagsAtom(environmentId)) !== null,
@@ -1249,10 +1289,12 @@ export function createEnvironmentThreadShellAtoms(input: {
     const threads = get(threadShellsAtom);
     const hidden = get(hiddenThreadKeysAtom);
     const movedCopies = get(movedCopyKeysAtom);
-    if (hidden.size === 0 && movedCopies.size === 0) return threads;
-    return threads.filter((thread) => {
+    const settledCopyKeys = get(settledCopyKeysAtom);
+    if (hidden.size === 0 && movedCopies.size === 0 && settledCopyKeys.size === 0) return threads;
+    return threads.flatMap((thread) => {
       const key = shellKey(thread);
-      return !hidden.has(key) && !movedCopies.has(key);
+      if (hidden.has(key) || movedCopies.has(key)) return [];
+      return [settledCopyKeys.has(key) ? asSettledCopy(thread) : thread];
     });
   }).pipe(
     Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
@@ -1300,6 +1342,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     const underParent = get(delegatedUnderParentAtom);
     const hidden = get(hiddenThreadKeysAtom);
     const liveDestinationCopies = get(movedCopyKeysAtom);
+    const settledCopyKeys = get(settledCopyKeysAtom);
     const remote = get(remoteWorkAtom);
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const subagentRequests = get(pendingSubagentRequestsAtom(environmentId));
@@ -1314,7 +1357,19 @@ export function createEnvironmentThreadShellAtoms(input: {
         ) {
           continue;
         }
-        next.push(scopedThread(environmentId, thread, subagentRequests, connectionPhase, remote));
+        const scoped = scopedThread(
+          environmentId,
+          thread,
+          subagentRequests,
+          connectionPhase,
+          remote,
+        );
+        next.push(
+          settledCopyKeys.size > 0 &&
+            settledCopyKeys.has(threadKey({ environmentId, threadId: thread.id }))
+            ? asSettledCopy(scoped)
+            : scoped,
+        );
       }
     }
     const movedCopies = movedThreadCopyKeys(next);
