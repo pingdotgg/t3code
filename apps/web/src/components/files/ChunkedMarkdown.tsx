@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
@@ -25,6 +25,8 @@ import {
 } from "~/markdown-links";
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
+import { MarkdownSelectionActions } from "./MarkdownSelectionActions";
+import type { ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
@@ -443,6 +445,8 @@ function useSelectedRowIndices(container: HTMLElement | null) {
 
 /** Renders Markdown pieces in a virtualized list; task offsets are file offsets. */
 export function ChunkedMarkdown(props: {
+  readonly onQuoteSelection?: ((selection: ReadOnlySourceQuoteSelection) => void) | undefined;
+  readonly projectId?: ProjectId | undefined;
   readonly chunks: readonly MarkdownChunk[];
   /** Link definitions from the whole file, so references resolve across pieces. */
   readonly definitions: string;
@@ -759,6 +763,16 @@ export function ChunkedMarkdown(props: {
       }
     >
       {list}
+      {props.onQuoteSelection && !props.loading && (
+        <MarkdownSelectionActions
+          key={positionKey}
+          container={container}
+          chunks={chunks}
+          environmentId={props.threadRef.environmentId}
+          projectId={props.projectId}
+          onQuoteSelection={props.onQuoteSelection}
+        />
+      )}
     </RenderedMarkdownFind>
   );
 }

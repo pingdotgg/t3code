@@ -1410,6 +1410,8 @@ function EditableFileSurface({
 
 function RenderedMarkdownSurface({
   environmentId,
+  projectId,
+  onQuoteSelection,
   cwd,
   relativePath,
   contents,
@@ -1429,6 +1431,7 @@ function RenderedMarkdownSurface({
 > & {
   threadRef: ScopedThreadRef;
   readOnly: boolean;
+  onQuoteSelection: (selection: ReadOnlySourceQuoteSelection) => void;
   workspaceMutationId: string | null;
 }) {
   const saveTarget = { environmentId, cwd, relativePath };
@@ -1453,6 +1456,8 @@ function RenderedMarkdownSurface({
       threadRef={threadRef}
       workspaceMutationId={workspaceMutationId}
       onTaskListChange={onTaskListChange}
+      projectId={projectId}
+      onQuoteSelection={onQuoteSelection}
     />
   );
 }
@@ -1534,7 +1539,7 @@ function FilePreviewPanelContent({
         filePath,
         startLine: selection.startLine,
         endLine: selection.endLine,
-        text: "",
+        text: selection.comment ?? "",
         contents: selection.contents,
       }),
     );
@@ -2206,6 +2211,8 @@ function FilePreviewPanelContent({
             ) : isMarkdown && renderMarkdown ? (
               <RenderedMarkdownSurface
                 key={relativePath}
+                projectId={projectId}
+                onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
                 environmentId={environmentId}
                 cwd={cwd}
                 relativePath={relativePath}
