@@ -158,6 +158,17 @@ describe("billable native turn usage", () => {
     expect(claudeModelLedger({})).toBeUndefined();
   });
 
+  it("does not report a complete turn when the steered segment lacks output usage", () => {
+    expect(
+      normalizeClaudeTurnTokenUsage(
+        { subtype: "success", usage: { input_tokens: 5, output_tokens: 3 } },
+        false,
+        "completed",
+        [{ input_tokens: 4 }],
+      ),
+    ).toMatchObject({ usageStatus: "partial", inputTokens: 9, outputTokens: 3 });
+  });
+
   it("adds Claude steering segments to the final measured result once", () => {
     expect(
       normalizeClaudeTurnTokenUsage(

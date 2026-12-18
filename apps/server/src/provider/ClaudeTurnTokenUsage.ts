@@ -232,14 +232,19 @@ export function normalizeClaudeTurnTokenUsage(
   if (
     terminalStatus === "completed" &&
     result?.subtype === "success" &&
-    finiteNonNegativeInteger(finalUsage?.input_tokens) !== undefined &&
-    finiteNonNegativeInteger(finalUsage?.output_tokens) !== undefined &&
     inputTokens !== undefined &&
     rawOutputTokens !== undefined &&
-    BILLED_USAGE_FIELDS.every(
-      (field) =>
-        finalUsage?.[field] == null || finiteNonNegativeInteger(finalUsage[field]) !== undefined,
-    )
+    [finalUsage, ...earlierSegmentUsage].every((segment) => {
+      const counts = segment as Record<string, unknown> | undefined;
+      return (
+        finiteNonNegativeInteger(counts?.input_tokens) !== undefined &&
+        finiteNonNegativeInteger(counts?.output_tokens) !== undefined &&
+        BILLED_USAGE_FIELDS.every(
+          (field) =>
+            counts?.[field] == null || finiteNonNegativeInteger(counts[field]) !== undefined,
+        )
+      );
+    })
   ) {
     return {
       ...commonUsage,
