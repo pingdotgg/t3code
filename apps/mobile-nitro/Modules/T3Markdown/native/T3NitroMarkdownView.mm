@@ -20,6 +20,7 @@
 #import "ENRMVisibleArea.h"
 #import "EditMenuUtils.h"
 #import "EnrichedMarkdownInternalText.h"
+#import "LastElementUtils.h"
 #import "LinkTapUtils.h"
 #import "MarkdownASTNode.h"
 #import "MarkdownExtractor.h"
@@ -589,6 +590,38 @@ static void T3BindTextTapRecognizer(EnrichedMarkdownInternalText *view, id targe
     tap.name = T3TextTapRecognizerName;
     [view.textView addGestureRecognizer:tap];
   }
+}
+
+// TextKit 1 can keep a stale narrow-width height in NSLayoutManager's cached container usedRect
+// when a UITextView with inline attachments widens after a layout refresh. Clamp to the last laid
+// line fragment's bottom so widened markdown segments do not leave blank space below their text.
+static CGFloat T3MeasureTextSegmentHeight(EnrichedMarkdownInternalText *text, CGFloat width, StyleConfig *config)
+{
+  CGSize size = [text measureSize:width];
+  UITextView *textView = text.textView;
+  NSLayoutManager *layoutManager = textView.layoutManager;
+  NSTextContainer *textContainer = textView.textContainer;
+  if (layoutManager == nil || textContainer == nil) {
+    return size.height;
+  }
+  NSRange laidGlyphs = [layoutManager glyphRangeForTextContainer:textContainer];
+  if (laidGlyphs.length == 0) {
+    return size.height;
+  }
+  CGRect lastLine = [layoutManager lineFragmentRectForGlyphAtIndex:NSMaxRange(laidGlyphs) - 1 effectiveRange:NULL];
+  if (CGRectIsEmpty(lastLine)) {
+    return size.height;
+  }
+  CGFloat laidHeight = CGRectGetMaxY(lastLine);
+  if (isLastElementCodeBlock(layoutManager.textStorage)) {
+    laidHeight += [config codeBlockPadding];
+  }
+  if (text.allowTrailingMargin && text.lastElementMarginBottom > 0) {
+    laidHeight += text.lastElementMarginBottom;
+  }
+  CGFloat scale = UIScreen.mainScreen.scale;
+  laidHeight = ceil(laidHeight * scale) / scale;
+  return MIN(size.height, laidHeight);
 }
 
 static void T3SyncTextSegmentViewport(EnrichedMarkdownInternalText *text, ENRMVisibleArea *area, BOOL forceLayout,
@@ -1797,8 +1830,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
       EnrichedMarkdownInternalText *text = (EnrichedMarkdownInternalText *)segment;
       text.allowTrailingMargin = addBottomMargin;
-      CGSize size = [text measureSize:width];
-      height = size.height;
+      height = T3MeasureTextSegmentHeight(text, width, _config);
     } else if ([segment isKindOfClass:[TableContainerView class]]) {
       y += _config.tableMarginTop;
       height = [(TableContainerView *)segment measureHeight:width];
