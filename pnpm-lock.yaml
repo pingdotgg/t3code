@@ -433,7 +433,7 @@ pnpmfileChecksum: sha256-G0L7+qfid3Wo9BlLIlMyF/+fqBnAnqHKSe0HlWAtlg8=
 
 patchedDependencies:
   '@alchemy.run/test@2.0.0-beta.88': 29c0539ea71d9cc372f0b16558640599beb9bc609605feb2a493da268d72713e
-  '@clerk/expo-native-components@1.1.3': a9b5006674a044e9d5007b0100de6e6cb32a61589b6e564974afa759cca092df
+  '@clerk/expo-native-components@1.1.3': 27cd15ed7003630c861e04c5fe69380b211a501a3306fc9dec69d0d1ad0692e6
   '@cursor/sdk@1.5.5': 555fbe36fdc91b00f3d97ea9b4815b4b72a60a627e5d338c001ebdf6d2b872f9
   '@effect/platform-node-shared@4.2.0': 393050df0c8016bd28dd54bd330bd658ad48bc1a7b0fc25c007d772fc430f987
   '@effect/vitest@4.2.0': ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0
@@ -458,6 +458,8 @@ patchedDependencies:
   expo-camera@58.0.14: 1764985677bc2215652889506d6505cfed4b3d83b706ce69456cf9865c261c1b
   expo-modules-core@58.1.0: 664c5922b030643a22ce05bb70f7b24565a100a9fdb3881f8693affbe0ba3d99
   expo-network@58.0.5: 159c2d760d1cd5102e95df51c20600111e7a72096ef0daea8215d50cae48bd98
+  expo-paste-input@0.2.2: 77cbef8f3f915de4f956373375686fb31a7735716dd2e49beac13a121d2c2051
+  expo-quick-actions@6.0.2: b9e5cdad7f17494917a2b7abe75f92c62433d5d3f99427a3482ce801ffa0c880
   expo-sharing@58.0.23: e886a75e866008d250bcbab91b8e7ea430a47fd53fbcb9acfec9d6fb47bc4728
   expo-video@58.0.14: d0bd281ebef17c69ab0bb15248c0ade62ef524b9b87ad1cc29bc62085a6bd6a5
   expo-widgets@58.0.29: 0a40438807232976d995357bfe457613d93157e824738fe7d4b4d50139768b92
@@ -643,10 +645,10 @@ importers:
     dependencies:
       '@clerk/expo':
         specifier: 4.18.8
-        version: 4.18.8(f3824595654b0f790445c44335cacd65)
+        version: 4.18.8(d755cf342f5e530f0d1270fc92e66e9b)
       '@clerk/expo-native-components':
         specifier: 1.1.3
-        version: 1.1.3(patch_hash=a9b5006674a044e9d5007b0100de6e6cb32a61589b6e564974afa759cca092df)(12503aa6a87574a36af5c410483c6fdb)
+        version: 1.1.3(patch_hash=27cd15ed7003630c861e04c5fe69380b211a501a3306fc9dec69d0d1ad0692e6)(12503aa6a87574a36af5c410483c6fdb)
       '@effect/atom-react':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(react@19.3.0)(scheduler@0.28.0)
@@ -811,10 +813,10 @@ importers:
         version: 58.0.19(7bd34c5e10589708de72dd30b4d55bee)
       expo-paste-input:
         specifier: ^0.2.2
-        version: 0.2.2(12503aa6a87574a36af5c410483c6fdb)
+        version: 0.2.2(patch_hash=77cbef8f3f915de4f956373375686fb31a7735716dd2e49beac13a121d2c2051)(12503aa6a87574a36af5c410483c6fdb)
       expo-quick-actions:
         specifier: ^6.0.2
-        version: 6.0.2(295eb3a88785ced637964e88999aa005)
+        version: 6.0.2(patch_hash=b9e5cdad7f17494917a2b7abe75f92c62433d5d3f99427a3482ce801ffa0c880)(295eb3a88785ced637964e88999aa005)
       expo-secure-store:
         specifier: ~58.0.3
         version: 58.0.3(861052346dfdd1a6f487b21362f64eab)
@@ -16496,7 +16498,7 @@ snapshots:
       electron-store: 8.2.0
       react-dom: 19.3.0(react@19.3.0)
 
-  '@clerk/expo-native-components@1.1.3(patch_hash=a9b5006674a044e9d5007b0100de6e6cb32a61589b6e564974afa759cca092df)(12503aa6a87574a36af5c410483c6fdb)':
+  '@clerk/expo-native-components@1.1.3(patch_hash=27cd15ed7003630c861e04c5fe69380b211a501a3306fc9dec69d0d1ad0692e6)(12503aa6a87574a36af5c410483c6fdb)':
     dependencies:
       expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
       react: 19.3.0
@@ -16510,7 +16512,7 @@ snapshots:
       - react-native-webview
       - react-native-worklets
 
-  '@clerk/expo@4.18.8(f3824595654b0f790445c44335cacd65)':
+  '@clerk/expo@4.18.8(d755cf342f5e530f0d1270fc92e66e9b)':
     dependencies:
       '@clerk/clerk-js': 6.50.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@clerk/react': 6.22.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -16521,7 +16523,7 @@ snapshots:
       react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
       react-native-url-polyfill: 4.0.0(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))
     optionalDependencies:
-      '@clerk/expo-native-components': 1.1.3(patch_hash=a9b5006674a044e9d5007b0100de6e6cb32a61589b6e564974afa759cca092df)(12503aa6a87574a36af5c410483c6fdb)
+      '@clerk/expo-native-components': 1.1.3(patch_hash=27cd15ed7003630c861e04c5fe69380b211a501a3306fc9dec69d0d1ad0692e6)(12503aa6a87574a36af5c410483c6fdb)
       expo-application: 58.1.2(861052346dfdd1a6f487b21362f64eab)
       expo-auth-session: 58.0.19(a401faf132b2fb4e7c6444596cf5bc03)
       expo-constants: 58.0.16(295eb3a88785ced637964e88999aa005)
@@ -23266,7 +23268,7 @@ snapshots:
       - react-native-webview
       - react-native-worklets
 
-  expo-paste-input@0.2.2(12503aa6a87574a36af5c410483c6fdb):
+  expo-paste-input@0.2.2(patch_hash=77cbef8f3f915de4f956373375686fb31a7735716dd2e49beac13a121d2c2051)(12503aa6a87574a36af5c410483c6fdb):
     dependencies:
       expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
       react: 19.3.0
@@ -23280,7 +23282,7 @@ snapshots:
       - react-native-webview
       - react-native-worklets
 
-  expo-quick-actions@6.0.2(295eb3a88785ced637964e88999aa005):
+  expo-quick-actions@6.0.2(patch_hash=b9e5cdad7f17494917a2b7abe75f92c62433d5d3f99427a3482ce801ffa0c880)(295eb3a88785ced637964e88999aa005):
     dependencies:
       '@expo/image-utils': 0.8.14(supports-color@8.1.1)(typescript@6.0.3)
       expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
