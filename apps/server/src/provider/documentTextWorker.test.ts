@@ -637,3 +637,26 @@ it("omits picture file names saved as descriptions from ODP text", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps raised and lowered digits in RTF attachments", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-rtf-scripts-"));
+  try {
+    const basic = NodePath.join(folder, "raised-and-lowered.rtf");
+    await NodeFSP.writeFile(
+      basic,
+      String.raw`{\rtf1\ansi Area 10{\super 6} m, Ca{\super 2+}, H{\sub 2}O, x{\super n-1} and 10{\up6 -3}; E = mc\super 2\nosupersub  exactly\par}`,
+    );
+    expect(await extractDocumentText(basic, ".rtf")).toBe(
+      "Area 10⁶ m, Ca²⁺, H₂O, xn-1 and 10⁻³; E = mc² exactly",
+    );
+
+    const libreOffice = NodePath.join(folder, "libreoffice-raised-and-lowered.rtf");
+    await NodeFSP.writeFile(
+      libreOffice,
+      "{\\rtf1\\ansi Ca}{\\cs22\\super\r\n2+}{\r\n and H}{\\cs23\\sub\r\n2}{\r\nO, x}{\\cs22\\super\r\nn-1}\r\n\\par }",
+    );
+    expect(await extractDocumentText(libreOffice, ".rtf")).toBe("Ca²⁺ and H₂O, xn-1");
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
