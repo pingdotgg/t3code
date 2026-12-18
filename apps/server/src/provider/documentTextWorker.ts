@@ -1214,7 +1214,8 @@ function xml(
     ) {
       const value = node.children.join("");
       const number = value.trim();
-      if (/^(?:[+−-]?\d+|[+−-])$/u.test(number))
+      // A sign can follow the digits, as in Ca²⁺.
+      if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
         node.children = [value.replace(number, scriptNumber(number, parent.wordScript))];
     }
     if (extension === ".pptx" && parent.name === "r") {
@@ -1239,7 +1240,7 @@ function xml(
       ) {
         const value = node.children.join("");
         if (/^[+−-]$/u.test(value)) parent.pptxScriptSign = node;
-        else if (/^[+−-]?\d+$/u.test(value)) {
+        else if (/^[+−-]?\d+[+−-]?$/u.test(value)) {
           // Preserve the printed digits without guessing whether this is a power or a note.
           node.children = [scriptNumber(value, parent.pptxScript)];
           // A formatting change can split the shifted sign and digits into adjacent runs.
@@ -1581,7 +1582,7 @@ function xml(
     if (node.odfSpanHidden) return;
     // Keep raised and lowered numbers distinct from adjacent digits without interpreting them as powers.
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
-    if (node.odfScript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+|[+−-])$/.test(value))
+    if (node.odfScript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+[+−-]?|[+−-])$/.test(value))
       value = scriptNumber(value, node.odfScript);
     // XHTML can place the sign on either side of the digits, as in 10⁻³ and Ca²⁺.
     if (node.epubScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value))
