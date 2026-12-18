@@ -576,8 +576,15 @@ const readRawLinesForMatches = Effect.fn("WorkspaceSearchIndex.readRawLinesForMa
       try {
         const handle = await NodeFSP.open(path.join(cwd, relativePath), "r");
         try {
+          let windowStart = 0;
+          let windowSize = 0;
           for (const match of fileMatches) {
-            let read = 0;
+            const offset = match.byteOffset - windowStart;
+            const cached =
+              offset >= 0 && offset < windowSize ? buffer.subarray(offset, windowSize) : undefined;
+            // A partial trailing line still needs its own full preview.
+            const reused = cached?.includes(0x0a) ? cached : undefined;
+            let read = reused ? buffer.length : 0;
             while (read < buffer.length && !signal.aborted) {
               const { bytesRead } = await handle.read(
                 buffer,
@@ -589,7 +596,11 @@ const readRawLinesForMatches = Effect.fn("WorkspaceSearchIndex.readRawLinesForMa
               read += bytesRead;
             }
             if (signal.aborted) break;
-            const slice = buffer.subarray(0, read);
+            if (!reused) {
+              windowStart = match.byteOffset;
+              windowSize = read;
+            }
+            const slice = reused ?? buffer.subarray(0, read);
             const lf = slice.indexOf(0x0a);
             const atLineEnd = lf !== -1 || read < buffer.length;
             let raw = lf === -1 ? slice : slice.subarray(0, lf);
