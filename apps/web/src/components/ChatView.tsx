@@ -4469,8 +4469,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
                                 readPromptHistory={readPromptHistoryStable}
                                 forceExpandedOnMobile={
-                                  parentPanel?.alwaysExpandedComposer === true ||
-                                  (forceExpandedMobileComposer && isDraftHeroState)
+                                  forceExpandedMobileComposer && isDraftHeroState
                                 }
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null

@@ -1,18 +1,17 @@
 import type {
   FloatingBotGlassFrame,
+  FloatingBotGlassRect,
+  FloatingBotInteractiveRect,
   KeybindingShortcut,
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 
-export const FLOATING_BOT_PANEL_HEIGHT = 640;
-export const FLOATING_BOT_CARD_WIDTH = 456;
-export const FLOATING_BOT_CARD_INSET_X = 20;
-export const FLOATING_BOT_CARD_BOTTOM_INSET = 24;
-export const FLOATING_BOT_SHEET_HEIGHT = 580;
-const FLOATING_BOT_HEADER_HEIGHT = 44;
-const FLOATING_BOT_MIN_PILL_HEIGHT = 156;
-const FLOATING_BOT_MAX_PILL_HEIGHT = 256;
-export const FLOATING_BOT_DEFAULT_PILL_HEIGHT = 168;
+import { effectiveShortcutsForCommand } from "../keybindings";
+
+export const FLOATING_BOT_PANEL_WIDTH = 404;
+export const FLOATING_BOT_COMPACT_PANEL_HEIGHT = 348;
+export const FLOATING_BOT_EXPANDED_PANEL_HEIGHT = 584;
+export const FLOATING_BOT_FADE_TOP_PX = 24;
 
 export interface SpringState {
   x: number;
@@ -64,86 +63,123 @@ export function stepSpring(
   return settled;
 }
 
-export interface FloatingBotVisuals {
-  readonly topClip: number;
-  readonly visibleHeight: number;
+export interface FloatingBotOpenVisuals {
   readonly translateY: number;
   readonly scale: number;
   readonly opacity: number;
+}
+
+export function computeFloatingBotOpenVisuals(
+  open: number,
+  reducedMotion: boolean,
+): FloatingBotOpenVisuals {
+  const clamped = Math.max(0, Math.min(1.06, open));
+  const opacity = Math.max(0, Math.min(1, clamped));
+  return {
+    translateY: reducedMotion ? 0 : (1 - clamped) * 18,
+    scale: reducedMotion ? 1 : 0.94 + 0.06 * clamped,
+    opacity,
+  };
+}
+
+export interface FloatingBotMeasuredElement {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
   readonly cornerRadius: number;
-  readonly pillHeaderOpacity: number;
-  readonly sheetHeaderOpacity: number;
-  readonly chevronRotationDeg: number;
-  readonly timelineOpacity: number;
-  readonly timelineTopClip: number;
-  readonly nativeFrame: FloatingBotGlassFrame;
+  readonly opacity?: number;
+  readonly role: "header" | "bubble" | "pending" | "composer";
 }
 
-export function clampFloatingBotPillHeight(composerOverlayHeight: number): number {
-  return Math.round(
-    Math.min(
-      FLOATING_BOT_MAX_PILL_HEIGHT,
-      Math.max(
-        FLOATING_BOT_MIN_PILL_HEIGHT,
-        composerOverlayHeight + FLOATING_BOT_HEADER_HEIGHT + 6,
-      ),
-    ),
-  );
+export interface FloatingBotScrollClip {
+  readonly top: number;
+  readonly bottom: number;
+  readonly fadeTopActive: boolean;
 }
 
-export function computeFloatingBotVisuals(input: {
-  readonly open: number;
-  readonly morph: number;
-  readonly pillHeight: number;
-  readonly sheetHeight?: number;
-  readonly panelHeight?: number;
+const MAX_FLOATING_BOT_GLASS_RECTS = 40;
+
+export function buildFloatingBotGlassFrame(input: {
+  readonly elements: ReadonlyArray<FloatingBotMeasuredElement>;
+  readonly scrollClip: FloatingBotScrollClip | null;
+  readonly openOpacity: number;
   readonly isDark: boolean;
-  readonly reducedMotion: boolean;
-}): FloatingBotVisuals {
-  const sheetHeight = input.sheetHeight ?? FLOATING_BOT_SHEET_HEIGHT;
-  const panelHeight = input.panelHeight ?? FLOATING_BOT_PANEL_HEIGHT;
-  const open = Math.max(0, Math.min(1.06, input.open));
-  const morph = Math.max(0, Math.min(1.04, input.morph));
-  const clampedOpen = Math.max(0, Math.min(1, open));
-  const clampedMorph = Math.max(0, Math.min(1, morph));
+}): FloatingBotGlassFrame {
+  const openOpacity = Math.max(0, Math.min(1, input.openOpacity));
+  if (openOpacity <= 0.005) {
+    return { rects: [], interactiveRect: null, isDark: input.isDark };
+  }
 
-  const visibleHeight = Math.min(
-    sheetHeight,
-    Math.max(input.pillHeight, input.pillHeight + (sheetHeight - input.pillHeight) * morph),
-  );
-  const topClip = Math.max(0, sheetHeight - visibleHeight);
-  const cornerRadius = 26 - 6 * clampedMorph;
-  const translateY = input.reducedMotion ? 0 : (1 - open) * 28;
-  const scale = input.reducedMotion ? 1 : 0.92 + 0.08 * open;
-  const opacity = clampedOpen;
+  // Prioritize fixed chrome (header, composer, pending cards) ahead of scrolling bubbles,
+  // and keep bubbles newest-to-oldest so dense expanded threads never lose composer glass.
+  const chromeRects: FloatingBotGlassRect[] = [];
+  const bubbleRects: FloatingBotGlassRect[] = [];
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
 
-  const sheetBottom = panelHeight - FLOATING_BOT_CARD_BOTTOM_INSET;
-  const scaledWidth = FLOATING_BOT_CARD_WIDTH * scale;
-  const scaledHeight = visibleHeight * scale;
-  const nativeX = FLOATING_BOT_CARD_INSET_X + (FLOATING_BOT_CARD_WIDTH - scaledWidth) / 2;
-  const nativeY = sheetBottom + translateY - scaledHeight;
+  for (const el of input.elements) {
+    if (el.width <= 0.5 || el.height <= 0.5) continue;
+    let top = el.y;
+    let bottom = el.y + el.height;
+    let elementOpacity = el.opacity ?? 1;
+
+    if (el.role === "bubble" && input.scrollClip !== null) {
+      top = Math.max(top, input.scrollClip.top);
+      bottom = Math.min(bottom, input.scrollClip.bottom);
+      const visibleHeight = bottom - top;
+      if (visibleHeight < 4) continue;
+      if (input.scrollClip.fadeTopActive) {
+        const distIntoFade = bottom - input.scrollClip.top;
+        if (distIntoFade < FLOATING_BOT_FADE_TOP_PX) {
+          elementOpacity *= Math.max(0, distIntoFade / FLOATING_BOT_FADE_TOP_PX);
+        }
+      }
+    }
+
+    const finalHeight = bottom - top;
+    const finalOpacity = Math.max(0, Math.min(1, elementOpacity * openOpacity));
+    if (finalHeight < 2 || finalOpacity <= 0.005) continue;
+
+    const glassRect: FloatingBotGlassRect = {
+      x: el.x,
+      y: top,
+      width: el.width,
+      height: finalHeight,
+      cornerRadius: el.cornerRadius,
+      opacity: finalOpacity,
+    };
+
+    if (el.role === "bubble") {
+      bubbleRects.push(glassRect);
+    } else {
+      chromeRects.push(glassRect);
+    }
+
+    // Exclude the top floating header pill from the lower interactive envelope so empty air
+    // between the header pill and a short 1-2 bubble chat remains click-through to apps behind.
+    if (el.role !== "header") {
+      if (el.x < minX) minX = el.x;
+      if (top < minY) minY = top;
+      if (el.x + el.width > maxX) maxX = el.x + el.width;
+      if (bottom > maxY) maxY = bottom;
+    }
+  }
+
+  bubbleRects.reverse();
+  const rects = [...chromeRects, ...bubbleRects].slice(0, MAX_FLOATING_BOT_GLASS_RECTS);
+
+  const interactiveRect: FloatingBotInteractiveRect | null =
+    Number.isFinite(minX) && maxX > minX && maxY > minY
+      ? { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+      : null;
 
   return {
-    topClip,
-    visibleHeight,
-    translateY,
-    scale,
-    opacity,
-    cornerRadius,
-    pillHeaderOpacity: Math.max(0, Math.min(1, 1 - clampedMorph * 2.1)),
-    sheetHeaderOpacity: Math.max(0, Math.min(1, (clampedMorph - 0.22) * 1.9)),
-    chevronRotationDeg: clampedMorph * 180,
-    timelineOpacity: Math.max(0, Math.min(1, (clampedMorph - 0.08) * 1.45)),
-    timelineTopClip: topClip,
-    nativeFrame: {
-      x: nativeX,
-      y: nativeY,
-      width: scaledWidth,
-      height: scaledHeight,
-      cornerRadius: cornerRadius * scale,
-      opacity,
-      isDark: input.isDark,
-    },
+    rects,
+    interactiveRect,
+    isDark: input.isDark,
   };
 }
 
@@ -183,7 +219,12 @@ function shortcutToElectronAccelerator(shortcut: KeybindingShortcut): string | n
 export function botToggleAcceleratorFromKeybindings(
   keybindings: ResolvedKeybindingsConfig,
 ): string | null {
-  const rule = keybindings.findLast((entry) => entry.command === "bot.toggle");
-  if (rule === undefined) return "Alt+`";
-  return shortcutToElectronAccelerator(rule.shortcut);
+  if (keybindings.length === 0) return "Alt+`";
+  const effective = effectiveShortcutsForCommand(keybindings, "bot.toggle");
+  if (effective.length === 0) {
+    // Explicit unbind (`when: "false"`) or shadowed rule unregisters the global shortcut;
+    // older servers lacking any `bot.toggle` rule keep the default Alt+`.
+    return keybindings.some((entry) => entry.command === "bot.toggle") ? null : "Alt+`";
+  }
+  return shortcutToElectronAccelerator(effective[0]!);
 }

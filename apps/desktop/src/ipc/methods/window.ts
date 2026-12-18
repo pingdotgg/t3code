@@ -677,6 +677,15 @@ export const hideFloatingBot = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const resizeFloatingBot = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.RESIZE_FLOATING_BOT_CHANNEL,
+  payload: Schema.Number,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.resizeFloatingBot")(function* (height) {
+    yield* (yield* DesktopWindow.DesktopWindow).resizeFloatingBot(height);
+  }),
+});
+
 export const setFloatingBotShortcut = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.SET_FLOATING_BOT_SHORTCUT_CHANNEL,
   payload: Schema.NullOr(Schema.String),

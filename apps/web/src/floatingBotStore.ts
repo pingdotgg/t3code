@@ -2,6 +2,10 @@ import type { FloatingBotNativeGlassKind } from "@t3tools/contracts";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
+import {
+  FLOATING_BOT_COMPACT_PANEL_HEIGHT,
+  FLOATING_BOT_EXPANDED_PANEL_HEIGHT,
+} from "./lib/floatingBotSpring";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { botTargetAtom } from "./state/bot";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
@@ -11,12 +15,12 @@ export interface FloatingBotSurface {
   readonly window: Window;
   readonly root: HTMLElement;
   readonly popups: HTMLElement;
-  readonly ChatView: typeof import("./components/ChatView").default;
   readonly stopMirroringStyles: () => void;
 }
 
 interface FloatingBotState {
   readonly open: boolean;
+  readonly mounted: boolean;
   readonly expanded: boolean;
   readonly pinned: boolean;
   readonly nativeGlassKind: FloatingBotNativeGlassKind;
@@ -25,6 +29,7 @@ interface FloatingBotState {
 
 export const useFloatingBotStore = create<FloatingBotState>(() => ({
   open: false,
+  mounted: false,
   expanded: false,
   pinned: false,
   nativeGlassKind: "none",
@@ -32,7 +37,18 @@ export const useFloatingBotStore = create<FloatingBotState>(() => ({
 }));
 
 let openedSurfaces = 0;
+let openGeneration = 0;
 let warmingPromise: Promise<FloatingBotSurface | null> | null = null;
+
+/** The floating bot window if it currently owns keyboard focus. */
+export function focusedFloatingBotWindow(): Window | undefined {
+  const win = useFloatingBotStore.getState().surface?.window;
+  return win !== undefined && !win.closed && win.document.hasFocus() ? win : undefined;
+}
+
+function panelHeightForExpanded(expanded: boolean): number {
+  return expanded ? FLOATING_BOT_EXPANDED_PANEL_HEIGHT : FLOATING_BOT_COMPACT_PANEL_HEIGHT;
+}
 
 function mirrorFloatingBotStyles(child: Document): () => void {
   const copies = new Map<Node, Node>();
@@ -115,7 +131,7 @@ function waitForStylesLoaded(child: Document): Promise<unknown> {
   );
 }
 
-/** Pre-warms the single hidden NSPanel window so Alt+` opens with zero cold-start latency. */
+/** Pre-warms the lightweight hidden NSPanel portal without loading the full ChatView bundle. */
 export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
   const existing = useFloatingBotStore.getState().surface;
   if (existing !== null && !existing.window.closed) {
@@ -138,15 +154,11 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
     const closed = new Promise<"closed">((resolve) => {
       child.addEventListener("pagehide", () => resolve("closed"), { once: true });
     });
-    const ready = await Promise.race([
-      Promise.all([import("./components/threadPopoutChat"), waitForStylesLoaded(child.document)]),
-      closed,
-    ]);
+    const ready = await Promise.race([waitForStylesLoaded(child.document), closed]);
     if (ready === "closed" || child.closed) {
       stopMirroringStyles();
       return null;
     }
-    ready[0].ensurePierreIconSprite(child.document);
     const root = createContainer(child.document);
     const popups = createContainer(child.document);
     const surface: FloatingBotSurface = {
@@ -154,13 +166,18 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
       window: child,
       root,
       popups,
-      ChatView: ready[0].ChatView,
       stopMirroringStyles,
     };
     child.addEventListener("pagehide", () => {
       if (useFloatingBotStore.getState().surface === surface) {
+        openGeneration += 1;
         surface.stopMirroringStyles();
-        useFloatingBotStore.setState({ surface: null, open: false });
+        useFloatingBotStore.setState({
+          surface: null,
+          open: false,
+          mounted: false,
+          nativeGlassKind: "none",
+        });
       }
     });
     useFloatingBotStore.setState({ surface });
@@ -176,30 +193,32 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
 export async function openFloatingBot(options?: { readonly expanded?: boolean }): Promise<boolean> {
   const target = appAtomRegistry.get(botTargetAtom);
   if (target === null) return false;
-  const nextExpanded = options?.expanded ?? false;
+  const nextExpanded = options?.expanded ?? useFloatingBotStore.getState().expanded;
+  const generation = ++openGeneration;
 
   if (isElectron && typeof window.desktopBridge?.showFloatingBot === "function") {
     const prewarmed = useFloatingBotStore.getState().surface;
-    if (prewarmed !== null && !prewarmed.window.closed) {
-      useFloatingBotStore.setState({ open: true, expanded: nextExpanded });
-      const glassKind = await window.desktopBridge.showFloatingBot();
-      if (useFloatingBotStore.getState().open) {
-        useFloatingBotStore.setState({ nativeGlassKind: glassKind });
-      }
-      return true;
-    }
-    const surface = await ensureFloatingBotSurface();
-    if (surface === null) return false;
-    useFloatingBotStore.setState({ open: true, expanded: nextExpanded });
+    const surface =
+      prewarmed !== null && !prewarmed.window.closed ? prewarmed : await ensureFloatingBotSurface();
+    if (surface === null || generation !== openGeneration) return false;
+
+    useFloatingBotStore.setState({ open: true, mounted: true, expanded: nextExpanded });
+    await window.desktopBridge.resizeFloatingBot?.(panelHeightForExpanded(nextExpanded));
+    if (generation !== openGeneration || !useFloatingBotStore.getState().open) return false;
+
     const glassKind = await window.desktopBridge.showFloatingBot();
-    if (useFloatingBotStore.getState().open) {
-      useFloatingBotStore.setState({ nativeGlassKind: glassKind });
+    if (generation !== openGeneration || !useFloatingBotStore.getState().open) {
+      // Close ran while showFloatingBot IPC was in flight; ensure the native panel never stays stuck open.
+      void window.desktopBridge.hideFloatingBot?.();
+      return false;
     }
+    useFloatingBotStore.setState({ nativeGlassKind: glassKind });
     return true;
   }
 
   useFloatingBotStore.setState({
     open: true,
+    mounted: true,
     expanded: nextExpanded,
     nativeGlassKind: "none",
   });
@@ -207,8 +226,14 @@ export async function openFloatingBot(options?: { readonly expanded?: boolean })
 }
 
 export function closeFloatingBot(): void {
+  openGeneration += 1;
   if (!useFloatingBotStore.getState().open) return;
   useFloatingBotStore.setState({ open: false });
+}
+
+export function markFloatingBotClosed(): void {
+  if (useFloatingBotStore.getState().open) return;
+  useFloatingBotStore.setState({ mounted: false });
 }
 
 export async function toggleFloatingBot(): Promise<boolean> {
@@ -220,7 +245,11 @@ export async function toggleFloatingBot(): Promise<boolean> {
 }
 
 export function setFloatingBotExpanded(expanded: boolean): void {
+  const prev = useFloatingBotStore.getState().expanded;
   useFloatingBotStore.setState({ expanded });
+  if (prev !== expanded && isElectron) {
+    void window.desktopBridge?.resizeFloatingBot?.(panelHeightForExpanded(expanded));
+  }
 }
 
 export function toggleFloatingBotPinned(): void {
@@ -228,8 +257,14 @@ export function toggleFloatingBotPinned(): void {
 }
 
 export function destroyFloatingBotSurface(): void {
+  openGeneration += 1;
   const surface = useFloatingBotStore.getState().surface;
-  useFloatingBotStore.setState({ open: false, surface: null });
+  useFloatingBotStore.setState({
+    open: false,
+    mounted: false,
+    surface: null,
+    nativeGlassKind: "none",
+  });
   if (surface !== null) {
     surface.stopMirroringStyles();
     if (!surface.window.closed) surface.window.close();
