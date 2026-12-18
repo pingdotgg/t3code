@@ -1424,21 +1424,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       gitVar("GIT_CONFIG_GLOBAL"),
       gitVar("GIT_CONFIG_SYSTEM"),
     ]);
-    const singleSource = (result: ExecuteGitResult): ReadonlyArray<string> | null => {
-      const output = result.stdout.replace(/\r?\n$/, "");
-      if (output === "") return [];
-      return /[\r\n]/.test(output) ? null : [output];
-    };
-    const globalSources = global.exitCode === 0 ? singleSource(global) : null;
-    const systemSources: ReadonlyArray<string> | null =
-      system.exitCode === 0 ? singleSource(system) : [];
+    // Without an override Git lists both global files, XDG and ~/.gitconfig, one per line.
+    const sourcesOf = (result: ExecuteGitResult) =>
+      result.stdout.split(/\r?\n/).filter((line) => line !== "");
     // GIT_CONFIG_NOSYSTEM makes the system query fail with nothing to say: no system file is read.
     gitConfigSources =
-      globalSources === null ||
-      systemSources === null ||
-      (system.exitCode !== 0 && system.stderr.trim() !== "")
+      global.exitCode !== 0 || (system.exitCode !== 0 && system.stderr.trim() !== "")
         ? null
-        : [...globalSources, ...systemSources];
+        : [...sourcesOf(global), ...(system.exitCode === 0 ? sourcesOf(system) : [])];
     return gitConfigSources;
   });
   const readCaptureConfigCached = Effect.fnUntraced(function* (cwd: string, gitCommonDir: string) {

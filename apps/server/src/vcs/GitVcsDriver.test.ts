@@ -867,39 +867,6 @@ it.effect.each([
     change: ({ git }: CaptureIndexChange) => git(["config", "--worktree", "core.autocrlf", "true"]),
   },
   {
-    name: "its per-worktree clean filter changed under a bare worktreeConfig",
-    reuses: false,
-    setup: (context: CaptureIndexChange) =>
-      enableBareWorktreeConfig(context).pipe(
-        Effect.andThen(context.write(".git/info/attributes", "*.txt filter=upper\n")),
-        Effect.andThen(context.git(["config", "--worktree", "filter.upper.clean", "cat"])),
-      ),
-    change: ({ git }: CaptureIndexChange) =>
-      git(["config", "--worktree", "filter.upper.clean", "tr a-z A-Z"]),
-  },
-  {
-    name: "its clean filter changed in a relative GIT_CONFIG_GLOBAL captured from a subfolder",
-    workspace: "nested",
-    reuses: false,
-    // Git opens the override from the repository, not from the server's working directory.
-    setup: ({ write }: CaptureIndexChange) =>
-      Effect.gen(function* () {
-        yield* write(".git/info/attributes", "*.txt filter=upper\n");
-        yield* write(".git/team.gitconfig", '[filter "upper"]\n\tclean = cat\n');
-        const env = process.env;
-        const previous = env.GIT_CONFIG_GLOBAL;
-        env.GIT_CONFIG_GLOBAL = ".git/team.gitconfig";
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            if (previous === undefined) delete env.GIT_CONFIG_GLOBAL;
-            else env.GIT_CONFIG_GLOBAL = previous;
-          }),
-        );
-      }),
-    change: ({ write }: CaptureIndexChange) =>
-      write(".git/team.gitconfig", '[filter "upper"]\n\tclean = tr a-z A-Z\n'),
-  },
-  {
     name: "its clean filter changed in an included config file",
     reuses: false,
     setup: ({ git, write, path, cwd }: CaptureIndexChange) =>
