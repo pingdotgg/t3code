@@ -1790,9 +1790,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   // In the row layout an end sits right after a spacer, or after a title stretching on a line
   // without one. The joined line has no title, and may have lost its spacers, so it adds one back.
-  // An end item that draws nothing, such as a missing pull request, has no say.
-  const endSitsRight = outlineEnd.some((token) => {
-    if (nodeFor(token) === null) return false;
+  const sitsRight = (token: SidebarRowToken) => {
     const line =
       (["top", "middle", "bottom"] as const)
         .map((name) => props.layout[name])
@@ -1802,7 +1800,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       before.some((item) => item.id === "spacer") ||
       (before.some((item) => item.id === "title") && !line.some((item) => item.id === "spacer"))
     );
-  });
+  };
+  // The provider icon decides, or the pull request when it is the only end item that draws.
+  const endLead = outlineEnd.filter((token) => nodeFor(token) !== null).at(-1);
+  const endSitsRight = endLead !== undefined && sitsRight(endLead);
   const underTitleLine =
     endSitsRight && !joinedLine.some((token) => token.id === "spacer")
       ? [
