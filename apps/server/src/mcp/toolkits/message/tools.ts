@@ -71,7 +71,6 @@ const SpeakToUserTool = Tool.make(SPEAK_TO_USER_TOOL_NAME, {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
-  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const MessageToolkit = Toolkit.make(SendToUserTool, SpeakToUserTool);

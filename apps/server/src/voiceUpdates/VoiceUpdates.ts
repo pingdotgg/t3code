@@ -39,7 +39,7 @@ export const VOICE_ACK_TIMEOUT_MS = 5_000;
 const VOICE_CONSENT_POLL_INTERVAL_MS = 500;
 const TEXT_NOTE = "The message is shown as text in the thread.";
 
-export const VOICE_SPEAK_FAILURE_REASONS = [
+const VOICE_SPEAK_FAILURE_REASONS = [
   "not_active",
   "child_thread",
   "voice_off",

@@ -233,6 +233,15 @@ only commits. `main` stays as it was.
   links. On a conflict keep the fork's file whole. Take nothing from upstream's version, except to
   add a newly supported agent to the list. Leave `.github/readme/` as upstream has it.
 
+- **Voice updates.** The `speak_to_user` MCP tool, per-chat consent and device routing live in
+  `apps/server/src/voiceUpdates/` with the `voice_consent_request` turn item (contracts, Orchestrator,
+  recovery, `turnFoldReplies`) and `VoiceUpdatesSchema.ts` for `ensureForkSchema`. Upstream files
+  touched: `ws.ts` and `rpc.ts` (six `voiceUpdates.*` methods), `readAloud.ts` on web and mobile
+  (the playback lambda became the exported `startReadAloudPlayback`, a large whitespace-only
+  re-indent on web), `ReadAloudSettings.speakAgentUpdates`, the Claude read-only tool list and the
+  shared orchestration instructions. The feature skips `apps/mobile-nitro` on purpose, so the rule
+  above has this one exception.
+
 ### Schema rule
 
 Fork tables and columns are never created by a numbered migration. The migrator would later treat an

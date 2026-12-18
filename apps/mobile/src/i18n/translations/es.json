@@ -15156,5 +15156,29 @@
   "d2fab71abc33a305": "Turn voice updates off",
   "03885126447a7174": "Turn voice updates on",
   "2f5746b886ebb347": "Let the agent talk to you out loud in this chat?",
-  "0215c586c453ee8e": "It speaks short lines on the device you used last, and always shows them as text too. You can turn this off again from the chat menu."
+  "0215c586c453ee8e": "It speaks short lines on the device you used last, and always shows them as text too. You can turn this off again from the chat menu.",
+  "de7761e415c516e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Spoke ", ["count"], " voice update"],
+        "other": ["Spoke ", ["count"], " voice updates"]
+      }
+    ]
+  ],
+  "accb532acbd331ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to speak ", ["count"], " voice update"],
+        "other": ["Tried to speak ", ["count"], " voice updates"]
+      }
+    ]
+  ],
+  "9a5f0076e4c3e8ba": "Voice request closed without an answer",
+  "7e8d6b35f4e28fac": "This voice request was already answered.",
+  "1172bab994ef188b": "This voice request no longer exists.",
+  "ddef7ead5e0ffb85": "Could not save the answer. Try again."
 }

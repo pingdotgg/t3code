@@ -9,7 +9,7 @@ export type VoiceThreadState = typeof VoiceThreadState.Type;
 export const VoiceClientKind = Schema.Literals(["web", "desktop", "ios", "android"]);
 export type VoiceClientKind = typeof VoiceClientKind.Type;
 
-export const VOICE_DEVICE_LABEL_MAX_LENGTH = 64;
+const VOICE_DEVICE_LABEL_MAX_LENGTH = 64;
 
 /** Sent on user interaction only, so the server knows which device the human used last. */
 export const VoiceReportActiveInput = Schema.Struct({

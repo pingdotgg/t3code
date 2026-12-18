@@ -15200,5 +15200,29 @@
   "d2fab71abc33a305": "Sprachupdates ausschalten",
   "03885126447a7174": "Sprachupdates einschalten",
   "2f5746b886ebb347": "Soll der Agent in diesem Chat laut mit dir sprechen?",
-  "0215c586c453ee8e": "Er spricht kurze Sätze auf dem Gerät, das du zuletzt benutzt hast, und zeigt sie immer auch als Text. Im Chat-Menü kannst du das wieder ausschalten."
+  "0215c586c453ee8e": "Er spricht kurze Sätze auf dem Gerät, das du zuletzt benutzt hast, und zeigt sie immer auch als Text. Im Chat-Menü kannst du das wieder ausschalten.",
+  "de7761e415c516e1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Sprachupdate gesprochen"],
+        "other": [["count"], " Sprachupdates gesprochen"]
+      }
+    ]
+  ],
+  "accb532acbd331ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Sprachupdate: Sprechen versucht"],
+        "other": [["count"], " Sprachupdates: Sprechen versucht"]
+      }
+    ]
+  ],
+  "9a5f0076e4c3e8ba": "Sprachanfrage ohne Antwort geschlossen",
+  "7e8d6b35f4e28fac": "Diese Sprachanfrage wurde bereits beantwortet.",
+  "1172bab994ef188b": "Diese Sprachanfrage existiert nicht mehr.",
+  "ddef7ead5e0ffb85": "Die Antwort konnte nicht gespeichert werden. Versuche es erneut."
 }
