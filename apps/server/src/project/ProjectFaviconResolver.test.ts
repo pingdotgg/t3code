@@ -408,6 +408,8 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
 // A network mount whose remote stopped answering: the folder itself is there, but every call
 // for a path inside it never returns.
 const STALLED_ROOT = "/t3code-stalled-network-folder";
+// Like STALLED_ROOT, but its missing t3.json answers at once, so lookups reach the icon probes.
+const PROBES_STALLED_ROOT = "/t3code-stalled-probes-folder";
 let stalledCalls = 0;
 
 const StallingFileSystem = Layer.effect(
@@ -415,23 +417,25 @@ const StallingFileSystem = Layer.effect(
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const directoryInfo = yield* fileSystem.stat(process.cwd()).pipe(Effect.orDie);
-    const isStalled = (target: string) => {
-      const stalled = target.startsWith(`${STALLED_ROOT}/`);
-      if (stalled) stalledCalls++;
-      return stalled;
-    };
+    const isStalled = (target: string) =>
+      target.startsWith(`${STALLED_ROOT}/`) || target.startsWith(`${PROBES_STALLED_ROOT}/`);
+    // Counts calls that reach the folder, each of which would hold a pool thread for good.
+    const hang = Effect.sync(() => stalledCalls++).pipe(Effect.andThen(Effect.never));
     return {
       ...fileSystem,
       stat: (target) =>
-        target === STALLED_ROOT
+        target === STALLED_ROOT || target === PROBES_STALLED_ROOT
           ? Effect.succeed(directoryInfo)
           : isStalled(target)
-            ? Effect.never
+            ? hang
             : fileSystem.stat(target),
       readFileString: (target, encoding) =>
-        isStalled(target) ? Effect.never : fileSystem.readFileString(target, encoding),
-      open: (target, options) =>
-        isStalled(target) ? Effect.never : fileSystem.open(target, options),
+        target === `${PROBES_STALLED_ROOT}/t3.json`
+          ? fileSystem.readFileString(`${process.cwd()}/missing-t3code-folder/t3.json`, encoding)
+          : isStalled(target)
+            ? hang
+            : fileSystem.readFileString(target, encoding),
+      open: (target, options) => (isStalled(target) ? hang : fileSystem.open(target, options)),
     } satisfies FileSystem.FileSystem;
   }),
 );
@@ -477,6 +481,29 @@ it.layer(layerStalled)("ProjectFaviconResolver on a folder that stops answering"
       yield* TestClock.adjust(Duration.minutes(5));
       expect(yield* Fiber.join(second)).toBeNull();
       expect(stalledCalls).toBe(callsAfterFirst);
+    }),
+  );
+});
+
+it.layer(layerStalled)("ProjectFaviconResolver probing a folder that stops answering", (it) => {
+  it.effect("leaves most of the file system thread pool free", () =>
+    Effect.gen(function* () {
+      const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+      const callsBefore = stalledCalls;
+
+      const lookups = yield* Effect.forEach([undefined, "a.png", "b.png"], (faviconPath) =>
+        resolver.resolvePath(PROBES_STALLED_ROOT, faviconPath).pipe(Effect.forkChild),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.minutes(5));
+
+      for (const lookup of lookups) {
+        expect(yield* Fiber.join(lookup)).toBeNull();
+      }
+      // Node's pool has 4 threads; every call that reached the folder is still hung.
+      const hungCalls = stalledCalls - callsBefore;
+      expect(hungCalls).toBeGreaterThan(0);
+      expect(hungCalls).toBeLessThanOrEqual(2);
     }),
   );
 });

@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
@@ -24,6 +25,9 @@ const ICON_SOURCE_SCAN_BYTES = 128 * 1024;
 const FAVICON_POSITIVE_CACHE_TTL = Duration.minutes(10);
 const FAVICON_NEGATIVE_CACHE_TTL = Duration.minutes(1);
 const FAVICON_LOOKUP_DEADLINE = Duration.seconds(15);
+// Node has 4 libuv pool threads shared by every file and DNS call; favicon lookups may hold at most
+// this many, even when every call they make hangs on a stalled mount.
+const FAVICON_FILE_CALL_LIMIT = 2;
 
 function faviconCacheKey(cwd: string, faviconPath?: string): string {
   return `${faviconPath ?? ""}\0${cwd}`;
@@ -434,6 +438,9 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const projectFileLoader = yield* T3ProjectFileLoader.T3ProjectFileLoader;
+  // Lookups past their deadline are never interrupted, so a hung call keeps its permit until it returns.
+  const fileCallPermits = yield* Semaphore.make(FAVICON_FILE_CALL_LIMIT);
+  const fileCall = fileCallPermits.withPermits(1);
 
   const resolveIconHref = (href: string, sourceFile: string): ReadonlyArray<string> => {
     // `data:`, `https:` and `//host` icons name no project file, and a long data URL fails `stat`.
@@ -481,7 +488,9 @@ const make = Effect.gen(function* () {
       if (Option.isNone(candidate)) {
         continue;
       }
-      const stats = yield* optionOnMissing(fileSystem.stat(candidate.value.absolutePath)).pipe(
+      const stats = yield* optionOnMissing(
+        fileCall(fileSystem.stat(candidate.value.absolutePath)),
+      ).pipe(
         Effect.mapError(
           (cause) =>
             new ProjectFaviconResolutionError({
@@ -520,7 +529,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-    const stats = yield* optionOnMissing(fileSystem.stat(sourcePath.absolutePath)).pipe(
+    const stats = yield* optionOnMissing(fileCall(fileSystem.stat(sourcePath.absolutePath))).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({
@@ -539,6 +548,7 @@ const make = Effect.gen(function* () {
       fileSystem.open(sourcePath.absolutePath, { flag: "r" }).pipe(
         Effect.flatMap((file) => file.readAlloc(ICON_SOURCE_SCAN_BYTES)),
         Effect.scoped,
+        fileCall,
       ),
     ).pipe(
       Effect.mapError(
@@ -583,7 +593,7 @@ const make = Effect.gen(function* () {
     cwd: string,
     faviconPath?: string,
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
-    const projectCwd = yield* workspacePaths.normalizeWorkspaceRoot(cwd).pipe(
+    const projectCwd = yield* fileCall(workspacePaths.normalizeWorkspaceRoot(cwd)).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({
@@ -600,7 +610,7 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const projectFile = yield* projectFileLoader.load(projectCwd);
+    const projectFile = yield* fileCall(projectFileLoader.load(projectCwd));
     if (Option.isSome(projectFile) && projectFile.value.iconPath !== undefined) {
       const existing = yield* findExistingFile(
         projectCwd,
@@ -653,7 +663,7 @@ const make = Effect.gen(function* () {
       return null;
     }
 
-    const stats = yield* optionOnMissing(fileSystem.stat(cached)).pipe(
+    const stats = yield* optionOnMissing(fileCall(fileSystem.stat(cached))).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({
