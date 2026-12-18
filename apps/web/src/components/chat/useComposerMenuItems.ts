@@ -29,7 +29,7 @@ import {
 } from "@t3tools/shared/composerPullRequestMatches";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 
-import type { ComposerTrigger } from "../../composer-logic";
+import { isPathSuggestionCurrent, type ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
 import { basenameOfPath } from "../../pierre-icons";
 import {
@@ -458,6 +458,29 @@ export function useComposerMenuItems({
     }
     return [];
   })();
+  // The row Enter sends when nothing was arrowed to: the first current row shown for this query,
+  // so late groups added above it don't take over. Files kept from the previous query don't count.
+  const firstCurrentItemId = isPathTrigger
+    ? items.find(
+        (item) =>
+          item.type !== "path" ||
+          isPathSuggestionCurrent(item.searchTarget, composerTrigger, environmentId, gitCwd),
+      )?.id
+    : undefined;
+  const [shownTopItem, setShownTopItem] = useState<{ query: string; id: string } | null>(null);
+  const keepsTopItem =
+    shownTopItem !== null &&
+    shownTopItem.query === pathTriggerQuery &&
+    items.some((item) => item.id === shownTopItem.id);
+  const nextTopItem = keepsTopItem
+    ? shownTopItem
+    : firstCurrentItemId === undefined
+      ? null
+      : { query: pathTriggerQuery, id: firstCurrentItemId };
+  if (nextTopItem?.id !== shownTopItem?.id || nextTopItem?.query !== shownTopItem?.query) {
+    setShownTopItem(nextTopItem);
+  }
+  const defaultItemId = nextTopItem?.id ?? items[0]?.id ?? null;
   const isLoading =
     (composerTriggerKind === "path" && workspaceEntries.isPending) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
@@ -492,5 +515,5 @@ export function useComposerMenuItems({
       : gt`No matching command.`;
   })();
 
-  return { items, isLoading, emptyState };
+  return { items, defaultItemId, isLoading, emptyState };
 }

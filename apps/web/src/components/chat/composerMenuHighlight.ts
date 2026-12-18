@@ -1,5 +1,6 @@
 export function resolveComposerMenuActiveItemId(input: {
   items: ReadonlyArray<{ id: string }>;
+  defaultItemId?: string | null;
   highlightedItemId: string | null;
   currentSearchKey: string | null;
   highlightedSearchKey: string | null;
@@ -16,5 +17,7 @@ export function resolveComposerMenuActiveItemId(input: {
     return input.highlightedItemId;
   }
 
-  return input.items[0]?.id ?? null;
+  return input.defaultItemId != null && input.items.some((item) => item.id === input.defaultItemId)
+    ? input.defaultItemId
+    : (input.items[0]?.id ?? null);
 }
