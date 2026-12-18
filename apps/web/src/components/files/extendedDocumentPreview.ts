@@ -498,11 +498,12 @@ function withoutOdsDrawings(node: XmlNode): XmlNode | undefined {
 }
 // Not markdownClipboard's scriptNumber: its import chain decodes entities through `document`, which workers lack.
 function odsScriptNumber(script: "sup" | "sub", value: string): string | undefined {
-  if (!/^[+−-]?\d+$/u.test(value)) return undefined;
+  // A charge such as the 2+ of Ca²⁺ or the + of Na⁺ is a raised number too, as in the server text.
+  if (!/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(value)) return undefined;
   const glyphs = script === "sup" ? "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻" : "₀₁₂₃₄₅₆₇₈₉₊₋";
   return value
-    .replace("+", glyphs[10]!)
-    .replace(/[−-]/u, glyphs[11]!)
+    .replace(/\+/gu, glyphs[10]!)
+    .replace(/[−-]/gu, glyphs[11]!)
     .replace(/\d/gu, (digit) => glyphs[+digit]!);
 }
 // Calc saves a raised or lowered run, such as the 2 of m², as a span with a text style.
