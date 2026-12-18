@@ -210,13 +210,11 @@ const testSummary: Recognizer = {
       lines,
       new RegExp(String.raw`^\s*Tests\s+(${TEST_COUNT}(?: \| ${TEST_COUNT})*) \((\d+)\)\s*$`, "u"),
     );
-    const jest = vitest
-      ? undefined
-      : lastMatchAt(
-          lines,
-          new RegExp(String.raw`^\s*Tests:\s+((?:${TEST_COUNT}, )+)(\d+) total\s*$`, "u"),
-        );
-    const hit = vitest ?? jest;
+    const jest = lastMatchAt(
+      lines,
+      new RegExp(String.raw`^\s*Tests:\s+((?:${TEST_COUNT}, )+)(\d+) total\s*$`, "u"),
+    );
+    const hit = vitest && (!jest || vitest[1] >= jest[1]) ? vitest : jest;
     if (!hit) return undefined;
     const [match, at] = hit;
     let done = 0;
@@ -247,14 +245,21 @@ const pytest: Recognizer = {
   parse: (lines, remembered) => {
     const failed = remembered.pytestFailed ?? 0;
     const counts = failed > 0 ? { counts: { failed } } : {};
+    // A new session's header ends the previous run, whose last percent must not carry over.
+    const from =
+      Math.max(
+        lastMatchAt(lines, PYTEST_COLLECTED)?.[1] ?? -1,
+        lastMatchAt(lines, XDIST_HEADER)?.[1] ?? -1,
+      ) + 1;
+    const session = lines.slice(from);
     // `-o console_output_style=count` under xdist: "[gw2] [ 90/200] PASSED …".
-    const counted = lastMatchAt(lines, /^\[gw\d+\] \[\s*(\d+)\/(\d+)\]/u);
-    const hit = lastMatchAt(lines, PYTEST_PERCENT);
+    const counted = lastMatchAt(session, /^\[gw\d+\] \[\s*(\d+)\/(\d+)\]/u);
+    const hit = lastMatchAt(session, PYTEST_PERCENT);
     if (counted && (!hit || counted[1] >= hit[1])) {
       const [match, at] = counted;
       return found(
         counter(Number(match[1]), Number(match[2]), { unit: "items", noun: "tests", ...counts }),
-        at,
+        from + at,
       );
     }
     const total = remembered.pytestTotal;
@@ -269,7 +274,7 @@ const pytest: Recognizer = {
         noun: "tests",
         ...counts,
       },
-      at: hit[1],
+      at: from + hit[1],
     };
   },
 };
@@ -283,22 +288,24 @@ const tqdm: Recognizer = {
     );
     if (!hit) {
       // Without a total, tqdm prints only the count so far: "181it [00:29, 6.50it/s]".
+      // Slow runs print an inverse rate ("10.00s/it"), and the first frame "?it/s".
       const open = lastMatchAt(
         lines,
-        /(?<![\d.])(\d[\d.]*[kMGT]?)(it|B) \[[\d:]+, *[\d.]+[kMGT]?(?:it|B)\/s\]/u,
+        /(?<![\d.])(\d[\d.]*[kMGT]?)(it|B) \[[\d:]+, *(?:(?:[\d.]+[kMGT]?|\?)(?:it|B)\/s|[\d.]+s\/(?:it|B))\]/u,
       );
       if (!open) return undefined;
       const [match, at] = open;
       const bytes = match[2] === "B";
-      const current = bytes ? parseSize(`${match[1]}B`, 1000) : Number(match[1]);
+      // tqdm's unit_scale suffixes counts too ("1.20kit"), by 1000.
+      const current = parseSize(bytes ? `${match[1]}B` : match[1]!, 1000);
       return current === undefined || !Number.isFinite(current)
         ? undefined
         : { progress: { current, unit: bytes ? "bytes" : "items" }, at };
     }
     const [match, at] = hit;
     const bytes = match[4] !== undefined;
-    const current = bytes ? parseSize(match[2]!, 1000) : Number(match[2]);
-    const total = bytes ? parseSize(match[3]!, 1000) : Number(match[3]);
+    const current = parseSize(match[2]!, 1000);
+    const total = parseSize(match[3]!, 1000);
     const fraction = clampFraction(Number(match[1]) / 100);
     return {
       progress:
@@ -822,8 +829,12 @@ function remember(
   lines: ReadonlyArray<string>,
   previous: RememberedProgress = {},
 ): RememberedProgress {
-  const collected = lastMatch(lines, PYTEST_COLLECTED);
-  const workers = lastMatch(lines, XDIST_HEADER);
+  const collectedAt = lastMatchAt(lines, PYTEST_COLLECTED);
+  const workersAt = lastMatchAt(lines, XDIST_HEADER);
+  // Whichever session header came last sets the total.
+  const later = (workersAt?.[1] ?? -1) > (collectedAt?.[1] ?? -1);
+  const collected = later ? undefined : collectedAt?.[0];
+  const workers = later ? workersAt?.[0] : undefined;
   const duration = lastMatch(lines, FFMPEG_DURATION);
   const length = lastMatch(lines, WGET_LENGTH);
   const packages = lastMatch(lines, PNPM_PACKAGES);

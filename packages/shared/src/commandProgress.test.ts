@@ -265,6 +265,26 @@ describe("parseCommandProgress", () => {
       { fraction: 0.42, recognizer: "apt" },
     ],
     [
+      "tqdm counts with an SI suffix",
+      "embedding: 1.20kit [00:29, 41.4it/s]",
+      { current: 1200, unit: "items", recognizer: "tqdm" },
+    ],
+    [
+      "tqdm's inverse rate on a slow run",
+      "crawl: 12it [02:00, 10.00s/it]",
+      { current: 12, unit: "items", recognizer: "tqdm" },
+    ],
+    [
+      "a later Jest summary over an earlier vitest one",
+      "      Tests  5 passed (5)\nTests:       1 failed, 2 passed, 3 total",
+      { current: 3, total: 3, counts: { failed: 1 }, recognizer: "tests" },
+    ],
+    [
+      "plain pytest after an xdist run",
+      "4 workers [200 items]\n[gw0] [100%] PASSED t.py::a\ncollected 10 items\n.....  [ 50%]",
+      { current: 5, total: 10, recognizer: "pytest" },
+    ],
+    [
       "rsync progress2",
       "  6,000,000,000  40%   92.00MB/s    0:02:43 (xfr#512, to-chk=1200/4000)",
       { fraction: 0.4, current: 6e9, total: 15e9, unit: "bytes", recognizer: "rsync" },
@@ -364,6 +384,11 @@ describe("parseCommandProgress", () => {
     expect(first.progress?.recognizer).toBe("tests");
     const second = parseCommandProgress(`${summary}[1/10] upload\n[2/10] upload`, first);
     expect(second.progress).toMatchObject({ current: 2, total: 10, recognizer: "generic" });
+  });
+
+  it("does not carry the previous pytest run's percent into a new session", () => {
+    const tail = "tests/test_a.py ..                    [100%]\ncollected 10 items";
+    expect(parseCommandProgress(tail).progress?.fraction).toBeUndefined();
   });
 
   it("never reads a slash date as a count", () => {
