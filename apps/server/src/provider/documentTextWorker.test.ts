@@ -463,6 +463,9 @@ it("preserves MathML fractions in EPUB attachments", async () => {
           "<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mn>234</mn></munderover><mi>i</mi>" +
           "<mo>+</mo><munder><mo>∏</mo><mi>k</mi></munder><mover><mi>x</mi><mo>→</mo></mover>" +
           '<mo>+</mo><mover accent="TRUE"><mo>∫</mo><mo>¯</mo></mover></math>.</p>' +
+          '<p>Functions: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+          '<msub><mrow><mi mathvariant="normal">log</mi><mo>&#8289;</mo></mrow><mn>2</mn></msub><mi>n</mi><mo>+</mo>' +
+          '<msup><mrow><mi mathvariant="normal">sin</mi><mo>&#8289;</mo></mrow><mn>2</mn></msup><mi>x</mi></math>.</p>' +
           '<p>Terms: <math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>x</mi><msup><mi>i</mi><mn>2</mn></msup></msub></math>.</p>' +
           "</body></html>",
       }),
@@ -485,6 +488,7 @@ it("preserves MathML fractions in EPUB attachments", async () => {
     expect(extracted).toContain("Side: root[3](125).");
     expect(extracted).toContain("Sequence: a_(i+1)=a_i+1.");
     expect(extracted).toContain("Series: ∑_(i=1)^234 i+∏_k x→+∫¯.");
+    expect(extracted).toContain("Functions: log\u2061_2 n+sin\u2061^2 x.");
     expect(extracted).toContain("Terms: x_i^2+x_(i^2).");
     expect(extracted).not.toContain("\\frac{1}{2}");
   } finally {
