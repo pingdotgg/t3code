@@ -73,6 +73,7 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
+import { useDialogRootOpen } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
@@ -200,6 +201,7 @@ export function ThreadDetailsPrRow({
   if (confirmingMerge && rowAction !== "merge") {
     setConfirmingMerge(false);
   }
+  const mergeConfirmOpen = useDialogRootOpen(confirmingMerge);
   const conflicting = isPullRequestConflicting(detail);
   const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
   const checksRollup = detail === null ? null : pullRequestChecksState(detail.checks);
@@ -639,8 +641,8 @@ export function ThreadDetailsPrRow({
       ) : (
         openRow(label, "row")
       )}
-      {rowAction === "merge" ? (
-        <AlertDialog open={confirmingMerge} onOpenChange={(open) => setConfirmingMerge(open)}>
+      {rowAction === "merge" && mergeConfirmOpen !== null ? (
+        <AlertDialog open={mergeConfirmOpen} onOpenChange={(open) => setConfirmingMerge(open)}>
           <AlertDialogPopup>
             <AlertDialogHeader>
               <AlertDialogTitle>

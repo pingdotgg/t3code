@@ -25,7 +25,7 @@ import { useEnvironmentLabel } from "../../state/environments";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
+import { Dialog, useDialogRootOpen } from "../ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
 
@@ -100,8 +100,10 @@ export const VoiceInputSetup = memo(function VoiceInputSetup(props: {
     void navigate({ to: "/settings/voice", hash });
   };
 
+  const rootOpen = useDialogRootOpen(props.open);
+  if (rootOpen === null) return null;
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+    <Dialog open={rootOpen} onOpenChange={props.onOpenChange}>
       <WizardPopup>
         <WizardHeader
           title={props.step === 0 ? gt`Set up voice input` : gt`Voice input is ready`}
