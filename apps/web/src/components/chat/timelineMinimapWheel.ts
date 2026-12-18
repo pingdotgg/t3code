@@ -1,3 +1,5 @@
+import { isHorizontalWheel } from "./timelineScrollTarget";
+
 const MOUSE_WHEEL_SCROLL_MS = 150;
 const PRECISE_WHEEL_DELTA_RATIOS = [1, 3];
 
@@ -43,8 +45,9 @@ function glideBy(timeline: HTMLElement, distance: number): void {
     frame: 0,
     interruptions: new AbortController(),
   };
+  const view = timeline.ownerDocument.defaultView ?? window;
   for (const type of ["pointerdown", "keydown"]) {
-    window.addEventListener(type, () => stopGlide(timeline), {
+    view.addEventListener(type, () => stopGlide(timeline), {
       capture: true,
       signal: glide.interruptions.signal,
     });
@@ -71,7 +74,14 @@ function glideBy(timeline: HTMLElement, distance: number): void {
 }
 
 export function forwardWheelToTimeline(event: WheelEvent, timeline: HTMLElement): void {
-  if (event.defaultPrevented || event.ctrlKey || event.deltaY === 0) return;
+  if (
+    event.defaultPrevented ||
+    event.ctrlKey ||
+    event.deltaY === 0 ||
+    isHorizontalWheel(event.deltaY, event)
+  ) {
+    return;
+  }
   event.preventDefault();
 
   const forwarded = new WheelEvent("wheel", {

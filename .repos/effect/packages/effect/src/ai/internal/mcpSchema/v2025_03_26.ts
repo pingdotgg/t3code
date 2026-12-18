@@ -4,8 +4,6 @@
  * This revision is expressed as a frozen delta from the exact 2024-11-05
  * schemas. Transport envelopes (including JSON-RPC batches) are owned by the
  * transport codec rather than Effect RPC payload schemas.
- *
- * @internal
  */
 import * as Rpc from "../../../rpc/Rpc.ts"
 import * as RpcGroup from "../../../rpc/RpcGroup.ts"
@@ -118,14 +116,6 @@ export const GetPromptResult = Schema.Struct({
 /**
  * @internal
  */
-export const ListToolsResult = Schema.Struct({
-  ...Previous.PaginatedResult.fields,
-  tools: Schema.Array(Tool)
-})
-
-/**
- * @internal
- */
 export const CallToolResult = Schema.Struct({
   ...Previous.ResultMeta.fields,
   content: Schema.Array(PromptOrToolContent),
@@ -174,7 +164,7 @@ export class GetPrompt extends Rpc.make("prompts/get", {
  * @internal
  */
 export class ListTools extends Rpc.make("tools/list", {
-  success: ListToolsResult,
+  success: Previous.ListToolsResult,
   error: Previous.McpError,
   payload: Schema.UndefinedOr(Previous.PaginatedRequest)
 }) {}

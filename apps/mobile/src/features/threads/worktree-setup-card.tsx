@@ -1,12 +1,13 @@
+import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
+
 import { Button } from "../../components/ui/Button";
 import {
   WORKTREE_SETUP_STAGE_ORDER,
-  worktreeSetupStageLabel,
   type WorktreeSetupSnapshot,
   type WorktreeSetupStage,
 } from "@t3tools/contracts";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -14,7 +15,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { Sheet } from "../../components/ui/Sheet";
 import { ShimmeringWorkContent } from "./thread-work-log";
-import { useVisibleSecondClock } from "./use-visible-second-clock";
+import { useVisibleElapsedClock } from "./use-visible-second-clock";
+import { worktreeSetupCardMode } from "./worktree-setup-state";
 
 export interface WorktreeSetupCardProps {
   snapshot: WorktreeSetupSnapshot;
@@ -23,10 +25,45 @@ export interface WorktreeSetupCardProps {
   onWorkLocally: (() => void) | null;
 }
 
-function elapsed(start: string | null, end: string | null, now: number) {
-  const duration = (end ? Date.parse(end) : now) - (start ? Date.parse(start) : NaN);
-  return Number.isFinite(duration) ? formatDuration(Math.max(0, duration)) : null;
+function Elapsed({
+  startedAt,
+  endedAt,
+  live,
+}: {
+  startedAt: string | null;
+  endedAt: string | null;
+  live: boolean;
+}) {
+  const m = useMessages();
+  const start = Date.parse(startedAt ?? "");
+  const running = live && !endedAt;
+  const now = useVisibleElapsedClock(running && Number.isFinite(start) ? start : null);
+  const duration = (running ? now : Date.parse(endedAt ?? "")) - start;
+  if (!Number.isFinite(duration)) return null;
+  return (
+    <Text className="text-2xs text-foreground-secondary" style={{ fontVariant: ["tabular-nums"] }}>
+      {running ? formatLiveDuration(duration, m) : formatDuration(Math.max(0, duration), m)}
+    </Text>
+  );
 }
+
+const statusLabels = {
+  pending: msg({ context: "setup stage status" })`pending`,
+  running: msg({ context: "setup stage status" })`running`,
+  done: msg({ context: "setup stage status" })`done`,
+  skipped: msg({ context: "setup stage status" })`skipped`,
+  failed: msg({ context: "setup stage status" })`failed`,
+  warning: msg({ context: "setup stage status" })`warning`,
+} as const satisfies Record<WorktreeSetupStage["status"], string | Msg>;
+
+const stageLabels = {
+  "check-project": msg("Check project and base branch"),
+  fetch: msg("Fetch base branch"),
+  checkout: msg("Check out files"),
+  submodules: msg("Init submodules"),
+  "setup-script": msg("Run setup script"),
+  agent: msg("Start agent"),
+} as const satisfies Record<WorktreeSetupStage["id"], string>;
 
 const icons: Record<WorktreeSetupStage["status"], AppSymbolName> = {
   pending: "circle",
@@ -43,44 +80,42 @@ interface SetupDetailsControl {
   readonly onOpenDetails: () => void;
 }
 
-export function WorktreeSetupCard(props: WorktreeSetupCardProps & SetupDetailsControl) {
-  // Once the agent has the turn, running setup is a chip on the live Working row.
-  if (worktreeSetupHandedOff(props)) {
-    // As on web, only a setup that went wrong stays in view.
-    return setupWentWrong(props.snapshot) ? <WorktreeSetupSummaryRow {...props} /> : null;
-  }
-  return <WorktreeSetupHeaderCard {...props} />;
+export function WorktreeSetupCard(
+  props: WorktreeSetupCardProps & SetupDetailsControl & { readonly chipCarried: boolean },
+) {
+  const mode = worktreeSetupCardMode(
+    props.snapshot,
+    worktreeSetupHandedOff(props),
+    props.chipCarried,
+  );
+  if (mode === "summary") return <WorktreeSetupSummaryRow {...props} />;
+  return mode === "card" ? <WorktreeSetupHeaderCard {...props} /> : null;
 }
 
 function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsControl) {
   const { snapshot, detailsOpen } = props;
+  const gt = useGT();
   const running = snapshot.phase === "running";
-  const now = useVisibleSecondClock(running);
   const failed =
     snapshot.phase === "failed" || snapshot.stages.some((stage) => stage.status === "failed");
   const label = running
-    ? "Setting up worktree…"
+    ? gt`Setting up worktree…`
     : snapshot.phase === "cancelled"
-      ? "Worktree setup cancelled"
+      ? gt`Worktree setup cancelled`
       : snapshot.phase === "failed"
-        ? "Worktree setup failed"
+        ? gt`Worktree setup failed`
         : failed
-          ? "Setup script failed"
-          : "Worktree ready";
+          ? gt`Setup script failed`
+          : gt`Worktree ready`;
 
   return (
-    <View accessibilityLabel="Worktree setup" className="py-1">
+    <View accessibilityLabel={gt`Worktree setup`} className="py-1">
       <View className="min-h-11 flex-row items-center gap-2 border-b border-border px-1">
         <HeaderLabel label={label} active={running && !detailsOpen} failed={failed} />
-        <Text
-          className="text-2xs text-foreground-secondary"
-          style={{ fontVariant: ["tabular-nums"] }}
-        >
-          {elapsed(snapshot.startedAt, snapshot.endedAt, now)}
-        </Text>
+        <Elapsed startedAt={snapshot.startedAt} endedAt={snapshot.endedAt} live={running} />
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Worktree setup details"
+          accessibilityLabel={gt`Worktree setup details`}
           accessibilityState={{ expanded: detailsOpen }}
           onPress={props.onOpenDetails}
           className="min-h-11 max-w-[55%] justify-center px-2"
@@ -94,7 +129,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsCon
               />
             ) : null}
             <Text numberOfLines={1} className="shrink text-2xs text-foreground-secondary">
-              Details
+              <T>Details</T>
             </Text>
             <SymbolView name="chevron.right" size={10} tintColorClassName="accent-icon-muted" />
           </View>
@@ -108,7 +143,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsCon
               key={stage.id}
               stage={stage}
               scriptName={snapshot.setupScript?.name ?? null}
-              now={now}
+              setupEndedAt={snapshot.endedAt}
               compact
               animate={!detailsOpen}
             />
@@ -125,11 +160,12 @@ export function worktreeSetupHandedOff(props: WorktreeSetupCardProps): boolean {
 
 /** The card's state on the turn's fold row: setup still running, or a failure to look at. */
 export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps & SetupDetailsControl) {
-  const scriptName = props.snapshot.setupScript?.name ?? "Setup script";
+  const gt = useGT();
+  const scriptName = props.snapshot.setupScript?.name ?? gt`Setup script`;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Background setup is still running: ${scriptName}. Show setup progress.`}
+      accessibilityLabel={gt`Background setup is still running: ${{ scriptName }}. Show setup progress.`}
       onPress={props.onOpenDetails}
       hitSlop={8}
       className="ml-2 min-w-0 max-w-[55%] flex-row items-center gap-1 rounded-full border border-border px-2 py-1 active:opacity-70"
@@ -144,7 +180,7 @@ export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps & SetupDetai
         }}
       />
       <Text numberOfLines={1} className="shrink text-2xs text-foreground-secondary">
-        Background setup
+        <T>Background setup</T>
       </Text>
     </Pressable>
   );
@@ -154,28 +190,19 @@ export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps & SetupDetai
  * Setup that ended after the agent took the turn, as one row under the prompt, like web's
  * collapsed summary. Tapping it opens the details.
  */
-function setupWentWrong(snapshot: WorktreeSetupSnapshot): boolean {
-  return (
-    snapshot.phase === "failed" ||
-    snapshot.phase === "cancelled" ||
-    (snapshot.phase === "done" &&
-      snapshot.stages.some((stage) => stage.id === "setup-script" && stage.status === "failed"))
-  );
-}
-
 function WorktreeSetupSummaryRow(props: WorktreeSetupCardProps & SetupDetailsControl) {
   const { snapshot } = props;
-  const now = useVisibleSecondClock(false);
+  const gt = useGT();
   const label =
     snapshot.phase === "failed"
-      ? "Worktree setup failed"
+      ? gt`Worktree setup failed`
       : snapshot.phase === "cancelled"
-        ? "Worktree setup cancelled"
-        : "Worktree ready, setup script failed";
+        ? gt`Worktree setup cancelled`
+        : gt`Worktree ready, setup script failed`;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${label}. Show setup details.`}
+      accessibilityLabel={gt`${{ label }}. Show setup details.`}
       onPress={props.onOpenDetails}
       className="mb-1 min-h-8 flex-row items-center px-1 active:opacity-70"
       style={{ columnGap: 8 }}
@@ -186,23 +213,10 @@ function WorktreeSetupSummaryRow(props: WorktreeSetupCardProps & SetupDetailsCon
       <Text numberOfLines={1} className="flex-1 text-sm text-danger-foreground">
         {label}
       </Text>
-      <Text
-        className="text-2xs text-foreground-secondary"
-        style={{ fontVariant: ["tabular-nums"] }}
-      >
-        {elapsed(snapshot.startedAt, snapshot.endedAt, now)}
-      </Text>
+      <Elapsed startedAt={snapshot.startedAt} endedAt={snapshot.endedAt} live={false} />
       <SymbolView name="chevron.right" size={10} tintColorClassName="accent-icon-muted" />
     </Pressable>
   );
-}
-
-/** The one setup details sheet, opened from the card, the chip, or the summary row. */
-export function WorktreeSetupDetails(
-  props: WorktreeSetupCardProps & { readonly onClose: () => void },
-) {
-  const now = useVisibleSecondClock(props.snapshot.phase === "running");
-  return <SetupDetailsSheet {...props} now={now} />;
 }
 
 /** Holds the card's place until the server publishes the first setup snapshot. */
@@ -220,14 +234,15 @@ const PREPARING_STAGES: ReadonlyArray<WorktreeSetupStage> = WORKTREE_SETUP_STAGE
 }));
 
 export function WorktreePreparingHeader() {
+  const gt = useGT();
   return (
     <View className="py-1">
       <View className="min-h-11 flex-row items-center border-b border-border px-1">
-        <HeaderLabel label="Setting up worktree…" active />
+        <HeaderLabel label={gt`Setting up worktree…`} active />
       </View>
       <View className="pt-1 pb-2">
         {PREPARING_STAGES.map((stage) => (
-          <StageRow key={stage.id} stage={stage} scriptName={null} now={0} compact />
+          <StageRow key={stage.id} stage={stage} scriptName={null} setupEndedAt={null} compact />
         ))}
       </View>
     </View>
@@ -265,18 +280,18 @@ function HeaderLabel({
   );
 }
 
-function SetupDetailsSheet({
+export function WorktreeSetupDetails({
   snapshot,
   turnStarted,
   onCancel,
   onWorkLocally,
   onClose,
-  now,
-}: WorktreeSetupCardProps & { onClose: () => void; now: number }) {
+}: WorktreeSetupCardProps & { readonly onClose: () => void }) {
+  const gt = useGT();
   const insets = useSafeAreaInsets();
   const canCancel = snapshot.phase === "running" && !turnStarted;
   return (
-    <Sheet title="Worktree setup" onClose={onClose}>
+    <Sheet title={gt`Worktree setup`} onClose={onClose}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         bounces={false}
@@ -290,7 +305,11 @@ function SetupDetailsSheet({
           .filter((stage) => stage.id !== "agent")
           .map((stage) => (
             <View key={stage.id}>
-              <StageRow stage={stage} scriptName={snapshot.setupScript?.name ?? null} now={now} />
+              <StageRow
+                stage={stage}
+                scriptName={snapshot.setupScript?.name ?? null}
+                setupEndedAt={snapshot.endedAt}
+              />
               {stage.id === "setup-script" &&
               (stage.status === "running" || stage.status === "failed" || stage.tail.length > 0) ? (
                 <OutputTail lines={stage.tail} failed={stage.status === "failed"} />
@@ -305,9 +324,9 @@ function SetupDetailsSheet({
         {canCancel ? (
           <View className="mt-3 flex-row items-center justify-end gap-4 border-t border-border pt-1">
             <Button
-              label="Cancel setup"
+              label={gt`Cancel setup`}
               tone="danger"
-              accessibilityLabel="Cancel worktree setup"
+              accessibilityLabel={gt`Cancel worktree setup`}
               onPress={() => {
                 onClose();
                 onCancel();
@@ -315,7 +334,7 @@ function SetupDetailsSheet({
             />
             {onWorkLocally ? (
               <Button
-                label="Work locally"
+                label={gt`Work locally`}
                 tone="secondary"
                 onPress={() => {
                   onClose();
@@ -333,31 +352,33 @@ function SetupDetailsSheet({
 function StageRow({
   stage,
   scriptName,
-  now,
+  setupEndedAt,
   compact = false,
   animate = true,
 }: {
   stage: WorktreeSetupStage;
   scriptName: string | null;
-  now: number;
+  setupEndedAt: string | null;
   compact?: boolean;
   animate?: boolean;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const label =
     stage.id === "setup-script"
-      ? (scriptName ?? worktreeSetupStageLabel(stage.id))
-      : worktreeSetupStageLabel(stage.id);
+      ? (scriptName ?? m(stageLabels[stage.id]))
+      : m(stageLabels[stage.id]);
   const detail =
     stage.status === "pending"
       ? null
       : stage.status === "skipped"
-        ? (stage.detail ?? "skipped")
+        ? (stage.detail ?? m(statusLabels.skipped))
         : stage.id === "checkout" && stage.status === "running" && stage.percent !== null
           ? `${stage.percent}%`
           : stage.detail;
   return (
     <View
-      accessibilityLabel={`${label}, ${stage.status}`}
+      accessibilityLabel={gt`${{ label }}, ${{ status: m(statusLabels[stage.status]) }}`}
       className={compact ? "min-h-8 flex-row items-center" : "min-h-11 flex-row items-center"}
       style={{ columnGap: 8, opacity: stage.status === "pending" ? 0.4 : 1 }}
     >
@@ -407,12 +428,11 @@ function StageRow({
         </Text>
       ) : null}
       {stage.status !== "pending" && stage.status !== "skipped" ? (
-        <Text
-          className="text-2xs text-foreground-secondary"
-          style={{ fontVariant: ["tabular-nums"] }}
-        >
-          {elapsed(stage.startedAt, stage.endedAt, now)}
-        </Text>
+        <Elapsed
+          startedAt={stage.startedAt}
+          endedAt={stage.endedAt ?? setupEndedAt}
+          live={stage.status === "running"}
+        />
       ) : null}
     </View>
   );
@@ -421,9 +441,10 @@ function StageRow({
 const OUTPUT_TAIL_SLOTS = [0, 1, 2, 3] as const;
 
 function OutputTail({ lines, failed }: { lines: ReadonlyArray<string>; failed: boolean }) {
+  const gt = useGT();
   return (
     <View
-      accessibilityLabel="Setup script output"
+      accessibilityLabel={gt`Setup script output`}
       className={
         failed
           ? "mb-2 ml-8 rounded-md border border-danger-border bg-danger px-3 py-2"

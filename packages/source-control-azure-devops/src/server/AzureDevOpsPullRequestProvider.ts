@@ -44,7 +44,7 @@ const DIFF_FILE_CONCURRENCY = 4;
 /** Readers share a spawn budget across requests. */
 export const MAX_DIFF_SPAWNS = 2 * DIFF_FILE_CONCURRENCY;
 
-export const LOCATION_CACHE_CAPACITY = 128;
+const LOCATION_CACHE_CAPACITY = 128;
 
 /** A version's change list can run to thousands of paths. */
 const CHANGES_CACHE_CAPACITY = 32;
@@ -53,7 +53,7 @@ const CHANGES_CACHE_CAPACITY = 32;
  * Files whose contents one `az` run fetches. The run costs about the same for 10 blobs as for
  * 100, and a slice rarely spends this many before its budgets close it.
  */
-export const BLOB_BATCH_FILES = 100;
+const BLOB_BATCH_FILES = 100;
 
 /** Least recently used goes first. */
 function remember<V>(cache: Map<string, V>, capacity: number, key: string, value: V): V {
@@ -149,8 +149,7 @@ function toChangeRequest(pullRequest: AzureDevOpsPullRequest): ProviderChangeReq
     mergedAt: pullRequest.state === "merged" ? pullRequest.closedAt : null,
     updatedAt: pullRequest.updatedAt,
     reviewRequestLogins: pullRequest.reviewRequestLogins,
-    // Azure keeps labels on work items rather than on the pull request.
-    labels: [],
+    labels: pullRequest.labels,
   };
 }
 
@@ -465,8 +464,15 @@ export const make = Effect.gen(function* () {
                 Effect.orElseSucceed(() => 0),
               );
         const checks = yield* readChecks(input, pullRequest).pipe(Effect.orElseSucceed(() => []));
+        const labels =
+          location === null
+            ? pullRequest.labels
+            : yield* cli
+                .listLabels({ cwd: input.cwd, location, number: input.number })
+                .pipe(Effect.orElseSucceed(() => pullRequest.labels));
         const detail: ProviderChangeRequestDetail = {
           ...toChangeRequest(pullRequest),
+          labels,
           body: pullRequest.body,
           ...(headSha === undefined ? {} : { headSha }),
           changedFiles,

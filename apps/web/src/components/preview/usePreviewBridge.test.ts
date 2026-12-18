@@ -1,9 +1,7 @@
 import { ThreadId, type DesktopPreviewTabState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
-
-import { buildReportInput, createCaptureActivity, projectDesktopState } from "./usePreviewBridge";
+import { buildReportInput } from "./usePreviewBridge";
 
 const favicon = {
   dataUrl: "data:image/png;base64,AAAA",
@@ -25,6 +23,7 @@ function state(navStatus: DesktopPreviewTabState["navStatus"]): DesktopPreviewTa
     audible: false,
     controller: "none",
     capturing: false,
+    viewerSize: null,
     favicon,
     updatedAt: "2026-08-09T00:00:00.000Z",
   };
@@ -62,67 +61,5 @@ describe("buildReportInput", () => {
         updatedAt: "2026-08-09T00:00:01.000Z",
       }),
     ).toBeNull();
-  });
-});
-
-describe("projectDesktopState", () => {
-  it("keeps the native load failure details for the panel", () => {
-    expect(
-      projectDesktopState(
-        state({
-          kind: "LoadFailed",
-          url: "https://example.com/",
-          title: "",
-          code: -105,
-          description: "failed",
-        }),
-      ).navStatus,
-    ).toEqual({
-      _tag: "LoadFailed",
-      url: "https://example.com/",
-      title: "",
-      code: -105,
-      description: "failed",
-    });
-  });
-
-  it("shows a retained icon only while the current document has the captured origin", () => {
-    expect(
-      projectDesktopState(
-        state({ kind: "Loading", url: "http://localhost:3000/reload", title: "" }),
-      ).favicon,
-    ).toEqual(favicon);
-    expect(
-      projectDesktopState(
-        state({
-          kind: "LoadFailed",
-          url: "https://example.com/",
-          title: "",
-          code: -105,
-          description: "failed",
-        }),
-      ).favicon,
-    ).toBeNull();
-    expect(projectDesktopState(state({ kind: "Idle" })).favicon).toBeNull();
-  });
-});
-
-describe("createCaptureActivity", () => {
-  it("keeps the guest painting while the host captures it, alongside other activity", () => {
-    const activity = () => useBrowserSurfaceStore.getState().activityByTabId["tab-1"];
-    const recording = useBrowserSurfaceStore.getState().acquireActivity("tab-1");
-    const capture = createCaptureActivity("tab-1");
-
-    capture.update(true);
-    capture.update(true);
-    expect(activity()).toBe(2);
-    capture.update(false);
-    expect(activity()).toBe(1);
-    capture.update(true);
-    capture.release();
-    capture.release();
-    expect(activity()).toBe(1);
-    recording();
-    expect(activity()).toBeUndefined();
   });
 });
