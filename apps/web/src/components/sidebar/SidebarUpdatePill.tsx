@@ -701,7 +701,9 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "b
             isInteractionDisabled ? "cursor-not-allowed" : "cursor-pointer",
             showUpdateIconState
               ? cn(
-                  "bg-sidebar-control-surface text-sidebar-foreground",
+                  isDownloading
+                    ? "text-(--sidebar-icon-color)"
+                    : "bg-sidebar-control-surface text-sidebar-foreground",
                   !isInteractionDisabled && "hover:bg-sidebar-row-hover",
                 )
               : cn(
