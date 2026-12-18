@@ -1,12 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as ServerSettings from "../serverSettings.ts";
 import * as AgentMcpServers from "./AgentMcpServers.ts";
 import { parseClaudeJson, parseCodexToml } from "./AgentMcpServers.ts";
 
@@ -156,5 +157,67 @@ it.effect("lists a server several agents share once, with each file", () =>
   }).pipe(
     Effect.scoped,
     Effect.provide(AgentMcpServers.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+  ),
+);
+
+it.effect("reads each enabled provider instance's own home, not the default one", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped();
+    const server = (arg: string) => ({ command: "echo", args: [arg] });
+    yield* fs.writeFileString(
+      path.join(home, ".claude.json"),
+      JSON.stringify({ mcpServers: { "server-a": server("a") } }),
+    );
+    yield* fs.makeDirectory(path.join(home, ".claude_personal"));
+    yield* fs.writeFileString(
+      path.join(home, ".claude_personal", ".claude.json"),
+      JSON.stringify({ mcpServers: { "server-b": server("b") } }),
+    );
+    yield* fs.makeDirectory(path.join(home, ".codex"));
+    yield* fs.writeFileString(
+      path.join(home, ".codex", "config.toml"),
+      '[mcp_servers.codex-default]\ncommand = "echo"\n',
+    );
+    yield* fs.makeDirectory(path.join(home, ".codex-t3-native"));
+    yield* fs.writeFileString(
+      path.join(home, ".codex-t3-native", "config.toml"),
+      '[mcp_servers.codex-native]\ncommand = "echo"\n',
+    );
+    const agentServers = yield* AgentMcpServers.AgentMcpServers;
+    const { servers } = yield* agentServers.list.pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+    assert.deepStrictEqual(servers.map(({ name }) => name).toSorted(), [
+      "codex-native",
+      "server-b",
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      AgentMcpServers.layer.pipe(
+        Layer.provideMerge(
+          ServerSettings.ServerSettingsService.layerTest({
+            providerInstances: {
+              [ProviderInstanceId.make("claudeAgent")]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                enabled: false,
+              },
+              [ProviderInstanceId.make("claude_personal")]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                config: { homePath: "~/.claude_personal" },
+              },
+              [ProviderInstanceId.make("codex")]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: { homePath: "~/.codex-t3-native" },
+              },
+            },
+          }),
+        ),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
   ),
 );
