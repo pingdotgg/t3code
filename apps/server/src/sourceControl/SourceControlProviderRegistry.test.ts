@@ -470,3 +470,32 @@ it.effect("answers discovery without waiting on a hosting API that stalls", () =
     assert.strictEqual(items.find((item) => item.kind === "gitlab")?.status, "available");
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
+
+// With the keyring locked and no display to prompt on, `gh auth token` exits 1 with "no oauth
+// token found", the same answer as no login, so GitHub declines the host until it unlocks.
+it.effect("places a GitHub Enterprise remote soon after its locked keyring unlocks", () =>
+  Effect.gen(function* () {
+    let keyringLocked = true;
+    const registry = yield* makeRegistry({
+      remotes: [],
+      discovery: [
+        managedCli("github", ({ context }) =>
+          Effect.succeed(
+            keyringLocked
+              ? null
+              : {
+                  kind: kind("github"),
+                  name: "GitHub Self-Hosted",
+                  baseUrl: context.provider.baseUrl,
+                },
+          ),
+        ),
+      ],
+    });
+    assert.strictEqual((yield* resolveUnknown(registry, "a")).provider.kind, "unknown");
+
+    keyringLocked = false;
+    yield* TestClock.adjust("1 minute");
+    assert.strictEqual((yield* resolveUnknown(registry, "a")).provider.kind, "github");
+  }),
+);
