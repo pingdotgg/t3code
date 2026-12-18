@@ -34,6 +34,28 @@ const codexCaps: ModelCapabilities = createModelCapabilities({
 });
 
 describe("descriptor helpers", () => {
+  it("keeps a saved agent choice that another workspace's catalog does not list", () => {
+    // The Copilot agent list comes from the other workspace, which has no repo-local Architect.
+    const caps = createModelCapabilities({
+      optionDescriptors: [
+        {
+          id: "agent",
+          label: "Agent",
+          type: "select",
+          options: [
+            { id: "_t3/empty", label: "Copilot", isDefault: true },
+            { id: "global-reviewer", label: "Global reviewer" },
+          ],
+          currentValue: "_t3/empty",
+        },
+      ],
+    });
+    const saved = [{ id: "agent", value: "architect" }];
+    const descriptors = getProviderOptionDescriptors({ caps, selections: saved });
+
+    expect(buildExplicitProviderOptionSelectionsFromDescriptors(descriptors, saved)).toEqual(saved);
+  });
+
   it("builds dispatch options only from explicit selections", () => {
     const descriptors = getProviderOptionDescriptors({
       caps: codexCaps,
