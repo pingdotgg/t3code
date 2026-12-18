@@ -18,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -66,7 +67,11 @@ export class UsageLimitSources extends Context.Service<
   {
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
-    readonly refresh: Effect.Effect<void>;
+    /**
+     * Returns what this refresh itself read, without the last good readings `current` keeps, or
+     * undefined when it failed.
+     */
+    readonly refresh: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot> | undefined>;
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
@@ -297,9 +302,10 @@ export const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       );
       yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
+      return snapshots;
     },
     refreshLock.withPermits(1),
-    Effect.ignoreCause({ log: true }),
+    Effect.catchCause((cause) => Effect.log(cause).pipe(Effect.as(undefined))),
   );
   const refresh = refreshSources(false);
   const automaticRefresh = refreshSources(true);
@@ -446,10 +452,15 @@ export function hubPoolResetAt(
 }
 
 export class UsageLimitResetFallback extends Context.Reference<{
+  /**
+   * A cached reading can fill in a known limit's reset. `freshOnly` is for proving a limit: a pool
+   * that was spent may have room again, so it counts only what its own refresh read.
+   */
   readonly resetAt: (
     driver: ProviderDriverKind,
     endpoint: string,
     model: string | null,
+    options: { readonly freshOnly: boolean },
   ) => Effect.Effect<string | null>;
 }>("t3/usage/UsageLimitResetFallback", {
   defaultValue: () => ({ resetAt: () => Effect.succeed(null) }),
@@ -460,12 +471,39 @@ export const layerResetFallback = Layer.effect(
   Effect.gen(function* () {
     const sources = yield* UsageLimitSources;
     return {
-      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (driver, endpoint, model) {
+      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (
+        driver,
+        endpoint,
+        model,
+        { freshOnly },
+      ) {
         // Only the hub at the instance's endpoint serves its turns.
         const atEndpoint = Effect.map(sources.current, (current) =>
           current.filter((source) => source.origin === endpoint),
         );
         if ((yield* atEndpoint).length === 0) return null;
+        if (freshOnly) {
+          // Without the model, the pool is only this driver's accounts, and another may serve it.
+          if (!model?.trim()) return null;
+          const read = yield* sources.refresh.pipe(Effect.timeoutOption("5 seconds"));
+          const hubs = (Option.getOrUndefined(read) ?? []).filter(
+            (source) => source.origin === endpoint,
+          );
+          // Proof needs every account that may serve the model, so an unknown one leaves it open.
+          const incomplete = hubs.some(
+            (hub) =>
+              hub.error !== undefined ||
+              (hub.unreadProviders?.length ?? 0) > 0 ||
+              hub.accounts.some(
+                (account) => account.driver !== driver && account.models === undefined,
+              ),
+          );
+          if (incomplete) return null;
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          // Hubs that share an origin route apart, so one's model list says nothing of another's.
+          const resets = hubs.map((hub) => hubPoolResetAt([hub], driver, model, now));
+          return resets.includes(null) ? null : (resets.toSorted()[0] ?? null);
+        }
         // The pool usually ran out after the last poll, so the cached accounts still show room.
         yield* sources.refresh.pipe(Effect.timeout("5 seconds"), Effect.ignore);
         return hubPoolResetAt(

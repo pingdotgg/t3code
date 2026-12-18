@@ -477,10 +477,10 @@ it.each([
 it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold the failure", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW);
-    const roomLeft = { ...hub([{ windows: [spent("five_hour", 2)] }]), origin: "http://hub.test" };
+    const spentPool = { ...hub([{ windows: [spent("five_hour", 2)] }]), origin: "http://hub.test" };
     const cached = {
-      ...roomLeft,
-      accounts: roomLeft.accounts.map((account) => ({
+      ...spentPool,
+      accounts: spentPool.accounts.map((account) => ({
         ...account,
         usageLimits: {
           ...account.usageLimits,
@@ -489,38 +489,201 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
       })),
     };
     let current: ReadonlyArray<UsageLimitSourceSnapshot> = [cached];
-    let refresh: Effect.Effect<void> = Effect.sync(() => {
-      current = [roomLeft];
-    });
-    const lookup = UsageLimitSources.UsageLimitResetFallback.pipe(
-      Effect.flatMap((fallback) =>
-        fallback.resetAt(ProviderDriverKind.make("claudeAgent"), "http://hub.test", null),
-      ),
-      Effect.provide(
-        UsageLimitSources.layerResetFallback.pipe(
-          Layer.provide(
-            Layer.succeed(
-              UsageLimitSources.UsageLimitSources,
-              UsageLimitSources.UsageLimitSources.of({
-                current: Effect.sync(() => current),
-                refresh: Effect.suspend(() => refresh),
-                streamChanges: Stream.empty,
-                consumeResetCredit: () => Effect.die("unused"),
-              }),
+    const reads = (...next: ReadonlyArray<UsageLimitSourceSnapshot>) =>
+      Effect.sync(() => {
+        current = next;
+        return next;
+      });
+    let refresh: UsageLimitSources.UsageLimitSources["Service"]["refresh"] = reads(spentPool);
+    const lookup = (freshOnly: boolean, model: string | null = "claude-haiku-5-5") =>
+      UsageLimitSources.UsageLimitResetFallback.pipe(
+        Effect.flatMap((fallback) =>
+          fallback.resetAt(ProviderDriverKind.make("claudeAgent"), "http://hub.test", model, {
+            freshOnly,
+          }),
+        ),
+        Effect.provide(
+          UsageLimitSources.layerResetFallback.pipe(
+            Layer.provide(
+              Layer.succeed(
+                UsageLimitSources.UsageLimitSources,
+                UsageLimitSources.UsageLimitSources.of({
+                  current: Effect.sync(() => current),
+                  refresh: Effect.suspend(() => refresh),
+                  streamChanges: Stream.empty,
+                  consumeResetCredit: () => Effect.die("unused"),
+                }),
+              ),
             ),
           ),
         ),
-      ),
-    );
+      );
     // The last poll saw room; the account was spent after it.
-    expect(yield* lookup).toBe(at(2));
-    current = [cached];
+    expect(yield* lookup(false)).toBe(at(2));
+    expect(yield* lookup(true)).toBe(at(2));
+    // Without the model, an account of another driver that serves it goes unseen.
+    expect(yield* lookup(false, null)).toBe(at(2));
+    expect(yield* lookup(true, null)).toBeNull();
+    // Another hub on the origin that could not be read may have an account with room.
+    refresh = reads(spentPool, { ...spentPool, error: "unreadable" });
+    expect(yield* lookup(true)).toBeNull();
+    // So may one that serves the model under an alias, which the first hub's model list hides.
+    const listing = (
+      models: ReadonlyArray<string>,
+      windows: ReadonlyArray<ServerProviderUsageWindow>,
+    ) => ({
+      ...hub([{ models, windows }]),
+      origin: "http://hub.test",
+    });
+    const listed = listing(["claude-haiku-5-5"], [spent("five_hour", 2)]);
+    refresh = reads(listed, listing(["haiku"], []));
+    expect(yield* lookup(true)).toBeNull();
+    refresh = reads(listing(["claude-haiku-5-5"], [spent("five_hour", 3)]), listed);
+    expect(yield* lookup(true)).toBe(at(2));
+    // Accounts of a provider T3 Code cannot read may serve the model too.
+    refresh = reads({ ...spentPool, unreadProviders: ["antigravity"] });
+    expect(yield* lookup(true)).toBeNull();
+    expect(yield* lookup(false)).toBe(at(2));
+    // So may another driver's account, unless its model list rules that out.
+    const withOtherDriver = (models?: ReadonlyArray<string>) => ({
+      ...hub([
+        { models: ["claude-haiku-5-5"], windows: [spent("five_hour", 2)] },
+        { driver: "codex", ...(models ? { models } : {}) },
+      ]),
+      origin: "http://hub.test",
+    });
+    refresh = reads(withOtherDriver());
+    expect(yield* lookup(true)).toBeNull();
+    expect(yield* lookup(false)).toBe(at(2));
+    refresh = reads(withOtherDriver(["gpt-5.6-sol"]));
+    expect(yield* lookup(true)).toBe(at(2));
     refresh = Effect.never;
-    const stalled = yield* Effect.forkChild(lookup);
-    yield* TestClock.adjust("5 seconds");
-    expect(yield* Fiber.join(stalled)).toBeNull();
+    const afterStall = Effect.fnUntraced(function* (freshOnly: boolean) {
+      const stalled = yield* Effect.forkChild(lookup(freshOnly));
+      yield* TestClock.adjust("5 seconds");
+      return yield* Fiber.join(stalled);
+    });
+    current = [cached];
+    expect(yield* afterStall(false)).toBeNull();
+    // A pool last seen spent still dates a known limit, but cannot prove a new one.
+    current = [spentPool];
+    expect(yield* afterStall(false)).toBe(at(2));
+    expect(yield* afterStall(true)).toBeNull();
   }),
 );
+
+// regression: #59429 a refused read keeps the old bars, which must not turn a bare 429 into a limit
+it.effect("only its own completed refresh proves a limit, not a kept or earlier reading", () => {
+  let probe: "spent" | "refused" = "spent";
+  let listAccounts: Effect.Effect<void> = Effect.void;
+  const client = HttpClient.make((request) => {
+    const isListing = new URL(request.url).pathname.endsWith("/auth-files");
+    return Effect.as(
+      Effect.suspend(() => (isListing ? listAccounts : Effect.void)),
+      HttpClientResponse.fromWeb(
+        request,
+        Response.json(
+          isListing
+            ? {
+                files: [
+                  {
+                    id: "first.json",
+                    auth_index: "a",
+                    provider: "codex",
+                    email: "first@example.com",
+                    id_token: { chatgpt_account_id: "account-a" },
+                  },
+                ],
+              }
+            : probe === "refused"
+              ? { status_code: 500, body: "{}" }
+              : {
+                  status_code: 200,
+                  body: JSON.stringify({
+                    plan_type: "pro",
+                    rate_limit: {
+                      secondary_window: {
+                        used_percent: 100,
+                        reset_at: (NOW + 2 * 3_600_000) / 1000,
+                        limit_window_seconds: 604800,
+                      },
+                    },
+                  }),
+                },
+        ),
+      ),
+    );
+  });
+  const lookups = Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    const lookup = (freshOnly: boolean) =>
+      UsageLimitSources.UsageLimitResetFallback.pipe(
+        Effect.flatMap((fallback) =>
+          fallback.resetAt(
+            ProviderDriverKind.make("codex"),
+            "http://hub.test:8317",
+            "gpt-5.6-sol",
+            {
+              freshOnly,
+            },
+          ),
+        ),
+        Effect.provide(
+          UsageLimitSources.layerResetFallback.pipe(
+            Layer.provide(Layer.succeed(UsageLimitSources.UsageLimitSources, sources)),
+          ),
+        ),
+      );
+    // Let the startup refresh finish, so the gate below holds only the refresh forked for it.
+    yield* sources.streamChanges.pipe(
+      Stream.filter((snapshot) => snapshot.length > 0),
+      Stream.runHead,
+    );
+    expect(yield* lookup(true)).toBe(at(2));
+    // The clock stands still, so the kept reading is as new as the refused one.
+    probe = "refused";
+    expect(yield* lookup(true)).toBeNull();
+    expect(yield* lookup(false)).toBe(at(2));
+
+    // An earlier refresh that listed accounts before the lookup can publish during it. Its probes
+    // are new, but an account added since is missing.
+    probe = "spent";
+    for (const freshOnly of [true, false]) {
+      const listing = yield* Deferred.make<void>();
+      const listed = yield* Deferred.make<void>();
+      listAccounts = Deferred.succeed(listing, undefined).pipe(
+        Effect.andThen(Deferred.await(listed)),
+      );
+      const earlier = yield* Effect.forkChild(sources.refresh);
+      yield* Deferred.await(listing);
+      const stalled = yield* Effect.forkChild(lookup(freshOnly));
+      yield* TestClock.adjust("1 second");
+      listAccounts = Effect.never;
+      yield* Deferred.succeed(listed, undefined);
+      yield* Fiber.join(earlier);
+      yield* TestClock.adjust("5 seconds");
+      expect(yield* Fiber.join(stalled)).toBe(freshOnly ? null : at(2));
+    }
+  }).pipe(
+    Effect.provide(
+      layerUsageTestEnv(
+        {
+          usageLimitSources: {
+            [UsageLimitSourceId.make("hub")]: {
+              kind: "cliproxy",
+              url: "http://hub.test:8317",
+              managementKey: "management-secret",
+              enabled: true,
+            },
+          },
+        },
+        client,
+      ),
+    ),
+  );
+  // The clock moves before the layers start, so their timers do not replay the jump.
+  return TestClock.setTime(NOW).pipe(Effect.andThen(lookups));
+});
 
 it.effect(
   "keeps checkedAt fresh for pooled multi-environment limits on unchanged polls while ignoring unrelated settings edits",

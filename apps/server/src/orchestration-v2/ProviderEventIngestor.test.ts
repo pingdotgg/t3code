@@ -8,18 +8,24 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
   RunId,
   ThreadId,
+  UsageLimitSourceId,
   type OrchestrationV2PlanArtifact,
 } from "@t3tools/contracts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -42,7 +48,9 @@ const plan: OrchestrationV2PlanArtifact = {
   steps: [{ id: "1", text: "Count to three", status: "running" }],
 };
 
-const layer = (() => {
+const makeLayer = (
+  instances: Layer.Layer<ProviderInstanceRegistry.ProviderInstanceRegistry> = ProviderInstanceRegistry.layerEmpty,
+) => {
   const database = SqlitePersistence.layerMemory;
   const stores = Layer.merge(
     EventStore.layer,
@@ -59,11 +67,11 @@ const layer = (() => {
         EventSink.layer.pipe(Layer.provide(Layer.mergeAll(stores, database))),
         IdAllocator.layer,
         ThreadCommandExecutor.layer,
-        ProviderInstanceRegistry.layerEmpty,
+        instances,
       ).pipe(Layer.provideMerge(git)),
     ),
   );
-})();
+};
 
 const reportedBy = (runId: RunId) =>
   Effect.gen(function* () {
@@ -127,6 +135,154 @@ describe("ProviderEventIngestor plan updates", () => {
       yield* createThread;
       assert.equal(yield* reportedBy(laterRunId), laterRunId);
       assert.equal(yield* reportedBy(originRunId), originRunId);
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.provide(makeLayer())),
+  );
+});
+
+describe("ProviderEventIngestor hub usage limits", () => {
+  const hubOrigin = "http://127.0.0.1:8317";
+  const resetAt = "2033-05-19T07:20:00.000Z";
+  const driver = ProviderDriverKind.make("codex");
+
+  // An instance whose requests go to a CLIProxyAPI hub, as its provider probe reports it.
+  const layerHubInstance = Layer.effect(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+    Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (registry) =>
+      ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+        ...registry,
+        getInstance: () =>
+          Effect.succeed({
+            snapshot: {
+              getSnapshot: Effect.succeed({
+                auth: { status: "authenticated", type: "apiKey", endpoint: hubOrigin },
+              }),
+            },
+          } as unknown as ProviderInstance),
+      }),
+    ),
+  ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
+
+  const layerHub = (origin: string, usedPercent: number, unread: boolean) => {
+    const checkedAt = "2026-12-18T00:00:00.000Z";
+    const hubs = [
+      {
+        id: UsageLimitSourceId.make("hub"),
+        kind: "cliproxy" as const,
+        label: "hub",
+        origin,
+        checkedAt,
+        accounts: [
+          {
+            id: "codex.json",
+            driver,
+            usageLimits: {
+              checkedAt,
+              windows: [
+                {
+                  id: "five_hour",
+                  kind: "session" as const,
+                  label: "5h",
+                  usedPercent,
+                  resetsAt: resetAt,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ];
+    return UsageLimitSources.layerResetFallback.pipe(
+      Layer.provide(
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          UsageLimitSources.UsageLimitSources.of({
+            current: Effect.succeed(hubs),
+            refresh: Effect.succeed(unread ? undefined : hubs),
+            streamChanges: Stream.empty,
+            consumeResetCredit: () => Effect.die("unused"),
+          }),
+        ),
+      ),
+    );
+  };
+
+  // regression: #59429 a hub's stalled 429 is a usage limit, but #54372 only with fresh proof
+  it.effect.each([
+    {
+      name: "429 from a spent hub",
+      rateLimited: true,
+      origin: hubOrigin,
+      used: 100,
+      limited: true,
+    },
+    { name: "429 from a hub with room", rateLimited: true, origin: hubOrigin, used: 99 },
+    { name: "429 from another host", rateLimited: true, origin: "http://other:8317", used: 100 },
+    {
+      name: "429 whose model cannot be read",
+      rateLimited: true,
+      origin: hubOrigin,
+      used: 100,
+      noThread: true,
+    },
+    { name: "other failure on a spent hub", origin: hubOrigin, used: 100 },
+    {
+      name: "429 from a spent hub that cannot be read again",
+      rateLimited: true,
+      origin: hubOrigin,
+      used: 100,
+      unread: true,
+    },
+    {
+      name: "usage limit from a spent hub that cannot be read again",
+      class: "usage_limit" as const,
+      rateLimited: true,
+      origin: hubOrigin,
+      used: 100,
+      unread: true,
+      limited: true,
+    },
+  ])("classifies a failed turn by its hub's pool ($name)", (testCase) =>
+    Effect.gen(function* () {
+      if (!testCase.noThread) yield* createThread;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const events = yield* ingestor.normalize({
+        providerSessionId: ProviderSessionId.make("provider-session:hub-limit"),
+        providerInstanceId: instanceId,
+        threadId,
+        runId: originRunId,
+        event: {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: ProviderThreadId.make("provider-thread:hub-limit"),
+          providerTurnId: ProviderTurnId.make("provider-turn:hub-limit"),
+          runOrdinal: 1,
+          failureItemOrdinal: 1,
+          status: "failed",
+          ...(testCase.rateLimited ? { rateLimited: true } : {}),
+          failure: {
+            class: testCase.class ?? "provider_error",
+            code: "responseStreamDisconnected",
+            message: "exceeded retry limit, last status: 429 Too Many Requests",
+            retryable: false,
+          },
+          threadDisposition: "reusable",
+        },
+      });
+      const failures = events.flatMap((event) =>
+        event.type === "turn-item.updated" && event.payload.type === "error"
+          ? [event.payload.failure]
+          : [],
+      );
+      assert.deepEqual(
+        failures.map((failure) => [failure.class, failure.resetAt]),
+        [testCase.limited ? ["usage_limit", resetAt] : ["provider_error", undefined]],
+      );
+    }).pipe(
+      Effect.provide(
+        makeLayer(layerHubInstance).pipe(
+          Layer.provide(layerHub(testCase.origin, testCase.used, testCase.unread === true)),
+        ),
+      ),
+    ),
   );
 });

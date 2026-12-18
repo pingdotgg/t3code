@@ -857,14 +857,18 @@ export const layer: Layer.Layer<
               const reported = (yield* agentScope.oomKilled(input.threadId))
                 ? { ...input.event.failure, message: "Killed: out of memory.", code: "oom_kill" }
                 : input.event.failure;
-              // A proxied CLI can drop the reset time; the hub still knows when its pool refills.
-              const endpoint =
-                reported.class === "usage_limit" && reported.resetAt == null
-                  ? (yield* Effect.flatMap(
-                      instances.getInstance(input.providerInstanceId),
-                      (instance) => instance?.snapshot.getSnapshot ?? Effect.undefined,
-                    ))?.auth.endpoint
-                  : undefined;
+              // A proxied CLI can drop the reset time or report only a bare 429. The hub knows
+              // when its pool refills, but only a fresh reading proves that a 429 is a usage limit.
+              const askHub =
+                reported.class === "usage_limit"
+                  ? reported.resetAt == null
+                  : input.event.rateLimited === true && reported.code !== "oom_kill";
+              const endpoint = askHub
+                ? (yield* Effect.flatMap(
+                    instances.getInstance(input.providerInstanceId),
+                    (instance) => instance?.snapshot.getSnapshot ?? Effect.undefined,
+                  ))?.auth.endpoint
+                : undefined;
               const hubResetAt =
                 endpoint === undefined
                   ? null
@@ -883,10 +887,15 @@ export const layer: Layer.Layer<
                     }).pipe(
                       Effect.orElseSucceed(() => null),
                       Effect.flatMap((model) =>
-                        usageLimitResets.resetAt(input.event.driver, endpoint, model),
+                        usageLimitResets.resetAt(input.event.driver, endpoint, model, {
+                          freshOnly: reported.class !== "usage_limit",
+                        }),
                       ),
                     );
-              const failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };
+              const failure =
+                hubResetAt === null
+                  ? reported
+                  : { ...reported, class: "usage_limit" as const, resetAt: hubResetAt };
               return [
                 ...ended,
                 yield* makeDomainEvent(input, {
