@@ -561,3 +561,78 @@ it.effect("portable fork history stops at /clear (freshContext) and drops ancest
     assert.deepEqual(texts, ["after clear"]);
   }),
 );
+
+it.layer(layerTest)("ContextHandoffService provider handoff background work", (it) => {
+  it.effect("keeps a still-running background command when later history exceeds the budget", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const command = (
+        id: string,
+        ordinal: number,
+        fields: { readonly input: string; readonly output?: string; readonly exitCode?: number },
+      ): OrchestrationV2TurnItem => {
+        const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+        return {
+          id: TurnItemId.make(`turn-item:${id}`),
+          threadId: ThreadId.make("thread:legacy-context"),
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: fields.exitCode === undefined ? "running" : "completed",
+          title: null,
+          startedAt: now,
+          completedAt: fields.exitCode === undefined ? null : now,
+          updatedAt: now,
+          type: "command_execution",
+          ...fields,
+        };
+      };
+      const items: Array<OrchestrationV2TurnItem> = [
+        importedItem({ role: "user", id: "start", text: "Start the dev server", ordinal: 1 }),
+        command("server", 2, { input: "python3 -m http.server 18765" }),
+      ];
+      for (let turn = 0; turn < 60; turn++) {
+        items.push(
+          importedItem({
+            role: "user",
+            id: `ask-${turn}`,
+            text: `Question ${turn}`,
+            ordinal: 3 + turn * 2,
+          }),
+          importedItem({
+            role: "assistant",
+            id: `answer-${turn}`,
+            text: `Answer ${turn}\n` + "x".repeat(2_000),
+            ordinal: 4 + turn * 2,
+          }),
+        );
+      }
+      items.push(
+        command("status", 200, {
+          input: "git status",
+          output: "nothing to commit, working tree clean",
+          exitCode: 0,
+        }),
+      );
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:handoff-background"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("claude"),
+        coveredRunOrdinals: { from: 1, to: 61 },
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        strategy: "full_thread_summary",
+        items,
+      });
+      // The command still runs in the old session and its exit is delivered to the new provider.
+      assert.include(handoff.summaryText, "python3 -m http.server 18765");
+    }),
+  );
+});
