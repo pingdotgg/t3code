@@ -387,6 +387,13 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                 const queue = yield* Stream.toQueue(methodFor(candidate)(input), {
                   capacity: 16,
                 }).pipe(Scope.provide(child));
+                // Activation can race queue setup. Check and publish without
+                // yielding so the active reader either owns its source or adopts this one.
+                if (
+                  Option.getOrUndefined(SubscriptionRef.getUnsafe(supervisor.session)) === candidate
+                ) {
+                  return yield* Scope.close(child, Exit.void);
+                }
                 pending = {
                   session: candidate,
                   input,
