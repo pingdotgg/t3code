@@ -1247,6 +1247,9 @@ importers:
       stream-json:
         specifier: 3.7.0
         version: 3.7.0
+      tar:
+        specifier: 7.5.22
+        version: 7.5.22
       tldts:
         specifier: 'catalog:'
         version: 7.4.2
