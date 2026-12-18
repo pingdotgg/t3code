@@ -151,6 +151,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
   isCheckpointRestoreIsolated,
+  managedRestoreRoot,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
@@ -1961,6 +1962,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const checkedSteers = new Map<
     ThreadId,
     NonNullable<OrchestrationV2ProviderTurn["runAttemptId"]>
+  >();
+  // Classifying a managed worktree reads settings and the filesystem, so rollback preflight does it
+  // before the lock and planning only reads the result; rollback itself checks again.
+  const managedRollbackWorktrees = new Map<
+    CommandId,
+    { readonly worktreePath: string; readonly managed: boolean }
   >();
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
@@ -16880,6 +16887,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (command.restoreFiles !== false) {
+        const preflight = managedRollbackWorktrees.get(command.commandId);
         const isolated = yield* isCheckpointRestoreIsolated(
           projection.thread,
           targetScope,
@@ -16889,7 +16897,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             path,
             fileSystem,
             projections: projectionStore,
-            isManagedWorktreePath,
+            managedWorktree: preflight?.worktreePath === worktreePath && preflight.managed,
           },
         ).pipe(
           Effect.mapError(
@@ -19342,10 +19350,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* ensureLaunchWorktree(command);
     }
-    const dispatch = threadDispatch.withLock(
-      commandThreadId(command),
-      dispatchWithReceiptEffect(command),
-    );
+    if (command.type === "checkpoint.rollback" && command.restoreFiles !== false) {
+      const worktreePath = (yield* findThread(command.threadId))?.worktreePath ?? null;
+      if (worktreePath !== null) {
+        const taskFolder = yield* mapDispatchError(command)(
+          taskFolderStore.findContaining(worktreePath),
+        );
+        managedRollbackWorktrees.set(command.commandId, {
+          worktreePath,
+          managed: yield* isManagedWorktreePath(managedRestoreRoot(worktreePath, taskFolder)),
+        });
+      }
+    }
+    const dispatch = threadDispatch
+      .withLock(commandThreadId(command), dispatchWithReceiptEffect(command))
+      .pipe(Effect.ensuring(Effect.sync(() => managedRollbackWorktrees.delete(command.commandId))));
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
       return yield* nativeImportLocks.withLock(

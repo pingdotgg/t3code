@@ -34,7 +34,8 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
-import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
+import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import { isCheckpointRestoreIsolated, managedRestoreRoot } from "./CheckpointRestoreSafety.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
@@ -92,7 +93,7 @@ const checkIsolated = (
       readonly name: string;
     }>;
   } | null = null,
-  isManagedWorktreePath: (worktreePath: string) => boolean = () => false,
+  managedWorktree = false,
 ) =>
   Effect.gen(function* () {
     return yield* isCheckpointRestoreIsolated(thread, scope, taskFolder, {
@@ -100,7 +101,7 @@ const checkIsolated = (
       path: yield* Path.Path,
       projections: yield* ProjectionStore.ProjectionStoreV2,
       projects: yield* ProjectStore.ProjectStoreV2,
-      isManagedWorktreePath: (worktreePath) => Effect.succeed(isManagedWorktreePath(worktreePath)),
+      managedWorktree,
     });
   });
 
@@ -650,7 +651,7 @@ it.effect("ignores an enclosing project root for a managed worktree", () =>
         { id: ThreadId.make("restore-enclosing"), worktreePath },
         { cwd: worktreePath },
         null,
-        () => managed,
+        managed,
       );
 
     assert.isTrue(yield* check(true));
@@ -668,6 +669,28 @@ it.effect("ignores an enclosing project root for a managed worktree", () =>
     );
     assert.isFalse(yield* check(true));
   }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
+);
+
+it.effect("classifies a task folder's project checkout by its managed root", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+    const { worktreesDir } = yield* ServerConfig.ServerConfig;
+    const root = path.join(worktreesDir, "x", "feature-0123456789abcdef");
+    const projectPath = path.join(root, "ctx");
+
+    assert.isFalse(yield* isManagedWorktreePath(projectPath));
+    assert.isTrue(
+      yield* isManagedWorktreePath(managedRestoreRoot(projectPath, { root, projectPath })),
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-restore-managed-" }),
+        ServerSettings.layerTest(),
+      ).pipe(Layer.provideMerge(NodeServices.layer)),
+    ),
+  ),
 );
 
 it.effect("keeps an exact cwd overlap even when the managed worktree encloses a repository", () =>
@@ -707,7 +730,7 @@ it.effect("keeps an exact cwd overlap even when the managed worktree encloses a 
           { repositoryPath: "/tracked/nested", worktreePath: nestedRepo, name: "nested" },
         ],
       },
-      () => true,
+      true,
     );
 
     assert.isFalse(isolated);
