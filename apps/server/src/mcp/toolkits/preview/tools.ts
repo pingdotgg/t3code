@@ -145,7 +145,7 @@ const PreviewSetAppearanceTool = safeBrowserTool(
 export const PreviewSnapshotTool = safeBrowserTool(
   Tool.make("preview_snapshot", {
     description:
-      "Inspect only for browser work or a page/tab named this turn; never verify edits unasked or repeat prior-turn calls. Reads human-controlled tabs. Returns state, elements, diagnostics, screenshot size. Use `locator='aria-ref=<ref>'` from accessibilityTree, even in frames; refs expire on navigation/snapshot/handoff. Text caps near 20 KB; preview_evaluate reads more on your/unclaimed tabs. For requested screenshots: save=true, embed ![alt](screenshotPath).",
+      "Inspect for browser work or a page/tab named this turn. Never verify edits unasked or repeat prior-turn calls. Reads user-controlled tabs. Returns state, elements, diagnostics and screenshot size. Use locator='aria-ref=<ref>' from accessibilityTree, even in frames; refs expire on navigation/snapshot/handoff. Text caps at ~20 KB; preview_evaluate reads more on your/unclaimed tabs. Requested screenshot: save=true, embed ![alt](screenshotPath).",
     parameters: Schema.Struct({
       ...PreviewAutomationTabTargetInput.fields,
       includeImage: Schema.optional(
@@ -168,7 +168,7 @@ export const PreviewSnapshotTool = safeBrowserTool(
 const PreviewActTool = browserTool(
   Tool.make("preview_act", {
     description:
-      "Act on the chosen tab using `locator='aria-ref=<ref>'` from preview_snapshot, or both x/y. timeoutMs defaults to 15000. click: button, clickCount 1-3. type: literal text; clear=true replaces. hover: menus/tooltips. select: native <select> values/labels; custom dropdowns need clicks. drag: source onto target. upload: absolute paths for the reported file picker ([] cancels), or locator for <input type=file>. press: key (e.g. Enter) and modifiers on the focused element; focus fields first. scroll: tab or locator container; positive deltaY=down, deltaX=right.",
+      "Act via locator='aria-ref=<ref>' from preview_snapshot or both x/y. timeoutMs default 15000. click: button, clickCount 1-3. type: literal text, clear=true replaces. hover: menus/tooltips. select: native values/labels; click custom dropdowns. drag source to target. upload: absolute picker paths ([] cancels) or locator for a file input. press: key/modifiers on focused element; focus first. scroll tab or locator container; +deltaY down, +deltaX right.",
     parameters: PreviewAutomationActInput,
     success: Schema.Union([
       Schema.Struct({ ...PreviewAutomationSelectResult.fields, ...presentationFields }),

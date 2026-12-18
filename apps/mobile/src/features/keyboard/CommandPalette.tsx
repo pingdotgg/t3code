@@ -6,10 +6,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
 import {
-  claimThreadOpen,
   filterSearchableThreads,
   nextShownOrder,
-  threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -52,11 +50,12 @@ import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
 import {
+  readThreadShell,
+  usePaletteThreadShells,
   useProjects,
-  useServerConfigs,
-  useThreadShell,
-  useVisibleThreadShells,
+  useQuietThreadShell,
 } from "../../state/entities";
+import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
@@ -74,8 +73,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { ThreadSearchMatchExcerpt } from "../threads/thread-search-match";
 import { pickTriageEnvironment } from "../triage/triageTarget";
 import { useStartTriage } from "../triage/useStartTriage";
-import { useNewTaskFlow } from "../threads/new-task-flow-provider";
-import { useActiveNewTask } from "../../state/active-new-task";
+import { useActiveNewTaskTarget } from "../../state/active-new-task";
 import {
   commandPaletteExtensionTarget,
   filterCommandPaletteItems,
@@ -90,6 +88,7 @@ import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
+import { threadOpens } from "../../state/threadOpens";
 
 const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -255,9 +254,9 @@ export function CommandPalette(props: {
   const runCommand = props.onCommand;
   const projects = useProjects();
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
-  const threads = useVisibleThreadShells();
+  const threads = usePaletteThreadShells();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
-  const activeThread = useThreadShell(activeThreadRef);
+  const activeThread = useQuietThreadShell(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const boringSidebarEnabled = useAtomValue(mobilePreferencesAtom, (prefs) =>
@@ -306,9 +305,9 @@ export function CommandPalette(props: {
     query.startsWith(">") ? "" : query,
     environmentLabels === undefined ? {} : { environmentLabels },
   );
-  const serverConfigs = useServerConfigs();
-  const newTaskFlow = useNewTaskFlow();
-  const activeNewTask = useActiveNewTask();
+  // Without providers, so a provider status push leaves the palette alone.
+  const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  const activeNewTaskTarget = useActiveNewTaskTarget();
   const {
     onScreenEnvironmentId,
     environmentId: extensionEnvironmentId,
@@ -317,7 +316,7 @@ export function CommandPalette(props: {
   } = commandPaletteExtensionTarget({
     threadEnvironmentId: activeThreadRef?.environmentId,
     thread: activeThread,
-    draft: activeNewTask === null ? null : newTaskFlow,
+    draft: activeNewTaskTarget,
     fallbackEnvironmentId: searchEnvironmentIds[0],
   });
   const extensionSupported =
@@ -587,7 +586,7 @@ export function CommandPalette(props: {
           .map((label) => `\u2068${label}\u2069`)
           .join(" · "),
         searchTerms: [],
-        threadSearch: threadSearchSubject(
+        threadSearch: threadOpens.subject(
           thread,
           project?.isScratch ? null : project?.title,
           environments.length > 1 ? environment : null,
@@ -713,13 +712,16 @@ export function CommandPalette(props: {
     if (messageId) requestThreadMessageJump(item.key, messageId);
     // A pick sends its open with the query, always, so the server records it;
     // the thread screen then skips its own open. The open thread is no pick.
-    if (thread && !item.secondary) claimThreadOpen(thread.environmentId, thread.id, Date.now());
+    if (thread && !item.secondary) threadOpens.claim(thread.environmentId, thread.id, Date.now());
     if (thread && thread.lastVisitedAt !== undefined && !item.secondary) {
       void visitThread({
         environmentId: thread.environmentId,
         input: {
           threadId: thread.id,
-          visitedAt: thread.updatedAt,
+          // The palette's rows hold `updatedAt` through streaming ticks.
+          visitedAt:
+            readThreadShell({ environmentId: thread.environmentId, threadId: thread.id })
+              ?.updatedAt ?? thread.updatedAt,
           opened: true,
           searchQuery: pickedQuery(query),
         },

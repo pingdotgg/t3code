@@ -1,4 +1,4 @@
-import { ActiveNewTaskContext } from "../../state/active-new-task";
+import { ActiveNewTaskContext, ActiveNewTaskTargetContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
@@ -8,7 +8,7 @@ import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import type { MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
-import React, { useEffect, useEffectEvent, useRef, useState } from "react";
+import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import type {
   EnvironmentId,
@@ -1059,9 +1059,23 @@ export function NewTaskFlowProvider(
     setExpandedProvider: (value: string | null) => updateFlow({ expandedProvider: value }),
   } satisfies NewTaskFlowContextValue;
 
+  const projectId = selectedProject?.id;
+  const projectEnvironmentId = selectedProject?.environmentId;
+  const activeTarget = useMemo(
+    () => ({
+      selectedProject:
+        projectId === undefined || projectEnvironmentId === undefined
+          ? null
+          : { id: projectId, environmentId: projectEnvironmentId },
+      stampedEnvironmentId,
+    }),
+    [projectId, projectEnvironmentId, stampedEnvironmentId],
+  );
   return (
     <ActiveNewTaskContext value={activeNewTask}>
-      <NewTaskFlowContext.Provider value={value}>{props.children}</NewTaskFlowContext.Provider>
+      <ActiveNewTaskTargetContext value={activeNewTask === null ? null : activeTarget}>
+        <NewTaskFlowContext.Provider value={value}>{props.children}</NewTaskFlowContext.Provider>
+      </ActiveNewTaskTargetContext>
     </ActiveNewTaskContext>
   );
 }

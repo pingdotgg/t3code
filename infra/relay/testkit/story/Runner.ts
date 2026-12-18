@@ -124,7 +124,11 @@ export interface StoryState {
   lastResponse: StoryResponse | undefined;
   lastChallenge: string | undefined;
   lastLinkProof: string | undefined;
-  lastSweep: ManagedEndpointReaper.ManagedEndpointSweepResult | undefined;
+  /** The last sweep, merged with what the release queue consumer then did with its jobs. */
+  lastSweep:
+    | (ManagedEndpointReaper.ManagedEndpointSweepResult &
+        Effect.Success<ReturnType<Boundaries.RelayTestContext["drainTunnelReleaseQueue"]>>)
+    | undefined;
   lastApnsBatch: ReadonlyArray<unknown>;
   lastConcurrentStatuses: ReadonlyArray<number>;
   readonly ensureUser: (ref: UserRef) => Boundaries.FakeIdentityUser;

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  resolveQueuedEditExit,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -10,6 +11,7 @@ import {
   canResumeThread,
   deriveResumableRunId,
   deriveThreadRuntime,
+  deriveThreadStructureRuntime,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
@@ -24,14 +26,30 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import {
+  replaceComposerContextReferences,
+  restoreAttachmentOnlyBootstrapPrompt,
+} from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
+import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
+import {
+  clearDraftAttachments,
+  moveDraftAttachments,
+  readDraftAttachments,
+} from "./composerAttachments.ts";
+import {
+  clearComposerDraft,
+  moveComposerDraft,
+  queuedEditDraftKey,
+  readComposerDraft,
+  setComposerDraftText,
+} from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   environmentProjects,
@@ -62,12 +80,12 @@ const IDLE: ThreadRunControls = {
 };
 
 export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(ref));
+  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(ref));
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
   if (thread === null) return { ...IDLE, queuedCount };
   const { projection } = thread;
-  const runtime = deriveThreadRuntime(projection);
+  const runtime = deriveThreadStructureRuntime(projection);
   const busy = threadRuntimeIsActive(runtime);
   const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
   return {
@@ -230,13 +248,88 @@ export function useQueuedRunEdit(ref: ThreadRef | null): QueuedRunEdit | null {
   return useAtomValue(ref === null ? NO_EDIT : editAtomFamily(threadKey(ref)));
 }
 
+export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit): boolean {
+  return queuedRunEdits.get(threadKey(ref)) === edit;
+}
+
 export function useQueuedRunEditSaving(ref: ThreadRef): boolean {
   return useAtomValue(savingAtomFamily(threadKey(ref)));
 }
 
-/** Opens a queued message in the composer; the edit ends by itself if the run starts. */
+/** The draft the thread's composer holds now: its open queued edit's own, else the thread's. */
+export function composerDraftKey(ref: ThreadRef): string {
+  const key = threadKey(ref);
+  const edit = queuedRunEdits.get(key);
+  return edit === null ? key : queuedEditDraftKey(key, edit.runId);
+}
+
+/** `text` without the chips of the queued message's attachments that `dropped` picks. */
+function withoutAttachmentChips(
+  text: string,
+  edit: QueuedRunEdit,
+  dropped: (attachmentId: string) => boolean = () => true,
+): string {
+  const chipIds = new Set(
+    edit.context?.records.flatMap((record) =>
+      "attachmentId" in record && dropped(record.attachmentId) ? [record.contextId] : [],
+    ),
+  );
+  return replaceComposerContextReferences(text, (reference) =>
+    chipIds.has(reference.contextId) ? "" : reference.source,
+  );
+}
+
+function discardEditDraft(ref: ThreadRef, runId: RunId) {
+  const editKey = queuedEditDraftKey(threadKey(ref), runId);
+  clearComposerDraft(editKey);
+  clearDraftAttachments(editKey, ref.environmentId);
+}
+
+/**
+ * The run started or was removed elsewhere. A changed edit moves into the thread's own draft when
+ * that is empty and is dropped otherwise; the message keeps its own attachments either way.
+ */
+function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
+  const key = threadKey(ref);
+  // Dictation begun in the edit would otherwise land in the thread's draft, and send it if queued.
+  globalVoiceSession.cancel(key);
+  const editKey = queuedEditDraftKey(key, edit.runId);
+  const draft = readComposerDraft(editKey);
+  const attachments = readDraftAttachments(editKey);
+  const threadDraft = readComposerDraft(key);
+  // The started message keeps its own attachments, so their chips must not follow the edit back.
+  const recoveredText = withoutAttachmentChips(draft.text, edit);
+  const exit = resolveQueuedEditExit({
+    editChanged: draft.text !== edit.originalText || attachments.length > 0,
+    // A cleared edit has nothing to put back, so it can only be discarded.
+    threadDraftEmpty:
+      (recoveredText.trim() !== "" || attachments.length > 0) &&
+      threadDraft.text.trim() === "" &&
+      readDraftAttachments(key).length === 0,
+  });
+  if (exit !== "kept") {
+    discardEditDraft(ref, edit.runId);
+    return;
+  }
+  setComposerDraftText(editKey, recoveredText);
+  moveComposerDraft(editKey, key);
+  moveDraftAttachments(editKey, key, ref.environmentId);
+}
+
+/**
+ * Opens a queued message in the composer, in a draft of its own; the edit ends by itself if the
+ * run starts.
+ */
 export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
-  queuedRunEdits.begin(threadKey(ref), edit, {
+  const key = threadKey(ref);
+  const previous = queuedRunEdits.get(key);
+  // The queue's row for the open edit asks again; that edit keeps what was typed and attached.
+  if (previous?.runId === edit.runId) return;
+  globalVoiceSession.cancel(key);
+  if (previous !== null) discardEditDraft(ref, previous.runId);
+  discardEditDraft(ref, edit.runId);
+  setComposerDraftText(queuedEditDraftKey(key, edit.runId), edit.originalText);
+  queuedRunEdits.begin(key, edit, {
     runs: makeQueuedRunsAtom({
       threadId: ref.threadId,
       snapshot: threadEnvironment.snapshotAtom(ref.environmentId),
@@ -245,16 +338,29 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
         (get) => get(environmentThreadDetails.quietThreadAtom(ref))?.projection.runs ?? null,
       ),
     }),
-    onRunLeftQueue: () => {},
+    onRunLeftQueue: (_key, left) => exitQueuedRunEdit(ref, left),
   });
 }
 
+/** Cancels the edit: its draft goes, and the composer is back on the thread's own. */
 export function endQueuedRunEdit(ref: ThreadRef) {
+  const edit = queuedRunEdits.get(threadKey(ref));
+  if (edit === null) return;
+  discardEditDraft(ref, edit.runId);
   queuedRunEdits.end(threadKey(ref));
 }
 
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */
 export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: string) {
+  const edit = queuedRunEdits.get(threadKey(ref));
+  if (edit === null) return;
+  // Its chip goes too, or the saved message keeps a reference to an attachment it no longer has.
+  const editKey = queuedEditDraftKey(threadKey(ref), edit.runId);
+  const text = readComposerDraft(editKey).text;
+  setComposerDraftText(
+    editKey,
+    withoutAttachmentChips(text, edit, (id) => id === attachmentId),
+  );
   queuedRunEdits.update(threadKey(ref), (edit) => ({
     ...edit,
     existingAttachments: edit.existingAttachments.filter(
@@ -265,7 +371,8 @@ export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: stri
 
 /**
  * Saves the composer's text over the queued message, its kept attachments followed by `added`,
- * with the mentions the composer sent; resolves an error to show, or null.
+ * with the mentions the composer sent, then drops the edit's draft; resolves an error to show, or
+ * null.
  */
 export async function saveQueuedRunEdit(
   ref: ThreadRef,
@@ -321,7 +428,7 @@ export async function saveQueuedRunEdit(
     },
   });
   if (result._tag === "Success") {
-    finish(true);
+    if (finish(true)) discardEditDraft(ref, edit.runId);
     return null;
   }
   return finish(false)
