@@ -110,6 +110,7 @@ const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compat
 const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
 const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
+const MATHML_TRUE = /^true$/i;
 const MATHML_EXPRESSIONS = new Set([
   "mfrac",
   "msup",
@@ -650,7 +651,10 @@ function mathmlLimitOperator(base: XmlNode) {
   if (!token || token.children.length !== 1 || typeof value !== "string") return;
   const symbol = value.trim();
   // MathML Core operator dictionary groups H and J, plus named limits used by Pandoc.
-  if (token.name === "mo" && (token.attrs.largeop === "true" || /^[∏-∑∫-∳⋀-⋃⨀-⨞⫼⫿]$/u.test(symbol)))
+  if (
+    token.name === "mo" &&
+    (MATHML_TRUE.test(token.attrs.largeop ?? "") || /^[∏-∑∫-∳⋀-⋃⨀-⨞⫼⫿]$/u.test(symbol))
+  )
     return symbol;
   if (
     (token.name === "mi" || token.name === "mo") &&
@@ -686,11 +690,11 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
     limitOperator = mathmlLimitOperator(left);
     if (
       !limitOperator ||
-      node.attrs.accent === "true" ||
-      node.attrs.accentunder === "true" ||
+      MATHML_TRUE.test(node.attrs.accent ?? "") ||
+      MATHML_TRUE.test(node.attrs.accentunder ?? "") ||
       operands.slice(1).some((script) => {
         const token = mathmlToken(script);
-        return token?.name === "mo" && token.attrs.accent === "true";
+        return token?.name === "mo" && MATHML_TRUE.test(token.attrs.accent ?? "");
       })
     )
       return;
