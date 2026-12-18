@@ -499,14 +499,40 @@ const compressSync = (
   }
 };
 
+type AssetEncodings = Map<HttpPlatform.CompressionAlgorithm, Uint8Array>;
+
+// The route knows the file version. The middleware chooses the encoding after the route returns.
+const assetEncodings = new WeakMap<HttpBody.HttpBody, AssetEncodings>();
+
 const withSyncCompression = (compression: HttpPlatform.Compression): HttpPlatform.Compression => ({
   algorithms: compression.algorithms,
   compressResponse(response, algorithm, options) {
     const body = response.body;
-    if (body._tag !== "Uint8Array" || body.body.byteLength > SYNC_COMPRESSION_MAX_BYTES) {
+    if (body._tag !== "Stream" && body._tag !== "Uint8Array") {
       return compression.compressResponse(response, algorithm, options);
     }
-    const compressed = compressSync(body.body, algorithm, options?.level);
+    const encodings = assetEncodings.get(body);
+    const compressed =
+      encodings?.get(algorithm) ??
+      (body._tag === "Uint8Array" && body.body.byteLength <= SYNC_COMPRESSION_MAX_BYTES
+        ? compressSync(body.body, algorithm, options?.level)
+        : undefined);
+    if (!compressed) {
+      const result = compression.compressResponse(response, algorithm, options);
+      if (!encodings) return result;
+      return Effect.map(result, (encoded) => {
+        if (encoded.body._tag !== "Stream") return encoded;
+        const chunks: Uint8Array[] = [];
+        const stream = encoded.body.stream.pipe(
+          Stream.tap((chunk) => Effect.sync(() => chunks.push(chunk))),
+          Stream.onEnd(Effect.sync(() => encodings.set(algorithm, Buffer.concat(chunks)))),
+        );
+        return HttpServerResponse.setBody(
+          encoded,
+          HttpBody.stream(stream, encoded.body.contentType),
+        );
+      });
+    }
     const vary = response.headers.vary;
     const varyHasEncoding = vary?.toLowerCase().includes("accept-encoding") === true;
     const etag = response.headers.etag;
@@ -984,7 +1010,10 @@ const SPA_FRAME_HEADERS = {
 };
 
 const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
-  function* (immutableBuildAssets: ReadonlySet<string>) {
+  function* (
+    immutableBuildAssets: ReadonlySet<string>,
+    cache: Map<string, { version: string; encodings: AssetEncodings }>,
+  ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = requestUrl(request);
 
@@ -1120,7 +1149,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     }
     // The request scope closes the handle for GET, HEAD, 304, errors, and cancellation.
     // HEAD still passes through compression, which selects headers without reading the stream.
-    return HttpServerResponse.stream(
+    const response = HttpServerResponse.stream(
       opened.file === null ? Stream.empty : streamStaticFile(opened.file, fileInfo.size),
       {
         headers,
@@ -1128,6 +1157,16 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
         contentLength: Number(fileInfo.size),
       },
     );
+    if (immutable && !config.devUrl && request.method === "GET" && etag) {
+      const version = `${etag}:${Option.getOrUndefined(fileInfo.ino)}`;
+      let entry = cache.get(relativePath);
+      if (entry?.version !== version) {
+        entry = { version, encodings: new Map() };
+        cache.set(relativePath, entry);
+      }
+      assetEncodings.set(response.body, entry.encodings);
+    }
+    return response;
   },
   Effect.catchTags({
     PlatformError: () =>
@@ -1137,6 +1176,8 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
 
 export const layerStaticAndDevRoute = Layer.unwrap(
   loadImmutableBuildAssets.pipe(
-    Effect.map((assets) => HttpRouter.add("GET", "*", handleStaticAndDevRequest(assets))),
+    Effect.map((assets) =>
+      HttpRouter.add("GET", "*", handleStaticAndDevRequest(assets, new Map())),
+    ),
   ),
 );

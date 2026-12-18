@@ -24,6 +24,7 @@ import {
   HttpClient,
   HttpClientRequest,
   HttpClientResponse,
+  HttpPlatform,
   HttpRouter,
   HttpServerRequest,
   HttpServerResponse,
@@ -466,18 +467,28 @@ const layerFileResponse = Layer.mergeAll(
   NodeCrypto.layerDigest,
 );
 
-const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (staticDir: string) {
+const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (
+  staticDir: string,
+  onCompress?: (encoding: HttpPlatform.CompressionAlgorithm) => void,
+) {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
-  const layerApp = Layer.merge(
-    ServerHttp.layerStaticAndDevRoute,
-    ServerHttp.layerHttpCompression,
-  ).pipe(Layer.provideMerge(NodeHttpPlatform.layer));
+  const layerApp = Layer.merge(ServerHttp.layerStaticAndDevRoute, ServerHttp.layerHttpCompression);
   // HttpRouter.serve prefers outer services; inject the test FileSystem between it and NodeHttpServer.layerTest.
   const services = yield* Layer.build(
     HttpRouter.serve(layerApp, { disableListenLog: true }).pipe(
       Layer.provideMerge(ServerConfig.layer({ ...config, staticDir })),
       Layer.provideMerge(Layer.succeed(FileSystem.FileSystem, fileSystem)),
+      Layer.updateService(HttpPlatform.HttpPlatform, (platform) => ({
+        ...platform,
+        compression: {
+          ...platform.compression,
+          compressResponse(response, algorithm, options) {
+            onCompress?.(algorithm);
+            return platform.compression.compressResponse(response, algorithm, options);
+          },
+        },
+      })),
       Layer.provideMerge(NodeHttpServer.layerTest),
     ),
   );
@@ -491,6 +502,70 @@ it.layer(
     Layer.provideMerge(NodeServices.layer),
   ),
 )("static HTTP responses", (it) => {
+  it.effect("reuses compressed manifest assets per encoding until the file is replaced", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(path.join(root, "assets"));
+      yield* fs.makeDirectory(path.join(root, ".vite"));
+      const file = "assets/app-12345678.js";
+      const other = "assets/custom-12345678.js";
+      const body = "export const value = 1;\n".repeat(3000);
+      yield* fs.writeFileString(
+        path.join(root, ".vite", "manifest.json"),
+        JSON.stringify({ app: { file } }),
+      );
+      const modified = DateTime.toDateUtc(DateTime.makeUnsafe("1985-10-26T08:15:00.000Z"));
+      yield* fs.writeFileString(path.join(root, file), body);
+      yield* fs.utimes(path.join(root, file), modified, modified);
+      yield* fs.writeFileString(path.join(root, other), body);
+      const calls: string[] = [];
+      const request = yield* makeStaticRequest(root, (encoding) => calls.push(encoding));
+      const headers = { "accept-encoding": "gzip" };
+      const initial = yield* request("/" + file, { headers });
+      expect(yield* initial.text).toBe(body);
+      const etag = initial.headers.etag!;
+      for (const encoding of ["gzip", "br", "br", "identity"]) {
+        const response = yield* request("/" + file, { headers: { "accept-encoding": encoding } });
+        expect(response.headers["content-encoding"]).toBe(
+          encoding === "identity" ? undefined : encoding,
+        );
+        expect(response.headers["content-type"]).toBe(initial.headers["content-type"]);
+        expect(response.headers.vary).toContain("Accept-Encoding");
+        expect(response.headers.etag).toBe(etag);
+        expect(yield* response.text).toBe(body);
+      }
+      expect(calls).toEqual(["gzip", "br"]);
+      const unchanged = yield* request("/" + file, {
+        headers: { ...headers, "if-none-match": etag },
+      });
+      expect(unchanged.status).toBe(304);
+      expect(yield* unchanged.text).toBe("");
+      expect(calls).toEqual(["gzip", "br"]);
+
+      const head = yield* request("/" + file, { method: "HEAD", headers });
+      expect(head.headers["content-encoding"]).toBe("gzip");
+      expect(head.headers.etag).toBe(etag);
+      expect(yield* head.text).toBe("");
+      calls.length = 0;
+      for (let i = 0; i < 2; i++) {
+        const response = yield* request("/" + other, { headers });
+        expect(response.headers["cache-control"]).toBe("no-cache");
+        expect(yield* response.text).toBe(body);
+      }
+      expect(calls).toEqual(["gzip", "gzip"]);
+
+      const replacement = body.replaceAll("1", "2");
+      yield* fs.writeFileString(path.join(root, other), replacement);
+      yield* fs.utimes(path.join(root, other), modified, modified);
+      yield* fs.rename(path.join(root, other), path.join(root, file));
+      const changed = yield* request("/" + file, { headers });
+      expect(yield* changed.text).toBe(replacement);
+      expect(calls).toHaveLength(3);
+    }),
+  );
+
   it.effect("revalidates non-HTML files and returns changed contents", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
