@@ -29,6 +29,11 @@ interface OpenSessionCallView extends CallViewBase {
 
 interface EnsureThreadCallView extends CallViewBase {}
 
+/** The session's scope closing, which stops its provider process. */
+interface CloseSessionCallView extends CallViewBase {
+  readonly providerSessionId: ProviderSessionId;
+}
+
 interface ResumeThreadCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
   readonly nativeThreadId: string | undefined;
@@ -143,6 +148,7 @@ export interface ProviderOpSpec {
     readonly reply: ProviderAdapter.ProviderAdapterSubagentOutcome;
   };
   readonly unloadThread: { readonly view: UnloadThreadCallView; readonly reply: never };
+  readonly closeSession: { readonly view: CloseSessionCallView; readonly reply: never };
 }
 
 export type ProviderOpName = keyof ProviderOpSpec;
@@ -190,6 +196,7 @@ export const makeProviderOps = (instanceId?: ProviderInstanceId): ProviderOps =>
     forkThread: op("forkThread"),
     stopSubagent: op("stopSubagent"),
     unloadThread: op("unloadThread"),
+    closeSession: op("closeSession"),
   };
 };
 

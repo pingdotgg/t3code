@@ -74,6 +74,7 @@ export const make = (quiescence: QuiescenceTracker) => {
     forkThread: [],
     stopSubagent: [],
     unloadThread: [],
+    closeSession: [],
   };
 
   const pending = (): ReadonlyArray<PendingCall> =>

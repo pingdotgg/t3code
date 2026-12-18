@@ -206,13 +206,29 @@ export const layerExecutor: Layer.Layer<
               ...(effect.request.handoffProviderThread === undefined
                 ? {}
                 : { handoffProviderThread: effect.request.handoffProviderThread }),
+              // The run's start waits behind this effect, so it starts only once the source stopped.
+              ...(handoffRunId === undefined ? {} : { confirmStopped: true }),
             });
             return Effect.gen(function* () {
               if (handoffRunId === undefined) return yield* detach;
               const run = yield* projectionStore.getRun(effect.threadId, handoffRunId);
               const attemptId = run?.activeAttemptId;
               const rootNodeId = run?.rootNodeId;
-              if (run?.status !== "starting" || attemptId == null || rootNodeId == null) return;
+              // A run that is no longer starting still leaves its source session to stop.
+              if (run?.status !== "starting" || attemptId == null || rootNodeId == null) {
+                return yield* willRetry
+                  ? detach
+                  : detach.pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning("Provider handoff could not stop the source session", {
+                          runId: handoffRunId,
+                          cause,
+                        }),
+                      ),
+                    );
+              }
+              // Retries hold the start behind the source; only the last failure fails the run.
+              if (willRetry) return yield* detach;
               yield* detach.pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning(

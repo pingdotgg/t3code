@@ -1879,7 +1879,13 @@ export const makeClaudeQueryRunner = (
               stopScope,
               appendStderr,
               stderrDone,
-              providerProcesses.register,
+              providerProcesses.register === undefined
+                ? undefined
+                : (pid: number) =>
+                    providerProcesses.register!(pid, {
+                      providerSessionId: input.providerSessionId,
+                      threadId: input.threadId,
+                    }),
               launchChild,
             );
             if (unit === undefined) {
