@@ -456,6 +456,12 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("opens the source file of a flawfinder hit at its line", () => {
+    expect(extractTerminalLinks("bad.c:2:  [5] (buffer) gets:")).toEqual([
+      { kind: "path", text: "bad.c:2", start: 0, end: 7 },
+    ]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
