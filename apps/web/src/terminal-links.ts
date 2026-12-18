@@ -161,6 +161,9 @@ const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
 // tsc prints unquoted paths with spaces in both pretty and plain diagnostics.
 const TSC_SPACED_LOCATION_PATTERN =
   /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
+// Its error summary names the file as `Found 1 error in a b.ts:3`, or `  2  a b.ts:3` in a table.
+const TSC_SUMMARY_LOCATION_PATTERN =
+  /(?<=^Found 1 error in |^Found \d+ errors in the same file, starting at: |^ *\d+  )(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+:\d+$/u;
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
 // A leading Expo group like `(home,search)` needs a location after the path. Inside a path,
@@ -620,7 +623,7 @@ export function extractTerminalLinks(
   const isPath = (match: TerminalLinkMatch) =>
     !nonPathRanges.some((range) => overlaps(match, range)) &&
     !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
-  const tsc = TSC_SPACED_LOCATION_PATTERN.exec(line);
+  const tsc = TSC_SPACED_LOCATION_PATTERN.exec(line) ?? TSC_SUMMARY_LOCATION_PATTERN.exec(line);
   const quoted = quotedPathCandidates(line);
   // Any space in a tsc path may instead separate a build prefix, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
