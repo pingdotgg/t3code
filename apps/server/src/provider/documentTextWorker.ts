@@ -115,6 +115,9 @@ const MATHML_EXPRESSIONS = new Set([
   "msup",
   "msub",
   "msubsup",
+  "munder",
+  "mover",
+  "munderover",
   "msqrt",
   "mroot",
   "mphantom",
@@ -630,6 +633,32 @@ function formatMathmlTable(node: XmlNode, ancestors: readonly XmlNode[]) {
   node.children = nested ? ["(", ...parts, ")"] : parts;
 }
 
+function mathmlToken(operand: XmlNode) {
+  let token = operand;
+  while (token.name === "mrow") {
+    const [only, other] = children(token);
+    if (!only || other || token.children.some((part) => typeof part === "string" && part.trim()))
+      return;
+    token = only;
+  }
+  return token;
+}
+
+function mathmlLimitOperator(base: XmlNode) {
+  const token = mathmlToken(base);
+  const [value] = token?.children ?? [];
+  if (!token || token.children.length !== 1 || typeof value !== "string") return;
+  const symbol = value.trim();
+  // MathML Core operator dictionary groups H and J, plus named limits used by Pandoc.
+  if (token.name === "mo" && (token.attrs.largeop === "true" || /^[∏-∑∫-∳⋀-⋃⨀-⨞⫼⫿]$/u.test(symbol)))
+    return symbol;
+  if (
+    (token.name === "mi" || token.name === "mo") &&
+    /^(?:lim|limsup|liminf|min|max|inf|sup)$/u.test(symbol)
+  )
+    return symbol;
+}
+
 function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
   if (node.name === "mphantom") {
     // Phantom content occupies space. Keep a boundary so the digits on either side don't merge.
@@ -649,14 +678,24 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
   }
 
   const [left, right, upper] = operands;
-  if (
-    !left ||
-    !right ||
-    operands.length !== (node.name === "msubsup" ? 3 : 2) ||
-    !hasVisibleText(left)
-  )
-    return;
-  // In msubsup either script can be a phantom that only reserves space for its sibling.
+  const paired = node.name === "msubsup" || node.name === "munderover";
+  if (!left || !right || operands.length !== (paired ? 3 : 2) || !hasVisibleText(left)) return;
+  let limitOperator: string | undefined;
+  // Display limits use the same notation as inline scripts. Leave accents like vector arrows alone.
+  if (node.name === "munder" || node.name === "mover" || node.name === "munderover") {
+    limitOperator = mathmlLimitOperator(left);
+    if (
+      !limitOperator ||
+      node.attrs.accent === "true" ||
+      node.attrs.accentunder === "true" ||
+      operands.slice(1).some((script) => {
+        const token = mathmlToken(script);
+        return token?.name === "mo" && token.attrs.accent === "true";
+      })
+    )
+      return;
+  }
+  // Either script can be a phantom that only reserves space for its sibling.
   const showRight = hasVisibleText(right);
   const showUpper = upper && hasVisibleText(upper);
   if (!showRight && !showUpper) return;
@@ -667,7 +706,8 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
   }
 
   const fraction = node.name === "mfrac";
-  if (node.name === "msup" && isPrimeScript(right)) return;
+  const superscript = node.name === "msup" || node.name === "mover";
+  if (superscript && isPrimeScript(right)) return;
   node.mathExpression = true;
   if (fraction && /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
     node.children = [left, ", ", right];
@@ -682,8 +722,8 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
         token && ["mi", "mn", "mtext"].includes(token.name) ? token : undefined,
       );
     };
-    const operator = fraction ? "/" : node.name === "msup" ? "^" : "_";
-    node.children = group(left);
+    const operator = fraction ? "/" : superscript ? "^" : "_";
+    node.children = limitOperator ? [limitOperator] : group(left);
     if (showRight) node.children.push(operator, ...group(right));
     if (showUpper) node.children.push(...(isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]));
   }
@@ -880,10 +920,14 @@ function xml(
       attrs: Object.fromEntries(
         Object.entries(tag.attributes).flatMap(([key, value]) => {
           const local = key.split(":").at(-1)!;
-          // A foreign attribute must not shadow an XHTML table span, a PowerPoint start number,
-          // or a namespace declaration.
+          // Foreign attributes must not shadow table spans, MathML flags, slide numbers or namespaces.
           return (extension === ".epub" &&
-            (local === "colspan" || local === "rowspan" || local === "xmlns")) ||
+            (local === "colspan" ||
+              local === "rowspan" ||
+              local === "xmlns" ||
+              local === "accent" ||
+              local === "accentunder" ||
+              local === "largeop")) ||
             (extension === ".pptx" && local === "firstSlideNum") ||
             ((odf || xlsx || office) && local === "xmlns") ||
             (xlsx && name === "col")
