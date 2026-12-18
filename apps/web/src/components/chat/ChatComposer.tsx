@@ -1543,11 +1543,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ? `${composerSuggestionListId}:${selectedInstanceId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
     : null;
   const composerHighlightedSearchKey = composerMenuPick?.searchKey ?? null;
+  // Path results from the previous query stay visible until the new search answers.
+  const isComposerMenuItemCurrent = (item: ComposerCommandItem) =>
+    item.type !== "path" ||
+    isPathSuggestionCurrent(item.searchTarget, composerTrigger, environmentId, gitCwd);
   const composerMenuItems = keepPickedComposerMenuItem({
     items: composerMenuResults,
     pick: composerMenuPick,
     highlightedItemId: composerHighlightedItemId,
     currentSearchKey: composerMenuSearchKey,
+    isCurrent: isComposerMenuItemCurrent,
   });
   const activeComposerMenuItemId = resolveComposerMenuActiveItemId({
     items: composerMenuItems,
@@ -1876,17 +1881,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerTerminalContextsRef.current = composerTerminalContexts;
   }, [composerTerminalContexts, composerTerminalContextsRef]);
 
-  // Never stamp the default top-row fallback into state, or stale kept results stick after a new search resolves.
   const keepComposerHighlight =
     composerHighlightedItemId !== null &&
     composerHighlightedSearchKey === composerMenuSearchKey &&
     activeComposerMenuItemId === composerHighlightedItemId;
+  // Hold the top row once it answers this search, so a higher-ranked late result cannot take Enter.
+  const composerTopMenuItem = composerMenuItems[0];
+  const nextComposerMenuPick =
+    composerMenuSearchKey !== null &&
+    composerTopMenuItem !== undefined &&
+    isComposerMenuItemCurrent(composerTopMenuItem)
+      ? { item: composerTopMenuItem, index: 0, searchKey: composerMenuSearchKey }
+      : null;
   if (
     !keepComposerHighlight &&
-    (composerHighlightedItemId !== null || composerHighlightedSearchKey !== null)
+    (nextComposerMenuPick !== null ||
+      composerHighlightedItemId !== null ||
+      composerHighlightedSearchKey !== null)
   ) {
-    setComposerHighlightedItemId(null);
-    setComposerMenuPick(null);
+    setComposerHighlightedItemId(nextComposerMenuPick?.item.id ?? null);
+    setComposerMenuPick(nextComposerMenuPick);
   }
 
   const lastSyncedPendingInputRef = useRef<{

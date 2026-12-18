@@ -4,23 +4,26 @@ export interface ComposerMenuPick<T> {
   readonly searchKey: string;
 }
 
-/** Late results for the same search must not drop the row the user picked, or Enter sends another. */
+/** Late results for the same search must not move or drop the selected row, or Enter sends another. */
 export function keepPickedComposerMenuItem<T extends { id: string }>(input: {
   items: T[];
   pick: ComposerMenuPick<T> | null;
   highlightedItemId: string | null;
   currentSearchKey: string | null;
+  isCurrent: (item: T) => boolean;
 }): T[] {
   const { items, pick } = input;
   if (
     pick === null ||
     pick.item.id !== input.highlightedItemId ||
     pick.searchKey !== input.currentSearchKey ||
-    items.some((item) => item.id === pick.item.id)
+    !input.isCurrent(pick.item)
   ) {
     return items;
   }
-  return items.toSpliced(Math.min(pick.index, items.length), 0, pick.item);
+  const fresh = items.find((item) => item.id === pick.item.id) ?? pick.item;
+  const rest = items.filter((item) => item.id !== pick.item.id);
+  return rest.toSpliced(Math.min(pick.index, rest.length), 0, fresh);
 }
 
 export function resolveComposerMenuActiveItemId(input: {
