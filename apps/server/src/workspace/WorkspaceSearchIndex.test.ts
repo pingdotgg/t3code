@@ -347,6 +347,28 @@ it.live("answers content searches with git grep while a slow content index build
     ]);
     yield* fileSystem.remove(path.join(cwd, "src/cjk.ts"));
 
+    // Git only folds ASCII in the C locale; the ready index also folds accented letters.
+    yield* fileSystem.writeFileString(path.join(cwd, "src/accents.ts"), "CAFÉ\ncaféine\ncafé\n");
+    vi.stubEnv("LC_ALL", "C");
+    const accented = yield* search({ query: "café", wholeWord: true }).pipe(
+      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+    );
+    expect(accented.matches).toEqual([
+      {
+        path: "src/accents.ts",
+        lineNumber: 1,
+        lineContent: "CAFÉ",
+        matchRanges: [{ start: 0, end: 4 }],
+      },
+      {
+        path: "src/accents.ts",
+        lineNumber: 3,
+        lineContent: "café",
+        matchRanges: [{ start: 0, end: 4 }],
+      },
+    ]);
+    yield* fileSystem.remove(path.join(cwd, "src/accents.ts"));
+
     // Lines longer than the 512-character cap are matched whole, then show only ranges that fit.
     yield* fileSystem.writeFileString(
       path.join(cwd, "src/long.ts"),
