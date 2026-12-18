@@ -304,17 +304,34 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   const deferred = system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];
   assert.includeMembers(deferred, ["Monitor", "mcp__t3-code__delegate_task"]);
   assert.notInclude(deferred, "mcp__t3-code__retired_tool");
+  assert.notInclude(
+    base.t3.map((tool) => tool.name),
+    "mcp__t3-code__send_message",
+  );
   // A delegated child is never offered the tools T3 hides from subagents.
   assert.include(deferred, "mcp__t3-code__watch_pull_request");
   const child = buildBase(template, {
     model: "claude-sonnet-5-5",
     keepUserInstructions: false,
-    subagent: true,
+    role: "delegated-child",
   });
   assert.notInclude(String(child.system[2]?.text), "mcp__t3-code__watch_pull_request");
   assert.notInclude(
     child.t3.map((tool) => tool.name),
     "mcp__t3-code__unwatch_pull_request",
+  );
+  const bot = buildBase(template, {
+    model: "claude-sonnet-5-5",
+    keepUserInstructions: false,
+    role: "bot",
+  });
+  assert.notInclude(
+    child.t3.map((tool) => tool.name),
+    "mcp__t3-code__send_message",
+  );
+  assert.includeMembers(
+    bot.nativeTools.map((tool) => tool.name),
+    ["mcp__t3-code__send_to_user", "mcp__t3-code__send_message"],
   );
   const reminders = buildMessages(makeSample(childCase, base))[0]?.content.map((b) => b.text);
   assert.equal(reminders?.[0], "<system-reminder>\n# currentDate\n</system-reminder>");
