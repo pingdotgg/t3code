@@ -923,10 +923,11 @@ it("keeps a PowerPoint charge sign raised when it is its own run", async () => {
         "ppt/slides/slide1.xml":
           '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody>' +
           '<a:p><a:r><a:t>Fe</a:t></a:r><a:r><a:rPr baseline="33000"/><a:t>3</a:t></a:r><a:r><a:rPr baseline="33000"/><a:t>+</a:t></a:r></a:p>' +
+          '<a:p><a:r><a:t>Na</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>+</a:t></a:r></a:p>' +
           "</p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
       }),
     );
-    expect(await extractDocumentText(path, ".pptx")).toBe("## Slide 1\nFe³⁺");
+    expect(await extractDocumentText(path, ".pptx")).toBe("## Slide 1\nFe³⁺\nNa⁺");
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
