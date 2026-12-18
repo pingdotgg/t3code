@@ -208,9 +208,7 @@ const make = Effect.gen(function* () {
     accountId: IssueTrackerAccountId | null,
   ) {
     const secretName = issueTrackerSecretName(api.kind, accountId);
-    const previous = yield* secrets
-      .get(secretName)
-      .pipe(Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")));
+    const previous = yield* secrets.get(secretName).pipe(Effect.catch(() => Effect.succeedNone));
     yield* secrets
       .remove(secretName)
       .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be removed.")));
