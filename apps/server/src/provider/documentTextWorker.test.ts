@@ -854,3 +854,31 @@ it("keeps numbers raised or lowered by a Word character style", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps ODT formulas in document extracts", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-odt-formulas-"));
+  try {
+    const path = NodePath.join(folder, "formulas.odt");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:body><office:text>' +
+          '<text:p>Energy is <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/><draw:image xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./ObjectReplacements/Object 1" xlink:type="simple"/></draw:frame> here.</text:p>' +
+          '<text:p>Let <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="././Object 2/" xlink:type="simple"/></draw:frame> be real, <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./Object 2"/></draw:frame> too.</text:p>' +
+          '<text:p>Cost<text:note text:note-class="footnote"><text:note-citation>2</text:note-citation><text:note-body><text:p><draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./Object 2"/></draw:frame></text:p></text:note-body></text:note></text:p>' +
+          "</office:text></office:body></office:document-content>",
+        "Object 1/content.xml":
+          '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><mrow><mi>E</mi><mo stretchy="false">=</mo><mi>m</mi></mrow><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding="StarMath 5.0">E = m {c} ^ {2}</annotation></semantics></math>',
+        "Object 2/content.xml":
+          '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi></mrow></semantics></math>',
+      }),
+    );
+    const extracted = await extractDocumentText(path, ".odt");
+    expect(extracted).toBe("Energy is E=m c^2 here.\nLet x be real, x too.\nCost[2: x]");
+    expect(extracted).not.toContain("StarMath");
+    expect(extracted).not.toContain("{c}");
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});

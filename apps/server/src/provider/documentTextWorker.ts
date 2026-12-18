@@ -938,6 +938,7 @@ function xml(
   extension: string,
   wordStyles?: WordStyleRunHidden | "definitions",
   odfTextStyles?: OdfTextStyles,
+  odfFormula?: (href: string) => XmlNode | undefined,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
   const office = extension === ".docx" || extension === ".pptx";
@@ -1542,6 +1543,19 @@ function xml(
               ? [altText]
               : [],
         );
+      }
+    }
+    if (
+      odfFormula &&
+      node.name === "object" &&
+      node.attrs.href &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
+    ) {
+      // Resolved here so notes and paragraphs around the formula see it as text.
+      const math = odfFormula(node.attrs.href);
+      if (math) {
+        node.children = [math];
+        node.hasText = true;
       }
     }
     const hasContent = node.hasText || node.name === "noBreakHyphen";
@@ -2858,11 +2872,12 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       name: string,
       wordStyles?: WordStyleRunHidden | "definitions",
       odfTextStyles?: OdfTextStyles,
+      odfFormula?: (href: string) => XmlNode | undefined,
     ): XmlNode => {
       try {
         const data = files.get(part(name));
         if (!data) throw new Error("Missing document part");
-        return xml(data, extension, wordStyles, odfTextStyles);
+        return xml(data, extension, wordStyles, odfTextStyles, odfFormula);
       } catch (error) {
         if (error instanceof Truncation) throw error;
         skip(name);
@@ -2975,12 +2990,37 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           odfTextStyles.paragraph = odfFamily();
         }
       }
-      const content = read("content.xml", undefined, odfTextStyles);
-      if (extension === ".odt")
-        yield* paragraphs(
-          children(children(content)[0]).find((child) => child.name === "body") ?? content,
+      // Writer saves each formula as MathML in its own object folder, read like EPUB MathML.
+      const formulas = new Map<string, XmlNode | undefined>();
+      const odfFormula =
+        extension === ".odt"
+          ? (href: string) => {
+              const name = part(`${NodePath.posix.normalize(href).replace(/\/$/, "")}/content.xml`);
+              if (!formulas.has(name)) {
+                let math: XmlNode | undefined;
+                try {
+                  const formula = files.get(name);
+                  math = formula
+                    ? children(xml(formula, ".epub")).find((m) => m.name === "math")
+                    : undefined;
+                  // Linear formulas such as x still need spaces kept around them, like composite ones.
+                  if (math) math.mathExpression = true;
+                } catch {
+                  // A damaged formula part must not hide the rest of the document.
+                }
+                formulas.set(name, math);
+              }
+              return formulas.get(name);
+            }
+          : undefined;
+      const content = read("content.xml", undefined, odfTextStyles, odfFormula);
+      if (extension === ".odt") {
+        yield* separateMathExpressions(
+          paragraphs(
+            children(children(content)[0]).find((child) => child.name === "body") ?? content,
+          ),
         );
-      else {
+      } else {
         let index = 0;
         for (const part of all(content, extension === ".ods" ? "table" : "page")) {
           if (extension === ".ods") {
