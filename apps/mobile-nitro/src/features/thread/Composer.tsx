@@ -649,6 +649,7 @@ export const Composer = memo(function Composer(props: {
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
+  const sendInFlightRef = useRef(false);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
@@ -1057,8 +1058,7 @@ export const Composer = memo(function Composer(props: {
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const send = async (followUp?: ActiveTurnComposerAction) => {
-    if (!canSend || !attachmentsCurrent()) return;
-    setError(null);
+    if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
     const sending = attachments;
     const typed = draftRef.current;
     const text = trimMessageText(typed);
@@ -1068,235 +1068,254 @@ export const Composer = memo(function Composer(props: {
         .get(pendingReviewCommentsAtom(props.threadRef))
         .map((comment) => comment.record.contextId),
     );
-    const approvals = props.run?.approvals ?? [];
-    // A redirect's text answers its approval, so a command there is that text.
-    const threadCommand =
-      props.run !== undefined &&
-      props.onSend === undefined &&
-      queuedEdit === null &&
-      approvals.length === 0;
-    if (queuedEdit !== null && parseSideChatCommand(text)) {
-      void showAlert(
-        "Queued message not updated",
-        "A queued message can't move to a side chat. Remove /side or /btw to save it.",
-      );
-      return;
-    }
-    if (local.offersUsageLimits && sending.length === 0 && isUsageLimitsCommand(text)) {
-      clearDraft();
-      setUsageOpenedAt(Date.now());
-      return;
-    }
     if (
-      local.handlesFork &&
+      text.length === 0 &&
       sending.length === 0 &&
-      records.length === 0 &&
-      isForkComposerCommand(text)
+      keptAttachments.length === 0 &&
+      (props.run === undefined || queuedEdit !== null || sendingReviewCommentIds.size === 0)
     ) {
-      if (!local.forkLatest) {
-        setError(m(FORK_UNAVAILABLE));
+      return;
+    }
+    sendInFlightRef.current = true;
+    let handOffSucceeded = false;
+    try {
+      setError(null);
+      const approvals = props.run?.approvals ?? [];
+      // A redirect's text answers its approval, so a command there is that text.
+      const threadCommand =
+        props.run !== undefined &&
+        props.onSend === undefined &&
+        queuedEdit === null &&
+        approvals.length === 0;
+      if (queuedEdit !== null && parseSideChatCommand(text)) {
+        void showAlert(
+          "Queued message not updated",
+          "A queued message can't move to a side chat. Remove /side or /btw to save it.",
+        );
         return;
       }
-      await local.forkLatest(() => {
-        if (
-          !navigation.isFocused() ||
-          shownDraftKey.current !== draftKey ||
-          trimMessageText(draftRef.current) !== text ||
-          !attachmentsCurrent()
-        )
-          return false;
+      if (local.offersUsageLimits && sending.length === 0 && isUsageLimitsCommand(text)) {
         clearDraft();
-        return true;
-      });
-      return;
-    }
-    const sideChat = threadCommand ? parseSideChatCommand(text) : null;
-    if (sideChat) {
-      if (local.sideChatUnavailableReason !== null) {
-        void showAlert("Side chat not started", local.sideChatUnavailableReason);
+        setUsageOpenedAt(Date.now());
         return;
       }
       if (
-        sideChat.prompt === "" &&
+        local.handlesFork &&
         sending.length === 0 &&
         records.length === 0 &&
-        sendingReviewCommentIds.size === 0
+        isForkComposerCommand(text)
       ) {
-        void showAlert("Ask a side question", "Type the question after /side, then send it.");
+        if (!local.forkLatest) {
+          setError(m(FORK_UNAVAILABLE));
+          return;
+        }
+        await local.forkLatest(() => {
+          if (
+            !navigation.isFocused() ||
+            shownDraftKey.current !== draftKey ||
+            trimMessageText(draftRef.current) !== text ||
+            !attachmentsCurrent()
+          )
+            return false;
+          clearDraft();
+          return true;
+        });
         return;
       }
-    }
-    if (
-      threadCommand &&
-      local.offersFreshSession &&
-      sending.length === 0 &&
-      records.length === 0 &&
-      isClearComposerCommand(text)
-    ) {
-      setFreshSessionPending(composerKey, true);
-      clearDraft();
-      return;
-    }
-    const feedbackCommand =
-      threadCommand && local.codexFeedback && sending.length === 0
-        ? parseCodexFeedbackCommand(text)
-        : null;
-    if (feedbackCommand) {
-      if (local.activeProviderThreadId === null) {
-        void showAlert("Start a Codex thread first", "Send a message before you submit feedback.");
+      const sideChat = threadCommand ? parseSideChatCommand(text) : null;
+      if (sideChat) {
+        if (local.sideChatUnavailableReason !== null) {
+          void showAlert("Side chat not started", local.sideChatUnavailableReason);
+          return;
+        }
+        if (
+          sideChat.prompt === "" &&
+          sending.length === 0 &&
+          records.length === 0 &&
+          sendingReviewCommentIds.size === 0
+        ) {
+          void showAlert("Ask a side question", "Type the question after /side, then send it.");
+          return;
+        }
+      }
+      if (
+        threadCommand &&
+        local.offersFreshSession &&
+        sending.length === 0 &&
+        records.length === 0 &&
+        isClearComposerCommand(text)
+      ) {
+        setFreshSessionPending(composerKey, true);
+        clearDraft();
         return;
       }
-      void sendCodexFeedback({
-        threadRef: props.threadRef,
-        key: composerKey,
-        command: text,
-        reason: feedbackCommand,
-        clearDraft,
-      });
-      return;
-    }
-    let references: ReadonlyArray<ChatAttachment> = [];
-    if (sending.length > 0 && props.onSend === undefined) {
-      setUploading(true);
-      const uploaded = await uploadAttachmentsForSend(environmentId, sending);
-      setUploading(false);
-      // The queue can switch edits or reopen the same message while its attachment uploads.
-      if (queuedEdit !== null && !isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
-      if (uploaded._tag === "Failed") {
-        setError(uploaded.message);
+      const feedbackCommand =
+        threadCommand && local.codexFeedback && sending.length === 0
+          ? parseCodexFeedbackCommand(text)
+          : null;
+      if (feedbackCommand) {
+        if (local.activeProviderThreadId === null) {
+          void showAlert(
+            "Start a Codex thread first",
+            "Send a message before you submit feedback.",
+          );
+          return;
+        }
+        void sendCodexFeedback({
+          threadRef: props.threadRef,
+          key: composerKey,
+          command: text,
+          reason: feedbackCommand,
+          clearDraft,
+        });
         return;
       }
-      references = uploaded.references;
-    }
-    if (queuedEdit !== null) {
-      // The edit's draft keeps its text and attachments until the save lands, so an edit whose
-      // message started meanwhile still has them to hand back to the thread's draft.
-      const failure = await saveQueuedRunEdit(props.threadRef, text, references, records);
-      if (failure !== null) setError(failure);
-      return;
-    }
-    const release = takeDraftAttachments(draftKey, environmentId, sending);
-    const settle = (failure: string | null) => {
-      release();
-      if (failure === null) {
-        discardAttachmentFiles(sending);
+      let references: ReadonlyArray<ChatAttachment> = [];
+      if (sending.length > 0 && props.onSend === undefined) {
+        setUploading(true);
+        const uploaded = await uploadAttachmentsForSend(environmentId, sending);
+        setUploading(false);
+        // The queue can switch edits or reopen the same message while its attachment uploads.
+        if (queuedEdit !== null && !isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
+        if (uploaded._tag === "Failed") {
+          setError(uploaded.message);
+          return;
+        }
+        references = uploaded.references;
+      }
+      if (queuedEdit !== null) {
+        // The edit's draft keeps its text and attachments until the save lands, so an edit whose
+        // message started meanwhile still has them to hand back to the thread's draft.
+        const failure = await saveQueuedRunEdit(props.threadRef, text, references, records);
+        if (failure !== null) setError(failure);
         return;
       }
-      setError(failure);
-      restoreDraft(text, records);
-      restoreDraftAttachments(draftKey, environmentId, sending);
-    };
-    const context: OrchestrationMessageContext | undefined =
-      records.length > 0 ? { version: 1, records } : undefined;
-    if (props.onSend) {
-      // The text stays until the receiver leaves this screen; the thread's composer reads the
-      // stored draft, so only that clears. Held until it answers, so a running upload finishes.
-      clearComposerDraft(draftKey);
-      setHandingOff(true);
-      const failure = await props.onSend(text, sending, context).catch((error: unknown) => {
-        // A failed save may follow the chat's queueing, so the text is not restored as a draft.
-        setHandingOff(false);
+      const release = takeDraftAttachments(draftKey, environmentId, sending);
+      const settle = (failure: string | null) => {
         release();
-        setError(error instanceof Error ? error.message : String(error));
-        return undefined;
-      });
-      if (failure === undefined) return;
-      if (failure === null) {
-        release();
-        return;
-      }
-      setHandingOff(false);
-      settle(failure);
-      return;
-    }
-    // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
-    if (readComposerDraft(draftKey).text === typed) clearDraft();
-    editor.current?.blur();
-    if (sideChat) {
-      const reviewComments = takeReviewComments(
-        props.threadRef,
-        sideChat.prompt,
-        sendingReviewCommentIds,
-      );
-      const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
-      const started = await startSideChat({
-        source: props.threadRef,
-        prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
-        attachments: references,
-        context: sideRecords.length > 0 ? { version: 1, records: sideRecords } : undefined,
-        modelSelection: picks.selection,
-        runtimeMode: picks.runtimeMode,
-      });
-      if (started._tag === "Failed") {
-        reviewComments.restore();
-        settle(started.message ?? "Could not start a side chat.");
-        return;
-      }
-      settle(null);
-      armLiveActivityForThread(started.ref);
-      navigation.push("Thread", {
-        ...started.ref,
-        title: m(msg("Side chat")),
-        subtitle: "",
-      });
-      return;
-    }
-    if (approvals.length > 0) {
-      const declined = await declineForSend(props.threadRef, approvals, text);
-      // Feedback answered the request with the text alone, so the attachments stay for later.
-      if (declined === "responded") {
-        release();
-        restoreDraftAttachments(draftKey, environmentId, sending);
-        return;
-      }
-      if (!declined) {
-        release();
+        if (failure === null) {
+          discardAttachmentFiles(sending);
+          return;
+        }
+        setError(failure);
         restoreDraft(text, records);
         restoreDraftAttachments(draftKey, environmentId, sending);
+      };
+      const context: OrchestrationMessageContext | undefined =
+        records.length > 0 ? { version: 1, records } : undefined;
+      if (props.onSend) {
+        // The text stays until the receiver leaves this screen; the thread's composer reads the
+        // stored draft, so only that clears. Held until it answers, so a running upload finishes.
+        clearComposerDraft(draftKey);
+        setHandingOff(true);
+        const failure = await props.onSend(text, sending, context).catch((error: unknown) => {
+          // A failed save may follow the chat's queueing, so the text is not restored as a draft.
+          setHandingOff(false);
+          release();
+          setError(error instanceof Error ? error.message : String(error));
+          return undefined;
+        });
+        if (failure === undefined) return;
+        if (failure === null) {
+          handOffSucceeded = true;
+          release();
+          return;
+        }
+        setHandingOff(false);
+        settle(failure);
         return;
       }
+      // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
+      if (readComposerDraft(draftKey).text === typed) clearDraft();
+      editor.current?.blur();
+      if (sideChat) {
+        const reviewComments = takeReviewComments(
+          props.threadRef,
+          sideChat.prompt,
+          sendingReviewCommentIds,
+        );
+        const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
+        const started = await startSideChat({
+          source: props.threadRef,
+          prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
+          attachments: references,
+          context: sideRecords.length > 0 ? { version: 1, records: sideRecords } : undefined,
+          modelSelection: picks.selection,
+          runtimeMode: picks.runtimeMode,
+        });
+        if (started._tag === "Failed") {
+          reviewComments.restore();
+          settle(started.message ?? "Could not start a side chat.");
+          return;
+        }
+        settle(null);
+        armLiveActivityForThread(started.ref);
+        navigation.push("Thread", {
+          ...started.ref,
+          title: m(msg("Side chat")),
+          subtitle: "",
+        });
+        return;
+      }
+      if (approvals.length > 0) {
+        const declined = await declineForSend(props.threadRef, approvals, text);
+        // Feedback answered the request with the text alone, so the attachments stay for later.
+        if (declined === "responded") {
+          release();
+          restoreDraftAttachments(draftKey, environmentId, sending);
+          return;
+        }
+        if (!declined) {
+          release();
+          restoreDraft(text, records);
+          restoreDraftAttachments(draftKey, environmentId, sending);
+          return;
+        }
+      }
+      // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
+      const reviewComments = takeReviewComments(props.threadRef, text, sendingReviewCommentIds);
+      const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
+      // A redirect belongs to the approval it answers; the armed session waits for the next message.
+      const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
+      // A fresh session drops what a compaction would summarize; a picked follow-up mode sends as is.
+      const compactFirst =
+        !freshContext &&
+        approvals.length === 0 &&
+        followUp === undefined &&
+        compaction.compactsOnSend(reviewComments.text);
+      setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
+      const result = await sendMessage({
+        ...props.threadRef,
+        text: reviewComments.text,
+        attachments: references,
+        ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
+        ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
+        ...(controls ? { canSteer: controls.canSteer } : {}),
+        ...(freshContext ? { freshContext: true } : {}),
+        ...(compactFirst ? { compactFirst: true } : {}),
+        modelSelection: picks.selection,
+      });
+      const failure =
+        result === null
+          ? "This thread is still loading."
+          : result._tag === "Failure"
+            ? failureText(result.cause)
+            : null;
+      if (failure !== null) {
+        reviewComments.restore();
+        setSentOverSuggestion(composerKey, null);
+      } else {
+        if (freshContext) setFreshSessionPending(composerKey, false);
+        setKeepFullHistory(composerKey, false);
+        armLiveActivityForThread(
+          props.threadRef,
+          reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
+        );
+      }
+      settle(failure);
+    } finally {
+      if (!handOffSucceeded) sendInFlightRef.current = false;
     }
-    // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
-    const reviewComments = takeReviewComments(props.threadRef, text, sendingReviewCommentIds);
-    const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
-    // A redirect belongs to the approval it answers; the armed session waits for the next message.
-    const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
-    // A fresh session drops what a compaction would summarize; a picked follow-up mode sends as is.
-    const compactFirst =
-      !freshContext &&
-      approvals.length === 0 &&
-      followUp === undefined &&
-      compaction.compactsOnSend(reviewComments.text);
-    setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
-    const result = await sendMessage({
-      ...props.threadRef,
-      text: reviewComments.text,
-      attachments: references,
-      ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
-      ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
-      ...(controls ? { canSteer: controls.canSteer } : {}),
-      ...(freshContext ? { freshContext: true } : {}),
-      ...(compactFirst ? { compactFirst: true } : {}),
-      modelSelection: picks.selection,
-    });
-    const failure =
-      result === null
-        ? "This thread is still loading."
-        : result._tag === "Failure"
-          ? failureText(result.cause)
-          : null;
-    if (failure !== null) {
-      reviewComments.restore();
-      setSentOverSuggestion(composerKey, null);
-    } else {
-      if (freshContext) setFreshSessionPending(composerKey, false);
-      setKeepFullHistory(composerKey, false);
-      armLiveActivityForThread(
-        props.threadRef,
-        reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
-      );
-    }
-    settle(failure);
   };
 
   const queuedFollowUp = useRef<ActiveTurnComposerAction | undefined>(undefined);
