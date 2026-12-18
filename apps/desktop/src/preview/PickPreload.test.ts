@@ -255,6 +255,13 @@ it("outlines all of a hovered popup item, not just the part inside the scroll bo
   popup.setAttribute("popover", "");
   popup.style.position = "fixed";
   popup.showPopover();
+  // jsdom never matches `:popover-open`; Chromium does once `showPopover()` runs.
+  const matches = Element.prototype.matches;
+  using _popoverOpen = vi
+    .spyOn(popup, "matches")
+    .mockImplementation(
+      (selector: string) => selector.includes(":popover-open") || matches.call(popup, selector),
+    );
   popup.getBoundingClientRect = () => new DOMRect(0, 0, 340, 60);
   const item = popup.appendChild(document.createElement("label"));
   item.getBoundingClientRect = () => new DOMRect(10, 10, 320, 40);
@@ -271,4 +278,35 @@ it("outlines all of a hovered popup item, not just the part inside the scroll bo
   ]);
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   scroller.remove();
+});
+
+it("still clips a hovered item in a fixed menu to the transformed container that holds it", () => {
+  using _width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
+  using _height = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
+  // A transform makes the container the fixed menu's containing block, so it still clips the menu.
+  const container = document.body.appendChild(document.createElement("div"));
+  container.style.overflowX = "hidden";
+  container.style.overflowY = "hidden";
+  container.style.transform = "translateZ(0)";
+  container.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+  using _containerWidth = vi.spyOn(container, "clientWidth", "get").mockReturnValue(200);
+  using _containerHeight = vi.spyOn(container, "clientHeight", "get").mockReturnValue(100);
+  const menu = container.appendChild(document.createElement("div"));
+  menu.style.position = "fixed";
+  menu.getBoundingClientRect = () => new DOMRect(150, 10, 120, 40);
+  const item = menu.appendChild(document.createElement("div"));
+  item.getBoundingClientRect = () => new DOMRect(150, 10, 120, 40);
+  document.elementsFromPoint = () => [item, menu, container];
+  const shadowRoot = startAnnotation();
+
+  item.dispatchEvent(new PointerEvent("pointermove", { clientX: 175, clientY: 25, bubbles: true }));
+
+  const outlines = Array.from(shadowRoot.querySelectorAll<HTMLElement>("div")).filter(
+    (box) => box.style.display === "block" && box.style.transform.startsWith("translate("),
+  );
+  expect(outlines.map((box) => [box.style.transform, box.style.width, box.style.height])).toEqual([
+    ["translate(150px, 10px)", "50px", "40px"],
+  ]);
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  container.remove();
 });
