@@ -903,6 +903,23 @@ export const make = Effect.gen(function* () {
         void runPromise(electronApp.quit);
       },
     });
+    const handleCloseShortcutInput = (
+      contents: Electron.WebContents,
+      event: Electron.Event,
+      input: Electron.Input,
+    ) => {
+      const isCloseShortcut =
+        (environment.platform === "darwin" ? input.meta : input.control) &&
+        !input.alt &&
+        !input.shift &&
+        input.key.toLowerCase() === "w";
+      // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
+      contents.setIgnoreMenuShortcuts(isCloseShortcut);
+      // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
+      if (input.type === "keyDown" && input.isAutoRepeat && isCloseShortcut) {
+        event.preventDefault();
+      }
+    };
     window.webContents.on("did-create-window", (popout, { frameName }) => {
       threadPopouts.set(frameName, popout);
       // The app runs in this window's page. A covered or minimized page stops its frames,
@@ -931,7 +948,11 @@ export const make = Effect.gen(function* () {
       }
       popout.webContents.setWindowOpenHandler(openWebLink);
       // A focused pop-out must not let the quit shortcut skip its confirmation.
-      popout.webContents.on("before-input-event", quitShortcutHandler);
+      popout.webContents.on("before-input-event", (event, input) => {
+        quitShortcutHandler(event, input);
+        if (popout.isDestroyed()) return;
+        handleCloseShortcutInput(popout.webContents, event, input);
+      });
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
         event.preventDefault();
@@ -986,19 +1007,7 @@ export const make = Effect.gen(function* () {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
       altMenuTap?.onKey(input);
-      // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
-      window.webContents.setIgnoreMenuShortcuts(
-        (environment.platform === "darwin" ? input.meta : input.control) &&
-          !input.alt &&
-          !input.shift &&
-          input.key.toLowerCase() === "w",
-      );
-      // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
-      if (input.type !== "keyDown" || !input.isAutoRepeat) return;
-      const modifier = environment.platform === "darwin" ? input.meta : input.control;
-      if (modifier && !input.alt && !input.shift && input.key.toLowerCase() === "w") {
-        event.preventDefault();
-      }
+      handleCloseShortcutInput(window.webContents, event, input);
     });
     window.webContents.on("input-event", (_event, input) => {
       if (window.isDestroyed()) return;
