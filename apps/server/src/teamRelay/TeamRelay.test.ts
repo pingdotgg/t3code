@@ -16,6 +16,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as KevBinding from "../bots/KevBinding.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { TEAM_RELAY_KEY_SECRET } from "./nip98.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 
 const RELAY = "wss://relay.example.test/";
@@ -441,6 +442,29 @@ describe("TeamRelay", () => {
       const after = (yield* relay.rotateKey).pubkey;
       expect(after).toMatch(/^[0-9a-f]{64}$/);
       expect(after).not.toBe(before);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("rotating ends the TruSphere binding before the old key goes", () => {
+    const events: Array<string> = [];
+    const { layer, secrets } = layerFor(
+      { teamRelayUrl: RELAY },
+      fakeRelay([], () => ({ status: 403, body: { error: "unknown key" } })),
+      Layer.empty,
+      Layer.mock(KevBinding.KevBinding)({
+        invalidate: Effect.sync(
+          () => void events.push(secrets.has(TEAM_RELAY_KEY_SECRET) ? "with key" : "without key"),
+        ),
+        status: Effect.succeed({ state: "not-bound", expiresAt: null, lastFailure: null }),
+      }),
+    );
+    return Effect.gen(function* () {
+      const relay = yield* TeamRelay.TeamRelay;
+      yield* relay.status;
+      yield* relay.rotateKey;
+      // Told before the removal, so Work never serves on a binding for a key that is gone; and
+      // again after, so a read that ran across the removal is void.
+      expect(events).toEqual(["with key", "without key"]);
     }).pipe(Effect.provide(layer));
   });
 

@@ -1263,9 +1263,18 @@ const make = Effect.gen(function* () {
 
   const rotateKey = Effect.gen(function* () {
     yield* relayUrl;
+    // The binding is for the old key: it ends before the key goes, and any read meanwhile is void.
+    const invalidate = Option.match(kevBinding, {
+      onNone: () => Effect.void,
+      onSome: (binding) => binding.invalidate,
+    });
+    yield* invalidate;
     yield* secrets
       .remove(TEAM_RELAY_KEY_SECRET)
-      .pipe(Effect.mapError(failed("The old key could not be removed")));
+      .pipe(
+        Effect.mapError(failed("The old key could not be removed")),
+        Effect.ensuring(invalidate),
+      );
     return yield* status;
   }).pipe(Effect.withSpan("TeamRelay.rotateKey"));
 

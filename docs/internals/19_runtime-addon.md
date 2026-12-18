@@ -100,23 +100,25 @@ server's and the web app's full privileges, so its integrity is the whole defenc
     account the check read, so an answer for anyone bound meanwhile is "unbound", never a grant.
   - **The binding's generation.** Every write or removal of the binding (a bind, a renewal, a dead
     renewal, `forget`) runs under one lock in `KevBinding` and moves a generation on, as does a
-    change of TruSphere's URL; `KevBinding.snapshot` reads the account with its generation, and
+    change of TruSphere's URL or a new relay key (`invalidate`, before and after the old key goes); `KevBinding.snapshot` reads the account with its generation, and
     fails rather than answer while a write runs across the read. A check grants only if the
     generation after TruSphere answered is the one it read first, and no write was told of in
     between: a binding written meanwhile voids the answer even if it names the same account again,
-    and the next tick asks again. A renewal is stored, and a renewal TruSphere calls dead removes
-    the binding, only if no other write came since the renewal began; then the binding is read
-    again before anything is signed. A dead renewal is no binding: nothing is signed with it. The
+    and the next tick asks again. A renewal is stored only if no other write came since it
+    began; then the binding is read again before anything is signed. A dead renewal is no binding: nothing is signed with it. The
     same holds for an automatic relay renewal (from the generation `needsRelayBind` judged it due
-    at; a binding that can't be read is never judged due) and for `forget` after a dead code on an
-    ordinary request (from the generation the request was signed at, or later while the refused
-    token, read again under the lock, is still the one stored). A dead code for a request signed
-    just before a write that has not settled is told "unknown" at once, without the lock, since
-    that write may still leave the dead token's account. A write holds the lock, and keeps the binding unreadable, until the store's own
-    calls settle, even when its caller is cut short; a URL change does not wait for the lock.
-  - **Writes are told as they happen.** Listeners (`onAccountChange`) are told "unknown" as a write
-    that may change the account begins, so a write that stalls on disk never leaves the old lease
-    serving; then, from the write's own result, never by reading the binding again, the account it
+    at; a binding that can't be read is never judged due). A dead code, on a renewal or on an
+    ordinary request, removes the binding only while the refused token is still the one stored:
+    one shared removal (`drop`) checks it as part of its write, and does nothing when the token
+    known at the current generation is another. A write runs on its own fiber: it waits at most
+    `WRITE_WAIT` for the lock, then holds it, and keeps the binding unreadable, until the store's
+    own calls settle, even when its caller is cut short. The caller waits at most `WRITE_WAIT` in
+    all; a renewal whose write has not settled by then signs nothing.
+  - **Writes are told first.** Every path that may change, shorten or void the binding tells
+    listeners (`onAccountChange`) before it takes the lock or calls the store: "unknown", or for
+    the same account a binding that runs out sooner, its expiry. A write that stalls, or waits on
+    one that stalled, never leaves the old lease serving. A write judged again under the lock tells
+    what changed meanwhile. Then, from the write's own result, never by reading the binding again, the account it
     left (None for none), or "unknown" when it failed or the URL changed. Another account, none or
     unknown revokes the lease at once; the same account is told with its binding's expiry, which
     shortens the lease at once if it ends sooner, and asks again at the next tick. A write told of

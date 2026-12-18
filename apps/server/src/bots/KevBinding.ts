@@ -88,9 +88,14 @@ export class KevBinding extends Context.Service<
     }) => Effect.Effect<Option.Option<Readonly<Record<string, string>>>>;
     /**
      * Drops the binding TruSphere no longer accepts; the next sign-in binds again. With the headers
-     * a refused request was signed with, only while the binding is still the one they came from.
+     * a refused request was signed with, only while their token is still the one stored.
      */
     readonly forget: (signedWith?: Readonly<Record<string, string>>) => Effect.Effect<void>;
+    /**
+     * Tells listeners "unknown" at once and voids every read so far, without the lock: for a change
+     * that makes the binding unusable outside it, such as a new relay key.
+     */
+    readonly invalidate: Effect.Effect<void>;
     /**
      * A fingerprint of the account this server is bound as, while the binding is usable (not
      * expired): SHA-256 of the TruSphere, the relay key, and the Google account or relay-attested
@@ -262,6 +267,14 @@ type PostBindResult =
   | { readonly _tag: "bound"; readonly binding: typeof StoredBinding.Type }
   | Extract<KevBindOutcome, { readonly _tag: "failed" }>;
 
+/** What a write of the binding leaves: its account, when it runs out, and its token. */
+interface Held {
+  readonly account: Option.Option<string>;
+  readonly expiresAt: number | null;
+  readonly token: string | null;
+}
+const NOTHING: Held = { account: Option.none(), expiresAt: null, token: null };
+
 const failed = (reason: TruSphereBindingFailure["reason"]): KevBindOutcome => ({
   _tag: "failed",
   failure: { reason },
@@ -301,9 +314,8 @@ const make = Effect.gen(function* () {
   // it saw the same even generation before and after it (`consistent`).
   const writeLock = yield* Semaphore.make(1);
   let generation = 0;
-  // The account a consistent read or a write saw at `generation`; a write to the same one is no
-  // change of account.
-  let known: { readonly generation: number; readonly account: Option.Option<string> } | null = null;
+  // What a consistent read or a clean write saw stored at `generation`.
+  let known: (Held & { readonly generation: number }) | null = null;
   const sameAccount = (left: Option.Option<string>, right: Option.Option<string>) =>
     Option.getOrNull(left) === Option.getOrNull(right);
   const listeners = new Set<
@@ -317,55 +329,64 @@ const make = Effect.gen(function* () {
         discard: true,
       }),
     );
-  const atGeneration = (expected: number) => Effect.sync(() => expected === generation);
+
+  /** What listeners must hear before `after` is written over what is known now. */
+  const foretell = (after: Held): "unknown" | "shorter" | null => {
+    if (known === null || known.generation !== generation) return "unknown";
+    if (!sameAccount(known.account, after.account)) return "unknown";
+    return after.expiresAt !== null && known.expiresAt !== null && after.expiresAt < known.expiresAt
+      ? "shorter"
+      : null;
+  };
+  const warn = (warning: "unknown" | "shorter" | null, after: Held) =>
+    warning === "unknown"
+      ? tell("unknown")
+      : warning === "shorter"
+        ? tell(after.account, after.expiresAt)
+        : Effect.void;
 
   /**
-   * Runs `write`, leaving `after` bound; listeners hear "unknown" first unless the account is known
-   * to stay. Its own fiber holds the lock until the store's calls settle, even if the caller is cut
-   * short (Node cannot abort them). With `onlyIf`, judged under the lock, dropped (false) unless it
-   * holds.
+   * Listeners hear first, before the lock or any store call. A detached fiber waits up to
+   * `WRITE_WAIT` for the lock, then holds it until the store's calls settle (Node cannot abort
+   * them); the caller waits up to `WRITE_WAIT` in all. `onlyIf` drops it unless still at that generation.
    */
-  const mutate = <E>(
-    write: Effect.Effect<void, E>,
-    after: Option.Option<string>,
-    expiresAt: number | null,
-    onlyIf?: Effect.Effect<boolean>,
-  ) =>
+  const mutate = <E>(write: Effect.Effect<Held | "unknown", E>, after: Held, onlyIf?: number) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        yield* restore(writeLock.take(1));
-        const proceed = onlyIf === undefined ? undefined : yield* Effect.exit(restore(onlyIf));
-        if (proceed !== undefined && !(Exit.isSuccess(proceed) && proceed.value)) {
-          yield* writeLock.release(1);
-          return false;
-        }
-        const unchanged =
-          known !== null && known.generation === generation && sameAccount(known.account, after);
-        known = null;
-        const began = ++generation;
-        if (!unchanged) yield* tell("unknown");
+        const first = onlyIf !== undefined && onlyIf !== generation ? null : foretell(after);
+        yield* warn(first, after);
+        const locked = Effect.gen(function* () {
+          if (onlyIf !== undefined && onlyIf !== generation) return "dropped" as const;
+          // Judged again: a write that ran while this one waited may have changed what is known.
+          const late = foretell(after);
+          if (first !== "unknown" && late !== null && late !== first) yield* warn(late, after);
+          known = null;
+          const began = ++generation;
+          const exit = yield* Effect.exit(write);
+          const settledClean = generation === began;
+          generation += 1;
+          const left = Exit.isSuccess(exit) ? exit.value : "unknown";
+          if (settledClean && left !== "unknown") known = { ...left, generation };
+          yield* left === "unknown" ? tell("unknown") : tell(left.account, left.expiresAt);
+          if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
+          return "written" as const;
+        }).pipe(Effect.ensuring(writeLock.release(1)));
         const settled = yield* Effect.forkDetach(
-          Effect.exit(write).pipe(
-            Effect.tap((exit) =>
-              Effect.suspend(() => {
-                const settledClean = generation === began;
-                generation += 1;
-                if (settledClean && Exit.isSuccess(exit)) known = { generation, account: after };
-                return Exit.isSuccess(exit) ? tell(after, expiresAt) : tell("unknown");
-              }),
+          writeLock.take(1).pipe(
+            Effect.timeoutOption(WRITE_WAIT),
+            Effect.flatMap((taken) =>
+              Option.isSome(taken) ? locked : Effect.succeed("unsettled" as const),
             ),
-            Effect.ensuring(writeLock.release(1)),
           ),
           { startImmediately: true },
         );
-        const exit = yield* restore(Fiber.join(settled));
-        if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
-        return true;
+        const outcome = yield* restore(Fiber.join(settled).pipe(Effect.timeoutOption(WRITE_WAIT)));
+        return Option.getOrElse(outcome, () => "unsettled" as const);
       }),
     );
-  const noteKnown = (at: number, account: Option.Option<string>) =>
+  const noteKnown = (at: number, held: Held) =>
     Effect.sync(() => {
-      if (at === generation) known = { generation: at, account };
+      if (at === generation) known = { ...held, generation: at };
     });
 
   /**
@@ -387,17 +408,56 @@ const make = Effect.gen(function* () {
     return yield* new BindingInFlux();
   });
 
+  const held = (binding: typeof StoredBinding.Type): Held => ({
+    account: Option.some(fingerprint(binding)),
+    expiresAt: binding.expiresAt,
+    token: binding.token,
+  });
+
   const store = (binding: typeof StoredBinding.Type, onlyIf?: number) =>
     encodeStored(binding).pipe(
       Effect.flatMap((json) =>
         mutate(
-          secrets.set(BINDING_SECRET, encoder.encode(json)),
-          Option.some(fingerprint(binding)),
-          binding.expiresAt,
-          onlyIf === undefined ? undefined : atGeneration(onlyIf),
+          secrets.set(BINDING_SECRET, encoder.encode(json)).pipe(Effect.as(held(binding))),
+          held(binding),
+          onlyIf,
         ),
       ),
     );
+
+  /** The token stored now, null without one. */
+  const storedToken = secrets
+    .get(BINDING_SECRET)
+    .pipe(
+      Effect.flatMap((saved) =>
+        Option.isNone(saved)
+          ? Effect.succeed(null)
+          : decodeStored(new TextDecoder().decode(saved.value)).pipe(
+              Effect.map((binding) => binding.token),
+            ),
+      ),
+    );
+
+  /**
+   * Removes the binding, told to listeners first. With `token`, only while that is the token
+   * stored, checked as part of the write; nothing at all when it is known not to be.
+   */
+  const drop = (token?: string) =>
+    Effect.suspend(() => {
+      const remove = secrets.remove(BINDING_SECRET).pipe(Effect.as(NOTHING));
+      if (token === undefined) return mutate(remove, NOTHING);
+      if (known !== null && known.generation === generation && known.token !== token)
+        return Effect.succeed("dropped" as const);
+      return mutate(
+        storedToken.pipe(
+          Effect.orElseSucceed(() => null),
+          Effect.flatMap((stored) =>
+            stored === token ? remove : Effect.succeed<Held | "unknown">("unknown"),
+          ),
+        ),
+        NOTHING,
+      );
+    });
 
   /** POSTs `body` to TruSphere's bind route. Logs statuses and codes only. */
   const postBind = Effect.fnUntraced(function* (input: {
@@ -529,7 +589,7 @@ const make = Effect.gen(function* () {
       result = yield* attempt(false);
     }
     if (result._tag === "failed") return result;
-    yield* store(result.binding);
+    if ((yield* store(result.binding)) !== "written") return failed("failed");
     return { _tag: "bound", expiresAt: result.binding.expiresAt } as const;
   }, recordOutcome);
 
@@ -554,7 +614,9 @@ const make = Effect.gen(function* () {
         subject: attestedSubject(attestation.success),
       });
       if (result._tag === "failed") return result;
-      if (!(yield* store(result.binding, onlyIf))) return { _tag: "superseded" } as const;
+      const written = yield* store(result.binding, onlyIf);
+      if (written === "dropped") return { _tag: "superseded" } as const;
+      if (written === "unsettled") return failed("failed");
       return { _tag: "bound", expiresAt: result.binding.expiresAt } as const;
     },
     recordOutcome,
@@ -584,7 +646,10 @@ const make = Effect.gen(function* () {
       const { base, binding, now } = value;
       if (base === null) return Effect.succeedNone;
       const usable = binding !== null && binding.state === "bound";
-      return noteKnown(at, usable ? Option.some(fingerprint(binding)) : Option.none()).pipe(
+      return noteKnown(
+        at,
+        usable ? held(binding) : { ...NOTHING, token: binding === null ? null : binding.token },
+      ).pipe(
         Effect.as(
           !usable ||
             (binding.source === "relay" && binding.expiresAt - now < RELAY_RENEW_WITHIN_MILLIS)
@@ -624,11 +689,12 @@ const make = Effect.gen(function* () {
 
   /**
    * Headers from one consistent read of the binding. A Google binding close to expiry is renewed
-   * first, once: stored, or removed when dead, only if nothing was written since that read; then
-   * the binding is read again and judged afresh before anything is signed.
+   * first, once: stored only if nothing was written since that read, or removed when dead while its
+   * token is still the one stored; then the binding is read again and judged afresh before anything
+   * is signed, and nothing is signed while that write is unsettled.
    */
-  // The generation each set of headers was signed at, for `forget`.
-  const signedAt = new WeakMap<object, number>();
+  // The headers this binding signed, for `forget`.
+  const signed = new WeakSet<object>();
   const sign = Effect.fn("KevBinding.sign")(function* (
     input: Parameters<KevBinding["Service"]["authorizeRequest"]>[0],
   ) {
@@ -646,7 +712,7 @@ const make = Effect.gen(function* () {
       if (binding.base !== base || binding.pubkey !== pubkey || binding.expiresAt <= now) {
         return Option.none<Readonly<Record<string, string>>>();
       }
-      yield* noteKnown(read.generation, Option.some(fingerprint(binding)));
+      yield* noteKnown(read.generation, held(binding));
       // A relay binding renews with a fresh attestation instead (TeamRelay's renewal).
       if (mayRenew && binding.source !== "relay" && binding.expiresAt - now < RENEW_WITHIN_MILLIS) {
         const result = yield* postBind({
@@ -656,20 +722,14 @@ const make = Effect.gen(function* () {
           renewing: binding.token,
           subject: binding.subject,
         }).pipe(Effect.catchCause(() => Effect.succeed(failed("unreachable") as PostBindResult)));
-        if (result._tag === "bound") {
-          yield* store(result.binding, read.generation);
-        } else if (
-          result.failure.code !== undefined &&
-          DEAD_BINDING_CODES.has(result.failure.code)
-        ) {
-          // TruSphere no longer accepts it: no binding, told to listeners, nothing signed with it.
-          yield* mutate(
-            secrets.remove(BINDING_SECRET),
-            Option.none(),
-            null,
-            atGeneration(read.generation),
-          );
-        }
+        // TruSphere no longer accepts a dead one: no binding, told to listeners, nothing signed.
+        const written =
+          result._tag === "bound"
+            ? yield* store(result.binding, read.generation)
+            : result.failure.code !== undefined && DEAD_BINDING_CODES.has(result.failure.code)
+              ? yield* drop(binding.token)
+              : "dropped";
+        if (written === "unsettled") return Option.none<Readonly<Record<string, string>>>();
         continue;
       }
       // Only as the account asked for: a binding that changed since is never signed with.
@@ -687,7 +747,7 @@ const make = Effect.gen(function* () {
         "x-kev-binding": binding.token,
         "x-kev-bot": kevBotLabel(input.bot),
       };
-      signedAt.set(headers, read.generation);
+      signed.add(headers);
       return Option.some<Readonly<Record<string, string>>>(headers);
     }
   });
@@ -706,61 +766,39 @@ const make = Effect.gen(function* () {
   const authorize: KevBinding["Service"]["authorize"] = (input) =>
     authorizeRequest({ url: input.endpoint, method: "POST", body: input.body, bot: input.bot });
 
-  /** The token stored now, null without one. */
-  const storedToken = secrets
-    .get(BINDING_SECRET)
-    .pipe(
-      Effect.flatMap((saved) =>
-        Option.isNone(saved)
-          ? Effect.succeed(null)
-          : decodeStored(new TextDecoder().decode(saved.value)).pipe(
-              Effect.map((binding) => binding.token),
-            ),
-      ),
-    );
-
   const forget: KevBinding["Service"]["forget"] = (signedWith) =>
     Effect.suspend(() => {
-      if (signedWith === undefined)
-        return mutate(secrets.remove(BINDING_SECRET), Option.none(), null);
-      const at = signedAt.get(signedWith);
-      if (at === undefined) return Effect.void;
-      // A write begun from the binding these headers came from has not settled: its outcome may
-      // still be the dead token's account, so the lease ends now, not once the lock is free.
-      const early = generation === at + 1 ? tell("unknown") : Effect.void;
-      // Written since: removed only if the refused token is still the one stored.
-      const stillRefused = Effect.suspend(() =>
-        at === generation
-          ? Effect.succeed(true)
-          : storedToken.pipe(
-              Effect.timeoutOption(WRITE_WAIT),
-              Effect.map(
-                (token) => Option.isSome(token) && token.value === signedWith["x-kev-binding"],
-              ),
-              Effect.orElseSucceed(() => false),
-            ),
-      );
-      return early.pipe(
-        Effect.andThen(mutate(secrets.remove(BINDING_SECRET), Option.none(), null, stillRefused)),
-      );
+      if (signedWith === undefined) return drop();
+      if (!signed.has(signedWith)) return Effect.void;
+      return drop(signedWith["x-kev-binding"]);
     }).pipe(
+      Effect.asVoid,
       Effect.catchCause(() => Effect.logWarning("forgetting this server's Kev binding failed")),
       Effect.withSpan("KevBinding.forget"),
     );
 
   const snapshot: KevBinding["Service"]["snapshot"] = consistent(
     current.pipe(
-      Effect.map(({ binding }) =>
+      Effect.map(({ binding }): Held =>
         // An expired binding authorizes nothing, so it names no one until it is bound again.
-        binding === null || binding.state !== "bound"
-          ? { account: Option.none<string>(), expiresAt: null }
-          : { account: Option.some(fingerprint(binding)), expiresAt: binding.expiresAt },
+        binding === null
+          ? NOTHING
+          : binding.state !== "bound"
+            ? { ...NOTHING, token: binding.token }
+            : held(binding),
       ),
-      Effect.orElseSucceed(() => ({ account: Option.none<string>(), expiresAt: null })),
+      // A binding that can't be read names no one, and what is stored stays unknown.
+      Effect.option,
     ),
   ).pipe(
-    Effect.tap(({ value, generation }) => noteKnown(generation, value.account)),
-    Effect.map(({ value, generation }) => ({ ...value, generation })),
+    Effect.tap(({ value, generation }) =>
+      Option.isSome(value) ? noteKnown(generation, value.value) : Effect.void,
+    ),
+    Effect.map(({ value, generation }) => ({
+      account: Option.flatMap(value, (read) => read.account),
+      expiresAt: Option.isSome(value) ? value.value.expiresAt : null,
+      generation,
+    })),
     Effect.withSpan("KevBinding.snapshot"),
   );
 
@@ -770,9 +808,18 @@ const make = Effect.gen(function* () {
     Effect.withSpan("KevBinding.account"),
   );
 
-  // Another TruSphere URL names another account (or none): a new generation, told as unknown, so
-  // whatever was authorized for the binding as it was ends at once instead of at the next poll.
-  // Not under the lock, which a write stalled on disk can hold; it stays odd while one runs.
+  // A new generation, told as unknown, so whatever was authorized for the binding as it was ends at
+  // once instead of at the next poll. Not under the lock, which a write stalled on disk can hold; it
+  // stays odd while one runs.
+  const invalidate = Effect.uninterruptible(
+    Effect.suspend(() => {
+      generation += 2;
+      known = null;
+      return tell("unknown");
+    }),
+  ).pipe(Effect.withSpan("KevBinding.invalidate"));
+
+  // Another TruSphere URL names another account (or none).
   let lastBase = yield* currentBase.pipe(Effect.orElseSucceed(() => null));
   const settingsChanges = yield* settings.subscribeChanges;
   yield* settingsChanges.pipe(
@@ -781,9 +828,7 @@ const make = Effect.gen(function* () {
         const base = truSphereBase(next.teamRelayTruSphereUrl);
         if (base === lastBase) return Effect.void;
         lastBase = base;
-        generation += 2;
-        known = null;
-        return Effect.uninterruptible(tell("unknown"));
+        return invalidate;
       }),
     ),
     Effect.forkScoped,
@@ -797,6 +842,7 @@ const make = Effect.gen(function* () {
     authorize,
     authorizeRequest,
     forget,
+    invalidate,
     account,
     snapshot,
     onAccountChange: Effect.fn("KevBinding.onAccountChange")(function* (listener) {
