@@ -11,6 +11,8 @@ import {
   type OrchestrationMessageContext,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
+import { truncate } from "@t3tools/shared/String";
+import { Atom } from "effect/reactivity";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -20,12 +22,23 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import type { DraftAttachment } from "../../state/composerAttachments.ts";
+import {
+  type DraftAttachment,
+  draftAttachmentsAtom,
+  useDraftImportsPending,
+} from "../../state/composerAttachments.ts";
+import {
+  composerDraftsAtom,
+  forgetNewChatTarget,
+  setNewChatTarget,
+} from "../../state/composerDrafts.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   type NewChatDraft,
   newChatDraftAtom,
+  newChatReadyAtom,
   resetNewChat,
+  sendNewChat,
   startNewChat,
   updateNewChat,
 } from "../../state/newChat.ts";
@@ -33,6 +46,7 @@ import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
+import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -49,6 +63,7 @@ import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
+const NO_SETTINGS = Atom.make<ComposerSettings>({});
 // What RN's heading splits on to underline the project in the middle of its sentence.
 const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
@@ -154,9 +169,45 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   // The model chip and picker read the draft's project for its default model.
   useEffect(() => {
     if (draft.projectId === null && fallbackProject !== null) {
-      updateNewChat({ projectId: fallbackProject.id });
+      updateNewChat({
+        environmentId: fallbackProject.environmentId,
+        projectId: fallbackProject.id,
+      });
     }
   }, [draft.projectId, fallbackProject]);
+
+  const projectId = project?.id;
+  const draftKey = `${environmentId}:${draft.threadId}`;
+  const hasText = useAtomValue(composerDraftsAtom, (drafts) =>
+    Boolean(drafts[draftKey]?.text.trim()),
+  );
+  const attachments = useAtomValue(draftAttachmentsAtom(draftKey));
+  const settings = useAtomValue(
+    environmentId === null
+      ? NO_SETTINGS
+      : composerSettingsAtom({ environmentId, threadId: draft.threadId }),
+  );
+  const importsPending = useDraftImportsPending(draftKey);
+  const hasContent = hasText || attachments.length > 0 || importsPending;
+  const draftReady = useAtomValue(newChatReadyAtom(draftKey));
+  useEffect(() => {
+    if (submitting || !draftReady) return;
+    // An emptied draft leaves Unsent, so removed attachments do not return on relaunch.
+    if (!hasContent) forgetNewChatTarget(draftKey);
+    else if (environmentId !== null && projectId !== undefined) {
+      setNewChatTarget({ ...draft, environmentId, projectId }, { ...settings, attachments });
+    }
+  }, [
+    draft,
+    draftKey,
+    draftReady,
+    environmentId,
+    projectId,
+    submitting,
+    hasContent,
+    settings,
+    attachments,
+  ]);
 
   // Also while the first read is in flight: its answer may predate the repository.
   const awaitsRepositoryChoice =
@@ -248,33 +299,36 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
-    const result = await startNewChat({
-      draft: effective,
-      text,
-      attachments,
-      mentions,
-      currentBranch,
-      isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
-      tracksGitRepositories: context.tracksGitRepositories,
-    });
-    if (result.failure !== null) {
-      setSubmitting(false);
-      return result.failure;
-    }
-    if (result.queued || environmentId === null) {
-      navigation.goBack();
-    } else {
-      // The stack holds the replace while the draft's editor keeps the keyboard up.
-      dismissKeyboard();
-      navigation.replace("Thread", {
-        environmentId,
-        threadId: draft.threadId,
-        title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
-        subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+    // An incoming share waits for this, so it never lands on the thread being sent.
+    return sendNewChat(draft.threadId, async () => {
+      const result = await startNewChat({
+        draft: effective,
+        text,
+        attachments,
+        mentions,
+        currentBranch,
+        isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
+        tracksGitRepositories: context.tracksGitRepositories,
       });
-    }
-    resetNewChat(draft);
-    return null;
+      if (result.failure !== null) {
+        setSubmitting(false);
+        return result.failure;
+      }
+      if (result.queued || environmentId === null) {
+        navigation.goBack();
+      } else {
+        // The stack holds the replace while the draft's editor keeps the keyboard up.
+        dismissKeyboard();
+        navigation.replace("Thread", {
+          environmentId,
+          threadId: draft.threadId,
+          title: truncate(text.split("\n")[0]!, 60) || mNow(msg("New thread")),
+          subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+        });
+      }
+      resetNewChat(effective);
+      return null;
+    });
   };
 
   const [headingBefore = "", headingAfter = ""] = m(

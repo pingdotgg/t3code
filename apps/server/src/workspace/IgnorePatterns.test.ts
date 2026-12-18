@@ -40,6 +40,7 @@ describe("parseIgnoreFile", () => {
     expect(decide("link-?", "link-ø")).toBeUndefined();
     expect(decide("link-??", "link-ø")).toBe("ignored");
     expect(decide("link-ø", "link-ø")).toBe("ignored");
+    expect(decide("/link-ø*", "link-ø.txt")).toBe("ignored");
     expect(decide("\\!bang\n\\#hash\nstar\\*", "!bang")).toBe("ignored");
     expect(decide("\\!bang\n\\#hash\nstar\\*", "#hash")).toBe("ignored");
     expect(decide("\\!bang\n\\#hash\nstar\\*", "starx")).toBeUndefined();

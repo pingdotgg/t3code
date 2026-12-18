@@ -3352,7 +3352,18 @@
   "fa8574804caba656": ["Uśpione przy kroku ", ["step"]],
   "2f83677044ff3a39": ["W kolejce dla ", ["pool"]],
   "9857884318f5d36c": ["Uruchomienia: ", ["run"]],
-  "b587ba15d20394a8": [["count"], " uruchomień w toku"],
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " uruchomienia w toku"],
+        "many": [["count"], " uruchomień w toku"],
+        "one": [["count"], " uruchomienie w toku"],
+        "other": [["count"], " uruchomienia w toku"]
+      }
+    ]
+  ],
   "6826ad7049c1da32": "Oczekuje",
   "3f4c4394275ba960": ["Oczekuje na ", ["step"]],
   "96e261ec462ae465": "Zakończone",
@@ -4333,7 +4344,7 @@
   "7c3356f5c9b20257": "<1 min",
   "be0b1613de92e6ea": [["count"], " min"],
   "2623428ac6566efa": [["count"], " godz."],
-  "0494da6b334ce1dc": [["count"], " dni"],
+  "0494da6b334ce1dc": [["count"], " d."],
   "99176868269d7231": "Więcej",
   "768276567a03861e": "Dokończ",
   "9d8419ae066f8832": "Zmień kolejność",
@@ -4614,11 +4625,19 @@
   "9993eae2878cea04": "Kompaktowanie kontekstu",
   "652d49a870f94e28": ["Kompaktowanie kontekstu: ", ["before"], " → ", ["after"], " tokenów"],
   "16c02d4e869171fd": "Kontekst skompaktowany",
+  "5ef0f0c490befdec": ["Odrzucono · ", ["label"]],
+  "dd7a0e610bf902ea": ["Zatrzymano · ", ["label"]],
+  "9853fc48123a72bc": ["Niepowodzenie · ", ["label"]],
   "72161971be7a78f6": "Wykonywanie polecenia",
   "0ab0a23e9ef2d537": "Nieudane polecenie",
   "f1a5c9265c6696b0": "Odrzucone polecenie",
   "0e2fac3a29f00795": "Zatrzymane polecenie",
   "88a050751d858e0e": "Wykonano polecenie",
+  "07376fb60aafbb40": ["Odrzucono · ", ["path"]],
+  "fab434b13ad60559": ["Zatrzymano · ", ["path"]],
+  "ab679a5ba95bf9b2": ["Nie udało się utworzyć ", ["label"]],
+  "ff98175d9ea0ed3b": ["Nie udało się edytować ", ["label"]],
+  "2c35be7a859941f0": ["Tworzenie ", ["label"]],
   "c86bded629290a45": [
     [
       "count",
@@ -4715,7 +4734,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " i ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " i ", ["last"]],
   "645318050ff9cf71": "Myśl",
   "fa44b4c161a9e427": ["Myśl (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -9354,6 +9372,8 @@
   "455a49ba1fb24aef": "Nowy terminal",
   "cbbd08753f9cc234": ["Zamknij terminal (", ["shortcut"], ")"],
   "c058cbab7f260701": "Zamknij terminal",
+  "f438fadd0a448d3c": ["Ukryj terminal (", ["shortcut"], ")"],
+  "e78f574e0e98f656": "Ukryj terminal",
   "9b1326a11cfe3308": "Nie ma jeszcze sesji terminala dla tego wątku.",
   "f49a87f1d9610d58": "Uruchamia się podczas uruchamiania wątku worktree i przy przywracaniu jego folderu",
   "98afc858aabb8604": "Uruchamia się podczas usuwania worktree wątku",
@@ -10402,10 +10422,13 @@
   "d3287679a6193a80": "Uruchomione",
   "2188eee8f81b0f51": "Otwórz subagenta",
   "b90e87f4b7125237": "Szczegóły",
-  "16dc67f5429d8bae": "Praca w tle",
+  "d95c0ec500affcbd": "Ukryj",
+  "a3a757da09429992": "Praca w tle",
   "cd4d7b3556bc9fdf": "Wklejony obraz nie został jeszcze w pełni skopiowany. Wklej go ponownie za chwilę.",
   "3a630343c380cc91": "Wyjścia terminala nie można dodać do odpowiedzi na pytanie.",
   "f18898795b277134": "Najpierw odpowiedz na pytanie albo je odrzuć, a następnie dodaj je do czatu.",
+  "f375755981ab2e2b": "Przed wysłaniem usuń duplikaty nazw kluczy.",
+  "32137d14e14a2f21": "Przed wysłaniem zabezpiecz lub usuń oczekujące klucze.",
   "8178a60ae9696668": "Zaktualizuj ten serwer, aby wysyłać pliki z odpowiedziami na pytania",
   "ed9c6eb7c5321dcf": "Załącz ponownie przerwany plik albo usuń go",
   "9c1fd8d1616cfe23": "Załącz ponownie przerwane pliki albo usuń je",
@@ -10427,6 +10450,8 @@
   "bbe74fb72b580e54": "Nie udało się dodać folderu",
   "3d8f1885a3a44cc6": "Foldery można przywoływać tylko na serwerze działającym na tym komputerze",
   "06b27eebdd3f33be": "Nie udało się otworzyć wyboru folderu",
+  "107939c6a1f8b95e": "Ta odpowiedź wymaga wyboru. Po udzieleniu odpowiedzi sprawdź wklejone klucze w wersji roboczej.",
+  "ceb38970ff933095": "Nie udało się zabezpieczyć wszystkich kluczy. Spróbuj ponownie.",
   "e09777ac514010b6": "Wczytywanie kontekstu wątku…",
   "479375e8d537cea3": [
     [
@@ -10461,6 +10486,8 @@
   "dda50387fe076103": "Wybierz projekt powyżej, aby rozpocząć wątek",
   "94722bcbd8fb621e": "Włącz dostawcę w Ustawieniach, aby wysłać wiadomość",
   "aa043d5d3cbc027c": "Użyj sugerowanego promptu",
+  "6f4555929091e289": "Zabezpiecz klucz",
+  "c26bcadea290b1d5": ["Zabezpiecz wszystkie (", ["count"], ")"],
   "f8f53a7be3e36bb7": [
     "Przełącz na",
     " ",
@@ -11153,9 +11180,6 @@
     " tokenów"
   ],
   "5e304d3afa0b58f1": "Ucięte przez sterowanie",
-  "4e3942af3dfcf2dc": "Synchronizuj minimapę z dźwiękiem systemowym",
-  "73b77a70fe8f8de2": "Widoczna minimapa automatycznie reaguje na wszystkie dźwięki urządzenia, w tym rozmowy i powiadomienia. Uruchomienie wymaga dostępu do ekranu. Przechwytywanie obrazu kończy się natychmiast. Dźwięk pozostaje na urządzeniu i nigdy nie jest zapisywany.",
-  "823d3d690f50920d": "Nie udało się rozpocząć synchronizacji z dźwiękiem systemowym. Sprawdź uprawnienia dostępu do ekranu i dźwięku systemowego.",
   "a060187e70ab99ff": "Nowy model",
   "9c02cb24883723b8": "Nowy",
   "6be60e9733a1cef6": "Usuń z ulubionych",
@@ -11239,6 +11263,11 @@
   "c49793ad30124210": "Zmaksymalizuj panel",
   "624adfca6a962529": ["Przywróć rozmiar panelu (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Maksymalizuj panel (", ["shortcut"], ")"],
+  "e899a947a2091ee6": "Nazwa klucza",
+  "0754bbb9be3c7dbc": "Wklej bez zmian",
+  "9b20df3e21a3d401": "Zmień nazwę",
+  "8cbef9d49220e19b": "Powtórzona nazwa klucza",
+  "8322e484448eb9c1": "Zastąp istniejący",
   "6235ffd3f9e6e53e": "Clipboard API jest niedostępne podczas kopiowania planu.",
   "b2087513c8c98673": "Nie udało się skopiować planu do schowka.",
   "4ec45d8f95fdcfe2": "Nie udało się skopiować planu",
@@ -11387,6 +11416,7 @@
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
   "c9036646186708d6": "Zaktualizuj serwer T3 Code tego środowiska, aby przeglądać zgłoszenia.",
   "d11234c744676a1e": ["Pokaż ", ["label"]],
+  "fe7cbb7c366db384": "Cały klucz pojawi się w wersji roboczej, a po wysłaniu również w historii czatu.",
   "993dcd04611f9571": "Zapisz bezpiecznie",
   "c4e024a0269050de": ["Usuń czat boczny \\\"", ["title"], "\\\"?"],
   "a64b88f40d61fcbb": "To trwale wyczyści jego historię rozmowy.",
@@ -11560,7 +11590,6 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "Praca czeka na wolny procesor lub na dysk, więc agenci działają wolno.",
   "74e11fa4858279e7": "Pamięć",
   "1c528b5b00db717f": ["Dostępne: ", ["available"]],
   "2a38ecc77815d9a8": "Agenci ciągle czekają, aż system zwolni pamięć.",
@@ -12401,6 +12430,8 @@
   "8adb8d5bf0dd8021": "Obciążenie maszyny",
   "65ffeb57c792abf4": "Pochodzenie i czaty poboczne",
   "be81ceabbb653b72": ["Edytowanie ", ["label"]],
+  "0f8f5455c3cd666f": ["Utworzono ", ["label"]],
+  "e33b2780c2056117": ["Edytowano ", ["label"]],
   "42f51f3ddf0d05fa": ["Wyszukiwanie ", ["label"], " w internecie"],
   "d5e49858274cf431": ["Wyszukiwanie ", ["label"]],
   "d68b45e475008816": [["text"], " Więcej w wątku."],
@@ -12598,6 +12629,7 @@
   "742ce4cd7cd769fd": "Część załączników nie została przywrócona",
   "6ca648b265e746d8": "Wpis w schowku może wrócić",
   "989a6088ad746efc": "Pamięć przeglądarki odrzuciła usunięcie, więc ten prompt może ponownie się pojawić po odświeżeniu.",
+  "fca93266dde179b4": "Przed odłożeniem szkicu zabezpiecz lub usuń oczekujące klucze.",
   "b345a9b725d6628f": "Odłóż ponownie, gdy jego kafelek się rozwiąże.",
   "eb62502ae9bd9efb": "Nadal trwa kompresowanie wklejonego obrazu.",
   "007822d7fd32df98": "Odłóż ponownie, gdy skończy się kompresować.",
@@ -13456,6 +13488,7 @@
   "56d3f4a265db57b9": "Odświeżanie…",
   "17b6d4a362afabc4": "Odśwież pliki",
   "3e7ac644de5ef747": "Szukaj plików",
+  "fa7de5b27d4622aa": "Otwórz w nowej karcie",
   "c505637f45050dc1": "Otwórz podgląd",
   "9b06e8601b5b3727": "Skopiuj wzmiankę",
   "b0e67819483ba238": "Nie udało się skopiować wzmianki",
@@ -14912,6 +14945,12 @@
     " ",
     "aktywności"
   ],
+  "8ee720af9d54a762": "Podgląd niedostępny",
+  "21143872c444ccc5": "Nie udało się wczytać artefaktów",
+  "8a1f9bbe21d7c3c8": "Wstecz",
+  "5eb8c8980296dbfb": "Dalej",
+  "c317fa79a76d4963": "Źródło",
+  "552a619e54d5a384": "Brak artefaktów dla tej wersji",
   "92bb23bf0e906311": ["Ta gałąź jest nieaktualna względem ", ["baseBranch"], "."],
   "03183bdbc98d63e5": [
     [
@@ -15350,6 +15389,7 @@
   "024ec064a9f0b185": "Przewodnik",
   "74e3163daa24f352": "Oś czasu",
   "260d3f90ee2189e8": "Kod",
+  "fbbc0fcfaa7c13a2": "Artefakty",
   "2b93a48530141456": "Nie udało się skopiować polecenia checkout",
   "3024842038c65a19": [
     "Clipboard API jest niedostępne podczas kopiowania referencji ",
@@ -17210,8 +17250,11 @@
   "8945d4f46f6f548f": "Przywróć domyślne wyświetlanie poziomu rozumowania",
   "ed11c79aa6b8865d": "Wyświetlanie poziomu rozumowania",
   "09e3374ce6e149d0": "Słowo (domyślnie)",
+  "45b09710cf223ed7": "Ukryj na ekranie wykryte adresy e-mail, adresy IP i klucze API. Niektóre dane mogą pozostać widoczne. Wysyłany i kopiowany tekst pozostaje bez zmian.",
   "b39959839820cb3f": "Składaj matematykę LaTeX, taką jak $x^2$ albo \\[x^2\\], w wiadomościach i podglądach Markdown. Edytor zachowuje edytowalne źródło TeX.",
   "fbf55f7b88a7ed01": "Przywróć domyślne renderowanie matematyki",
+  "a81738c75c1f0847": "Tryb transmisji",
+  "2b918a120ee107fa": "streaming udostępnianie ekranu prywatność sekrety",
   "742e09370bcf1022": "Renderowanie matematyki",
   "d63c0bde4186681f": "Ustaw, jak szybko panele się otwierają i zamykają.",
   "a7bf434e6b31c8fd": "Czas trwania animacji paneli",
@@ -17638,6 +17681,25 @@
     "Inne t3 w ",
     ["path"],
     " uruchamia się pierwsze w nowym terminalu. Usuń je, aby korzystać z wersji T3 Code."
+  ],
+  "fa6555b0b7d0ae5c": [
+    "Uruchamiaj CLI T3 Code jako `t3` z dowolnego terminala w WSL (",
+    ["distro"],
+    ")."
+  ],
+  "985671631c3dd1db": [
+    "Zainstalowano w WSL (",
+    ["distro"],
+    ") w ",
+    ["path"],
+    ". Otwórz nowy terminal WSL, aby z niego korzystać."
+  ],
+  "b5de56eab5cea1d8": [
+    "Zainstalowano w WSL (",
+    ["distro"],
+    ") w ",
+    ["path"],
+    ", ale ten katalog nie jest jeszcze w Twoim PATH. Dodaj jego folder do PATH, aby uruchamiać `t3`."
   ],
   "003d296d65c98d09": "Uruchamiaj CLI T3 Code jako `t3` z dowolnego terminala.",
   "497204e7b2dfae2d": [
@@ -20150,7 +20212,7 @@
   "91c0fe1419e4a850": "za niecałą minutę",
   "7137f6f0bd5b92f5": ["za ", ["minutes"], " min"],
   "6a7f69bef2f46ade": ["za ", ["hours"], " godz."],
-  "1f2255cd761b5a11": ["za ", ["days"], " dni"],
+  "1f2255cd761b5a11": ["za ", ["days"], " d."],
   "c234d189cb320d47": "Nigdy nie uruchomiono",
   "fc52382a95ac165d": "W toku",
   "5ff891d376a6312e": "Zakończono pomyślnie",
@@ -23040,6 +23102,7 @@
       }
     ]
   ],
+  "5941295d99a5750d": ["Oczekiwanie na operacje dyskowe na ", ["count"], " maszynach"],
   "363c45212a7c270b": [
     [
       "count",
@@ -23056,6 +23119,8 @@
   "17cd422cc04c96ad": [["name"], " ma mało pamięci"],
   "73c1c19ec2b2398d": "Prawie brak miejsca na dysku",
   "ac73cf5a2fe2e009": ["Na ", ["name"], " prawie brak miejsca na dysku"],
+  "761dcc4ab9495a43": "Oczekiwanie na operacje dyskowe",
+  "7a223883fd320bba": ["Oczekiwanie na operacje dyskowe na ", ["name"]],
   "d931ea4a823c5243": "Maszyna przeciążona",
   "20de429f218cecde": [["name"], " jest przeciążona"],
   "cc68f10e6c5a1150": "Agenci ciągle czekają, aż system zwolni pamięć, więc mogą przestać odpowiadać. Zatrzymanie największego agenta pomoże pozostałym.",
@@ -23065,8 +23130,8 @@
     ["free"],
     " tam, gdzie T3 Code trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
   ],
-  "79c1175191d93fb9": "Praca przez większość czasu czeka na wolny procesor, więc agenci i kompilacje działają wolno.",
-  "a6932d527b6e3772": "Praca przez większość czasu czeka na odczyty i zapisy dysku, więc agenci działają wolno.",
+  "a2ef71d438eccb33": "Niektóre zadania czekają na wolny procesor.",
+  "17fa2f20e4ca5c3f": "Niektóre zadania czekają na odczyt lub zapis danych na dysku.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -23266,7 +23331,7 @@
   "27800417c1db21cd": "Informacje o wydaniu aktualizacji",
   "9dd53d8800e2c835": "Wersja Intel na Apple Silicon",
   "e5c53813e256fccc": "dziś",
-  "9775810a912ece0a": [["days"], " dni temu"],
+  "9775810a912ece0a": [["days"], "d temu"],
   "1e6116e85bb1f518": "Zobacz wydanie na GitHubie",
   "bc16a7ddd4f105fc": [
     [
@@ -24833,6 +24898,9 @@
   "dad537d19fd2b20d": [["free"], " wolne z ", ["total"]],
   "5e392fe6184a9cfd": ["Zajęto ", ["percent"], "%"],
   "41301931ddd142c7": ["Zajęto ", ["used"], " z ", ["total"], ", ", ["free"], " wolne"],
+  "1e8399e4f616e26d": "Operacje dysku",
+  "e8b1eff0331c7115": "Długi czas oczekiwania",
+  "4c87b38125336ea7": "Wydłużony czas oczekiwania",
   "8c4d63afc3ec27fc": "Mało miejsca na dysku",
   "efe351f7ec99eea8": "Nie udało się odczytać tej odpowiedzi.",
   "15dd6ee655517763": "Nie udało się wznowić mowy.",
@@ -25362,6 +25430,12 @@
     { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
+  "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
-  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej."
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
+  "1774ab1bf4f8947d": "Wspólna szerokość panelu",
+  "0a29678f5952bd2d": "prawy boczny panel diff zmiany przeglądarka zmiana rozmiaru rozmiar każdy wszystkie wątki",
+  "b782e83d7a9d58a7": "Używaj jednej szerokości prawego panelu w każdym wątku. Po wyłączeniu każdy wątek zachowuje własną szerokość.",
+  "73002d07c97d5cdf": "Przywróć domyślną wspólną szerokość panelu",
+  "7617d40445b3d64c": "Używaj tej samej szerokości prawego panelu w każdym wątku"
 }

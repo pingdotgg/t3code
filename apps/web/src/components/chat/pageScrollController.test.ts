@@ -7,8 +7,8 @@ describe("page scroll helpers", () => {
     overrides: Partial<Parameters<typeof getTimelinePageScrollKey>[0]> = {},
   ) => ({
     altKey: false,
-    caretAtBoundary: false,
     clientHeight: 200,
+    composerEmpty: false,
     ctrlKey: false,
     defaultPrevented: false,
     isComposing: false,
@@ -21,17 +21,17 @@ describe("page scroll helpers", () => {
     ...overrides,
   });
 
-  test.each(["Home", "End"])("chains %s only at both the caret and scroll boundary", (key) => {
+  test.each(["Home", "End"])("leaves %s in the composer unless the draft is empty", (key) => {
     expect(getTimelinePageScrollKey(composerPageScrollEvent({ key }))).toBeNull();
-    const edge = { key, caretAtBoundary: true };
-    expect(getTimelinePageScrollKey(composerPageScrollEvent(edge))).toBe(key);
+    const empty = { key, composerEmpty: true };
+    expect(getTimelinePageScrollKey(composerPageScrollEvent(empty))).toBe(key);
     expect(
       getTimelinePageScrollKey(
-        composerPageScrollEvent({ ...edge, scrollHeight: 600, scrollTop: 200 }),
+        composerPageScrollEvent({ ...empty, scrollHeight: 600, scrollTop: 200 }),
       ),
     ).toBeNull();
     expect(
-      getTimelinePageScrollKey(composerPageScrollEvent({ ...edge, shiftKey: true })),
+      getTimelinePageScrollKey(composerPageScrollEvent({ ...empty, shiftKey: true })),
     ).toBeNull();
   });
 

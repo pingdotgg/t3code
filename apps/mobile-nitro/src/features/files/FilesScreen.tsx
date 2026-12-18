@@ -1,5 +1,11 @@
 import { msg } from "gt-i18n";
-import type { EnvironmentId, ProjectEntry, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectEntry,
+  ProjectListEntriesResult,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { fileBasename } from "@t3tools/shared/path";
 import { AsyncResult } from "effect/reactivity";
@@ -34,6 +40,7 @@ import {
   ancestorDirectories,
   buildFileTree,
   flattenFileTree,
+  removedDirectoryBranches,
   type FileTreeNode,
 } from "./fileTree.logic.ts";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
@@ -229,8 +236,19 @@ function ThreadFilesBrowser(props: {
   const readable = access.canReadFiles ? cwd : null;
   const workspaceKey = `${props.environmentId}:${readable ?? ""}`;
 
+  const rootAtom =
+    readable === null
+      ? null
+      : projectEnvironment.listEntries({
+          environmentId: props.environmentId,
+          input: { cwd: readable, directoryPath: "" },
+        });
+  const rootResult = useOptionalAtomValue(rootAtom);
+  const rootListing = rootResult?._tag === "Success" ? rootResult : null;
+
   const [treeState, setTreeState] = useState(() => ({
     workspaceKey,
+    rootTimestamp: rootListing?.timestamp,
     revealedSelectedPath: props.selectedPath ?? null,
     expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
     directoryEntries: new Map<string, ReadonlyArray<ProjectEntry>>() as ReadonlyMap<
@@ -239,13 +257,44 @@ function ThreadFilesBrowser(props: {
     >,
     loadingDirectories: new Set<string>() as ReadonlySet<string>,
   }));
+
+  // A cached listing may predate a selected search result. Only a fresh listing can rule it out.
+  function pruneMissingDirectories(
+    current: typeof treeState,
+    directory: string,
+    listing: ProjectListEntriesResult,
+  ) {
+    const removed = removedDirectoryBranches(
+      [...current.directoryEntries.keys(), ...current.expandedPaths, ...current.loadingDirectories],
+      directory,
+      listing,
+    );
+    if (removed.size === 0) return current;
+    return {
+      ...current,
+      directoryEntries: new Map(
+        [...current.directoryEntries].filter(([path]) => !removed.has(path)),
+      ),
+      expandedPaths: new Set([...current.expandedPaths].filter((path) => !removed.has(path))),
+      loadingDirectories: new Set(
+        [...current.loadingDirectories].filter((path) => !removed.has(path)),
+      ),
+    };
+  }
+
   if (treeState.workspaceKey !== workspaceKey) {
     setTreeState({
       workspaceKey,
+      rootTimestamp: rootListing?.timestamp,
       revealedSelectedPath: props.selectedPath ?? null,
       expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
       directoryEntries: new Map(),
       loadingDirectories: new Set(),
+    });
+  } else if (rootListing && treeState.rootTimestamp !== rootListing.timestamp) {
+    setTreeState({
+      ...pruneMissingDirectories(treeState, "", rootListing.value),
+      rootTimestamp: rootListing.timestamp,
     });
   } else if (treeState.revealedSelectedPath !== (props.selectedPath ?? null)) {
     const ancestors = ancestorDirectories(props.selectedPath);
@@ -276,7 +325,7 @@ function ThreadFilesBrowser(props: {
 
   const loadDirectory = (directoryPath: string, force = false) => {
     if (readable === null || directoryPath === "") return;
-    if (!force && loadedDirsRef.current.has(directoryPath)) return;
+    if (!force && directoryEntries.has(directoryPath)) return;
     if (pendingDirsRef.current.has(directoryPath)) return;
 
     const controller = new AbortController();
@@ -291,7 +340,14 @@ function ThreadFilesBrowser(props: {
       environmentId: props.environmentId,
       input: { cwd: readable, directoryPath },
     });
-    if (force) appAtomRegistry.refresh(atom);
+    // A recreated folder can still have a query in flight for its old contents.
+    if (force || loadedDirsRef.current.delete(directoryPath)) {
+      appAtomRegistry.refresh(atom);
+    } else if (appAtomRegistry.getNodes().has(atom.initialValueTarget ?? atom)) {
+      // Reading a cold atom starts the request, so only inspect an existing listing.
+      const cached = appAtomRegistry.get(atom);
+      if (cached._tag === "Failure" && !cached.waiting) appAtomRegistry.refresh(atom);
+    }
 
     void executeAtomQuery(appAtomRegistry, atom, {
       signal: controller.signal,
@@ -305,31 +361,36 @@ function ThreadFilesBrowser(props: {
       }
       setTreeState((current) => {
         const loading = new Set(current.loadingDirectories);
-        loading.delete(directoryPath);
+        if (!loading.delete(directoryPath)) return current;
         if (res._tag !== "Success") {
-          return { ...current, loadingDirectories: loading };
+          const next = { ...current, loadingDirectories: loading };
+          if (current.directoryEntries.has(directoryPath)) return next;
+          const expandedPaths = new Set(current.expandedPaths);
+          expandedPaths.delete(directoryPath);
+          return { ...next, expandedPaths };
         }
         const entries = new Map(current.directoryEntries);
         entries.set(directoryPath, res.value.entries);
-        return { ...current, directoryEntries: entries, loadingDirectories: loading };
+        const next = { ...current, directoryEntries: entries, loadingDirectories: loading };
+        return force ? pruneMissingDirectories(next, directoryPath, res.value) : next;
       });
     });
   };
 
-  // Load any expanded directories that haven't been fetched yet.
+  // A removed directory can still have a listing in flight.
   useEffect(() => {
+    for (const [path, controller] of pendingDirsRef.current) {
+      if (!loadingDirectories.has(path)) {
+        loadedDirsRef.current.add(path);
+        controller.abort();
+        pendingDirsRef.current.delete(path);
+      }
+    }
     for (const dir of expandedPaths) {
       loadDirectory(dir);
     }
   });
 
-  const rootAtom =
-    readable === null
-      ? null
-      : projectEnvironment.listEntries({
-          environmentId: props.environmentId,
-          input: { cwd: readable, directoryPath: "" },
-        });
   const searchAtom =
     readable === null || search === ""
       ? null
@@ -337,7 +398,6 @@ function ThreadFilesBrowser(props: {
           environmentId: props.environmentId,
           input: { cwd: readable, query: search, limit: SEARCH_LIMIT },
         });
-  const rootResult = useOptionalAtomValue(rootAtom);
   const searchResult = useOptionalAtomValue(searchAtom);
   const [rows] = useState(() => new ListDataSource<Rows>());
 

@@ -10,6 +10,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { afterEach, describe, expect, vi } from "vite-plus/test";
 
+import * as ProcessRunner from "../processRunner.ts";
 import * as RemoteOpenTargets from "./RemoteOpenTargets.ts";
 
 afterEach(() => {
@@ -37,7 +38,12 @@ const layerSpawner = (input: { readonly status: CommandResult; readonly prefs: C
     ChildProcessSpawner.ChildProcessSpawner,
     ChildProcessSpawner.make((command) => {
       const args = ChildProcess.isStandardCommand(command) ? command.args : [];
-      const result = args[0] === "debug" ? input.prefs : input.status;
+      const result =
+        args[0] === "--get" && args[1] === "LocalHostName"
+          ? { exitCode: 0, stdout: "studio\n" }
+          : args[0] === "debug"
+            ? input.prefs
+            : input.status;
       return Effect.succeed(
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
@@ -92,11 +98,12 @@ const resolveTargets = (input: {
   readonly hostname: string;
   readonly username?: string | null;
   readonly tunnelAddresses?: ReadonlyArray<string>;
+  readonly platform?: NodeJS.Platform;
 }) => {
   const resolve = Effect.flatMap(RemoteOpenTargets.RemoteOpenTargets, (service) =>
     service.resolveTargets(),
   ).pipe(
-    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(HostProcess.Platform, input.platform ?? "linux"),
     Effect.provideService(HostProcess.Hostname, input.hostname),
     Effect.provideService(
       HostProcess.Addresses,
@@ -116,7 +123,8 @@ const resolveTargets = (input: {
     ),
     Effect.provide(
       RemoteOpenTargets.layer.pipe(
-        Layer.provide(Layer.mergeAll(layerNet(input.sshd), layerSpawner(input.tailscale))),
+        Layer.provide(Layer.mergeAll(layerNet(input.sshd), ProcessRunner.layer)),
+        Layer.provide(layerSpawner(input.tailscale)),
       ),
     ),
   );
@@ -143,17 +151,22 @@ describe("RemoteOpenTargets", () => {
   it.effect.each([
     { binding: "LAN address only", ipv4: false, lan: true },
     { binding: "loopback only", ipv4: true, lan: false },
-  ])("matches LAN editor availability to sshd on the $binding", ({ ipv4, lan }) =>
-    Effect.gen(function* () {
-      const noTailscale = { exitCode: 1, stdout: "" };
-      const targets = yield* resolveTargets({
-        sshd: { ipv4, ipv6: false, lan },
-        tailscale: { status: noTailscale, prefs: noTailscale },
-        hostname: "bb-1",
-        username: "t3-user",
-      });
-      expect(targets.length > 0).toBe(lan);
-    }),
+  ])(
+    "advertises the Mac's Bonjour name only if sshd accepts LAN connections ($binding)",
+    ({ ipv4, lan }) =>
+      Effect.gen(function* () {
+        const noTailscale = { exitCode: 1, stdout: "" };
+        const targets = yield* resolveTargets({
+          sshd: { ipv4, ipv6: false, lan },
+          tailscale: { status: noTailscale, prefs: noTailscale },
+          platform: "darwin",
+          hostname: "buildbox",
+          username: "t3-user",
+        });
+        expect(targets).toEqual(
+          lan ? [{ kind: "mdns", host: "studio.local", username: "t3-user" }] : [],
+        );
+      }),
   );
 
   it.effect("advertises nothing when no sshd accepts and Tailscale SSH is off", () =>

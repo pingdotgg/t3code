@@ -3,6 +3,7 @@ import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import pierre_agent from "./pierre-android/agent.svg";
 import pierre_alarm from "./pierre-android/alarm.svg";
+import pierre_alarm_fill from "./pierre-android/alarm_fill.svg";
 import pierre_archive from "./pierre-android/archive.svg";
 import pierre_archive_fill from "./pierre-android/archive_fill.svg";
 import pierre_arrow_down from "./pierre-android/arrow_down.svg";
@@ -62,6 +63,7 @@ import pierre_code from "./pierre-android/code.svg";
 import pierre_color_mode_dark from "./pierre-android/color_mode_dark.svg";
 import pierre_color_mode_light from "./pierre-android/color_mode_light.svg";
 import pierre_comment from "./pierre-android/comment.svg";
+import pierre_comment_fill from "./pierre-android/comment_fill.svg";
 import pierre_comment_plus from "./pierre-android/comment_plus.svg";
 import pierre_commit from "./pierre-android/commit.svg";
 import pierre_copy from "./pierre-android/copy.svg";
@@ -148,8 +150,11 @@ import pierre_shield_fill from "./pierre-android/shield_fill.svg";
 import pierre_sidebar_left from "./pierre-android/sidebar_left.svg";
 import pierre_sidebar_right from "./pierre-android/sidebar_right.svg";
 import pierre_sliders from "./pierre-android/sliders.svg";
+import pierre_sparkles from "./pierre-android/sparkles.svg";
+import pierre_squircle from "./pierre-android/squircle.svg";
 import pierre_squircle_arrow_down from "./pierre-android/squircle_arrow_down.svg";
 import pierre_squircle_arrow_up from "./pierre-android/squircle_arrow_up.svg";
+import pierre_squircle_check from "./pierre-android/squircle_check.svg";
 import pierre_squircle_diffstat from "./pierre-android/squircle_diffstat.svg";
 import pierre_squircle_terminal from "./pierre-android/squircle_terminal.svg";
 import pierre_star from "./pierre-android/star.svg";
@@ -181,6 +186,7 @@ export const PIERRE_ICON_PAD = 3;
 export const pierreSymbolIcons: Record<string, ImageLoader> = {
   "1.magnifyingglass": pierre_magnifying_glass_reset,
   alarm: pierre_alarm,
+  "alarm.fill": pierre_alarm_fill,
   archivebox: pierre_archive,
   "archivebox.fill": pierre_archive_fill,
   "arrow.branch": pierre_branch,
@@ -219,6 +225,7 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   bookmark: pierre_bookmark,
   bot: pierre_agent,
   brain: pierre_brain,
+  "browser.app": pierre_desktop,
   "bubble.left": pierre_comment,
   "bubble.left.and.bubble.right": pierre_comment,
   "bubble.left.and.text.bubble.right": pierre_comment,
@@ -234,6 +241,7 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   "checkmark.circle": pierre_circle_check,
   "checkmark.circle.fill": pierre_circle_check_fill,
   "checkmark.shield": pierre_shield,
+  "checkmark.square": pierre_squircle_check,
   "chevron.down": pierre_chevron,
   "chevron.left": pierre_chevron_flat_flip_x,
   "chevron.left.forwardslash.chevron.right": pierre_code,
@@ -247,6 +255,7 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   "circle.inset.filled": pierre_issue,
   clock: pierre_circle_clock,
   cloud: pierre_cloud,
+  command: pierre_keyboard,
   cpu: pierre_cpu,
   cube: pierre_box,
   "cursorarrow.click": pierre_cursor,
@@ -254,6 +263,7 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   doc: pierre_file,
   "doc.on.clipboard": pierre_copy,
   "doc.on.doc": pierre_copy,
+  "doc.plaintext": pierre_file_text,
   "doc.richtext": pierre_file_rich_text,
   "doc.text": pierre_file_text,
   ellipsis: pierre_ellipsis,
@@ -337,6 +347,8 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   photo: pierre_image,
   pin: pierre_pin,
   "pin.slash": pierre_pin_slash,
+  "pip.enter": pierre_arrows_contract,
+  "pip.exit": pierre_arrows,
   play: pierre_play,
   "play.fill": pierre_play_fill,
   plus: pierre_plus,
@@ -363,6 +375,8 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   "slash.circle": pierre_circle_slash,
   "slider.horizontal.3": pierre_sliders,
   "smallcircle.filled.circle": pierre_issue,
+  sparkles: pierre_sparkles,
+  square: pierre_squircle,
   "square.3.layers.3d": pierre_layers,
   "square.and.arrow.up": pierre_share,
   "square.and.pencil": pierre_pencil,
@@ -381,6 +395,7 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   "text.alignleft": pierre_paragraph,
   "text.badge.plus": pierre_comment_plus,
   "text.bubble": pierre_comment,
+  "text.bubble.fill": pierre_comment_fill,
   "text.word.spacing": pierre_type_word,
   textformat: pierre_type,
   "textformat.size": pierre_type,
@@ -392,9 +407,11 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   tray: pierre_inbox,
   "tray.and.arrow.down": pierre_arrow_tray_down,
   "tray.and.arrow.up": pierre_share,
+  "user.exclamation": pierre_hand_raised,
   waveform: pierre_waveform,
   wifi: pierre_wifi,
   "wifi.slash": pierre_wifi_slash,
+  wrench: pierre_wrench,
   "wrench.and.screwdriver": pierre_wrench,
   xmark: pierre_x,
   "xmark.circle": pierre_circle_x,

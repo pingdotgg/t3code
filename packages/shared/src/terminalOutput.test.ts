@@ -24,18 +24,23 @@ function feed(chunks: ReadonlyArray<string>, maxChars?: number): TerminalOutputS
 }
 
 describe("terminalOutputCollapseRedraws", () => {
-  it.each([["12345\r进度", "进度5"]])(
-    "uses terminal columns for a saved redraw: %j",
-    (input, expected) => {
-      expect(terminalOutputCollapseRedraws(input)).toBe(expected);
-      expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);
-    },
-  );
+  it.each([
+    ["12345\r进度", "进度5"],
+    ["a\r\nxy\rz\rw\nkeep\nb\rc\r", "a\nwy\nkeep\nc"],
+  ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
+    expect(terminalOutputCollapseRedraws(input)).toBe(expected);
+    expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);
+  });
 });
 
 describe("appendTerminalOutput", () => {
   it("keeps only the latest frame of a carriage-return progress bar", () => {
     expect(feed(["[1/3]", "\r[2/3]", "\r[3/3] done\nnext"]).text).toBe("[3/3] done\nnext");
+  });
+
+  it("deletes lines at the cursor row and moves the rest up", () => {
+    expect(feed(["a\nb\nc\u001b[A\u001b[M\n"]).text).toBe("a\nc\n");
+    expect(feed(["a\nb\nc\u001b[A\u001b[M\u001b[BZ"]).text).toBe("a\nc\nZ");
   });
 
   it("redraws several lines in place when the cursor moves up", () => {
@@ -47,9 +52,21 @@ describe("appendTerminalOutput", () => {
     expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
   });
 
+  it("inserts blank lines at the cursor row and moves the rest down", () => {
+    expect(feed(["a\nb\u001b[A\r\u001b[Lx\n"]).text).toBe("x\na\nb");
+  });
+
   it("inserts cells without overwriting the rest of command output", () => {
     expect(feed(["task: ready\r\u001b[6C\u001b[2@✓ "]).text).toBe("task: ✓ ready");
     expect(feed(["abcd\r\u001b[2C\u001b[@X"]).text).toBe("abXcd");
+  });
+
+  it("repeats the previous character a bounded number of times", () => {
+    expect(feed(["=\u001b[9b|进\u001b[2b"]).text).toBe("==========|进进进");
+    expect(feed(["e\u0301\u001b[2b|ab\u001b[C\u001b[2b"]).text).toBe("e\u0301e\u0301e\u0301|ab");
+    expect(feed(["a\u001b[999999999b"], 8).text).toBe("aaaaaaaa");
+    const marks = feed([`a${"\u0301".repeat(8_200)}\u001b[999999999b`]).text;
+    expect(marks.length).toBeLessThanOrEqual(65_536);
   });
 
   it("erases only the requested columns without moving the cursor", () => {
@@ -58,6 +75,23 @@ describe("appendTerminalOutput", () => {
 
   it("moves to an absolute row without changing the column", () => {
     expect(feed(["first\nabcd\nXY\u001b[2d!"]).text).toBe("first\nab!d\nXY");
+  });
+
+  it("starts over on a terminal reset", () => {
+    expect(feed(["old output\nmore\u001b[31m\u001bcfresh\n"]).text).toBe("fresh\n");
+  });
+
+  it("keeps earlier output when cursor positioning reaches a blank row", () => {
+    const source = feed(["web: FAIL\u001b[2;1H"]);
+    const resumed = feed([terminalOutputResumeText(source), "api: PASS"]);
+    expect(appendTerminalOutput(source, "api: PASS").text).toBe("web: FAIL\napi: PASS");
+    expect(resumed.text).toBe("web: FAIL\napi: PASS");
+  });
+
+  it("bounds cursor positioning while keeping earlier rows", () => {
+    const source = feed(["first\u001b[999999;1H"]);
+    expect(source.screen.lines).toHaveLength(64);
+    expect(appendTerminalOutput(source, "last").text).toBe("first" + "\n".repeat(63) + "last");
   });
 
   it("treats CRLF as one newline even when the pair is split across chunks", () => {
@@ -72,9 +106,19 @@ describe("appendTerminalOutput", () => {
     expect(state.text).toBe(feed([..."进度\r\n完成", "\u001b[2Dx"]).text);
   });
 
+  it("moves the cursor for the ECMA-48 aliases of CHA, CUF and CUD", () => {
+    expect(feed(["abcdef\r\u001b[4`X"]).text).toBe("abcXef");
+    expect(feed(["abcdef\r\u001b[2aX"]).text).toBe("abXdef");
+    expect(feed(["a\nb\nc\u001b[2A\u001b[1eX"]).text).toBe("a\nbX\nc");
+  });
+
   it("moves to the next line on vertical tab and form feed, also inside a CSI", () => {
     expect(feed(["one\u000btwo\u000cthree"]).text).toBe("one\ntwo\nthree");
     expect(feed(["a\u001b[3\u000c1mb"]).text).toBe("a\n\u001b[0;31mb\u001b[0m");
+  });
+
+  it("moves to the next line on ESC E, keeping the column on ESC D", () => {
+    expect(feed(["one\u001bEtwo\u001bDthree"]).text).toBe("one\ntwo\n   three");
   });
 
   it("holds an escape sequence split across chunks until it finishes", () => {
