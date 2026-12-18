@@ -1,6 +1,7 @@
 import { graphemeSegmenter } from "../../../utils/graphemePrefix.ts";
 
 import {
+  AuthOrchestrationOperateScope,
   type CommandId,
   type ProviderUserInputAnswers,
   type RuntimeRequestId,
@@ -196,42 +197,44 @@ const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
 );
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
-  run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
-    Effect.gen(function* () {
-      const scheduler = yield* ScheduledTasks.ScheduledTaskService;
-      const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
-      if (!tasks.some((task) => task.id === input.taskId))
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "The scheduled task was not found.",
-        });
-      const { task, threadId } = yield* scheduler
-        .runNow({ id: input.taskId })
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
-          ),
-        );
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      return {
-        taskId: task.id,
-        threadId,
-        ...(threadId === null
-          ? {}
-          : {
-              link: McpInvocationContext.threadLinkFor(scope, threadId),
-            }),
-        lastRunStatus:
-          task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress)
-            ? "running"
-            : task.lastRunStatus,
-        ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
-        lastRunError: task.lastRunError,
-        runCount: task.runCount,
-        nextRunAt: task.nextRunAt,
-      };
-    }),
+  run_scheduled_task_now: McpToolAccess.writesEnvironment(
+    (input) =>
+      Effect.gen(function* () {
+        const scheduler = yield* ScheduledTasks.ScheduledTaskService;
+        const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
+        if (!tasks.some((task) => task.id === input.taskId))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The scheduled task was not found.",
+          });
+        const { task, threadId } = yield* scheduler
+          .runNow({ id: input.taskId })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+            ),
+          );
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        return {
+          taskId: task.id,
+          threadId,
+          ...(threadId === null
+            ? {}
+            : {
+                link: McpInvocationContext.threadLinkFor(scope, threadId),
+              }),
+          lastRunStatus:
+            task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress)
+              ? "running"
+              : task.lastRunStatus,
+          ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
+          lastRunError: task.lastRunError,
+          runCount: task.runCount,
+          nextRunAt: task.nextRunAt,
+        };
+      }),
+    { scope: AuthOrchestrationOperateScope },
   ),
   t3_thread_search: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {

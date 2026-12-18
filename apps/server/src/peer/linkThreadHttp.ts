@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationReadScope,
   OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
@@ -53,6 +54,9 @@ const admitLink = Effect.gen(function* () {
   const client = yield* verify;
   if (client._tag === "None") return refusal(401, "unauthorized");
   if (!client.value.peerLink) return refusal(403, "not_a_link_session");
+  if (!client.value.scopes.includes(AuthOrchestrationReadScope)) {
+    return refusal(403, "missing_read_scope");
+  }
   if (settings.managedPolicy?.limits?.linkedEnvironments === false) {
     return refusal(403, "linked_environments_off");
   }

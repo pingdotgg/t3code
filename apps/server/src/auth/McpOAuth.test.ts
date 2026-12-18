@@ -792,6 +792,7 @@ it.effect("grants only the requested scopes the approved access level allows", (
               at("/mcp", { headers: { authorization: `Bearer ${token.access_token}` } }),
             ),
           );
+          expect(client.scopes).toEqual(token.scope.split(" "));
           return { scope: token.scope, access: client.access };
         });
 
@@ -808,6 +809,10 @@ it.effect("grants only the requested scopes the approved access level allows", (
         ),
       ).toEqual({
         scope: "orchestration:read orchestration:operate settings:write source-control:write",
+        access: "full-access",
+      });
+      expect(yield* signIn("settings:write", "full-access")).toEqual({
+        scope: "settings:write",
         access: "full-access",
       });
       // A lower level drops requested scopes it does not allow.

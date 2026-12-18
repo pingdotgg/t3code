@@ -1,5 +1,9 @@
 import { expect, it } from "@effect/vitest";
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthSettingsWriteScope,
+  AuthSourceControlWriteScope,
   EnvironmentId,
   EventId,
   MessageId,
@@ -417,12 +421,28 @@ const atCeilingClient: McpInvocationContext.McpInvocationScope = {
     narrowedTo: { runtimeMode: "auto", interactionMode: "default" },
   },
 };
+const scopedClient = (...scopes: NonNullable<McpInvocationContext.McpClientCaller["scopes"]>) => ({
+  ...fullAccessClient,
+  client: { ...fullAccessClient.client!, scopes },
+});
 const previewOnly = { ...fullAccess, capabilities: new Set(["preview"] as const) };
 
 it.layer(probeServer())("local tool access", (it) => {
   it.effect.each([
     ["reads", ended, {}, "ran"],
     ["reads", readOnlyClient, {}, "ran"],
+    ["reads", scopedClient(AuthOrchestrationReadScope), {}, "ran"],
+    ["reads", scopedClient(AuthSettingsWriteScope), {}, "capability_denied"],
+    ["starts_threads", scopedClient(AuthSettingsWriteScope), {}, "capability_denied"],
+    ["writes_environment", scopedClient(AuthSettingsWriteScope), {}, "ran"],
+    ["writes_environment", scopedClient(AuthOrchestrationOperateScope), {}, "capability_denied"],
+    ["writes_with_capability", scopedClient(AuthSourceControlWriteScope), {}, "ran"],
+    [
+      "writes_with_capability",
+      scopedClient(AuthOrchestrationOperateScope),
+      {},
+      "capability_denied",
+    ],
 
     ["writes", readOnlyClient, {}, "capability_denied"],
     ["writes_threads", readOnlyClient, { threadId: supervisedThreadId }, "capability_denied"],

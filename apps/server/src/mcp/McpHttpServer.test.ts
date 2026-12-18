@@ -735,6 +735,8 @@ it.effect(
         const AskToolkit = Toolkit.make(
           Tool.make("ask", {
             description: "Asks for approval.",
+            failure: OrchestratorMcpFailure,
+            dependencies: [McpInvocationContext.McpInvocationContext],
             success: Schema.Struct({ answer: Schema.String }),
           }),
         );
@@ -851,6 +853,8 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
       const ProbeToolkit = Toolkit.make(
         Tool.make("probe", {
           description: "Reports success.",
+          failure: OrchestratorMcpFailure,
+          dependencies: [McpInvocationContext.McpInvocationContext],
           success: Schema.Struct({ ok: Schema.Boolean }),
         }),
       );
@@ -1779,12 +1783,14 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           success: Schema.Struct({ ok: Schema.Boolean }),
           failure: OrchestratorMcpFailure,
           failureMode: "return",
+          dependencies: [McpInvocationContext.McpInvocationContext],
         });
       const disabledTool = Tool.make("disabled_secret", {
         description: "Hidden browser tool.",
         success: Schema.Struct({ ok: Schema.Boolean }),
         failure: OrchestratorMcpFailure,
         failureMode: "return",
+        dependencies: [McpInvocationContext.McpInvocationContext],
       }).annotate(McpSchema.EnabledWhen, () => false);
       const oversizedTool = Tool.make("oversized_budget_tool", {
         description: "Budget boundary test tool with a giant schema.",
@@ -1794,6 +1800,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         success: Schema.Struct({ ok: Schema.Boolean }),
         failure: OrchestratorMcpFailure,
         failureMode: "return",
+        dependencies: [McpInvocationContext.McpInvocationContext],
       });
       const smallBudgetTool = Tool.make("small_budget_tool", {
         description: "Budget boundary test tool with a small schema.",
@@ -1801,6 +1808,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         success: Schema.Struct({ ok: Schema.Boolean }),
         failure: OrchestratorMcpFailure,
         failureMode: "return",
+        dependencies: [McpInvocationContext.McpInvocationContext],
       });
       const OptionalToolkit = Toolkit.make(
         tool("delegate_task", "Delegates a task."),

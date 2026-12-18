@@ -3,6 +3,8 @@ import {
   AuthAccessWriteScope,
   AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  AuthSourceControlWriteScope,
   AuthAdministrativeClientScopes,
   AuthStandardClientScopes,
   type AuthAccessTokenResult,
@@ -104,6 +106,7 @@ export interface McpClientSession {
   readonly sessionId: AuthSessionId;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   /** Another T3 Code environment's link, whose work here stays within it. */
   readonly peerLink: boolean;
   /** When a peer link's session ends unless it is used again; the linking side keeps this. */
@@ -1720,9 +1723,15 @@ export const make = Effect.gen(function* () {
           const client = {
             sessionId: session.sessionId,
             label: session.client.label ?? "MCP client",
-            access: session.scopes.includes(AuthOrchestrationOperateScope)
+            access: session.scopes.some(
+              (scope) =>
+                scope === AuthOrchestrationOperateScope ||
+                scope === AuthSettingsWriteScope ||
+                scope === AuthSourceControlWriteScope,
+            )
               ? (session.runtimeModeCeiling ?? "approval-required")
               : "read-only",
+            scopes: session.scopes,
             peerLink: session.peerLink === true,
           } satisfies McpClientSession;
           if (session.peerLink !== true || session.expiresAt === undefined) return client;

@@ -1,4 +1,5 @@
 import {
+  AuthSourceControlWriteScope,
   CommandId,
   type EnvironmentId,
   GitRefName,
@@ -994,6 +995,6 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
       }),
     // An existing destination is never adopted.
-    { linkedCallers: "allowed" },
+    { linkedCallers: "allowed", scope: AuthSourceControlWriteScope },
   ),
 });

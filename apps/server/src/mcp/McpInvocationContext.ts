@@ -1,5 +1,6 @@
 import {
   type AgentFeedbackMode,
+  type AuthEnvironmentScope,
   type AuthMcpClientAccess,
   type EnvironmentId,
   McpCapabilityUnavailableError,
@@ -41,6 +42,8 @@ export interface McpClientCaller {
   readonly sessionId: string;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
+  /** Verified OAuth grants. Synthetic callers can omit them. */
+  readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   /**
    * Another T3 Code environment's peer link. What it starts here carries its
    * session as `linkOrigin`, and it changes only that work (`linkOrigin.ts`).

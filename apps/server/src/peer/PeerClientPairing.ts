@@ -4,6 +4,7 @@ import {
   AuthStandardClientScopes,
   EnvironmentHttpApi,
   managedCapabilityDenial,
+  mcpClientScopes,
   type PeerLinkClientPairingCredential,
   type PeerLinkClientPairingInput,
   type PeerLinkClientPairingRequest,
@@ -103,6 +104,7 @@ const makeIssuer = Effect.gen(function* () {
     if (
       !caller.peerLink ||
       caller.access !== "full-access" ||
+      !mcpClientScopes("full-access").every((scope) => caller.scopes.includes(scope)) ||
       (maxRuntimeMode !== undefined && maxRuntimeMode !== "full-access")
     ) {
       return yield* new PeerClientPairingRefused({
