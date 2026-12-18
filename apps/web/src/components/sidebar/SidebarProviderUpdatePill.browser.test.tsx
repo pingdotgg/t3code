@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
 const mocks = vi.hoisted(() => ({
   primaryEnvironmentIdAtom: { _tag: "primaryEnvironmentIdAtom" },
   primaryServerProvidersAtom: { _tag: "primaryServerProvidersAtom" },
+  primaryServerProvidersIgnoringCheckedAtAtom: { _tag: "primaryServerProvidersIgnoringCheckedAtAtom" },
   environmentUpdateStatesAtom: () => ({ _tag: "environmentUpdateStatesAtom" }),
   environmentProvidersListAtom: () => ({ _tag: "environmentProvidersListAtom" }),
   cancelProviderUpdateCommand: { _tag: "cancelProviderUpdate" },
@@ -46,6 +47,7 @@ vi.mock("../../state/primaryEnvironment", () => ({
 }));
 vi.mock("../../state/server", () => ({
   primaryServerProvidersAtom: mocks.primaryServerProvidersAtom,
+  primaryServerProvidersIgnoringCheckedAtAtom: mocks.primaryServerProvidersIgnoringCheckedAtAtom,
   environmentUpdateStatesAtom: mocks.environmentUpdateStatesAtom,
   environmentProvidersListAtom: mocks.environmentProvidersListAtom,
   serverEnvironment: {
