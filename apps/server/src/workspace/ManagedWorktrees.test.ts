@@ -352,6 +352,7 @@ it.live.each([
   "running-task",
   "provider-session",
   "history",
+  "history-workspace",
   "pinned-project-path",
 ] as const)("retains residual directories when inspection becomes unsafe: %s", (scenario) =>
   Effect.gen(function* () {
@@ -418,7 +419,11 @@ it.live.each([
         });
         yield* sql`INSERT INTO orchestration_v2_projection_provider_sessions (provider_session_id, provider, status, updated_at, payload_json) VALUES ('session-1', 'codex', 'ready', 'now', ${payload})`;
         yield* Ref.set(context.sessionLive, true);
-      } else if (scenario === "history" || scenario === "pinned-project-path") {
+      } else if (
+        scenario === "history" ||
+        scenario === "history-workspace" ||
+        scenario === "pinned-project-path"
+      ) {
         yield* persist({
           ...thread,
           id: ThreadId.make("history-thread"),
@@ -426,8 +431,16 @@ it.live.each([
           worktreePath: null,
           ...(scenario === "pinned-project-path" ? { projectWorkspaceRoot: root } : {}),
         });
-        if (scenario === "history") {
-          const payload = JSON.stringify({ cwd: root });
+        if (scenario === "history" || scenario === "history-workspace") {
+          const payload =
+            scenario === "history-workspace"
+              ? JSON.stringify({
+                  workspace: {
+                    ...context.workspace,
+                    resources: [{ ...resources[0]!, checkoutRoot: root }],
+                  },
+                })
+              : JSON.stringify({ cwd: root });
           yield* sql`INSERT INTO orchestration_v2_projection_checkpoint_scopes (scope_id, thread_id, node_id, kind, ordinal_within_parent, advances_app_run_count, created_at, payload_json) VALUES ('history', 'history-thread', 'node', 'root', 0, 0, 'now', ${payload})`;
         }
       } else if (scenario === "repository-dependency") {
@@ -1898,8 +1911,109 @@ it.live(
         );
         assert.lengthOf(scopeReads, 1);
         assert.equal(scopeReads[0]!.connection, "reader");
+        assert.include(scopeReads[0]!.query, "AS checkout_path");
+        assert.include(scopeReads[0]!.query, "AS invalid");
+        assert.notMatch(scopeReads[0]!.query, /(?:SELECT|,)\s*(?:s\.)?payload_json\b/i);
       }).pipe(Effect.provide(context.layer));
     }).pipe(Effect.provide(readerInfrastructure), Effect.scoped),
+);
+
+it.live(
+  "blocks cleanup for workspace and legacy checkpoint scopes and fails closed on corrupt scope payloads",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* fixture();
+      const { persist, resources, sql, thread, workspace } = context;
+      const otherThreadId = ThreadId.make("other-history-thread");
+      const deletedThreadId = ThreadId.make("deleted-history-thread");
+      yield* persist({
+        ...thread,
+        id: otherThreadId,
+        workspace: undefined,
+        worktreePath: null,
+      });
+      yield* persist({
+        ...thread,
+        id: deletedThreadId,
+        deletedAt: thread.createdAt,
+        workspace: undefined,
+        worktreePath: null,
+      });
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${DateTime.formatIso(thread.createdAt)} WHERE thread_id = ${deletedThreadId}`;
+
+      // Corrupt scopes on deleted threads and a valid workspace on another path (even with cwd) must not block or fail.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_checkpoint_scopes
+          (scope_id, thread_id, node_id, kind, ordinal_within_parent, advances_app_run_count, created_at, payload_json)
+        VALUES
+          ('deleted-corrupt', ${deletedThreadId}, 'node', 'root', 0, 0, 'now', '{not-json'),
+          ('other-workspace', ${otherThreadId}, 'node', 'root', 1, 0, 'now', ${JSON.stringify({
+            cwd: resources[0]!.checkoutRoot,
+            workspace: {
+              ...workspace,
+              resources: [
+                { ...resources[0]!, checkoutRoot: `${resources[0]!.checkoutRoot}-other` },
+              ],
+            },
+          })})
+      `;
+
+      yield* Effect.gen(function* () {
+        const service = yield* ManagedWorktrees.ManagedWorktrees;
+
+        const [unblocked] = yield* service.list({});
+        assert.equal(unblocked?.status, "ready");
+        assert.isNull(unblocked?.reason);
+
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_checkpoint_scopes
+            (scope_id, thread_id, node_id, kind, ordinal_within_parent, advances_app_run_count, created_at, payload_json)
+          VALUES ('live-workspace', ${otherThreadId}, 'node', 'root', 2, 0, 'now', ${JSON.stringify(
+            {
+              workspace,
+            },
+          )})
+        `;
+        const [blockedByWorkspace] = yield* service.list({});
+        assert.equal(blockedByWorkspace?.status, "blocked");
+        assert.equal(
+          blockedByWorkspace?.reason,
+          "Another task's history still uses this worktree.",
+        );
+
+        yield* sql`
+          UPDATE orchestration_v2_projection_checkpoint_scopes
+          SET payload_json = ${JSON.stringify({ cwd: resources[0]!.checkoutRoot })}
+          WHERE scope_id = 'live-workspace'
+        `;
+        const [blockedByCwd] = yield* service.list({});
+        assert.equal(blockedByCwd?.status, "blocked");
+        assert.equal(blockedByCwd?.reason, "Another task's history still uses this worktree.");
+
+        for (const corruptPayload of [
+          "{not-json",
+          JSON.stringify({ workspace: { ...workspace, resources: "invalid" } }),
+          JSON.stringify({
+            cwd: resources[0]!.checkoutRoot,
+            workspace: { ...workspace, resources: [] },
+          }),
+          JSON.stringify({
+            workspace: { ...workspace, resources: [{ ...resources[0]!, checkoutRoot: "" }] },
+          }),
+          JSON.stringify({
+            workspace: { ...workspace, resources: [{ ...resources[0]!, checkoutRoot: "   " }] },
+          }),
+        ]) {
+          yield* sql`
+            UPDATE orchestration_v2_projection_checkpoint_scopes
+            SET payload_json = ${corruptPayload}
+            WHERE scope_id = 'live-workspace'
+          `;
+          const failed = yield* service.list({}).pipe(Effect.flip);
+          assert.equal(failed.detail, "Invalid checkpoint scope payload.");
+        }
+      }).pipe(Effect.provide(context.layer));
+    }).pipe(Effect.provide(infrastructure), Effect.scoped),
 );
 
 it.live(

@@ -200,8 +200,10 @@ const UNMERGED_BRANCH_PR_CACHE_TTL_MS = 6 * 60 * 60 * 1_000;
 const RECENT_UNMERGED_BRANCH_PR_CACHE_TTL_MS = 15 * 60 * 1_000;
 /** Repository merged-PR listings stay cached across rapid automatic sweeps until TTL, merge, or manual refresh. */
 const MERGED_PR_BRANCHES_CACHE_TTL_MS = 15 * 60 * 1_000;
+const REMOTE_DEFAULT_BRANCH_CACHE_TTL_MS = 6 * 60 * 60 * 1_000;
 const MAX_UNMERGED_BRANCH_PR_CACHE_ENTRIES = 2_048;
 const MAX_MERGED_PR_BRANCHES_CACHE_ENTRIES = 256;
+const MAX_REMOTE_DEFAULT_BRANCH_CACHE_ENTRIES = 256;
 const MERGED_BRANCH_PROJECT_CONCURRENCY = 4;
 const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} days`);
 // Give settle scripts time to open terminals that protect the worktree.
@@ -572,6 +574,7 @@ const make = Effect.gen(function* () {
   // Default remote-tracking ref refreshes shared by branch and worktree cleanup within one sweep.
   // Failures are cached too, so one broken repository costs one fetch per sweep.
   const sweepRefreshedDefaultRefs = new Map<string, Exit.Exit<void, GitCommandError>>();
+  const sweepMergedCommitsByBase = new Map<string, ReadonlySet<string>>();
   // Unmerged (repo, branch, sha) PR proofs reused across automatic sweeps until TTL, merge, or manual run.
   const unmergedBranchPrCache = new Map<
     string,
@@ -601,6 +604,15 @@ const make = Effect.gen(function* () {
       readonly projectId: ProjectId;
       readonly branches: ReadonlySet<string>;
       readonly truncated: boolean;
+      readonly checkedAt: number;
+      readonly expiresAt: number;
+    }
+  >();
+  // Remote HEAD symref lookups reused across automatic sweeps when refs/remotes/<remote>/HEAD is absent.
+  const remoteDefaultBranchCache = new Map<
+    string,
+    {
+      readonly branch: string;
       readonly checkedAt: number;
       readonly expiresAt: number;
     }
@@ -1952,6 +1964,7 @@ const make = Effect.gen(function* () {
       sharedThreadSnapshot === undefined ? yield* readThreads() : yield* sharedThreadSnapshot;
     const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
     const defaultBranches = new Map<string, string | null>();
+    const repoBaseAncestorChecks = new Map<string, number>();
     // Every worktree of a repository shares one primary remote; resolve it once per sweep.
     const primaryRemotes = new Map<string, string | null>();
     const primaryRemote = (repositoryCwd: string) =>
@@ -2107,19 +2120,39 @@ const make = Effect.gen(function* () {
         if (branch === undefined) {
           branch = yield* git.resolveDefaultBranchName(repositoryCwd, remote);
           if (branch === null) {
-            branch = yield* git
-              .execute({
-                operation: "StorageCleanup.resolveDefaultBranch",
-                cwd: repositoryCwd,
-                args: ["ls-remote", "--symref", "--", remote, "HEAD"],
-                timeoutMs: 20_000,
-              })
-              .pipe(
-                Effect.map(
-                  (result) => /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(result.stdout)?.[1] ?? null,
-                ),
-                Effect.orElseSucceed(() => null),
-              );
+            const remoteCacheKey = `${pathKey(repositoryCwd)}\0${remote}`;
+            const cached =
+              trigger !== "manual" ? remoteDefaultBranchCache.get(remoteCacheKey) : undefined;
+            if (cached !== undefined && cached.checkedAt <= now && now < cached.expiresAt) {
+              branch = cached.branch;
+            } else {
+              branch = yield* git
+                .execute({
+                  operation: "StorageCleanup.resolveDefaultBranch",
+                  cwd: repositoryCwd,
+                  args: ["ls-remote", "--symref", "--", remote, "HEAD"],
+                  timeoutMs: 20_000,
+                })
+                .pipe(
+                  Effect.map(
+                    (result) =>
+                      /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(result.stdout)?.[1] ?? null,
+                  ),
+                  Effect.orElseSucceed(() => null),
+                );
+              if (branch !== null && branch.length > 0 && trigger !== "manual") {
+                remoteDefaultBranchCache.delete(remoteCacheKey);
+                if (remoteDefaultBranchCache.size >= MAX_REMOTE_DEFAULT_BRANCH_CACHE_ENTRIES) {
+                  const oldest = remoteDefaultBranchCache.keys().next().value;
+                  if (oldest !== undefined) remoteDefaultBranchCache.delete(oldest);
+                }
+                remoteDefaultBranchCache.set(remoteCacheKey, {
+                  branch,
+                  checkedAt: now,
+                  expiresAt: now + REMOTE_DEFAULT_BRANCH_CACHE_TTL_MS,
+                });
+              }
+            }
           }
           defaultBranches.set(key, branch);
         }
@@ -2135,21 +2168,67 @@ const make = Effect.gen(function* () {
               remoteBranch: branch,
             }),
           );
+          if (Exit.isFailure(refresh)) {
+            remoteDefaultBranchCache.delete(`${pathKey(repositoryCwd)}\0${remote}`);
+          }
           sweepRefreshedDefaultRefs.set(refreshKey, refresh);
         }
         yield* refresh;
       }
       const base = yield* resolveRepositoryCommit(repositoryCwd, defaultRef);
-      const ancestor = yield* git.execute({
-        operation: "StorageCleanup.integratedBranch",
-        cwd: worktreePath,
-        args: ["merge-base", "--is-ancestor", head.commitSha, base.commitSha],
-        allowNonZeroExit: true,
-      });
+      let isAncestor = head.commitSha === base.commitSha;
+      if (!isAncestor) {
+        const repoBaseKey = `${pathKey(repositoryCwd)}\0${base.commitSha}`;
+        let mergedCommits = sweepMergedCommitsByBase.get(repoBaseKey);
+        if (mergedCommits === undefined) {
+          const checks = (repoBaseAncestorChecks.get(repoBaseKey) ?? 0) + 1;
+          repoBaseAncestorChecks.set(repoBaseKey, checks);
+          if (checks >= 2) {
+            const mergedResult = yield* git
+              .execute({
+                operation: "StorageCleanup.mergedWorktreeCommits",
+                cwd: repositoryCwd,
+                args: [
+                  "for-each-ref",
+                  `--merged=${base.commitSha}`,
+                  "--format=%(objectname)",
+                  "refs/heads/",
+                ],
+                allowNonZeroExit: true,
+                appendTruncationMarker: true,
+              })
+              .pipe(Effect.option);
+            const commits = new Set<string>();
+            if (
+              Option.isSome(mergedResult) &&
+              mergedResult.value.exitCode === 0 &&
+              !mergedResult.value.stdoutTruncated
+            ) {
+              for (const line of mergedResult.value.stdout.split(/\r?\n/)) {
+                const sha = line.trim();
+                if (sha) commits.add(sha);
+              }
+            }
+            sweepMergedCommitsByBase.set(repoBaseKey, commits);
+            mergedCommits = commits;
+          }
+        }
+        if (mergedCommits?.has(head.commitSha) === true) {
+          isAncestor = true;
+        } else {
+          const ancestor = yield* git.execute({
+            operation: "StorageCleanup.integratedBranch",
+            cwd: worktreePath,
+            args: ["merge-base", "--is-ancestor", head.commitSha, base.commitSha],
+            allowNonZeroExit: true,
+          });
+          isAncestor = ancestor.exitCode === 0;
+        }
+      }
       // A rebase or cherry-pick land rewrites SHAs; patch-equivalent commits still count.
       // Merge commits have no patch id, so `--cherry-pick` never drops them.
       const integrated =
-        ancestor.exitCode === 0 ||
+        isAncestor ||
         (yield* git
           .execute({
             operation: "StorageCleanup.integratedPatches",
@@ -3954,10 +4033,12 @@ const make = Effect.gen(function* () {
             json_each(w.payload_json, '$.resources') r
           LEFT JOIN json_each(w.payload_json, '$.bindings') b
             ON json_extract(b.value, '$.resourceId') = json_extract(r.value, '$.id')
-          WHERE json_extract(w.payload_json, '$.id') IN (
+          WHERE w.revision_id IN (
             SELECT json_extract(t.payload_json, '$.workspace.id')
             FROM orchestration_v2_projection_threads t
             WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+              AND json_valid(t.payload_json)
+              AND json_extract(t.payload_json, '$.workspace.id') IS NOT NULL
           )
           UNION SELECT json_extract(r.value, '$.path'),
             json_extract(r.value, '$.source.identity.commonDir'),
@@ -4298,14 +4379,19 @@ const make = Effect.gen(function* () {
             }
             // Pair each merged ref name with the exact commit SHA proven merged so a branch moved to
             // an unmerged commit before `readBranches` can never inherit an earlier merge proof.
+            const mergedCommits = new Set<string>();
             const fields = mergedResult.value.stdout.split("\0");
             for (let index = 0; index + 1 < fields.length; index += 2) {
               const sha = fields[index]!.trim();
               const name = fields[index + 1]!.trim();
               if (!sha || !name) continue;
+              mergedCommits.add(sha);
               const shas = mergedShasByBranch.get(name) ?? new Set<string>();
               shas.add(sha);
               mergedShasByBranch.set(name, shas);
+            }
+            for (const targetCwd of cwds) {
+              sweepMergedCommitsByBase.set(`${pathKey(targetCwd)}\0${base}`, mergedCommits);
             }
           }
           let changed = false;
@@ -5392,10 +5478,12 @@ const make = Effect.gen(function* () {
               json_each(w.payload_json, '$.resources') r
             JOIN json_each(w.payload_json, '$.bindings') b
               ON json_extract(b.value, '$.resourceId') = json_extract(r.value, '$.id')
-            WHERE json_extract(w.payload_json, '$.id') IN (
+            WHERE w.revision_id IN (
               SELECT json_extract(t.payload_json, '$.workspace.id')
               FROM orchestration_v2_projection_threads t
               WHERE t.deleted_at IS NULL
+                AND json_valid(t.payload_json)
+                AND json_extract(t.payload_json, '$.workspace.id') IS NOT NULL
             )
               AND json_extract(r.value, '$.identity.commonDir') IS NOT NULL
               AND json_extract(b.value, '$.launchBranch') IS NOT NULL
@@ -5754,10 +5842,12 @@ const make = Effect.gen(function* () {
     // cross-sweep negative cache so the user sees fresh answers.
     sweepPullRequests.clear();
     sweepRefreshedDefaultRefs.clear();
+    sweepMergedCommitsByBase.clear();
     if (trigger === "manual") {
       unmergedBranchPrCache.clear();
       unmergedCommitPrCache.clear();
       mergedPrBranchesCache.clear();
+      remoteDefaultBranchCache.clear();
     }
     for (const [key, entry] of unmergedBranchPrCache)
       // A backwards wall-clock jump would otherwise keep the entry forever.
@@ -5766,6 +5856,8 @@ const make = Effect.gen(function* () {
       if (entry.checkedAt > now || now >= entry.expiresAt) unmergedCommitPrCache.delete(key);
     for (const [key, entry] of mergedPrBranchesCache)
       if (entry.checkedAt > now || now >= entry.expiresAt) mergedPrBranchesCache.delete(key);
+    for (const [key, entry] of remoteDefaultBranchCache)
+      if (entry.checkedAt > now || now >= entry.expiresAt) remoteDefaultBranchCache.delete(key);
     const serverSettings = yield* settingsService.getSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
