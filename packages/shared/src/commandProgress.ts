@@ -23,6 +23,7 @@ type Determinate = Omit<CommandProgress, "lastLine" | "quietMs" | "recognizer" |
 export interface RememberedProgress {
   readonly pytestTotal?: number;
   readonly ffmpegSeconds?: number;
+  readonly wgetBytes?: number;
   /** BuildKit steps by their `#N` id; a step's log lines carry only that id. */
   readonly dockerSteps?: ReadonlyMap<string, Determinate>;
   /** Finished pytest progress lines already counted, so each counts once. */
@@ -72,6 +73,7 @@ const PYTEST_PERCENT = /\[\s*(\d{1,3})%\]\s*$/u;
 // Default output: "tests/test_a.py ..F.  [ 10%]"; -q prints the dots alone.
 const PYTEST_DOTS = /^(?:\S+\s+)?([.FEsxX]+)\s+\[\s*\d{1,3}%\]\s*$/u;
 const FFMPEG_DURATION = /Duration: (\d+:\d{2}:\d{2}(?:\.\d+)?)/u;
+const WGET_LENGTH = /^Length: (\d+) /u;
 
 // The percent may be empty (`9;4;0;`), which some tools send to clear.
 const OSC94 = /\u001b\]9;4;(\d)(?:;(\d{0,3}))?(?:\u0007|\u001b\\)/gu;
@@ -290,13 +292,18 @@ const curl: Recognizer = {
 
 const wget: Recognizer = {
   id: "wget",
-  parse: (lines) => {
+  parse: (lines, remembered) => {
     // "model.gguf   38%[=====>       ]   6.10G  92.0MB/s    eta 2m 3s"
     const hit = lastMatchAt(lines, /\s(\d{1,3})%\[[=> ]*\]\s+([\d.,]+[KMGT]?)\s/u);
     if (!hit) return undefined;
     const [match, at] = hit;
     const fraction = clampFraction(Number(match[1]) / 100);
     const current = parseSize(match[2]!);
+    // The bar's whole percent only approximates the total; the "Length:" header has it exactly.
+    const exact = remembered.wgetBytes;
+    if (current !== undefined && exact !== undefined && current <= exact) {
+      return { progress: { fraction: current / exact, current, total: exact, unit: "bytes" }, at };
+    }
     return {
       progress:
         current === undefined || fraction === 0
@@ -310,18 +317,18 @@ const wget: Recognizer = {
 const rsync: Recognizer = {
   id: "rsync",
   parse: (lines) => {
-    // "  6,144,000,000  38%   92.00MB/s    0:02:57"
+    // "  6,144,000,000  38%   92.00MB/s    0:02:57"; rsync 3.5 writes "6,144,000,000B".
     const hit = lastMatchAt(
       lines,
-      /^\s*([\d,]+)\s+(\d{1,3})%\s+[\d.]+[kMGT]?B\/s\s+\d+:\d{2}:\d{2}/u,
+      /^\s*([\d,.]+[kKMGT]?B?)\s+(\d{1,3})%\s+[\d.]+[kKMGT]?B\/s\s+\d+:\d{2}:\d{2}/u,
     );
     if (!hit) return undefined;
     const [match, at] = hit;
     const fraction = clampFraction(Number(match[2]) / 100);
-    const current = Number(match[1]!.replaceAll(",", ""));
+    const current = parseSize(match[1]!);
     return {
       progress:
-        fraction === 0
+        fraction === 0 || current === undefined
           ? { fraction }
           : { fraction, current, total: Math.round(current / fraction), unit: "bytes" },
       at,
@@ -432,6 +439,7 @@ function remember(
 ): RememberedProgress {
   const collected = lastMatch(lines, PYTEST_COLLECTED);
   const duration = lastMatch(lines, FFMPEG_DURATION);
+  const length = lastMatch(lines, WGET_LENGTH);
   const dockerSteps = new Map(previous.dockerSteps);
   // Evicting an old line keeps its failures in the total; only the newest lines are seen again.
   let pytestCounted = new Set(previous.pytestCounted);
@@ -458,9 +466,11 @@ function remember(
     ? Number(collected[3] ?? Number(collected[1]) - Number(collected[2] ?? 0))
     : previous.pytestTotal;
   const ffmpegSeconds = duration ? parseClock(duration[1]!) : previous.ffmpegSeconds;
+  const wgetBytes = length ? Number(length[1]) : previous.wgetBytes;
   return {
     ...(pytestTotal === undefined ? {} : { pytestTotal }),
     ...(ffmpegSeconds === undefined ? {} : { ffmpegSeconds }),
+    ...(wgetBytes === undefined ? {} : { wgetBytes }),
     ...(dockerSteps.size > 0 ? { dockerSteps: bounded(dockerSteps) } : {}),
     ...(pytestCounted.size > 0 ? { pytestCounted: bounded(pytestCounted), pytestFailed } : {}),
   };

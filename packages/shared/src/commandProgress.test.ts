@@ -135,6 +135,19 @@ describe("parseCommandProgress", () => {
       { fraction: 0.4, current: 6e9, total: 15e9, unit: "bytes", recognizer: "rsync" },
     ],
     [
+      "rsync 3.5 progress2",
+      "    105,480,192B  33%    3.10MB/s    0:01:07",
+      { fraction: 0.33, current: 105_480_192, unit: "bytes", recognizer: "rsync" },
+    ],
+    [
+      "wget with its Length header",
+      [
+        "Length: 314572800 (300M) [application/octet-stream]",
+        "/dev/null            36%[======>             ] 108.00M  3.00MB/s    eta 64s",
+      ].join("\n"),
+      { current: 108 * MB, total: 314_572_800, unit: "bytes", recognizer: "wget" },
+    ],
+    [
       "ffmpeg",
       [
         "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'talk.mov':",
