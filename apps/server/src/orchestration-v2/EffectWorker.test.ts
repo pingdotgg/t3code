@@ -203,67 +203,85 @@ it.effect(
       const makeProvider = (
         checkedAt: string,
         threePWeeklyPercent: number | null,
-        defaultSlug: "gemini-4-neon" | "claude-sonnet-5-5" = "gemini-4-neon",
-      ): ServerProvider => ({
-        instanceId,
-        driver: ProviderDriverKind.make("antigravity"),
-        enabled: true,
-        installed: true,
-        version: "1.5.25",
-        status: "ready",
-        auth: { status: "authenticated", email: "user@example.com" },
-        checkedAt,
-        models: [
-          {
-            slug: "gemini-4-neon",
-            name: "Gemini 4 Neon",
-            isCustom: false,
-            ...(defaultSlug === "gemini-4-neon" ? { aliases: ["antigravity-default"] } : {}),
-            capabilities: null,
-          },
-          {
-            slug: "claude-opus-5-5",
-            name: "Claude Opus 5.5",
-            isCustom: false,
-            capabilities: null,
-          },
-          {
-            slug: "claude-sonnet-5-5",
-            name: "Claude Sonnet 5.5",
-            isCustom: false,
-            ...(defaultSlug === "claude-sonnet-5-5" ? { aliases: ["antigravity-default"] } : {}),
-            capabilities: null,
-          },
-          {
-            slug: "gpt-5.4",
-            name: "GPT-5.4",
-            isCustom: false,
-            capabilities: null,
-          },
-        ],
-        slashCommands: [],
-        skills: [],
-        ...(threePWeeklyPercent === null
-          ? {}
-          : {
-              usageLimits: {
-                checkedAt,
-                windows: [
-                  { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 24 },
-                  { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 6 },
-                  // 3p-5h sits before 3p-weekly at 0% (disabled) while 3p-weekly is at 100%.
-                  { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 0 },
-                  {
-                    id: "3p-weekly",
-                    kind: "weekly",
-                    label: "Claude and GPT weekly",
-                    usedPercent: threePWeeklyPercent,
-                    resetsAt: resetAt,
-                  },
-                ],
-              },
-            }),
-      });
+        options?: {
+          readonly defaultSlug?: "gemini-4-neon" | "claude-sonnet-5-5";
+          readonly geminiWeeklyPercent?: number;
+        },
+      ): ServerProvider => {
+        const defaultSlug = options?.defaultSlug ?? "gemini-4-neon";
+        const geminiWeeklyPercent = options?.geminiWeeklyPercent ?? 24;
+        return {
+          instanceId,
+          driver: ProviderDriverKind.make("antigravity"),
+          enabled: true,
+          installed: true,
+          version: "1.5.25",
+          status: "ready",
+          auth: { status: "authenticated", email: "user@example.com" },
+          checkedAt,
+          models: [
+            {
+              slug: "gemini-4-neon",
+              name: "Gemini 4 Neon",
+              isCustom: false,
+              ...(defaultSlug === "gemini-4-neon" ? { aliases: ["antigravity-default"] } : {}),
+              capabilities: null,
+            },
+            {
+              slug: "claude-opus-5-5",
+              name: "Claude Opus 5.5",
+              isCustom: false,
+              capabilities: null,
+            },
+            {
+              slug: "claude-sonnet-5-5",
+              name: "Claude Sonnet 5.5",
+              isCustom: false,
+              ...(defaultSlug === "claude-sonnet-5-5" ? { aliases: ["antigravity-default"] } : {}),
+              capabilities: null,
+            },
+            {
+              slug: "gpt-5.4",
+              name: "GPT-5.4",
+              isCustom: false,
+              capabilities: null,
+            },
+          ],
+          slashCommands: [],
+          skills: [],
+          ...(threePWeeklyPercent === null
+            ? {}
+            : {
+                usageLimits: {
+                  checkedAt,
+                  windows: [
+                    {
+                      id: "gemini-weekly",
+                      kind: "weekly",
+                      label: "Weekly",
+                      usedPercent: geminiWeeklyPercent,
+                      ...(geminiWeeklyPercent >= 100 ? { resetsAt: resetAt } : {}),
+                    },
+                    { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 6 },
+                    // 3p-5h sits before 3p-weekly at 0% (disabled) while 3p-weekly is at 100%.
+                    {
+                      id: "3p-5h",
+                      kind: "session",
+                      label: "Claude and GPT session",
+                      usedPercent: 0,
+                    },
+                    {
+                      id: "3p-weekly",
+                      kind: "weekly",
+                      label: "Claude and GPT weekly",
+                      usedPercent: threePWeeklyPercent,
+                      resetsAt: resetAt,
+                    },
+                  ],
+                },
+              }),
+        };
+      };
 
       // Start with no usageLimits probe (reproduces unavailable/denied usage probes).
       const snapshotRef = yield* SubscriptionRef.make<ServerProvider>(
@@ -387,13 +405,15 @@ it.effect(
         assert.isTrue(yield* Fiber.join(gptFiber));
 
         // On an unbound Antigravity instance, a Gemini pool cooldown also blocks antigravity-default.
+        const geminiLimitAt = Date.parse("2026-12-18T00:31:00.000Z");
+        yield* TestClock.setTime(geminiLimitAt);
         yield* launches.observe(
           instanceId,
           {
             id: TurnItemId.make("agy-gemini-limit"),
             providerThreadId,
-            startedAt: DateTime.makeUnsafe(nowMs),
-            updatedAt: DateTime.makeUnsafe(nowMs),
+            startedAt: DateTime.makeUnsafe(geminiLimitAt),
+            updatedAt: DateTime.makeUnsafe(geminiLimitAt),
             status: "failed",
             failure: {
               class: "usage_limit",
@@ -409,6 +429,10 @@ it.effect(
             modelCooldown: { model: "gemini-4-neon", resetAt, windowId: "gemini-" },
           },
         );
+        assert.deepEqual((yield* launches.quotaBlocks).map(([, model]) => model).toSorted(), [
+          "antigravity-default",
+          "gemini-4-neon",
+        ]);
         const blockedDefault = yield* launches
           .acquire(
             instanceId,
@@ -425,13 +449,19 @@ it.effect(
         yield* TestClock.adjust("5 seconds");
         assert.isUndefined(blockedDefault.pollUnsafe());
 
-        // If the provider catalog repoints antigravity-default to a healthy pool, the queued waiter unblocks.
+        // While Gemini remains at 100%, repointing antigravity-default to a healthy pool unblocks the waiter.
         yield* SubscriptionRef.set(
           snapshotRef,
-          makeProvider("2026-12-18T00:35:00.000Z", 40, "claude-sonnet-5-5"),
+          makeProvider("2026-12-18T00:35:00.000Z", 40, {
+            defaultSlug: "claude-sonnet-5-5",
+            geminiWeeklyPercent: 100,
+          }),
         );
         yield* TestClock.adjust("5 seconds");
         assert.isTrue(yield* Fiber.join(blockedDefault));
+        assert.deepEqual((yield* launches.quotaBlocks).map(([, model]) => model).toSorted(), [
+          "gemini-4-neon",
+        ]);
       }).pipe(
         Effect.provide(
           DelegateLaunches.layer.pipe(
