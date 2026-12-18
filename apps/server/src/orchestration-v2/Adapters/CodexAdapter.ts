@@ -2691,8 +2691,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           new Map<string, ReadonlyArray<PendingCodexSubagentTurnStarted>>(),
         );
         const nextProviderTurnOrdinals = yield* Ref.make(new Map<string, number>());
-        // Sample once per episode, including gaps between replacement turns.
+        // Run one timer per episode, including gaps between replacement turns.
         // Each retry notice observes the same timer, even if it arrives first on wake.
+        // Skip a setup span because it would end as soon as the timer is forked.
         const startRetryBudget = Effect.fnUntraced(function* (start: DateTime.Utc) {
           const budget = makeProviderRetryBudget(start, PROVIDER_RETRY_BUDGET_MS);
           const timer = yield* budget.wait.pipe(Effect.forkIn(scope, { startImmediately: true }));
