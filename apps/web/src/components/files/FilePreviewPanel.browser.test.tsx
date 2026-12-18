@@ -1216,6 +1216,45 @@ describe("rendered Markdown relative images", () => {
 });
 
 describe("source file highlight quoting", () => {
+  it("comments on the selected occurrence in rendered Markdown using its source lines", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const contents =
+      "---\ntitle: Test\n---\n\n**Repeated**\n\n**Repeated**\nNext line\n\n[ref]: ./file.md";
+    await using screen = await render(
+      <div className="flex h-96 flex-col">{markdownPreview(false, { contents })}</div>,
+    );
+    const second = await vi.waitFor(() => {
+      const matches = screen.container.querySelectorAll("strong");
+      expect(matches).toHaveLength(2);
+      return matches[1]!;
+    });
+    await userEvent.dblClick(second);
+    await userEvent.click(
+      await vi.waitFor(() => {
+        const button = document.querySelector<HTMLButtonElement>(
+          '[aria-label="Comment on selection"]',
+        );
+        expect(button).not.toBeNull();
+        return button!;
+      }),
+    );
+    await screen.getByRole("textbox", { name: "Comment on lines L7" }).fill("Clarify this");
+    await screen.getByRole("button", { name: "Comment", exact: true }).click();
+    const comments = useComposerDraftStore.getState().getComposerDraft(threadRef)?.reviewComments;
+    expect(comments?.at(-1)).toMatchObject({
+      filePath: "tasks.md",
+      startIndex: 6,
+      endIndex: 6,
+      text: "Clarify this",
+      diff: "**Repeated**",
+    });
+    useComposerDraftStore.getState().removeReviewComment(threadRef, comments!.at(-1)!.id);
+  });
+
   it("quotes a multi-line highlighted selection into the composer and opens comment form from the floating toolbar", async () => {
     using _settings = setup();
     const style = document.createElement("style");

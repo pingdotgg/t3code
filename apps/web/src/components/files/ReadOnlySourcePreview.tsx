@@ -20,6 +20,7 @@ import {
 import { SourceSelection } from "./sourceSelection";
 
 export interface ReadOnlySourceQuoteSelection {
+  readonly comment?: string;
   readonly startLine: number;
   readonly endLine: number;
   readonly contents: string;
