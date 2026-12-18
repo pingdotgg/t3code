@@ -21,8 +21,8 @@ const readWslState: Effect.Effect<
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
   const settings = yield* appSettings.get;
-  const available = settings.localEnvironmentEnabled && (yield* wslEnvironment.isAvailable);
-  // Listing distros on non-WSL hosts spawns wsl.exe only to time out.
+  // Recheck: WSL can be uninstalled while Desktop runs, and wsl.exe then prompts to reinstall it.
+  const available = settings.localEnvironmentEnabled && (yield* wslEnvironment.refreshAvailability);
   const distros = available ? yield* wslEnvironment.listDistros : [];
   const preflightError = yield* wslBackend.lastPreflightError;
   return {

@@ -94,7 +94,10 @@ const isDesktopWslDistroListError = Schema.is(DesktopWslDistroListError);
 export class DesktopWslEnvironment extends Context.Service<
   DesktopWslEnvironment,
   {
+    // The last checked availability; synchronous, so sync IPC can read it.
     readonly isAvailable: Effect.Effect<boolean>;
+    // Rechecks without running wsl.exe, which on Windows without WSL opens an install prompt.
+    readonly refreshAvailability: Effect.Effect<boolean>;
     // UX-only best effort; health checks need probeDistros to distinguish failures from an empty installation.
     readonly listDistros: Effect.Effect<readonly WslDistro[]>;
     readonly probeDistros: Effect.Effect<readonly WslDistro[], DesktopWslDistroListError>;
@@ -1225,6 +1228,7 @@ export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
     DesktopWslEnvironment,
     DesktopWslEnvironment.of({
       isAvailable: Effect.succeed(stub.isAvailable ?? false),
+      refreshAvailability: Effect.succeed(stub.isAvailable ?? false),
       listDistros: probeDistros.pipe(Effect.orElseSucceed(() => [])),
       probeDistros,
       preWarm: Effect.fn("DesktopWslEnvironment.preWarm")(function () {
@@ -1294,8 +1298,7 @@ export const layer = Layer.effect(
     ): Effect.Effect<A, E> =>
       effect.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-    // Cache availability so synchronous IPC bootstrap can read it without yielding to filesystem I/O.
-    const wslAvailable = yield* makeIsAvailable(environment.platform, windir).pipe(
+    const checkAvailability = makeIsAvailable(environment.platform, windir).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(Path.Path, environment.path),
@@ -1305,7 +1308,11 @@ export const layer = Layer.effect(
       ),
       Effect.withSpan("desktop.wsl.isAvailable"),
     );
-    const isAvailable = Effect.succeed(wslAvailable);
+    // Cached so synchronous IPC bootstrap can read it without yielding to filesystem I/O.
+    const availability = yield* Ref.make(yield* checkAvailability);
+    const refreshAvailability = checkAvailability.pipe(
+      Effect.tap((available) => Ref.set(availability, available)),
+    );
 
     const windowsToWslPath = (distro: string | null, windowsPath: string) =>
       provideSpawner(windowsToWslPathImpl(distro, windowsPath)).pipe(
@@ -1326,11 +1333,14 @@ export const layer = Layer.effect(
       provideSpawner(getDistroIpImpl(distro)).pipe(Effect.withSpan("desktop.wsl.getDistroIp"));
 
     const probeDistros = provideSpawner(probeWslDistros).pipe(
+      // WSL may have been uninstalled since the last check; stop callers from rerunning wsl.exe.
+      Effect.tapError(() => refreshAvailability),
       Effect.withSpan("desktop.wsl.probeDistros"),
     );
 
     return DesktopWslEnvironment.of({
-      isAvailable,
+      isAvailable: Ref.get(availability),
+      refreshAvailability,
       listDistros: probeDistros.pipe(
         Effect.orElseSucceed(() => []),
         Effect.withSpan("desktop.wsl.listDistros"),
