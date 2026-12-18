@@ -2520,7 +2520,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
       const commit = yield* resolveCheckpointCommit(input.cwd, input.fromCheckpointRef);
-      if (commit === null || (yield* listSubmodules(input.cwd)).length > 0) return false;
+      if (commit === null) return false;
+      const submodules = yield* listSubmodules(input.cwd);
+      if (submodules.length > 0) {
+        if (input.withSubmodules !== true) return false;
+        // Submodules first, so the root ref is never published without theirs.
+        for (const cwd of submodules) {
+          if (!(yield* checkpoints.copyCheckpointRef({ ...input, cwd }))) return false;
+        }
+      }
       return yield* execute({
         operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
         cwd: input.cwd,

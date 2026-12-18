@@ -1166,7 +1166,14 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       Effect.gen(function* () {
         const { root } = thread;
         const repoPath = `${root}/sub`;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const sources = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dirty-sources-" });
+        const allowFile = ["-c", "protocol.file.allow=always"];
+        yield* thread.initRepository(sources);
         yield* thread.initRepository(repoPath);
+        // Its baseline has to carry the submodule's ref along with its own.
+        yield* thread.git(repoPath, ...allowFile, "submodule", "add", sources, "lib");
+        yield* thread.git(repoPath, "commit", "-m", "add lib");
         yield* Ref.set(thread.folders, [{ name: "sub", path: repoPath, isGitRepository: true }]);
 
         // Turn 1 leaves uncommitted changes in `sub`.
@@ -1184,13 +1191,12 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           thread.write(`${repoPath}/README.md`, "# changed\n"),
         );
         assert.deepEqual(
-          turn3Recorded
-            .filter(
-              (entry) =>
-                entry.type === "checkpoint" && entry.label === "sub" && entry.ordinal === 3,
-            )
-            .map((entry) => entry.files),
-          [["README.md"]],
+          turn3Recorded.flatMap((entry) =>
+            entry.type === "checkpoint" && entry.label === "sub" && entry.ordinal === 3
+              ? [{ status: entry.status, files: entry.files }]
+              : [],
+          ),
+          [{ status: "ready", files: ["README.md"] }],
         );
       }),
     ),
