@@ -53,7 +53,8 @@ server's and the web app's full privileges, so its integrity is the whole defenc
   refusal. The status is read from the headers before any body, so a refusal whose body breaks off
   is still a refusal. Only a refusal deletes the cache: every app version's, keeping the replay
   floor. The add-on turns off in memory first; if the cleanup or the state write fails it stays off
-  and the cleanup is retried at every later check. Under the cache's lock the refused copy is only
+  and the cleanup is retried at every later check. What could not be moved aside stays owed entry by
+  entry, whatever is granted since, except the app version a live lease grants. Under the cache's lock the refused copy is only
   renamed aside (`.revoked-*`); it is deleted after the lock is released, so a deletion Node could
   not stop (one past its deadline still runs on disk) never reaches a later download. A call that
   changes the cache under its lock runs to the end even when its caller is cut short, so the lock
@@ -61,22 +62,48 @@ server's and the web app's full privileges, so its integrity is the whole defenc
   Every check, and startup, deletes any `.revoked-*` left behind, whatever was granted since. The
   token route (`WorkUpdateToken`) needs the
   owner's scope like the add-on's RPCs; the loader asks TruSphere itself, never through that route.
+- **The lease.** Work serves (web route, RPCs, agent tools, its context's signed client, secrets
+  and settings) only while a fresh, positive, time-bounded authorization holds for the account
+  bound now. Every other state is off; no stall, timeout, error or unknown leaves it on. The
+  loader's authorizer never takes the cache's lock or waits for the host. It owns the bound account
+  (read within `BINDING_DEADLINE`, 10 s), TruSphere's decision (feed token and manifest, within
+  `DECISION_DEADLINE`, 90 s) and a lease (`LEASE_TTL`, 7 h). Only a positive decision for the
+  account still bound after it was asked grants or renews the lease (every 6 h). A refusal, no
+  binding, another account, a binding read or decision with no answer in time, or a decision that
+  broke revokes it at once; an outage does not renew it, so it runs out on its own (retried every
+  5 minutes meanwhile). A server that starts offline serves nothing until TruSphere answers.
+  - **The gate is the lease.** Every entry point checks it as each call is made: the lease is
+    current (compared with the clock, so it runs out with no fiber running) and the host confirmed
+    a registration of this lease generation. A registration's context works only while the
+    generation it registered under holds, checked as each call starts and again as it settles.
+  - **Generations.** A lease lost and granted again is a new generation, so nothing an earlier
+    registration holds works under it. The gate opens in one step that checks the lease generation,
+    the account and a host-switch counter are unchanged since the host was asked; a retired host
+    switch that ends late moves that counter on and voids any opening in flight.
+  - **Losing it detaches the host on a fiber of its own** (`reconcile`), apart from any check or
+    cache work, every wait bounded: the host drops the registration, which ends the context it gave
+    out. A host that cannot answer keeps the registration, inert.
+  - **Supply.** The cache and the download only make the add-on available. They run after the
+    decision, one at a time under `RESOLVE_DEADLINE`. A stall there only delays the first install;
+    it never keeps Work on, and a lease with the add-on already in memory turns it back on without
+    them.
 - **The bound person.** Work acts as the TruSphere person bound to this server. `state.json` records
   a fingerprint of the binding the cache was granted to (`KevBinding.account`: TruSphere, relay key,
   and the Google `sub` or the email the relay attested; older bindings without either are known by
   the key alone). An expired binding counts as none. With no binding, or another one, the cache does
-  not load. Access is checked again every 6 hours and within a minute of the binding changing. Any
-  change of person, including to none, turns the add-on off before access is asked again, and an
+  not load. Access is decided again every 6 hours and within a minute of the binding changing. Any
+  change of person, including to none, revokes the lease before access is asked again, and an
   answer is dropped if the binding changed while it was being asked. The binding is also polled
-  apart from the checks (every minute), so a check stalled on the network or the disk never keeps
-  Work open for another person: the loader's gate opens only for the account bound as it opens,
-  and shuts at the next poll once another is. A check gives up after a deadline of its own. A
-  refusal or a lost binding
-  turns the running add-on off: its RPCs and agent tools refuse, what its registration started is
+  apart from the checks (every minute), each read bounded: another account, or no answer in time,
+  revokes the lease at that poll whatever a check is doing. A refusal or a lost binding turns the running add-on off: its RPCs and agent tools refuse, what its registration started is
   interrupted (each registration runs in its own scope), the capability disappears so clients hide
   Work, and the web route serves nothing. Modules cannot be unloaded, so its code stays in memory
   until restart; nothing loads at the next start. Once a registration is released, the context it
-  was given refuses: its secrets, settings and signed requests fail. A fiber of it that never stops
+  was given refuses: its secrets, settings and signed requests fail, and a result that settles after
+  the release is dropped, never handed to the old worker. A write to its stores, once begun, runs
+  to the end under a lock the host takes before it registers the add-on again, so it never lands in
+  the next registration; if it has not settled within the cleanup deadline, Work stays off and is
+  tried again. A fiber of it that never stops
   (an interrupt handler or finalizer that hangs) is waited for once, up to the cleanup deadline, and
   then left behind so the add-on can register again; it reaches nothing of the person's, and
   nothing routes to it, but it can still touch the add-on module's own state, which is shared. A
@@ -149,10 +176,9 @@ Not defended: anyone who can write files in the user's data directory or run cod
 can roll back `state.json` or `localStorage`, plant files and race the `lstat` checks, but they
 already hold the user's privileges, so the add-on keeps no OS-keychain floor. The add-on itself runs
 with the server's and web app's full privileges; its signature is the only gate. Modules cannot be
-unloaded: revoked code stays in memory, inert, until restart. A refusal holds for the life of the
-process: only a fresh add-on from TruSphere lifts it, never a cached copy after an outage. If the disk
-refuses the revocation's own writes (cache removal and the account in `state.json`) and the app then
-restarts offline, the old cache can load again until the next check reaches TruSphere.
+unloaded: revoked code stays in memory, inert, until restart. Only a positive decision from
+TruSphere grants the lease, so a cached copy never runs after a refusal, an outage outlasting the
+lease, or an offline start, even when the disk refused the revocation's own writes.
 
 The cache runs only as exactly the add-on the replay floor records (same version and manifest
 digest); a cached copy above the floor is treated as a rolled-back state file and not loaded.

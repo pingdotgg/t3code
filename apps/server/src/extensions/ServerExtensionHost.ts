@@ -183,20 +183,29 @@ const gated = (
 };
 
 /**
- * Runs `register` for `contracts` with this server's services. Once `ended()` holds, the context
- * it was given refuses: its stores and signed client fail, so what the registration left running
- * reaches nothing of the person's after it is released. Exported for tests.
+ * Runs `register` with this server's services. Once `ended()` holds its context refuses, checked as
+ * each call starts and as it settles. Store writes hold `storeLock` and run to the end once begun,
+ * so a host can wait for a released registration's writes. Exported for tests.
  */
 export const make = Effect.fnUntraced(function* (
   contracts: ExtensionContracts | null,
   register: RegisterServerExtension,
   ended: () => boolean = () => false,
+  storeLock?: Semaphore.Semaphore,
 ) {
   if (contracts === null) return none;
   const id = contracts.id;
   const endedMessage = `This registration of the ${id} extension has ended.`;
   const whileLive = <A, E>(effect: () => Effect.Effect<A, E>, failure: () => E) =>
-    Effect.suspend(() => (ended() ? Effect.fail(failure()) : effect()));
+    Effect.suspend(() =>
+      ended()
+        ? Effect.fail(failure())
+        : effect().pipe(Effect.filterOrFail(() => !ended(), failure)),
+    );
+  const writes = storeLock ?? (yield* Semaphore.make(1));
+  /** A write: under the store's lock, refused once ended, and never cut short once begun. */
+  const writing = <A, E>(effect: () => Effect.Effect<A, E>, failure: () => E) =>
+    writes.withPermit(Effect.uninterruptible(whileLive(effect, failure)));
   const storeEnded = () => storeFailure(endedMessage);
   const httpEnded = () => new SignedHttpError({ reason: "not-configured", message: endedMessage });
   const signed = yield* SignedHttpClient.SignedHttpClient;
@@ -220,7 +229,6 @@ export const make = Effect.fnUntraced(function* (
   const stored = yield* Ref.make<Readonly<Record<string, unknown>>>(initial);
   const writeSettings = Effect.fn("ServerExtensionHost.writeSettings")(
     function* (next: Readonly<Record<string, unknown>>) {
-      if (ended()) return yield* Effect.fail(storeEnded());
       yield* fs.makeDirectory(path.dirname(settingsPath), { recursive: true });
       const temporary = `${settingsPath}.${process.pid}.tmp`;
       yield* fs.writeFileString(temporary, `${yield* encodeSettingsFile(next)}\n`);
@@ -257,7 +265,7 @@ export const make = Effect.fnUntraced(function* (
           storeEnded,
         ),
       set: (name, value) =>
-        whileLive(
+        writing(
           () =>
             checkName("Secret", name).pipe(
               Effect.andThen(fromSecretStore(secretStore.set(secretName(name), value))),
@@ -265,7 +273,7 @@ export const make = Effect.fnUntraced(function* (
           storeEnded,
         ),
       remove: (name) =>
-        whileLive(
+        writing(
           () =>
             checkName("Secret", name).pipe(
               Effect.andThen(fromSecretStore(secretStore.remove(secretName(name)))),
@@ -283,25 +291,33 @@ export const make = Effect.fnUntraced(function* (
           ),
         ),
       set: (key, schema, value) =>
-        whileLive(() => checkName("Setting", key), storeEnded).pipe(
+        checkName("Setting", key).pipe(
           Effect.andThen(
             Schema.encodeEffect(schema)(value).pipe(
               Effect.mapError(() => storeFailure(`Setting "${key}" did not encode.`)),
             ),
           ),
           Effect.flatMap((encoded) =>
-            Ref.get(stored).pipe(
-              Effect.flatMap((all) => writeSettings({ ...all, [key]: encoded })),
+            writing(
+              () =>
+                Ref.get(stored).pipe(
+                  Effect.flatMap((all) => writeSettings({ ...all, [key]: encoded })),
+                ),
+              storeEnded,
             ),
           ),
         ),
       remove: (key) =>
-        whileLive(() => Ref.get(stored), storeEnded).pipe(
-          Effect.flatMap((all) => {
-            if (!Object.hasOwn(all, key)) return Effect.void;
-            const { [key]: _removed, ...rest } = all;
-            return writeSettings(rest);
-          }),
+        writing(
+          () =>
+            Ref.get(stored).pipe(
+              Effect.flatMap((all) => {
+                if (!Object.hasOwn(all, key)) return Effect.void;
+                const { [key]: _removed, ...rest } = all;
+                return writeSettings(rest);
+              }),
+            ),
+          storeEnded,
         ),
     },
     handle: (handlers) =>
@@ -437,6 +453,9 @@ export const makeHost = Effect.fnUntraced(function* (
   });
   const later = yield* Deferred.make<RunningExtension>();
   const lock = yield* Semaphore.make(1);
+  // Held by every write to the add-on's stores (see `make`). Before a fresh registration, the host
+  // takes it once, so every write an earlier registration began has settled first.
+  const storeLock = yield* Semaphore.make(1);
 
   const publish = Effect.fnUntraced(function* (running: RunningExtension) {
     const next = yield* Deferred.make<void>();
@@ -552,7 +571,7 @@ export const makeHost = Effect.fnUntraced(function* (
     });
     const failed: { cleanup: Fiber.Fiber<void> | null } = { cleanup: null };
     // The registration's scope goes innermost: `services` carries the host's own scope.
-    const running = yield* make(contracts, registerAddon, () => ended).pipe(
+    const running = yield* make(contracts, registerAddon, () => ended, storeLock).pipe(
       Scope.provide(own),
       Effect.provideContext(services),
       Effect.onExit((exit) =>
@@ -675,11 +694,32 @@ export const makeHost = Effect.fnUntraced(function* (
    * after that is left behind, cut off from everything (see `retire`).
    */
   const switchOn = Effect.fnUntraced(function* (extension: string) {
-    const waiting = stillRunning();
+    // Already on: its own writes are not a reason to wait.
+    if (registration !== null) return true;
+    // Every write a released registration began must settle before a new one exists, or it could
+    // land in the new one's stores. Taken on a fiber of its own, so giving up strands no permit.
+    const writesSettled = yield* Effect.forkDetach(storeLock.take(1), { startImmediately: true });
+    const waiting = [...stillRunning().map(({ fiber }) => fiber), writesSettled].filter(
+      (fiber) => fiber.pollUnsafe() === undefined,
+    );
     if (waiting.length > 0) {
-      yield* Fiber.awaitAll(waiting.map(({ fiber }) => fiber)).pipe(
-        Effect.timeoutOption(cleanupDeadline),
+      yield* Fiber.awaitAll(waiting).pipe(Effect.timeoutOption(cleanupDeadline));
+    }
+    const settled = writesSettled.pollUnsafe();
+    if (settled !== undefined && Exit.isSuccess(settled)) {
+      yield* storeLock.release(1);
+    } else {
+      writesSettled.interruptUnsafe();
+      yield* Effect.forkDetach(
+        Fiber.await(writesSettled).pipe(
+          Effect.flatMap((exit) => (Exit.isSuccess(exit) ? storeLock.release(1) : Effect.void)),
+        ),
       );
+      yield* Effect.logError(
+        "a write the add-on's last registration began has not settled; it stays off for now",
+        { extension },
+      );
+      return false;
     }
     const { available, cleanup } = yield* lock.withPermit(
       Effect.gen(function* () {

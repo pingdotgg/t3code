@@ -200,6 +200,36 @@ const hangingCleanup = Effect.gen(function* () {
   return { interrupted, cleaning, release, leave };
 });
 
+/**
+ * The services with an in-memory secret store whose reads and writes first run `pause.current`
+ * (by default nothing), so a test can hold them where it likes.
+ */
+const pausingSecrets = (pause: { current: Effect.Effect<void> }) => {
+  const values = new Map<string, Uint8Array>();
+  const paused = <A>(compute: () => A) =>
+    Effect.suspend(() => pause.current).pipe(Effect.andThen(Effect.sync(compute)));
+  return Layer.mergeAll(
+    Layer.succeed(SignedHttpClient.SignedHttpClient, {
+      baseUrl: Effect.succeedNone,
+    } as unknown as SignedHttpClient.SignedHttpClient["Service"]),
+    Layer.succeed(ServerEnvironment.ServerEnvironment, {
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-extension")),
+    } as unknown as ServerEnvironment.ServerEnvironment["Service"]),
+    Layer.succeed(ServerSecretStore.ServerSecretStore, {
+      get: (name: string) =>
+        paused(() => {
+          const value = values.get(name);
+          return value === undefined ? Option.none<Uint8Array>() : Option.some(value);
+        }),
+      set: (name: string, value: Uint8Array) => paused(() => void values.set(name, value)),
+      remove: (name: string) => paused(() => void values.delete(name)),
+    } as unknown as ServerSecretStore.ServerSecretStore["Service"]),
+  ).pipe(
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3code-extension-test-" })),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+};
+
 describe.runIf(installedExtension() === null)("a runtime add-on in the host", () => {
   it.effect("closes what a failed registration started, and keeps nothing of it", () =>
     Effect.gen(function* () {
@@ -617,5 +647,122 @@ describe.runIf(installedExtension() === null)("a runtime add-on in the host", ()
       Effect.provide(services),
       Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
     ),
+  );
+
+  it.effect(
+    "a secret read that settles after the add-on registered again never reaches the old worker",
+    () => {
+      const pause = { current: Effect.void as Effect.Effect<void> };
+      return Effect.gen(function* () {
+        const reading = yield* Queue.unbounded<void>();
+        const release = yield* Deferred.make<void>();
+        const got = yield* Deferred.make<Exit.Exit<unknown, unknown>>();
+        return yield* withDeadlines(["1 second"], (pass) =>
+          Effect.gen(function* () {
+            const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension, {
+              cleanupDeadline: "1 second",
+            });
+            let registrations = 0;
+            // The first registration's worker reads a secret in a step nothing can cut short.
+            const register: RegisterServerExtension = (ctx) =>
+              (++registrations === 1
+                ? Effect.forkScoped(
+                    Effect.uninterruptible(
+                      ctx.secrets.get("token").pipe(
+                        Effect.exit,
+                        Effect.flatMap((exit) => Deferred.succeed(got, exit)),
+                      ),
+                    ),
+                  )
+                : Effect.void
+              ).pipe(
+                // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the example's registration, typed as any extension's
+                Effect.andThen(example(ctx)),
+              );
+            pause.current = Queue.offer(reading, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+            );
+            assert.isTrue(yield* extensionHost.install(contracts, register, ADDON));
+            yield* Queue.take(reading);
+            pause.current = Effect.void;
+
+            // Access lost, then back; the old worker never stops, so both wait their deadline.
+            const off = yield* Effect.forkChild(extensionHost.setAvailable(false));
+            yield* pass("1 second");
+            assert.isFalse(yield* Fiber.join(off));
+            const on = yield* Effect.forkChild(extensionHost.setAvailable(true));
+            yield* pass("1 second");
+            assert.isTrue(yield* Fiber.join(on));
+            assert.strictEqual(registrations, 2);
+
+            // The read settles now: the old worker gets a refusal, not the secret.
+            yield* Deferred.succeed(release, undefined);
+            assert.isTrue(Exit.isFailure(yield* Deferred.await(got)));
+          }),
+        ).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(pausingSecrets(pause)),
+        Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+      );
+    },
+  );
+
+  it.effect(
+    "a write a released registration began settles before the add-on registers again",
+    () => {
+      const pause = { current: Effect.void as Effect.Effect<void> };
+      return Effect.gen(function* () {
+        const writing = yield* Queue.unbounded<void>();
+        const release = yield* Deferred.make<void>();
+        return yield* withDeadlines(["1 second"], (pass) =>
+          Effect.gen(function* () {
+            const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension, {
+              cleanupDeadline: "1 second",
+            });
+            let registrations = 0;
+            // The first registration's worker writes a secret in a step nothing can cut short.
+            const register: RegisterServerExtension = (ctx) =>
+              (++registrations === 1
+                ? Effect.forkScoped(
+                    Effect.uninterruptible(
+                      Effect.exit(ctx.secrets.set("token", new TextEncoder().encode("old"))),
+                    ),
+                  )
+                : Effect.void
+              ).pipe(
+                // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the example's registration, typed as any extension's
+                Effect.andThen(example(ctx)),
+              );
+            pause.current = Queue.offer(writing, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+            );
+            assert.isTrue(yield* extensionHost.install(contracts, register, ADDON));
+            yield* Queue.take(writing);
+            pause.current = Effect.void;
+
+            const off = yield* Effect.forkChild(extensionHost.setAvailable(false));
+            yield* pass("1 second");
+            assert.isFalse(yield* Fiber.join(off));
+            // While the old write is still pending it could land in a fresh registration's
+            // stores: the add-on stays off.
+            const on = yield* Effect.forkChild(extensionHost.setAvailable(true));
+            yield* pass("1 second");
+            assert.isFalse(yield* Fiber.join(on));
+            assert.strictEqual(registrations, 1);
+            assert.isFalse(isExtensionAvailable());
+
+            // Once it has settled, the add-on registers again.
+            yield* Deferred.succeed(release, undefined);
+            assert.isTrue(yield* extensionHost.setAvailable(true));
+            assert.strictEqual(registrations, 2);
+          }),
+        ).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(pausingSecrets(pause)),
+        Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+      );
+    },
   );
 });
