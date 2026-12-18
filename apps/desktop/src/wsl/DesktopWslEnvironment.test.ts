@@ -11,7 +11,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { afterAll, expect } from "vite-plus/test";
 import * as NodeChildProcess from "node:child_process";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
@@ -24,6 +23,7 @@ import {
   parseWslRuntimeRoot,
   windowsToWslPathImpl,
   WslServiceRegistry,
+  type WslServiceRegistryReader,
 } from "./DesktopWslEnvironment.ts";
 
 // The install script only fails the way this file cares about when a real shell
@@ -307,7 +307,7 @@ const registrySpawner = (keys: ReadonlyArray<string>) =>
 const isAvailable = (
   policy?: Parameters<typeof DesktopManagedPolicy.layerTest>[0],
   serviceKeys: ReadonlyArray<string> = [STORE_SERVICE],
-  registryReader: ReturnType<typeof makeWslServiceRegistryReader> | null = null,
+  registryReader?: WslServiceRegistryReader,
 ) =>
   makeIsAvailable("win32", "/windows").pipe(
     Effect.provide(
@@ -385,69 +385,49 @@ describe("makeIsAvailable", () => {
     }),
   );
 
-  it.effect(
-    "queries HKLM services via koffi without spawning reg.exe and closes every handle",
-    () =>
-      Effect.gen(function* () {
-        const noSpawn = ChildProcessSpawner.make(() =>
-          Effect.die("reg.exe should not be spawned when koffi succeeds"),
+  it.effect("reads the service keys in-process without reg.exe and closes every handle", () =>
+    Effect.gen(function* () {
+      const noSpawn = ChildProcessSpawner.make(() =>
+        Effect.die("reg.exe should not be spawned when koffi succeeds"),
+      );
+      const checkWith = (statusBySubKey: Readonly<Record<string, number>>) => {
+        const { reader, closedHandles } = fakeKoffiRegistry(statusBySubKey);
+        return makeIsAvailable("win32", "/windows").pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              FileSystem.layerNoop({ exists: (path) => Effect.succeed(path === WSL_EXE) }),
+              Path.layer,
+              DesktopManagedPolicy.layerTest(),
+            ),
+          ),
+          Effect.provideService(WslServiceRegistry, reader),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+          Effect.map((available) => ({ available, closedHandles })),
         );
-        const checkWith = (statusBySubKey: Readonly<Record<string, number>>) => {
-          const { reader, closedHandles } = fakeKoffiRegistry(statusBySubKey);
-          return makeIsAvailable("win32", "/windows").pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                FileSystem.layerNoop({ exists: (path) => Effect.succeed(path === WSL_EXE) }),
-                Path.layer,
-                DesktopManagedPolicy.layerTest(),
-              ),
-            ),
-            Effect.provideService(WslServiceRegistry, reader),
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-            Effect.map((available) => ({ available, closedHandles })),
-          );
-        };
+      };
 
-        const withStore = yield* checkWith({
-          "SYSTEM\\CurrentControlSet\\Services": 0,
-          "SYSTEM\\CurrentControlSet\\Services\\WSLService": 0,
-        });
-        assert.isTrue(withStore.available);
-        assert.lengthOf(withStore.closedHandles, 2);
+      const withStore = yield* checkWith({
+        "SYSTEM\\CurrentControlSet\\Services": 0,
+        "SYSTEM\\CurrentControlSet\\Services\\WSLService": 0,
+      });
+      assert.isTrue(withStore.available);
+      assert.lengthOf(withStore.closedHandles, 2);
 
-        const withInbox = yield* checkWith({
-          "SYSTEM\\CurrentControlSet\\Services": 0,
-          "SYSTEM\\CurrentControlSet\\Services\\LxssManager": 0,
-        });
-        assert.isTrue(withInbox.available);
-        assert.lengthOf(withInbox.closedHandles, 2);
+      const withInbox = yield* checkWith({
+        "SYSTEM\\CurrentControlSet\\Services": 0,
+        "SYSTEM\\CurrentControlSet\\Services\\LxssManager": 0,
+      });
+      assert.isTrue(withInbox.available);
+      assert.lengthOf(withInbox.closedHandles, 2);
 
-        const stubOnly = yield* checkWith({
-          "SYSTEM\\CurrentControlSet\\Services": 0,
-        });
-        assert.isFalse(stubOnly.available);
-        assert.lengthOf(stubOnly.closedHandles, 1);
+      const stubOnly = yield* checkWith({ "SYSTEM\\CurrentControlSet\\Services": 0 });
+      assert.isFalse(stubOnly.available);
+      assert.lengthOf(stubOnly.closedHandles, 1);
 
-        const rootDenied = yield* checkWith({
-          "SYSTEM\\CurrentControlSet\\Services": 5,
-        });
-        assert.isTrue(rootDenied.available);
-        assert.lengthOf(rootDenied.closedHandles, 0);
-
-        if ((yield* HostProcess.Platform) === "win32") {
-          const hostResult = yield* makeIsAvailable("win32", "/windows").pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                FileSystem.layerNoop({ exists: (path) => Effect.succeed(path === WSL_EXE) }),
-                Path.layer,
-                DesktopManagedPolicy.layerTest(),
-              ),
-            ),
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-          );
-          assert.isBoolean(hostResult);
-        }
-      }),
+      const rootDenied = yield* checkWith({ "SYSTEM\\CurrentControlSet\\Services": 5 });
+      assert.isTrue(rootDenied.available);
+      assert.lengthOf(rootDenied.closedHandles, 0);
+    }),
   );
 
   it.effect("falls back to reg.exe when koffi fails to load", () =>

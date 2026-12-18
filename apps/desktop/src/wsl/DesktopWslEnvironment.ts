@@ -1144,95 +1144,56 @@ const SERVICE_QUERY_TIMEOUT = Duration.seconds(5);
 
 type KoffiModule = Pick<typeof import("koffi"), "load" | "out" | "pointer">;
 
-interface WslServiceRegistryBindings {
-  readonly openKey: (
-    root: number,
-    subKey: string,
-    options: number,
-    access: number,
-    handleOut: [unknown],
-  ) => Promise<number>;
-  readonly closeKey: (handle: unknown) => number;
-}
-
 export type WslServiceRegistryReader = () => Promise<boolean>;
 
 export function makeWslServiceRegistryReader(
   loadKoffi: () => Promise<KoffiModule>,
 ): WslServiceRegistryReader {
-  let bindingsPromise: Promise<WslServiceRegistryBindings> | undefined;
-
-  const getBindings = () =>
-    (bindingsPromise ??= loadKoffi()
-      .then((koffi) => {
-        const advapi32 = koffi.load("advapi32.dll");
-        const regOpenKeyExW = advapi32.func("__stdcall", "RegOpenKeyExW", "int32", [
-          "intptr_t",
-          "str16",
-          "uint32",
-          "uint32",
-          koffi.out(koffi.pointer("void *")),
-        ]);
-        const regCloseKey = advapi32.func("__stdcall", "RegCloseKey", "int32", ["void *"]);
-        const openKey: WslServiceRegistryBindings["openKey"] = (
-          root,
+  const read = async () => {
+    const koffi = await loadKoffi();
+    const advapi32 = koffi.load("advapi32.dll");
+    const regOpenKeyExW = advapi32.func("__stdcall", "RegOpenKeyExW", "int32", [
+      "intptr_t",
+      "str16",
+      "uint32",
+      "uint32",
+      koffi.out(koffi.pointer("void *")),
+    ]);
+    const regCloseKey = advapi32.func("__stdcall", "RegCloseKey", "int32", ["void *"]);
+    const canOpenKey = async (subKey: string) => {
+      const handleOut: [unknown] = [null];
+      const status = await new Promise<number>((resolve, reject) => {
+        regOpenKeyExW.async(
+          HKEY_LOCAL_MACHINE,
           subKey,
-          options,
-          access,
+          0,
+          KEY_READ,
           handleOut,
-        ) =>
-          new Promise<number>((resolve, reject) => {
-            regOpenKeyExW.async(
-              root,
-              subKey,
-              options,
-              access,
-              handleOut,
-              (error: Error | null, status: number) => (error ? reject(error) : resolve(status)),
-            );
-          });
-        return { openKey, closeKey: (handle: unknown) => regCloseKey(handle) as number };
-      })
-      .catch((error) => {
-        bindingsPromise = undefined;
-        throw error;
-      }));
-
-  const canOpenKey = async (
-    bindings: WslServiceRegistryBindings,
-    subKey: string,
-  ): Promise<boolean> => {
-    const handleOut: [unknown] = [null];
-    const status = await bindings.openKey(HKEY_LOCAL_MACHINE, subKey, 0, KEY_READ, handleOut);
-    if (status !== ERROR_SUCCESS) return false;
-    try {
+          (error: Error | null, code: number) => (error ? reject(error) : resolve(code)),
+        );
+      });
+      if (status !== ERROR_SUCCESS) return false;
+      regCloseKey(handleOut[0]);
       return true;
-    } finally {
-      if (handleOut[0] !== null && handleOut[0] !== undefined) {
-        bindings.closeKey(handleOut[0]);
-      }
-    }
-  };
-
-  return async () => {
-    const bindings = await getBindings();
-    const rootReadable = await canOpenKey(bindings, SERVICES_ROOT_SUBKEY);
-    if (!rootReadable) return true;
+    };
+    if (!(await canOpenKey(SERVICES_ROOT_SUBKEY))) return true;
     for (const subKey of WSL_SERVICE_SUBKEYS) {
-      if (await canOpenKey(bindings, subKey)) return true;
+      if (await canOpenKey(subKey)) return true;
     }
     return false;
   };
+  // The timeout can stop waiting, but it cannot cancel a native call. Bound outstanding reads.
+  let pending: Promise<boolean> | undefined;
+  return () =>
+    (pending ??= read().finally(() => {
+      pending = undefined;
+    }));
 }
 
-const defaultWslServiceRegistryReader = makeWslServiceRegistryReader(() => import("koffi"));
-
-/** Reads HKLM WSL service keys via `koffi`; `null` forces the `reg.exe` fallback. */
-export const WslServiceRegistry = Context.Reference<WslServiceRegistryReader | null>(
+/** Reads the WSL service keys in-process; desktop main provides the koffi reader. */
+export const WslServiceRegistry = Context.Reference<WslServiceRegistryReader | undefined>(
   "@t3tools/desktop/wsl/DesktopWslEnvironment/WslServiceRegistry",
-  {
-    defaultValue: () => defaultWslServiceRegistryReader,
-  },
+  { defaultValue: () => undefined },
 );
 
 const wslServiceRegisteredWithRegExe = Effect.scoped(
@@ -1267,9 +1228,9 @@ const wslServiceRegisteredWithRegExe = Effect.scoped(
 
 const wslServiceRegistered = Effect.gen(function* () {
   const readRegistry = yield* WslServiceRegistry;
-  if (readRegistry !== null) {
+  if (readRegistry !== undefined) {
     const nativeResult = yield* Effect.tryPromise({
-      try: () => readRegistry(),
+      try: readRegistry,
       catch: () => "RegistryReadFailed" as const,
     }).pipe(
       Effect.timeoutOption(SERVICE_QUERY_TIMEOUT),
