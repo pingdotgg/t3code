@@ -1104,16 +1104,14 @@ function startAnnotation(
       ]),
       // Main crops a viewport capture, whose pixels are CSS px × this.
       devicePixelRatio: window.devicePixelRatio,
+      // Clipped by the viewport or a scrolling ancestor counts as not shown, as for the outlines.
       shown: new Set(
         elements
-          .filter(
-            ({ target, rect }) =>
-              target.element.isConnected &&
-              rect.x < window.innerWidth &&
-              rect.y < window.innerHeight &&
-              rect.x + rect.width > 0 &&
-              rect.y + rect.height > 0,
-          )
+          .filter(({ target }) => {
+            if (!target.element.isConnected) return false;
+            const visible = visibleElementRect(target.element);
+            return visible.width > 0 && visible.height > 0;
+          })
           .map(({ target }) => target.id),
       ),
     };

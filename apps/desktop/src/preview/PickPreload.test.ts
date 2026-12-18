@@ -184,29 +184,43 @@ it("attaches the frame kept from selection when the page changes before Attach",
 });
 
 it("captures again at Attach when a scroll brings back a target the kept frame lacks", async () => {
-  const first = document.body.appendChild(document.createElement("div"));
-  const second = document.body.appendChild(document.createElement("div"));
-  using firstPlace = placedAt(first, 100);
+  // jsdom lays nothing out: give the viewport and the scrolling panel their sizes.
+  using _viewportWidth = vi
+    .spyOn(document.documentElement, "clientWidth", "get")
+    .mockReturnValue(1024);
+  using _viewportHeight = vi
+    .spyOn(document.documentElement, "clientHeight", "get")
+    .mockReturnValue(768);
+  const panel = document.body.appendChild(document.createElement("div"));
+  // jsdom does not expand the overflow shorthand.
+  panel.style.overflowY = "auto";
+  using _panelPlace = vi
+    .spyOn(panel, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 200, 400, 400));
+  using _panelWidth = vi.spyOn(panel, "clientWidth", "get").mockReturnValue(400);
+  using _panelHeight = vi.spyOn(panel, "clientHeight", "get").mockReturnValue(400);
+  const first = panel.appendChild(document.createElement("div"));
+  const second = panel.appendChild(document.createElement("div"));
+  using firstPlace = placedAt(first, 220);
   using secondPlace = placedAt(second, 450);
   const attach = pick(first);
   await frameCaptured(1);
 
-  // Scrolled down 200px, the first target is above the viewport when the second is added.
-  firstPlace.mockReturnValue(new DOMRect(10, -100, 200, 30));
-  secondPlace.mockReturnValue(new DOMRect(10, 250, 200, 30));
+  // The panel scrolled 100px: the first row is inside the window, but clipped above the panel.
+  firstPlace.mockReturnValue(new DOMRect(10, 120, 200, 30));
+  secondPlace.mockReturnValue(new DOMRect(10, 350, 200, 30));
   document.elementsFromPoint = () => [second];
   second.dispatchEvent(
-    new PointerEvent("pointerdown", { button: 0, shiftKey: true, clientX: 100, clientY: 260 }),
+    new PointerEvent("pointerdown", { button: 0, shiftKey: true, clientX: 100, clientY: 360 }),
   );
   await frameCaptured(2);
-  firstPlace.mockReturnValue(new DOMRect(10, 100, 200, 30));
+  firstPlace.mockReturnValue(new DOMRect(10, 220, 200, 30));
   secondPlace.mockReturnValue(new DOMRect(10, 450, 200, 30));
   const { annotation } = await attach();
 
   expect(channelCalls(CAPTURE_ANNOTATION_CHANNEL)).toHaveLength(3);
-  expect(annotation.elements.map((element) => element.rect.y)).toEqual([100, 450]);
-  first.remove();
-  second.remove();
+  expect(annotation.elements.map((element) => element.rect.y)).toEqual([220, 450]);
+  panel.remove();
 });
 
 it("keeps only the well-typed fields of what the page reports about an element", async () => {
