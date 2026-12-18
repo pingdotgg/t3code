@@ -521,6 +521,60 @@ it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
   }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
 );
 
+it.effect.each(["active", "archived"] as const)(
+  "a %s thread in a project rooted above the worktrees folder leaves an isolated worktree restorable",
+  (state) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const projects = yield* ProjectStore.ProjectStoreV2;
+      const home = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-home-project-" }),
+      );
+      const worktreePath = path.join(home, ".t3", "worktrees", "repo", "t3-1a2b3c4d");
+      yield* fileSystem.makeDirectory(worktreePath, { recursive: true });
+      const homeProjectId = ProjectId.make("restore-home-project");
+      yield* projects.apply({
+        sequence: 0,
+        eventId: EventId.make("seed:home-project"),
+        aggregateKind: "project",
+        aggregateId: homeProjectId,
+        occurredAt: DateTime.formatIso(NOW),
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId: homeProjectId,
+          title: "Home",
+          workspaceRoot: home,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: DateTime.formatIso(NOW),
+          updatedAt: DateTime.formatIso(NOW),
+        },
+      });
+      yield* projections.apply(
+        threadCreatedEvent(
+          "seed:home-project:thread",
+          makeThread(ThreadId.make("restore-home-project-chat"), NOW, {
+            projectId: homeProjectId,
+            worktreePath: null,
+            archivedAt: state === "archived" ? NOW : null,
+          }),
+        ),
+      );
+
+      const isolated = yield* checkIsolated(
+        { id: ThreadId.make("restore-home-project-worktree"), worktreePath },
+        { cwd: worktreePath },
+      );
+      assert.isTrue(isolated);
+    }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
+);
+
 it.effect("counts a task folder's repository worktrees as part of what a restore changes", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
