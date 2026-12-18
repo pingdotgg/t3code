@@ -142,14 +142,10 @@ const actionableHostFailure = (error: DeviceHost.DeviceHostError): string | unde
 const toolchainOperationError = (operation: string, cause: DeviceToolchainInstallError) =>
   new DeviceOperationError({
     operation,
-    reason:
-      cause.reason === "npm_not_found"
-        ? "package_manager_missing"
-        : cause.reason === "release_age_blocked"
-          ? "release_age_blocked"
-          : "command_failed",
-    // npm's stderr can carry registry credentials; expose only the reason, cutoff, and exit code.
+    reason: cause.reason === "npm_not_found" ? "package_manager_missing" : "command_failed",
+    // npm's stderr can carry registry credentials; expose only the reason, release-age flag/cutoff, and exit code.
     ...(cause.exitCode !== undefined ? { exitCode: cause.exitCode } : {}),
+    ...(cause.reason === "release_age_blocked" ? { releaseAgeBlocked: true } : {}),
     ...(cause.releaseAgeCutoff !== undefined ? { releaseAgeCutoff: cause.releaseAgeCutoff } : {}),
     cause,
   });

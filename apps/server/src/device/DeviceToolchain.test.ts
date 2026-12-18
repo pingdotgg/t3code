@@ -79,6 +79,38 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect(
+  "omits releaseAgeCutoff when stderr date text fails schema validation while keeping release_age_blocked",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-release-age-bad-" });
+      const result = {
+        code: ChildProcessSpawner.ExitCode(1),
+        stdout: "",
+        stderr: [
+          "npm error code ETARGET",
+          "npm error notarget No matching version found for expo-device-hub@0.26.1 with a date before https://private:credential@example.test/date.",
+        ].join("\n"),
+        timedOut: false,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        stdoutInvalidUtf8: false,
+        stderrInvalidUtf8: false,
+      };
+      const error = yield* ensureDeviceHub(baseDir).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: () => Effect.succeed(result),
+        }),
+        Effect.flip,
+      );
+      expect(error.reason).toBe("release_age_blocked");
+      expect(error.releaseAgeCutoff).toBeUndefined();
+      expect(error.message).toContain("min-release-age / before");
+      expect(error.message).not.toContain("private:credential");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("inventory reports only completed versions without installing the required version", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

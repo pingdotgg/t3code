@@ -113,18 +113,21 @@ const NPM_ETARGET_PATTERN = /^npm (?:error|ERR!) code ETARGET\b/m;
 const NPM_RELEASE_AGE_CUTOFF_PATTERN =
   /^npm (?:error|ERR!) notarget No matching version found for [^\s]+ with a date before ([^\r\n]+?)\.?$/m;
 
+const ReleaseAgeCutoff = Schema.String.check(
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(64),
+  Schema.makeFilter((value) => !value.includes("://") && !value.includes("@")),
+);
+const decodeReleaseAgeCutoff = Schema.decodeUnknownOption(ReleaseAgeCutoff);
+
 const parseReleaseAgeCutoff = (
   stderr: string,
 ): { readonly blocked: true; readonly cutoff?: string } | null => {
   if (!NPM_ETARGET_PATTERN.test(stderr)) return null;
   const match = NPM_RELEASE_AGE_CUTOFF_PATTERN.exec(stderr);
   if (!match) return null;
-  const rawCutoff = match[1]?.trim();
-  const cutoff =
-    rawCutoff && rawCutoff.length <= 64 && !rawCutoff.includes("://") && !rawCutoff.includes("@")
-      ? rawCutoff
-      : undefined;
-  return cutoff ? { blocked: true, cutoff } : { blocked: true };
+  const cutoff = decodeReleaseAgeCutoff(match[1]?.trim());
+  return Option.isSome(cutoff) ? { blocked: true, cutoff: cutoff.value } : { blocked: true };
 };
 
 const installTool = Effect.fn("DeviceToolchain.installTool")(function* (

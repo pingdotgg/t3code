@@ -20,7 +20,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -1459,8 +1458,10 @@ it.effect.each(["exit", "release_age"] as const)(
       const error = yield* service.updateTool("hub").pipe(Effect.flip);
       expect(error).toMatchObject({
         _tag: "DeviceOperationError",
-        reason: failure === "exit" ? "command_failed" : "release_age_blocked",
-        ...(failure === "release_age" ? { releaseAgeCutoff: "20/11/2026, 10:56:49 am" } : {}),
+        reason: "command_failed",
+        ...(failure === "release_age"
+          ? { releaseAgeBlocked: true, releaseAgeCutoff: "20/11/2026, 10:56:49 am" }
+          : {}),
       });
       if (failure === "release_age") {
         expect(error.message).toContain("min-release-age");
