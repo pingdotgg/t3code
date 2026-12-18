@@ -2157,107 +2157,7 @@ export const layer = Layer.effect(
       const origin = yield* readWebhookOrigin;
       const saved = yield* sql
         .withTransaction(
-          Effect.gen(function* () {
-            const txNow = yield* localNow;
-            const [row] = yield* getRows(id).pipe(
-              Effect.mapError((cause) =>
-                taskError("Could not load schedule task.", { taskId: id, cause }),
-              ),
-            );
-            const currentTask =
-              row === undefined ? null : withPolicy(yield* decodeRow(row, origin));
-            if (input.requireExisting === true && currentTask === null) {
-              return yield* taskError("Schedule task not found.", { taskId: id });
-            }
-            // Keep a concurrent setEnabled toggle (or departure disable) when this save
-            // did not change `enabled` relative to the row it started from.
-            const enabledUnchangedByInput =
-              existingTask !== null && existingTask.enabled === input.enabled;
-            const effectiveEnabled =
-              currentTask !== null && enabledUnchangedByInput ? currentTask.enabled : input.enabled;
-            const effectiveThreadMode = resolveThreadMode(input, currentTask ?? existingTask);
-            const effectiveKeptThreadId =
-              input.threadId ??
-              (input.unbindThread === true ? null : (currentTask?.threadId ?? null));
-            const effectiveMovedOffThread =
-              currentTask !== null &&
-              currentTask.projectId !== input.projectId &&
-              effectiveKeptThreadId === currentTask.threadId;
-            const effectiveThreadId =
-              effectiveThreadMode === "new_thread" || effectiveMovedOffThread
-                ? null
-                : effectiveKeptThreadId;
-            if (effectiveEnabled && !input.enabled) {
-              if (schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
-                return yield* taskError(webhookPolicyBlock, { taskId: id });
-              }
-              if (effectiveThreadId === null) {
-                const txModeDenial = managedRuntimeModeDenial(
-                  managedPolicy.summary,
-                  input.runtimeMode,
-                );
-                if (txModeDenial !== undefined) {
-                  return yield* taskError(txModeDenial, { taskId: id });
-                }
-              }
-            }
-            const scheduleUnchanged =
-              currentTask !== null &&
-              currentTask.enabled === effectiveEnabled &&
-              isSameSchedule(currentTask.schedule, schedule);
-            if (!scheduleUnchanged) {
-              yield* requireFutureOnce({ enabled: effectiveEnabled, schedule }, txNow, id);
-            }
-            const gateScript =
-              input.gateScript === undefined ? currentTask?.gateScript : input.gateScript;
-            const task: ScheduledTask = {
-              id,
-              title: input.title,
-              prompt: input.prompt,
-              enabled: effectiveEnabled,
-              schedule,
-              projectId: input.projectId,
-              threadId: effectiveThreadId,
-              threadMode: effectiveThreadMode,
-              // Omitted keeps the stored mode, so clients and tools that predate it keep it on re-save.
-              sendMode: input.sendMode ?? currentTask?.sendMode ?? "queue",
-              workspaceStrategy,
-              modelSelection: input.modelSelection,
-              runtimeMode: input.runtimeMode,
-              interactionMode: input.interactionMode,
-              createdBy:
-                currentTask?.createdBy ?? existingTask?.createdBy ?? input.createdBy ?? "user",
-              creationSource: input.creationSource ?? "web",
-              createdAt: currentTask?.createdAt ?? iso(txNow),
-              updatedAt: iso(txNow),
-              nextRunAt: scheduleUnchanged
-                ? currentTask.nextRunAt
-                : nextRunAt({ enabled: effectiveEnabled, schedule }, txNow),
-              lastRunAt: currentTask?.lastRunAt ?? null,
-              lastRunStatus: currentTask?.lastRunStatus ?? "never",
-              lastRunError: currentTask?.lastRunError ?? null,
-              ...(currentTask?.lastRunQueued === true ? { lastRunQueued: true } : {}),
-              ...(currentTask?.lastRunInProgress === true ? { lastRunInProgress: true } : {}),
-              runCount: currentTask?.runCount ?? 0,
-              ...(gateScript == null ? {} : { gateScript }),
-            };
-            yield* saveTask(
-              task,
-              input.requireExisting === true,
-              input.sendMode,
-              scheduleUnchanged ? currentTask.schedule : null,
-              effectiveThreadId === null && input.unbindThread === true
-                ? (existingTask?.threadId ?? null)
-                : null,
-              webhook,
-            );
-            const [savedRow] = yield* getRows(id).pipe(
-              Effect.mapError((cause) =>
-                taskError("Could not load schedule task.", { taskId: id, cause }),
-              ),
-            );
-            return savedRow === undefined ? task : withPolicy(yield* decodeRow(savedRow, origin));
-          }),
+          saveTaskInTx({ id, input, existingTask, schedule, workspaceStrategy, webhook, origin }),
         )
         .pipe(
           Effect.mapError((cause) =>
@@ -2270,69 +2170,176 @@ export const layer = Layer.effect(
       return { task: saved };
     });
 
+    const readTaskInTx = Effect.fnUntraced(function* (
+      id: ScheduledTaskId,
+      origin: Parameters<typeof decodeRow>[1],
+    ) {
+      const [row] = yield* getRows(id).pipe(
+        Effect.mapError((cause) =>
+          taskError("Could not load schedule task.", { taskId: id, cause }),
+        ),
+      );
+      return row === undefined ? null : withPolicy(yield* decodeRow(row, origin));
+    });
+
+    const saveTaskInTx = Effect.fnUntraced(function* ({
+      id,
+      input,
+      existingTask,
+      schedule,
+      workspaceStrategy,
+      webhook,
+      origin,
+    }: {
+      readonly id: ScheduledTaskId;
+      readonly input: Parameters<ScheduledTaskService["Service"]["upsert"]>[0];
+      readonly existingTask: ScheduledTask | null;
+      readonly schedule: ScheduledTask["schedule"];
+      readonly workspaceStrategy: ScheduledTask["workspaceStrategy"];
+      readonly webhook: Parameters<typeof saveTask>[5];
+      readonly origin: Parameters<typeof decodeRow>[1];
+    }) {
+      const now = yield* localNow;
+      const currentTask = yield* readTaskInTx(id, origin);
+      if (input.requireExisting === true && currentTask === null) {
+        return yield* taskError("Schedule task not found.", { taskId: id });
+      }
+      // Keep a concurrent setEnabled toggle (or departure disable) when this save
+      // did not change `enabled` relative to the row it started from.
+      const enabledUnchangedByInput =
+        existingTask !== null && existingTask.enabled === input.enabled;
+      const effectiveEnabled =
+        currentTask !== null && enabledUnchangedByInput ? currentTask.enabled : input.enabled;
+      const effectiveThreadMode = resolveThreadMode(input, currentTask ?? existingTask);
+      const effectiveKeptThreadId =
+        input.threadId ?? (input.unbindThread === true ? null : (currentTask?.threadId ?? null));
+      const effectiveMovedOffThread =
+        currentTask !== null &&
+        currentTask.projectId !== input.projectId &&
+        effectiveKeptThreadId === currentTask.threadId;
+      const effectiveThreadId =
+        effectiveThreadMode === "new_thread" || effectiveMovedOffThread
+          ? null
+          : effectiveKeptThreadId;
+      if (effectiveEnabled && !input.enabled) {
+        if (schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
+          return yield* taskError(webhookPolicyBlock, { taskId: id });
+        }
+        if (effectiveThreadId === null) {
+          const txModeDenial = managedRuntimeModeDenial(managedPolicy.summary, input.runtimeMode);
+          if (txModeDenial !== undefined) return yield* taskError(txModeDenial, { taskId: id });
+        }
+      }
+      const scheduleUnchanged =
+        currentTask !== null &&
+        currentTask.enabled === effectiveEnabled &&
+        isSameSchedule(currentTask.schedule, schedule);
+      if (!scheduleUnchanged)
+        yield* requireFutureOnce({ enabled: effectiveEnabled, schedule }, now, id);
+      const gateScript =
+        input.gateScript === undefined ? currentTask?.gateScript : input.gateScript;
+      const task: ScheduledTask = {
+        id,
+        title: input.title,
+        prompt: input.prompt,
+        enabled: effectiveEnabled,
+        schedule,
+        projectId: input.projectId,
+        threadId: effectiveThreadId,
+        threadMode: effectiveThreadMode,
+        // Omitted keeps the stored mode, so clients and tools that predate it keep it on re-save.
+        sendMode: input.sendMode ?? currentTask?.sendMode ?? "queue",
+        workspaceStrategy,
+        modelSelection: input.modelSelection,
+        runtimeMode: input.runtimeMode,
+        interactionMode: input.interactionMode,
+        createdBy: currentTask?.createdBy ?? existingTask?.createdBy ?? input.createdBy ?? "user",
+        creationSource: input.creationSource ?? "web",
+        createdAt: currentTask?.createdAt ?? iso(now),
+        updatedAt: iso(now),
+        nextRunAt: scheduleUnchanged
+          ? currentTask.nextRunAt
+          : nextRunAt({ enabled: effectiveEnabled, schedule }, now),
+        lastRunAt: currentTask?.lastRunAt ?? null,
+        lastRunStatus: currentTask?.lastRunStatus ?? "never",
+        lastRunError: currentTask?.lastRunError ?? null,
+        ...(currentTask?.lastRunQueued === true ? { lastRunQueued: true } : {}),
+        ...(currentTask?.lastRunInProgress === true ? { lastRunInProgress: true } : {}),
+        runCount: currentTask?.runCount ?? 0,
+        ...(gateScript == null ? {} : { gateScript }),
+      };
+      yield* saveTask(
+        task,
+        input.requireExisting === true,
+        input.sendMode,
+        scheduleUnchanged ? currentTask.schedule : null,
+        effectiveThreadId === null && input.unbindThread === true
+          ? (existingTask?.threadId ?? null)
+          : null,
+        webhook,
+      );
+      return (yield* readTaskInTx(id, origin)) ?? task;
+    });
+
+    const setEnabledInTx = Effect.fnUntraced(function* (
+      input: Parameters<ScheduledTaskService["Service"]["setEnabled"]>[0],
+      origin: Parameters<typeof decodeRow>[1],
+    ) {
+      const existing = yield* readTaskInTx(input.id, origin);
+      if (existing === null) {
+        return yield* taskError("Schedule task not found.", { taskId: input.id });
+      }
+      if (existing.enabled === input.enabled) return { task: existing, changed: false as const };
+      if (
+        input.enabled &&
+        existing.schedule.type === "webhook" &&
+        webhookPolicyBlock !== undefined
+      ) {
+        return yield* taskError(webhookPolicyBlock, { taskId: input.id });
+      }
+      const modeDenial =
+        input.enabled && existing.threadId === null
+          ? managedRuntimeModeDenial(managedPolicy.summary, existing.runtimeMode)
+          : undefined;
+      if (modeDenial !== undefined) {
+        return yield* taskError(modeDenial, { taskId: input.id });
+      }
+      const now = yield* localNow;
+      yield* requireFutureOnce(
+        { enabled: input.enabled, schedule: existing.schedule },
+        now,
+        input.id,
+      );
+      const next = nextRunAt({ enabled: input.enabled, schedule: existing.schedule }, now);
+      // RETURNING so a task deleted between the load and this UPDATE is a
+      // visible not-found error, not a false success.
+      const updated = yield* sql<{ task_id: string }>`
+          UPDATE scheduled_tasks
+          SET enabled = ${input.enabled ? 1 : 0},
+              next_run_at = ${next},
+              updated_at = ${iso(now)}
+          WHERE task_id = ${input.id}
+          RETURNING task_id
+        `.pipe(
+        Effect.mapError((cause) =>
+          taskError("Could not update schedule task.", { taskId: input.id, cause }),
+        ),
+      );
+      if (updated.length === 0) {
+        return yield* taskError("Schedule task not found.", { taskId: input.id });
+      }
+      return {
+        task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) },
+        changed: true as const,
+      };
+    });
+
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
     )(function* (input) {
       const origin = yield* readWebhookOrigin;
       const result = yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const [row] = yield* getRows(input.id).pipe(
-              Effect.mapError((cause) =>
-                taskError("Could not load schedule task.", { taskId: input.id, cause }),
-              ),
-            );
-            if (row === undefined) {
-              return yield* taskError("Schedule task not found.", { taskId: input.id });
-            }
-            const existing = withPolicy(yield* decodeRow(row, origin));
-            if (existing.enabled === input.enabled) {
-              return { task: existing, changed: false as const };
-            }
-            if (
-              input.enabled &&
-              existing.schedule.type === "webhook" &&
-              webhookPolicyBlock !== undefined
-            ) {
-              return yield* taskError(webhookPolicyBlock, { taskId: input.id });
-            }
-            const modeDenial =
-              input.enabled && existing.threadId === null
-                ? managedRuntimeModeDenial(managedPolicy.summary, existing.runtimeMode)
-                : undefined;
-            if (modeDenial !== undefined) {
-              return yield* taskError(modeDenial, { taskId: input.id });
-            }
-            const now = yield* localNow;
-            yield* requireFutureOnce(
-              { enabled: input.enabled, schedule: existing.schedule },
-              now,
-              input.id,
-            );
-            const next = nextRunAt({ enabled: input.enabled, schedule: existing.schedule }, now);
-            // RETURNING so a task deleted between the load and this UPDATE is a
-            // visible not-found error, not a false success.
-            const updated = yield* sql<{ task_id: string }>`
-              UPDATE scheduled_tasks
-              SET enabled = ${input.enabled ? 1 : 0},
-                  next_run_at = ${next},
-                  updated_at = ${iso(now)}
-              WHERE task_id = ${input.id}
-              RETURNING task_id
-            `.pipe(
-              Effect.mapError((cause) =>
-                taskError("Could not update schedule task.", { taskId: input.id, cause }),
-              ),
-            );
-            if (updated.length === 0) {
-              return yield* taskError("Schedule task not found.", { taskId: input.id });
-            }
-            return {
-              task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) },
-              changed: true as const,
-            };
-          }),
-        )
+        .withTransaction(setEnabledInTx(input, origin))
         .pipe(
           Effect.mapError((cause) =>
             isScheduledTaskError(cause)
