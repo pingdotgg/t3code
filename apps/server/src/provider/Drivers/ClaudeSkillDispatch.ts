@@ -12,7 +12,7 @@ export function hasClaudeSkillMention(text: string): boolean {
   return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
 }
 
-export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
+export type ClaudeSkillTarget = Pick<ServerProviderSkill, "userInvocationOnly">;
 
 export interface ClaudeSkillDispatch {
   /** The whole prompt with mentions as `/name`, or `undefined` when the mention opens it. */
@@ -48,6 +48,10 @@ function claudeSkillMentions(
   });
 }
 
+function manualSkillNotice(name: string) {
+  return `Ask the user to send $${name} in a separate new turn. Do not invoke it or read its files.`;
+}
+
 export function claudeSkillSteerText(
   prompt: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
@@ -57,12 +61,12 @@ export function claudeSkillSteerText(
     instructions.set(
       name,
       skill.userInvocationOnly
-        ? `For $${name}, read and follow the user-invoked skill at ${JSON.stringify(skill.path)}.`
+        ? manualSkillNotice(name)
         : `For $${name}, use the Skill tool with skill ${JSON.stringify(name)}.`,
     );
   }
   if (instructions.size === 0) return prompt;
-  return `Apply each requested skill once in this turn, within current permissions. If unavailable, tell the user.\n${[...instructions.values()].join("\n")}\n\n${prompt}`;
+  return `Follow these instructions for this message within current permissions. Use each listed tool invocation once, unless the user explicitly requests another invocation. If unavailable, tell the user.\n${[...instructions.values()].join("\n")}\n\n${prompt}`;
 }
 
 export function planClaudeSkillDispatch(
@@ -76,16 +80,19 @@ export function planClaudeSkillDispatch(
     return undefined;
   }
 
-  // Only the final skill gets native expansion. Earlier user-only skills need
-  // a fallback to their raw file because Claude's Skill tool refuses them.
   const annotated = new Set([last.name]);
   let promptWithInlineSlashes = "";
   let cursor = 0;
   for (const mention of mentions) {
-    promptWithInlineSlashes += `${prompt.slice(cursor, mention.start)}/${mention.name}`;
-    if (mention.skill.userInvocationOnly === true && !annotated.has(mention.name)) {
-      promptWithInlineSlashes += ` [The user invoked this skill. Follow the instructions at: ${mention.skill.path}]`;
-      annotated.add(mention.name);
+    promptWithInlineSlashes += prompt.slice(cursor, mention.start);
+    if (mention.skill.userInvocationOnly && mention.name !== last.name) {
+      promptWithInlineSlashes += prompt.slice(mention.start, mention.end);
+      if (!annotated.has(mention.name)) {
+        promptWithInlineSlashes += ` [${manualSkillNotice(mention.name)}]`;
+        annotated.add(mention.name);
+      }
+    } else {
+      promptWithInlineSlashes += `/${mention.name}`;
     }
     cursor = mention.end;
   }

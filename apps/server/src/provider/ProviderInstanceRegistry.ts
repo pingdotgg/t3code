@@ -34,6 +34,7 @@ import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.
 import { isClaudeByok } from "@t3tools/shared/claudeByok";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { ProviderAdapterOpenSessionError } from "@t3tools/provider-core/server/ProviderAdapter";
 
 export class ProviderInstanceRegistry extends Context.Service<
   ProviderInstanceRegistry,
@@ -54,11 +55,22 @@ interface InstanceSecrets {
   readonly config: ReadonlyArray<SettingsSecretSlot & { readonly value: string }>;
 }
 
+interface RegistryScopeLifecycle {
+  readonly isClosed: () => boolean;
+  readonly track: (closeScope: Effect.Effect<void>) => boolean;
+  readonly untrack: (closeScope: Effect.Effect<void>) => void;
+}
+
 interface LiveEntry {
   readonly instance: ProviderInstance;
   readonly scope: Scope.Closeable;
   readonly entry: ProviderInstanceConfig;
   readonly secrets: InstanceSecrets;
+  readonly beginDrain: (onClosed: () => void) => boolean;
+  readonly markRetired: () => void;
+  readonly notifySuperseded: Effect.Effect<void>;
+  readonly notifyRetired: Effect.Effect<void>;
+  readonly closeScope: Effect.Effect<void>;
   readonly setPresentation: (entry: ProviderInstanceConfig) => void;
 }
 
@@ -84,6 +96,22 @@ const withoutPresentation = ({
 // Labels and the usage access grant must not stop the instance's sessions; drivers read the grant live.
 const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
   Equal.equals(withoutPresentation(a), withoutPresentation(b));
+
+// Only a catalog edit can leave an old provider alive. Never delay a credential,
+// permission, executable, environment, disable or removal change.
+function catalogOnly(a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean {
+  const omitModels = (config: unknown) => {
+    // The first custom model turns an implicit default instance into an explicit config.
+    if (config == null) return {};
+    if (typeof config !== "object" || Array.isArray(config)) return config;
+    const { customModels: _models, ...rest } = config as Record<string, unknown>;
+    return rest;
+  };
+  return (
+    a.usageAccess === b.usageAccess &&
+    runtimeEqual({ ...a, config: omitModels(a.config) }, { ...b, config: omitModels(b.config) })
+  );
+}
 
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
 // instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too.
@@ -267,7 +295,7 @@ const isEntryEnabled = Effect.fn("ProviderInstanceRegistry.isEntryEnabled")(func
 const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R>(input: {
   readonly driversById: ReadonlyMap<ProviderDriverKind, AnyProviderDriver<R>>;
   readonly blockedReason: BlockedReason;
-  readonly parentScope: Scope.Scope;
+  readonly scopeLifecycle: RegistryScopeLifecycle;
   readonly instanceId: ProviderInstanceId;
   readonly rawInstanceId: string;
   readonly entry: ProviderInstanceConfig;
@@ -279,13 +307,14 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       readonly kind: "unavailable";
       readonly snapshot: ServerProvider;
       readonly secretsUnreadable?: true;
+      readonly secrets?: InstanceSecrets;
     },
   never,
   R | SecretResolver.SecretResolver
 > {
   const {
     driversById,
-    parentScope,
+    scopeLifecycle,
     instanceId,
     rawInstanceId,
     entry,
@@ -382,7 +411,55 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     };
   }
 
-  const childScope = yield* Scope.fork(parentScope);
+  const childScope = yield* Scope.make();
+  const retired = yield* Deferred.make<void>();
+  const superseded = yield* Deferred.make<void>();
+  const closed = yield* Deferred.make<void>();
+  let isRetired = false;
+  let isSuperseded = false;
+  let closing = false;
+  let sessions = 0;
+  let onDrained: (() => void) | undefined;
+  const markRetired = () => {
+    isRetired = true;
+    onDrained = undefined;
+  };
+  const notifyRetired = Deferred.done(retired, Exit.void).pipe(Effect.asVoid);
+  const notifySuperseded = Deferred.done(superseded, Exit.void).pipe(Effect.asVoid);
+  // Single-flight close shared by reconcile, natural drain, and parentScope teardown.
+  const closeScope: Effect.Effect<void> = Effect.suspend(() => {
+    if (closing) return Deferred.await(closed);
+    closing = true;
+    return Effect.uninterruptible(
+      Scope.close(childScope, Exit.void).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to close retired provider scope", {
+            instanceId: rawInstanceId,
+            cause,
+          }),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => scopeLifecycle.untrack(closeScope)).pipe(
+            Effect.andThen(Deferred.done(closed, Exit.void)),
+          ),
+        ),
+      ),
+    );
+  });
+  if (!scopeLifecycle.track(closeScope)) {
+    yield* closeScope;
+    return {
+      kind: "unavailable" as const,
+      secrets,
+      snapshot: yield* buildUnavailableProviderSnapshot({
+        driverKind: entry.driver,
+        instanceId,
+        displayName: entry.displayName,
+        accentColor: entry.accentColor,
+        reason: "Provider registry is shutting down.",
+      }),
+    };
+  }
   let usageAccess = entry.usageAccess === "allowed";
 
   const createResult = yield* driver
@@ -398,16 +475,21 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
           ? typedConfig
           : withSettingsSecrets(typedConfig, secrets.config),
     })
-    .pipe(Effect.provideService(Scope.Scope, childScope), Effect.result);
+    .pipe(
+      Effect.provideService(Scope.Scope, childScope),
+      Effect.result,
+      Effect.onError(() => closeScope),
+    );
   if (createResult._tag === "Failure") {
     yield* Effect.logError("Failed to create provider instance", {
       instanceId: rawInstanceId,
       driver: entry.driver,
       detail: createResult.failure.detail,
     });
-    yield* Scope.close(childScope, Exit.void).pipe(Effect.ignore);
+    yield* closeScope;
     return {
       kind: "unavailable" as const,
+      secrets,
       snapshot: yield* buildUnavailableProviderSnapshot({
         driverKind: entry.driver,
         instanceId,
@@ -420,13 +502,71 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
 
   // Added after the driver's finalizers so it runs first: sessions learn of teardown before
   // their processes are stopped.
-  const retired = yield* Deferred.make<void>();
-  yield* Scope.addFinalizer(childScope, Deferred.done(retired, Exit.void));
+  yield* Scope.addFinalizer(
+    childScope,
+    Effect.suspend(() => {
+      markRetired();
+      return notifyRetired;
+    }),
+  );
+  if (scopeLifecycle.isClosed()) {
+    markRetired();
+    yield* notifyRetired;
+    yield* closeScope;
+    return {
+      kind: "unavailable" as const,
+      secrets,
+      snapshot: yield* buildUnavailableProviderSnapshot({
+        driverKind: entry.driver,
+        instanceId,
+        displayName: entry.displayName,
+        accentColor: entry.accentColor,
+        reason: "Provider registry is shutting down.",
+      }),
+    };
+  }
   const created = createResult.success;
+  const lease = Effect.acquireRelease(
+    Effect.sync(() => {
+      if (onDrained || isRetired) return false;
+      sessions++;
+      return true;
+    }),
+    (acquired) =>
+      Effect.suspend(() => {
+        if (!acquired) return Effect.void;
+        sessions--;
+        if (sessions !== 0 || !onDrained || isRetired) return Effect.void;
+        const onClosed = onDrained;
+        markRetired();
+        return notifyRetired.pipe(
+          Effect.andThen(closeScope),
+          Effect.ensuring(Effect.sync(onClosed)),
+        );
+      }),
+  );
   const { instance, setPresentation } = withLivePresentation(
     {
       ...created,
-      orchestrationAdapter: { ...created.orchestrationAdapter, retired: Deferred.await(retired) },
+      orchestrationAdapter: {
+        ...created.orchestrationAdapter,
+        retired: Deferred.await(retired),
+        isRetired: Effect.sync(() => isRetired),
+        superseded: Deferred.await(superseded),
+        isSuperseded: Effect.sync(() => isSuperseded),
+        openSession: Effect.fn("ProviderInstanceRegistry.openSession")(function* (
+          input: Parameters<typeof created.orchestrationAdapter.openSession>[0],
+        ) {
+          if (!(yield* lease) || isRetired) {
+            return yield* new ProviderAdapterOpenSessionError({
+              driver: entry.driver,
+              providerSessionId: input.providerSessionId,
+              cause: "Provider configuration changed before session start.",
+            });
+          }
+          return yield* created.orchestrationAdapter.openSession(input);
+        }),
+      },
     },
     entry,
     driver.metadata.snapshotOmitsDisplayName ? undefined : driver.metadata.displayName,
@@ -437,7 +577,23 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   };
   return {
     kind: "live" as const,
-    live: { instance, scope: childScope, entry, secrets, setPresentation: setLiveEntry },
+    live: {
+      instance,
+      scope: childScope,
+      entry,
+      secrets,
+      setPresentation: setLiveEntry,
+      beginDrain: (onClosed) => {
+        if (isRetired || sessions === 0) return false;
+        onDrained = onClosed;
+        isSuperseded = true;
+        return true;
+      },
+      markRetired,
+      notifySuperseded,
+      notifyRetired,
+      closeScope,
+    },
   };
 });
 
@@ -445,14 +601,17 @@ const makeReconcile = <R>(input: {
   readonly state: RegistryState;
   readonly driversById: ReadonlyMap<ProviderDriverKind, AnyProviderDriver<R>>;
   readonly blockedReason: BlockedReason;
-  readonly parentScope: Scope.Scope;
+  readonly scopeLifecycle: RegistryScopeLifecycle;
 }): ((
   configMap: ProviderInstanceConfigMap,
   rebuild?: ReadonlySet<ProviderInstanceId>,
   deferSecrets?: boolean,
   carried?: ReadonlyMap<ProviderInstanceId, InstanceSecrets>,
 ) => Effect.Effect<void, never, R | SecretResolver.SecretResolver>) => {
-  const { state, driversById, blockedReason, parentScope } = input;
+  const { state, driversById, blockedReason, scopeLifecycle } = input;
+  const draining = new Set<LiveEntry>();
+  const closeEntries = (entries: ReadonlyArray<LiveEntry>) =>
+    Effect.forEach(entries, (live) => live.closeScope, { discard: true });
   return (configMap, rebuild = new Set(), deferSecrets = false, carried = new Map()) =>
     Effect.gen(function* () {
       const previousEntries = yield* Ref.get(state.entries);
@@ -463,9 +622,10 @@ const makeReconcile = <R>(input: {
         nextRaw.map(([raw]) => ProviderInstanceId.make(raw)),
       );
 
-      // Close changed/removed scopes before replacements to preserve one live scope per id.
+      // New sessions see the replacement while open sessions finish on the old catalog.
       const removedIds: Array<ProviderInstanceId> = [];
       const replacedIds = new Set<ProviderInstanceId>();
+      const catalogChanges = new Map<ProviderInstanceId, LiveEntry>();
       for (const [instanceId, live] of previousEntries) {
         if (!nextKeys.has(instanceId)) {
           removedIds.push(instanceId);
@@ -477,20 +637,44 @@ const makeReconcile = <R>(input: {
           (nextEntry !== undefined && !runtimeEqual(live.entry, nextEntry))
         ) {
           replacedIds.add(instanceId);
+          if (nextEntry && !rebuild.has(instanceId) && catalogOnly(live.entry, nextEntry)) {
+            catalogChanges.set(instanceId, live);
+          }
         }
       }
-      const retiredIds = [...removedIds, ...replacedIds];
-      if (retiredIds.length > 0) {
-        const remaining = new Map(previousEntries);
-        for (const id of retiredIds) remaining.delete(id);
-        yield* Ref.set(state.entries, remaining);
-      }
-      for (const id of retiredIds) {
-        const live = previousEntries.get(id);
-        if (live) {
-          yield* Scope.close(live.scope, Exit.void).pipe(Effect.ignore);
-        }
-      }
+      // Keep the published catalog available until its replacement is ready.
+      const retiredIds = [...removedIds, ...replacedIds].filter((id) => !catalogChanges.has(id));
+      yield* Effect.gen(function* () {
+        // Retire current entries and invalidated draining leases together before notifying waiters.
+        const retiredEntries = yield* Ref.modify(state.entries, (current) => {
+          const removed: Array<LiveEntry> = [];
+          let nextEntries = current;
+          if (retiredIds.length > 0) {
+            const remaining = new Map(current);
+            for (const id of retiredIds) {
+              const live = remaining.get(id);
+              if (live !== undefined) {
+                live.markRetired();
+                removed.push(live);
+                remaining.delete(id);
+              }
+            }
+            nextEntries = remaining;
+          }
+          // A failed replacement has no current entry. Compare each lease against its own config.
+          for (const live of draining) {
+            const id = live.instance.instanceId;
+            const next = configMap[id];
+            if (next && !rebuild.has(id) && catalogOnly(live.entry, next)) continue;
+            draining.delete(live);
+            live.markRetired();
+            removed.push(live);
+          }
+          return [removed, nextEntries] as const;
+        });
+        for (const live of retiredEntries) yield* live.notifyRetired;
+        yield* closeEntries(retiredEntries);
+      }).pipe(Effect.uninterruptible);
 
       const parkedSnapshot = (instanceId: ProviderInstanceId, entry: ProviderInstanceConfig) => {
         const parked = previousSecretsUnreadable.get(instanceId);
@@ -519,6 +703,7 @@ const makeReconcile = <R>(input: {
       const builtEntries = new Map<ProviderInstanceId, LiveEntry>();
       const builtUnavailable = new Map<ProviderInstanceId, ServerProvider>();
       const builtSecretsUnreadable = new Map<ProviderInstanceId, ProviderInstanceConfig>();
+      const failedSecrets = new Map<ProviderInstanceId, InstanceSecrets>();
       let orderChanged = false;
       let presentationChanged = false;
       const previousOrder = [...previousEntries.keys()];
@@ -557,7 +742,7 @@ const makeReconcile = <R>(input: {
         const result = yield* buildEntry({
           driversById,
           blockedReason,
-          parentScope,
+          scopeLifecycle,
           instanceId,
           rawInstanceId,
           entry,
@@ -575,6 +760,7 @@ const makeReconcile = <R>(input: {
               : result.snapshot,
           );
           if (result.secretsUnreadable) builtSecretsUnreadable.set(instanceId, entry);
+          if (result.secrets) failedSecrets.set(instanceId, result.secrets);
         }
       }
 
@@ -603,13 +789,63 @@ const makeReconcile = <R>(input: {
         }) ||
         [...previousUnavailable].some(([id]) => !builtUnavailable.has(id));
 
-      yield* Ref.set(state.entries, builtEntries);
-      yield* Ref.set(state.unavailable, builtUnavailable);
-      yield* Ref.set(state.secretsUnreadable, builtSecretsUnreadable);
-
-      if (entriesChanged || unavailableChanged) {
-        yield* PubSub.publish(state.changes, undefined);
-      }
+      yield* Effect.gen(function* () {
+        // Commit entries, unavailable snapshots, and flags before notifying waiters or closing scopes.
+        const { supersededEntries, retiredEntries } = yield* Ref.modify(state.entries, () => {
+          const supersededList: Array<LiveEntry> = [];
+          const retiredList: Array<LiveEntry> = [];
+          if (scopeLifecycle.isClosed()) {
+            const allClosing = new Set<LiveEntry>([
+              ...previousEntries.values(),
+              ...builtEntries.values(),
+              ...catalogChanges.values(),
+              ...draining,
+            ]);
+            draining.clear();
+            for (const live of allClosing) {
+              live.markRetired();
+              retiredList.push(live);
+            }
+            return [
+              { supersededEntries: supersededList, retiredEntries: retiredList },
+              new Map<ProviderInstanceId, LiveEntry>(),
+            ] as const;
+          }
+          const secretsRotated = (live: LiveEntry) => {
+            const id = live.instance.instanceId;
+            const secrets = builtEntries.get(id)?.secrets ?? failedSecrets.get(id);
+            return secrets !== undefined && !Equal.equals(live.secrets, secrets);
+          };
+          for (const live of catalogChanges.values()) {
+            // A secret can rotate behind the same reference even if driver creation fails.
+            if (!secretsRotated(live) && live.beginDrain(() => draining.delete(live))) {
+              draining.add(live);
+              supersededList.push(live);
+            } else {
+              live.markRetired();
+              retiredList.push(live);
+            }
+          }
+          for (const live of draining) {
+            if (!secretsRotated(live)) continue;
+            draining.delete(live);
+            live.markRetired();
+            retiredList.push(live);
+          }
+          return [
+            { supersededEntries: supersededList, retiredEntries: retiredList },
+            builtEntries,
+          ] as const;
+        });
+        yield* Ref.set(state.unavailable, builtUnavailable);
+        yield* Ref.set(state.secretsUnreadable, builtSecretsUnreadable);
+        for (const live of retiredEntries) yield* live.notifyRetired;
+        for (const live of supersededEntries) yield* live.notifySuperseded;
+        yield* closeEntries(retiredEntries);
+        if (entriesChanged || unavailableChanged) {
+          yield* PubSub.publish(state.changes, undefined);
+        }
+      }).pipe(Effect.uninterruptible);
     });
 };
 
@@ -648,12 +884,36 @@ export const makeProviderInstanceRegistry = Effect.fn(
   const changes = yield* PubSub.unbounded<void>();
   yield* Effect.addFinalizer(() => PubSub.shutdown(changes));
 
+  let parentClosed = false;
+  const activeCloseScopes = new Set<Effect.Effect<void>>();
+  const scopeLifecycle: RegistryScopeLifecycle = {
+    isClosed: () => parentClosed,
+    track: (closeScope) => {
+      if (parentClosed) return false;
+      activeCloseScopes.add(closeScope);
+      return true;
+    },
+    untrack: (closeScope) => {
+      activeCloseScopes.delete(closeScope);
+    },
+  };
+  // Close every live or in-flight draining scope through the same single-flight latch on teardown.
+  yield* Scope.addFinalizer(
+    parentScope,
+    Effect.suspend(() => {
+      parentClosed = true;
+      return Effect.forEach([...activeCloseScopes].reverse(), (close) => close, {
+        discard: true,
+      });
+    }),
+  );
+
   const state: RegistryState = { entries, unavailable, secretsUnreadable, changes };
   const reconcileWithR = makeReconcile({
     state,
     driversById,
     blockedReason: input.blockedReason ?? (() => undefined),
-    parentScope,
+    scopeLifecycle,
   });
   const configMapRef = yield* Ref.make(input.configMap);
   const semaphore = yield* Semaphore.make(1);

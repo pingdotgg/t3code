@@ -8,6 +8,7 @@ import {
   type BotWatchdogLogAction,
   type BotWatchdogLogEntry,
   type BotRouterInboxItemKind,
+  type BotRouterInboxWatchdogPayload,
   type BotWatchdogSnapshot,
   BotWatchdogTargetKind,
   type BotWatchdogTargetSnapshot,
@@ -866,6 +867,7 @@ const make = Effect.gen(function* () {
     readonly summary: string;
     readonly detail?: string | null;
     readonly dedupeKey: string;
+    readonly watchdog?: BotRouterInboxWatchdogPayload;
   }) {
     if (Option.isNone(laneService)) return;
     yield* laneService.value
@@ -876,6 +878,7 @@ const make = Effect.gen(function* () {
         summary: input.summary,
         detail: input.detail ?? null,
         dedupeKey: input.dedupeKey,
+        ...(input.watchdog === undefined ? {} : { watchdog: input.watchdog }),
       })
       .pipe(Effect.ignore);
   });
@@ -957,6 +960,12 @@ const make = Effect.gen(function* () {
       summary: reason,
       detail: fingerprint,
       dedupeKey: `${String(state.threadId)}\0watchdog_circuit_open\0${fingerprint}`,
+      watchdog: {
+        faultKind: state.faultKind,
+        recoveryCount: NonNegativeInt.make(state.recoveryCount),
+        maxRecoveryAttempts: NonNegativeInt.make(MAX_RECOVERY_ATTEMPTS),
+        fingerprint,
+      },
     });
     yield* persistState();
   });
@@ -1522,6 +1531,11 @@ const make = Effect.gen(function* () {
         summary: state.confirmationReason,
         detail: fingerprint,
         dedupeKey: `${runKey}\0watchdog_confirmation`,
+        watchdog: {
+          faultKind: "restart_orphan",
+          withheldReason: state.confirmationReason,
+          fingerprint,
+        },
       });
       return;
     }
@@ -2034,6 +2048,11 @@ const make = Effect.gen(function* () {
             summary: result.summary ?? "Semantic stagnation needs a human decision",
             detail: "Tier-2 semantic stagnation inspection",
             dedupeKey: `${runKey}\0tier2_stagnant`,
+            watchdog: {
+              faultKind: "silent_stall",
+              tier2Stagnant: true,
+              withheldReason: result.summary ?? null,
+            },
           });
           const link = yield* threadRef(shell);
           yield* dispatchAlert({

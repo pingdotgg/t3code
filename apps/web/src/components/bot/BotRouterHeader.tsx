@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { ArrowLeftIcon, BookMarkedIcon } from "lucide-react";
+import { ArrowLeftIcon, BookMarkedIcon, PanelRightIcon, SettingsIcon } from "lucide-react";
 import type { RefObject } from "react";
 
 import { cn } from "../../lib/utils";
@@ -90,11 +90,24 @@ export function BotRouterHeaderAddon({
 export function BotRouterHeaderTrailing({
   memoryActive = false,
   onOpenMemory,
+  settingsActive = false,
+  onOpenSettings,
+  missionPanelOpen = true,
+  pendingCount = 0,
+  hasDanger = false,
+  onToggleMissionPanel,
 }: {
   readonly memoryActive?: boolean | undefined;
   readonly onOpenMemory: () => void;
+  readonly settingsActive?: boolean | undefined;
+  readonly onOpenSettings?: (() => void) | undefined;
+  readonly missionPanelOpen?: boolean | undefined;
+  readonly pendingCount?: number | undefined;
+  readonly hasDanger?: boolean | undefined;
+  readonly onToggleMissionPanel?: (() => void) | undefined;
 }) {
   const gt = useGT();
+  const collapsedCount = !missionPanelOpen ? pendingCount : 0;
   return (
     <span className="flex min-w-0 shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
       <Button
@@ -110,6 +123,53 @@ export function BotRouterHeaderTrailing({
         <BookMarkedIcon className="size-4" aria-hidden strokeWidth={1.5} />
         <span className="max-sm:sr-only">{gt`Memory & instructions`}</span>
       </Button>
+      {onOpenSettings === undefined ? null : (
+        <Button
+          type="button"
+          variant={settingsActive ? "secondary" : "ghost"}
+          size="icon-sm"
+          aria-pressed={settingsActive}
+          data-bot-details-trigger
+          className="shrink-0 [-webkit-app-region:no-drag]"
+          aria-label={gt`Bot settings`}
+          onClick={onOpenSettings}
+        >
+          <SettingsIcon className="size-4" aria-hidden strokeWidth={1.5} />
+        </Button>
+      )}
+      {onToggleMissionPanel === undefined ? null : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-pressed={missionPanelOpen}
+          aria-expanded={missionPanelOpen}
+          data-bot-details-trigger
+          className="relative shrink-0 [-webkit-app-region:no-drag]"
+          aria-label={gt`Toggle mission panel`}
+          onClick={onToggleMissionPanel}
+        >
+          <PanelRightIcon className="size-4" aria-hidden strokeWidth={1.5} />
+          {collapsedCount > 0 ? (
+            <span
+              aria-hidden
+              className={cn(
+                "pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-3xs leading-none font-semibold tabular-nums ring-1 ring-background",
+                hasDanger
+                  ? "bg-destructive text-destructive-foreground"
+                  : "bg-warning text-background",
+              )}
+            >
+              {collapsedCount > 99 ? "99+" : collapsedCount}
+            </span>
+          ) : !missionPanelOpen && hasDanger ? (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-destructive ring-1 ring-background"
+            />
+          ) : null}
+        </Button>
+      )}
     </span>
   );
 }

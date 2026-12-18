@@ -466,12 +466,36 @@ export function useBotInboxActions({
         scopeRevision: item.delivery.scopeRevision,
       },
     });
-    end(item.id);
     if (result._tag === "Success") {
+      if (canRefreshDelivery) {
+        const refreshResult = await refreshDelivery({
+          environmentId,
+          input: { id: item.delivery.workItemId },
+        });
+        end(item.id);
+        onRefresh();
+        if (refreshResult._tag !== "Success") {
+          if (!isAtomCommandInterrupted(refreshResult)) {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt`Delivery scope confirmed, but refreshing delivery status failed.`,
+                description:
+                  thrownErrorMessage(squashAtomCommandFailure(refreshResult), m) ?? gt`Try again.`,
+              }),
+            );
+          }
+          return;
+        }
+        recordReceipt(item, "confirm_scope");
+        return;
+      }
+      end(item.id);
       recordReceipt(item, "confirm_scope");
       onRefresh();
       return;
     }
+    end(item.id);
     if (!isAtomCommandInterrupted(result)) {
       toastManager.add(
         stackedThreadToast({

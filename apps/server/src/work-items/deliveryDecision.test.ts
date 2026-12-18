@@ -75,15 +75,27 @@ describe("decideDelivery", () => {
     expect(decideDelivery("meituan", scope, { ...evidence, releases }).nextAction).toBe(
       "complete_external",
     );
-    expect(decideDelivery("meituan", { ...scope, changedServices: [] }, evidence).progress).toBe(
-      "needs_confirmation",
-    );
     expect(
       decideDelivery("meituan", scope, {
         ...evidence,
         releases: releases.map((entry) => ({ ...entry, completed: false })),
       }),
     ).toEqual({ progress: "awaiting_release", nextAction: "none" });
+  });
+
+  it("completes a PR-only Meituan delivery only after confirmation and every required PR merges", () => {
+    const prOnlyScope: DeliveryScope = { ...scope, changedServices: [] };
+    expect(
+      decideDelivery("meituan", { ...prOnlyScope, confirmedRevision: null }, evidence),
+    ).toEqual({ progress: "needs_confirmation", nextAction: "none" });
+    expect(decideDelivery("meituan", prOnlyScope, { ...evidence, pullRequests: [] })).toEqual({
+      progress: "awaiting_merge",
+      nextAction: "none",
+    });
+    expect(decideDelivery("meituan", prOnlyScope, evidence, "todo")).toEqual({
+      progress: "delivery_complete",
+      nextAction: "complete_external",
+    });
   });
 
   it("blocks completion for an anomaly and never automatically reopens", () => {

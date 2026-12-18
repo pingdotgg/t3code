@@ -1,10 +1,13 @@
 import {
   BOT_ROUTER_INBOX_KIND_LABELS,
   canDismissBotRouterInboxItem,
+  formatBotInboxSummary,
+  formatDeliveryPullRequestShortRef,
+  formatIssueTrackerLabel,
 } from "@t3tools/client-runtime/bot-inbox";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { BotRouterInboxItem, ProjectId, ThreadId } from "@t3tools/contracts";
-import { part, plural, useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -16,17 +19,27 @@ import { formatMobileCompactAge } from "./bot.logic";
 import type { MobileBotInboxActions, MobileBotSettledReceipt } from "./useMobileBotInboxActions";
 
 const KIND_PILL_CLASS: Readonly<Record<BotRouterInboxItem["kind"], string>> = {
-  watchdog_circuit_open: "bg-danger/20 text-danger-foreground",
-  watchdog_confirmation: "bg-warning/20 text-warning-foreground",
-  lane_attention: "bg-warning/20 text-warning-foreground",
-  approval: "bg-warning/20 text-warning-foreground",
-  user_input: "bg-warning/20 text-warning-foreground",
-  triage_proposal: "bg-secondary text-foreground",
-  delivery_attention: "bg-secondary text-foreground",
-  issue_create_confirm: "bg-secondary text-foreground",
+  watchdog_circuit_open: "bg-danger/15 text-danger-foreground",
+  watchdog_confirmation: "bg-warning/15 text-warning-foreground",
+  lane_attention: "bg-warning/15 text-warning-foreground",
+  approval: "bg-warning/15 text-warning-foreground",
+  user_input: "bg-primary/15 text-primary",
+  triage_proposal: "bg-subtle text-foreground-muted",
+  delivery_attention: "bg-primary/15 text-primary",
+  issue_create_confirm: "bg-subtle text-foreground-muted",
   milestone_ready: "bg-subtle text-foreground-muted",
   mention: "bg-subtle text-foreground-muted",
 };
+
+function kindPillClass(item: BotRouterInboxItem): string {
+  if (
+    item.kind === "delivery_attention" &&
+    (item.delivery?.reason === "delivery_exception" || item.delivery?.reason === "sync_error")
+  ) {
+    return "bg-danger/15 text-danger-foreground";
+  }
+  return KIND_PILL_CLASS[item.kind];
+}
 
 function ActionMoreButton(props: {
   readonly disabled: boolean;
@@ -106,26 +119,26 @@ export function BotInboxCard({
     canDismissBotRouterInboxItem(item) &&
     item.kind !== "milestone_ready" &&
     item.kind !== "mention";
-  const awaitingPlanBody =
-    delivery?.reason === "awaiting_plan"
-      ? delivery.activeMcmThreadId !== undefined
-        ? gt`An MCM plan session is running for #${{ issueId: delivery.issueId }}; open the session or skip release to finish.`
-        : gt`All required pull requests for #${{ issueId: delivery.issueId }} are merged; ${plural(
-            { count: delivery.changedServices },
-            {
-              one: part`create an MCM plan for ${{ count: delivery.changedServices }} changed service`,
-              other: part`create an MCM plan for ${{ count: delivery.changedServices }} changed services`,
-            },
-          )} or skip release to finish.`
-      : null;
-  const summaryBody =
-    item.kind === "triage_proposal" && triage !== undefined
-      ? triage.problemSummary
-      : item.kind === "approval"
-        ? [approval?.appName, approval?.reason, item.summary].filter(Boolean).join(" · ")
-        : item.kind === "user_input"
-          ? (userInput?.questions[0]?.question ?? item.summary)
-          : (awaitingPlanBody ?? item.summary);
+  const summaryBody = formatBotInboxSummary(item, m).trim();
+  const issueCreate = item.kind === "issue_create_confirm" ? item.issueCreate : undefined;
+  const issueCreateTracker =
+    issueCreate === undefined ? null : formatIssueTrackerLabel(issueCreate.tracker);
+  const deliveryPullRequests = delivery?.pullRequests ?? [];
+  const deliveryServices = delivery?.services ?? [];
+  const hiddenPullRequests =
+    delivery === undefined
+      ? 0
+      : Math.max(0, delivery.requiredPullRequests - deliveryPullRequests.length);
+  const hiddenServices =
+    delivery === undefined ? 0 : Math.max(0, delivery.changedServices - deliveryServices.length);
+  const showDeliveryMeta =
+    item.kind === "delivery_attention" &&
+    delivery !== undefined &&
+    (deliveryPullRequests.length > 0 ||
+      deliveryServices.length > 0 ||
+      hiddenPullRequests > 0 ||
+      hiddenServices > 0 ||
+      (delivery.provider === "meituan" && delivery.changedServices === 0));
   const commandPreview = approval === undefined ? null : (approval.prompt ?? item.detail ?? null);
   const question = userInput?.questions[0];
   const quickOptions =
@@ -251,13 +264,22 @@ export function BotInboxCard({
         disabled={primary.disabled}
         onPress={primary.run}
       />
-    ) : item.kind === "lane_attention" && item.targetThreadId !== null ? (
-      <Button
-        label={gt`Open thread`}
-        tone="primary"
-        disabled={anyBusy}
-        onPress={() => onOpenThread(item.targetThreadId!)}
-      />
+    ) : item.kind === "lane_attention" ? (
+      laneNotice && item.laneThreadId !== null ? (
+        <Button
+          label={gt`Open supervision`}
+          tone="primary"
+          disabled={anyBusy}
+          onPress={() => onOpenThread(item.laneThreadId!)}
+        />
+      ) : item.targetThreadId !== null ? (
+        <Button
+          label={gt`Open thread`}
+          tone="primary"
+          disabled={anyBusy}
+          onPress={() => onOpenThread(item.targetThreadId!)}
+        />
+      ) : null
     ) : null;
 
   const secondaryButton =
@@ -354,12 +376,12 @@ export function BotInboxCard({
   const age = formatMobileCompactAge(item.createdAt);
 
   return (
-    <View className="gap-2 rounded-2xl border border-border/70 bg-card p-3">
+    <View className="gap-2 border-b border-border/60 py-3.5">
       <View className="flex-row items-center gap-2">
         <Text
           className={cn(
             "shrink-0 rounded-full px-2 py-0.5 text-2xs font-t3-medium",
-            KIND_PILL_CLASS[item.kind],
+            kindPillClass(item),
           )}
           numberOfLines={1}
         >
@@ -384,14 +406,102 @@ export function BotInboxCard({
               <Text className="font-mono font-t3-medium text-foreground">{triage.displayKey}</Text>
               {" · "}
             </>
-          ) : delivery !== undefined ? (
-            <>
-              <Text className="font-mono font-t3-medium text-foreground">#{delivery.issueId}</Text>
-              {" · "}
-            </>
           ) : null}
           {summaryBody}
         </Text>
+      ) : null}
+
+      {showDeliveryMeta && delivery !== undefined ? (
+        <View className="flex-row flex-wrap items-center gap-1.5">
+          {deliveryPullRequests.map((pr) => (
+            <Text
+              key={pr.url}
+              className={cn(
+                "rounded-full px-2 py-0.5 text-2xs font-t3-medium",
+                pr.merged ? "bg-primary/15 text-primary" : "bg-subtle text-foreground-muted",
+              )}
+              numberOfLines={1}
+            >
+              {formatDeliveryPullRequestShortRef(pr.url)} ·{" "}
+              {pr.merged ? gt`Merged` : gt`Awaiting merge`}
+            </Text>
+          ))}
+          {hiddenPullRequests > 0 ? (
+            <Text
+              className="rounded-full bg-subtle px-2 py-0.5 text-2xs font-t3-medium text-foreground-muted"
+              numberOfLines={1}
+            >
+              {gt`+${{ count: hiddenPullRequests }}`}
+            </Text>
+          ) : null}
+          {deliveryServices.map((service) => (
+            <Text
+              key={`${service.appkey}/${service.target}`}
+              className={cn(
+                "rounded-full px-2 py-0.5 text-2xs font-t3-medium",
+                service.released ? "bg-primary/15 text-primary" : "bg-subtle text-foreground-muted",
+              )}
+              numberOfLines={1}
+            >
+              {service.appkey} · {service.target} ·{" "}
+              {service.released ? gt`Released` : gt`Awaiting release`}
+            </Text>
+          ))}
+          {hiddenServices > 0 ? (
+            <Text
+              className="rounded-full bg-subtle px-2 py-0.5 text-2xs font-t3-medium text-foreground-muted"
+              numberOfLines={1}
+            >
+              {gt`+${{ count: hiddenServices }}`}
+            </Text>
+          ) : null}
+          {delivery.provider === "meituan" && delivery.changedServices === 0 ? (
+            <Text
+              className="rounded-full bg-subtle px-2 py-0.5 text-2xs text-foreground-muted"
+              numberOfLines={1}
+            >
+              {gt`No MCM services (PR-only)`}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      {issueCreate !== undefined ? (
+        <View className="gap-1 rounded-lg bg-subtle px-3 py-2">
+          <View className="flex-row flex-wrap items-center gap-1.5">
+            {issueCreateTracker !== null ? (
+              <Text className="rounded-full bg-card px-2 py-0.5 text-2xs font-t3-medium text-foreground">
+                {issueCreateTracker}
+              </Text>
+            ) : null}
+            {issueCreate.projectTitle !== undefined ? (
+              <Text
+                data-privacy="project"
+                className="rounded-full bg-card px-2 py-0.5 text-2xs text-foreground-muted"
+                numberOfLines={1}
+              >
+                {issueCreate.projectTitle}
+              </Text>
+            ) : null}
+            {issueCreate.scope !== undefined && issueCreate.scope.trim() !== "" ? (
+              <Text
+                className="rounded-full bg-card px-2 py-0.5 text-2xs text-foreground-muted"
+                numberOfLines={1}
+              >
+                {issueCreate.scope}
+              </Text>
+            ) : null}
+          </View>
+          {issueCreate.body !== undefined && issueCreate.body.trim() !== "" ? (
+            <Text
+              data-privacy="message"
+              className="text-xs leading-normal text-foreground-muted"
+              numberOfLines={2}
+            >
+              {issueCreate.body.trim()}
+            </Text>
+          ) : null}
+        </View>
       ) : null}
 
       {commandPreview !== null && commandPreview.trim() !== "" ? (
@@ -400,6 +510,12 @@ export function BotInboxCard({
             {commandPreview}
           </Text>
         </View>
+      ) : null}
+
+      {approval !== undefined && approval.responseCapability !== "live" ? (
+        <Text className="text-xs leading-normal text-warning-foreground">
+          {gt`This request can no longer be approved here. Open the thread to continue.`}
+        </Text>
       ) : null}
 
       {item.kind === "user_input" && userInput !== undefined ? (
@@ -428,7 +544,11 @@ export function BotInboxCard({
                 </Pressable>
               ))}
             </View>
-          ) : null}
+          ) : (
+            <Text className="text-xs leading-normal text-foreground-muted">
+              {gt`Reply in the original thread to answer.`}
+            </Text>
+          )}
         </View>
       ) : null}
 

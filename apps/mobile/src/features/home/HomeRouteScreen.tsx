@@ -46,6 +46,7 @@ import {
 import {
   buildHomeProjectScopes,
   resolveHomeProjectFilterSelection,
+  shouldBatchThreadUpdates,
   sortHomeProjectScopes,
 } from "./homeThreadList";
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
@@ -83,9 +84,6 @@ export function HomeRouteScreen() {
   // From the query, not its setters, which the native search bar and recents bypass. Results
   // read live rows, so the held list is off screen and catches up meanwhile.
   const searching = searchQuery.trim().length > 0;
-  useThreadListOnScreen(
-    visible && !searching && (!layout.usesSplitView || Boolean(nativePrimaryColumn)),
-  );
   const threads = useLaunchingThreads(
     useAtomValueWhileVisible(
       searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
@@ -216,6 +214,14 @@ export function HomeRouteScreen() {
         projectGroupingMode,
       }),
     [projectScopes, visibleProjects, selectedProjectKeys, projectGroupingMode],
+  );
+  useThreadListOnScreen(
+    visible &&
+      !searching &&
+      (!layout.usesSplitView || Boolean(nativePrimaryColumn)) &&
+      shouldBatchThreadUpdates(
+        selectedProjectScopes.length ? selectedProjectScopes : projectScopes,
+      ),
   );
   const permittedProjectEnvironments = useEnvironmentsWithScope(
     environments,

@@ -9,6 +9,7 @@ import {
   Smartphone,
   PictureInPicture2Icon,
   MessagesSquare,
+  XIcon,
 } from "lucide-react";
 import { useUiTranslation } from "../hooks/useUiTranslation";
 
@@ -300,6 +301,7 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { filterNonBotProjects } from "../lib/bot";
 import { BotPetIcon } from "./bot/BotPetIcon";
+import { BOT_MISSION_CHAT_COLUMN_CLASS, BOT_MISSION_SIDEBAR_CLASS } from "./bot/botMissionLayout";
 import { BotEmptyWelcome } from "./bot/BotEmptyWelcome";
 import { DraftBotSupervisionToggle } from "./bot/DraftBotSupervisionToggle";
 import { useNavigateToMainApp } from "./sidebar/mainAppLocation";
@@ -417,7 +419,7 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { BotDetailsPanel, type BotDetailsPanelRuntime } from "./bot/BotDetailsPanel";
-import { BotMissionDetailsCard, type BotMissionDetailsState } from "./bot/BotMissionDetailsCard";
+import { BotMissionSidebar, type BotMissionDetailsState } from "./bot/BotMissionDetailsCard";
 import { BotQueueDock } from "./bot/BotQueueDock";
 import { resolveBotDetailsVisibility } from "./bot/botDetailsItems";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
@@ -3636,6 +3638,20 @@ export default function ChatView(props: ChatViewProps) {
     },
   });
 
+  // The narrow `/bot` mission overlay covers the thread; Escape dismisses it like a sheet.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a window keydown listener in step with the narrow /bot mission overlay while it is open
+  useEffect(() => {
+    if (botMissionDetails === undefined || !botMissionDetails.open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (typeof window === "undefined" || !window.matchMedia("(max-width: 767px)").matches) return;
+      event.preventDefault();
+      botMissionDetails.onOpenChange(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [botMissionDetails]);
+
   // A focused desktop browser page forwards these chords as menu actions. The page is in the
   // main window, so they are the main chat's.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to desktop bridge menu actions that toggle or close the right panel
@@ -4091,10 +4107,6 @@ export default function ChatView(props: ChatViewProps) {
   const openBotDetailsPanelStable = useStableCallback(() => {
     setBotDetailsPanelOpenStable(true);
   });
-  const closePopoverAfterBotHandoffStable = useStableCallback(() => {
-    if (threadPanelPresentation !== "popover" || !activeThreadRef) return;
-    useRightPanelStore.getState().setThreadPanelOpen(activeThreadRef, "popover", false);
-  });
   const botPanelHostsBackgroundWork =
     (botPage || isActiveBot) &&
     inlineDetailsPanelOpen &&
@@ -4405,7 +4417,7 @@ export default function ChatView(props: ChatViewProps) {
               : ("default" as const),
         }
       : null;
-  const showBotHeaderPanelControls = botMissionDetails !== undefined || !hideLegacyBotChrome;
+  const showBotHeaderPanelControls = botMissionDetails === undefined && !hideLegacyBotChrome;
   // The Bot page keeps only the thread-details and split-panel toggles in the header.
   const botHeaderPanelControls = (
     <PanelLayoutControls
@@ -4460,7 +4472,9 @@ export default function ChatView(props: ChatViewProps) {
       {!rightPanelControlsInPanel && !embedded ? panelLayoutControls : null}
       <div
         className={cn(
-          "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
+          botMissionDetails !== undefined
+            ? BOT_MISSION_CHAT_COLUMN_CLASS
+            : "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
           (botPage || isActiveBot) &&
             "[--thread-details-panel-width:var(--bot-details-panel-width)]",
           rightPanelMaximized ? "w-0 flex-none" : "flex-1",
@@ -4490,6 +4504,7 @@ export default function ChatView(props: ChatViewProps) {
                   )
                 : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-2 pl-(--workspace-gutter-start) pr-3",
               COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+              botMissionDetails !== undefined && "col-span-2",
             )}
           >
             {botPage ? (
@@ -5242,20 +5257,7 @@ export default function ChatView(props: ChatViewProps) {
                   />
                 )}
 
-                {botMissionDetails !== undefined ? (
-                  <BotMissionDetailsCard
-                    anchor={threadPanelPopoverAnchorRef}
-                    handle={threadPanelPopoverHandle}
-                    environmentId={detailsEnvironmentId}
-                    threadId={detailsThreadId}
-                    details={botMissionDetails}
-                    onHandoffStarted={
-                      threadPanelPresentation === "popover"
-                        ? closePopoverAfterBotHandoffStable
-                        : undefined
-                    }
-                  />
-                ) : hideLegacyBotChrome ? null : botPage || isActiveBot ? (
+                {hideLegacyBotChrome ? null : botPage || isActiveBot ? (
                   <BotDetailsPanel
                     anchor={threadPanelPopoverAnchorRef}
                     handle={threadPanelPopoverHandle}
@@ -5367,6 +5369,38 @@ export default function ChatView(props: ChatViewProps) {
             )}
           </ThreadFindCanvas>
         </div>
+
+        {botMissionDetails !== undefined && botMissionDetails.open ? (
+          <aside
+            data-bot-mission-sidebar
+            aria-label={gt`Mission panel`}
+            className={BOT_MISSION_SIDEBAR_CLASS}
+          >
+            <div className="flex shrink-0 justify-end p-2 md:hidden">
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`Close mission panel`}
+                onClick={() => botMissionDetails.onOpenChange(false)}
+              >
+                <XIcon className="size-4" aria-hidden strokeWidth={1.5} />
+              </Button>
+            </div>
+            <BotMissionSidebar
+              environmentId={detailsEnvironmentId}
+              details={botMissionDetails}
+              onHandoffStarted={() => {
+                if (
+                  typeof window !== "undefined" &&
+                  window.matchMedia("(max-width: 767px)").matches
+                ) {
+                  botMissionDetails.onOpenChange(false);
+                }
+              }}
+            />
+          </aside>
+        ) : null}
 
         {embedded || botPage ? null : (
           <ChatTerminalDrawers
