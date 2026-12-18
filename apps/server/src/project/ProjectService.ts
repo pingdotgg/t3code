@@ -608,11 +608,10 @@ export const make = Effect.gen(function* () {
     input.defaultThreadEnvMode === undefined &&
     input.autoPull === undefined
       ? Effect.void
-      : serverSettings.getSettings.pipe(
-          // A patch replaces the project's whole entry, so its other overrides are carried over.
-          Effect.flatMap(({ projectSettingsOverrides }) => {
+      : serverSettings
+          .updateProjectSettingsOverrides(projectId, (current) => {
             const entry = {
-              ...projectSettingsOverrides[projectId],
+              ...current,
               ...(input.scripts === undefined ? {} : { defaultProjectScripts: input.scripts }),
               ...(input.defaultModelSelection == null
                 ? {}
@@ -625,20 +624,19 @@ export const make = Effect.gen(function* () {
             // A cleared project default inherits the machine's setting again.
             if (input.defaultModelSelection === null) delete entry.defaultModelSelection;
             if (input.defaultThreadEnvMode === null) delete entry.defaultThreadEnvMode;
-            return serverSettings.updateSettings({
-              projectSettingsOverrides: { [projectId]: entry },
-            });
-          }),
-          Effect.asVoid,
-          Effect.mapError(
-            (cause) =>
-              new ProjectOperationError({
-                operation: "dispatch-project-command",
-                projectId,
-                cause,
-              }),
-          ),
-        );
+            return entry;
+          })
+          .pipe(
+            Effect.asVoid,
+            Effect.mapError(
+              (cause) =>
+                new ProjectOperationError({
+                  operation: "dispatch-project-command",
+                  projectId,
+                  cause,
+                }),
+            ),
+          );
 
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
