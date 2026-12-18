@@ -1,4 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
+import { composerSkillLiteralRanges } from "@t3tools/shared/composerContextReferences";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 /**
@@ -11,7 +12,7 @@ export function hasClaudeSkillMention(text: string): boolean {
   return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
 }
 
-export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
+export type ClaudeSkillTarget = Pick<ServerProviderSkill, "userInvocationOnly">;
 
 export interface ClaudeSkillDispatch {
   /** The whole prompt with mentions as `/name`, or `undefined` when the mention opens it. */
@@ -20,34 +21,78 @@ export interface ClaudeSkillDispatch {
   readonly commandText: string;
 }
 
-export function planClaudeSkillDispatch(
+function claudeSkillMentions(
   prompt: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
-  /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
-): ClaudeSkillDispatch | undefined {
-  const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
+) {
+  const text = prompt.slice(mentionsFrom);
+  if (!hasClaudeSkillMention(text)) return [];
+  const literals = composerSkillLiteralRanges(text);
+  let index = 0;
+  return [...text.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
     const name = match[2] ?? "";
     const skill = skills.get(name);
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);
-    if (!skill || start < mentionsFrom) return [];
-    return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
+    if (!skill) return [];
+    while (index < literals.length && literals[index]!.end <= start) index++;
+    if (start >= (literals[index]?.start ?? Infinity)) return [];
+    return [
+      {
+        name,
+        skill,
+        start: mentionsFrom + start,
+        end: mentionsFrom + match.index + match[0].length,
+      },
+    ];
   });
+}
+
+function manualSkillNotice(name: string) {
+  return `Ask the user to send $${name} in a separate new turn. Do not invoke it or read its files.`;
+}
+
+export function claudeSkillSteerText(
+  prompt: string,
+  skills: ReadonlyMap<string, ClaudeSkillTarget>,
+) {
+  const instructions = new Map<string, string>();
+  for (const { name, skill } of claudeSkillMentions(prompt, skills)) {
+    instructions.set(
+      name,
+      skill.userInvocationOnly
+        ? manualSkillNotice(name)
+        : `For $${name}, use the Skill tool with skill ${JSON.stringify(name)}.`,
+    );
+  }
+  if (instructions.size === 0) return prompt;
+  return `Follow these instructions for this message within current permissions. Use each listed tool invocation once, unless the user explicitly requests another invocation. If unavailable, tell the user.\n${[...instructions.values()].join("\n")}\n\n${prompt}`;
+}
+
+export function planClaudeSkillDispatch(
+  prompt: string,
+  skills: ReadonlyMap<string, ClaudeSkillTarget>,
+  mentionsFrom = 0,
+): ClaudeSkillDispatch | undefined {
+  const mentions = claudeSkillMentions(prompt, skills, mentionsFrom);
   const last = mentions.at(-1);
   if (!last) {
     return undefined;
   }
 
-  // Only the final skill gets native expansion. Earlier user-only skills need
-  // a fallback to their raw file because Claude's Skill tool refuses them.
   const annotated = new Set([last.name]);
   let promptWithInlineSlashes = "";
   let cursor = 0;
   for (const mention of mentions) {
-    promptWithInlineSlashes += `${prompt.slice(cursor, mention.start)}/${mention.name}`;
-    if (mention.skill.userInvocationOnly === true && !annotated.has(mention.name)) {
-      promptWithInlineSlashes += ` [The user invoked this skill. Follow the instructions at: ${mention.skill.path}]`;
-      annotated.add(mention.name);
+    promptWithInlineSlashes += prompt.slice(cursor, mention.start);
+    if (mention.skill.userInvocationOnly && mention.name !== last.name) {
+      promptWithInlineSlashes += prompt.slice(mention.start, mention.end);
+      if (!annotated.has(mention.name)) {
+        promptWithInlineSlashes += ` [${manualSkillNotice(mention.name)}]`;
+        annotated.add(mention.name);
+      }
+    } else {
+      promptWithInlineSlashes += `/${mention.name}`;
     }
     cursor = mention.end;
   }
