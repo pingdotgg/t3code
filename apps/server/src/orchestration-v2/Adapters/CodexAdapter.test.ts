@@ -1341,9 +1341,17 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const { controller, thread } = yield* openCodexHarness({
         scenario: "managed-full-access",
         client: {
-          onRequest: (method, params, _controller, defaultHandle) => {
+          onRequest: (method, params, controller, defaultHandle) => {
             if (method === "configRequirements/read") {
-              return Effect.succeed({ requirements: { allowedApprovalPolicies: allowed } });
+              return Effect.gen(function* () {
+                // A goal turn that runs meanwhile must not become the user's turn.
+                const goalTurn = { threadId: "fake-codex-thread-1", turnId: "goal-turn" };
+                yield* controller.emitGoalUpdated({ ...goalTurn, status: "active" });
+                yield* controller.emitTurnStarted(goalTurn);
+                yield* controller.completeTurn({ ...goalTurn, status: "interrupted" });
+                yield* controller.emitGoalUpdated({ ...goalTurn, status: "paused" });
+                return { requirements: { allowedApprovalPolicies: allowed } };
+              });
             }
             const sent = (params as { readonly approvalPolicy?: unknown } | undefined)
               ?.approvalPolicy;

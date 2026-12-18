@@ -820,41 +820,6 @@ const isProviderAdapterRuntimeRequestResponseError = Schema.is(
   ProviderAdapter.ProviderAdapterRuntimeRequestResponseError,
 );
 
-// `never` also rejects browser and app access prompts before the client sees them.
-const CODEX_FULL_ACCESS_APPROVAL_POLICY = {
-  granular: {
-    mcp_elicitations: true,
-    request_permissions: false,
-    rules: false,
-    sandbox_approval: false,
-    skill_approval: false,
-  },
-} as const satisfies CodexSchema.V2TurnStartParams__AskForApproval;
-
-/**
- * The approval policy Full access runs with under Codex's managed `allowed_approval_policies`,
- * which Codex matches exactly. Undefined when every allowed policy would drop browser and app
- * prompts (`never`) or is meant for Supervised (`untrusted`).
- */
-function codexFullAccessApprovalPolicy(
-  allowed:
-    | ReadonlyArray<CodexSchema.V2ConfigRequirementsReadResponse__AskForApproval>
-    | null
-    | undefined,
-): CodexSchema.V2TurnStartParams__AskForApproval | undefined {
-  if (allowed == null) return CODEX_FULL_ACCESS_APPROVAL_POLICY;
-  const granular = allowed
-    .filter((policy) => typeof policy === "object")
-    .filter((policy) => policy.granular.mcp_elicitations);
-  const allowsOwnPolicy = granular.some(
-    ({ granular: asks }) =>
-      !asks.rules && !asks.sandbox_approval && !asks.skill_approval && !asks.request_permissions,
-  );
-  return allowsOwnPolicy
-    ? CODEX_FULL_ACCESS_APPROVAL_POLICY
-    : (granular[0] ?? allowed.find((policy) => policy === "on-request"));
-}
-
 function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   readonly approvalPolicy: CodexSchema.V2TurnStartParams__AskForApproval;
   readonly approvalsReviewer: CodexSchema.V2TurnStartParams__ApprovalsReviewer;
@@ -887,13 +852,36 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
       };
     case "full-access":
       return {
-        approvalPolicy: CODEX_FULL_ACCESS_APPROVAL_POLICY,
+        // `never` also rejects browser and app access prompts before the client sees them.
+        approvalPolicy: {
+          granular: {
+            mcp_elicitations: true,
+            request_permissions: false,
+            rules: false,
+            sandbox_approval: false,
+            skill_approval: false,
+          },
+        },
         approvalsReviewer: "user",
         sandboxPolicy: {
           type: "dangerFullAccess",
         },
       };
   }
+}
+
+/**
+ * Codex accepts only an exact match from a managed `allowed_approval_policies`. Picks one that
+ * still lets browser and app prompts through, which `never` does not.
+ */
+function codexManagedFullAccessApprovalPolicy(
+  response: CodexSchema.V2ConfigRequirementsReadResponse,
+) {
+  const allowed = response.requirements?.allowedApprovalPolicies;
+  return (
+    allowed?.find((policy) => typeof policy === "object" && policy.granular.mcp_elicitations) ??
+    allowed?.find((policy) => policy === "on-request")
+  );
 }
 
 const codexTurnPermissions = Effect.fnUntraced(function* (
@@ -2641,17 +2629,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
             ),
             withAppServerDeadline("config/read"),
-          );
-        const managedFullAccessApprovalPolicy = client
-          .request("configRequirements/read", undefined)
-          .pipe(
-            Effect.map((response) =>
-              codexFullAccessApprovalPolicy(response.requirements?.allowedApprovalPolicies),
-            ),
-            Effect.catch(() =>
-              Effect.logDebug("Codex config requirements read failed.").pipe(Effect.as(undefined)),
-            ),
-            withAppServerDeadline("configRequirements/read"),
           );
         const now = yield* DateTime.now;
         const session = providerSession({
@@ -7068,15 +7045,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             // T3's Full access policy is granular, under which Codex still asks before commands it
             // deems dangerous. Managed-network asks enforce the user's allowlist, so they still ask.
-            // So do all asks when managed requirements force a wider policy: they can come from an
-            // admin's `prompt` rule, which T3's own policy makes Codex reject.
             if (
               context.input.runtimePolicy.runtimeMode === "full-access" &&
               context.input.runtimePolicy.approvalPolicy === undefined &&
               context.input.runtimePolicy.sandboxPolicy === undefined &&
               payload.networkApprovalContext == null &&
-              (payload.proposedNetworkPolicyAmendments ?? []).length === 0 &&
-              (yield* managedFullAccessApprovalPolicy) === CODEX_FULL_ACCESS_APPROVAL_POLICY
+              (payload.proposedNetworkPolicyAmendments ?? []).length === 0
             ) {
               return {
                 decision: "accept",
@@ -9136,7 +9110,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           (effect, threadId) => withRetryDeadline(effect, threadId),
         );
 
-        const startNativeTurn = Effect.fn("CodexAdapter.startNativeTurn")(
+        const requestNativeTurn = Effect.fn("CodexAdapter.requestNativeTurn")(
           function* (
             turnInput: ProviderAdapter.ProviderAdapterTurnInput,
             codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
@@ -9191,37 +9165,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             pendingTurn.hasPrompt = input.length > 0;
             pendingTurn.startSent = true;
             const turnTrigger = pendingTurn.hasPrompt ? codexTurnTrigger(turnInput) : undefined;
-            const requestParams = {
-              ...turnStartParams,
-              input,
-              ...(turnTrigger === undefined ? {} : { turnTrigger }),
-              // Retries and continuations resend no prompt, so they carry no steers to confirm.
-              ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
-                ? {}
-                : { clientUserMessageId: turnInput.message.messageId }),
-            };
-            const { runtimeMode, approvalPolicy: policyOverride } = turnInput.runtimePolicy;
-            const started = yield* client.request("turn/start", requestParams).pipe(
-              Effect.catchTags({
-                // Codex checks managed requirements before it starts the turn.
-                CodexAppServerRequestError: (cause) =>
-                  runtimeMode === "full-access" &&
-                  policyOverride === undefined &&
-                  cause.errorMessage.includes("invalid value for `approval_policy`")
-                    ? Effect.flatMap(managedFullAccessApprovalPolicy, (approvalPolicy) =>
-                        approvalPolicy === undefined ||
-                        approvalPolicy === CODEX_FULL_ACCESS_APPROVAL_POLICY
-                          ? Effect.fail(cause)
-                          : client.request("turn/start", { ...requestParams, approvalPolicy }),
-                      )
-                    : Effect.fail(cause),
-              }),
-              withAppServerDeadline("turn/start"),
-              (request) =>
+            const started = yield* client
+              .request("turn/start", {
+                ...turnStartParams,
+                input,
+                ...(turnTrigger === undefined ? {} : { turnTrigger }),
+                // Retries and continuations resend no prompt, so they carry no steers to confirm.
+                ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
+                  ? {}
+                  : { clientUserMessageId: turnInput.message.messageId }),
+              })
+              .pipe(withAppServerDeadline("turn/start"), (request) =>
                 continuation === undefined
                   ? request
                   : Effect.raceFirst(request, Deferred.await(continuation.unloaded)),
-            );
+              );
             const previousTurn =
               previousTurns.get(started.turn.id) ??
               (yield* Ref.get(activeTurns)).get(started.turn.id);
@@ -9262,6 +9220,35 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
             ),
         );
+
+        const startNativeTurn = (...args: Parameters<typeof requestNativeTurn>) => {
+          const [turnInput, ...rest] = args;
+          const { runtimePolicy } = turnInput;
+          return requestNativeTurn(...args).pipe(
+            Effect.catchTags({
+              CodexAppServerRequestError: (cause) =>
+                runtimePolicy.runtimeMode === "full-access" &&
+                runtimePolicy.approvalPolicy === undefined &&
+                cause.errorMessage.includes("invalid value for `approval_policy`")
+                  ? client.request("configRequirements/read", undefined).pipe(
+                      withAppServerDeadline("configRequirements/read"),
+                      Effect.map(codexManagedFullAccessApprovalPolicy),
+                      Effect.orElseSucceed(() => undefined),
+                      Effect.flatMap((approvalPolicy) =>
+                        approvalPolicy === undefined
+                          ? Effect.fail(cause)
+                          : // As an explicit policy, it also keeps Full access from accepting
+                            // command asks, which can now come from an admin's `prompt` rule.
+                            requestNativeTurn(
+                              { ...turnInput, runtimePolicy: { ...runtimePolicy, approvalPolicy } },
+                              ...rest,
+                            ),
+                      ),
+                    )
+                  : Effect.fail(cause),
+            }),
+          );
+        };
 
         /** Starts a turn and then activates its paused goal; Stop cancels activation. */
         const activateGoal = Effect.fnUntraced(function* (
