@@ -262,7 +262,13 @@ function withOfflineMachine(
 
 it("moves an automatic draft off the preferred machine when it goes offline", async () => {
   const { a, b, draftId, input, store } = setup();
-  const preferred = { ...input, loadBalancingSettings: { loadBalancingWeights: { [a]: 100 } } };
+  const preferred = {
+    ...input,
+    loadBalancingSettings: {
+      loadBalancingWeights: { [a]: 100 },
+      loadBalancingSlotScope: "all" as const,
+    },
+  };
   await using screen = await render(<Harness input={preferred} />);
   expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
   await screen.rerender(<Harness input={withOfflineMachine(preferred, a)} />);
@@ -649,7 +655,10 @@ it("keeps a remote base the user picked when Auto balance moves the draft to ano
     <Harness
       input={{
         ...input,
-        loadBalancingSettings: { loadBalancingWeights: { [b]: 100 } },
+        loadBalancingSettings: {
+          loadBalancingWeights: { [b]: 100 },
+          loadBalancingSlotScope: "all",
+        },
         draftThread: store.getDraftSession(draftId),
       }}
     />,

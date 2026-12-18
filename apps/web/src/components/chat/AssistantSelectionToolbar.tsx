@@ -1,24 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   MessageId,
   type AssistantCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import {
-  BookmarkIcon,
-  HistoryIcon,
-  KeyboardIcon,
-  MessagesSquareIcon,
-  PencilIcon,
-  QuoteIcon,
-  SquarePenIcon,
-  StarIcon,
-  Trash2Icon,
-  Volume2Icon,
-} from "lucide-react";
+import { BookmarkIcon, CheckIcon, PenLineIcon, QuoteIcon, StarIcon, XIcon } from "lucide-react";
 import {
   use,
   useEffect,
@@ -26,7 +14,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -48,40 +35,31 @@ import {
   resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
 import {
+  completeSelectionQuery,
   findSelectionQuote,
+  matchSelectionQuotes,
   normalizeSelectionBookmark,
-  normalizeSelectionShortcut,
   recordSelectionQuote,
-  removeSelectionQuote,
-  resolveSelectionTrigger,
   SELECTION_BOOKMARK_MAX_LENGTH,
-  SELECTION_SHORTCUT_MAX_LENGTH,
-  selectionTriggerTaken,
+  SELECTION_QUOTE_VISIBLE_MATCHES,
+  selectionQuoteCitationKey,
+  selectionQuoteLabel,
+  SELECTION_QUOTE_ATTACHMENT_EVENT,
   setSelectionQuoteBookmark,
   setSelectionQuoteComment,
-  setSelectionQuoteShortcut,
   toggleSelectionQuoteFavorite,
   useSelectionQuoteStore,
-  type SelectionActionPreferences,
-  type SelectionQuoteEntry,
-  type SelectionTriggerMatch,
+  type SelectionQuoteAttachment,
+  type SelectionQuoteMatch,
 } from "~/lib/selectionQuotes";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
 import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 
-type SelectionPanel =
-  | { readonly type: "recent" }
-  | {
-      readonly type: "quoteText";
-      readonly mode: "store" | "once";
-      readonly citation: AssistantCitation;
-    }
-  | { readonly type: "shortcut"; readonly citation: AssistantCitation }
-  | { readonly type: "bookmark"; readonly citation: AssistantCitation }
-  | { readonly type: "action"; readonly action: "cite" | "ask" };
+type BookmarkEditorState = { readonly citation: AssistantCitation; readonly value: string };
 
 export function AssistantSelectionToolbar({
   viewport,
@@ -89,43 +67,67 @@ export function AssistantSelectionToolbar({
   threadRef,
   onCite,
   getShortcutContext,
-  onAskInSideChat,
-  readFromHere,
+  onSendCitation,
+  onSideChatCitation,
+  onSendSideChatCitation,
+  onQuoteImage,
 }: {
   viewport: HTMLElement | null;
   isWorking: boolean;
   threadRef: ScopedThreadRef;
   onCite?: (citation: AssistantCitation, sourceAnchor?: AssistantCitationSourceAnchor) => boolean;
   getShortcutContext?: ((target?: EventTarget | null) => ShortcutMatchContext) | undefined;
-  /** Starts a side chat whose unsent draft cites the selection; false keeps the selection. */
-  onAskInSideChat?: (citation: AssistantCitation) => boolean;
-  /** Reads a reply aloud from the start of the selection. */
-  readFromHere?: {
-    readonly canRead: (messageId: MessageId) => boolean;
-    readonly read: (messageId: MessageId, node: Node, offset: number) => void;
-  };
+  /** Cites, then sends the composer turn (Alt). Ctrl stays with the composer's steer/queue. */
+  onSendCitation?: (
+    citation: AssistantCitation,
+    sourceAnchor?: AssistantCitationSourceAnchor,
+  ) => boolean;
+  /** Opens a side chat whose unsent draft cites the selection (Shift). */
+  onSideChatCitation?: (citation: AssistantCitation) => boolean;
+  /** Sends the citation in a side chat right away (Alt+Shift). */
+  onSendSideChatCitation?: (citation: AssistantCitation) => boolean;
+  /** Puts a quoted image into the composer as a draft attachment, so its edit tools apply. */
+  onQuoteImage?: (image: { readonly name: string; readonly url: string }) => void;
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
+    attachment?: { readonly name: string; readonly url: string };
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
       "bounds" | "selection" | "anchorLeft"
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
-  const [panel, setPanel] = useState<SelectionPanel | null>(null);
+  const [query, setQuery] = useState("");
+  const [highlighted, setHighlighted] = useState(0);
+  const [bookmarkEditor, setBookmarkEditor] = useState<BookmarkEditorState | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
   const citeButtonRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
-  const triggerBufferRef = useRef("");
-  const triggerSelectionKeyRef = useRef<string | null>(null);
+  const selectionKeyRef = useRef<string | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const gt = useGT();
   const view = useOwnerWindow();
   const portalContainer = usePortalContainer();
-  const { entries, preferences, setEntries, setPreferences } = useSelectionQuoteStore();
+  const { entries, setEntries } = useSelectionQuoteStore();
+  const matches = matchSelectionQuotes(entries, query);
+  const listOpen = query.trim().length > 0;
+  const activeMatch = listOpen ? (matches[highlighted] ?? null) : null;
+  const bookmarks = entries.filter((entry) => entry.bookmark);
+  const speech = useTextFieldSpeech({
+    environmentId: threadRef.environmentId,
+    ownerKey: selection ? selectionQuoteCitationKey(selection.citation) : "selection-quote",
+    text: query,
+    textareaRef: fieldRef,
+    onTextChange: (text) => {
+      setQuery(text);
+      setHighlighted(0);
+    },
+  });
+
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const toolbar = toolbarRef.current;
     if (!toolbar || event.isComposing || event.defaultPrevented) return;
@@ -192,9 +194,9 @@ export function AssistantSelectionToolbar({
     if (!viewport) return;
     const clear = () => {
       setSelection(null);
-      setPanel(null);
-      triggerBufferRef.current = "";
-      triggerSelectionKeyRef.current = null;
+      setQuery("");
+      setHighlighted(0);
+      setBookmarkEditor(null);
     };
     const update = () => {
       const nativeSelection = view.getSelection();
@@ -256,6 +258,14 @@ export function AssistantSelectionToolbar({
         clear();
         return;
       }
+      // A new selection starts a new query; the same selection updated (scroll, typing) keeps it.
+      const selectionKey = `${messageId}:${captured.selector.start}:${captured.selector.end}:${captured.selector.text.length}`;
+      if (selectionKeyRef.current !== selectionKey) {
+        selectionKeyRef.current = selectionKey;
+        setQuery("");
+        setHighlighted(0);
+        setBookmarkEditor(null);
+      }
       setSelection({
         sourceAnchor: { source: captured.source, range: captured.range, viewport },
         citation: {
@@ -293,960 +303,411 @@ export function AssistantSelectionToolbar({
     };
   }, [hiddenThread, threadRef, view, viewport]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for quote buttons on images and files, which open the menu without a text selection
+  useEffect(() => {
+    if (!viewport) return;
+    const onQuoteAttachment = (event: Event) => {
+      const detail = (event as CustomEvent<SelectionQuoteAttachment>).detail;
+      const messageSource = detail.element.closest<HTMLElement>("[data-assistant-citation-source]");
+      const messageId = messageSource?.dataset.assistantCitationSource;
+      if (!messageSource || !messageId || !viewport.contains(messageSource)) return;
+      const kind = messageSource.dataset.assistantCitationSourceKind;
+      const name = detail.name.trim() || "attachment";
+      const range = view.document.createRange();
+      range.selectNode(detail.element);
+      selectionKeyRef.current = null;
+      setQuery("");
+      setHighlighted(0);
+      setBookmarkEditor(null);
+      setSelection({
+        sourceAnchor: { source: messageSource, range, viewport },
+        citation: {
+          version: 1,
+          ...threadRef,
+          messageId: MessageId.make(messageId),
+          text: name,
+          start: 0,
+          end: name.length,
+          prefix: "",
+          suffix: "",
+          ...(kind === "user" || kind === "error" ? { sourceKind: kind } : {}),
+        },
+        ...(detail.url ? { attachment: { name, url: detail.url } } : {}),
+        placement: {
+          bounds: viewport.getBoundingClientRect(),
+          selection: detail.element.getBoundingClientRect(),
+          anchorLeft: messageSource.getBoundingClientRect().left,
+        },
+      });
+    };
+    view.document.addEventListener(SELECTION_QUOTE_ATTACHMENT_EVENT, onQuoteAttachment);
+    return () =>
+      view.document.removeEventListener(SELECTION_QUOTE_ATTACHMENT_EVENT, onQuoteAttachment);
+  }, [threadRef, view, viewport]);
+
   const dismiss = () => {
     actionsRef.current?.cancel();
     setSelection(null);
-    setPanel(null);
+    setQuery("");
+    setHighlighted(0);
+    setBookmarkEditor(null);
   };
-  const recordUse = (citation: AssistantCitation) =>
-    setEntries(recordSelectionQuote(entries, citation, Date.now()));
-  const clearNativeSelection = () => {
-    view.getSelection()?.removeAllRanges();
-    dismiss();
-  };
-  const citeCitation = (citation: AssistantCitation, anchor?: AssistantCitationSourceAnchor) => {
-    if (citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) return false;
-    return onCite?.(citation, anchor) ?? false;
-  };
-  const citeCurrent = () => {
-    const current = selection;
-    if (!current || !citeCitation(current.citation, current.sourceAnchor)) return false;
-    recordUse(current.citation);
-    clearNativeSelection();
-    return true;
-  };
-  const askCitation = (citation: AssistantCitation, record: boolean) => {
-    if (citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) return false;
-    if (!onAskInSideChat?.(citation)) return false;
-    if (record) recordUse(citation);
-    clearNativeSelection();
-    return true;
-  };
-  const askCurrent = () => (selection ? askCitation(selection.citation, true) : false);
-  const insertEntry = (entry: SelectionQuoteEntry) => {
-    const anchor = findAssistantCitationSourceAnchor(view.document, entry.citation) ?? undefined;
-    if (onCite) {
-      if (!citeCitation(entry.citation, anchor)) return;
-    } else if (!askCitation(entry.citation, true)) {
-      return;
-    }
-    recordUse(entry.citation);
-    clearNativeSelection();
-  };
-  const sendEntryToSideChat = (entry: SelectionQuoteEntry) => {
-    if (!askCitation(entry.citation, true) && onCite) insertEntry(entry);
-  };
-  const openQuoteText = (mode: "store" | "once", citation: AssistantCitation) =>
-    setPanel({ type: "quoteText", mode, citation });
-
-  const fireTrigger = useEffectEvent((match: SelectionTriggerMatch) => {
-    if (match.kind === "quote") insertEntry(match.entry);
-    else if (match.kind === "cite") citeCurrent();
-    else askCurrent();
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- typed shortcuts act only while this selection's toolbar is shown and no editor owns the keys
-  useEffect(() => {
-    if (!selection || panel) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key.length !== 1 ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.isComposing
-      ) {
-        return;
-      }
-      const target = event.target as Node | null;
-      const element = target instanceof Element ? target : null;
-      if (element?.closest("input, textarea, select")) return;
-      const inToolbar = target !== null && (toolbarRef.current?.contains(target) ?? false);
-      if (inToolbar && element?.closest("[contenteditable]")) return;
-      // Space still activates a focused toolbar button; every other printable key is a shortcut candidate.
-      if (event.key === " " && element?.closest("button")) return;
-      // Swallow the keystroke even when the composer kept focus through the mouse selection:
-      // typed shortcuts must not leak into the draft before they match. Clicking into the
-      // composer dismisses the toolbar, after which typing flows normally again.
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.repeat) return;
-      const selectionKey = JSON.stringify([
-        selection.citation.messageId,
-        selection.citation.start,
-        selection.citation.end,
-        selection.citation.text,
-      ]);
-      if (triggerSelectionKeyRef.current !== selectionKey) {
-        triggerSelectionKeyRef.current = selectionKey;
-        triggerBufferRef.current = "";
-      }
-      triggerBufferRef.current = (triggerBufferRef.current + event.key).slice(-32);
-      const match = resolveSelectionTrigger(triggerBufferRef.current, entries, preferences);
-      if (!match) return;
-      triggerBufferRef.current = "";
-      fireTrigger(match);
-    };
-    // Window capture runs before the composer's own keydown handling, so a matched
-    // shortcut never leaks its letters into the draft.
-    view.addEventListener("keydown", onKeyDown, true);
-    return () => view.removeEventListener("keydown", onKeyDown, true);
-  }, [entries, panel, preferences, selection, view]);
 
   if (!selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
-  const currentEntry = findSelectionQuote(entries, selection.citation);
-  const { messageId } = selection.citation;
-  const readable = readFromHere?.canRead(messageId) === true;
-  const read = () => {
-    const { range } = selection.sourceAnchor;
-    readFromHere?.read(messageId, range.startContainer, range.startOffset);
+  const targetCitation = activeMatch?.entry.citation ?? selection.citation;
+  const targetEntry = findSelectionQuote(entries, targetCitation);
+  const citeDisabled = tooLong && !activeMatch;
+
+  const citeWithModifiers = (modifiers: {
+    readonly altKey: boolean;
+    readonly shiftKey: boolean;
+  }) => {
+    const alt = modifiers.altKey;
+    const shift = modifiers.shiftKey;
+    const citation = activeMatch
+      ? activeMatch.entry.citation
+      : withAssistantCitationComment(selection.citation, query);
+    if (citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) return;
+    const anchor = activeMatch
+      ? (findAssistantCitationSourceAnchor(view.document, citation) ?? undefined)
+      : selection.attachment
+        ? undefined
+        : selection.sourceAnchor;
+    // The image goes into the composer draft first so its edit tools apply to it.
+    if (!shift && selection.attachment && onQuoteImage) {
+      onQuoteImage(selection.attachment);
+    }
+    const done =
+      alt && shift
+        ? (onSendSideChatCitation?.(citation) ?? false)
+        : shift
+          ? (onSideChatCitation?.(citation) ?? false)
+          : alt
+            ? (onSendCitation?.(citation, anchor) ?? false)
+            : (onCite?.(citation, anchor) ?? false);
+    if (!done) return;
+    setEntries(recordSelectionQuote(entries, citation, Date.now()));
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
-  if (!onCite && !onAskInSideChat && !readable) return null;
 
-  const citeLabel = preferences.citeLabel || gt`Cite`;
-  const askLabel = preferences.askLabel || gt`Ask in side chat`;
+  const complete = () => {
+    const completed = completeSelectionQuery(query, matches);
+    if (completed !== null) {
+      setQuery(completed);
+      setHighlighted(0);
+    } else if (matches.length > 1) {
+      setHighlighted((index) => (index + 1) % matches.length);
+    }
+  };
+
+  const change = () => {
+    if (!activeMatch) return;
+    setEntries(setSelectionQuoteComment(entries, activeMatch.entry.citation, query, Date.now()));
+  };
+
   const toggleFavorite = () =>
-    setEntries(toggleSelectionQuoteFavorite(entries, selection.citation, Date.now()));
+    setEntries(toggleSelectionQuoteFavorite(entries, targetCitation, Date.now()));
 
-  // Closing an editor unmounts its focused field; returning focus to the toolbar row keeps
-  // the selection (and its typed shortcuts) alive instead of dismissing it.
-  const closePanel = () => {
-    setPanel(null);
-    requestAnimationFrame(() =>
-      toolbarRef.current
-        ?.querySelector<HTMLButtonElement>("button:enabled")
-        ?.focus({ preventScroll: true }),
-    );
+  const openBookmarkEditor = () =>
+    setBookmarkEditor({ citation: targetCitation, value: targetEntry?.bookmark ?? "" });
+  const saveBookmark = () => {
+    if (!bookmarkEditor) return;
+    const bookmark = normalizeSelectionBookmark(bookmarkEditor.value);
+    if (!bookmark) return;
+    setEntries(setSelectionQuoteBookmark(entries, bookmarkEditor.citation, bookmark, Date.now()));
+    setBookmarkEditor(null);
   };
-
-  const submitQuoteText = (text: string) => {
-    if (!panel || panel.type !== "quoteText") return;
-    if (panel.mode === "store") {
-      setEntries(setSelectionQuoteComment(entries, panel.citation, text, Date.now()));
-      closePanel();
-      return;
-    }
-    const citation = withAssistantCitationComment(panel.citation, text);
-    if (!askCitation(citation, false) && onCite) {
-      if (
-        citeCitation(
-          citation,
-          findAssistantCitationSourceAnchor(view.document, citation) ?? undefined,
-        )
-      ) {
-        clearNativeSelection();
-      }
-    }
+  const removeBookmark = () => {
+    if (!bookmarkEditor) return;
+    setEntries(setSelectionQuoteBookmark(entries, bookmarkEditor.citation, undefined, Date.now()));
+    setBookmarkEditor(null);
   };
-
-  const panelNode = panel ? (
-    panel.type === "recent" ? (
-      <RecentQuotesPanel
-        entries={entries}
-        onToggleFavorite={(entry) =>
-          setEntries(toggleSelectionQuoteFavorite(entries, entry.citation, Date.now()))
-        }
-        onRemove={(entry) => setEntries(removeSelectionQuote(entries, entry.id))}
-        onInsert={insertEntry}
-        onSendToSideChat={sendEntryToSideChat}
-        onEditOnce={(entry) => openQuoteText("once", entry.citation)}
-        onEditStored={(entry) => openQuoteText("store", entry.citation)}
-        onEditShortcut={(entry) => setPanel({ type: "shortcut", citation: entry.citation })}
-        onClose={closePanel}
-      />
-    ) : panel.type === "quoteText" ? (
-      <PanelShell
-        label={panel.mode === "store" ? gt`Edit saved quote text` : gt`Edit just this citation`}
-        onClose={closePanel}
-      >
-        <QuoteTextEditor
-          key={`${panel.mode}:${panel.citation.messageId}:${panel.citation.start}`}
-          mode={panel.mode}
-          initialComment={panel.citation.comment ?? ""}
-          onCancel={closePanel}
-          onSubmit={submitQuoteText}
-        />
-      </PanelShell>
-    ) : panel.type === "shortcut" ? (
-      <PanelShell label={gt`Typed shortcut`} onClose={closePanel}>
-        <ShortcutEditor
-          key={`shortcut:${panel.citation.messageId}:${panel.citation.start}`}
-          initial={findSelectionQuote(entries, panel.citation)?.shortcut ?? ""}
-          isTaken={(trigger) =>
-            selectionTriggerTaken(trigger, entries, preferences, {
-              entryId: findSelectionQuote(entries, panel.citation)?.id,
-            })
-          }
-          onSave={(trigger) => {
-            setEntries(setSelectionQuoteShortcut(entries, panel.citation, trigger, Date.now()));
-            closePanel();
-          }}
-          {...(findSelectionQuote(entries, panel.citation)?.shortcut
-            ? {
-                onRemove: () => {
-                  setEntries(
-                    setSelectionQuoteShortcut(entries, panel.citation, undefined, Date.now()),
-                  );
-                  closePanel();
-                },
-              }
-            : {})}
-          onCancel={closePanel}
-        />
-      </PanelShell>
-    ) : panel.type === "bookmark" ? (
-      <PanelShell label={gt`Bookmark symbol`} onClose={closePanel}>
-        <BookmarkEditor
-          key={`bookmark:${panel.citation.messageId}:${panel.citation.start}`}
-          initial={findSelectionQuote(entries, panel.citation)?.bookmark ?? ""}
-          onSave={(bookmark) => {
-            setEntries(setSelectionQuoteBookmark(entries, panel.citation, bookmark, Date.now()));
-            closePanel();
-          }}
-          {...(findSelectionQuote(entries, panel.citation)?.bookmark
-            ? {
-                onRemove: () => {
-                  setEntries(
-                    setSelectionQuoteBookmark(entries, panel.citation, undefined, Date.now()),
-                  );
-                  closePanel();
-                },
-              }
-            : {})}
-          onCancel={closePanel}
-        />
-      </PanelShell>
-    ) : (
-      <PanelShell label={gt`Edit button`} onClose={closePanel}>
-        <ActionEditor
-          key={`action:${panel.action}`}
-          action={panel.action}
-          preferences={preferences}
-          defaultLabel={panel.action === "cite" ? gt`Cite` : gt`Ask in side chat`}
-          isTaken={(trigger) =>
-            selectionTriggerTaken(trigger, entries, preferences, { action: panel.action })
-          }
-          onSave={(label, shortcut) => {
-            setPreferences({
-              citeLabel: panel.action === "cite" ? label : preferences.citeLabel,
-              askLabel: panel.action === "ask" ? label : preferences.askLabel,
-              ...(preferences.citeShortcut && !(panel.action === "cite" && !shortcut)
-                ? { citeShortcut: preferences.citeShortcut }
-                : {}),
-              ...(preferences.askShortcut && !(panel.action === "ask" && !shortcut)
-                ? { askShortcut: preferences.askShortcut }
-                : {}),
-              ...(shortcut && panel.action === "cite" ? { citeShortcut: shortcut } : {}),
-              ...(shortcut && panel.action === "ask" ? { askShortcut: shortcut } : {}),
-            });
-            closePanel();
-          }}
-          {...((panel.action === "cite" ? preferences.citeShortcut : preferences.askShortcut)
-            ? {
-                onRemoveShortcut: () => {
-                  setPreferences({
-                    citeLabel: preferences.citeLabel,
-                    askLabel: preferences.askLabel,
-                    ...(panel.action === "cite"
-                      ? preferences.askShortcut
-                        ? { askShortcut: preferences.askShortcut }
-                        : {}
-                      : preferences.citeShortcut
-                        ? { citeShortcut: preferences.citeShortcut }
-                        : {}),
-                  });
-                  closePanel();
-                },
-              }
-            : {})}
-          onCancel={closePanel}
-        />
-      </PanelShell>
-    )
-  ) : null;
 
   return createPortal(
     <div
       ref={toolbarRef}
       role="toolbar"
       aria-label={gt`Selection actions`}
-      className="fixed z-50 flex max-w-[calc(100vw-1rem)] flex-col rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      className="fixed z-50 flex max-w-[calc(100vw-1rem)] flex-col gap-1 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          if (panel) setPanel(null);
-          else dismiss();
-        }
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        if (bookmarkEditor) setBookmarkEditor(null);
+        else dismiss();
       }}
     >
-      <div className="flex flex-wrap items-center gap-0.5">
-        {onCite ? (
-          <>
-            <Button
-              ref={citeButtonRef}
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={tooLong}
-              data-assistant-cite-action={
-                hiddenThread ? undefined : tooLong ? "disabled" : "enabled"
-              }
-              aria-label={
-                tooLong
-                  ? gt`Selection is too long to cite`
-                  : gt`Cite selection in composer. Shift-click edits just this citation. Control-click sends it to a side chat.`
-              }
-              title={gt`Shift+click: edit just this citation · Ctrl+click: send to side chat`}
-              onClick={(event) => {
-                if (event.shiftKey) {
-                  openQuoteText("once", selection.citation);
-                } else if (event.ctrlKey || event.metaKey) {
-                  if (!askCurrent()) citeCurrent();
-                } else {
-                  citeCurrent();
-                }
-              }}
-            >
-              <QuoteIcon aria-hidden="true" />
-              {tooLong ? gt`Shorten selection` : citeLabel}
-            </Button>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt`Edit Cite button label and shortcut`}
-              title={gt`Edit this button's label and typed shortcut`}
-              onClick={() => setPanel({ type: "action", action: "cite" })}
-            >
-              <PencilIcon aria-hidden="true" />
-            </Button>
-          </>
-        ) : null}
-        {onAskInSideChat ? (
-          <>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={tooLong}
-              aria-label={gt`Ask in side chat about the selection. Shift-click edits just this citation.`}
-              title={gt`Shift+click: edit just this citation, then its Save sends it to the side chat`}
-              onClick={(event) => {
-                if (event.shiftKey) openQuoteText("once", selection.citation);
-                else askCurrent();
-              }}
-            >
-              <MessagesSquareIcon aria-hidden="true" />
-              {askLabel}
-            </Button>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt`Edit Ask in side chat button label and shortcut`}
-              title={gt`Edit this button's label and typed shortcut`}
-              onClick={() => setPanel({ type: "action", action: "ask" })}
-            >
-              <PencilIcon aria-hidden="true" />
-            </Button>
-          </>
-        ) : null}
-        {readable ? (
-          <Button type="button" size="sm" variant="ghost" onClick={read}>
-            <Volume2Icon aria-hidden="true" />
-            {gt`Read from here`}
-          </Button>
-        ) : null}
+      <textarea
+        ref={fieldRef}
+        autoFocus
+        rows={1}
+        value={query}
+        aria-label={gt`Quote text or search saved quotes`}
+        aria-description={gt`Enter cites; Alt sends; Shift opens a side chat; Alt+Shift sends the side chat. Tab completes.`}
+        placeholder={gt`Quote, or type to search saved quotes...`}
+        onChange={(event) => {
+          setQuery(event.currentTarget.value);
+          setHighlighted(0);
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          // Until something is typed, Ctrl/Cmd+C copies what was selected in the chat, not the
+          // empty field; afterwards it copies the field like any text input.
+          if (
+            (event.ctrlKey || event.metaKey) &&
+            !event.altKey &&
+            !event.shiftKey &&
+            event.key.toLowerCase() === "c" &&
+            query === ""
+          ) {
+            const copied = view.getSelection()?.toString() ?? "";
+            if (copied) {
+              event.preventDefault();
+              void navigator.clipboard?.writeText(copied).catch(() => {});
+              return;
+            }
+          }
+          if (event.key === "Tab") {
+            event.preventDefault();
+            complete();
+          } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            if (matches.length === 0) return;
+            event.preventDefault();
+            const step = event.key === "ArrowDown" ? 1 : -1;
+            setHighlighted((index) => (index + step + matches.length) % matches.length);
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            citeWithModifiers(event);
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            if (bookmarkEditor) setBookmarkEditor(null);
+            else dismiss();
+          }
+        }}
+        className="field-sizing-content block max-h-40 min-h-8 w-full resize-none rounded-md bg-transparent px-1.5 py-1 text-sm outline-none placeholder:text-muted-foreground"
+      />
+      {bookmarks.length > 0 ? (
+        <div
+          aria-label={gt`Bookmarks`}
+          className="flex flex-wrap items-center gap-0.5 border-t border-border pt-1"
+        >
+          {bookmarks.map((entry) => {
+            const label = selectionQuoteLabel(entry);
+            const match = matchSelectionQuotes([entry], query)[0];
+            return (
+              <Button
+                key={entry.id}
+                type="button"
+                size="xs"
+                variant="ghost"
+                title={gt`Use bookmarked quote: ${{ label }}`}
+                onClick={() => {
+                  setQuery(label);
+                  setHighlighted(0);
+                }}
+              >
+                <span aria-hidden="true">{entry.bookmark}</span>
+                <HighlightedLabel label={label} ranges={match?.ranges ?? []} />
+              </Button>
+            );
+          })}
+        </div>
+      ) : null}
+      {listOpen ? (
+        matches.length > 0 ? (
+          <ul
+            aria-label={gt`Matching quotes`}
+            className="overflow-y-auto rounded-md border border-border/60"
+            style={{ maxHeight: SELECTION_QUOTE_VISIBLE_MATCHES * 32 }}
+          >
+            {matches.map((match, index) => {
+              const label = selectionQuoteLabel(match.entry);
+              const kind = citationSourceKindLabel(match.entry.citation);
+              return (
+                <li key={match.entry.id}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-current={index === highlighted}
+                    className="h-8 w-full min-w-0 justify-start"
+                    onClick={() => citeWithModifiers({ altKey: false, shiftKey: false })}
+                    onPointerEnter={() => setHighlighted(index)}
+                  >
+                    <HighlightedLabel label={label} ranges={match.ranges} />
+                    {kind !== "Assistant" ? (
+                      <span className="shrink-0 rounded-full border border-border px-1 text-3xs">
+                        {kind}
+                      </span>
+                    ) : null}
+                    {match.entry.bookmark ? (
+                      <span className="shrink-0" aria-hidden="true">
+                        {match.entry.bookmark}
+                      </span>
+                    ) : null}
+                    {match.entry.favorite ? (
+                      <StarIcon aria-hidden="true" className="size-3 shrink-0 fill-current" />
+                    ) : null}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="px-1.5 py-1 text-xs text-muted-foreground">
+            <T>No saved quote matches.</T>
+          </p>
+        )
+      ) : null}
+      <div className="flex flex-wrap items-center gap-0.5 border-t border-border pt-1">
+        <TextFieldSpeechControls speech={speech} />
+        <Button
+          ref={citeButtonRef}
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={citeDisabled}
+          data-assistant-cite-action={
+            hiddenThread ? undefined : citeDisabled ? "disabled" : "enabled"
+          }
+          aria-label={
+            tooLong && !activeMatch
+              ? gt`Selection is too long to cite`
+              : gt`Cite. Enter cites, Alt sends, Shift opens a side chat, Alt+Shift sends the side chat.`
+          }
+          title={gt`Cite · Enter: add to composer · Alt: send · Shift: side chat · Alt+Shift: send side chat`}
+          onClick={(event) => citeWithModifiers(event)}
+        >
+          <QuoteIcon aria-hidden="true" />
+          {tooLong && !activeMatch ? gt`Shorten selection` : gt`Cite`}
+        </Button>
         <Button
           type="button"
           size="sm"
           variant="ghost"
-          disabled={tooLong}
-          aria-pressed={currentEntry?.favorite ?? false}
-          aria-label={gt`Favorite this quote to keep it at the top of recent quotes`}
-          title={gt`Favorite: pin this quote to the top of the recent list`}
+          disabled={!activeMatch}
+          aria-label={gt`Change the highlighted saved quote's text`}
+          title={gt`Change: save the typed text on the highlighted quote or bookmark`}
+          onClick={change}
+        >
+          <PenLineIcon aria-hidden="true" />
+          {gt`Change`}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-pressed={targetEntry?.favorite ?? false}
+          aria-label={gt`Favorite this quote to keep it at the top`}
+          title={gt`Favorite: keep this quote at the top of the list`}
           onClick={toggleFavorite}
         >
           <StarIcon
             aria-hidden="true"
-            className={currentEntry?.favorite ? "fill-current" : undefined}
+            className={targetEntry?.favorite ? "fill-current" : undefined}
           />
-          {currentEntry?.favorite ? gt`Favorited` : gt`Favorite`}
+          {gt`Favorite`}
         </Button>
         <Button
           type="button"
           size="sm"
           variant="ghost"
-          disabled={tooLong}
-          aria-label={gt`Give this quote a typed shortcut`}
-          title={gt`Shortcut: while text is selected, typing the shortcut adds this quote to the composer`}
-          onClick={() => setPanel({ type: "shortcut", citation: selection.citation })}
-        >
-          <KeyboardIcon aria-hidden="true" />
-          {currentEntry?.shortcut ?? gt`Shortcut`}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={tooLong}
+          aria-pressed={targetEntry?.bookmark !== undefined}
           aria-label={gt`Bookmark this quote with a symbol`}
-          title={gt`Bookmark: save a symbol shown next to this quote in the selection row`}
-          onClick={() => setPanel({ type: "bookmark", citation: selection.citation })}
+          title={gt`Bookmark: mark this quote with a symbol shown in the bar`}
+          onClick={openBookmarkEditor}
         >
-          {currentEntry?.bookmark ? (
-            <span aria-hidden="true">{currentEntry.bookmark}</span>
-          ) : (
-            <BookmarkIcon aria-hidden="true" />
-          )}
+          <BookmarkIcon
+            aria-hidden="true"
+            className={targetEntry?.bookmark ? "fill-current" : undefined}
+          />
           {gt`Bookmark`}
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={tooLong}
-          aria-label={gt`Edit this quote's saved text`}
-          title={gt`Edit saved quote text. Saving keeps the new text and does not add a quote.`}
-          onClick={() => openQuoteText("store", selection.citation)}
-        >
-          <SquarePenIcon aria-hidden="true" />
-          {gt`Edit text`}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          aria-expanded={panel?.type === "recent"}
-          aria-label={gt`Recent quotes`}
-          title={gt`Last 10 used quotes. Click adds to the composer, Shift+click edits just that citation, Ctrl+click sends it to a side chat.`}
-          onClick={() => setPanel(panel?.type === "recent" ? null : { type: "recent" })}
-        >
-          <HistoryIcon aria-hidden="true" />
-          {entries.length > 0
-            ? gt`Recent quotes (${{ count: entries.length }})`
-            : gt`Recent quotes`}
+        <Button type="button" size="sm" variant="ghost" onClick={dismiss}>
+          <XIcon aria-hidden="true" />
+          {gt`Cancel`}
         </Button>
       </div>
-      {panelNode}
+      {bookmarkEditor ? (
+        <div role="group" aria-label={gt`Bookmark symbol`} className="border-t border-border pt-1">
+          <input
+            autoFocus
+            value={bookmarkEditor.value}
+            maxLength={SELECTION_BOOKMARK_MAX_LENGTH}
+            aria-label={gt`Bookmark symbol`}
+            placeholder={gt`e.g. ★`}
+            onChange={(event) =>
+              setBookmarkEditor({ ...bookmarkEditor, value: event.currentTarget.value })
+            }
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                saveBookmark();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setBookmarkEditor(null);
+              }
+            }}
+            className="mt-1 block w-full rounded-md border border-border bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
+          />
+          <p className="pt-1 text-xs text-muted-foreground">
+            <T>The symbol shows in the bar above the list whenever this quote has one.</T>
+          </p>
+          <div className="mt-1 flex items-center justify-end gap-2">
+            {targetEntry?.bookmark ? (
+              <Button
+                type="button"
+                variant="destructive-outline"
+                size="xs"
+                className="me-auto"
+                onClick={removeBookmark}
+              >
+                <T>Remove bookmark</T>
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => setBookmarkEditor(null)}
+            >
+              <T>Cancel</T>
+            </Button>
+            <Button type="button" size="xs" onClick={saveBookmark}>
+              <CheckIcon aria-hidden="true" />
+              <T>Save</T>
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </div>,
     portalContainer ?? document.body,
   );
 }
 
-function PanelShell({
+function HighlightedLabel({
   label,
-  onClose,
-  children,
+  ranges,
 }: {
   label: string;
-  onClose: () => void;
-  children: ReactNode;
+  ranges: SelectionQuoteMatch["ranges"];
 }) {
-  return (
-    <div
-      role="group"
-      aria-label={label}
-      className="mt-1 w-[min(24rem,calc(100vw-2rem))] border-t border-border pt-2"
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          event.stopPropagation();
-          onClose();
-        }
-      }}
-    >
-      {children}
-    </div>
-  );
-}
-
-function RecentQuotesPanel({
-  entries,
-  onToggleFavorite,
-  onRemove,
-  onInsert,
-  onSendToSideChat,
-  onEditOnce,
-  onEditStored,
-  onEditShortcut,
-  onClose,
-}: {
-  entries: ReadonlyArray<SelectionQuoteEntry>;
-  onToggleFavorite: (entry: SelectionQuoteEntry) => void;
-  onRemove: (entry: SelectionQuoteEntry) => void;
-  onInsert: (entry: SelectionQuoteEntry) => void;
-  onSendToSideChat: (entry: SelectionQuoteEntry) => void;
-  onEditOnce: (entry: SelectionQuoteEntry) => void;
-  onEditStored: (entry: SelectionQuoteEntry) => void;
-  onEditShortcut: (entry: SelectionQuoteEntry) => void;
-  onClose: () => void;
-}) {
-  const gt = useGT();
-  return (
-    <PanelShell label={gt`Recent quotes`} onClose={onClose}>
-      <p className="px-1 pb-1 text-xs text-muted-foreground">
-        <T>
-          Click adds a quote to the composer. Shift+click edits just that citation. Ctrl+click sends
-          it to a side chat.
-        </T>
-      </p>
-      {entries.length === 0 ? (
-        <p className="px-1 py-2 text-sm text-muted-foreground">
-          <T>No quotes yet. Cite a selection to start the list.</T>
-        </p>
-      ) : (
-        <ul className="max-h-64 overflow-y-auto">
-          {entries.map((entry) => {
-            const preview = (entry.citation.comment?.trim() || entry.citation.text)
-              .replace(/\s+/g, " ")
-              .trim();
-            const kindLabel = citationSourceKindLabel(entry.citation);
-            return (
-              <li key={entry.id} className="flex items-center gap-0.5 px-0.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="min-w-0 flex-1 justify-start"
-                  aria-label={gt`Add quote to composer: ${{ preview }}`}
-                  title={gt`Click: add to composer · Shift+click: edit just this citation · Ctrl+click: send to side chat`}
-                  onClick={(event) => {
-                    if (event.shiftKey) onEditOnce(entry);
-                    else if (event.ctrlKey || event.metaKey) onSendToSideChat(entry);
-                    else onInsert(entry);
-                  }}
-                >
-                  <span className="min-w-0 truncate">{preview}</span>
-                  {kindLabel !== "Assistant" ? (
-                    <span className="shrink-0 rounded-full border border-border px-1 text-3xs">
-                      {kindLabel}
-                    </span>
-                  ) : null}
-                  {entry.bookmark ? (
-                    <span className="shrink-0" aria-hidden="true">
-                      {entry.bookmark}
-                    </span>
-                  ) : null}
-                  {entry.shortcut ? (
-                    <kbd className="shrink-0 rounded border border-border px-1 font-mono text-3xs">
-                      {entry.shortcut}
-                    </kbd>
-                  ) : null}
-                </Button>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-pressed={entry.favorite}
-                  aria-label={gt`Favorite quote: ${{ preview }}`}
-                  title={gt`Favorite: keep this quote at the top of the list`}
-                  onClick={() => onToggleFavorite(entry)}
-                >
-                  <StarIcon
-                    aria-hidden="true"
-                    className={entry.favorite ? "fill-current" : undefined}
-                  />
-                </Button>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={gt`Edit saved text for quote: ${{ preview }}`}
-                  title={gt`Edit saved quote text. Saving keeps the new text and does not add a quote.`}
-                  onClick={() => onEditStored(entry)}
-                >
-                  <SquarePenIcon aria-hidden="true" />
-                </Button>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={gt`Shortcut for quote: ${{ preview }}`}
-                  title={gt`Shortcut: type it while text is selected to add this quote`}
-                  onClick={() => onEditShortcut(entry)}
-                >
-                  <KeyboardIcon aria-hidden="true" />
-                </Button>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={gt`Remove quote: ${{ preview }}`}
-                  title={gt`Remove this quote from the recent list`}
-                  onClick={() => onRemove(entry)}
-                >
-                  <Trash2Icon aria-hidden="true" />
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </PanelShell>
-  );
-}
-
-function QuoteTextEditor({
-  mode,
-  initialComment,
-  onCancel,
-  onSubmit,
-}: {
-  mode: "store" | "once";
-  initialComment: string;
-  onCancel: () => void;
-  onSubmit: (text: string) => void;
-}) {
-  const gt = useGT();
-  const [comment, setComment] = useState(initialComment);
-  const tooLong = comment.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
-  const submit = () => {
-    if (!tooLong) onSubmit(comment);
-  };
-  return (
-    <div>
-      <textarea
-        autoFocus
-        aria-label={gt`Quote text`}
-        aria-invalid={tooLong || undefined}
-        placeholder={gt`Add text for this quote...`}
-        rows={3}
-        value={comment}
-        onChange={(event) => setComment(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (
-            event.key === "Enter" &&
-            !event.shiftKey &&
-            !event.nativeEvent.isComposing &&
-            event.keyCode !== 229
-          ) {
-            event.preventDefault();
-            submit();
-          }
-        }}
-        className="field-sizing-content block max-h-40 min-h-16 w-full resize-none rounded-md border border-border bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
-      />
-      <p className="pt-1 text-xs text-muted-foreground">
-        {mode === "store" ? (
-          <T>
-            Saving keeps this text on the saved quote. It does not add a quote to the composer.
-            Enter saves.
-          </T>
-        ) : (
-          <T>
-            Only this citation changes. Save, Ctrl+Enter, or Enter sends it to a side chat; the
-            saved quote stays unchanged.
-          </T>
-        )}
-      </p>
-      {tooLong ? (
-        <p role="status" className="pt-1 text-xs text-destructive">
-          <T>Shorten the text to save it.</T>
-        </p>
-      ) : null}
-      <div
-        className="mt-2 flex items-center justify-end gap-2"
-        onPointerDown={(event) => event.preventDefault()}
-      >
-        <Button type="button" variant="outline" size="xs" onClick={onCancel}>
-          <T>Cancel</T>
-        </Button>
-        <Button type="button" size="xs" disabled={tooLong} onClick={submit}>
-          {mode === "store" ? gt`Save quote text` : gt`Save and send to side chat`}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function EditorButtons({
-  onCancel,
-  onRemove,
-  removeLabel,
-  submitLabel,
-  onSubmit,
-}: {
-  onCancel: () => void;
-  onRemove?: () => void;
-  removeLabel: string;
-  submitLabel: string;
-  onSubmit: () => void;
-}) {
-  return (
-    <div
-      className="mt-2 flex items-center justify-end gap-2"
-      onPointerDown={(event) => event.preventDefault()}
-    >
-      {onRemove ? (
-        <Button
-          type="button"
-          variant="destructive-outline"
-          size="xs"
-          className="me-auto"
-          onClick={onRemove}
-        >
-          {removeLabel}
-        </Button>
-      ) : null}
-      <Button type="button" variant="outline" size="xs" onClick={onCancel}>
-        <T>Cancel</T>
-      </Button>
-      <Button type="button" size="xs" onClick={onSubmit}>
-        {submitLabel}
-      </Button>
-    </div>
-  );
-}
-
-function ShortcutEditor({
-  initial,
-  isTaken,
-  onSave,
-  onRemove,
-  onCancel,
-}: {
-  initial: string;
-  isTaken: (trigger: string) => boolean;
-  onSave: (trigger: string) => void;
-  onRemove?: () => void;
-  onCancel: () => void;
-}) {
-  const gt = useGT();
-  const [value, setValue] = useState(initial);
-  const [error, setError] = useState<string | null>(null);
-  const save = () => {
-    const trimmed = value.trim();
-    if (!trimmed) {
-      setError(gt`Type at least one letter.`);
-      return;
-    }
-    const normalized = normalizeSelectionShortcut(trimmed);
-    if (!normalized) {
-      setError(gt`Use one short shortcut without spaces.`);
-      return;
-    }
-    if (isTaken(normalized)) {
-      setError(gt`That shortcut is already used.`);
-      return;
-    }
-    onSave(normalized);
-  };
-  return (
-    <div>
-      <label className="px-1 text-xs font-medium" htmlFor="selection-quote-shortcut-input">
-        <T>Typed shortcut</T>
-      </label>
-      <input
-        id="selection-quote-shortcut-input"
-        autoFocus
-        value={value}
-        maxLength={SELECTION_SHORTCUT_MAX_LENGTH}
-        aria-invalid={error !== null || undefined}
-        placeholder={gt`e.g. qq`}
-        onChange={(event) => {
-          setValue(event.currentTarget.value);
-          setError(null);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            save();
-          }
-        }}
-        className="mt-1 block w-full rounded-md border border-border bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
-      />
-      <p className="pt-1 text-xs text-muted-foreground">
-        <T>While text is selected, typing this automatically adds the quote to the composer.</T>
-      </p>
-      {error ? (
-        <p role="status" className="pt-1 text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
-      <EditorButtons
-        onCancel={onCancel}
-        {...(onRemove ? { onRemove } : {})}
-        removeLabel={gt`Remove shortcut`}
-        submitLabel={gt`Save`}
-        onSubmit={save}
-      />
-    </div>
-  );
-}
-
-function BookmarkEditor({
-  initial,
-  onSave,
-  onRemove,
-  onCancel,
-}: {
-  initial: string;
-  onSave: (bookmark: string) => void;
-  onRemove?: () => void;
-  onCancel: () => void;
-}) {
-  const gt = useGT();
-  const [value, setValue] = useState(initial);
-  const [error, setError] = useState<string | null>(null);
-  const save = () => {
-    const normalized = normalizeSelectionBookmark(value);
-    if (!normalized) {
-      setError(gt`Type a symbol first.`);
-      return;
-    }
-    onSave(normalized);
-  };
-  return (
-    <div>
-      <label className="px-1 text-xs font-medium" htmlFor="selection-quote-bookmark-input">
-        <T>Bookmark symbol</T>
-      </label>
-      <input
-        id="selection-quote-bookmark-input"
-        autoFocus
-        value={value}
-        maxLength={SELECTION_BOOKMARK_MAX_LENGTH}
-        aria-invalid={error !== null || undefined}
-        placeholder={gt`e.g. ★`}
-        onChange={(event) => {
-          setValue(event.currentTarget.value);
-          setError(null);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            save();
-          }
-        }}
-        className="mt-1 block w-full rounded-md border border-border bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
-      />
-      <p className="pt-1 text-xs text-muted-foreground">
-        <T>
-          The symbol appears next to this quote in the selection row below the selected text, above
-          the recent list.
-        </T>
-      </p>
-      {error ? (
-        <p role="status" className="pt-1 text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
-      <EditorButtons
-        onCancel={onCancel}
-        {...(onRemove ? { onRemove } : {})}
-        removeLabel={gt`Remove bookmark`}
-        submitLabel={gt`Save`}
-        onSubmit={save}
-      />
-    </div>
-  );
-}
-
-function ActionEditor({
-  action,
-  preferences,
-  defaultLabel,
-  isTaken,
-  onSave,
-  onRemoveShortcut,
-  onCancel,
-}: {
-  action: "cite" | "ask";
-  preferences: SelectionActionPreferences;
-  defaultLabel: string;
-  isTaken: (trigger: string) => boolean;
-  onSave: (label: string, shortcut: string | undefined) => void;
-  onRemoveShortcut?: () => void;
-  onCancel: () => void;
-}) {
-  const gt = useGT();
-  const [label, setLabel] = useState(
-    action === "cite" ? preferences.citeLabel : preferences.askLabel,
-  );
-  const [shortcut, setShortcut] = useState(
-    (action === "cite" ? preferences.citeShortcut : preferences.askShortcut) ?? "",
-  );
-  const [error, setError] = useState<string | null>(null);
-  const save = () => {
-    const trimmed = shortcut.trim();
-    let normalized: string | undefined;
-    if (trimmed) {
-      normalized = normalizeSelectionShortcut(trimmed) || undefined;
-      if (!normalized) {
-        setError(gt`Use one short shortcut without spaces.`);
-        return;
-      }
-      if (isTaken(normalized)) {
-        setError(gt`That shortcut is already used.`);
-        return;
-      }
-    }
-    onSave(label.trim(), normalized);
-  };
-  const onEnter = (event: ReactKeyboardEvent) => {
-    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      save();
-    }
-  };
-  return (
-    <div>
-      <label className="px-1 text-xs font-medium" htmlFor="selection-action-label-input">
-        <T>Button label</T>
-      </label>
-      <input
-        id="selection-action-label-input"
-        autoFocus
-        value={label}
-        maxLength={40}
-        placeholder={defaultLabel}
-        onChange={(event) => setLabel(event.currentTarget.value)}
-        onKeyDown={onEnter}
-        className="mt-1 block w-full rounded-md border border-border bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
-      />
-      <label
-        className="mt-2 block px-1 text-xs font-medium"
-        htmlFor="selection-action-shortcut-input"
-      >
-        <T>Typed shortcut</T>
-      </label>
-      <input
-        id="selection-action-shortcut-input"
-        value={shortcut}
-        maxLength={SELECTION_SHORTCUT_MAX_LENGTH}
-        aria-invalid={error !== null || undefined}
-        placeholder={gt`e.g. qa`}
-        onChange={(event) => {
-          setShortcut(event.currentTarget.value);
-          setError(null);
-        }}
-        onKeyDown={onEnter}
-        className="mt-1 block w-full rounded-md border border-border bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
-      />
-      <p className="pt-1 text-xs text-muted-foreground">
-        <T>
-          While text is selected, typing this runs this button's action on that selection. Leave the
-          label empty for the default.
-        </T>
-      </p>
-      {error ? (
-        <p role="status" className="pt-1 text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
-      <EditorButtons
-        onCancel={onCancel}
-        {...(onRemoveShortcut ? { onRemove: onRemoveShortcut } : {})}
-        removeLabel={gt`Remove shortcut`}
-        submitLabel={gt`Save`}
-        onSubmit={save}
-      />
-    </div>
-  );
+  if (ranges.length === 0) return <span className="min-w-0 truncate">{label}</span>;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    if (start > cursor) parts.push(label.slice(cursor, start));
+    parts.push(
+      <mark key={start} className="rounded-sm bg-foreground/15 text-foreground">
+        {label.slice(start, end)}
+      </mark>,
+    );
+    cursor = end;
+  }
+  if (cursor < label.length) parts.push(label.slice(cursor));
+  return <span className="min-w-0 truncate">{parts}</span>;
 }

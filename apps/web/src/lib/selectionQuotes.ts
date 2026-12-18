@@ -2,37 +2,40 @@ import type { AssistantCitation } from "@t3tools/contracts";
 import { withAssistantCitationComment } from "@t3tools/shared/assistantCitations";
 import { useEffect, useState } from "react";
 
-const SELECTION_QUOTE_RECENT_LIMIT = 10;
-export const SELECTION_SHORTCUT_MAX_LENGTH = 16;
+/** Rows shown at once; the list scrolls through the rest up to the match limit. */
+export const SELECTION_QUOTE_VISIBLE_MATCHES = 10;
+/** Kept in history and listed at most: 10 rows visible, the rest by scrolling. */
+export const SELECTION_QUOTE_MAX_MATCHES = 50;
+const RECENT_QUOTE_LIMIT = SELECTION_QUOTE_MAX_MATCHES;
 export const SELECTION_BOOKMARK_MAX_LENGTH = 8;
+/** A fuzzy match may span at most this many extra characters beyond the query. */
+const FUZZY_SPAN_ALLOWANCE = 24;
+
+/** Fired by a hover quote button on an image or file; the selection toolbar listens. */
+export const SELECTION_QUOTE_ATTACHMENT_EVENT = "t3-selection-quote-attachment";
+
+export type SelectionQuoteAttachment = {
+  readonly element: HTMLElement;
+  readonly name: string;
+  readonly url: string | null;
+  readonly mimeType?: string;
+};
 
 export type SelectionQuoteEntry = {
   readonly id: string;
   readonly citation: AssistantCitation;
   readonly favorite: boolean;
-  readonly shortcut?: string;
   readonly bookmark?: string;
   readonly lastUsedAt: number;
 };
 
-export type SelectionActionPreferences = {
-  /** Empty means the localized default label. */
-  readonly citeLabel: string;
-  readonly citeShortcut?: string;
-  /** Empty means the localized default label. */
-  readonly askLabel: string;
-  readonly askShortcut?: string;
+export type SelectionQuoteMatch = {
+  readonly entry: SelectionQuoteEntry;
+  readonly score: number;
+  /** Character ranges of the label that matched, for highlighting. */
+  readonly ranges: ReadonlyArray<readonly [number, number]>;
+  readonly front: boolean;
 };
-
-export const DEFAULT_SELECTION_ACTION_PREFERENCES: SelectionActionPreferences = {
-  citeLabel: "",
-  askLabel: "",
-};
-
-export type SelectionTriggerMatch =
-  | { readonly kind: "quote"; readonly entry: SelectionQuoteEntry }
-  | { readonly kind: "cite" }
-  | { readonly kind: "ask" };
 
 export function selectionQuoteCitationKey(citation: AssistantCitation): string {
   return JSON.stringify([
@@ -46,13 +49,18 @@ export function selectionQuoteCitationKey(citation: AssistantCitation): string {
   ]);
 }
 
+/** The one-line text a row shows and that matching and completion run against. */
+export function selectionQuoteLabel(entry: SelectionQuoteEntry): string {
+  return (entry.citation.comment?.trim() || entry.citation.text).replace(/\s+/g, " ").trim();
+}
+
 function sortSelectionQuotes(entries: ReadonlyArray<SelectionQuoteEntry>): SelectionQuoteEntry[] {
   const sorted = [...entries].sort((a, b) => {
     if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
     return b.lastUsedAt - a.lastUsedAt || a.id.localeCompare(b.id);
   });
   const favorites = sorted.filter((entry) => entry.favorite);
-  const recent = sorted.filter((entry) => !entry.favorite).slice(0, SELECTION_QUOTE_RECENT_LIMIT);
+  const recent = sorted.filter((entry) => !entry.favorite).slice(0, RECENT_QUOTE_LIMIT);
   return [...favorites, ...recent];
 }
 
@@ -69,18 +77,12 @@ function mergeRecordedCitation(
 function upsert(
   entries: ReadonlyArray<SelectionQuoteEntry>,
   citation: AssistantCitation,
-  // Null clears a binding; undefined leaves the stored one alone.
-  patch: {
-    readonly favorite?: boolean;
-    readonly shortcut?: string | null;
-    readonly bookmark?: string | null;
-  },
+  patch: { readonly favorite?: boolean; readonly bookmark?: string | null },
   now: number,
   options?: { readonly touch?: boolean; readonly keepRecordedComment?: boolean },
 ): SelectionQuoteEntry[] {
   const id = selectionQuoteCitationKey(citation);
   const existing = entries.find((entry) => entry.id === id);
-  const shortcut = patch.shortcut === null ? undefined : (patch.shortcut ?? existing?.shortcut);
   const bookmark = patch.bookmark === null ? undefined : (patch.bookmark ?? existing?.bookmark);
   const entry: SelectionQuoteEntry = {
     id,
@@ -89,7 +91,6 @@ function upsert(
         ? mergeRecordedCitation(existing.citation, citation)
         : citation,
     favorite: patch.favorite ?? existing?.favorite ?? false,
-    ...(shortcut ? { shortcut } : {}),
     ...(bookmark ? { bookmark } : {}),
     lastUsedAt: existing && options?.touch !== true ? existing.lastUsedAt : now,
   };
@@ -114,17 +115,6 @@ export function toggleSelectionQuoteFavorite(
   const existing = entries.find((entry) => entry.id === id);
   return upsert(entries, citation, { favorite: !(existing?.favorite ?? false) }, now, {
     touch: !existing,
-    keepRecordedComment: true,
-  });
-}
-
-export function setSelectionQuoteShortcut(
-  entries: ReadonlyArray<SelectionQuoteEntry>,
-  citation: AssistantCitation,
-  shortcut: string | undefined,
-  now: number,
-): SelectionQuoteEntry[] {
-  return upsert(entries, citation, { shortcut: shortcut ?? null }, now, {
     keepRecordedComment: true,
   });
 }
@@ -167,73 +157,111 @@ export function findSelectionQuote(
   return entries.find((entry) => entry.id === id);
 }
 
-/** Trims a typed shortcut, or returns empty when it cannot be a trigger. */
-export function normalizeSelectionShortcut(value: string): string {
-  const trimmed = value.trim();
-  if (
-    !trimmed ||
-    trimmed.length > SELECTION_SHORTCUT_MAX_LENGTH ||
-    /\s/.test(trimmed) ||
-    trimmed.length !== [...trimmed].length
-  ) {
-    return "";
-  }
-  return trimmed;
-}
-
 export function normalizeSelectionBookmark(value: string): string {
   return value.trim().slice(0, SELECTION_BOOKMARK_MAX_LENGTH);
 }
 
-export function selectionTriggerTaken(
-  trigger: string,
-  entries: ReadonlyArray<SelectionQuoteEntry>,
-  preferences: SelectionActionPreferences,
-  exclude?: { readonly entryId?: string | undefined; readonly action?: "cite" | "ask" },
-): boolean {
-  const wanted = trigger.toLowerCase();
-  if (!wanted) return false;
-  if (
-    entries.some(
-      (entry) => entry.id !== exclude?.entryId && entry.shortcut?.toLowerCase() === wanted,
-    )
-  ) {
-    return true;
+function mergeRanges(indices: ReadonlyArray<number>): Array<readonly [number, number]> {
+  const ranges: Array<[number, number]> = [];
+  for (const index of indices) {
+    const last = ranges.at(-1);
+    if (last && index === last[1]) last[1] = index + 1;
+    else ranges.push([index, index + 1]);
   }
-  if (exclude?.action !== "cite" && preferences.citeShortcut?.toLowerCase() === wanted) {
-    return true;
-  }
-  return exclude?.action !== "ask" && preferences.askShortcut?.toLowerCase() === wanted;
+  return ranges;
 }
 
-/** The longest trigger at the end of the typed buffer wins; stored quotes beat the actions on a tie. */
-export function resolveSelectionTrigger(
-  buffer: string,
+function frontMatchIndices(label: string, query: string): number[] | null {
+  if (!label.toLowerCase().startsWith(query)) return null;
+  return Array.from({ length: query.length }, (_, index) => index);
+}
+
+/** Greedy subsequence indices, rejected when the match would skip too far. */
+export function fuzzyMatchIndices(label: string, query: string): number[] | null {
+  const value = label.toLowerCase();
+  const indices: number[] = [];
+  let from = 0;
+  for (const character of query) {
+    const index = value.indexOf(character, from);
+    if (index === -1) return null;
+    indices.push(index);
+    from = index + 1;
+  }
+  const first = indices[0]!;
+  const last = indices.at(-1)!;
+  return last - first + 1 - query.length > FUZZY_SPAN_ALLOWANCE ? null : indices;
+}
+
+/**
+ * Front matches first, then fuzzy matches under the cutoff. Entries without a query
+ * keep their stored order (favorites first).
+ */
+export function matchSelectionQuotes(
   entries: ReadonlyArray<SelectionQuoteEntry>,
-  preferences: SelectionActionPreferences,
-): SelectionTriggerMatch | null {
-  const text = buffer.toLowerCase();
-  const best: { match: SelectionTriggerMatch | null; length: number } = {
-    match: null,
-    length: 0,
-  };
-  const consider = (trigger: string | undefined, match: SelectionTriggerMatch) => {
-    if (!trigger) return;
-    const wanted = trigger.toLowerCase();
-    if (wanted && text.endsWith(wanted) && wanted.length > best.length) {
-      best.match = match;
-      best.length = wanted.length;
+  query: string,
+  limit = SELECTION_QUOTE_MAX_MATCHES,
+): SelectionQuoteMatch[] {
+  const wanted = query.trim().toLowerCase();
+  if (!wanted) {
+    return entries.slice(0, limit).map((entry) => ({ entry, score: 0, ranges: [], front: false }));
+  }
+  const front: SelectionQuoteMatch[] = [];
+  const fuzzy: SelectionQuoteMatch[] = [];
+  for (const entry of entries) {
+    const label = selectionQuoteLabel(entry);
+    const frontIndices = frontMatchIndices(label, wanted);
+    if (frontIndices) {
+      front.push({ entry, score: label.length, ranges: mergeRanges(frontIndices), front: true });
+      continue;
     }
-  };
-  for (const entry of entries) consider(entry.shortcut, { kind: "quote", entry });
-  consider(preferences.citeShortcut, { kind: "cite" });
-  consider(preferences.askShortcut, { kind: "ask" });
-  return best.match;
+    const indices = fuzzyMatchIndices(label, wanted);
+    if (!indices) continue;
+    const span = indices.at(-1)! - indices[0]! + 1;
+    const gaps = span - wanted.length;
+    fuzzy.push({
+      entry,
+      score: indices[0]! * 2 + gaps * 3 + Math.min(64, label.length - wanted.length),
+      ranges: mergeRanges(indices),
+      front: false,
+    });
+  }
+  front.sort((a, b) => a.score - b.score);
+  fuzzy.sort((a, b) => a.score - b.score);
+  return [...front, ...fuzzy].slice(0, limit);
 }
 
-const ENTRIES_STORAGE_KEY = "t3.selectionQuotes.v1";
-const PREFERENCES_STORAGE_KEY = "t3.selectionActionPreferences.v1";
-const SELECTION_QUOTE_STORE_CHANGED_EVENT = "t3-selection-quotes-changed";
+function longestCommonPrefix(values: ReadonlyArray<string>): string {
+  let prefix = values[0] ?? "";
+  for (const value of values.slice(1)) {
+    let index = 0;
+    while (index < prefix.length && index < value.length && prefix[index] === value[index]) {
+      index += 1;
+    }
+    prefix = prefix.slice(0, index);
+  }
+  return prefix;
+}
+
+/**
+ * Terminal-style completion: a single match completes fully; several complete only
+ * to their shared prefix, and null means there is nothing more to add.
+ */
+export function completeSelectionQuery(
+  query: string,
+  matches: ReadonlyArray<SelectionQuoteMatch>,
+): string | null {
+  if (matches.length === 0) return null;
+  const candidate =
+    matches.length === 1
+      ? selectionQuoteLabel(matches[0]!.entry)
+      : longestCommonPrefix(matches.map((match) => selectionQuoteLabel(match.entry)));
+  return candidate.length > query.length ? candidate : null;
+}
+
+const ENTRIES_STORAGE_KEY = "t3.selectionQuotes.v2";
+/** v1 held typed shortcuts, which are gone; its entries still load. */
+const LEGACY_ENTRIES_STORAGE_KEY = "t3.selectionQuotes.v1";
+const STORE_CHANGED_EVENT = "t3-selection-quotes-changed";
 
 function readStorage(): Storage | null {
   try {
@@ -292,9 +320,6 @@ export function parseSelectionQuoteEntries(json: string | null): SelectionQuoteE
         id: candidate.id,
         citation,
         favorite: candidate.favorite === true,
-        ...(typeof candidate.shortcut === "string" && candidate.shortcut
-          ? { shortcut: candidate.shortcut }
-          : {}),
         ...(typeof candidate.bookmark === "string" && candidate.bookmark
           ? { bookmark: candidate.bookmark }
           : {}),
@@ -307,44 +332,16 @@ export function parseSelectionQuoteEntries(json: string | null): SelectionQuoteE
   }
 }
 
-function parseSelectionActionPreferences(json: string | null): SelectionActionPreferences {
-  if (!json) return DEFAULT_SELECTION_ACTION_PREFERENCES;
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (typeof parsed !== "object" || parsed === null) return DEFAULT_SELECTION_ACTION_PREFERENCES;
-    const candidate = parsed as Record<string, unknown>;
-    const shortcut = (value: unknown): string | undefined =>
-      typeof value === "string" && value ? value : undefined;
-    const preferences: {
-      citeLabel: string;
-      askLabel: string;
-      citeShortcut?: string;
-      askShortcut?: string;
-    } = {
-      citeLabel: typeof candidate.citeLabel === "string" ? candidate.citeLabel : "",
-      askLabel: typeof candidate.askLabel === "string" ? candidate.askLabel : "",
-    };
-    const citeShortcut = shortcut(candidate.citeShortcut);
-    if (citeShortcut) preferences.citeShortcut = citeShortcut;
-    const askShortcut = shortcut(candidate.askShortcut);
-    if (askShortcut) preferences.askShortcut = askShortcut;
-    return preferences;
-  } catch {
-    return DEFAULT_SELECTION_ACTION_PREFERENCES;
-  }
-}
-
 function loadSelectionQuoteEntries(): SelectionQuoteEntry[] {
-  return parseSelectionQuoteEntries(readStorage()?.getItem(ENTRIES_STORAGE_KEY) ?? null);
-}
-
-function loadSelectionActionPreferences(): SelectionActionPreferences {
-  return parseSelectionActionPreferences(readStorage()?.getItem(PREFERENCES_STORAGE_KEY) ?? null);
+  const storage = readStorage();
+  return parseSelectionQuoteEntries(
+    storage?.getItem(ENTRIES_STORAGE_KEY) ?? storage?.getItem(LEGACY_ENTRIES_STORAGE_KEY) ?? null,
+  );
 }
 
 function notifySelectionQuoteStoreChanged() {
   try {
-    window.dispatchEvent(new Event(SELECTION_QUOTE_STORE_CHANGED_EVENT));
+    window.dispatchEvent(new Event(STORE_CHANGED_EVENT));
   } catch {
     // Storage is best-effort; a blocked dispatch only delays other instances.
   }
@@ -359,43 +356,20 @@ function saveSelectionQuoteEntries(entries: ReadonlyArray<SelectionQuoteEntry>) 
   notifySelectionQuoteStoreChanged();
 }
 
-function saveSelectionActionPreferences(preferences: SelectionActionPreferences) {
-  try {
-    readStorage()?.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(preferences));
-  } catch {
-    return;
-  }
-  notifySelectionQuoteStoreChanged();
-}
-
 export function useSelectionQuoteStore(): {
   readonly entries: ReadonlyArray<SelectionQuoteEntry>;
-  readonly preferences: SelectionActionPreferences;
   readonly setEntries: (entries: ReadonlyArray<SelectionQuoteEntry>) => void;
-  readonly setPreferences: (preferences: SelectionActionPreferences) => void;
 } {
-  const [state, setState] = useState(() => ({
-    entries: loadSelectionQuoteEntries(),
-    preferences: loadSelectionActionPreferences(),
-  }));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to storage changes so every mounted selection toolbar sees the same quotes and preferences
+  const [entries, setState] = useState(loadSelectionQuoteEntries);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to storage changes so every mounted selection toolbar sees the same quotes
   useEffect(() => {
-    const reload = () =>
-      setState({
-        entries: loadSelectionQuoteEntries(),
-        preferences: loadSelectionActionPreferences(),
-      });
-    window.addEventListener(SELECTION_QUOTE_STORE_CHANGED_EVENT, reload);
+    const reload = () => setState(loadSelectionQuoteEntries());
+    window.addEventListener(STORE_CHANGED_EVENT, reload);
     window.addEventListener("storage", reload);
     return () => {
-      window.removeEventListener(SELECTION_QUOTE_STORE_CHANGED_EVENT, reload);
+      window.removeEventListener(STORE_CHANGED_EVENT, reload);
       window.removeEventListener("storage", reload);
     };
   }, []);
-  return {
-    entries: state.entries,
-    preferences: state.preferences,
-    setEntries: saveSelectionQuoteEntries,
-    setPreferences: saveSelectionActionPreferences,
-  };
+  return { entries, setEntries: saveSelectionQuoteEntries };
 }
