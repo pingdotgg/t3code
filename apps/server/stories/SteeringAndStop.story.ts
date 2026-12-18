@@ -153,6 +153,49 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect(
+    "restarts an automatic send with attachments when active steering accepts only text",
+    () => {
+      const attachmentStory = Story.make({
+        name: "text-only-steering-attachment-fallback",
+        providers: {
+          codex: {
+            driver: "codex",
+            capabilities: {
+              turns: {
+                supportsActiveSteering: true,
+                activeSteeringInterruptsTools: false,
+                activeSteeringAcceptsAttachments: false,
+                supportsSteeringByInterruptRestart: true,
+              },
+            },
+          },
+        },
+      });
+      const t1 = Thread.ref("text-only-steering");
+      return attachmentStory(
+        Story.runningTurn(t1, "first"),
+        Story.when(
+          Thread.send(t1, "see image", {
+            deliveryIntent: "auto",
+            attachments: [
+              {
+                type: "image",
+                id: "attached-image",
+                name: "image.png",
+                mimeType: "image/png",
+                sizeBytes: 8,
+              },
+            ],
+          }),
+        ),
+        Story.turnInterrupts(t1),
+        Story.turnStarts(t1, "see image"),
+        Story.runs(t1, ["running"]),
+      );
+    },
+  );
+
   it.effect("drains queued messages in FIFO order after each turn completes", () => {
     const t1 = Thread.ref("fifo-queue");
     return story(

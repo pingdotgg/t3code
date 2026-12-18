@@ -89,6 +89,7 @@ import {
 
 const layerTest = AdapterHarness.testLayer();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const isSteerRunError = Schema.is(ProviderAdapter.ProviderAdapterSteerRunError);
 const ACP_TEST_DRIVER = ProviderDriverKind.make("acp-test");
 const SESSION_ID = "mock-session-1";
 const END_TURN = { stopReason: "end_turn" as const };
@@ -4991,7 +4992,7 @@ describe("AcpAdapter", () => {
         if (shared) {
           assert.isTrue(turns.supportsActiveSteering);
           assert.isFalse(turns.activeSteeringInterruptsTools);
-          assert.isFalse(turns.supportsSteeringByInterruptRestart);
+          assert.isTrue(turns.supportsSteeringByInterruptRestart);
           assert.isFalse(turns.activeSteeringAcceptsAttachments);
         } else {
           assert.equal(
@@ -5042,8 +5043,118 @@ describe("AcpAdapter", () => {
                   : "ProviderAdapterSteerRunError",
             );
         }
+        if (outcome === "failed" || outcome === "rpcError") {
+          assert.isTrue(Exit.isFailure(result));
+          if (Exit.isFailure(result)) {
+            const failure = Option.getOrUndefined(Cause.findErrorOption(result.cause));
+            if (!isSteerRunError(failure))
+              return assert.fail("expected a steering delivery failure");
+            assert.isTrue(failure.deliveryUncertain);
+          }
+        }
         yield* Deferred.succeed(firstGate, END_TURN);
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { initialShared: true, replacementShared: false, initialImage: true, replacementImage: false },
+    { initialShared: false, replacementShared: true, initialImage: false, replacementImage: true },
+    { initialShared: true, replacementShared: true, initialImage: true, replacementImage: false },
+  ])(
+    "renegotiates shared steering and images after agent replacement ($initialShared/$initialImage to $replacementShared/$replacementImage)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const firstStarted = yield* Deferred.make<void>();
+        const secondStarted = yield* Deferred.make<void>();
+        const secondGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const fs = yield* FileSystem.FileSystem;
+        const host = yield* ProviderHost.ProviderHost;
+        const image = {
+          type: "image",
+          id: "steering-image",
+          name: "image.png",
+          mimeType: "image/png",
+          sizeBytes: 8,
+        } as const;
+        const imagePath = host.resolveAttachmentPath(image);
+        if (imagePath === null) return assert.fail("expected image path");
+        yield* fs.writeFile(
+          imagePath,
+          Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),
+        );
+        const acp = yield* openAcpHarness({
+          flavor: { sharedSteering: true },
+          runtime: (index) => ({
+            initializeResult: acpInit({
+              _meta: {
+                steering: {
+                  supported: index === 0 ? scenario.initialShared : scenario.replacementShared,
+                },
+              },
+              agentCapabilities: {
+                ...acpInit().agentCapabilities,
+                promptCapabilities: {
+                  image: index === 0 ? scenario.initialImage : scenario.replacementImage,
+                },
+              },
+            }),
+            onPrompt: () =>
+              index === 0
+                ? Deferred.succeed(firstStarted, undefined).pipe(Effect.andThen(Effect.never))
+                : Deferred.succeed(secondStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(secondGate)),
+                  ),
+            onRequest: () => Effect.succeed({ outcome: "injected" }),
+          }),
+        });
+        assert.equal(
+          acp.harness.session.providerSession.capabilities.turns.supportsActiveSteering,
+          scenario.initialShared,
+        );
+        const first = yield* acp.thread.startTurn("first");
+        yield* Deferred.await(firstStarted);
+        yield* acp.controller().terminate(acpTransportError("exited"));
+        assert.equal((yield* first.awaitTerminal()).status, "failed");
+        const second = yield* acp.thread.startTurn("second", { attachments: [image] });
+        yield* Deferred.await(secondStarted);
+        assert.equal(acp.spawnCount(), 2);
+        const turns = acp.harness.session.providerSession.capabilities.turns;
+        assert.equal(turns.supportsActiveSteering, scenario.replacementShared);
+        assert.equal(
+          turns.activeSteeringAcceptsAttachments,
+          scenario.replacementShared ? scenario.replacementImage : undefined,
+        );
+        assert.isTrue(turns.supportsSteeringByInterruptRestart);
+        assert.isTrue(
+          acp
+            .eventsOf("provider_session.updated")
+            .some(
+              (event) =>
+                event.providerSession.capabilities.turns.supportsActiveSteering ===
+                  scenario.replacementShared &&
+                event.providerSession.capabilities.turns.activeSteeringAcceptsAttachments ===
+                  turns.activeSteeringAcceptsAttachments,
+            ),
+        );
+        assert.equal(
+          acp
+            .controller()
+            .prompts()[0]
+            ?.prompt.some((block) => block.type === "image"),
+          scenario.replacementImage,
+        );
+        const steered = yield* Effect.exit(second.steer("adjust"));
+        assert.equal(Exit.isSuccess(steered), scenario.replacementShared);
+        assert.lengthOf(
+          acp
+            .controller()
+            .requests()
+            .filter((request) => request.method === "_session/steering"),
+          scenario.replacementShared ? 1 : 0,
+        );
+        yield* Deferred.succeed(secondGate, END_TURN);
+        assert.equal((yield* second.awaitTerminal()).status, "completed");
       }).pipe(Effect.provide(layerTest)),
   );
 

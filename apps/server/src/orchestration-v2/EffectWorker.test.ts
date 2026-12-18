@@ -3,6 +3,9 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  MessageId,
+  ProviderSessionId,
+  ProviderTurnId,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
@@ -497,6 +500,63 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
       assert.equal(stored.value.status, "failed");
       assert.include(stored.value.lastError ?? "", "after execution started");
       assert.include(stored.value.lastError ?? "", "simulated success settlement failure");
+    }
+  }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+it.effect("does not retry a steer whose delivery is uncertain", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const effectId = "effect:uncertain-steer";
+    const providerTurnId = ProviderTurnId.make("provider-turn:uncertain-steer");
+    yield* outbox.enqueue([
+      {
+        id: effectId,
+        commandId: CommandId.make("command:uncertain-steer"),
+        threadId,
+        request: {
+          type: "provider-turn.steer",
+          providerSessionId: ProviderSessionId.make("session:uncertain-steer"),
+          providerThreadId,
+          providerTurnId,
+          messageId: MessageId.make("message:uncertain-steer"),
+        },
+      },
+    ]);
+    const layerExecutor = Layer.succeed(
+      EffectWorker.OrchestrationEffectExecutorV2,
+      EffectWorker.OrchestrationEffectExecutorV2.of({
+        execute: () =>
+          Effect.fail(
+            new EffectWorker.OrchestrationEffectExecutionError({
+              effectId,
+              effectType: "provider-turn.steer",
+              cause: new ProviderTurnControlService.ProviderTurnControlError({
+                threadId,
+                operation: "steer",
+                providerTurnId,
+                steerDeliveryUncertain: true,
+                cause: "ambiguous RPC response",
+              }),
+            }),
+          ),
+      }),
+    );
+    const layerWorker = EffectWorker.layerWithOptions({
+      workerId: "uncertain-steer-worker",
+      maxAttempts: 5,
+    }).pipe(
+      Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+    );
+    yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+      Effect.flatMap((worker) => worker.runOnce()),
+      Effect.provide(layerWorker),
+    );
+    const stored = yield* outbox.get(effectId);
+    assert.isTrue(Option.isSome(stored));
+    if (Option.isSome(stored)) {
+      assert.equal(stored.value.status, "failed");
+      assert.equal(stored.value.attemptCount, 1);
     }
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );

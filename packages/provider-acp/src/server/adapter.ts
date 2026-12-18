@@ -3169,6 +3169,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }),
           );
         });
+        let refreshSteeringNegotiation: (
+          setup: AcpSessionRuntime.AcpSessionRuntimeStartResult,
+        ) => Effect.Effect<void> = () => Effect.void;
         const setActiveSessionSetup = Effect.fnUntraced(function* (
           setup: AcpSessionRuntime.AcpSessionRuntimeStartResult,
         ) {
@@ -3189,6 +3192,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           agentRequests.clear();
           nativeChildren.clear();
           yield* Ref.set(activeSessionSetup, setup);
+          yield* refreshSteeringNegotiation(setup);
           yield* resetPublishedCatalogKey;
         });
         const activeSelection = yield* Ref.make<ModelSelection | null>(null);
@@ -10749,40 +10753,47 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* readSessionTerminalEnvironment(input.threadId),
         );
         yield* runtime.drainEvents;
-        const steersWithPrompt = flavor.steersWithPrompt?.(started.initializeResult) === true;
-        const sharedSteering =
-          flavor.sharedSteering === true &&
-          flavor.steering === undefined &&
-          !steersWithPrompt &&
-          supportsSharedAcpSteering(started.initializeResult._meta);
         const baseCapabilities = yield* readCapabilities;
+        const negotiateSteering = (setup: AcpSessionRuntime.AcpSessionRuntimeStartResult) => {
+          const steersWithPrompt = flavor.steersWithPrompt?.(setup.initializeResult) === true;
+          const sharedSteering =
+            flavor.sharedSteering === true &&
+            flavor.steering === undefined &&
+            !steersWithPrompt &&
+            supportsSharedAcpSteering(setup.initializeResult._meta);
+          const negotiatedImage =
+            setup.initializeResult.agentCapabilities?.promptCapabilities?.image === true;
+          return {
+            steersWithPrompt,
+            sharedSteering,
+            supportsImagePrompts: acpSupportsImagePrompts({
+              flavorSupportsImagePrompts: flavor.supportsImagePrompts,
+              negotiatedImage,
+            }),
+            turns: {
+              ...baseCapabilities.turns,
+              supportsActiveSteering:
+                baseCapabilities.turns.supportsActiveSteering || steersWithPrompt || sharedSteering,
+              ...(sharedSteering
+                ? {
+                    activeSteeringInterruptsTools: false,
+                    activeSteeringAcceptsAttachments: negotiatedImage,
+                  }
+                : {}),
+            },
+          };
+        };
+        let steeringState = negotiateSteering(started);
         const capabilities = negotiatedCapabilities(
-          sharedSteering
-            ? {
-                ...baseCapabilities,
-                turns: {
-                  ...baseCapabilities.turns,
-                  supportsActiveSteering: true,
-                  activeSteeringInterruptsTools: false,
-                  activeSteeringAcceptsAttachments:
-                    started.initializeResult.agentCapabilities?.promptCapabilities?.image === true,
-                  supportsSteeringByInterruptRestart: false,
-                },
-              }
-            : baseCapabilities,
+          { ...baseCapabilities, turns: steeringState.turns },
           started,
           flavor.modelOptionArrivesLate === true,
           flavor.forkFromTurn?.supported(started.initializeResult) === true,
-          steersWithPrompt,
+          steeringState.steersWithPrompt,
         );
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
           started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null;
-        const supportsImagePrompts = acpSupportsImagePrompts({
-          flavorSupportsImagePrompts: flavor.supportsImagePrompts,
-          negotiatedImage:
-            started.initializeResult.agentCapabilities?.promptCapabilities?.image === true,
-        });
 
         const activateSession = Effect.fnUntraced(function* (
           sessionId: string,
@@ -11179,6 +11190,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           updatedAt: createdAt,
           lastError: null,
         };
+        refreshSteeringNegotiation = Effect.fnUntraced(function* (setup) {
+          const next = negotiateSteering(setup);
+          steeringState = next;
+          const current = providerSession.capabilities.turns;
+          if (
+            current.supportsActiveSteering === next.turns.supportsActiveSteering &&
+            current.activeSteeringInterruptsTools === next.turns.activeSteeringInterruptsTools &&
+            current.activeSteeringAcceptsAttachments === next.turns.activeSteeringAcceptsAttachments
+          )
+            return;
+          providerSession = {
+            ...providerSession,
+            capabilities: { ...providerSession.capabilities, turns: next.turns },
+            updatedAt: yield* DateTime.now,
+          };
+          yield* emitProviderEvent({ type: "provider_session.updated", driver, providerSession });
+        });
         // Config options can first offer a model after setup, e.g. when a
         // session/load response arrives after replay idle. Upgrade-only: a
         // later partial config update must not revoke the switch mid-session.
@@ -11693,11 +11721,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* options.testHooks?.onDeferredFinalizeScheduled?.(debounce) ?? Effect.void;
         });
 
-        const canDetachOpenPromptCommands =
-          flavor.postSettleCommandHold !== undefined && steersWithPrompt;
-        const ignoreDetachableCommand = canDetachOpenPromptCommands
-          ? isDetachableOpenPromptCommand
-          : undefined;
+        const canDetachOpenPromptCommands = () =>
+          flavor.postSettleCommandHold !== undefined && steeringState.steersWithPrompt;
+        const ignoreDetachableCommand = () =>
+          canDetachOpenPromptCommands() ? isDetachableOpenPromptCommand : undefined;
 
         // agy keeps a detached command's stdin open, so one that reads stdin never exits. Stop
         // awaiting it once it has been silent for the post-settle hold; the command keeps running.
@@ -11815,10 +11842,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (checkPromptOutcome === undefined) return "skipped" as const;
                 yield* reconcileOutlivingSubagents(context);
                 if (!stillCurrent()) return "skipped" as const;
-                if (hasDeferredBackgroundWork(context, ignoreDetachableCommand)) {
+                if (hasDeferredBackgroundWork(context, ignoreDetachableCommand())) {
                   return "skipped" as const;
                 }
-                if (yield* promptInactivityPaused(context, ignoreDetachableCommand)) {
+                if (yield* promptInactivityPaused(context, ignoreDetachableCommand())) {
                   return "skipped" as const;
                 }
                 const recorded = yield* checkPromptOutcome(
@@ -11847,14 +11874,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (!stillCurrent() || (yield* Deferred.isDone(context.promptWireSettled))) {
                   return "skipped" as const;
                 }
-                if (yield* promptInactivityPaused(context, ignoreDetachableCommand)) {
+                if (yield* promptInactivityPaused(context, ignoreDetachableCommand())) {
                   return "skipped" as const;
                 }
-                const detachableCommands = canDetachOpenPromptCommands
+                const detachableCommands = canDetachOpenPromptCommands()
                   ? [...context.tools.values()].filter(isDetachableOpenPromptCommand)
                   : [];
                 const hasPriorDetachedCommands =
-                  canDetachOpenPromptCommands &&
+                  canDetachOpenPromptCommands() &&
                   (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId));
                 if (detachableCommands.length > 0 || hasPriorDetachedCommands) {
                   context.unsettledReplyVerifyFiber = undefined;
@@ -11933,8 +11960,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return;
           }
           if (yield* Deferred.isDone(context.promptWireSettled)) return;
-          if (hasDeferredBackgroundWork(context, ignoreDetachableCommand)) return;
-          if (yield* promptInactivityPaused(context, ignoreDetachableCommand)) return;
+          if (hasDeferredBackgroundWork(context, ignoreDetachableCommand())) return;
+          if (yield* promptInactivityPaused(context, ignoreDetachableCommand())) return;
           const verifyGeneration = context.unsettledReplyVerifyGeneration;
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
           const dispatched = context.promptDispatched;
@@ -12203,7 +12230,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const setup = yield* Ref.get(activeSessionSetup);
           const promptCapabilities = setup?.initializeResult.agentCapabilities?.promptCapabilities;
           if (!flavor.buildAttachmentPrompt) {
-            const blocks = supportsImagePrompts ? yield* imageAttachmentBlocks(attachments) : [];
+            const blocks = steeringState.supportsImagePrompts
+              ? yield* imageAttachmentBlocks(attachments)
+              : [];
             if (promptCapabilities?.audio !== true) return blocks;
             // Five minutes of 16 kHz mono PCM16 fits in 10 MiB. Larger files stay path-only.
             let remaining = 10 * 1024 * 1024;
@@ -12547,7 +12576,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if (
                     hiddenFailure !== undefined &&
                     resumeWith !== undefined &&
-                    steersWithPrompt &&
+                    steeringState.steersWithPrompt &&
                     !context.outcomeResumed
                   ) {
                     context.outcomeResumed = true;
@@ -13874,13 +13903,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             : {}),
           steerTurn: Effect.fn("AcpAdapter.steerTurn")(
             function* (turnInput) {
+              const { steersWithPrompt, sharedSteering, turns } = steeringState;
               if (steersWithPrompt) return yield* steerWithPrompt(turnInput);
               const steering = flavor.steering;
               // A text-only steer leaves attachments to the orchestrator's restart.
               if (
                 (!sharedSteering && steering === undefined) ||
                 (turnInput.message.attachments.length > 0 &&
-                  capabilities.turns.activeSteeringAcceptsAttachments === false)
+                  turns.activeSteeringAcceptsAttachments === false)
               ) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerRunUnsupportedError({
                   driver,
@@ -13941,11 +13971,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 appContextEntries.length === 0 ? 0 : ++context.appContextSequence;
               let steerId: string | undefined;
               if (sharedSteering) {
-                const response = yield* runtime.request("_session/steering", {
-                  sessionId: context.nativeThreadId,
-                  prompt: [{ type: "text", text: steerText }, ...images],
-                  _meta: { steering: { idleBehavior: "promptRequired" } },
-                });
+                const steerFailure = (cause: unknown) =>
+                  new ProviderAdapter.ProviderAdapterSteerRunError({
+                    driver,
+                    providerThreadId: turnInput.providerThread.id,
+                    providerTurnId: turnInput.providerTurnId,
+                    deliveryUncertain: true,
+                    cause,
+                  });
+                const response = yield* runtime
+                  .request("_session/steering", {
+                    sessionId: context.nativeThreadId,
+                    prompt: [{ type: "text", text: steerText }, ...images],
+                    _meta: { steering: { idleBehavior: "promptRequired" } },
+                  })
+                  .pipe(Effect.mapError(steerFailure));
                 if (isSharedSteerPromptRequired(response)) {
                   return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                     driver,
@@ -13954,10 +13994,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   });
                 }
                 if (!isSharedSteerInjected(response)) {
-                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver,
-                    detail: "Agent returned an unexpected shared ACP steering outcome.",
-                  });
+                  return yield* steerFailure(
+                    new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver,
+                      detail: "Agent returned an unexpected shared ACP steering outcome.",
+                    }),
+                  );
                 }
               } else {
                 steerId = yield* steering!.send(runtime, context.nativeThreadId, steerText, images);
@@ -14005,7 +14047,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               effect.pipe(
                 Effect.mapError((cause) =>
                   cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
-                  cause._tag === "ProviderAdapterSteerDeclinedError"
+                  cause._tag === "ProviderAdapterSteerDeclinedError" ||
+                  cause._tag === "ProviderAdapterSteerRunError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver,

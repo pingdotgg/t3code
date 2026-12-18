@@ -15,7 +15,7 @@ import {
   ThreadId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -231,6 +231,28 @@ function makeControlSession(
   };
 }
 
+function layerControlSession(controlSession: ProviderAdapter.ProviderAdapterSessionRuntime) {
+  return Layer.succeed(
+    ProviderSessionManager.ProviderSessionManagerV2,
+    ProviderSessionManager.ProviderSessionManagerV2.of({
+      shutdown: Effect.void,
+      checkCompatible: () => Effect.void,
+      open: () => Effect.die("Unexpected open in ProjectionControlReads"),
+      get: () => Effect.succeedSome(controlSession),
+      isLive: () => Effect.succeed(true),
+      close: () => Effect.void,
+      closeInstance: () => Effect.void,
+      release: () => Effect.void,
+      detach: () => Effect.void,
+      otherWorkingThreads: () => Effect.succeed([]),
+      releaseUnlessBusy: () => Effect.succeed(true),
+      forgetLoadedProviderThread: () => Effect.void,
+      holdForTurnStart: (_input, effect) => effect,
+      subscribePromptSuggestion: () => Stream.empty,
+    }),
+  );
+}
+
 it.effect("finds the active root turn without an attempt reverse link", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -351,25 +373,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
 
     const calls: string[] = [];
     const controlSession = makeControlSession(now, calls);
-    const layerSessions = Layer.succeed(
-      ProviderSessionManager.ProviderSessionManagerV2,
-      ProviderSessionManager.ProviderSessionManagerV2.of({
-        shutdown: Effect.void,
-        checkCompatible: () => Effect.void,
-        open: () => Effect.die("Unexpected open in ProjectionControlReads"),
-        get: () => Effect.succeedSome(controlSession),
-        isLive: () => Effect.succeed(true),
-        close: () => Effect.void,
-        closeInstance: () => Effect.void,
-        release: () => Effect.void,
-        detach: () => Effect.void,
-        otherWorkingThreads: () => Effect.succeed([]),
-        releaseUnlessBusy: () => Effect.succeed(true),
-        forgetLoadedProviderThread: () => Effect.void,
-        holdForTurnStart: (_input, effect) => effect,
-        subscribePromptSuggestion: () => Stream.empty,
-      }),
-    );
+    const layerSessions = layerControlSession(controlSession);
     // Each pull is announced, so a second pull proves Stop evaluated the first event and kept waiting.
     const pulls = yield* Queue.unbounded<void>();
     const layerEvents = Layer.succeed(
@@ -493,4 +497,68 @@ it.effect("controls and replies read only their exact durable targets", () =>
       ),
     );
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+it.effect.each(["uncertain", "ordinary", "declined"] as const)(
+  "classifies a steer response when completion wins the race (%s)",
+  (outcome) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const events = fixtureEvents(now);
+      yield* Effect.forEach(events, (event) => store.apply(event), { discard: true });
+      const turnEvent = events.find((event) => event.type === "provider-turn.updated")!;
+      const failure =
+        outcome === "declined"
+          ? new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+              driver,
+              providerThreadId,
+              providerTurnId,
+            })
+          : new ProviderAdapter.ProviderAdapterSteerRunError({
+              driver,
+              providerThreadId,
+              providerTurnId,
+              deliveryUncertain: outcome === "uncertain",
+              cause: "steer response error",
+            });
+      const controlSession = {
+        ...makeControlSession(now, []),
+        steerTurn: () =>
+          store
+            .apply({
+              ...turnEvent,
+              payload: { ...turnEvent.payload, status: "completed", completedAt: now },
+            })
+            .pipe(Effect.orDie, Effect.andThen(Effect.fail(failure))),
+      };
+      const error = yield* Effect.gen(function* () {
+        const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+        return yield* control
+          .steer({ threadId, providerThreadId, providerTurnId, providerSessionId, messageId })
+          .pipe(Effect.flip);
+      }).pipe(
+        Effect.provide(
+          ProviderTurnControlService.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(ProjectionStore.ProjectionStoreV2, store),
+                layerControlSession(controlSession),
+                McpAppModelContext.layerEmpty,
+              ),
+            ),
+          ),
+        ),
+      );
+      const context = yield* store.getProviderControlContext(threadId, {
+        providerThreadId,
+        providerTurnId,
+        attemptId,
+        messageId,
+      });
+      assert.equal(context.providerTurn?.status, "completed");
+      assert.equal(error.turnCompleted === true, outcome === "ordinary");
+      assert.equal(error.steerDeliveryUncertain === true, outcome === "uncertain");
+      assert.equal(error.steerDeclined === true, outcome === "declined");
+    }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );
