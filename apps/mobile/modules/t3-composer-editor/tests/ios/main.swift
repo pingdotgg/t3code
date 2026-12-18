@@ -217,6 +217,9 @@ do {
     .first { view.hitTest($0, with: nil) === label }
   check(pill != nil, "A tap on the hint pill must go to the placeholder, not the editor")
   check(view.hitTest(CGPoint(x: 4, y: 4), with: nil) !== label, "A tap on the placeholder text must still focus the editor")
+  view.setReadOnly(true)
+  check(view.hitTest(pill!, with: nil) !== label, "A read-only editor must not take the suggestion")
+  view.setReadOnly(false)
   view.setControlledDocumentJson(document("draft", revision: 0))
   view.layoutIfNeeded()
   check(view.hitTest(pill!, with: nil) !== label, "A hidden placeholder must not take taps")
