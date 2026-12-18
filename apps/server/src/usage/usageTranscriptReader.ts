@@ -79,9 +79,12 @@ function fnv1a(buffer: Buffer): number {
   return hash >>> 0;
 }
 
-/** Skips Grok logs without usage; preserves readdir order for first-seen deduplication. */
+/**
+ * Skips Grok logs without usage; preserves readdir order for first-seen deduplication.
+ * A source's roots are walked together so a link from one root into another is read once.
+ */
 export async function listTranscriptFiles(
-  root: string,
+  roots: readonly string[],
   sinceMs: number,
   options?: { readonly fileName?: string },
 ): Promise<{
@@ -144,10 +147,10 @@ export async function listTranscriptFiles(
       links: found.flatMap((listing) => listing.links),
     };
   };
-  // Linked directories are walked one at a time after the tree holding them, so which alias
+  // Linked directories are walked one at a time after the roots, so which alias
   // of a directory gets read, and the resulting file order, stay the same from scan to scan.
   const candidates: string[] = [];
-  const pending = [root];
+  const pending = [...roots];
   for (let index = 0; index < pending.length; index += 1) {
     const dir = pending[index]!;
     let realDir: string;
