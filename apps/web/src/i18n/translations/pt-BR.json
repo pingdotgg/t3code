@@ -15906,8 +15906,11 @@
   "8945d4f46f6f548f": "Redefinir a exibição do esforço para o padrão",
   "ed11c79aa6b8865d": "Exibição do esforço",
   "09e3374ce6e149d0": "Palavra (padrão)",
+  "45b09710cf223ed7": "Oculta na tela os e-mails, endereços IP e chaves de API detectados. Alguns detalhes podem continuar visíveis. O texto enviado e copiado permanece inalterado.",
   "b39959839820cb3f": "Formata matemática em LaTeX, como $x^2$ ou \\[x^2\\], nas mensagens e nas pré-visualizações de Markdown. O editor de mensagens mantém o código TeX editável.",
   "fbf55f7b88a7ed01": "Redefinir a renderização de matemática para o padrão",
+  "a81738c75c1f0847": "Modo de transmissão",
+  "2b918a120ee107fa": "streaming compartilhamento de tela privacidade segredos",
   "742e09370bcf1022": "Renderizar matemática",
   "d63c0bde4186681f": "Define a velocidade de abertura e fechamento dos painéis.",
   "a7bf434e6b31c8fd": "Duração da animação dos painéis",
@@ -16297,6 +16300,25 @@
     "Outro t3 em ",
     ["path"],
     " roda primeiro em um novo terminal. Remova-o para usar o do T3 Code."
+  ],
+  "fa6555b0b7d0ae5c": [
+    "Execute o CLI do T3 Code como `t3` em qualquer terminal no WSL (",
+    ["distro"],
+    ")."
+  ],
+  "985671631c3dd1db": [
+    "Instalado no WSL (",
+    ["distro"],
+    ") em ",
+    ["path"],
+    ". Abra um novo terminal do WSL para usá-lo."
+  ],
+  "b5de56eab5cea1d8": [
+    "Instalado no WSL (",
+    ["distro"],
+    ") em ",
+    ["path"],
+    ", que ainda não está no seu PATH. Adicione a pasta dele ao PATH para executar `t3`."
   ],
   "003d296d65c98d09": "Execute o CLI do T3 Code como `t3` em qualquer terminal.",
   "497204e7b2dfae2d": ["Instalado em ", ["path"], ". Abra um novo terminal para usá-lo."],
@@ -23716,5 +23738,10 @@
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
   "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
-  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho."
+  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
+  "1774ab1bf4f8947d": "Largura de painel compartilhada",
+  "0a29678f5952bd2d": "direito lateral painel diff alterações navegador redimensionar tamanho cada todas threads",
+  "b782e83d7a9d58a7": "Usa uma única largura do painel direito em todas as threads. Quando desativado, cada thread mantém sua própria largura.",
+  "73002d07c97d5cdf": "Redefinir a largura de painel compartilhada para o padrão",
+  "7617d40445b3d64c": "Usar a mesma largura do painel direito em todas as threads"
 }
