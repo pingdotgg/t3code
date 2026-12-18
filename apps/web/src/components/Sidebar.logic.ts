@@ -681,10 +681,10 @@ export function planSidebarThreadDrop(input: {
       // takes a key with the thread, in the listed order: the members above it and, with a group
       // nobody arranged, the pins above that group. A key pins a thread, so an unpinned member of
       // another group takes none: it follows that group's pins.
-      const above = target.section === "pinned" && target.above?.length ? target.above : undefined;
+      const above = target.section === "pinned" ? target.above : undefined;
       const at = order.indexOf(activeKey);
       let start = at;
-      if (above) while (start > 0 && placed.get(order[start - 1]!) == null) start -= 1;
+      if (above?.length) while (start > 0 && placed.get(order[start - 1]!) == null) start -= 1;
       const run = order
         .slice(start, at + 1)
         .filter((id) => id === activeKey || above?.includes(id) || !input.unpinnedKeys?.has(id));

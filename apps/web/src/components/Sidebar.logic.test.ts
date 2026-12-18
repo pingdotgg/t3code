@@ -836,7 +836,7 @@ describe("Working shelf (beta)", () => {
         ).toBeNull();
       });
 
-      it("joins a pinned group last when nothing in Pinned has a saved key", () => {
+      it("joins a pinned group, last or first, when nothing in Pinned has a saved key", () => {
         // The pin button saves no key. `a` is older than the members it lands under.
         const pin = (id: string, day: number, group?: string) => ({
           id,
@@ -892,6 +892,20 @@ describe("Working shelf (beta)", () => {
           }));
         placePinnedGroups(pinned, [rows[1]!]);
         expect(listed(pinned)).toEqual(order);
+        // With G listed first, a drop under its heading keys the thread alone: no row is above it.
+        const first = ["a", "g1", "g2"];
+        const top = planSidebarThreadDrop({
+          activeKey: "a",
+          activeSection: "pinned",
+          changesGroup: true,
+          target: resolveSidebarDropTarget(list.toSpliced(1, 4), "a", "g1")!,
+          pinnedOrder: ["g1", "g2", "a"],
+          activeOrder: [],
+          pinnedKeysById: new Map(first.map((id) => [id, null])),
+          activeKeysById: new Map(),
+          reorderableKeys: new Set(first),
+        });
+        expect(top.kind === "reorder-pinned" && top.assignments.map(({ id }) => id)).toEqual(["a"]);
       });
 
       // regression: a pinned group also lists its unpinned members, which hold no pin key. A drop
