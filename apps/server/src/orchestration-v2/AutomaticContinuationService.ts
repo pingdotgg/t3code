@@ -71,13 +71,14 @@ const make = Effect.gen(function* () {
       );
       if (!settings.automaticContinuationEnabled || settings.automaticContinuationMaxRetries === 0)
         return;
-      const records = yield* projections.getThreadRecords(event.threadId, ["runs", "messages"], {
+      const records = yield* projections.getThreadRecords(event.threadId, ["runs"], {
         latestRunLimit: 1,
-        recentMessageLimit: 16,
       });
-      const runs = [...records.runs].sort((a, b) => b.ordinal - a.ordinal);
       const consecutiveRetries = yield* projections.getAutomaticContinuationCount(event.threadId);
-      if (runs[0]?.id !== runId || consecutiveRetries >= settings.automaticContinuationMaxRetries)
+      if (
+        records.runs[0]?.id !== runId ||
+        consecutiveRetries >= settings.automaticContinuationMaxRetries
+      )
         return;
       if (
         records.thread.lineage.sideChat ||
@@ -85,18 +86,14 @@ const make = Effect.gen(function* () {
         records.thread.workflowRun !== undefined
       )
         return;
-      const final = records.messages.findLast(
-        (message) => message.runId === runId && message.role === "assistant" && !message.streaming,
+      const conversation = yield* projections.getCompletionConversation(event.threadId, runId);
+      const final = conversation.findLast(
+        (message) => message.runId === runId && message.role === "assistant",
       );
       if (!final?.text.trim()) return;
-      const activity = yield* projections.getRecentRunActivity(event.threadId, runId);
       const context = yield* encodeContext({
-        messages: records.messages.map((message) => ({
-          role: message.role,
-          text: message.text.slice(-4000),
-        })),
-        activity: activity.map((item) => ({ ...item, title: item.title?.slice(0, 300) ?? null })),
-        finalAnswer: final.text.slice(-8000),
+        messages: conversation.map(({ role, text }) => ({ role, text })),
+        finalAnswer: final.text,
       });
       const assessed = yield* slots.withPermit(
         generation

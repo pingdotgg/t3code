@@ -12,3 +12,9 @@ a case fails when half or more of its samples fail. The runner imports the produ
 the production text-generation operation, never a copy. Supported models are the Luna models
 available through your configured Codex login. This uses subscription quota; no API key is needed.
 The CLI does not expose a dollar cost.
+
+Use `--context-file /absolute/path/context.json` to replay a private conversation packet instead
+of the synthetic cases. The file has `messages` (chronological `{role, text}` entries) and
+`finalAnswer`; replay expects continuation. Keep captured conversations outside the worktree and
+pass an output directory outside the worktree too. The whole-thread controls cover an unfinished
+objective after many intervening exchanges and a user explicitly replacing that objective.

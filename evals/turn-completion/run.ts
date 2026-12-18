@@ -18,6 +18,7 @@ const { values } = NodeUtil.parseArgs({
     case: { type: "string" },
     samples: { type: "string", default: "3" },
     baseline: { type: "string" },
+    "context-file": { type: "string" },
   },
 });
 const { out, model } = values;
@@ -35,17 +36,34 @@ await Effect.runPromise(
     const service = yield* makeCodexTextGeneration(yield* decodeSettings({}));
     if (service.assessTurnCompletion === undefined)
       throw new Error("Missing completion assessment.");
+    const fixtures = values["context-file"]
+      ? [
+          {
+            id: "thread-replay",
+            expected: true,
+            context: yield* fs.readFileString(values["context-file"]),
+          },
+        ]
+      : yield* Effect.forEach(
+          cases.filter((item) => !values.case || item.id === values.case),
+          (fixture) =>
+            encode({
+              messages:
+                "turns" in fixture
+                  ? fixture.turns
+                  : [
+                      { role: "user", text: fixture.user },
+                      { role: "assistant", text: fixture.assistant },
+                    ],
+              finalAnswer: fixture.assistant,
+            }).pipe(
+              Effect.map((context) => ({ id: fixture.id, expected: fixture.expected, context })),
+            ),
+        );
     const rows = [];
-    for (const fixture of cases.filter((item) => !values.case || item.id === values.case)) {
+    for (const fixture of fixtures) {
       for (let sample = 1; sample <= samples; sample++) {
-        const context = yield* encode({
-          messages: [
-            { role: "user", text: fixture.user },
-            { role: "assistant", text: fixture.assistant },
-          ],
-          activity: fixture.activity,
-          finalAnswer: fixture.assistant,
-        });
+        const context = fixture.context;
         const result = yield* service
           .assessTurnCompletion({
             cwd,

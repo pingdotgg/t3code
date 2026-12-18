@@ -790,14 +790,14 @@ export interface ProjectionStoreV2Shape {
   readonly getAutomaticContinuationCount: (
     threadId: ThreadId,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
-  readonly getRecentRunActivity: (
+  readonly getCompletionConversation: (
     threadId: ThreadId,
-    runId: RunId,
+    throughRunId: RunId,
   ) => Effect.Effect<
     ReadonlyArray<{
-      readonly type: string;
-      readonly status: string;
-      readonly title: string | null;
+      readonly role: "user" | "assistant";
+      readonly text: string;
+      readonly runId: RunId;
     }>,
     ProjectionStoreV2Error
   >;
@@ -13484,17 +13484,47 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         ),
       ),
-      getRecentRunActivity: readOnReader(
-        Effect.fn("ProjectionStore.getRecentRunActivity")((threadId: ThreadId, runId: RunId) =>
-          sql<{ readonly type: string; readonly status: string; readonly title: string | null }>`
-          SELECT type, json_extract(payload_json, '$.status') AS status,
-            json_extract(payload_json, '$.title') AS title
-          FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId} AND run_id = ${runId}
-            AND type IN ('command_execution', 'dynamic_tool', 'file_change', 'web_search')
-          ORDER BY ordinal DESC, turn_item_id DESC
-          LIMIT 12
-        `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
+      getCompletionConversation: readOnReader(
+        Effect.fn("ProjectionStore.getCompletionConversation")(
+          (threadId: ThreadId, throughRunId: RunId) =>
+            sql<{
+              readonly role: "user" | "assistant";
+              readonly text: string;
+              readonly runId: RunId;
+            }>`
+            WITH conversation AS (
+              SELECT message.message_id, message.run_id, message.role, message.created_at,
+                message.payload_json,
+                (SELECT json_extract(item.payload_json, '$.phase')
+                  FROM orchestration_v2_projection_turn_items item
+                    INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
+                  WHERE item.thread_id = message.thread_id
+                    AND item.type IN ('user_message', 'assistant_message')
+                    AND json_valid(item.payload_json)
+                    -- Remove TEXT affinity so the JSON-expression index can seek this message.
+                    AND json_extract(item.payload_json, '$.messageId') = +message.message_id
+                    AND item.type = 'assistant_message'
+                  ORDER BY item.ordinal DESC LIMIT 1) AS phase
+              FROM orchestration_v2_projection_messages message
+              JOIN orchestration_v2_projection_runs run ON run.run_id = message.run_id
+              WHERE message.thread_id = ${threadId} AND run.thread_id = ${threadId}
+                AND run.ordinal <= (SELECT ordinal FROM orchestration_v2_projection_runs WHERE run_id = ${throughRunId})
+                AND run.status <> 'rolled_back' AND message.streaming = 0
+                AND ((message.role = 'user'
+                  AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                  AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+                  AND json_extract(message.payload_json, '$.notification') IS NULL)
+                OR message.role = 'assistant')
+            ), answers AS (
+              SELECT message_id, ROW_NUMBER() OVER (
+                PARTITION BY run_id ORDER BY (phase = 'final_answer') DESC, created_at DESC, message_id DESC
+              ) AS rank FROM conversation
+              WHERE role = 'assistant' AND (phase IS NULL OR phase = 'final_answer')
+            )
+            SELECT role, run_id AS runId, json_extract(payload_json, '$.text') AS text
+            FROM conversation WHERE role = 'user' OR message_id IN (SELECT message_id FROM answers WHERE rank = 1)
+            ORDER BY created_at ASC, CASE role WHEN 'user' THEN 0 ELSE 1 END ASC, message_id ASC
+          `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
         ),
       ),
       getThreadRecords: (threadId, fields, filter) =>

@@ -9,12 +9,14 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -28,6 +30,15 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { AUTOMATIC_CONTINUATION_PREFIX } from "./automaticContinuation.ts";
+
+const decodeCompletionContext = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      messages: Schema.Array(Schema.Struct({ role: Schema.String, text: Schema.String })),
+      finalAnswer: Schema.String,
+    }),
+  ),
+);
 
 const projectId = ProjectId.make("project:automatic-continuation");
 const threadId = ThreadId.make("thread:automatic-continuation");
@@ -533,4 +544,158 @@ it.effect("resets an exhausted allowance when a manual message steers the same r
     Effect.provide(harness(() => Effect.succeed({ continue: true, reason: "Still unfinished" }))),
     Effect.scoped,
   ),
+);
+
+it.effect(
+  "assesses the whole conversation with steering and final answers, without progress or automatic messages",
+  () =>
+    Effect.gen(function* () {
+      const captured = yield* Deferred.make<string>();
+      const longFinal = "Unfinished native implementation. ".repeat(400);
+      yield* Effect.gen(function* () {
+        yield* setup;
+        for (let ordinal = 2; ordinal <= 20; ordinal++) {
+          yield* TestClock.adjust(1);
+          yield* recordRun({
+            threadId,
+            runId: RunId.make(`run:history:${ordinal}`),
+            ordinal,
+            user: `User instruction ${ordinal}`,
+            assistant: `Final answer ${ordinal}`,
+          });
+        }
+        const latestRunId = RunId.make("run:history:20");
+        let ordinal = 1;
+        for (const entry of [
+          { id: "steering", role: "user", createdBy: "user", text: "Use the native route only." },
+          {
+            id: "automatic-wake",
+            role: "user",
+            createdBy: "agent",
+            text: "Background task completed.",
+          },
+          {
+            id: "progress",
+            role: "assistant",
+            createdBy: "agent",
+            phase: "commentary",
+            text: "Investigating.",
+          },
+          {
+            id: "final",
+            role: "assistant",
+            createdBy: "agent",
+            phase: "final_answer",
+            text: longFinal,
+          },
+          {
+            id: "late-progress",
+            role: "assistant",
+            createdBy: "agent",
+            phase: "commentary",
+            text: "A late progress report.",
+          },
+        ] as const) {
+          yield* TestClock.adjust(1);
+          const now = yield* DateTime.now;
+          const messageId = MessageId.make(entry.id);
+          const events: OrchestrationV2DomainEvent[] = [
+            {
+              id: EventId.make(entry.id),
+              type: "message.updated",
+              threadId,
+              runId: latestRunId,
+              occurredAt: now,
+              payload: {
+                id: messageId,
+                threadId,
+                runId: latestRunId,
+                nodeId: null,
+                role: entry.role,
+                text: entry.text,
+                createdBy: entry.createdBy,
+                creationSource: "web",
+                attachments: [],
+                streaming: false,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+          ];
+          if ("phase" in entry)
+            events.push({
+              id: EventId.make(`item:${entry.id}`),
+              type: "turn-item.updated",
+              threadId,
+              runId: latestRunId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`item:${entry.id}`),
+                type: "assistant_message",
+                streaming: false,
+                threadId,
+                runId: latestRunId,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: ordinal++,
+                status: "completed",
+                title: null,
+                messageId,
+                text: entry.text,
+                phase: entry.phase,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            });
+          yield* (yield* EventSink.EventSinkV2).write({ events });
+        }
+        const records = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(
+          threadId,
+          ["runs"],
+          { latestRunLimit: 1 },
+        );
+        yield* (yield* AutomaticContinuationService.AutomaticContinuationService).handle({
+          id: EventId.make("whole-history-completed"),
+          type: "run.updated",
+          threadId,
+          runId: latestRunId,
+          occurredAt: yield* DateTime.now,
+          payload: records.runs[0]!,
+        });
+        const context = yield* decodeCompletionContext(yield* Deferred.await(captured));
+        assert.strictEqual(context.messages[0]?.text, "Finish implementing native matching.");
+        assert.strictEqual(context.messages.length, 41);
+        assert.strictEqual(
+          context.messages.filter((message) => message.role === "assistant").length,
+          20,
+        );
+        assert.isTrue(
+          context.messages.some((message) => message.text === "Use the native route only."),
+        );
+        assert.isFalse(
+          context.messages.some((message) =>
+            ["Investigating.", "A late progress report.", "Background task completed."].includes(
+              message.text,
+            ),
+          ),
+        );
+        assert.strictEqual(context.finalAnswer, longFinal);
+        assert.strictEqual(
+          context.messages.findLast((message) => message.role === "assistant")?.text,
+          longFinal,
+        );
+      }).pipe(
+        Effect.provide(
+          harness((input) =>
+            Deferred.succeed(captured, input.context).pipe(
+              Effect.as({ continue: false, reason: "Test packet captured" }),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped),
 );
