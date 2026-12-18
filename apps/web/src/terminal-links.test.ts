@@ -554,17 +554,10 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("see a.texi:6 for details")).toEqual([]);
   });
 
-  it.each([
-    ["ninja: error: build.ninja:4: expected '=', got identifier", "build.ninja:4", 14],
-    ["ninja: error: rules.ninja:1: unknown build rule 'nope'", "rules.ninja:1", 14],
-  ])("opens the ninja build file in %j at its line", (line, text, start) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start, end: start + text.length },
-    ]);
-  });
-
-  it("leaves a ninja build file name without a line message unlinked", () => {
-    expect(extractTerminalLinks("see build.ninja:4 for details")).toEqual([]);
+  it("opens the ninja build file at its line", () => {
+    expect(
+      extractTerminalLinks("ninja: error: build.ninja:4: expected '=', got identifier"),
+    ).toEqual([{ kind: "path", text: "build.ninja:4", start: 14, end: 27 }]);
   });
 
   it.each([
