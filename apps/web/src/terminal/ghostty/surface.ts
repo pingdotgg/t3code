@@ -1780,7 +1780,7 @@ export class GhosttyTerminalSurface {
     const bottom = Math.min(bounds.bottom, this.view.innerHeight) - CONTENT_PADDING;
     const autoscrollRows = terminalSelectionAutoscrollRows(event.clientY, top, bottom);
     this.setSelectionAutoscroll(autoscrollRows);
-    const cell = this.cellAt(event.clientX, event.clientY);
+    const cell = this.cellAt(event.clientX, event.clientY, bounds);
     // Jitter inside the pressed cell keeps a double-click able to become a triple-click.
     if (
       autoscrollRows !== 0 ||
@@ -1790,10 +1790,10 @@ export class GhosttyTerminalSurface {
       this.selectionClickSequence = null;
     }
     if (cell.x === this.selectionEnd?.x && cell.y === this.selectionEnd.y) return;
-    this.extendSelectionTo(event.clientX, event.clientY);
+    this.extendSelectionTo(cell);
   };
 
-  private extendSelectionTo(clientX: number, clientY: number): void {
+  private extendSelectionTo(cell: { x: number; y: number }): void {
     if (this.selectionAnchorScreen === null) return;
     // Ghostty moves its selection with output; keep the drag on those rows too.
     const anchorScreen = this.core.selectionRange()?.start;
@@ -1806,7 +1806,6 @@ export class GhosttyTerminalSurface {
         end: { x: end.x, y: end.y + rowDelta },
       };
     }
-    const cell = this.cellAt(clientX, clientY);
     this.selectionMoved = true;
     this.selectionEnd = cell;
     const range =
@@ -1845,7 +1844,7 @@ export class GhosttyTerminalSurface {
       if (this.disposed || this.selectionScrollDelta === 0) return;
       this.scrollViewport(this.selectionScrollDelta);
       const pointer = this.selectionPointer;
-      if (pointer) this.extendSelectionTo(pointer.x, pointer.y);
+      if (pointer) this.extendSelectionTo(this.cellAt(pointer.x, pointer.y));
     }, 80);
   }
 
@@ -2431,8 +2430,11 @@ export class GhosttyTerminalSurface {
     this.input.style.height = `${this.metrics.height}px`;
   }
 
-  private cellAt(clientX: number, clientY: number): { x: number; y: number } {
-    const bounds = this.canvas.getBoundingClientRect();
+  private cellAt(
+    clientX: number,
+    clientY: number,
+    bounds = this.canvas.getBoundingClientRect(),
+  ): { x: number; y: number } {
     return {
       x: Math.max(
         0,
