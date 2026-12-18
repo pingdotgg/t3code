@@ -1,5 +1,6 @@
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
+  type ComposerContextId,
   type OrchestrationMessageContext,
   ReviewCommentContextRecord,
   type ScopedThreadRef,
@@ -115,13 +116,27 @@ export function removeReviewComment(ref: ScopedThreadRef, contextId: string): vo
 
 /**
  * Takes the pending comments for a send: the text with their chips after it, and their records.
+ * When `contextIds` is given, only those captured comments are taken and newer ones stay pending.
  * `restore` puts them back when the send fails.
  */
-export function takeReviewComments(ref: ScopedThreadRef, text: string) {
+export function takeReviewComments(
+  ref: ScopedThreadRef,
+  text: string,
+  contextIds?: ReadonlySet<ComposerContextId>,
+) {
   const atom = pendingReviewCommentsAtom(ref);
-  const comments = appAtomRegistry.get(atom);
+  const current = appAtomRegistry.get(atom);
+  const comments =
+    contextIds === undefined
+      ? current
+      : current.filter((comment) => contextIds.has(comment.record.contextId));
   if (comments.length === 0) return { text, context: undefined, restore: () => {} };
-  appAtomRegistry.set(atom, []);
+  appAtomRegistry.set(
+    atom,
+    contextIds === undefined
+      ? []
+      : current.filter((comment) => !contextIds.has(comment.record.contextId)),
+  );
   const context: OrchestrationMessageContext = {
     version: 1,
     records: comments.map((comment) => comment.record),
