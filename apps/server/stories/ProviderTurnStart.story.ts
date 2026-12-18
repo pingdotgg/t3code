@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -334,6 +334,54 @@ describe("Regressions: Provider turn startup", () => {
       }),
     );
   });
+
+  it.effect(
+    "[#48385] does not replace a native conversation after a retryable resume refusal",
+    () => {
+      const thread = Thread.ref("native-resume-intact");
+      const refused = [
+        Story.call(Provider.resumeThread, {
+          threadId: thread,
+          nativeThreadId: `native:codex:${thread}`,
+        }),
+        Story.fail(
+          Provider.resumeThread,
+          ({ driver, providerThreadId }) =>
+            new ProviderAdapter.ProviderAdapterResumeThreadError({
+              driver,
+              providerSessionId: ProviderSessionId.make("story-session"),
+              providerThreadId,
+              nativeSessionIntact: true,
+              cause: new Error("empty model catalog"),
+            }),
+        ),
+      ];
+      return scripted(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "Establish conversation")),
+        Story.call(Provider.openSession, { threadId: thread }),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(thread, "Establish conversation"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.emit(Provider.streamEnded(thread)),
+
+        Story.when(Thread.send(thread, "Continue here")),
+        Story.call(Provider.openSession, { threadId: thread }),
+        Story.succeed(Provider.openSession),
+        refused,
+        ...retryDelays.map((delay) => [Story.advance(delay), ...refused]),
+        Story.runs(thread, ["completed", "failed"]),
+        Story.projection(thread, ({ contextHandoffs, providerThreads }) => {
+          assert.deepEqual(
+            providerThreads.map((item) => item.nativeThreadRef?.nativeId),
+            [`native:codex:${thread}`],
+          );
+          assert.notEqual(providerThreads.at(-1)?.status, "error");
+          assert.isEmpty(contextHandoffs);
+        }),
+      );
+    },
+  );
 
   it.effect("[PR #15784] drops stale startup work after stop", () => {
     const thread = Thread.ref("stale-start-stop");
