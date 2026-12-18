@@ -355,6 +355,18 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData).not.toHaveBeenCalled();
   });
 
+  it("sends Ctrl+Alt+C to the terminal program even with a selection", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    Object.assign(surface.input, { select() {} });
+    surface.write("selected");
+    surface.selectAll();
+    key(surface, "c", "KeyC", { ctrlKey: true, altKey: true });
+    expect(harness.onData.mock.calls).toEqual([["\x1b\x03"]]);
+    expect(surface.getSelection()).toBe("selected");
+  });
+
   it("sends nothing for Ctrl+Shift+C or Ctrl+Insert without a selection but keeps Ctrl+C", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
@@ -466,6 +478,24 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
     // Firefox and Safari answer a read with a focus-stealing Paste prompt.
     expect(readText).toHaveBeenCalledTimes(first === "clipboard" ? 1 : 0);
+  });
+
+  it("does not paste on Alt+Shift+Insert or Ctrl+Alt+Shift+V", async () => {
+    const readText = vi.fn(() => Promise.resolve("clipboard text"));
+    vi.stubGlobal("navigator", {
+      platform: "Linux x86_64",
+      clipboard: { readText },
+      permissions: { query: async () => ({ state: "granted" }) },
+    });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    key(surface, "Insert", "Insert", { altKey: true, shiftKey: true });
+    key(surface, "V", "KeyV", { altKey: true, ctrlKey: true, shiftKey: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readText).not.toHaveBeenCalled();
+    key(surface, "Insert", "Insert", { shiftKey: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.onData).toHaveBeenCalledWith("clipboard text");
   });
 
   it("leaves Ctrl+Alt+V on Windows and Ctrl+V on Linux to the terminal program", async () => {

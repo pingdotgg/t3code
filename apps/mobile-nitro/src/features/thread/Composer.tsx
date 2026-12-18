@@ -97,7 +97,6 @@ import {
   addVoiceRecording,
   attachmentSendBlockReason,
   type DraftAttachment,
-  discardAttachmentFiles,
   draftImportsPending,
   pickDraftAttachments,
   previewDraftAttachments,
@@ -111,6 +110,7 @@ import {
   useDraftAttachments,
   useDraftImportsPending,
 } from "../../state/composerAttachments.ts";
+import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
@@ -1088,7 +1088,10 @@ export const Composer = memo(function Composer(props: {
       // A split leaves the attachments and context with the thread's text.
       if (
         sideChat.prompt === "" &&
-        (sideChat.mainText !== "" || (sending.length === 0 && records.length === 0))
+        (sideChat.mainText !== "" ||
+          (sending.length === 0 &&
+            records.length === 0 &&
+            appAtomRegistry.get(pendingReviewCommentsAtom(props.threadRef)).length === 0))
       ) {
         void showAlert("Ask a side question", "Type the question after /side, then send it.");
         return;
@@ -1224,15 +1227,18 @@ export const Composer = memo(function Composer(props: {
     if (readComposerDraft(draftKey).text === typed) clearDraft();
     editor.current?.blur();
     if (sideChat) {
+      const reviewComments = takeReviewComments(props.threadRef, sideChat.prompt);
+      const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
       const started = await startSideChat({
         source: props.threadRef,
-        prompt: restoreAttachmentOnlyBootstrapPrompt(sideChat.prompt, references.length > 0),
+        prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
         attachments: references,
-        context,
+        context: sideRecords.length > 0 ? { version: 1, records: sideRecords } : undefined,
         modelSelection: picks.selection,
         runtimeMode: picks.runtimeMode,
       });
       if (started._tag === "Failed") {
+        reviewComments.restore();
         settle(started.message ?? "Could not start a side chat.");
         return;
       }
