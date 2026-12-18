@@ -308,6 +308,11 @@ export function ReadAloudSection() {
               onValueChange={(backgroundPlayback) => change({ backgroundPlayback })}
             />
             <ListToggleRow
+              label={gt`Speak agent voice updates on this device`}
+              value={settings.speakAgentUpdates}
+              onValueChange={(speakAgentUpdates) => change({ speakAgentUpdates })}
+            />
+            <ListToggleRow
               label={gt`Skip code blocks`}
               value={settings.skipCodeBlocks}
               onValueChange={(skipCodeBlocks) => change({ skipCodeBlocks })}
