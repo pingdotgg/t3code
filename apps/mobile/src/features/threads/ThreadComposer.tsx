@@ -597,7 +597,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const offeredPromptSuggestion =
     draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
-  const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Tap to use`;
+  const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Tap to accept`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const showsCommandMenu =
     !isEditorLocked &&

@@ -1771,7 +1771,7 @@ export const Composer = memo(function Composer(props: {
               <ComposerEditor
                 placeholder={offeredPromptSuggestion ?? placeholder}
                 placeholderHint={
-                  offeredPromptSuggestion === null ? undefined : m(msg("Tap to use"))
+                  offeredPromptSuggestion === null ? undefined : m(msg("Tap to accept"))
                 }
                 onPlaceholderHintPress={() => {
                   // Swapping the draft mid-dictation would make its transcript stale.

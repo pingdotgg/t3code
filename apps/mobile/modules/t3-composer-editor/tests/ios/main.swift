@@ -207,7 +207,7 @@ do {
   let view = T3ComposerEditorView()
   view.frame = CGRect(x: 0, y: 0, width: 320, height: 88)
   view.setPlaceholder("Run the full test suite again and fix whatever still fails")
-  view.setPlaceholderHint("Tap to use")
+  view.setPlaceholderHint("Tap to accept")
   view.setControlledDocumentJson(document("", revision: 0))
   view.layoutIfNeeded()
   let label = view.placeholderView
