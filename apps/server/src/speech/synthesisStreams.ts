@@ -296,8 +296,12 @@ const make = Effect.gen(function* () {
         job.failed = Exit.isFailure(exit);
         Queue.endUnsafe(pcm);
         const alignment = job.alignment;
+        const failFirst = Exit.isFailure(exit)
+          ? Deferred.failCause(first, exit.cause)
+          : Effect.void;
         // Held audio is released by the alignment once it has timed the last of it.
-        return (lead && alignment ? Fiber.await(alignment) : Effect.void).pipe(
+        return failFirst.pipe(
+          Effect.andThen(lead && alignment ? Fiber.await(alignment) : Effect.void),
           Effect.andThen(release(true)),
           Effect.andThen(
             SubscriptionRef.update(job.progress, (progress) => ({
@@ -307,7 +311,7 @@ const make = Effect.gen(function* () {
             })).pipe(
               Effect.andThen(
                 Exit.isFailure(exit)
-                  ? Deferred.failCause(first, exit.cause)
+                  ? Effect.void
                   : job.chunks.length
                     ? Effect.void
                     : Effect.logWarning("Speech synthesis produced no audio.", { provider }).pipe(
