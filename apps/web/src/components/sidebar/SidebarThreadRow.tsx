@@ -1391,7 +1391,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // Stretched, so a spacer on the title's line cannot take half the field.
       className={cn(
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, true),
-        variant === "card" ? "-ms-1" : "-ms-2",
+        variant === "card" ? "ps-1" : "-ms-2",
       )}
     />
   ) : (
