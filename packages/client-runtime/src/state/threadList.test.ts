@@ -42,4 +42,25 @@ describe("partitionThreadList", () => {
       "late",
     ]);
   });
+
+  it("keeps a moved thread's copy out of Active while its destination is unreachable", () => {
+    // The destination lists nothing here, so the continuation's settle and archive are unknown.
+    const copy: EnvironmentThreadShell = {
+      ...shell("thread-left-behind", null),
+      settledOverride: null,
+      handoff: {
+        state: "departed",
+        handoffId: "handoff-1",
+        environmentId: EnvironmentId.make("env-unreachable"),
+        label: "There",
+        threadId: ThreadId.make("thread-continues"),
+      },
+    };
+    const partition = partitionThreadList({
+      threads: [copy, shell("thread-here", null)],
+      now: "2026-04-10T12:00:00.000Z",
+    });
+
+    expect(partition.activeThreads.map((thread) => thread.id)).toEqual(["thread-here"]);
+  });
 });
