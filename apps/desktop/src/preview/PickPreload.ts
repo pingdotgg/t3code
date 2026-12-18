@@ -380,13 +380,18 @@ function positionBox(node: HTMLElement, rect: PreviewAnnotationRect): void {
   node.style.height = `${rect.height}px`;
 }
 
+// Ancestors above a fixed or top-layer box (open popover, modal dialog, fullscreen) do not clip it.
+const escapesAncestorClipping = (element: Element): boolean =>
+  getComputedStyle(element).position === "fixed" ||
+  element.matches(":popover-open, :modal, :fullscreen");
+
 function visibleElementRect(element: Element): PreviewAnnotationRect {
   const rect = element.getBoundingClientRect();
   let left = Math.max(0, rect.left);
   let top = Math.max(0, rect.top);
   let right = Math.min(document.documentElement.clientWidth, rect.right);
   let bottom = Math.min(document.documentElement.clientHeight, rect.bottom);
-  if (getComputedStyle(element).position !== "fixed") {
+  if (!escapesAncestorClipping(element)) {
     for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
       if (ancestor === document.body || ancestor === document.documentElement) break;
       const style = getComputedStyle(ancestor);
@@ -401,6 +406,7 @@ function visibleElementRect(element: Element): PreviewAnnotationRect {
         top = Math.max(top, clipTop);
         bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
       }
+      if (escapesAncestorClipping(ancestor)) break;
     }
   }
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
