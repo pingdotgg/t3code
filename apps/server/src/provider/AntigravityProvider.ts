@@ -102,6 +102,7 @@ function selectOptionValues(config: ThinkingConfig): ReadonlyArray<string> {
 function mergeLiveThinkingConfig(
   existing: ThinkingConfig | null | undefined,
   next: RawThinkingConfig | null,
+  newSessionLevel: string | undefined,
 ): ThinkingConfig | null {
   if (next === null) return null;
   if (existing?.currentValue !== undefined) {
@@ -109,9 +110,21 @@ function mergeLiveThinkingConfig(
       ? { ...next, currentValue: existing.currentValue }
       : next;
   }
-  // A live session's value is the thread's choice, not the model's default.
+  // A live session's value is the thread's choice, not the model's default. agy keeps one level
+  // per session and carries it to each model selected, so a model takes the level new sessions
+  // start on when it offers that level.
   const { currentValue: _selected, ...withoutDefault } = next;
-  return withoutDefault;
+  return newSessionLevel !== undefined && selectOptionValues(next).includes(newSessionLevel)
+    ? { ...withoutDefault, currentValue: newSessionLevel }
+    : withoutDefault;
+}
+
+/** The level the saved catalog recorded for the model new sessions start on. */
+function rememberedNewSessionLevel(
+  models: ReadonlyArray<ServerProviderModel> | undefined,
+): string | undefined {
+  const descriptor = models?.find((model) => model.isDefault)?.capabilities?.optionDescriptors?.[0];
+  return descriptor?.type === "select" ? descriptor.currentValue : undefined;
 }
 
 function sessionModelSlug(setup: SessionSetupResult): string | undefined {
@@ -270,7 +283,7 @@ interface AntigravityProviderOptions {
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
   /** Last saved values, because passive health checks do not open an ACP session to observe slash commands or unversioned overrides. */
-  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
+  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands" | "models">;
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -340,6 +353,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const workspaceCommands = new Map<string, ServerProvider["slashCommands"]>();
   const thinkingLevels = new Map<string, ThinkingConfig | null>();
   let defaultModelSlug: string | undefined;
+  let newSessionLevel = rememberedNewSessionLevel(options.rememberedMetadata?.models);
   const observeThinkingLevels = (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
     authoritative: boolean,
@@ -355,7 +369,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }
     thinkingLevels.set(
       model.currentValue,
-      mergeLiveThinkingConfig(thinkingLevels.get(model.currentValue), next),
+      mergeLiveThinkingConfig(thinkingLevels.get(model.currentValue), next, newSessionLevel),
     );
   };
   const rememberRuntimeModes = Effect.fn("AntigravityProvider.rememberRuntimeModes")(function* (
@@ -617,6 +631,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     if (authoritative) {
       const modelSlug = sessionModelSlug(started.sessionSetupResult);
       if (modelSlug) defaultModelSlug = modelSlug;
+      newSessionLevel =
+        antigravityThinkingConfig(started.sessionSetupResult.configOptions)?.currentValue ??
+        newSessionLevel;
     }
     observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
     const before = yield* SubscriptionRef.get(metadata);

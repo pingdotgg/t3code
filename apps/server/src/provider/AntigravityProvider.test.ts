@@ -546,7 +546,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         // A live chat session setting thought_level=xhigh must not pollute the catalog default.
         yield* harness.provider.onConfigOptionsUpdated([catalogModels, thinking("xhigh")]);
         // A live chat session switching to another model with a custom level must neither move
-        // isDefault nor overwrite cached thinking defaults for that model.
+        // isDefault nor record that level: the model takes the level the new session started on.
         const switchedToCarbon = {
           ...catalogModels,
           currentValue: "carbon",
@@ -572,6 +572,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
             label: "Thinking Level",
             type: "select",
             role: "reasoning",
+            currentValue: "high",
             options: [
               { id: "low", label: "low" },
               { id: "medium", label: "medium" },

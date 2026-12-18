@@ -146,6 +146,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly usageVersion?: string;
     /** stdout for `agy usage --json`; omitted, the stub rejects the subcommand. */
     readonly usageStdout?: string;
+    /** The status a previous server run saved for this instance. */
+    readonly savedStatus?: (instanceId: ProviderInstanceId) => ServerProvider;
   } = {},
 ) {
   const { usageStdout } = options;
@@ -331,6 +333,15 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         id_token_email: "person@example.com",
       }),
     );
+  }
+  if (options.savedStatus) {
+    yield* writeProviderStatusCache({
+      filePath: yield* resolveProviderStatusCachePath({
+        cacheDir: config.providerStatusCacheDir,
+        instanceId,
+      }),
+      provider: options.savedStatus(instanceId),
+    });
   }
   const instance = yield* AntigravityDriver.create({
     instanceId,
@@ -1503,6 +1514,60 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           models.find((model) => model.slug === "gemini-test-high")?.capabilities
             ?.optionDescriptors,
         ).toMatchObject([{ id: "thought_level", currentValue: "medium" }]);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "gives a model first seen in a resumed session the level new sessions start on",
+    () =>
+      Effect.gen(function* () {
+        const environment = [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }];
+        const probed = yield* makeHarness({ environment });
+        yield* probed.refresh();
+        const saved = yield* probed.instance.snapshot.getSnapshot;
+        // A restart with a catalog saved before the agent listed `gemini-test-high`.
+        const h = yield* makeHarness({
+          environment: [...environment, { name: "T3_ACP_RESUME_THOUGHT_LEVEL", value: "low" }],
+          savedStatus: (instanceId) => ({
+            ...saved,
+            instanceId,
+            models: saved.models.filter((model) => model.slug === "gemini-test-low"),
+          }),
+        });
+        const threadId = ThreadId.make("thread-antigravity-resumed-default");
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-high" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-resumed-default-" }),
+        });
+        const session = yield* h.instance.orchestrationAdapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-resumed-default"),
+          modelSelection,
+          runtimePolicy,
+          initialNativeThreadId: "mock-session-1",
+        });
+        yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+
+        const requests = yield* h.readRequests;
+        expect(requests.some((request) => request.method === "session/new")).toBe(false);
+        // The session keeps its saved level: nothing writes one.
+        expect(
+          requests
+            .filter((request) => request.method === "session/set_config_option")
+            .map((request) => [request.params?.configId, request.params?.value]),
+        ).toEqual([["model", "gemini-test-high"]]);
+        const { models } = yield* h.instance.snapshot.getSnapshot;
+        expect(
+          models.map((model) => {
+            const level = model.capabilities?.optionDescriptors?.[0];
+            return [model.slug, level?.type === "select" ? level.currentValue : undefined];
+          }),
+        ).toEqual([
+          ["gemini-test-low", "high"],
+          ["gemini-test-high", "high"],
+        ]);
       }),
   );
 
