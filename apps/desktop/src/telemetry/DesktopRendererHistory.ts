@@ -250,6 +250,7 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
       if (!accepting) return;
       const sampledAtUnixMs = clock.currentTimeMillisUnsafe();
       const elapsed = sampledAtUnixMs - lastSampledAtUnixMs;
+      // A backward wall-clock correction starts a new interval instead of pausing samples.
       if (elapsed >= 0 && elapsed < 30_000) return;
       lastSampledAtUnixMs = sampledAtUnixMs;
       const byPid = new Map(metrics.map((metric) => [metric.pid, metric]));
