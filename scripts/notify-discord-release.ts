@@ -138,7 +138,8 @@ const escapeLinkLabel = (text: string) => text.replace(/[\\[\]]/g, "\\$&");
 /** GitHub links `(#123)` on the release page; Discord needs the link written out. */
 function linkPullRequestNumbers(notes: string, releaseUrl: URL) {
   const repositoryUrl = releaseUrl.href.split("/releases/")[0];
-  return notes.replace(/#(\d+)\b/g, `[#$1](${repositoryUrl}/pull/$1)`);
+  // Leave existing Markdown labels and URL fragments alone.
+  return notes.replace(/(^|[\s(])#(\d+)\b/g, `$1[#$2](${repositoryUrl}/pull/$2)`);
 }
 
 function formatReleaseNotes(notes: string) {

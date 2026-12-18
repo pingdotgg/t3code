@@ -28,6 +28,19 @@ const latestAnnouncement = {
   timestamp: "2026-05-01T01:41:00.000Z",
 } as const;
 const nightlyAnnouncement = { ...latestAnnouncement, target: "prerelease" } as const;
+
+it("links bare PR references without corrupting existing links in folded summaries", () => {
+  const linked = "[#12](https://example.org/notes#12)";
+  const description = payloadDescription(
+    buildDiscordReleaseAnnouncement({
+      ...nightlyAnnouncement,
+      releaseNotes: `See ${linked} and the fix (#34).\n<details>Full list</details>`,
+    }),
+  );
+  assert.include(description, linked);
+  assert.include(description, "([#34](https://github.com/pingdotgg/t3code/pull/34))");
+});
+
 const webhookUrl = new URL("https://discord.com/api/webhooks/123456/test-secret-token");
 const intro = "A new T3 Code prerelease is available for nightly testers.";
 const notes = `## What's Changed\n* Fix remote reconnection by @contributor in https://github.com/pingdotgg/t3code/pull/10\n* Improve thread search in https://github.com/pingdotgg/t3code/pull/11\n\n**Full Changelog**: https://github.com/pingdotgg/t3code/compare/v1.2.2...v1.2.3`;
