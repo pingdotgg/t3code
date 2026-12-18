@@ -797,7 +797,10 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
             const next: Preferences = { ...current, ...patch };
             const payload = yield* encode(PREFERENCES_KEY, next);
             yield* saveJson(payload);
-            return effectivePreferences(next, unreadable);
+            // Only an explicit, saved choice can override an uncertain read.
+            return patch.draftHandoffEnabled !== undefined
+              ? next
+              : effectivePreferences(next, unreadable);
           }),
         )
         .pipe(

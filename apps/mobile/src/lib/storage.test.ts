@@ -148,8 +148,10 @@ describe("mobile connection storage", () => {
     expect(JSON.parse(fallback.payload)).toEqual(saved);
     expect(fallback.updatedAt).toEqual(expect.any(Number));
 
-    await savePreferencesPatch({ draftHandoffEnabled: true });
     mocks.setDatabaseFailures(true, true);
+    await expect(savePreferencesPatch({ draftHandoffEnabled: true })).resolves.toMatchObject({
+      draftHandoffEnabled: true,
+    });
     await expect(savePreferencesPatch({ baseFontSize: 21 })).resolves.toEqual({
       baseFontSize: 21,
       draftHandoffEnabled: false,
