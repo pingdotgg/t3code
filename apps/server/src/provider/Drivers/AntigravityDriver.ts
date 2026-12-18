@@ -617,6 +617,7 @@ export const AntigravityDriver: ProviderDriver<
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
+      setup = false,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -691,6 +692,7 @@ export const AntigravityDriver: ProviderDriver<
           baseEnv,
           auth,
           logFile,
+          setup,
         }),
       };
     });
@@ -747,7 +749,7 @@ export const AntigravityDriver: ProviderDriver<
       | undefined;
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
-      input: AntigravityAdapterRuntimeInput,
+      input: AntigravityAdapterRuntimeInput & { readonly setup?: boolean },
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       AcpErrors.AcpError | ProviderSetupError,
@@ -755,17 +757,28 @@ export const AntigravityDriver: ProviderDriver<
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
+      const {
+        processEnvironment: threadEnvironment,
+        profileMcpLogFile,
+        setup,
+        ...runtimeInput
+      } = input;
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
+        setup,
       );
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
+        // Off the pretended SSH connection, `authenticate` opens a browser on this machine when
+        // signed out. agy signs a session in from its stored token and answers auth_required.
+        ...(setup !== true && auth.authMethod === "oauth-personal"
+          ? { authenticateEagerly: false, authenticateOnAuthRequired: false }
+          : {}),
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
         spawn,
@@ -840,6 +853,7 @@ export const AntigravityDriver: ProviderDriver<
       const runtime = yield* makeRuntime({
         cwd,
         mcpServers: [],
+        setup: true,
         ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
       });
       return {
@@ -874,7 +888,7 @@ export const AntigravityDriver: ProviderDriver<
               }),
           ),
         );
-      const { spawn } = yield* prepareSpawn(cwd, processEnvironment);
+      const { spawn } = yield* prepareSpawn(cwd, processEnvironment, undefined, true);
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // Without a display it prints the link only, instead of opening a browser on this machine.

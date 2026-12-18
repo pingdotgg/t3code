@@ -40,6 +40,7 @@ import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import {
   ANTIGRAVITY_AUTH_STDOUT_PREFIX,
   resolveAntigravityInstanceDirectories,
+  ANTIGRAVITY_AUTH_BROWSER_MARKER,
 } from "../antigravityAuthSupport.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -524,6 +525,27 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           runtimePolicy,
         });
         yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+
+        // Refreshes keep the sign-in workarounds; a thread's shell gets the user's own environment.
+        const agents = h.launches
+          .filter((launch) => launch.agent)
+          .map((launch) => launch.environment);
+        const shellKeys = ["BROWSER", "ELECTRON_RUN_AS_NODE", "SSH_CONNECTION"] as const;
+        expect(shellKeys.map((key) => agents[0]?.[key])).toEqual([
+          expect.stringContaining(ANTIGRAVITY_AUTH_BROWSER_MARKER),
+          "1",
+          "127.0.0.1 0 127.0.0.1 0",
+        ]);
+        expect(shellKeys.map((key) => agents.at(-1)?.[key])).toEqual([
+          "must-not-run",
+          undefined,
+          undefined,
+        ]);
+        // Signed out, `authenticate` would open a browser on the server's machine.
+        expect((yield* h.readRequests).map((request) => request.method).slice(-2)).toEqual([
+          "initialize",
+          "session/new",
+        ]);
 
         const helper = {
           fs: { readTextFile: false, writeTextFile: false },
