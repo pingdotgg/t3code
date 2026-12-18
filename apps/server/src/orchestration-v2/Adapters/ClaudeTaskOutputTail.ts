@@ -68,12 +68,13 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
   readonly taskId: string;
   readonly stop: Deferred.Deferred<void>;
   readonly onChunk: (chunk: string) => Effect.Effect<void>;
+  readonly pollMs?: number;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const pause = Deferred.await(input.stop).pipe(
     Effect.as(true),
     Effect.timeoutOrElse({
-      duration: CLAUDE_TASK_OUTPUT_POLL_MS,
+      duration: input.pollMs ?? CLAUDE_TASK_OUTPUT_POLL_MS,
       orElse: () => Effect.succeed(false),
     }),
   );

@@ -6841,6 +6841,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             readonly fiber: Fiber.Fiber<void>;
             readonly stop: Deferred.Deferred<void>;
             readonly taskId: string;
+            readonly nativeThreadId: string;
           }
         >();
         // Waits for the tail's last read so its output lands before the call settles.
@@ -6854,14 +6855,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               Effect.asVoid,
             );
           });
-        const stopTaskOutputTailOfTask = (taskId: string) =>
+        const stopTaskOutputTailsWhere = (
+          matches: (tail: { readonly taskId: string; readonly nativeThreadId: string }) => boolean,
+        ) =>
           Effect.forEach(
-            [...taskOutputTails].flatMap(([toolUseId, tail]) =>
-              tail.taskId === taskId ? [toolUseId] : [],
-            ),
+            [...taskOutputTails].flatMap(([toolUseId, tail]) => (matches(tail) ? [toolUseId] : [])),
             stopTaskOutputTail,
             { discard: true },
           );
+        const stopTaskOutputTailOfTask = (taskId: string) =>
+          stopTaskOutputTailsWhere((tail) => tail.taskId === taskId);
         const sdkMessageLock = yield* Semaphore.make(1);
         // A settled turn's model change applies in the background; a reader of the live selection
         // waits for it, since `setModel` lands before the selection records it.
@@ -8301,15 +8304,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const clearPendingBackgroundTasksForNativeThread =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (nativeThreadId: string) {
-            // The tasks are gone with their process; no task_notification will end their tails.
-            yield* Effect.forEach(
-              rosterForNativeThread(
-                yield* Ref.get(pendingBackgroundTasksByNativeThread),
-                nativeThreadId,
-              ).keys(),
-              stopTaskOutputTailOfTask,
-              { discard: true },
-            );
+            // The tasks are gone with their process, including any that already left the roster;
+            // no task_notification will end their tails.
+            yield* stopTaskOutputTailsWhere((tail) => tail.nativeThreadId === nativeThreadId);
             yield* Ref.update(pendingBackgroundTasksByNativeThread, (current) => {
               if (!current.has(nativeThreadId)) {
                 return current;
@@ -13468,6 +13465,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   sessionId: message.session_id,
                   taskId: message.task_id,
                   stop,
+                  // Background work runs unwatched for hours; progress shows at most once a second.
+                  ...(message.is_backgrounded === true ? { pollMs: 1000 } : {}),
                   onChunk: (chunk) =>
                     emitProviderEvent({
                       type: "command_output.delta",
@@ -13485,6 +13484,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   fiber,
                   stop,
                   taskId: message.task_id,
+                  nativeThreadId: liveQuery.nativeThreadId,
                 });
               }
               context.ignoredTaskIds.add(message.task_id);
