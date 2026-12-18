@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off
+// oxlint-disable effecttsgo/global-date -- pure aggregation that formats record timestamps with Date and Intl; it never reads the current time
 import type {
   UsageBucket,
   UsageCategoryCost,
@@ -31,16 +31,18 @@ function makeDayFormatter(timeZone: string): (timestampMs: number) => string | n
     });
   }
   // Cache quarter-hour slots to avoid per-record Intl calls; fixed-offset midnight can split slots and needs exact formatting.
+  // UTC midnight always aligns with whole epoch days.
+  const slotMs = timeZone === "UTC" ? 24 * HOUR_MS : QUARTER_HOUR_MS;
   const days = new Map<number, string | null>();
   return (timestampMs) => {
     if (!Number.isFinite(timestampMs) || Math.abs(timestampMs) > MAX_DATE_MS) {
       return null;
     }
-    const slot = Math.floor(timestampMs / QUARTER_HOUR_MS);
+    const slot = Math.floor(timestampMs / slotMs);
     let day = days.get(slot);
     if (day === undefined) {
-      const first = format.format(new Date(Math.max(-MAX_DATE_MS, slot * QUARTER_HOUR_MS)));
-      const last = format.format(new Date(Math.min(MAX_DATE_MS, (slot + 1) * QUARTER_HOUR_MS - 1)));
+      const first = format.format(new Date(Math.max(-MAX_DATE_MS, slot * slotMs)));
+      const last = format.format(new Date(Math.min(MAX_DATE_MS, (slot + 1) * slotMs - 1)));
       day = first === last ? first : null;
       days.set(slot, day);
     }
@@ -204,6 +206,7 @@ export function preAggregateFileRecords(
     }
   >();
   const rawDays = new Set<string>();
+  let previous: ReturnType<typeof buckets.get>;
   for (const input of records) {
     const day = toDay(input.timestampMs);
     if (day === null) continue;
@@ -222,29 +225,38 @@ export function preAggregateFileRecords(
           ? { ...rest, model: aliasedModel }
           : { ...rest, model: aliasedModel, rateModel };
     }
-    const key = `${day}\u0000${record.provider}\u0000${record.model}`;
-    let entry = buckets.get(key);
-    if (entry === undefined) {
-      entry = {
-        day: day as UsageDay,
-        provider: record.provider,
-        model: record.model,
-        bucket: {
-          totals: { ...EMPTY_TOTALS },
-          costUsd: 0,
-          cacheSavingsUsd: 0,
-          categoryCostUsd: null,
-          fastCostUsd: 0,
-          ultrafastCostUsd: 0,
-          speedPremiumUsd: 0,
-          records: 0,
-          unpricedRecords: 0,
-          unpricedTokens: 0,
-          providerReportedRecords: 0,
-          sessions: new Set<string>(),
-        },
-      };
-      buckets.set(key, entry);
+    let entry = previous;
+    if (
+      entry === undefined ||
+      entry.day !== day ||
+      entry.provider !== record.provider ||
+      entry.model !== record.model
+    ) {
+      const key = `${day}\u0000${record.provider}\u0000${record.model}`;
+      entry = buckets.get(key);
+      if (entry === undefined) {
+        entry = {
+          day: day as UsageDay,
+          provider: record.provider,
+          model: record.model,
+          bucket: {
+            totals: { ...EMPTY_TOTALS },
+            costUsd: 0,
+            cacheSavingsUsd: 0,
+            categoryCostUsd: null,
+            fastCostUsd: 0,
+            ultrafastCostUsd: 0,
+            speedPremiumUsd: 0,
+            records: 0,
+            unpricedRecords: 0,
+            unpricedTokens: 0,
+            providerReportedRecords: 0,
+            sessions: new Set<string>(),
+          },
+        };
+        buckets.set(key, entry);
+      }
+      previous = entry;
     }
     accumulateRecord(entry.bucket, record, options.rates, options.priceOverrides);
     if (record.sessionId.length > 0) entry.bucket.sessions.add(record.sessionId);
