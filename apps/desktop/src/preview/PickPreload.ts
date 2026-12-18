@@ -35,6 +35,7 @@ import { createSvg } from "./SvgIcon.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
+  ANNOTATION_FRAME_CHANNEL,
   ANNOTATION_SEND_ENABLED_CHANNEL,
   ANNOTATION_THEME_CHANNEL,
   ANNOTATION_VOICE_EVENT_CHANNEL,
@@ -1087,6 +1088,85 @@ function startAnnotation(
     }
   };
 
+  const measureTargets = () => {
+    const elements = Array.from(selected.values(), (target) => ({
+      target,
+      rect: target.element.isConnected
+        ? rectFromDomRect(target.element.getBoundingClientRect())
+        : target.rect,
+    }));
+    return {
+      elements,
+      cropRect: unionRects([
+        ...elements.map((element) => element.rect),
+        ...regions.map((region) => region.rect),
+        ...strokes.map((stroke) => stroke.bounds),
+      ]),
+      // Main crops a viewport capture, whose pixels are CSS px × this.
+      devicePixelRatio: window.devicePixelRatio,
+      shown: new Set(
+        elements
+          .filter(
+            ({ target, rect }) =>
+              target.element.isConnected &&
+              rect.x < window.innerWidth &&
+              rect.y < window.innerHeight &&
+              rect.x + rect.width > 0 &&
+              rect.y + rect.height > 0,
+          )
+          .map(({ target }) => target.id),
+      ),
+    };
+  };
+
+  // By Attach the page may have re-rendered or dismissed what was picked, so main holds a frame
+  // from when the annotation last changed, and this is the geometry that frame was captured with.
+  let selectionFrame: ReturnType<typeof measureTargets> | null = null;
+  let selectionFrameTimer: number | null = null;
+  let framesInFlight = 0;
+  const showChrome = (): void => {
+    for (const chrome of [editor, toolbar, hoverOutline]) chrome.style.opacity = "";
+  };
+  const requestFrame = (): void => {
+    framesInFlight += 1;
+    ipcRenderer.send(CAPTURE_ANNOTATION_CHANNEL);
+  };
+  const dropSelectionFrame = (): void => {
+    if (selectionFrameTimer !== null) window.cancelAnimationFrame(selectionFrameTimer);
+    selectionFrameTimer = null;
+    selectionFrame = null;
+    if (framesInFlight === 0) showChrome();
+  };
+  const queueSelectionFrame = (): void => {
+    dropSelectionFrame();
+    if (pendingCapture || (selected.size === 0 && regions.length === 0 && strokes.length === 0))
+      return;
+    // Opacity, not display: the editor keeps its focus and layout while it is out of the frame.
+    // It sits inside the crop's padding; the toolbar only leaves when a target is under it.
+    const bar = toolbar.getBoundingClientRect();
+    const crop = measureTargets().cropRect;
+    const underToolbar =
+      crop !== null &&
+      crop.x < bar.right &&
+      crop.y < bar.bottom &&
+      crop.x + crop.width > bar.left &&
+      crop.y + crop.height > bar.top;
+    for (const chrome of underToolbar ? [editor, hoverOutline, toolbar] : [editor, hoverOutline])
+      chrome.style.opacity = "0";
+    // Two frames, so the capture has the new outline painted and the editor gone.
+    selectionFrameTimer = window.requestAnimationFrame(() => {
+      selectionFrameTimer = window.requestAnimationFrame(() => {
+        selectionFrameTimer = null;
+        selectionFrame = measureTargets();
+        requestFrame();
+      });
+    });
+  };
+  const onFrame = (): void => {
+    framesInFlight = Math.max(0, framesInFlight - 1);
+    if (framesInFlight === 0 && selectionFrameTimer === null) showChrome();
+  };
+
   const removeSelected = (target: SelectedElement): void => {
     restoreBaseline(target);
     selected.delete(target.element);
@@ -1128,9 +1208,13 @@ function startAnnotation(
       addSelected(element);
     }
     updateStatus();
+    queueSelectionFrame();
   };
 
   const setStyleForSelected = (property: string, value: string): void => {
+    // Edits are made in the editor, which cannot leave the frame under the user's hand: the
+    // edited page is captured at Attach.
+    dropSelectionFrame();
     for (const target of selected.values()) {
       if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
         continue;
@@ -1688,7 +1772,7 @@ function startAnnotation(
       return;
     }
     if (tool === "erase") {
-      removeTargetAtPoint(event.clientX, event.clientY);
+      if (removeTargetAtPoint(event.clientX, event.clientY)) queueSelectionFrame();
       return;
     }
     dragStart = { x: event.clientX, y: event.clientY };
@@ -1745,6 +1829,7 @@ function startAnnotation(
     }
     dragStart = null;
     updateStatus();
+    queueSelectionFrame();
   };
 
   const onClick = (event: MouseEvent): void => {
@@ -1837,6 +1922,8 @@ function startAnnotation(
     if (editorLayoutFrame !== null) window.cancelAnimationFrame(editorLayoutFrame);
     ipcRenderer.off(CANCEL_PICK_CHANNEL, onCancel);
     ipcRenderer.off(ANNOTATION_CAPTURED_CHANNEL, onCaptured);
+    ipcRenderer.off(ANNOTATION_FRAME_CHANNEL, onFrame);
+    if (selectionFrameTimer !== null) window.cancelAnimationFrame(selectionFrameTimer);
     ipcRenderer.off(ANNOTATION_VOICE_STATE_CHANNEL, onVoiceState);
     document.documentElement.removeAttribute("data-t3code-annotation-tool");
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
@@ -1913,26 +2000,23 @@ function startAnnotation(
     const submittedRegions = [...regions];
     const submittedStrokes = [...strokes];
     const submittedStyleChanges = Array.from(styleChanges.values(), (change) => ({ ...change }));
-    const submittedElements = Array.from(selected.values(), (target) => ({
-      target,
-      rect: target.element.isConnected
-        ? rectFromDomRect(target.element.getBoundingClientRect())
-        : target.rect,
-    }));
-    const screenshotRect = unionRects([
-      ...submittedElements.map((element) => element.rect),
-      ...submittedRegions.map((region) => region.rect),
-      ...submittedStrokes.map((stroke) => stroke.bounds),
-    ]);
-    // Main crops a viewport capture, whose pixels are CSS px × this.
-    const devicePixelRatio = window.devicePixelRatio;
+    const live = measureTargets();
+    const kept = selectionFrame;
+    // A frame kept from before a scroll can miss targets the page shows again; never trade any away.
+    const liveRestoresTargets =
+      kept !== null &&
+      live.shown.size > kept.shown.size &&
+      Array.from(kept.shown).every((id) => live.shown.has(id));
+    const frame = kept !== null && !liveRestoresTargets ? kept : live;
+    if (selectionFrameTimer !== null) window.cancelAnimationFrame(selectionFrameTimer);
+    selectionFrameTimer = null;
     editor.style.display = "none";
     toolbar.style.display = "none";
     clearHoverOutline();
     // Context lookup can take seconds, and the page keeps painting: main captures now, crops later.
-    ipcRenderer.send(CAPTURE_ANNOTATION_CHANNEL);
+    if (frame === live) requestFrame();
     void Promise.all(
-      submittedElements.map(async ({ target, rect }) => {
+      frame.elements.map(async ({ target, rect }) => {
         const element = await captureElement(target.element);
         for (const change of submittedStyleChanges) {
           if (change.targetId === target.id && element.selector !== null) {
@@ -1960,9 +2044,9 @@ function startAnnotation(
         ipcRenderer.send(
           ELEMENT_PICKED_CHANNEL,
           annotation,
-          screenshotRect,
+          frame.cropRect,
           submission === "send" && !sendEnabled ? "attach" : submission,
-          devicePixelRatio,
+          frame.devicePixelRatio,
         );
       })
       .catch(() => {
@@ -2001,6 +2085,7 @@ function startAnnotation(
   document.documentElement.addEventListener("focusout", onFocusOutToOverlay);
   ipcRenderer.on(CANCEL_PICK_CHANNEL, onCancel);
   ipcRenderer.on(ANNOTATION_CAPTURED_CHANNEL, onCaptured);
+  ipcRenderer.on(ANNOTATION_FRAME_CHANNEL, onFrame);
   if (voice) ipcRenderer.on(ANNOTATION_VOICE_STATE_CHANNEL, onVoiceState);
   if (inputLayer) {
     document.documentElement.appendChild(inputLayer);

@@ -2,6 +2,7 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  ANNOTATION_FRAME_CHANNEL,
   CANCEL_PICK_CHANNEL,
   CAPTURE_ANNOTATION_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
@@ -52,7 +53,10 @@ const startAnnotation = (): ShadowRoot => {
   return shadowRoot;
 };
 
-const pickAndAttach = async (element: Element) => {
+const channelCalls = (channel: string) => ipcSend.calls.filter(([sent]) => sent === channel);
+
+/** Starts an annotation and selects `element`; the returned function clicks Attach. */
+const pick = (element: Element) => {
   ipcSend.calls.length = 0;
   document.elementsFromPoint = () => [element];
   using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
@@ -68,16 +72,26 @@ const pickAndAttach = async (element: Element) => {
   );
   const listener = listeners.mock.calls[listenerIndex]?.[1];
   if (!attach || typeof listener !== "function") throw new Error("Attach listener not found");
-  // The DOM test environment has no native input source.
-  listener.call(attach, { isTrusted: true } as MouseEvent);
-
-  await vi.waitFor(() =>
-    expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(true),
-  );
-  const [, annotation] =
-    ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL) ?? [];
-  return (annotation as PreviewAnnotationPayload | undefined)?.elements[0]?.element;
+  return async () => {
+    // The DOM test environment has no native input source.
+    listener.call(attach, { isTrusted: true } as MouseEvent);
+    await vi.waitFor(() => expect(channelCalls(ELEMENT_PICKED_CHANNEL)).toHaveLength(1));
+    const [, annotation, cropRect] = channelCalls(ELEMENT_PICKED_CHANNEL)[0] ?? [];
+    return { annotation: annotation as PreviewAnnotationPayload, cropRect };
+  };
 };
+
+const pickAndAttach = async (element: Element) =>
+  (await pick(element)()).annotation.elements[0]?.element;
+
+/** Waits for the guest's nth frame request and answers it as main does once it has the frame. */
+const frameCaptured = async (count: number) => {
+  await vi.waitFor(() => expect(channelCalls(CAPTURE_ANNOTATION_CHANNEL)).toHaveLength(count));
+  for (const listener of ipcListeners.get(ANNOTATION_FRAME_CHANNEL) ?? []) listener({});
+};
+
+const placedAt = (element: Element, y: number) =>
+  vi.spyOn(element, "getBoundingClientRect").mockReturnValue(new DOMRect(10, y, 200, 30));
 
 it("restores an edited element's inline !important style when the annotation is cancelled", () => {
   const element = document.createElement("div");
@@ -151,6 +165,48 @@ it("asks for the screenshot before the element lookup, with the editor hidden", 
   expect(sentBeforeLookup).not.toContain(ELEMENT_PICKED_CHANNEL);
   expect(editorShownAtLookup).toBe(false);
   card.remove();
+});
+
+it("attaches the frame kept from selection when the page changes before Attach", async () => {
+  const item = document.body.appendChild(document.createElement("div"));
+  using place = placedAt(item, 100);
+  const attach = pick(item);
+  await frameCaptured(1);
+
+  // The page re-renders: the picked surface moves away and is unmounted.
+  place.mockReturnValue(new DOMRect(10, 400, 200, 30));
+  item.remove();
+  const { annotation, cropRect } = await attach();
+
+  expect(channelCalls(CAPTURE_ANNOTATION_CHANNEL)).toHaveLength(1);
+  expect(annotation.elements[0]?.rect).toEqual({ x: 10, y: 100, width: 200, height: 30 });
+  expect(cropRect).toEqual({ x: -10, y: 80, width: 240, height: 70 });
+});
+
+it("captures again at Attach when a scroll brings back a target the kept frame lacks", async () => {
+  const first = document.body.appendChild(document.createElement("div"));
+  const second = document.body.appendChild(document.createElement("div"));
+  using firstPlace = placedAt(first, 100);
+  using secondPlace = placedAt(second, 450);
+  const attach = pick(first);
+  await frameCaptured(1);
+
+  // Scrolled down 200px, the first target is above the viewport when the second is added.
+  firstPlace.mockReturnValue(new DOMRect(10, -100, 200, 30));
+  secondPlace.mockReturnValue(new DOMRect(10, 250, 200, 30));
+  document.elementsFromPoint = () => [second];
+  second.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, shiftKey: true, clientX: 100, clientY: 260 }),
+  );
+  await frameCaptured(2);
+  firstPlace.mockReturnValue(new DOMRect(10, 100, 200, 30));
+  secondPlace.mockReturnValue(new DOMRect(10, 450, 200, 30));
+  const { annotation } = await attach();
+
+  expect(channelCalls(CAPTURE_ANNOTATION_CHANNEL)).toHaveLength(3);
+  expect(annotation.elements.map((element) => element.rect.y)).toEqual([100, 450]);
+  first.remove();
+  second.remove();
 });
 
 it("keeps only the well-typed fields of what the page reports about an element", async () => {

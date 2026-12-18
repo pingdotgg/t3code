@@ -35,6 +35,7 @@ import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import {
+  ANNOTATION_FRAME_CHANNEL,
   CAPTURE_ANNOTATION_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   START_PICK_CHANNEL,
@@ -2278,17 +2279,18 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("attaches the page as captured at submit, not when the annotation arrives", () =>
+  effectIt.effect("attaches the latest frame the guest asked for, not the page at Attach", () =>
     withManager((manager) =>
       Effect.gen(function* () {
         const guest = new NodeEvents.EventEmitter();
         const ipc = new NodeEvents.EventEmitter();
         const started = yield* Deferred.make<void>();
-        let captures = 0;
+        const frames = ["replaced", "selection", "attach"];
         const capturePage = vi.fn(async () => {
-          const dataUrl = `data:image/png;base64,${captures++ === 0 ? "submit" : "late"}`;
+          const dataUrl = `data:image/png;base64,${frames.shift()}`;
           return { ...makeStillImage(), toDataURL: () => dataUrl };
         });
+        const framesReported = vi.fn();
         fromId.mockReturnValue(
           Object.assign(makeTestPreviewWebContents(capturePage), {
             on: guest.on.bind(guest),
@@ -2298,6 +2300,7 @@ describe("PreviewManager", () => {
             isFocused: () => true,
             send: (channel: string) => {
               if (channel === START_PICK_CHANNEL) Deferred.doneUnsafe(started, Effect.void);
+              if (channel === ANNOTATION_FRAME_CHANNEL) framesReported();
             },
           }),
         );
@@ -2307,7 +2310,8 @@ describe("PreviewManager", () => {
         yield* Deferred.await(started);
 
         ipc.emit(CAPTURE_ANNOTATION_CHANNEL, {});
-        expect(capturePage).toHaveBeenCalledOnce();
+        ipc.emit(CAPTURE_ANNOTATION_CHANNEL, {});
+        expect(capturePage).toHaveBeenCalledTimes(2);
         ipc.emit(
           ELEMENT_PICKED_CHANNEL,
           {},
@@ -2328,8 +2332,9 @@ describe("PreviewManager", () => {
         );
 
         const result = yield* Fiber.join(pick);
-        expect(result?.annotation.screenshot?.dataUrl).toBe("data:image/png;base64,submit");
-        expect(capturePage).toHaveBeenCalledOnce();
+        expect(result?.annotation.screenshot?.dataUrl).toBe("data:image/png;base64,selection");
+        expect(capturePage).toHaveBeenCalledTimes(2);
+        expect(framesReported).toHaveBeenCalledTimes(2);
       }),
     ),
   );

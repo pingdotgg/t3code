@@ -79,6 +79,7 @@ import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
+  ANNOTATION_FRAME_CHANNEL,
   ANNOTATION_SEND_ENABLED_CHANNEL,
   ANNOTATION_VOICE_EVENT_CHANNEL,
   ANNOTATION_VOICE_STATE_CHANNEL,
@@ -2540,10 +2541,22 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           tabId,
           wc,
         );
-        // The guest asks at submit, before its element lookup, so later paints stay out of the image.
-        let submitCapture: typeof captureAnnotationPage | undefined;
+        // The guest asks each time the annotation changes, so paints after that stay out of the
+        // image. Only the latest frame is held; the guest hides its editor until it is told.
+        let heldCapture: typeof captureAnnotationPage | undefined;
         const onCaptureRequest = (): void => {
-          if (!settled) submitCapture ??= Fiber.join(runFork(captureAnnotationPage));
+          if (settled) return;
+          heldCapture = Fiber.join(
+            runFork(
+              captureAnnotationPage.pipe(
+                Effect.ensuring(
+                  attempt({ operation: "pickElement.frame", tabId, webContentsId: wc.id }, () => {
+                    if (!wc.isDestroyed()) wc.send(ANNOTATION_FRAME_CHANNEL);
+                  }).pipe(Effect.ignore),
+                ),
+              ),
+            ),
+          );
         };
         const onMessage = (_event: Electron.IpcMainEvent, ...args: unknown[]): void => {
           const payload = args[0];
@@ -2561,7 +2574,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             ...payload.strokes.map((target) => target.bounds),
           ];
           runFork(
-            (submitCapture ?? captureAnnotationPage).pipe(
+            (heldCapture ?? captureAnnotationPage).pipe(
               Effect.map((image) =>
                 cropAnnotationScreenshot(
                   flattenOntoWhite(image),

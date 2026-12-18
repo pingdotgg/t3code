@@ -3,6 +3,7 @@ export const CANCEL_PICK_CHANNEL = "preview:cancel-pick";
 export const ELEMENT_PICKED_CHANNEL = "preview:element-picked";
 export const CAPTURE_ANNOTATION_CHANNEL = "preview:capture-annotation";
 export const ANNOTATION_CAPTURED_CHANNEL = "preview:annotation-captured";
+export const ANNOTATION_FRAME_CHANNEL = "preview:annotation-frame";
 export const ANNOTATION_THEME_CHANNEL = "preview:annotation-theme";
 export const ANNOTATION_SEND_ENABLED_CHANNEL = "preview:annotation-send-enabled";
 export const HUMAN_INPUT_CHANNEL = "preview:human-input";
