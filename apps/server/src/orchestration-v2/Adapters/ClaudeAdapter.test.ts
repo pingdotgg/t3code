@@ -8265,12 +8265,13 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
   );
 
   it.effect.each([
-    { beforeReplay: "nothing" },
-    { beforeReplay: "allowed" },
-    { beforeReplay: "allowed then rejected" },
+    { beforeReplay: "nothing", secondWakeRepeatsRejection: false },
+    { beforeReplay: "allowed", secondWakeRepeatsRejection: false },
+    { beforeReplay: "allowed then rejected", secondWakeRepeatsRejection: false },
+    { beforeReplay: "nothing", secondWakeRepeatsRejection: true },
   ] as const)(
-    "carries a rejected wake rate limit into the continuation failure and ignores empty 0-turn lifecycle result (before replay: $beforeReplay)",
-    ({ beforeReplay }) =>
+    "carries a rejected wake rate limit into the continuation failure and ignores empty 0-turn lifecycle result (before replay: $beforeReplay, second wake repeats rejection: $secondWakeRepeatsRejection)",
+    ({ beforeReplay, secondWakeRepeatsRejection }) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         const resetsAt = 1790298600;
@@ -8364,6 +8365,16 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
 
         // The CLI does not repeat the rejection, and a wake while it holds never reaches the
         // model; completing that wake would drop the thread's auto-resume.
+        if (secondWakeRepeatsRejection) {
+          yield* h.claude.emitAndWait(
+            F.rateLimit({
+              status: "rejected",
+              rateLimitType: "five_hour",
+              resetsAt,
+              overageStatus: "rejected",
+            }),
+          );
+        }
         yield* h.claude.emitAndWait(
           F.taskNotification({
             taskId: "blimitwake",

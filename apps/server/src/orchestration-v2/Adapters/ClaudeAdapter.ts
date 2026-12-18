@@ -14358,17 +14358,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               usageLimited && message.subtype === "success" && message.local_command === "compact"
                 ? context.compactionFailure
                 : null;
-            // A wake while the limit holds ends with an empty success that never reached the model.
             // Use the run's own time: recovery only arms a reset still ahead of the run.
-            const limitedWakeResetAt =
-              !interrupted &&
-              !usageLimited &&
-              isClaudeProviderContinuationTurn(context.input) &&
-              isClaudeEmptyTaskNotificationSuccess(message) &&
+            const rememberedResetAt =
               liveQuery.usageLimitResetAt !== null &&
               Date.parse(liveQuery.usageLimitResetAt) > DateTime.toEpochMillis(completedAt)
                 ? liveQuery.usageLimitResetAt
                 : null;
+            // A wake while the limit holds ends with an empty success that never reached the model,
+            // whether or not the CLI repeats the rejection first.
+            const limitedWake =
+              !interrupted &&
+              isClaudeProviderContinuationTurn(context.input) &&
+              isClaudeEmptyTaskNotificationSuccess(message) &&
+              (usageLimited || rememberedResetAt !== null);
             const resultFailure = interrupted
               ? null
               : limitedCompaction !== null
@@ -14377,13 +14379,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     message: limitedCompaction.message ?? failureHint,
                     code: "compaction_failed",
                   })
-                : limitedWakeResetAt !== null
+                : limitedWake
                   ? makeProviderFailure({
                       class: "usage_limit",
                       message: CLAUDE_USAGE_LIMIT_MESSAGE,
                       code: "usage_limit_wake",
                       retryable: true,
-                      resetAt: limitedWakeResetAt,
+                      resetAt: rememberedResetAt,
                     })
                   : providerFailureFromResult(
                       message,
@@ -14419,7 +14421,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 : resultFailure;
             const status = interrupted
               ? "interrupted"
-              : limitedCompaction !== null || limitedWakeResetAt !== null
+              : limitedCompaction !== null || limitedWake
                 ? "failed"
                 : terminalStatusFromResult(message, failureHint);
             if (terminalFailure?.class === "usage_limit") {
