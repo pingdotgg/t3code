@@ -1121,6 +1121,90 @@ it.effect("sends an unconfirmed failed update after a restart", () =>
   runTerminalRestartCase("failed"),
 );
 
+it.effect(
+  "clears a settled-during-hold completion after a restart without a prior running publish",
+  () =>
+    Effect.gen(function* () {
+      const respond = () => Response.json({ ok: true, deliveries: [] });
+      const sharedConfigContext = yield* Layer.build(
+        ServerConfig.layerTest(process.cwd(), {
+          prefix: "t3code-agent-awareness-settled-hold-restart-test-",
+        }).pipe(Layer.provide(NodeServices.layer)),
+      );
+      const sharedSecrets = yield* ServerSecretStore.ServerSecretStore.pipe(
+        Effect.provide(
+          ServerSecretStore.layer.pipe(
+            Layer.provide(Layer.succeedContext(sharedConfigContext)),
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      );
+      yield* sharedSecrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true"));
+      yield* sharedSecrets.set(
+        RELAY_URL_SECRET,
+        new TextEncoder().encode("https://relay.example.test"),
+      );
+      yield* sharedSecrets.set(
+        RELAY_ISSUER_SECRET,
+        new TextEncoder().encode("https://relay.example.test"),
+      );
+      yield* sharedSecrets.set(
+        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+        new TextEncoder().encode("credential-1"),
+      );
+      let settled!: OrchestrationV2ThreadShell;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const before = yield* makeTestRelay({ respond, sharedSecrets });
+          yield* TestClock.adjust("1 second");
+          const completedAt = yield* DateTime.now;
+          const completed = shell({
+            status: "completed",
+            latestRunId: RunId.make("run-1"),
+            latestRunCompletedAt: completedAt,
+            updatedAt: completedAt,
+          });
+          settled = {
+            ...completed,
+            settledOverride: "settled",
+            settledAt: completedAt,
+            lastVisitedAt: null,
+          };
+          yield* Ref.set(before.currentShell, completed);
+          yield* before.relay.publishThread(THREAD_ID);
+          yield* Ref.set(before.currentShell, settled);
+          yield* before.relay.publishThread(THREAD_ID);
+          yield* TestClock.adjust("5 seconds");
+          yield* before.relay.drain;
+          assert.deepEqual(
+            before.publications.map((publication) => publication.state?.phase ?? null),
+            ["completed"],
+          );
+        }),
+      );
+
+      yield* TestClock.adjust("1 second");
+      const after = yield* makeTestRelay({ respond, sharedSecrets });
+      yield* Ref.set(after.currentShell, settled);
+      yield* after.relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* after.relay.drain;
+      yield* TestClock.adjust("5 seconds");
+      yield* after.relay.drain;
+      assert.deepEqual(
+        after.publications.map((publication) => publication.state?.phase ?? null),
+        [null],
+      );
+
+      const again = yield* makeTestRelay({ respond, sharedSecrets });
+      yield* Ref.set(again.currentShell, settled);
+      yield* again.relay.start();
+      yield* TestClock.adjust("6 seconds");
+      yield* again.relay.drain;
+      assert.equal(again.publications.length, 0);
+    }),
+);
+
 it.effect("catches up after startup without polling after success", () =>
   Effect.gen(function* () {
     const { relay, secrets, secretReads, catchUp, publications } = yield* makeTestRelay({
