@@ -417,7 +417,12 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   });
   type SessionMutationGuard = {
     readonly assertHeld: Effect.Effect<void, ProviderSetupError>;
-    readonly expected?: { readonly clientId: string; readonly refreshToken: string | null };
+    readonly expected?: {
+      readonly clientId: string;
+      readonly refreshToken: string | null;
+      readonly accessToken: string;
+      readonly expiresAt: number;
+    };
   };
   const checkExpectedSession = (
     saved: typeof Sessions.Type,
@@ -425,7 +430,10 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   ) => {
     if (!expected) return Effect.void;
     const active = saved.sessions.find((session) => session.clientId === saved.activeClientId);
-    return active?.clientId === expected.clientId && active.refreshToken === expected.refreshToken
+    return active?.clientId === expected.clientId &&
+      active.refreshToken === expected.refreshToken &&
+      active.accessToken === expected.accessToken &&
+      active.expiresAt === expected.expiresAt
       ? Effect.void
       : Effect.fail(
           failure(
@@ -891,7 +899,12 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     if (Option.isNone(saved))
       return yield* failure("access", "Sign in with ChatGPT to use managed Codex.");
     let record = saved.value;
-    const expected = { clientId: record.clientId, refreshToken: record.refreshToken };
+    const expected = {
+      clientId: record.clientId,
+      refreshToken: record.refreshToken,
+      accessToken: record.accessToken,
+      expiresAt: record.expiresAt,
+    };
     if (
       options.expectedProfileKey !== undefined &&
       (yield* profileKey(record)) !== options.expectedProfileKey
@@ -979,7 +992,12 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   ) {
     const credentials = Option.getOrUndefined(yield* read);
     const expected = credentials
-      ? { clientId: credentials.clientId, refreshToken: credentials.refreshToken }
+      ? {
+          clientId: credentials.clientId,
+          refreshToken: credentials.refreshToken,
+          accessToken: credentials.accessToken,
+          expiresAt: credentials.expiresAt,
+        }
       : undefined;
     let confirmed = !credentials?.refreshToken;
     if (credentials?.refreshToken) {

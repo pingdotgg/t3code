@@ -42,7 +42,7 @@ export const withChatGptSessionLock = <A, E, R>(
             }),
           catch: failure,
         }),
-        (release) => Effect.promise(() => release()).pipe(Effect.ignore),
+        (release) => Effect.promise(() => release().catch(() => undefined)),
       );
       const body = typeof task === "function" ? task(assertHeld) : task;
       return yield* Effect.raceFirst(body, Deferred.await(compromised));
