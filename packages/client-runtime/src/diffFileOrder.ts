@@ -114,8 +114,9 @@ const IMPORT_SPECIFIER = new RegExp(
   String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
   "g",
 );
-// `//`, a JSDoc `*` line, or a `/*` comment left open to the next line.
-const COMMENT_LINE = /^\s*(?:\/\/|\*(?!\/)|\/\*(?!.*\*\/))/;
+// `//`, a JSDoc `*` line, or a `/*` comment left open to the next line. A `* from` or
+// `* as name from` line is the tail of an `import`/`export` split after its keyword.
+const COMMENT_LINE = /^\s*(?:\/\/|\*(?!\/|\s*(?:as\s+[\w$]+\s+)?from\b)|\/\*(?!.*\*\/))/;
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 

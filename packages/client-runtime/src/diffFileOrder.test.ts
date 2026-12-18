@@ -170,9 +170,14 @@ describe("orderDiffFilesForReview", () => {
     }
   });
 
-  it("keeps imports that follow a closed block comment at the start of a line", () => {
-    const importer = file("src/a.ts", ['/* eslint-disable */ import { z } from "./z";']);
-    expect(order([importer, file("src/z.ts")])).toEqual(["src/z.ts", "src/a.ts"]);
+  it("keeps imports that only look like block comments", () => {
+    for (const lines of [
+      ['/* eslint-disable */ import { z } from "./z";'],
+      ["import", '  * as z from "./z";'],
+      ["export", '  * from "./z";'],
+    ]) {
+      expect(order([file("src/a.ts", lines), file("src/z.ts")])).toEqual(["src/z.ts", "src/a.ts"]);
+    }
   });
 
   it("recognizes module paths after inline block comments", () => {
