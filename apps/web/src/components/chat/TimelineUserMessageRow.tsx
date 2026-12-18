@@ -24,7 +24,6 @@ import { useEnvironment, useEnvironmentMachines } from "../../state/environments
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { memo, use, useState, type ReactNode } from "react";
@@ -798,26 +797,6 @@ function UserTimelineRow({
         ? ""
         : reference.label,
     ).trim() === "";
-  // Messages with citations keep referenced audio inline so each recording stays beside its quote.
-  const hasAssistantCitations = collectAssistantCitations(resolvedContext.text).length > 0;
-  const inlineAudioAttachmentIds =
-    !audioOnly && hasAssistantCitations
-      ? new Set(
-          collectComposerContextReferences(body.text).flatMap((occurrence) => {
-            const record = asKnownContextRecord(
-              resolvedContext.recordsById.get(occurrence.contextId),
-            );
-            return record?.kind === "file" &&
-              userAudio.some((file) => file.id === record.attachmentId)
-              ? [record.attachmentId]
-              : [];
-          }),
-        )
-      : new Set<string>();
-  const topUserAudio =
-    inlineAudioAttachmentIds.size === 0
-      ? userAudio
-      : userAudio.filter((file) => !inlineAudioAttachmentIds.has(file.id));
   // Files sent with words sit above the bubble as cards, as media does; the words keep their names.
   const filesAboveText =
     !folded &&
@@ -922,38 +901,8 @@ function UserTimelineRow({
   };
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
-    if (record?.kind === "file") {
-      const audioFile = userAudio.find((file) => file.id === record.attachmentId);
-      if (audioFile) {
-        if (!inlineAudioAttachmentIds.has(audioFile.id)) return null;
-        const copyMarkdown = fileCopyMarkdown(audioFile);
-        return (
-          <span data-thread-find-ignore className="my-1.5 block">
-            <InlineAudioPreview
-              name={audioFile.name}
-              voiceDuration={voiceMessageDuration(audioFile)}
-              variant="chip"
-              {...(copyMarkdown ? { copyMarkdown } : {})}
-              environmentId={ctx.activeThreadEnvironmentId}
-              resource={
-                audioFile.downloadable === false
-                  ? undefined
-                  : {
-                      _tag: "attachment",
-                      attachmentId: audioFile.id,
-                      fileName: audioFile.name,
-                      mimeType: audioFile.mimeType,
-                      disposition: "inline",
-                    }
-              }
-              onOpen={
-                audioFile.downloadable === false ? undefined : () => ctx.onFileOpen(audioFile)
-              }
-            />
-          </span>
-        );
-      }
-    }
+    if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
+      return null;
     const annotationImage =
       record?.kind === "preview-annotation"
         ? (annotationImages.get(record.contextId) ?? null)
@@ -1278,9 +1227,9 @@ function UserTimelineRow({
               )}
             >
               {!mediaAboveText && mediaBlock}
-              {topUserAudio.length > 0 ? (
+              {userAudio.length > 0 ? (
                 <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
-                  {topUserAudio.map((file) => (
+                  {userAudio.map((file) => (
                     <InlineAudioPreview
                       key={file.id}
                       name={file.name}

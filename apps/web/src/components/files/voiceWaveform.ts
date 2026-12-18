@@ -2,13 +2,10 @@ import { useEffect, useState } from "react";
 
 // Keep just the peaks through the draft → pending → uploaded handoff, never the audio.
 const peaks = new Map<string, number[]>();
-let lastRecordingTimestamp = 0;
 export const waveformBars = Array.from({ length: 36 }, (_, i) => String(i));
 
 export function recordingFile(wav: Uint8Array<ArrayBuffer>) {
-  const timestamp = Math.max(Date.now(), lastRecordingTimestamp + 1);
-  lastRecordingTimestamp = timestamp;
-  const name = `recording-${timestamp}.wav`;
+  const name = `recording-${Date.now()}.wav`;
   const file = new File([wav], name, { type: "audio/wav" });
   peaks.set(name, recordingPeaks(wav.buffer, wav.byteOffset, wav.byteLength));
   if (peaks.size > 64) peaks.delete(peaks.keys().next().value!);
