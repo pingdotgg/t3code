@@ -219,7 +219,7 @@ import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
 import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
-} from "../markdown-clipboard";
+} from "@t3tools/shared/markdownClipboard";
 import { readAloudController } from "../speech/readAloud";
 import {
   jumpReadAloudOnClick,
@@ -1809,6 +1809,23 @@ describe("ChatMarkdown copy of a triple-clicked paragraph", () => {
     await userEvent.tripleClick(paragraph, { position: { x: 5, y: 5 } });
 
     expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toBe("Intro words here");
+  });
+});
+
+describe("ChatMarkdown copy of a details block", () => {
+  it("keeps raised and lowered numbers in its summary", async () => {
+    setup();
+    await using screen = await renderText(
+      "<details><summary>Rate 10<sup>6</sup> of H<sub>2</sub>O</summary>\n\nHidden body\n\n</details>",
+    );
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
+      "<summary>Rate 10⁶ of H₂O</summary>",
+    );
   });
 });
 

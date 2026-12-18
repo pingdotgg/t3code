@@ -159,6 +159,25 @@ describe("orderDiffFilesForReview", () => {
     ]);
   });
 
+  it("recognizes module paths after inline block comments", () => {
+    for (const line of [
+      'import { z } from /* local */ "./z";',
+      'const z = import(/* webpackChunkName: "z" */ "./z");',
+      'const z = require(/* a */ /* b */ "./z");',
+      'router.get("/api/*", require("./z") /* fallback */);',
+      'const s = "/*"; const z = import(/* chunk */ "./z");',
+    ]) {
+      expect(order([file("src/a.ts", [line]), file("src/z.ts")])).toEqual(["src/z.ts", "src/a.ts"]);
+    }
+  });
+
+  it("distinguishes ES module fragments from literal hashes in CommonJS filenames", () => {
+    const commonJs = file("src/a.cjs", ['require("./z#v.cjs");']);
+    expect(order([commonJs, file("src/z#v.cjs")])).toEqual(["src/z#v.cjs", "src/a.cjs"]);
+    const importer = file("src/a.mjs", ['import "./worker.mjs#instance";']);
+    expect(order([importer, file("src/worker.mjs")])).toEqual(["src/worker.mjs", "src/a.mjs"]);
+  });
+
   it("orders an imported declaration file first unless its real module also changed", () => {
     const importer = file("src/a.ts", ['import type { Z } from "./z";']);
     for (const declaration of ["src/z.d.ts", "src/z.d.mts", "src/z.d.cts"]) {

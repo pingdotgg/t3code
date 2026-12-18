@@ -1,4 +1,8 @@
 interface OrderableDiffFile {
+  readonly hunks?: ReadonlyArray<{
+    readonly additionLineIndex: number;
+    readonly deletionLineIndex: number;
+  }>;
   readonly additionLines: ReadonlyArray<string>;
   readonly deletionLines: ReadonlyArray<string>;
 }
@@ -104,7 +108,14 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
   return segments.join("/");
 }
 
-const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*(?:"([^"]+)"|'([^']+)')/g;
+// Up to three short block comments may sit before the path; the bounds keep each match's scan constant.
+const COMMENT_GAP = String.raw`\s*(?:\/\*(?:[^*]|\*(?!\/)){0,256}\*\/\s*){0,3}`;
+const IMPORT_SPECIFIER = new RegExp(
+  String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
+  "g",
+);
+const QUOTED_LINE_START = /^\s*["']/;
+const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 
 function importedPaths(
   path: string,
@@ -116,10 +127,14 @@ function importedPaths(
   const imported = new Set<string>();
   const scan = (line: string) => {
     if (!line.includes('"') && !line.includes("'")) return;
+    if (line.trimStart().startsWith("//")) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
-      const specifier = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
-      const isRelative = specifier.startsWith(".");
+      const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
+      const isRelative = request.startsWith(".");
+      // CommonJS treats # as part of the filename, unlike relative ES module URLs.
+      const specifier =
+        isRelative && !match[0].startsWith("require") ? request.replace(/#.*$/, "") : request;
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       if (specifier === "" || resolvedPath === null) continue;
       const resolved = stripModuleExtension(resolvedPath);
@@ -134,9 +149,25 @@ function importedPaths(
       if (target !== undefined && target !== path) imported.add(target);
     }
   };
+  // A path on the line after `import`, `from` or `} from` belongs to it, unless a new hunk starts
+  // there and the previous line is unrelated code.
+  const scanSide = (
+    file: OrderableDiffFile,
+    lines: ReadonlyArray<string>,
+    hunkStart: "additionLineIndex" | "deletionLineIndex",
+  ) => {
+    lines.forEach((line, index) => {
+      const continuesImport =
+        index > 0 &&
+        QUOTED_LINE_START.test(line) &&
+        DANGLING_IMPORT.test(lines[index - 1]!) &&
+        !file.hunks?.some((hunk) => hunk[hunkStart] === index);
+      scan(continuesImport ? `import ${line.trimStart()}` : line);
+    });
+  };
   for (const file of files) {
-    file.additionLines.forEach(scan);
-    file.deletionLines.forEach(scan);
+    scanSide(file, file.additionLines, "additionLineIndex");
+    scanSide(file, file.deletionLines, "deletionLineIndex");
   }
   return imported;
 }
