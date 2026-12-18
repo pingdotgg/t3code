@@ -52,7 +52,7 @@ interface SharedTooltipContent {
 
 interface SharedTooltipState extends SharedTooltipContent {
   readonly anchor: HTMLElement;
-  readonly positionAnchor: ReturnType<typeof createPositionAnchor> | undefined;
+  readonly positionAnchor: ReturnType<typeof createPositionAnchor>;
   readonly open: boolean;
   /** Jump to the new anchor instead of sliding there from the previous one. */
   readonly instant: boolean;
@@ -109,17 +109,18 @@ function isLikePlacement(a: SharedTooltipContent, b: SharedTooltipContent) {
   return a.side === b.side && a.align === b.align && a.variant === b.variant;
 }
 
-function createPositionAnchor(anchor: HTMLElement) {
+// A trigger a press removed measures as a zero rect at (0,0); the closing popup keeps its last rect.
+function createPositionAnchor(anchor: HTMLElement, holdPositionOnExit: boolean) {
   let rect: DOMRect | undefined;
   let frozen = false;
   return {
     contextElement: anchor,
     getBoundingClientRect() {
-      if (!frozen || !rect) rect = anchor.getBoundingClientRect();
+      if (!rect || (!frozen && anchor.isConnected)) rect = anchor.getBoundingClientRect();
       return rect;
     },
     freeze() {
-      frozen = true;
+      frozen = holdPositionOnExit;
     },
     resume() {
       frozen = false;
@@ -163,7 +164,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     clearTimer();
     if (current.current?.anchor !== anchor || !current.current.open) return;
     lastClosedAt.current = performance.now();
-    current.current.positionAnchor?.freeze();
+    current.current.positionAnchor.freeze();
     commit({ ...current.current, open: false });
   };
   const findHoveredAncestor = (
@@ -187,7 +188,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       const next = {
         ...content,
         anchor,
-        positionAnchor: content.holdPositionOnExit ? createPositionAnchor(anchor) : undefined,
+        positionAnchor: createPositionAnchor(anchor, content.holdPositionOnExit ?? false),
         open: true,
         instant: active !== null && active.anchor !== anchor && !isLikePlacement(active, content),
       };
@@ -213,7 +214,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         if (guard.anchor === anchor) {
           stopSafePolygon();
           clearTimer();
-          current.current?.positionAnchor?.resume();
+          current.current?.positionAnchor.resume();
           onHover();
           return;
         }
@@ -231,7 +232,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       }
       if (current.current?.anchor !== anchor || !current.current.open) return;
       // Hover-only triggers can move as soon as the pointer leaves, during the close grace period.
-      current.current.positionAnchor?.freeze();
+      current.current.positionAnchor.freeze();
       clearTimer();
       timer.current = setTimeout(() => {
         if (current.current?.open) lastClosedAt.current = performance.now();
@@ -255,7 +256,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         const isOwnPending = pending.current?.anchor === anchor;
         if (isOwnActive && popupRef.current) {
           // A sidebar badge can move when the pointer enters its popup and the row loses hover.
-          active.positionAnchor?.freeze();
+          active.positionAnchor.freeze();
           const floating = popupRef.current;
           const ancestor = findHoveredAncestor(event.relatedTarget);
           const guard: SafePolygonGuard = {
@@ -266,7 +267,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           safePolygon.current = guard;
           const tracker = trackSafePolygon({
             reference: anchor,
-            referenceRect: active.positionAnchor?.getBoundingClientRect(),
+            referenceRect: active.positionAnchor.getBoundingClientRect(),
             floating,
             side: resolvePopupSide(floating, active.side ?? "top"),
             origin: { x: event.clientX, y: event.clientY },
@@ -347,14 +348,14 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           stopSafePolygon();
           if (current.current?.open) {
             lastClosedAt.current = 0;
-            current.current.positionAnchor?.freeze();
+            current.current.positionAnchor.freeze();
             commit({ ...current.current, open: false });
           }
           return;
         }
         if (current.current?.anchor !== anchor) return;
         if (current.current.open) lastClosedAt.current = 0;
-        current.current.positionAnchor?.freeze();
+        current.current.positionAnchor.freeze();
         commit({ ...current.current, open: false });
       },
       release(anchor) {
@@ -363,7 +364,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         else if (safePolygon.current?.pending === anchor) safePolygon.current.pending = null;
         if (pending.current?.anchor === anchor) clearTimer();
         if (current.current?.anchor === anchor && current.current.open) {
-          current.current.positionAnchor?.freeze();
+          current.current.positionAnchor.freeze();
           commit({ ...current.current, open: false });
         }
       },
@@ -399,7 +400,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           <TooltipPopup
             ref={popupRef}
             id={popupId}
-            anchor={state.positionAnchor ?? state.anchor}
+            anchor={state.positionAnchor}
             side={state.side ?? "top"}
             align={state.align ?? "center"}
             sideOffset={state.sideOffset ?? 4}
