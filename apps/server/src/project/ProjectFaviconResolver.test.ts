@@ -408,40 +408,68 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
 const LIBUV_DEFAULT_THREADPOOL_SIZE = 4;
 
 describe("ProjectFaviconResolver on a stalled workspace", () => {
+  // Counts the `stat` calls that never get an answer; none of them ever leaves the count.
+  const countBlockedStats = Effect.fn("countBlockedStats")(function* (
+    isStalled: (target: string) => boolean,
+    lookups: ReadonlyArray<ReadonlyArray<string>>,
+  ) {
+    let blocked = 0;
+    const stalledFileSystem = Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, (fileSystem) => ({
+        ...fileSystem,
+        stat: (target: string) =>
+          isStalled(target)
+            ? Effect.suspend(() => {
+                blocked++;
+                return Effect.never;
+              })
+            : fileSystem.stat(target),
+      })),
+    );
+    const resolverLayer = ProjectFaviconResolver.layer.pipe(
+      Layer.provide(WorkspacePaths.layer),
+      Layer.provide(T3ProjectFileLoader.layer),
+      Layer.provide(stalledFileSystem),
+    );
+
+    yield* Effect.gen(function* () {
+      const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+      // Each round's callers give up before the next round asks again.
+      for (const roots of lookups) {
+        const fibers = yield* Effect.forEach(roots, (root) =>
+          Effect.forkChild(resolver.resolvePath(root)),
+        );
+        for (let turn = 0; turn < 100; turn++) yield* Effect.yieldNow;
+        yield* Fiber.interruptAll(fibers);
+      }
+    }).pipe(Effect.provide(resolverLayer));
+    return blocked;
+  });
+
   it.effect("never holds every libuv worker with blocked favicon probes", () =>
     Effect.gen(function* () {
       const cwd = yield* makeTempDir;
-      let inFlight = 0;
-      let maxInFlight = 0;
-      const stalledFileSystem = Layer.effect(
-        FileSystem.FileSystem,
-        Effect.map(FileSystem.FileSystem, (fileSystem) => ({
-          ...fileSystem,
-          stat: (target: string) =>
-            target.startsWith(`${cwd}/`)
-              ? Effect.suspend(() => {
-                  inFlight++;
-                  maxInFlight = Math.max(maxInFlight, inFlight);
-                  return Effect.never;
-                })
-              : fileSystem.stat(target),
-        })),
-      );
-      const resolverLayer = ProjectFaviconResolver.layer.pipe(
-        Layer.provide(WorkspacePaths.layer),
-        Layer.provide(T3ProjectFileLoader.layer),
-        Layer.provide(stalledFileSystem),
+
+      const blocked = yield* countBlockedStats((target) => target.startsWith(`${cwd}/`), [[cwd]]);
+
+      expect(blocked).toBeGreaterThan(0);
+      expect(blocked).toBeLessThan(LIBUV_DEFAULT_THREADPOOL_SIZE);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("keeps libuv workers free when the project folders themselves never answer", () =>
+    Effect.gen(function* () {
+      const mount = yield* makeTempDir;
+      const projects = ["a", "b", "c", "d", "e"].map((name) => `${mount}/${name}`);
+
+      const blocked = yield* countBlockedStats(
+        (target) => target.startsWith(`${mount}/`),
+        [projects, projects],
       );
 
-      const fiber = yield* Effect.gen(function* () {
-        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-        return yield* resolver.resolvePath(cwd);
-      }).pipe(Effect.provide(resolverLayer), Effect.forkChild);
-      for (let turn = 0; turn < 100; turn++) yield* Effect.yieldNow;
-      yield* Fiber.interrupt(fiber);
-
-      expect(maxInFlight).toBeGreaterThan(0);
-      expect(maxInFlight).toBeLessThan(LIBUV_DEFAULT_THREADPOOL_SIZE);
+      expect(blocked).toBeGreaterThan(0);
+      expect(blocked).toBeLessThan(LIBUV_DEFAULT_THREADPOOL_SIZE);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });
