@@ -288,6 +288,8 @@ type SidebarDropTarget = {
   readonly heir?: string;
   /** The members that list above the dropped thread in the group it ends in, in order. */
   readonly above?: readonly string[];
+  /** The members that list below the dropped thread in the group it ends in, in order. */
+  readonly below?: readonly string[];
   /** The thread joins, leaves, or switches groups on this drop. */
   readonly regrouped?: true;
   /** The row keeps its place and its group, so the drop changes nothing. */
@@ -435,10 +437,19 @@ export function resolveSidebarDropTarget(
       ? sidebarListItemId(next!)
       : undefined;
   let top = at;
-  if (joins) while (inGroup(moved[top - 1], group)) top -= 1;
+  let bottom = at + block.length;
+  if (joins) {
+    while (inGroup(moved[top - 1], group)) top -= 1;
+    while (inGroup(moved[bottom], group)) bottom += 1;
+  }
   return {
     ...(heir === undefined ? {} : { heir }),
-    ...(joins ? { above: moved.slice(top, at).map(sidebarListItemId) } : {}),
+    ...(joins
+      ? {
+          above: moved.slice(top, at).map(sidebarListItemId),
+          below: moved.slice(at + block.length, bottom).map(sidebarListItemId),
+        }
+      : {}),
     ...(active.kind === "thread" && group !== own ? { regrouped: true as const } : {}),
     ...(at === activeIndex && group === own ? { stays: true as const } : {}),
     section,
@@ -600,13 +611,22 @@ export function planSidebarThreadDrop(input: {
   readonly supportsSettlement?: boolean;
   readonly target: Pick<
     SidebarDropTarget,
-    "section" | "pinnedOrder" | "activeOrder" | "bounds" | "heir" | "above" | "regrouped" | "stays"
+    | "section"
+    | "pinnedOrder"
+    | "activeOrder"
+    | "bounds"
+    | "heir"
+    | "above"
+    | "below"
+    | "regrouped"
+    | "stays"
   >;
   readonly pinnedOrder: readonly string[];
   readonly pinnedKeysById: ReadonlyMap<string, string | null | undefined>;
   readonly reorderableKeys: ReadonlySet<string>;
   readonly activeOrder: readonly string[];
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
+  readonly activeStoredKeys?: ReadonlySet<string>;
 }): SidebarThreadDropPlan {
   const {
     activeKey,
@@ -619,6 +639,7 @@ export function planSidebarThreadDrop(input: {
     reorderableKeys: writable,
     activeOrder,
     activeKeysById,
+    activeStoredKeys,
   } = input;
   // An unpinned member of a pinned group has a section other than its row's. Without this, a
   // drop back on its own place would pin it.
@@ -701,16 +722,15 @@ export function planSidebarThreadDrop(input: {
           );
       if (keys) {
         const moved = run.map((id, index) => ({ id, orderKey: keys[index]! }));
-        // An Active group sits at its oldest member and derives keyless members' keys from it.
-        // A joiner older than the members would pull the group to its own key, so the current
-        // first member keeps its place as a key of its own.
-        const anchor =
-          target.section === "active" && target.regrouped ? target.above?.[0] : undefined;
-        const anchorKey = anchor === undefined ? undefined : placed.get(anchor);
-        const kept =
-          anchor !== undefined && anchorKey != null && writable.has(anchor)
-            ? [{ id: anchor, orderKey: anchorKey }]
+        // An Active group derives keyless members' keys from its oldest member and earlier
+        // keyless members. Joining after a member persists keyless listed members so neither
+        // the joiner nor a saved anchor shifts their derived keys.
+        const preserve =
+          target.section === "active" && target.regrouped && (target.above?.length ?? 0) > 0
+            ? [...target.above!, ...(target.below ?? [])].filter((id) => !activeStoredKeys?.has(id))
             : [];
+        if (preserve.some((id) => !writable.has(id) || placed.get(id) == null)) return null;
+        const kept = preserve.map((id) => ({ id, orderKey: placed.get(id)! }));
         return [moved.at(-1)!, ...(heir ? [heir] : []), ...kept, ...moved.slice(0, -1)];
       }
       // With no key to write, a thread that changes section takes that section's default place.

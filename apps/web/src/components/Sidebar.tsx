@@ -462,6 +462,7 @@ function deriveSidebarReorderKeys(input: {
     return {
       pinnedKeysById: EMPTY_ORDER_KEYS,
       activeKeysById: EMPTY_ORDER_KEYS,
+      activeStoredKeys: EMPTY_REORDERABLE_KEYS,
       reorderableKeys: EMPTY_REORDERABLE_KEYS,
     };
   }
@@ -471,6 +472,10 @@ function deriveSidebarReorderKeys(input: {
   const activeKeysById = new Map<string, string | null>(
     input.threads.map((thread) => [threadShellKey(thread), thread.activeOrderKey ?? null] as const),
   );
+  const activeStoredKeys = new Set<string>();
+  for (const thread of input.threads) {
+    if (thread.activeOrderKey != null) activeStoredKeys.add(threadShellKey(thread));
+  }
   for (const [thread, key] of activeSortKeys(
     input.activeThreads,
     input.workingShelfEnabled ? inboxActiveOrder(input.inboxReturnAt) : undefined,
@@ -485,7 +490,7 @@ function deriveSidebarReorderKeys(input: {
       reorderableKeys.add(key);
     }
   }
-  return { pinnedKeysById, activeKeysById, reorderableKeys };
+  return { pinnedKeysById, activeKeysById, activeStoredKeys, reorderableKeys };
 }
 
 function scrollSidebarToTop(content: HTMLElement | null) {
@@ -2588,17 +2593,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     connectedEnvironmentIds.map((environmentId) => ({ environmentId })),
     AuthOrchestrationOperateScope,
   );
-  const { pinnedKeysById, activeKeysById, reorderableKeys } = deriveSidebarReorderKeys({
-    enabled: dragState !== null,
-    threads: listedThreads,
-    activeThreads,
-    visibleThreads,
-    workingShelfEnabled,
-    inboxReturnAt,
-    draggableThreadKeys,
-    threadByKey,
-    operableEnvironments,
-  });
+  const { pinnedKeysById, activeKeysById, activeStoredKeys, reorderableKeys } =
+    deriveSidebarReorderKeys({
+      enabled: dragState !== null,
+      threads: listedThreads,
+      activeThreads,
+      visibleThreads,
+      workingShelfEnabled,
+      inboxReturnAt,
+      draggableThreadKeys,
+      threadByKey,
+      operableEnvironments,
+    });
   const draggedKey = dragState?.activeKey;
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
@@ -2655,6 +2661,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       reorderableKeys,
       activeOrder: activeKeys,
       activeKeysById,
+      activeStoredKeys,
     });
     // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
     if (

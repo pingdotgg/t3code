@@ -170,11 +170,25 @@ describe("sidebar collision detection", () => {
   it.each([
     // From below, the upper half of the Active label under a pinned group's last member.
     { from: "below", section: "pinned", source: "c", offset: 10, expected: "group-end:pinned:G" },
+    // From below, the lower half of the last member joins last; its upper half stays second to last.
+    { from: "below", section: "pinned", source: "c", offset: -10, expected: "group-end:pinned:G" },
+    { from: "below", section: "pinned", source: "c", offset: -24, expected: "g2" },
+    // From below onto a collapsed group's heading directly after G, keep the heading target.
+    {
+      from: "below",
+      section: "active",
+      source: "c",
+      offset: 12,
+      nextGroup: true,
+      expected: "heading:H",
+    },
     // From above, the lower half of the last member, where the end slot's middle is nearer.
     { from: "above", section: "active", source: "p", offset: -4, expected: "g2" },
   ] as const)(
-    "joins a group last near its last member's bottom from $from",
-    ({ section, source, offset, expected }) => {
+    "joins a group last near its last member's bottom from $from (offset $offset)",
+    (entry) => {
+      const { section, source, offset, expected } = entry;
+      const nextGroup = "nextGroup" in entry && entry.nextGroup;
       const member = (key: string): SidebarListItem => ({
         kind: "thread",
         key,
@@ -187,9 +201,16 @@ describe("sidebar collision detection", () => {
         member("g2"),
         { kind: "group-end", key: `group-end:${section}:G`, section, group: "G" },
       ];
+      const following: SidebarListItem[] = nextGroup
+        ? [
+            { kind: "group", key: "heading:H", section, group: "H", collapsed: true },
+            { kind: "thread", key: "h1", section, group: "H", hidden: true },
+            thread("c", "active"),
+          ]
+        : [];
       const items =
         section === "active"
-          ? [pinnedHeader, thread("p", "pinned"), divider, ...group, settledHeader]
+          ? [pinnedHeader, thread("p", "pinned"), divider, ...group, ...following, settledHeader]
           : [pinnedHeader, ...group, divider, thread("c", "active"), settledHeader];
       const { rects, activeIndex } = layout(items, source, source);
       const home = rects[activeIndex]!;

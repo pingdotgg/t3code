@@ -666,7 +666,7 @@ describe("Working shelf (beta)", () => {
           over: "g2",
           group: "G",
           order: "g1 a g2",
-          writes: "a g1",
+          writes: "a g1 g2",
         },
         {
           name: "after the last member",
@@ -674,7 +674,7 @@ describe("Working shelf (beta)", () => {
           over: "group-end:active:G",
           group: "G",
           order: "g1 g2 a",
-          writes: "a g1",
+          writes: "a g1 g2",
         },
         {
           name: "out of its group",
@@ -715,7 +715,7 @@ describe("Working shelf (beta)", () => {
           reorderableKeys: writable,
         });
         // The neighbor rows can hold keys out of order. Only the thread is written, plus the
-        // member that takes over as first in the group it led or keeps first in the group it joins.
+        // member that takes over as first in the group it led or keyless members of the group it joins.
         const assignments = plan.kind === "move-active" ? plan.assignments : [];
         expect(assignments.map(({ id }) => id).join(" ")).toBe(writes);
         const keys = new Map([...keysById, ...assignments.map((a) => [a.id, a.orderKey] as const)]);
@@ -789,6 +789,84 @@ describe("Working shelf (beta)", () => {
             : {}),
         }));
         expect(listed(after)).toEqual(["g1", "g2", "a"]);
+
+        // Reject when a keyless member that needs persisting is not writable.
+        expect(
+          planSidebarThreadDrop({
+            activeKey: "a",
+            activeSection: "active",
+            target,
+            pinnedOrder: [],
+            activeOrder: ["g1", "g2", "a"],
+            pinnedKeysById: new Map(),
+            activeKeysById: new Map(
+              [...activeSortKeys(rows)].map(([thread, key]) => [thread.id, key] as const),
+            ),
+            reorderableKeys: new Set(["a", "g2"]),
+          }),
+        ).toEqual({ kind: "none" });
+
+        // With an older settled member in context, persisting only the first listed member would
+        // drop later keyless members back to the same derived key and swap z and b.
+        const withSettled: Row[] = [
+          { id: "g0", createdAt: "2026-01-01T00:00:00.000Z", group: G, activeOrderKey: null },
+          { id: "z", createdAt: "2026-01-02T00:00:00.000Z", group: G, activeOrderKey: null },
+          { id: "b", createdAt: "2026-01-03T00:00:00.000Z", group: G, activeOrderKey: null },
+          { id: "c", createdAt: "2026-01-04T00:00:00.000Z", group: null, activeOrderKey: null },
+        ];
+        const activeOnly = (threads: readonly Row[]) => threads.filter(({ id }) => id !== "g0");
+        const listedWithContext = (threads: readonly Row[]) =>
+          adjacentGroupMembers(
+            sortActiveThreadsByOrderKey(activeOnly(threads), undefined, threads),
+            true,
+          ).map(({ id }) => id);
+        expect(listedWithContext(withSettled)).toEqual(["z", "b", "c"]);
+        const settledList: readonly SidebarListItem[] = [
+          marker("pinned-divider"),
+          heading("G"),
+          member("z", "G"),
+          member("b", "G"),
+          groupEnd("G"),
+          row("c", "active"),
+          marker("settled-header"),
+        ];
+        for (const [over, expected] of [
+          ["group-end:active:G", ["z", "b", "c"]],
+          ["b", ["z", "c", "b"]],
+        ] as const) {
+          const dropTarget = resolveSidebarDropTarget(settledList, "c", over)!;
+          const dropPlan = planSidebarThreadDrop({
+            activeKey: "c",
+            activeSection: "active",
+            target: dropTarget,
+            pinnedOrder: [],
+            activeOrder: ["z", "b", "c"],
+            pinnedKeysById: new Map(),
+            activeKeysById: new Map(
+              [...activeSortKeys(activeOnly(withSettled), undefined, withSettled)].map(
+                ([thread, key]) => [thread.id, key] as const,
+              ),
+            ),
+            reorderableKeys: new Set(["z", "b", "c"]),
+          });
+          const dropSaved = new Map(
+            (dropPlan.kind === "move-active" ? dropPlan.assignments : []).map((x) => [
+              x.id,
+              x.orderKey,
+            ]),
+          );
+          const nextRows = withSettled.map((thread) => ({
+            ...thread,
+            group: thread.id === "c" ? G : thread.group,
+            ...(dropSaved.has(thread.id)
+              ? {
+                  activeOrderKey: dropSaved.get(thread.id)!,
+                  activeOrderAt: "2026-02-01T00:00:00.000Z",
+                }
+              : {}),
+          }));
+          expect(listedWithContext(nextRows)).toEqual(expected);
+        }
       });
 
       it.each(["pinned", "active"] as const)(

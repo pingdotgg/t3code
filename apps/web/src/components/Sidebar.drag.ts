@@ -35,9 +35,8 @@ const endsSection = (item: SidebarListItem) =>
 
 /**
  * A group's end slot has no height, so nearest-center gives it the wrong room. From above it takes
- * the lower half of the last member, where the drop should join the group. From below, a short row
- * under it (the Active label) wins a few pixels under the last member, so the upper half row there
- * joins the group as its last member.
+ * the lower half of the last member, where the drop should join the group. From below, the lower
+ * half of the last member and the upper half of a non-heading row under it join the group last.
  */
 function groupEndOver(
   items: readonly SidebarListItem[],
@@ -46,7 +45,9 @@ function groupEndOver(
   nearest: string | number,
 ): string | number {
   const index = items.findIndex((item) => sidebarListItemId(item) === nearest);
-  const end = items[index]?.kind === "group-end" ? index : index - 1;
+  const item = items[index];
+  const onLast = item?.kind === "thread" && items[index + 1]?.kind === "group-end";
+  const end = item?.kind === "group-end" ? index : onLast ? index + 1 : index - 1;
   const slot = items[end];
   const last = items[end - 1];
   if (slot?.kind !== "group-end" || last?.kind !== "thread" || last.key === source.key)
@@ -56,8 +57,10 @@ function groupEndOver(
   if (!slotRect || !lastRect) return nearest;
   const y = collisionRect.top + collisionRect.height / 2;
   // dnd-kit drops after the row it is over on the way down, before it on the way up.
-  if (items.findIndex((item) => item === source) < end)
+  if (items.findIndex((entry) => entry === source) < end)
     return end === index && y < slotRect.top ? last.key : nearest;
+  if (onLast) return y >= lastRect.top + lastRect.height / 2 ? slot.key : nearest;
+  if (item?.kind === "group") return nearest;
   const nextRect = rects.get(sidebarListItemId(items[end + 1] ?? slot));
   const limit = Math.min(
     slotRect.top + lastRect.height / 2,
