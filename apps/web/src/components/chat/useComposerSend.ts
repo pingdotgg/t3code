@@ -1320,15 +1320,11 @@ export function useComposerSend(input: ComposerSendInput) {
       try {
         await loadWebThreadOutbox();
       } catch (error) {
-        if (activeEnvironmentUnavailable) {
-          setThreadError(
-            threadIdForSend,
-            error instanceof Error
-              ? error.message
-              : m(msg("Could not open offline message queue.")),
-          );
-          return;
-        }
+        setThreadError(
+          threadIdForSend,
+          error instanceof Error ? error.message : m(msg("Could not open offline message queue.")),
+        );
+        return;
       }
       if (!activeEnvironmentUnavailable && sendInFlightRef.current) {
         // Keep the second send pending in the composer until the in-flight send settles;

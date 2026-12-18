@@ -980,6 +980,7 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
     for (const entry of removedMessages) attempts.delete(entry.messageId);
     return list.filter((entry) => entry.environmentId !== environmentId);
   });
+  for (const entry of removedMessages) releaseExistingFamily(entry.messageId);
   discardAttachmentFiles([
     ...removedChats.flatMap((chat) => chat.attachments),
     ...removedMessages.flatMap((entry) => entry.attachments),

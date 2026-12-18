@@ -794,8 +794,24 @@ export default function ChatView(props: ChatViewProps) {
     // Do not clobber a replacement edit or another thread if the user navigated away while saving.
     if (offlineEditSessionRef.current !== session) return;
     if (result._tag !== "saved") {
-      // Keep the ephemeral edit draft open on conflict/removal so neither the edit nor the
-      // underlying thread draft is lost.
+      // Exit the ephemeral edit session so the user is never trapped after the row disappears,
+      // and carry the edited text into the thread draft if it was empty.
+      offlineEditSessionRef.current = null;
+      setOfflineEditSession(null);
+      useComposerDraftStore.getState().clearComposerContent(session.editDraftId);
+      const existingDraft =
+        useComposerDraftStore.getState().getComposerDraft(baseComposerDraftTarget)?.prompt ?? "";
+      const nextPrompt = existingDraft.trim().length === 0 ? submittedRawPrompt : existingDraft;
+      if (existingDraft.trim().length === 0) {
+        useComposerDraftStore.getState().setPrompt(baseComposerDraftTarget, nextPrompt);
+      }
+      if (currentRouteThreadKeyRef.current === session.threadKey) {
+        promptRef.current = nextPrompt;
+        composerRef.current?.resetCursorState({
+          prompt: nextPrompt,
+          cursor: nextPrompt.length,
+        });
+      }
       toastManager.add({
         type: "warning",
         title:

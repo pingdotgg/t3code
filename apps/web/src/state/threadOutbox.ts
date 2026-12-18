@@ -84,6 +84,8 @@ export const WebQueuedThreadMessageSchema = Schema.Struct({
   worktreeBootstrap: Schema.optional(WebQueuedWorktreeBootstrapSchema),
   createdAt: IsoDateTime,
   status: WebOutboxDeliveryStatusSchema,
+  /** True once a dispatch attempt has started and not yet received a definitive server rejection. */
+  dispatchAttempted: Schema.optional(Schema.Boolean),
   failureReason: Schema.optional(Schema.String),
 });
 export type WebQueuedThreadMessage = typeof WebQueuedThreadMessageSchema.Type;
@@ -126,12 +128,16 @@ export interface WebOutboxStorage {
   readonly putMessage: (
     message: WebQueuedThreadMessage,
     blobs?: ReadonlyMap<string, Blob>,
-  ) => Promise<void>;
+  ) => Promise<WebQueuedThreadMessage>;
   readonly updateMessage: (
     messageId: MessageId,
     updater: (current: WebQueuedThreadMessage) => WebQueuedThreadMessage | null,
   ) => Promise<WebQueuedThreadMessage | null>;
-  readonly deleteMessage: (messageId: MessageId, blobKeys: ReadonlyArray<string>) => Promise<void>;
+  readonly deleteMessage: (
+    messageId: MessageId,
+    blobKeys: ReadonlyArray<string>,
+    options?: { readonly allowSending?: boolean },
+  ) => Promise<boolean>;
   readonly getBlob: (blobKey: string) => Promise<Blob | null>;
   readonly clearEnvironment: (environmentId: EnvironmentId) => Promise<void>;
 }
@@ -156,6 +162,7 @@ export function createMemoryWebOutboxStorage(): WebOutboxStorage {
       if (newBlobs) {
         for (const [key, blob] of newBlobs) blobs.set(key, blob);
       }
+      return recordToStore;
     },
     async updateMessage(messageId, updater) {
       const current = messages.get(messageId);
@@ -165,9 +172,13 @@ export function createMemoryWebOutboxStorage(): WebOutboxStorage {
       messages.set(messageId, next);
       return next;
     },
-    async deleteMessage(messageId, blobKeys) {
+    async deleteMessage(messageId, blobKeys, options) {
+      const existing = messages.get(messageId);
+      if (!existing) return false;
+      if (!options?.allowSending && existing.status === "sending") return false;
       messages.delete(messageId);
       for (const key of blobKeys) blobs.delete(key);
+      return true;
     },
     async getBlob(blobKey) {
       return blobs.get(blobKey) ?? null;
@@ -269,6 +280,7 @@ function createIndexedDbWebOutboxStorage(): WebOutboxStorage {
         for (const [key, blob] of newBlobs) blobStore.put(blob, key);
       }
       await idbTransactionDone(tx);
+      return recordToStore;
     },
     async updateMessage(messageId, updater) {
       const db = await openDb();
@@ -289,17 +301,28 @@ function createIndexedDbWebOutboxStorage(): WebOutboxStorage {
       await idbTransactionDone(tx);
       return next;
     },
-    async deleteMessage(messageId, blobKeys) {
+    async deleteMessage(messageId, blobKeys, options) {
       const db = await openDb();
-      if (!db) return;
+      if (!db) return false;
       const stores = blobKeys.length > 0 ? [MESSAGES_STORE, BLOBS_STORE] : [MESSAGES_STORE];
       const tx = db.transaction(stores, "readwrite");
-      tx.objectStore(MESSAGES_STORE).delete(messageId);
+      const messageStore = tx.objectStore(MESSAGES_STORE);
+      const raw = await idbRequest(messageStore.get(messageId));
+      if (!isWebQueuedThreadMessage(raw)) {
+        await idbTransactionDone(tx);
+        return false;
+      }
+      if (!options?.allowSending && raw.status === "sending") {
+        await idbTransactionDone(tx);
+        return false;
+      }
+      messageStore.delete(messageId);
       if (blobKeys.length > 0) {
         const blobStore = tx.objectStore(BLOBS_STORE);
         for (const key of blobKeys) blobStore.delete(key);
       }
       await idbTransactionDone(tx);
+      return true;
     },
     async getBlob(blobKey) {
       const db = await openDb();
@@ -461,6 +484,9 @@ export function loadWebThreadOutbox(): Promise<void> {
       message.status === "sending" ? { ...message, status: "queued" as const } : message,
     );
     setMessages(normalized);
+  }).catch((error: unknown) => {
+    loadPromise = null;
+    throw error;
   });
   return loadPromise;
 }
@@ -528,11 +554,14 @@ export async function enqueueWebOutboxMessage(
         createdAt: input.createdAt,
         status: "queued",
       };
-      await activeStorage.putMessage(nextMessage, blobs);
-      const loaded = await activeStorage.loadMessages();
-      setMessages(loaded);
+      const committed = await activeStorage.putMessage(nextMessage, blobs);
+      const current = readWebOutboxMessages();
+      setMessages([
+        ...current.filter((entry) => entry.messageId !== committed.messageId),
+        committed,
+      ]);
       notifyOtherTabs();
-      return loaded.find((entry) => entry.messageId === nextMessage.messageId) ?? nextMessage;
+      return committed;
     });
     return message;
   } finally {
@@ -566,14 +595,22 @@ export function updateWebOutboxMessage(
   });
 }
 
-export function removeWebOutboxMessage(messageId: MessageId): Promise<boolean> {
+export function removeWebOutboxMessage(
+  messageId: MessageId,
+  options?: { readonly allowSending?: boolean },
+): Promise<boolean> {
   return serialize(async () => {
     const existing = readWebOutboxMessages().find((entry) => entry.messageId === messageId);
     if (!existing) return false;
     const blobKeys = existing.attachments.flatMap((attachment) =>
       attachment.blobKey ? [attachment.blobKey] : [],
     );
-    await activeStorage.deleteMessage(messageId, blobKeys);
+    const deleted = await activeStorage.deleteMessage(messageId, blobKeys, options);
+    if (!deleted) {
+      const loaded = await activeStorage.loadMessages();
+      setMessages(loaded);
+      return false;
+    }
     setMessages(readWebOutboxMessages().filter((entry) => entry.messageId !== messageId));
     notifyOtherTabs();
     return true;
@@ -583,12 +620,22 @@ export function removeWebOutboxMessage(messageId: MessageId): Promise<boolean> {
 export function retryWebOutboxMessage(
   messageId: MessageId,
 ): Promise<WebQueuedThreadMessage | null> {
-  return updateWebOutboxMessage(messageId, (current) => ({
-    ...current,
-    commandId: CommandId.make(randomUUID()),
-    status: "queued",
-    failureReason: undefined,
-  }));
+  return updateWebOutboxMessage(messageId, (current) => {
+    if (current.status !== "failed") return null;
+    return {
+      ...current,
+      commandId: CommandId.make(randomUUID()),
+      ...(current.compactBeforeSend
+        ? {
+            compactCommandId: CommandId.make(randomUUID()),
+            compactMessageId: MessageId.make(randomUUID()),
+          }
+        : {}),
+      status: "queued",
+      dispatchAttempted: undefined,
+      failureReason: undefined,
+    };
+  });
 }
 
 export type SaveEditedWebOutboxResult =
@@ -602,7 +649,10 @@ export async function saveEditedWebOutboxMessage(
 ): Promise<SaveEditedWebOutboxResult> {
   let conflict: "sending" | "removed" = "removed";
   const saved = await updateWebOutboxMessage(messageId, (current) => {
-    if (current.status === "sending") {
+    if (
+      current.status === "sending" ||
+      (current.status === "queued" && current.dispatchAttempted === true)
+    ) {
       conflict = "sending";
       return null;
     }
@@ -610,7 +660,18 @@ export async function saveEditedWebOutboxMessage(
       ...current,
       text: update.text,
       draftText: update.draftText,
-      ...(current.status === "failed" ? { commandId: CommandId.make(randomUUID()) } : {}),
+      ...(current.status === "failed"
+        ? {
+            commandId: CommandId.make(randomUUID()),
+            ...(current.compactBeforeSend
+              ? {
+                  compactCommandId: CommandId.make(randomUUID()),
+                  compactMessageId: MessageId.make(randomUUID()),
+                }
+              : {}),
+            dispatchAttempted: undefined,
+          }
+        : {}),
       status: "queued",
       failureReason: undefined,
     };

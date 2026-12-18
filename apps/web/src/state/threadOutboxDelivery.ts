@@ -123,15 +123,18 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-async function withThreadLock<T>(threadKey: string, work: () => Promise<T>): Promise<T | null> {
+async function withThreadLock<T>(
+  threadKey: string,
+  work: (usedLock: boolean) => Promise<T>,
+): Promise<T | null> {
   const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
   if (locks?.request) {
     return locks.request(`t3code:outbox:${threadKey}`, { ifAvailable: true }, async (lock) => {
       if (!lock) return null;
-      return work();
+      return work(true);
     });
   }
-  return work();
+  return work(false);
 }
 
 class OutboxAttachmentTransferError extends Schema.TaggedError<OutboxAttachmentTransferError>()(
@@ -466,7 +469,7 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
     if (existing) return existing;
     const run = (async () => {
       try {
-        const acquired = await withThreadLock(threadKey, async () => {
+        const acquired = await withThreadLock(threadKey, async (usedLock) => {
           while (!disposed) {
             const queue = appAtomRegistry.get(webOutboxByThreadKeyAtom)[threadKey];
             const head = queue?.[0];
@@ -477,7 +480,7 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
             if (acceptedPendingCleanup.has(head.messageId)) {
               if (retryTimers.has(head.messageId)) return;
               try {
-                await removeWebOutboxMessage(head.messageId);
+                await removeWebOutboxMessage(head.messageId, { allowSending: true });
                 acceptedPendingCleanup.delete(head.messageId);
                 attempts.delete(head.messageId);
                 clearRetryTimer(head.messageId);
@@ -528,17 +531,18 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
               attempts.delete(head.messageId);
               clearRetryTimer(head.messageId);
               releaseFamily(head.messageId);
-              await removeWebOutboxMessage(head.messageId);
+              await removeWebOutboxMessage(head.messageId, { allowSending: true });
               continue;
             }
 
             // While we hold the exclusive per-thread lock, a durable "sending" row can only be a
             // stale claim from a tab that closed mid-dispatch; recover it while preserving commandId.
             const claimed = await updateWebOutboxMessage(head.messageId, (current) =>
-              current.status === "queued" || current.status === "sending"
+              current.status === "queued" || (usedLock && current.status === "sending")
                 ? {
                     ...current,
                     status: "sending",
+                    dispatchAttempted: true,
                     failureReason: undefined,
                   }
                 : null,
@@ -593,6 +597,7 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
               await updateWebOutboxMessage(claimed.messageId, (current) => ({
                 ...current,
                 status: "failed",
+                dispatchAttempted: undefined,
                 failureReason: reason,
               }));
               return;
@@ -602,7 +607,7 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
               attempts.delete(claimed.messageId);
               clearRetryTimer(claimed.messageId);
               try {
-                await removeWebOutboxMessage(claimed.messageId);
+                await removeWebOutboxMessage(claimed.messageId, { allowSending: true });
                 acceptedPendingCleanup.delete(claimed.messageId);
                 releaseFamily(claimed.messageId);
               } catch {

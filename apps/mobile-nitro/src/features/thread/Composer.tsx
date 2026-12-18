@@ -1196,7 +1196,7 @@ export const Composer = memo(function Composer(props: {
         ) ?? false;
       const resolvedDispatchMode = compactBeforeSend
         ? ("queue" as const)
-        : !connected && followUp === undefined
+        : !connected && !threadRunning && followUp === undefined
           ? ("queue" as const)
           : threadRunning && followUp !== undefined
             ? followUp
