@@ -18,7 +18,9 @@ const DELIVERY_STATUS_SYMBOL_BY_ICON: Record<ThreadDeliveryStatusBuiltinIcon, Ap
   "cloud-upload": "arrow.up.circle",
   eye: "eye",
   "git-merge": PullRequestGlyph.merged,
+  "git-merge-solid": PullRequestGlyph.merged,
   rocket: "arrow.up.right.circle",
+  "rocket-solid": "arrow.up.right",
   "check-circle": "checkmark.circle",
   clock: "clock",
   "alert-triangle": "exclamationmark.triangle",
@@ -28,41 +30,53 @@ const DELIVERY_STATUS_SYMBOL_BY_ICON: Record<ThreadDeliveryStatusBuiltinIcon, Ap
   tag: "tag",
 };
 
+const SOLID_BUILTIN_ICONS = new Set<ThreadDeliveryStatusBuiltinIcon>([
+  "git-merge-solid",
+  "rocket-solid",
+]);
+
 const DELIVERY_STATUS_TONE_STYLES: Record<
   ThreadDeliveryStatusTone,
   {
     readonly bgClassName: string;
+    readonly solidBgClassName: string;
     readonly textClassName: string;
     readonly iconTintClassName: string;
   }
 > = {
   amber: {
     bgClassName: "bg-adaptive-amber-500-a12-a16",
+    solidBgClassName: "bg-warning-foreground",
     textClassName: "text-adaptive-amber-700-300",
     iconTintClassName: "accent-adaptive-amber-700-300",
   },
   blue: {
     bgClassName: "bg-adaptive-sky-500-a12-a16",
+    solidBgClassName: "bg-adaptive-sky-600-400",
     textClassName: "text-adaptive-sky-600-400",
     iconTintClassName: "accent-adaptive-sky-600-400",
   },
   purple: {
     bgClassName: "bg-adaptive-violet-500-a12-a16",
+    solidBgClassName: "bg-adaptive-violet-600-400",
     textClassName: "text-adaptive-violet-600-400",
     iconTintClassName: "accent-adaptive-violet-600-400",
   },
   green: {
     bgClassName: "bg-adaptive-emerald-500-a12-a16",
+    solidBgClassName: "bg-adaptive-emerald-600-400",
     textClassName: "text-adaptive-emerald-600-400",
     iconTintClassName: "accent-adaptive-emerald-600-400",
   },
   red: {
     bgClassName: "bg-adaptive-rose-500-a12-a16",
+    solidBgClassName: "bg-adaptive-rose-600-400",
     textClassName: "text-adaptive-rose-600-400",
     iconTintClassName: "accent-adaptive-rose-600-400",
   },
   gray: {
     bgClassName: "bg-muted",
+    solidBgClassName: "bg-foreground-muted",
     textClassName: "text-muted-foreground",
     iconTintClassName: "accent-muted-foreground",
   },
@@ -77,11 +91,27 @@ export function DeliveryStatusIconGlyph(props: {
   if (props.icon.kind === "emoji") {
     return <Text style={{ fontSize: size, lineHeight: size + 2 }}>{props.icon.emoji}</Text>;
   }
+  const toneStyle = DELIVERY_STATUS_TONE_STYLES[props.tone];
+  if (SOLID_BUILTIN_ICONS.has(props.icon.name)) {
+    const badgeSize = size + 2;
+    return (
+      <View
+        className={`items-center justify-center rounded-full ${toneStyle.solidBgClassName}`}
+        style={{ width: badgeSize, height: badgeSize }}
+      >
+        <SymbolView
+          name={DELIVERY_STATUS_SYMBOL_BY_ICON[props.icon.name]}
+          size={Math.max(8, size - 3)}
+          tintColorClassName="accent-screen"
+        />
+      </View>
+    );
+  }
   return (
     <SymbolView
       name={DELIVERY_STATUS_SYMBOL_BY_ICON[props.icon.name]}
       size={size}
-      tintColorClassName={DELIVERY_STATUS_TONE_STYLES[props.tone].iconTintClassName}
+      tintColorClassName={toneStyle.iconTintClassName}
     />
   );
 }
