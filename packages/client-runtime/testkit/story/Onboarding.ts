@@ -73,6 +73,8 @@ export const Onboarding = {
       readonly expectedEnvironmentId?: EnvironmentId;
       readonly reason: ConnectionBlockedError["reason"];
       readonly traceId?: string;
+      readonly detail?: string;
+      readonly failureCause?: ConnectionBlockedError["failureCause"];
       readonly expectZeroTokenExchanges?: boolean;
     },
   ): StoryStep {
@@ -95,6 +97,8 @@ export const Onboarding = {
             _tag: "ConnectionBlockedError",
             reason: options.reason,
             ...(options.traceId === undefined ? {} : { traceId: options.traceId }),
+            ...(options.detail === undefined ? {} : { detail: options.detail }),
+            ...(options.failureCause === undefined ? {} : { failureCause: options.failureCause }),
           });
         }
         if (options.expectZeroTokenExchanges === true) {

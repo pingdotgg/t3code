@@ -126,6 +126,57 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
   );
 
   it.effect(
+    "says a refused pairing code expired, was used, or is not valid, and keeps the DPoP hint for a refused proof",
+    () => {
+      const refusedCode =
+        "This pairing code has expired, was already used, or is not valid. Create a new pairing code and try again.";
+      const dpopHost = Story.Host.define("env-pair-dpop", {
+        label: "Studio Mac",
+        httpBaseUrl: "https://studio.example.test",
+        dpopEnabled: true,
+      });
+      const bearerHost = Story.Host.define("env-pair-bearer", {
+        label: "Build Box",
+        httpBaseUrl: "https://build.example.test",
+      });
+
+      return Story.make({ name: "pairing-code-refused", hosts: [dpopHost, bearerHost] })(
+        // A key-bound (DPoP) exchange refused with no session or proof reason: the code was not redeemable.
+        Story.Host.configure(dpopHost, "401 /oauth/token once", (h) =>
+          h.setTokenExchangeBehavior({ status: 401, traceId: "trace-dpop-code", once: true }),
+        ),
+        Onboarding.expectPairBlocked(dpopHost, {
+          pairingCode: "expired-code",
+          reason: "authentication",
+          traceId: "trace-dpop-code",
+          detail: refusedCode,
+        }),
+
+        // The bearer exchange says the same.
+        Story.Host.configure(bearerHost, "401 /oauth/token once", (h) =>
+          h.setTokenExchangeBehavior({ status: 401, traceId: "trace-bearer-code", once: true }),
+        ),
+        Onboarding.expectPairBlocked(bearerHost, {
+          pairingCode: "used-code",
+          reason: "authentication",
+          traceId: "trace-bearer-code",
+          detail: refusedCode,
+        }),
+
+        // A refused DPoP proof is not the code's fault and keeps its clock hint.
+        Story.Host.configure(dpopHost, "401 /oauth/token once for a stale proof", (h) =>
+          h.setTokenExchangeBehavior({ status: 401, dpopFailureReason: "time_window", once: true }),
+        ),
+        Onboarding.expectPairBlocked(dpopHost, {
+          pairingCode: "fresh-code",
+          reason: "authentication",
+          failureCause: "clock_skew",
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "upgrades learned LAN route via pairDirectly and revokes pairing link on wrong-machine impersonation",
     () => {
       const relayHost = Story.Host.define("env-pair-relay", {

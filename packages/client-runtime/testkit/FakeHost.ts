@@ -365,6 +365,7 @@ export interface FakeHost {
           readonly status: 401 | 400;
           readonly code?: string;
           readonly reason?: string;
+          readonly dpopFailureReason?: string;
           readonly traceId?: string;
           readonly once?: boolean;
         }
@@ -602,6 +603,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         readonly status: 401 | 400;
         readonly code?: string;
         readonly reason?: string;
+        readonly dpopFailureReason?: string;
         readonly traceId?: string;
         readonly once?: boolean;
       }
@@ -668,6 +670,9 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
                     : "EnvironmentRequestInvalidError",
                 code: current.code ?? (current.status === 401 ? "auth_invalid" : "invalid_request"),
                 reason: current.reason ?? "invalid_credential",
+                ...(current.dpopFailureReason === undefined
+                  ? {}
+                  : { dpopFailureReason: current.dpopFailureReason }),
                 traceId: current.traceId ?? "trace-oauth-error",
               },
               { status: current.status },
