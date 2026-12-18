@@ -135,6 +135,21 @@ describe("parseCommandProgress", () => {
       { fraction: 0.4, current: 6e9, total: 15e9, unit: "bytes", recognizer: "rsync" },
     ],
     [
+      "tqdm without a total",
+      "embedding docs: 181it [00:29,  6.50it/s]",
+      { current: 181, unit: "items", recognizer: "tqdm" },
+    ],
+    [
+      "curl without a length",
+      "100 1402M    0     0  100 1402M      0  3050k --:--:--  0:07:50 --:--:-- 3069k",
+      { current: 1402 * MB, unit: "bytes", recognizer: "curl" },
+    ],
+    [
+      "wget without a length",
+      "/dev/null              [          <=>       ]   1.37G  3.00MB/s",
+      { current: 1.37 * GB, unit: "bytes", recognizer: "wget" },
+    ],
+    [
       "rsync 3.5 progress2",
       "    105,480,192B  33%    3.10MB/s    0:01:07",
       { fraction: 0.33, current: 105_480_192, unit: "bytes", recognizer: "rsync" },
@@ -285,12 +300,22 @@ describe("compileCommandProgressHint", () => {
     ["processed {done} of {done}", 10, "`{done}` once"],
     ["{done}/{total}/{total}", undefined, "`{total}` at most once"],
     [`${"x".repeat(200)}{done}`, 10, "over 200 characters"],
-    ["processed {done}", undefined, "needs `total`"],
     ["{done}{total} items", undefined, "text between"],
   ])("rejects %s", (template, total, error) => {
     expect(
       compileCommandProgressHint({ template, ...(total === undefined ? {} : { total }) }),
     ).toMatchObject({ error: expect.stringContaining(error) });
+  });
+
+  it("counts so far when a template has no total", () => {
+    const hint = compileCommandProgressHint({ template: "uploaded {done}", unit: "bytes" });
+    if ("error" in hint) throw new Error(hint.error);
+    expect(parseCommandProgress("uploaded 1.37G", undefined, undefined, hint).progress).toEqual({
+      current: 1.37 * 1024 ** 3,
+      unit: "bytes",
+      lastLine: "uploaded 1.37G",
+      recognizer: "hint",
+    });
   });
 
   it("ignores spaces around a template", () => {

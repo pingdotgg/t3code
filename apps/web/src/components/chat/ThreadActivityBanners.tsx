@@ -37,7 +37,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import { tickLiveDuration } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
 import { BackgroundWorkDetailsPanel, BackgroundWorkDetailsTrigger } from "./BackgroundWorkDetails";
-import { CommandLastLine, CommandProgressDetail } from "./CommandProgress";
+import { CommandLastLine, CommandProgressCount, CommandProgressDetail } from "./CommandProgress";
 import { UserExclamationIcon } from "../UserExclamationIcon";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -314,6 +314,7 @@ function backgroundWorkNowItem(
     .filter((row) => row.activity)
     .toSorted((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
   const isCommand = (row: (typeof rows)[number]) => row.task.kind !== "subagent";
+  const commandOfTask = new Map(rows.map((row) => [row.taskId, row.command]));
   const startedAtMs = only?.startedAtMs ?? null;
   return {
     id: `${forUser ? "user-action" : "background-work"}:${input.threadId}`,
@@ -361,6 +362,12 @@ function backgroundWorkNowItem(
         <Fragment key={row.taskId}>
           {index > 0 ? ", " : null}
           {row.label}
+          <CommandProgressCount
+            target={{
+              environmentId: input.environmentId,
+              command: commandOfTask.get(row.taskId) ?? null,
+            }}
+          />
         </Fragment>
       ))
     ),

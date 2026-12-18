@@ -61,13 +61,37 @@ function clockText(seconds: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
+/** A count with no total to measure it against, such as an upload whose size is unknown. */
+function isOpenCount(progress: OrchestrationV2CommandProgress): boolean {
+  return (
+    progress.fraction === undefined &&
+    progress.current !== undefined &&
+    progress.unit !== undefined &&
+    progress.unit !== "steps"
+  );
+}
+
+// Round away float noise first (0.29 * 100 is 28.999…), then floor so 99.6% never reads 100%.
+function percentText(fraction: number): string {
+  return `${Math.floor(Math.round(fraction * 1000) / 10)}%`;
+}
+
 function useProgressMeta(progress: OrchestrationV2CommandProgress) {
   const gt = useGT();
   const number = new Intl.NumberFormat(useLocale());
   const { fraction, current, total, unit, noun, phase } = progress;
-  // Round away float noise first (0.29 * 100 is 28.999…), then floor so 99.6% never reads 100%.
-  const percent =
-    fraction === undefined ? undefined : `${Math.floor(Math.round(fraction * 1000) / 10)}%`;
+  const percent = fraction === undefined ? undefined : percentText(fraction);
+  if (current !== undefined && isOpenCount(progress)) {
+    const done =
+      unit === "bytes"
+        ? formatBytes(current)
+        : unit === "seconds"
+          ? clockText(current)
+          : number.format(current);
+    return noun && unit === "items"
+      ? gt`${{ current: done }} ${{ noun }} so far`
+      : gt`${{ current: done }} so far`;
+  }
   if (current === undefined || total === undefined) return percent;
   switch (unit) {
     case "bytes":
@@ -88,7 +112,22 @@ function useProgressMeta(progress: OrchestrationV2CommandProgress) {
   }
 }
 
-function ProgressBar({ fraction, label }: { readonly fraction: number; readonly label: string }) {
+function ProgressBar(props: { readonly fraction: number | undefined; readonly label: string }) {
+  const { fraction, label } = props;
+  if (fraction === undefined) {
+    // Static stripes for a count with no total; a moving bar would repaint every frame.
+    return (
+      <div
+        role="progressbar"
+        aria-label={label}
+        className="h-0.5 min-w-0 flex-1 rounded-full opacity-60 forced-colors:border"
+        style={{
+          backgroundImage:
+            "repeating-linear-gradient(135deg, var(--color-primary) 0 4px, transparent 4px 8px)",
+        }}
+      />
+    );
+  }
   const percent = Math.round(fraction * 1000) / 10;
   return (
     <div
@@ -191,7 +230,7 @@ export function CommandProgressDetail(props: {
   const fraction = progress?.fraction;
   const lastOutputAt = view?.lastOutputAt;
   const stall = props.awaited && lastOutputAt !== undefined;
-  if (fraction === undefined || !progress) {
+  if (!progress || (fraction === undefined && !isOpenCount(progress))) {
     // Hidden while empty, so a quiet row keeps no padding until the hint shows.
     return stall ? (
       <StallHint lastOutputAt={lastOutputAt} className={cn("block text-xs", props.className)} />
@@ -226,9 +265,28 @@ export function CommandProgressDetail(props: {
   );
 }
 
-/** The command's last output line, for a row that has no determinate progress to show. */
+/** The command's last output line, for a row that has no count to show. */
 export function CommandLastLine({ target }: { readonly target: CommandProgressTarget }) {
   const progress = useCommandProgress(target)?.progress;
-  if (!progress?.lastLine || progress.fraction !== undefined) return null;
+  if (!progress?.lastLine || progress.fraction !== undefined || isOpenCount(progress)) return null;
   return <span className="font-mono">{progress.lastLine}</span>;
+}
+
+/** A task's count beside its label, for a line several tasks share. */
+export function CommandProgressCount({ target }: { readonly target: CommandProgressTarget }) {
+  const number = new Intl.NumberFormat(useLocale());
+  const progress = useCommandProgress(target)?.progress;
+  if (progress === undefined) return null;
+  const { fraction, current, total, unit } = progress;
+  const text =
+    current !== undefined && total !== undefined && (unit === "items" || unit === "steps")
+      ? `${number.format(current)}/${number.format(total)}`
+      : fraction !== undefined
+        ? percentText(fraction)
+        : current !== undefined && unit === "bytes"
+          ? formatBytes(current)
+          : current !== undefined && unit === "items"
+            ? number.format(current)
+            : undefined;
+  return text === undefined ? null : <span className="tabular-nums"> {text}</span>;
 }

@@ -22140,5 +22140,7 @@
   "b20a6d61c39c70a3": ["剩余约 ", ["minutes"], " 分钟"],
   "8be5acc138d9fd9e": ["来自 ", ["source"], " 输出"],
   "401acee663bf3a5b": [["current"], " / ", ["total"], " ", ["noun"]],
-  "78c45740060bef13": [["rate"], "/秒"]
+  "78c45740060bef13": [["rate"], "/秒"],
+  "e6d8af93cfe4233b": ["已 ", ["current"]],
+  "e3839d2f63269e20": ["已 ", ["current"], " ", ["noun"]]
 }

@@ -161,12 +161,13 @@ export const make = Effect.gen(function* () {
       climb?:
         | {
             readonly at: number;
-            readonly fraction: number;
+            readonly fraction?: number;
             readonly current?: number;
             readonly recognizer?: string;
           }
         | undefined;
       lastFraction?: number | undefined;
+      lastCurrent?: number | undefined;
       etaSeconds?: number | undefined;
       rate?: number | undefined;
     }
@@ -199,25 +200,32 @@ export const make = Effect.gen(function* () {
       const at = entry.lastOutputAt ?? now;
       entry.etaSeconds = undefined;
       entry.rate = undefined;
-      // A climb that began before the tool printed a count (rsync's `0B 0%`) has no rate base.
+      // A count with no total still climbs, for its rate. A climb that began before the tool
+      // printed a count (rsync's `0B 0%`) has no rate base.
       if (
-        fraction === undefined ||
+        (fraction === undefined && current === undefined) ||
         climb === undefined ||
-        fraction < (entry.lastFraction ?? 0) ||
         recognizer !== climb.recognizer ||
+        (fraction !== undefined && fraction < (entry.lastFraction ?? 0)) ||
+        (current !== undefined && current < (entry.lastCurrent ?? 0)) ||
         (climb.current === undefined && current !== undefined)
       ) {
         entry.climb =
-          fraction === undefined
+          fraction === undefined && current === undefined
             ? undefined
             : {
                 at,
-                fraction,
+                ...(fraction === undefined ? {} : { fraction }),
                 ...(current === undefined ? {} : { current }),
                 ...(recognizer === undefined ? {} : { recognizer }),
               };
       } else if (at - climb.at >= COMMAND_PROGRESS_MIN_ETA_WINDOW_MS) {
-        if (fraction > climb.fraction && fraction < 1) {
+        if (
+          fraction !== undefined &&
+          climb.fraction !== undefined &&
+          fraction > climb.fraction &&
+          fraction < 1
+        ) {
           entry.etaSeconds = Math.round(
             ((1 - fraction) * (at - climb.at)) / (fraction - climb.fraction) / 1000,
           );
@@ -228,6 +236,7 @@ export const make = Effect.gen(function* () {
         }
       }
       entry.lastFraction = fraction;
+      entry.lastCurrent = current;
     }
     return {
       ...entry.sample?.progress,

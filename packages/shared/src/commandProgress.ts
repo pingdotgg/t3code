@@ -244,7 +244,20 @@ const tqdm: Recognizer = {
       lines,
       /(\d{1,3})%\|[^|]*\|\s*([\d.]+[kMGT]?)\/([\d.]+[kMGT]?)\s*\[[^\]]*?(B\/s)?\]/u,
     );
-    if (!hit) return undefined;
+    if (!hit) {
+      // Without a total, tqdm prints only the count so far: "181it [00:29, 6.50it/s]".
+      const open = lastMatchAt(
+        lines,
+        /(\d[\d.]*[kMGT]?)(it|B) \[[\d:]+, *[\d.]+[kMGT]?(?:it|B)\/s\]/u,
+      );
+      if (!open) return undefined;
+      const [match, at] = open;
+      const bytes = match[2] === "B";
+      const current = bytes ? parseSize(`${match[1]}B`, 1000) : Number(match[1]);
+      return current === undefined || !Number.isFinite(current)
+        ? undefined
+        : { progress: { current, unit: bytes ? "bytes" : "items" }, at };
+    }
     const [match, at] = hit;
     const bytes = match[4] !== undefined;
     const current = bytes ? parseSize(match[2]!, 1000) : Number(match[2]);
@@ -274,11 +287,11 @@ const curl: Recognizer = {
       const received = parseSize(match[3]!);
       const sent = parseSize(match[4]!);
       const fraction = clampFraction(Number(match[1]) / 100);
+      if (received === undefined || sent === undefined) return { progress: { fraction }, at };
+      const current = Math.max(received, sent);
+      // A server that sends no length leaves Total at 0: only the bytes so far are known.
       return {
-        progress:
-          total && received !== undefined && sent !== undefined
-            ? { fraction, current: Math.max(received, sent), total, unit: "bytes" }
-            : { fraction },
+        progress: total ? { fraction, current, total, unit: "bytes" } : { current, unit: "bytes" },
         at,
       };
     }
@@ -295,7 +308,14 @@ const wget: Recognizer = {
   parse: (lines, remembered) => {
     // "model.gguf   38%[=====>       ]   6.10G  92.0MB/s    eta 2m 3s"
     const hit = lastMatchAt(lines, /\s(\d{1,3})%\[[=> ]*\]\s+([\d.,]+[KMGT]?)\s/u);
-    if (!hit) return undefined;
+    if (!hit) {
+      // "Length: unspecified" draws a bouncing "<=>" and only the bytes so far.
+      const open = lastMatchAt(lines, /\[\s*<=>\s*\]\s+([\d.,]+[KMGT]?)\s/u);
+      const current = open ? parseSize(open[0][1]!) : undefined;
+      return open && current !== undefined
+        ? { progress: { current, unit: "bytes" }, at: open[1] }
+        : undefined;
+    }
     const [match, at] = hit;
     const fraction = clampFraction(Number(match[1]) / 100);
     const current = parseSize(match[2]!);
@@ -375,9 +395,6 @@ export function compileCommandProgressHint(
         "progressHint.template needs `{done}` once and `{total}` at most once, e.g. `processed {done} of {total}`.",
     };
   }
-  if (total === 0 && hint.total === undefined) {
-    return { error: "progressHint needs `total` when its template has no `{total}`." };
-  }
   // Two numbers with nothing between them leave every split point open, which backtracks.
   const isPlaceholder = (part: string) => part === "{done}" || part === "{total}";
   const first = parts.findIndex(isPlaceholder);
@@ -417,11 +434,11 @@ function hinted(
     if (groups === undefined) continue;
     const current = value(groups.done);
     const total = groups.total === undefined ? hint.total : value(groups.total);
-    if (!Number.isFinite(current) || !Number.isFinite(total)) return undefined;
-    return counter(current!, total!, {
-      unit,
-      ...(hint.noun === undefined ? {} : { noun: hint.noun }),
-    });
+    if (!Number.isFinite(current)) return undefined;
+    const rest = { unit, ...(hint.noun === undefined ? {} : { noun: hint.noun }) };
+    // With no total anywhere, the count so far still shows the command is alive.
+    if (total === undefined) return { current: current!, ...rest };
+    return Number.isFinite(total) ? counter(current!, total, rest) : undefined;
   }
   return undefined;
 }

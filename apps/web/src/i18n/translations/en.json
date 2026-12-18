@@ -23475,5 +23475,7 @@
   "b20a6d61c39c70a3": ["~", ["minutes"], " min left"],
   "8be5acc138d9fd9e": ["from ", ["source"], " output"],
   "401acee663bf3a5b": [["current"], " / ", ["total"], " ", ["noun"]],
-  "78c45740060bef13": [["rate"], "/s"]
+  "78c45740060bef13": [["rate"], "/s"],
+  "e6d8af93cfe4233b": [["current"], " so far"],
+  "e3839d2f63269e20": [["current"], " ", ["noun"], " so far"]
 }
