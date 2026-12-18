@@ -843,6 +843,9 @@ function atomJsonForSegment(
       attrs: { path: segment.path, source: segment.source },
     };
   }
+  if (segment.type === "secret") {
+    return { type: "composer-secret", attrs: { name: segment.name, source: segment.source } };
+  }
   if (segment.type === "skill") {
     const meta = chips.skill(segment.name);
     if (!meta) return null;
@@ -1252,6 +1255,7 @@ export interface RichDocMap {
 function readAtomSource(node: ProseMirrorNode): string {
   const attrs = node.attrs as Record<string, unknown>;
   switch (node.type.name) {
+    case "composer-secret":
     case "composer-mention":
     case "composer-model":
     case "composer-citation":
