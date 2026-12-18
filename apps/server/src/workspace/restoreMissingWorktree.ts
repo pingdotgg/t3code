@@ -70,6 +70,70 @@ interface WorktreeThread {
   readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
 }
 
+// Only folders holding nothing but leftovers are cleared, never user files.
+const isLeftoverWorktreeFolder = (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  worktreePath: string,
+) =>
+  fileSystem.exists(path.join(worktreePath, ".git")).pipe(
+    Effect.flatMap((hasGit) =>
+      hasGit
+        ? Effect.succeed(false)
+        : fileSystem.readDirectory(worktreePath).pipe(
+            Effect.flatMap((entries) =>
+              Effect.forEach(entries, (entry) =>
+                LEFTOVER_WORKTREE_ENTRIES.has(entry)
+                  ? fileSystem
+                      .stat(path.join(worktreePath, entry))
+                      .pipe(Effect.map((info) => info.type === "Directory"))
+                  : Effect.succeed(false),
+              ),
+            ),
+            Effect.map((leftovers) => leftovers.every(Boolean)),
+          ),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
+
+// A checkout that is gone or holds only leftovers, which restoring would check out again.
+export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const taskFolders = yield* TaskFolders.TaskFolders;
+  const isRemoved = (worktreePath: string) =>
+    fileSystem.exists(worktreePath).pipe(
+      Effect.orElseSucceed(() => true),
+      Effect.flatMap((exists) =>
+        exists ? isLeftoverWorktreeFolder(fileSystem, path, worktreePath) : Effect.succeed(true),
+      ),
+    );
+  return Effect.fn("findRemovedWorktree")(function* (
+    thread: Pick<WorktreeThread, "worktreePath" | "branch">,
+  ) {
+    const { worktreePath } = thread;
+    if (worktreePath === null || thread.branch === null) return Option.none<string>();
+    const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
+    if (taskFolder === null) {
+      return (yield* isRemoved(worktreePath)) ? Option.some(worktreePath) : Option.none<string>();
+    }
+    // A project folder that is not a checkout itself may hold nothing but its repositories' links.
+    if (
+      !taskFolder.projectIsWorktree &&
+      !(yield* fileSystem.exists(taskFolder.projectPath).pipe(Effect.orElseSucceed(() => true)))
+    ) {
+      return Option.some(taskFolder.projectPath);
+    }
+    return yield* Effect.findFirst(
+      [
+        ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
+        ...taskFolder.repositories.map((entry) => entry.worktreePath),
+      ],
+      isRemoved,
+    );
+  });
+});
+
 export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree")(function* (
   markSetupPending: (worktreePath: string) => Effect.Effect<void>,
 ) {
@@ -101,27 +165,8 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     Effect.orElseSucceed(() => undefined),
   );
 
-  // Only folders holding nothing but leftovers are cleared, never user files.
   const isLeftoverFolder = (worktreePath: string) =>
-    fileSystem.exists(path.join(worktreePath, ".git")).pipe(
-      Effect.flatMap((hasGit) =>
-        hasGit
-          ? Effect.succeed(false)
-          : fileSystem.readDirectory(worktreePath).pipe(
-              Effect.flatMap((entries) =>
-                Effect.forEach(entries, (entry) =>
-                  LEFTOVER_WORKTREE_ENTRIES.has(entry)
-                    ? fileSystem
-                        .stat(path.join(worktreePath, entry))
-                        .pipe(Effect.map((info) => info.type === "Directory"))
-                    : Effect.succeed(false),
-                ),
-              ),
-              Effect.map((leftovers) => leftovers.every(Boolean)),
-            ),
-      ),
-      Effect.orElseSucceed(() => false),
-    );
+    isLeftoverWorktreeFolder(fileSystem, path, worktreePath);
   // `git worktree add` refuses a non-empty target but accepts an empty one. Keep the folder
   // itself: Windows cannot remove a folder that is still a terminal's or provider's cwd.
   const clearLeftovers = (worktreePath: string) =>

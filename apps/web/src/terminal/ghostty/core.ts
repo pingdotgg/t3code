@@ -206,6 +206,8 @@ export interface GhosttyMouseInput {
   readonly screenHeight: number;
   readonly cellWidth: number;
   readonly cellHeight: number;
+  readonly cols: number;
+  readonly rows: number;
   readonly paddingLeft: number;
   readonly paddingRight: number;
   readonly paddingTop: number;
@@ -241,6 +243,7 @@ function encoderAxis(
   position: number,
   screen: number,
   cell: number,
+  cells: number,
   paddingStart: number,
   paddingEnd: number,
   pixelReports: boolean,
@@ -251,10 +254,13 @@ function encoderAxis(
   }
   const scale = wholeCell / cell;
   const start = Math.round(paddingStart);
-  const end = Math.round(paddingEnd);
+  // Use the known cell count: deriving it from padding arithmetic can drop the last cell.
+  const grid = Math.min(cells, Math.floor((screen - paddingStart - paddingEnd) / cell)) * wholeCell;
+  // Space past the grid (a narrower shared PTY) is padding, so clicks there clamp to the edge.
+  const end = Math.max(Math.round(paddingEnd), Math.ceil((screen - paddingStart) * scale) - grid);
   return {
     position: Math.max(0, start + (position - paddingStart) * scale),
-    screen: start + end + Math.floor((screen - paddingStart - paddingEnd) / cell) * wholeCell,
+    screen: start + grid + end,
     cell: wholeCell,
     paddingStart: start,
     paddingEnd: end,
@@ -701,7 +707,7 @@ export class GhosttyTerminalCore {
       ghosttyUnshiftedCodepoint(event, getKeyboardLayoutMap()),
     );
 
-    const text = event.key.length === 1 ? event.key : "";
+    const text = [...event.key].length === 1 ? event.key : "";
     const textBytes = encoder.encode(text);
     const textPointer = textBytes.length === 0 ? 0 : this.runtime.alloc(textBytes.length);
     if (textPointer !== 0) this.runtime.bytes(textPointer, textBytes.length).set(textBytes);
@@ -798,6 +804,7 @@ export class GhosttyTerminalCore {
       input.x,
       input.screenWidth,
       input.cellWidth,
+      input.cols,
       input.paddingLeft,
       input.paddingRight,
       pixelReports,
@@ -806,6 +813,7 @@ export class GhosttyTerminalCore {
       input.y,
       input.screenHeight,
       input.cellHeight,
+      input.rows,
       input.paddingTop,
       input.paddingBottom,
       pixelReports,
@@ -1114,11 +1122,23 @@ export class GhosttyTerminalCore {
       this.runtime.call("ghostty_formatter_set", formatter, FORMATTER_OPT.selection, selection);
       this.runtime.bytes(this.scratch, 1)[0] = unwrap ? 1 : 0;
       this.runtime.call("ghostty_formatter_set", formatter, FORMATTER_OPT.unwrap, this.scratch);
-      return decoder.decode(
-        this.encodeOutput(written, (output, outputSize) =>
-          this.runtime.call("ghostty_formatter_format_buf", formatter, output, outputSize, written),
-        ),
+      // Let Ghostty grow the output as it formats instead of walking the
+      // entire selection once to size it and a second time to fill it.
+      const result = this.runtime.call(
+        "ghostty_formatter_format_alloc",
+        formatter,
+        0,
+        this.scratch,
+        written,
       );
+      if (result !== GHOSTTY_SUCCESS) return "";
+      const output = this.runtime.readPointer(this.scratch);
+      const length = this.runtime.readPointer(written);
+      try {
+        return decoder.decode(this.runtime.bytes(output, length));
+      } finally {
+        this.runtime.call("ghostty_free", 0, output, length);
+      }
     } finally {
       if (formatter !== 0) this.runtime.call("ghostty_formatter_free", formatter);
       this.runtime.free(written, USIZE_BYTES);
