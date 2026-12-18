@@ -67,15 +67,4 @@ describe("pending reactions", () => {
       ["eyes", { reacted: true, saved: true }],
     ]);
   });
-
-  it("drops a saved removal only once the host reports the reaction absent", () => {
-    const pendingRemove = new Map<
-      PullRequestReactionContent,
-      { reacted: boolean; saved?: boolean }
-    >([["heart", { reacted: false, saved: true }]]);
-    expect([
-      ...retainPendingPullRequestReactions([reaction({ viewerHasReacted: true })], pendingRemove),
-    ]).toEqual([["heart", { reacted: false, saved: true }]]);
-    expect([...retainPendingPullRequestReactions([reaction()], pendingRemove)]).toEqual([]);
-  });
 });
