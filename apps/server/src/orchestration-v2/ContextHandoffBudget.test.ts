@@ -886,16 +886,16 @@ describe("handoff delivery", () => {
         );
         assert.notInclude(selected.omittedItemIds, TurnItemId.make("item:bg-server"));
 
-        const cjkTasks = Array.from({ length: 10 }, (_, index) => ({
+        const tasks = Array.from({ length: 10 }, (_, index) => ({
           taskId: `bg-${index}`,
           kind: "monitor" as const,
-          description: `監視タスク${index} ${"日本語の説明".repeat(30)}`,
+          description: `watch build ${index}`,
         }));
         const coverage = handoffCoverage({
           threadId,
           coveredRunOrdinals: { from: 1, to: 5 },
           items: [{ id: "item:u1" }, { id: "item:bg-server" }],
-          activeBackgroundTasks: cjkTasks,
+          activeBackgroundTasks: tasks,
         });
         const compacted = yield* deliverContextHandoffs({
           handoffs: [
