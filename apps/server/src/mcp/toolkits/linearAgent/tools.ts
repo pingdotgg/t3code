@@ -3,9 +3,9 @@ import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as LinearAgentAttach from "../../../linearAgent/LinearAgentAttach.ts";
-import * as LinearAgentRemoteHost from "../../../linearAgent/LinearAgentRemoteHost.ts";
 import * as LinearAgentService from "../../../linearAgent/LinearAgentService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const shared = {
@@ -16,7 +16,7 @@ const shared = {
     ThreadManagementService.ThreadManagementService,
     LinearAgentService.LinearAgentService,
     LinearAgentAttach.LinearAgentAttach,
-    LinearAgentRemoteHost.LinearAgentRemoteHost,
+    PeerLinks.PeerLinks,
   ],
 };
 

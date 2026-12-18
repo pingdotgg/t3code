@@ -41,6 +41,9 @@ import {
 const STALE_AFTER_MS = 20 * 60_000;
 /** A machine that stays unreachable is mentioned in Linear no more often than this. */
 const OFFLINE_NOTE_EVERY_MS = 10 * 60_000;
+/** A chat on another machine is read at most this often while its events stream in. */
+const REMOTE_READ_WINDOW = "3 seconds";
+const REMOTE_EVENTS_PER_READ = 10_000;
 const SWEEP_EVERY = "30 seconds";
 const TICK_EVERY = "1 second";
 
@@ -126,16 +129,20 @@ const make = Effect.gen(function* () {
     session.environmentId === null ? host : remote.forEnvironment(session.environmentId);
 
   // The live events of a chat on another machine. Local ones come from the one shared stream.
+  // Each read there fetches the whole snapshot, so a streaming run is read once per window.
   const watchRemote = (session: SessionRow) =>
     session.environmentId === null || session.threadId === null
       ? Effect.void
       : FiberMap.run(
           remoteWatchers,
           session.sessionId,
-          Stream.runForEach(remote.watch(session.environmentId, session.threadId), () =>
-            Effect.sync(() => {
-              dirtySessions.add(session.sessionId);
-            }),
+          remote.watch(session.environmentId, session.threadId).pipe(
+            Stream.groupedWithin(REMOTE_EVENTS_PER_READ, REMOTE_READ_WINDOW),
+            Stream.runForEach(() =>
+              Effect.sync(() => {
+                dirtySessions.add(session.sessionId);
+              }),
+            ),
           ),
           { onlyIfMissing: true },
         ).pipe(Effect.asVoid);
