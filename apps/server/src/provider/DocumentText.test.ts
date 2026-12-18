@@ -584,11 +584,11 @@ describe("DocumentText", () => {
               },
         );
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        const stale = path + (word ? "-v20.txt" : "-v19.txt");
+        const stale = path + (word ? "-v21.txt" : "-v19.txt");
         NodeFS.writeFileSync(stale, "(x+y)^sum");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v21.txt" : "-v20.txt");
+        const current = path + (word ? "-v22.txt" : "-v20.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -987,6 +987,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v17.txt", "614C vs 612C");
             NodeFS.writeFileSync(path + "-v18.txt", "x vs x vs y");
             NodeFS.writeFileSync(path + "-v19.txt", "sinx vs sinx");
+            NodeFS.writeFileSync(path + "-v21.txt", "H2O vs H₂O");
           }
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
@@ -1047,7 +1048,7 @@ describe("DocumentText", () => {
             item.ext === "odt"
               ? path + "-v6.txt"
               : item.ext === "docx"
-                ? path + "-v21.txt"
+                ? path + "-v22.txt"
                 : item.ext === "pptx"
                   ? path + "-v20.txt"
                   : item.ext === "epub"
@@ -1102,6 +1103,44 @@ describe("DocumentText", () => {
       expect(extracted).toContain("Body text after figure.");
       expect(extracted).toContain("Item\tQ1");
       expect(extracted).not.toContain("[Skipped document part:");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps numbers raised or lowered by a Word character style", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+      const run = (style: string, value: string, direct = "") =>
+        `<w:r><w:rPr><w:rStyle w:val="${style}"/>${direct}</w:rPr><w:t>${value}</w:t></w:r>`;
+      const plain = (value: string) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`;
+      // LibreOffice saves its Subscript and Superscript character styles to Word this way.
+      const { local, central, end } = buildZip({
+        "word/styles.xml":
+          `<w:styles ${w}>` +
+          '<w:style w:type="character" w:styleId="Superscript"><w:name w:val="Superscript"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="Subscript"><w:name w:val="Subscript"/><w:rPr><w:vertAlign w:val="subscript"/></w:rPr></w:style>' +
+          // A style without an ID cannot be referenced, so it raises nothing.
+          '<w:style w:type="character"><w:name w:val="Raised"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="Emphasis"><w:name w:val="Emphasis"/><w:rPr><w:i/></w:rPr></w:style>' +
+          "</w:styles>",
+        "word/document.xml":
+          `<w:document ${w}><w:body><w:p>` +
+          `${plain("H")}${run("Subscript", "2")}${plain("O and x")}${run("Superscript", "2")}` +
+          // A direct value wins over the style, and is not raised twice.
+          `${plain(", 10")}${run("Superscript", "4", '<w:vertAlign w:val="baseline"/>')}` +
+          `${plain(" and 10")}${run("Subscript", "5", '<w:vertAlign w:val="superscript"/>')}` +
+          // Letters and styles that do not raise stay as written.
+          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}${plain(" and ")}${plain("123")}</w:p>` +
+          // Runs in a text box sit inside the drawing run that holds the box.
+          '<w:p><w:r><w:drawing><wps:wsp xmlns:wps="urn:wps"><wps:txbx><w:txbxContent>' +
+          `<w:p>${plain("CO")}${run("Subscript", "2")}</w:p>` +
+          "</w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
+          "</w:body></w:document>",
+      });
+      const path = NodePath.join(config.attachmentsDir, "character-style-scripts.docx");
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
+      expect(extracted).toBe("H₂O and x², 104 and 10⁵ and th 6 and 123\nCO₂");
     }).pipe(Effect.provide(layer)),
   );
 
