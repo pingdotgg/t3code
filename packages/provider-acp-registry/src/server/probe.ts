@@ -1,5 +1,4 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import {
   ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
   ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
@@ -53,7 +52,8 @@ const MAX_COMMAND_LINE_LENGTH = 2_048;
 const PROBE_TIMEOUT_MS = 60_000;
 // Agents that fetch their catalog after session setup (Qoder CLI, OpenCode) settle it in
 // seconds, and agents that load many skills on startup can advertise commands as late.
-// The probe session is deleted afterwards, so anything later is lost until a turn runs.
+// Each available_commands_update replaces the list and a fuller one can follow the first,
+// so the probe keeps the latest for the whole window. Anything later is lost until a turn runs.
 const COMMAND_ADVERTISEMENT_GRACE = "5 seconds";
 const MODEL_ADVERTISEMENT_GRACE = "5 seconds";
 const PROBE_SESSION_DELETE_TIMEOUT = "5 seconds";
@@ -304,32 +304,6 @@ function acpRegistryAdvertisesModelCatalog(
   );
 }
 
-// Agents mark skills on plain commands through `_meta`; there is no ACP field for it.
-function isAcpSkillCommand(command: EffectAcpSchema.AvailableCommand): boolean {
-  return command._meta?.["cognition.ai/category"] === "Skills" || command._meta?.type === "skill";
-}
-
-/** Skills advertised as plain commands; ACP runs those from `/name`, not T3's `$name`. */
-export function slashInvokedAcpSkillNames(
-  commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
-): ReadonlySet<string> {
-  return new Set(
-    commands.flatMap((command) => {
-      const name = boundedOpaqueValue(command.name, MAX_ID_LENGTH);
-      return name !== undefined && !name.startsWith("$") && isAcpSkillCommand(command)
-        ? [name]
-        : [];
-    }),
-  );
-}
-
-export function rewriteAcpSkillMentions(text: string, skillNames: ReadonlySet<string>): string {
-  if (skillNames.size === 0) return text;
-  return text.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string) =>
-    skillNames.has(name) ? `${prefix}/${name}` : match,
-  );
-}
-
 export function normalizeAcpRegistryCommands(
   commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
 ): AcpRegistryAvailableCommands {
@@ -345,7 +319,7 @@ export function normalizeAcpRegistryCommands(
     const description = boundedText(command.description, MAX_DESCRIPTION_LENGTH);
     const hint = command.input ? boundedText(command.input.hint, MAX_DESCRIPTION_LENGTH) : "";
     const isDollarSkill = name.startsWith("$");
-    if (isDollarSkill || isAcpSkillCommand(command)) {
+    if (isDollarSkill || command._meta?.["cognition.ai/category"] === "Skills") {
       const skillName = isDollarSkill ? boundedOpaqueValue(name.slice(1), MAX_ID_LENGTH) : name;
       if (skillName === undefined) continue;
       skills.push({
@@ -619,7 +593,6 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       const commandsRef = yield* Ref.make<AcpRegistryAvailableCommands>(
         emptyAcpRegistryAvailableCommands(),
       );
-      const commandsAdvertised = yield* Deferred.make<void>();
       const configOptionsRef = yield* Ref.make<
         ReadonlyArray<EffectAcpSchema.SessionConfigOption> | undefined
       >(undefined);
@@ -656,10 +629,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       yield* runtime.handleSessionUpdate((notification) => {
         const update = notification.update;
         if (update.sessionUpdate === "available_commands_update") {
-          return Ref.set(commandsRef, normalizeAcpRegistryCommands(update.availableCommands)).pipe(
-            Effect.andThen(Deferred.succeed(commandsAdvertised, undefined)),
-            Effect.asVoid,
-          );
+          return Ref.set(commandsRef, normalizeAcpRegistryCommands(update.availableCommands));
         }
         if (update.sessionUpdate === "config_option_update") {
           const hasAdvertisedModels = acpRegistryAdvertisesModelCatalog(update.configOptions);
@@ -701,9 +671,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
             : Deferred.await(modelsAdvertised).pipe(
                 Effect.timeoutOption(MODEL_ADVERTISEMENT_GRACE),
               ),
-          Deferred.await(commandsAdvertised).pipe(
-            Effect.timeoutOption(COMMAND_ADVERTISEMENT_GRACE),
-          ),
+          Effect.sleep(COMMAND_ADVERTISEMENT_GRACE),
         ],
         { concurrency: "unbounded" },
       );

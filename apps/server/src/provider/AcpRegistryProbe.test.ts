@@ -24,8 +24,6 @@ import {
   normalizeAcpRegistryAuthMethods,
   normalizeAcpRegistryCommands,
   probeAcpRegistryConfiguration,
-  rewriteAcpSkillMentions,
-  slashInvokedAcpSkillNames,
 } from "@t3tools/provider-acp-registry/testing";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -288,55 +286,6 @@ describe("ACP Registry probe", () => {
     });
   });
 
-  it("routes CodeBuddy skill-typed ACP commands to the provider skill menu", () => {
-    expect(
-      normalizeAcpRegistryCommands([
-        { name: "compact", description: "Compact the conversation" },
-        {
-          name: "loop",
-          description: "Run a prompt repeatedly",
-          _meta: { type: "skill", source: "bundled", isBuiltIn: true },
-        },
-        {
-          name: "probe-skill",
-          description: "A probe skill",
-          _meta: { type: "skill", source: "user", isBuiltIn: false },
-        },
-      ]),
-    ).toEqual({
-      slashCommands: [{ name: "compact", description: "Compact the conversation" }],
-      skills: [
-        {
-          name: "loop",
-          description: "Run a prompt repeatedly",
-          path: "acp://skill/loop",
-          scope: "agent",
-          enabled: true,
-        },
-        {
-          name: "probe-skill",
-          description: "A probe skill",
-          path: "acp://skill/probe-skill",
-          scope: "agent",
-          enabled: true,
-        },
-      ],
-    });
-  });
-
-  it("sends skills advertised as plain ACP commands as slash commands", () => {
-    const names = slashInvokedAcpSkillNames([
-      { name: "$dollar-skill", description: "", _meta: { type: "skill" } },
-      { name: "loop", description: "", _meta: { type: "skill" } },
-      { name: "full-send", description: "", _meta: { "cognition.ai/category": "Skills" } },
-      { name: "review", description: "" },
-    ]);
-    expect([...names]).toEqual(["loop", "full-send"]);
-    expect(
-      rewriteAcpSkillMentions("$loop and $full-send, not $dollar-skill or $review", names),
-    ).toBe("/loop and /full-send, not $dollar-skill or $review");
-  });
-
   it.effect("preserves edge whitespace in native session directory paths", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -402,6 +351,25 @@ describe("ACP Registry probe", () => {
           expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
         ]);
       }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
+  it.live("keeps a replacement command list advertised after the first one", () =>
+    Effect.gen(function* () {
+      const result = yield* probeAcpRegistryConfiguration({
+        instanceId,
+        settings: localMockSettings,
+        cwd: process.cwd(),
+        environment: {
+          ...process.env,
+          T3_ACP_AVAILABLE_COMMANDS: "compact",
+          T3_ACP_REPLACEMENT_COMMANDS: "compact,probe-skill",
+        },
+      });
+      expect(result.slashCommands.map((command) => command.name)).toEqual([
+        "compact",
+        "probe-skill",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
   it.live.each([

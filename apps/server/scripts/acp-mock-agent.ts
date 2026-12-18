@@ -39,6 +39,8 @@ const advertisedCommandNames = (process.env.T3_ACP_AVAILABLE_COMMANDS ?? "")
   .filter((name) => name.length > 0);
 // Agents that load their commands from disk advertise them after session/new answers.
 const advertisedCommandsDelayMs = Number(process.env.T3_ACP_AVAILABLE_COMMANDS_DELAY_MS ?? "");
+// A later available_commands_update that replaces the first list.
+const replacementCommandNames = process.env.T3_ACP_REPLACEMENT_COMMANDS?.split(",").filter(Boolean);
 const loadedCommandNames = process.env.T3_ACP_LOADED_COMMANDS?.split(",").filter(Boolean);
 // omp advertises a loaded session's commands only after it answers session/load.
 const loadedCommandsDelayMs = Number(process.env.T3_ACP_LOADED_COMMANDS_DELAY_MS ?? "");
@@ -630,6 +632,20 @@ const program = Effect.gen(function* () {
         } else {
           yield* publishCommands;
         }
+      }
+      if (replacementCommandNames !== undefined) {
+        yield* agent.client
+          .sessionUpdate({
+            sessionId,
+            update: {
+              sessionUpdate: "available_commands_update",
+              availableCommands: replacementCommandNames.map((name) => ({
+                name,
+                description: `${name} command`,
+              })),
+            },
+          })
+          .pipe(Effect.delay("1 second"), Effect.forkDetach);
       }
       return {
         sessionId,
