@@ -15,7 +15,9 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Duration from "effect/Duration";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -328,6 +330,14 @@ interface HostState {
   readonly changed: Deferred.Deferred<void>;
 }
 
+/** How long turning an add-on off waits for its own cleanup before going on without it. */
+const CLEANUP_DEADLINE = Duration.seconds(10);
+
+export interface HostOptions {
+  /** How long `setAvailable(false)` waits for the add-on's cleanup; it goes on in the background. */
+  readonly cleanupDeadline?: Duration.Input;
+}
+
 /**
  * The host, with the build's extension (`@t3tools/extension/*` as the bundler resolved it) already
  * registered when there is one. Exported for tests, which pass their own build extension.
@@ -335,7 +345,9 @@ interface HostState {
 export const makeHost = Effect.fnUntraced(function* (
   buildContracts: ExtensionContracts | null,
   buildRegister: RegisterServerExtension,
+  options: HostOptions = {},
 ) {
+  const cleanupDeadline = options.cleanupDeadline ?? CLEANUP_DEADLINE;
   const services = yield* Effect.context<HostServices>();
   const scope = yield* Effect.scope;
   const initial = yield* make(buildContracts, buildRegister);
@@ -438,19 +450,23 @@ export const makeHost = Effect.fnUntraced(function* (
             rpcHandlers: installedRunning.rpcHandlers,
             tools: [],
           });
-          // Whatever the add-on started stops with its access. Its own cleanup failing does not
-          // bring the access back: it is already off above.
+          // Access is already off above. The cleanup runs on its own fiber and is waited for only
+          // so long (a finalizer cannot be interrupted): its failure, interruption or hang never
+          // holds this lock, the next switch or shutdown (the closed scope left the host's).
           if (closing !== null) {
-            yield* Scope.close(closing.scope, Exit.void).pipe(
-              Effect.catchCauseIf(
-                (cause) => !Cause.hasInterrupts(cause),
-                (cause) =>
-                  Effect.logError("the add-on's cleanup failed as access was lost", {
-                    extension,
-                    cause,
-                  }),
-              ),
-            );
+            const cleanup = yield* Effect.forkDetach(Scope.close(closing.scope, Exit.void));
+            const ended = yield* Fiber.await(cleanup).pipe(Effect.timeoutOption(cleanupDeadline));
+            if (Option.isNone(ended)) {
+              yield* Effect.logWarning(
+                "the add-on's cleanup is still running as access was lost; not waiting for it",
+                { extension },
+              );
+            } else if (Exit.isFailure(ended.value)) {
+              yield* Effect.logError("the add-on's cleanup failed as access was lost", {
+                extension,
+                cause: ended.value.cause,
+              });
+            }
           }
           yield* Effect.logInfo("the add-on is off: access was lost", { extension });
           return false;

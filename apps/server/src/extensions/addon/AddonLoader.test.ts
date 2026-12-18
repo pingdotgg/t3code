@@ -24,18 +24,22 @@ import { resetInstalledExtensionForTest } from "../../../../../packages/contract
 import { EXTENSION_API_VERSION } from "@t3tools/extension-api";
 import type { RegisterServerExtension } from "@t3tools/extension-api/server";
 import { compareAddonVersions } from "@t3tools/shared/semver";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import {
@@ -71,6 +75,7 @@ import {
   type AddonResolution,
   liveChannel,
   makeLoader,
+  recoverUnlessInterrupted,
   resolveAddon,
   revokeAddonCache,
   routeLayer,
@@ -535,6 +540,9 @@ describe("resolveAddon", () => {
         yield* fs.chmod(root, 0o700);
         assert.isTrue(Exit.isFailure(exit));
         assert.isTrue(yield* fs.exists(path.join(root, "0.4.0")));
+        // Tried again once the cache can be looked at, the removal succeeds.
+        yield* revokeAddonCache(root);
+        assert.deepStrictEqual(yield* fs.readDirectory(root), ["state.json"]);
       }).pipe(Effect.provide(testServices)),
   );
 
@@ -1040,6 +1048,98 @@ describe("the loader", () => {
     }).pipe(Effect.scoped, Effect.provide(testServices)),
   );
 
+  it.effect(
+    "a check that ends in an interruption does not stop the periodic checks; shutdown does",
+    () =>
+      Effect.gen(function* () {
+        const keys = yield* Effect.promise(() => generateAddonKeyPair());
+        const account = yield* Ref.make(Option.some("account-a"));
+        const asked = yield* Queue.unbounded<void>();
+        let interrupt = false;
+        const loaderScope = yield* Scope.make();
+        const loader = yield* makeLoader({
+          id: "work",
+          truhubVersion: "0.4.0",
+          apiVersion: 1,
+          publicKey: keys.publicKey,
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(
+                ServerExtensionHost.ServerExtensionHost,
+                ServerExtensionHost.noExtensionHost,
+              ),
+              Layer.succeed(
+                WorkUpdateToken.WorkUpdateToken,
+                WorkUpdateToken.WorkUpdateToken.of({
+                  issue: () =>
+                    Queue.offer(asked, undefined).pipe(
+                      Effect.andThen(
+                        Effect.suspend(() =>
+                          interrupt
+                            ? Effect.interrupt
+                            : Effect.succeed(refusedWith("not-connected")()),
+                        ),
+                      ),
+                    ),
+                }),
+              ),
+              binding(account),
+              FetchHttpClient.layer,
+            ),
+          ),
+          Scope.provide(loaderScope),
+        );
+        yield* loader.settled;
+        yield* Queue.take(asked);
+
+        // A periodic check that something inside interrupts.
+        interrupt = true;
+        yield* Ref.set(account, Option.some("account-b"));
+        yield* TestClock.adjust("1 minute");
+        yield* Queue.take(asked);
+
+        // The next one still runs.
+        interrupt = false;
+        yield* Ref.set(account, Option.some("account-c"));
+        yield* TestClock.adjust("1 minute");
+        assert.strictEqual(yield* Queue.size(asked), 1);
+        yield* Queue.take(asked);
+
+        // Shutdown stops them.
+        yield* Scope.close(loaderScope, Exit.void);
+        yield* Ref.set(account, Option.some("account-d"));
+        yield* TestClock.adjust("7 hours");
+        assert.strictEqual(yield* Queue.size(asked), 0);
+      }).pipe(Effect.scoped, Effect.provide(testServices)),
+  );
+
+  it.effect("an interruption that comes with a failure still reports the failure", () =>
+    Effect.gen(function* () {
+      const logged: Array<Logger.Options<unknown>> = [];
+      const exit = yield* Effect.exit(
+        recoverUnlessInterrupted(() => Effect.void)(
+          Effect.failCause(
+            Cause.fromReasons([
+              Cause.makeInterruptReason(),
+              Cause.makeFailReason("the disk refused"),
+            ]),
+          ),
+        ).pipe(
+          Effect.provide(
+            Logger.layer([Logger.make((entry) => logged.push(entry))], {
+              mergeWithExisting: false,
+            }),
+          ),
+        ),
+      );
+      assert.isTrue(Exit.hasInterrupts(exit));
+      assert.isTrue(
+        logged.some((entry) => Logger.formatLogFmt.log(entry).includes("the disk refused")),
+      );
+    }),
+  );
+
   it.effect("clears what a crash left in the cache when it starts", () =>
     Effect.gen(function* () {
       const root = yield* addonRoot;
@@ -1087,51 +1187,135 @@ describe("the loader", () => {
   );
 });
 
-/** The example extension, built and signed as an add-on, on a local channel. */
-const exampleChannel = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-addon-build-" });
-  const keys = yield* Effect.promise(() => generateAddonKeyPair());
-  yield* Effect.promise(async () => {
-    await buildAddon({
-      extensionDir: FIXTURE,
-      outDir: dir,
-      id: "example",
-      truhubVersion: VERSION,
+/** An extension directory, built and signed as an add-on with id `id`, on a local channel. */
+const signedChannel = (extensionDir: string, id: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-addon-build-" });
+    const keys = yield* Effect.promise(() => generateAddonKeyPair());
+    yield* Effect.promise(async () => {
+      await buildAddon({ extensionDir, outDir: dir, id, truhubVersion: VERSION });
     });
+    const manifestBytes = yield* fs.readFile(path.join(dir, "manifest.json"));
+    yield* fs.writeFile(
+      path.join(dir, "manifest.sig"),
+      yield* Effect.promise(() => signAddonManifest(manifestBytes, keys.privateKey)),
+    );
+    const feedUrl = yield* serveChannel(dir);
+    const expected: AddonExpectation = {
+      id,
+      truhubVersion: VERSION,
+      apiVersion: EXTENSION_API_VERSION,
+      publicKey: keys.publicKey,
+    };
+    return { dir, feedUrl, expected };
   });
-  const manifestBytes = yield* fs.readFile(path.join(dir, "manifest.json"));
-  yield* fs.writeFile(
-    path.join(dir, "manifest.sig"),
-    yield* Effect.promise(() => signAddonManifest(manifestBytes, keys.privateKey)),
-  );
-  const feedUrl = yield* serveChannel(dir);
-  const expected: AddonExpectation = {
-    id: "example",
-    truhubVersion: VERSION,
-    apiVersion: EXTENSION_API_VERSION,
-    publicKey: keys.publicKey,
-  };
-  return { dir, feedUrl, expected };
-});
+
+/** The example extension, built and signed as an add-on, on a local channel. */
+const exampleChannel = signedChannel(FIXTURE, "example");
 
 /**
- * The example add-on running from its channel behind `wrap`'s host, with the real web route and an
- * owner session; `refuse` makes TruSphere answer 403 from then on.
+ * A test add-on with one of each entry point: a call (`ext.probe.ping`), a stream that ticks until
+ * it is stopped (`ext.probe.ticks`) and an agent tool (`ext_probe_echo`). Written for the test, so
+ * the shared example fixture keeps its shape.
+ */
+const PROBE_SOURCES: Readonly<Record<string, string>> = {
+  "contracts.ts": `
+import { defineExtensionContracts, ExtensionError } from "@t3tools/extension-api";
+import * as Schema from "effect/Schema";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+
+const ProbePing = Rpc.make("ext.probe.ping", {
+  payload: Schema.Struct({ name: Schema.String }),
+  success: Schema.Struct({ greeting: Schema.String }),
+  error: ExtensionError,
+});
+const ProbeTicks = Rpc.make("ext.probe.ticks", {
+  payload: Schema.Struct({}),
+  success: Schema.Number,
+  error: ExtensionError,
+  stream: true,
+});
+export const extensionContracts = defineExtensionContracts({
+  id: "probe",
+  rpcs: RpcGroup.make(ProbePing, ProbeTicks),
+  access: { "ext.probe.ping": "read", "ext.probe.ticks": "read" },
+});
+`,
+  "server.ts": `
+import { defineExtensionTool, defineServerExtension } from "@t3tools/extension-api/server";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import { extensionContracts } from "./contracts.ts";
+
+export const registerServerExtension = defineServerExtension(extensionContracts, (ctx) =>
+  Effect.gen(function* () {
+    yield* ctx.handle({
+      "ext.probe.ping": ({ name }) => Effect.succeed({ greeting: "Hello, " + name }),
+      "ext.probe.ticks": () => Stream.tick("5 millis").pipe(Stream.map(() => 1)),
+    });
+    yield* ctx.addAgentTool(
+      defineExtensionTool({
+        name: "ext_probe_echo",
+        description: "Echoes its text.",
+        parameters: Schema.Struct({ text: Schema.String }),
+        success: Schema.Struct({ text: Schema.String }),
+        access: "read",
+        handle: ({ text }) => Effect.succeed({ text }),
+      }),
+    );
+  }),
+);
+`,
+  "web.ts": `
+import { defineWebExtension } from "@t3tools/extension-api/web";
+
+export const registerWebExtension = defineWebExtension(() => {});
+`,
+};
+
+const probeChannel = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-addon-probe-" });
+  for (const [name, source] of Object.entries(PROBE_SOURCES)) {
+    yield* fs.writeFileString(path.join(dir, name), source);
+  }
+  return yield* signedChannel(dir, "probe");
+});
+
+type Handler = (payload: unknown, options: unknown) => unknown;
+
+/**
+ * The probe add-on running from its channel behind `wrap`'s host, with the real web route and an
+ * owner session. `refuse` makes TruSphere answer 403 from then on, `grant` grant it again. Its
+ * entry points are taken once, as a socket or agent session opened before any refusal holds them.
  */
 const revocationHarness = (
   wrap: (
     host: ServerExtensionHost.ServerExtensionHost["Service"],
   ) => ServerExtensionHost.ServerExtensionHost["Service"],
+  options: {
+    /** How long the host waits for the add-on's cleanup, and the loader for the host. */
+    readonly cleanupDeadline?: Duration.Input;
+    readonly switchDeadline?: Duration.Input;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
-    const { feedUrl, expected } = yield* exampleChannel;
+    const { feedUrl, expected } = yield* probeChannel;
     const noop: RegisterServerExtension = () => Effect.void;
-    const host = yield* ServerExtensionHost.makeHost(null, noop);
+    const host = yield* ServerExtensionHost.makeHost(null, noop, {
+      cleanupDeadline: options.cleanupDeadline ?? "200 millis",
+    });
     let answer: (feedUrl: string) => TokenAnswer = granted;
-    const loader = yield* makeLoader(expected).pipe(
+    const loader = yield* makeLoader(expected, {
+      switchDeadline: options.switchDeadline ?? "1 second",
+    }).pipe(
       Effect.provide(
         Layer.mergeAll(
           Layer.succeed(ServerExtensionHost.ServerExtensionHost, wrap(host)),
@@ -1168,26 +1352,70 @@ const revocationHarness = (
         ),
       )
       .pipe(Effect.map((response) => response.status));
-    // The RPC as a socket opened before the refusal holds it.
-    const { rpcHandlers } = yield* host.current;
-    const ping = (
-      rpcHandlers["ext.example.ping"] as unknown as (
-        payload: unknown,
-        options: unknown,
-      ) => Effect.Effect<unknown>
-    )({ name: "Ada" }, {}).pipe(Effect.exit);
+    const { rpcHandlers, tools } = yield* host.current;
+    const ping = (rpcHandlers["ext.probe.ping"] as unknown as Handler)(
+      { name: "Ada" },
+      {},
+    ) as Effect.Effect<unknown>;
+    const echo = tools.find((tool) => tool.name === "ext_probe_echo");
+    if (echo === undefined) return yield* Effect.die(new Error("the probe has no agent tool"));
+    /** Opens the stream and waits for its first tick; `received` counts every tick after. */
+    const openTicks = Effect.gen(function* () {
+      const received = yield* Ref.make(0);
+      const first = yield* Deferred.make<void>();
+      const fiber = yield* (
+        (rpcHandlers["ext.probe.ticks"] as unknown as Handler)({}, {}) as Stream.Stream<unknown>
+      ).pipe(
+        Stream.runForEach(() =>
+          Ref.update(received, (count) => count + 1).pipe(
+            Effect.andThen(Deferred.succeed(first, undefined)),
+          ),
+        ),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(first);
+      return { received, fiber };
+    });
     const config = yield* ServerConfig.ServerConfig;
-    const cached = path.join(config.stateDir, "addons", "example", VERSION);
+    const cached = path.join(config.stateDir, "addons", "probe", VERSION);
     return {
       loader,
       host,
       webJs,
-      ping,
+      ping: Effect.exit(ping),
+      tool: Effect.exit(echo.handle({ text: "hi" })),
+      openTicks,
       cached,
       refuse: () => {
         answer = refusedWith("disabled", 403);
       },
+      grant: () => {
+        answer = granted;
+      },
+      outage: () => {
+        answer = refusedWith("error", 502);
+      },
     };
+  });
+
+/** Everything an add-on serves refuses, the open stream included, and the host holds nothing. */
+const assertAllOff = (
+  harness: Effect.Success<ReturnType<typeof revocationHarness>>,
+  ticks?: { readonly received: Ref.Ref<number>; readonly fiber: Fiber.Fiber<void, unknown> },
+) =>
+  Effect.gen(function* () {
+    assert.strictEqual(yield* harness.webJs, 404);
+    assert.isTrue(Exit.isFailure(yield* harness.ping));
+    assert.isTrue(Exit.isFailure(yield* harness.tool));
+    assert.isFalse(Option.getOrThrow(yield* harness.loader.running).available);
+    if (ticks !== undefined) {
+      // The stream that was open ends, and nothing more arrives on it.
+      const ended = yield* Fiber.await(ticks.fiber).pipe(Effect.timeoutOption("2 seconds"));
+      assert.isTrue(Option.isSome(ended), "the open stream is still running");
+      const count = yield* Ref.get(ticks.received);
+      yield* Effect.sleep("50 millis");
+      assert.strictEqual(yield* Ref.get(ticks.received), count);
+    }
   });
 
 describe.runIf(installedExtension() === null)("the example extension as a runtime add-on", () => {
@@ -1437,123 +1665,300 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
       ),
   );
 
-  it.live("a refusal whose cleanup is interrupted still leaves nothing reachable", () =>
-    Effect.gen(function* () {
-      resetInstalledExtensionForTest();
-      const fs = yield* FileSystem.FileSystem;
-      // The host turns it off, then the add-on's own cleanup interrupts.
-      const harness = yield* revocationHarness((host) => ({
-        ...host,
-        setAvailable: (next) =>
-          next
-            ? host.setAvailable(true)
-            : host.setAvailable(false).pipe(Effect.andThen(Effect.interrupt)),
-      }));
-      assert.strictEqual(yield* harness.webJs, 200);
-      assert.isTrue(Exit.isSuccess(yield* harness.ping));
-
-      harness.refuse();
-      // The interruption is the check's outcome, not swallowed.
-      assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(harness.loader.recheck)));
-      assert.strictEqual(yield* harness.webJs, 404);
-      assert.isTrue(Exit.isFailure(yield* harness.ping));
-      assert.isFalse(isExtensionAvailable());
-      assert.isTrue(Option.isNone((yield* harness.host.current).activeId));
-      assert.isFalse(Option.getOrThrow(yield* harness.loader.running).available);
-      assert.isFalse(yield* fs.exists(harness.cached));
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(hostServices),
+  const isolated = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.sync(resetInstalledExtensionForTest).pipe(
+      Effect.andThen(effect),
       Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+    );
+
+  it.live("a refusal whose cleanup is interrupted still leaves nothing reachable", () =>
+    isolated(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        let offs = 0;
+        // The host turns it off, then the add-on's own cleanup interrupts (once: a cleanup runs
+        // only when there is a registration to clean up).
+        const harness = yield* revocationHarness((host) => ({
+          ...host,
+          setAvailable: (next) =>
+            next
+              ? host.setAvailable(true)
+              : host
+                  .setAvailable(false)
+                  .pipe(Effect.andThen(++offs === 1 ? Effect.interrupt : Effect.succeed(false))),
+        }));
+        assert.strictEqual(yield* harness.webJs, 200);
+        assert.isTrue(Exit.isSuccess(yield* harness.ping));
+        assert.isTrue(Exit.isSuccess(yield* harness.tool));
+        const ticks = yield* harness.openTicks;
+
+        harness.refuse();
+        // The interruption is the add-on's, not the check's: logged, and the check completes.
+        assert.isTrue(Exit.isSuccess(yield* Effect.exit(harness.loader.recheck)));
+        yield* assertAllOff(harness, ticks);
+        assert.isFalse(isExtensionAvailable());
+        assert.isTrue(Option.isNone((yield* harness.host.current).activeId));
+        assert.isFalse(yield* fs.exists(harness.cached));
+
+        // A later grant still brings it back.
+        harness.grant();
+        yield* harness.loader.recheck;
+        assert.strictEqual(yield* harness.webJs, 200);
+        assert.isTrue(Exit.isSuccess(yield* harness.ping));
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
     ),
   );
 
   it.live("a refusal cancelled during the add-on's cleanup still leaves nothing reachable", () =>
-    Effect.gen(function* () {
-      resetInstalledExtensionForTest();
-      const fs = yield* FileSystem.FileSystem;
-      const cleaning = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      // The host turns it off; the add-on's cleanup then waits until released.
-      const harness = yield* revocationHarness((host) => ({
-        ...host,
-        setAvailable: (next) =>
-          next
-            ? host.setAvailable(true)
-            : host.setAvailable(false).pipe(
-                Effect.tap(() => Deferred.succeed(cleaning, undefined)),
-                Effect.tap(() => Deferred.await(release)),
-              ),
-      }));
-      assert.strictEqual(yield* harness.webJs, 200);
+    isolated(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cleaning = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        // The host turns it off; the add-on's cleanup then waits until released.
+        const harness = yield* revocationHarness((host) => ({
+          ...host,
+          setAvailable: (next) =>
+            next
+              ? host.setAvailable(true)
+              : host.setAvailable(false).pipe(
+                  Effect.tap(() => Deferred.succeed(cleaning, undefined)),
+                  Effect.tap(() => Deferred.await(release)),
+                ),
+        }));
+        assert.strictEqual(yield* harness.webJs, 200);
+        const ticks = yield* harness.openTicks;
 
-      harness.refuse();
-      const check = yield* Effect.forkChild(harness.loader.recheck);
-      yield* Deferred.await(cleaning);
-      // Cancelled from outside while the cleanup runs (the request is sent, not awaited: the
-      // transition finishes first); the cleanup then finishes.
-      yield* Effect.sync(() => check.interruptUnsafe());
-      yield* Deferred.succeed(release, undefined);
-      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(check)));
-      assert.strictEqual(yield* harness.webJs, 404);
-      assert.isTrue(Exit.isFailure(yield* harness.ping));
-      assert.isFalse(isExtensionAvailable());
-      assert.isTrue(Option.isNone((yield* harness.host.current).activeId));
-      assert.isFalse(Option.getOrThrow(yield* harness.loader.running).available);
-      assert.isFalse(yield* fs.exists(harness.cached));
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(hostServices),
-      Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+        harness.refuse();
+        const check = yield* Effect.forkChild(harness.loader.recheck);
+        yield* Deferred.await(cleaning);
+        // Cancelled from outside while the cleanup runs: the check stops; the cleanup goes on.
+        yield* Effect.sync(() => check.interruptUnsafe());
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(check)));
+        yield* assertAllOff(harness, ticks);
+        assert.isFalse(isExtensionAvailable());
+        assert.isTrue(Option.isNone((yield* harness.host.current).activeId));
+        assert.isFalse(yield* fs.exists(harness.cached));
+        yield* Deferred.succeed(release, undefined);
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
     ),
   );
 
   it.live(
-    "a host that fails before switching off leaves nothing reachable, and is asked again",
+    "a host that fails before switching off leaves nothing reachable, open streams included, and is asked again",
     () =>
+      isolated(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          let offAttempts = 0;
+          // The first switch off fails before the host does anything: it publishes nothing and
+          // keeps the registration. Later ones work.
+          const harness = yield* revocationHarness((host) => ({
+            ...host,
+            setAvailable: (next) =>
+              Effect.suspend(() => {
+                if (next) return host.setAvailable(true);
+                offAttempts += 1;
+                return offAttempts === 1
+                  ? Effect.die(new Error("the host broke before switching"))
+                  : host.setAvailable(false);
+              }),
+          }));
+          assert.strictEqual(yield* harness.webJs, 200);
+          assert.isTrue(Exit.isSuccess(yield* harness.ping));
+          const ticks = yield* harness.openTicks;
+
+          harness.refuse();
+          yield* harness.loader.recheck;
+          assert.strictEqual(offAttempts, 1);
+          // The host still holds the registration, but the loader's own gate refuses it all, and
+          // the stream that was already open stops.
+          assert.isTrue(Option.isSome((yield* harness.host.current).activeId));
+          yield* assertAllOff(harness, ticks);
+          assert.isFalse(yield* fs.exists(harness.cached));
+
+          // The next check asks the host again, though the loader already has it off.
+          yield* harness.loader.recheck;
+          assert.strictEqual(offAttempts, 2);
+          assert.isTrue(Option.isNone((yield* harness.host.current).activeId));
+          assert.isFalse(isExtensionAvailable());
+          yield* assertAllOff(harness);
+          // And once the host is off, nothing asks it again.
+          yield* harness.loader.recheck;
+          assert.strictEqual(offAttempts, 2);
+        }).pipe(Effect.scoped, Effect.provide(hostServices)),
+      ),
+  );
+
+  it.live(
+    "a refusal whose add-on cleanup never ends still turns it off, removes the cache, keeps checking and lets the server stop",
+    () =>
+      isolated(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const cleanupStarted = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const harnessScope = yield* Scope.make();
+          let registrations = 0;
+          // The add-on's first registration leaves a finalizer that never ends until released:
+          // a finalizer runs uninterruptibly, so nothing can cut it short.
+          const harness = yield* revocationHarness((host) => ({
+            ...host,
+            install: (contracts, register, addon) =>
+              host.install(
+                contracts,
+                (ctx) =>
+                  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a registration may fail with anything
+                  register(ctx).pipe(
+                    Effect.tap(() =>
+                      ++registrations === 1
+                        ? Effect.addFinalizer(() =>
+                            Deferred.succeed(cleanupStarted, undefined).pipe(
+                              Effect.andThen(Deferred.await(release)),
+                            ),
+                          )
+                        : Effect.void,
+                    ),
+                  ),
+                addon,
+              ),
+          })).pipe(Scope.provide(harnessScope));
+          const ticks = yield* harness.openTicks.pipe(Scope.provide(harnessScope));
+          assert.strictEqual(yield* harness.webJs, 200);
+
+          harness.refuse();
+          const checked = yield* harness.loader.recheck.pipe(Effect.timeoutOption("5 seconds"));
+          assert.isTrue(Option.isSome(checked), "the check waited for the add-on's cleanup");
+          // All of this while the cleanup is still blocked.
+          assert.isTrue(Option.isSome(yield* Deferred.poll(cleanupStarted)));
+          assert.isTrue(Option.isNone(yield* Deferred.poll(release)));
+          yield* assertAllOff(harness, ticks);
+          assert.isFalse(isExtensionAvailable());
+          assert.isTrue(Option.isNone((yield* harness.host.current).activeId));
+          assert.isFalse(yield* fs.exists(harness.cached));
+
+          // The next check runs, and a grant brings it back, the cleanup still blocked.
+          assert.isTrue(
+            Option.isSome(yield* harness.loader.recheck.pipe(Effect.timeoutOption("5 seconds"))),
+          );
+          harness.grant();
+          assert.isTrue(
+            Option.isSome(yield* harness.loader.recheck.pipe(Effect.timeoutOption("5 seconds"))),
+          );
+          assert.strictEqual(registrations, 2);
+          assert.strictEqual(yield* harness.webJs, 200);
+          assert.isTrue(Exit.isSuccess(yield* harness.ping));
+          assert.isTrue(Exit.isSuccess(yield* harness.tool));
+
+          // The server stops though the cleanup never finished.
+          const stopped = yield* Scope.close(harnessScope, Exit.void).pipe(
+            Effect.timeoutOption("5 seconds"),
+          );
+          assert.isTrue(Option.isSome(stopped), "shutdown waited for the add-on's cleanup");
+          assert.isTrue(Option.isNone(yield* Deferred.poll(release)));
+          yield* Deferred.succeed(release, undefined);
+        }).pipe(Effect.scoped, Effect.provide(hostServices)),
+      ),
+  );
+
+  it.live("a host that never answers a switch leaves it off, and the check finishes", () =>
+    isolated(
       Effect.gen(function* () {
-        resetInstalledExtensionForTest();
         const fs = yield* FileSystem.FileSystem;
+        let hang = false;
+        const harness = yield* revocationHarness(
+          (host) => ({
+            ...host,
+            setAvailable: (next) =>
+              Effect.suspend(() => (hang ? Effect.never : host.setAvailable(next))),
+          }),
+          { switchDeadline: "200 millis" },
+        );
+        const ticks = yield* harness.openTicks;
+        hang = true;
+        harness.refuse();
+        const checked = yield* harness.loader.recheck.pipe(Effect.timeoutOption("5 seconds"));
+        assert.isTrue(Option.isSome(checked), "the check waited for the host");
+        yield* assertAllOff(harness, ticks);
+        assert.isFalse(yield* fs.exists(harness.cached));
+        // Still unanswered at the next check: it stays off, and the check finishes.
+        harness.grant();
+        assert.isTrue(
+          Option.isSome(yield* harness.loader.recheck.pipe(Effect.timeoutOption("5 seconds"))),
+        );
+        yield* assertAllOff(harness);
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
+  );
+
+  it.live("a grant after switch-offs that failed never reopens the stale registration", () =>
+    isolated(
+      Effect.gen(function* () {
+        let offBroken = true;
         let offAttempts = 0;
-        // The first switch off fails before the host does anything; later ones work.
+        let onWhileRegistered = 0;
+        // Every switch off fails before the host does anything, until it is mended.
         const harness = yield* revocationHarness((host) => ({
           ...host,
           setAvailable: (next) =>
-            Effect.suspend(() => {
-              if (next) return host.setAvailable(true);
+            Effect.gen(function* () {
+              if (next) {
+                if (Option.isSome((yield* host.current).activeId)) onWhileRegistered += 1;
+                return yield* host.setAvailable(true);
+              }
               offAttempts += 1;
-              return offAttempts === 1
-                ? Effect.die(new Error("the host broke before switching"))
-                : host.setAvailable(false);
+              if (offBroken) return yield* Effect.die(new Error("the host broke before switching"));
+              return yield* host.setAvailable(false);
             }),
         }));
-        assert.strictEqual(yield* harness.webJs, 200);
         assert.isTrue(Exit.isSuccess(yield* harness.ping));
 
         harness.refuse();
         yield* harness.loader.recheck;
-        assert.strictEqual(offAttempts, 1);
-        // The host still holds the registration, but the loader's own gate refuses it all.
+        yield* harness.loader.recheck;
+        assert.isTrue(offAttempts >= 2);
+        // TruSphere grants it again while the old registration was never confirmed off.
+        harness.grant();
+        yield* harness.loader.recheck;
+        assert.strictEqual(onWhileRegistered, 0);
         assert.isTrue(Option.isSome((yield* harness.host.current).activeId));
-        assert.strictEqual(yield* harness.webJs, 404);
-        assert.isTrue(Exit.isFailure(yield* harness.ping));
-        assert.isFalse(Option.getOrThrow(yield* harness.loader.running).available);
-        assert.isFalse(yield* fs.exists(harness.cached));
+        yield* assertAllOff(harness);
 
-        // The next check asks the host again, though the loader already has it off.
+        // Once the host confirms it off, the grant registers it afresh.
+        offBroken = false;
         yield* harness.loader.recheck;
-        assert.strictEqual(offAttempts, 2);
-        assert.isTrue(Option.isNone((yield* harness.host.current).activeId));
-        assert.isFalse(isExtensionAvailable());
-        assert.strictEqual(yield* harness.webJs, 404);
-        assert.isTrue(Exit.isFailure(yield* harness.ping));
-        // And once the host is off, nothing asks it again.
-        yield* harness.loader.recheck;
-        assert.strictEqual(offAttempts, 2);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(hostServices),
-        Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+        assert.strictEqual(onWhileRegistered, 0);
+        assert.strictEqual(yield* harness.webJs, 200);
+        assert.isTrue(Exit.isSuccess(yield* harness.ping));
+        assert.isTrue(Exit.isSuccess(yield* harness.tool));
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
+  );
+
+  // A superuser ignores the mode, so the cleanup only fails for anyone else.
+  it.live.skipIf(process.getuid?.() === 0)(
+    "a refusal whose cache cannot be inspected keeps it off, and the next check removes the cache",
+    () =>
+      isolated(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const harness = yield* revocationHarness((host) => host);
+          const root = path.dirname(harness.cached);
+          harness.refuse();
+          // Listed, but no entry in it can be looked at.
+          yield* fs.chmod(root, 0o600);
+          const first = yield* Effect.exit(harness.loader.recheck);
+          yield* fs.chmod(root, 0o700);
+          assert.isTrue(Exit.isSuccess(first));
+          assert.isTrue(yield* fs.exists(harness.cached));
+          yield* assertAllOff(harness);
+          // The removal is tried again at the next check, though TruSphere is now unreachable.
+          harness.outage();
+          yield* harness.loader.recheck;
+          assert.isFalse(yield* fs.exists(harness.cached));
+          yield* assertAllOff(harness);
+        }).pipe(Effect.scoped, Effect.provide(hostServices)),
       ),
   );
 });

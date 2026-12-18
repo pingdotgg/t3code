@@ -205,6 +205,41 @@ describe.runIf(installedExtension() === null)("a runtime add-on in the host", ()
     ),
   );
 
+  it.live("turns the add-on off without waiting on a cleanup that never ends, and back on", () =>
+    Effect.gen(function* () {
+      const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension, {
+        cleanupDeadline: "100 millis",
+      });
+      const release = yield* Deferred.make<void>();
+      let registrations = 0;
+      // The first registration's cleanup waits until released; a finalizer cannot be interrupted.
+      const hangsOnCleanup: RegisterServerExtension = (ctx) =>
+        (++registrations === 1
+          ? Effect.addFinalizer(() => Deferred.await(release))
+          : Effect.void
+        ).pipe(
+          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the example's registration, typed as any extension's
+          Effect.andThen(example(ctx)),
+        );
+      assert.isTrue(yield* extensionHost.install(contracts, hangsOnCleanup, ADDON));
+
+      const off = yield* extensionHost.setAvailable(false).pipe(Effect.timeoutOption("3 seconds"));
+      assert.deepStrictEqual(off, Option.some(false));
+      assert.isFalse(isExtensionAvailable());
+      assert.isTrue(Option.isNone((yield* extensionHost.current).activeId));
+      // The cleanup holds nothing: access comes back while it still runs.
+      const on = yield* extensionHost.setAvailable(true).pipe(Effect.timeoutOption("3 seconds"));
+      assert.deepStrictEqual(on, Option.some(true));
+      assert.strictEqual(registrations, 2);
+      assert.isTrue(Option.isNone(yield* Deferred.poll(release)));
+      yield* Deferred.succeed(release, undefined);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(services),
+      Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+    ),
+  );
+
   it.effect("tells sockets opened before an install or an access change to reconnect", () =>
     Effect.gen(function* () {
       const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension);
