@@ -69,15 +69,20 @@ function createHarness() {
   };
 }
 
-it("keeps a queued chat, its undelivered key, and its attachments when deletion fails to persist", async () => {
+it("keeps a queued chat, its undelivered key, and its attachments when overlapping deletions fail to persist", async () => {
   const harness = createHarness();
   const chat = chatOf("fail-persist");
   await harness.persistence.setOutbox([chat]);
 
-  harness.setNextSave(async () => {
-    throw new Error("ENOSPC");
-  });
-  await expect(harness.persistence.removeQueuedChat(chat.messageId)).rejects.toThrow("ENOSPC");
+  const failWrite = Promise.withResolvers<void>();
+  harness.setNextSave(() => failWrite.promise);
+  const firstRemoval = harness.persistence.removeQueuedChat(chat.messageId);
+  const secondRemoval = harness.persistence.removeQueuedChat(chat.messageId);
+  // An overlapping delete must not let delivery pick the chat up while a removal write is pending.
+  expect(harness.registry.get(harness.persistence.removingAtom)[chat.messageId]).toBe(true);
+  failWrite.reject(new Error("ENOSPC"));
+  await expect(firstRemoval).rejects.toThrow("ENOSPC");
+  await expect(secondRemoval).rejects.toThrow("ENOSPC");
 
   expect(harness.registry.get(harness.outboxAtom)).toEqual([chat]);
   expect([...harness.registry.get(harness.undeliveredKeysAtom)]).toEqual([chat.threadKey]);

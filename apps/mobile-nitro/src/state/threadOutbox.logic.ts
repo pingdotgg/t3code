@@ -16,6 +16,7 @@ export function createOutboxPersistence<Chat extends { readonly messageId: Messa
   readonly onRemoved: (chat: Chat) => void;
 }) {
   const removingAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
+  const pendingRemovals = new Map<MessageId, Promise<"removed" | "sending">>();
   let writes: Promise<void> = Promise.resolve();
 
   const readOutbox = () => input.registry.get(input.outboxAtom);
@@ -39,25 +40,30 @@ export function createOutboxPersistence<Chat extends { readonly messageId: Messa
     return queueOutboxWrite(() => input.saveOutbox(readOutbox()));
   }
 
-  async function removeQueuedChat(messageId: MessageId): Promise<"removed" | "sending"> {
-    if (input.isInFlight(messageId)) return "sending";
-    if (!readOutbox().some((entry) => entry.messageId === messageId)) return "removed";
-    // Writes run in order, so whichever overlapping removal releases first has already settled the chat.
-    setRemoving(messageId, true);
-    try {
-      return await queueOutboxWrite(async () => {
-        if (input.isInFlight(messageId)) return "sending";
-        const current = readOutbox();
-        const chat = current.find((entry) => entry.messageId === messageId);
-        if (chat === undefined) return "removed";
-        await input.saveOutbox(current.filter((entry) => entry.messageId !== messageId));
-        input.publishOutbox(readOutbox().filter((entry) => entry.messageId !== messageId));
-        input.onRemoved(chat);
-        return "removed";
-      });
-    } finally {
-      setRemoving(messageId, false);
+  function removeQueuedChat(messageId: MessageId): Promise<"removed" | "sending"> {
+    if (input.isInFlight(messageId)) return Promise.resolve("sending");
+    if (!readOutbox().some((entry) => entry.messageId === messageId)) {
+      return Promise.resolve("removed");
     }
+    // Repeated deletes share one write, so the delivery hold lasts until that write settles.
+    const pending = pendingRemovals.get(messageId);
+    if (pending !== undefined) return pending;
+    setRemoving(messageId, true);
+    const removal = queueOutboxWrite(async () => {
+      if (input.isInFlight(messageId)) return "sending" as const;
+      const current = readOutbox();
+      const chat = current.find((entry) => entry.messageId === messageId);
+      if (chat === undefined) return "removed" as const;
+      await input.saveOutbox(current.filter((entry) => entry.messageId !== messageId));
+      input.publishOutbox(readOutbox().filter((entry) => entry.messageId !== messageId));
+      input.onRemoved(chat);
+      return "removed" as const;
+    }).finally(() => {
+      pendingRemovals.delete(messageId);
+      setRemoving(messageId, false);
+    });
+    pendingRemovals.set(messageId, removal);
+    return removal;
   }
 
   return {
