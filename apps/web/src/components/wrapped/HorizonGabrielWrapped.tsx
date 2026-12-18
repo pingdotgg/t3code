@@ -681,8 +681,7 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
               display: "flex",
               flexDirection: "column",
               gap: portrait ? 6 : 8,
-              borderTop: runnerUps.length > 0 ? "1px solid rgba(14,16,21,0.14)" : undefined,
-              paddingTop: runnerUps.length > 0 ? (portrait ? 12 : 16) : 0,
+              paddingTop: runnerUps.length > 0 ? (portrait ? 6 : 8) : 0,
               ...d(780),
             }}
           >
@@ -728,8 +727,7 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
               justifyContent: "space-between",
               alignItems: "baseline",
               gap: 16,
-              borderTop: runnerUps.length > 0 ? "1px solid rgba(14,16,21,0.14)" : undefined,
-              paddingTop: runnerUps.length > 0 ? (portrait ? 12 : 16) : 0,
+              paddingTop: runnerUps.length > 0 ? (portrait ? 6 : 8) : 0,
               fontSize: portrait ? "10.5px" : "clamp(12px, 1.05cqw, 15px)",
               color: "rgba(14,16,21,0.72)",
               ...d(780),
@@ -1425,8 +1423,10 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
   for (let i = 0; i <= scale * sub; i++) ticks.push(i);
 
   const solo = portrait ? clamp(46, w * 0.16, 76) : clamp(40, Math.min(w * 0.046, h * 0.078), 78);
-  const statNum = clamp(56, Math.min(w * 0.068, h * 0.116), 118);
-  const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(14px, 1.15cqw, 17px)";
+  const timeHeroText = hasBusiestHour ? busiestHourStr : `${heroInfo.count}${heroInfo.unit}`;
+  const timeHeroSize = !portrait && timeHeroText.length >= 6 ? Math.round(hero * 0.78) : hero;
+  const statNum = clamp(40, Math.min(w * 0.048, h * 0.082), 82);
+  const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(11px, 0.95cqw, 14px)";
   /* The sentence itself is markup, so its width is judged from its label plus the share figure and
      about twelve more letters, which is what "of a day" takes. */
   const soloLabelWraps =
@@ -1445,7 +1445,10 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
       <div className="hz-copy">
         <div
           className="hz-hero"
-          style={inkInset(hasBusiestHour ? busiestHourStr : String(heroInfo.count))}
+          style={{
+            ...inkInset(hasBusiestHour ? busiestHourStr : String(heroInfo.count)),
+            fontSize: timeHeroSize,
+          }}
         >
           <Mask ms={140}>
             {hasBusiestHour ? (
@@ -1458,7 +1461,13 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
             )}
           </Mask>
         </div>
-        <p className="hz-statement hz-gap hz-fade" style={d(300)}>
+        <p
+          className="hz-statement hz-gap hz-fade"
+          style={{
+            ...d(300),
+            maxWidth: portrait ? undefined : Math.max(420, Math.round(w - m * 2 - 220)),
+          }}
+        >
           {hasBusiestHour ? (
             model.busiestHourAgentSeconds >= 28_800 ? (
               busiestHourDateStr ? (
@@ -1491,11 +1500,11 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
           className="hz-abs hz-fade"
           style={{
             right: m,
-            top: Math.round(top + hero * 0.04),
+            top: Math.round(top + timeHeroSize * 0.06),
             display: "flex",
             flexDirection: "column",
             alignItems: "flex-end",
-            gap: 28,
+            gap: 18,
             ...d(420),
           }}
         >
@@ -1511,7 +1520,7 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
             >
               {hasBusiestHour ? heroInfo.text : `${daysStr}d`}
             </div>
-            <div className="hz-mono" style={{ marginTop: 10, fontSize: labelSize }}>
+            <div className="hz-mono" style={{ marginTop: 6, fontSize: labelSize }}>
               {hasBusiestHour ? <T>AGENT TIME ALL YEAR</T> : copy.fullDays}
             </div>
           </div>
@@ -1527,7 +1536,7 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
             >
               {hasBusiestHour ? `${parallelismStr}×` : `${weeksStr}w`}
             </div>
-            <div className="hz-mono" style={{ marginTop: 10, fontSize: labelSize }}>
+            <div className="hz-mono" style={{ marginTop: 6, fontSize: labelSize }}>
               {hasBusiestHour ? <T>PARALLELISM</T> : copy.workWeeks}
             </div>
           </div>
@@ -2725,7 +2734,7 @@ function Chrome({
   copy,
   onStep,
   onToggle,
-  onRingEnd,
+  onAutoAdvance,
 }: {
   readonly year: number;
   readonly index: number;
@@ -2738,7 +2747,7 @@ function Chrome({
   readonly copy: WrappedCopy;
   readonly onStep?: ((delta: number) => void) | undefined;
   readonly onToggle?: (() => void) | undefined;
-  readonly onRingEnd?: (() => void) | undefined;
+  readonly onAutoAdvance?: (() => void) | undefined;
 }) {
   const slide = SLIDES[index]!;
   const tab = live ? undefined : -1;
@@ -2757,7 +2766,7 @@ function Chrome({
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onStep?.(-1)}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path
               d="m14.5 5-7 7 7 7"
               stroke="currentColor"
@@ -2766,42 +2775,68 @@ function Chrome({
               strokeLinejoin="round"
             />
           </svg>
+          <span>
+            <T>Back</T>
+          </span>
         </button>
 
-        <button
-          type="button"
-          className="hz-tbtn"
-          aria-label={isLast ? copy.replay : paused ? copy.play : copy.pause}
-          tabIndex={tab}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={onToggle}
-        >
-          <svg className="hz-ring-svg" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-            <circle
-              cx="24"
-              cy="24"
-              r="23"
-              stroke="currentColor"
-              strokeOpacity="0.16"
-              strokeWidth="2"
-            />
-            <circle
+        {!isLast ? (
+          <button
+            type="button"
+            className="hz-tbtn"
+            aria-label={paused ? copy.play : copy.pause}
+            aria-pressed={paused}
+            tabIndex={tab}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onToggle}
+          >
+            <span
               key={`${index}-${run}`}
               data-testid={live ? "hz-ring" : undefined}
-              className={`hz-ring ${isLast ? "done" : live ? "run" : ""}${paused || hold ? " hold" : ""}`}
-              cx="24"
-              cy="24"
-              r="23"
-              pathLength={100}
-              stroke={slide.accent}
-              strokeWidth="2"
-              strokeLinecap="round"
-              style={cssVars({ "--dur": `${slide.dur}ms` })}
-              onAnimationEnd={live && !isLast ? onRingEnd : undefined}
+              className={`hz-pill-prog${live ? " run" : ""}${paused || hold ? " hold" : ""}`}
+              style={{
+                background: slide.accent,
+                ...cssVars({ "--dur": `${slide.dur}ms` }),
+              }}
+              onAnimationEnd={live ? onAutoAdvance : undefined}
             />
-          </svg>
-          {isLast ? (
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            {paused ? (
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M8 5.2v13.6a.9.9 0 0 0 1.36.78l11.1-6.8a.9.9 0 0 0 0-1.56L9.36 4.42A.9.9 0 0 0 8 5.2Z" />
+              </svg>
+            ) : (
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <rect x="6.5" y="5" width="3.8" height="14" rx="1.1" />
+                <rect x="13.7" y="5" width="3.8" height="14" rx="1.1" />
+              </svg>
+            )}
+            <span>{paused ? copy.play : copy.pause}</span>
+          </button>
+        ) : null}
+
+        {isLast ? (
+          <button
+            type="button"
+            className="hz-tbtn"
+            aria-label={copy.replay}
+            tabIndex={tab}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onToggle}
+          >
+            <span>{copy.replay}</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path
                 d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 4.5v4.6h-4.6"
                 stroke="currentColor"
@@ -2810,37 +2845,28 @@ function Chrome({
                 strokeLinejoin="round"
               />
             </svg>
-          ) : paused ? (
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M8 5.2v13.6a.9.9 0 0 0 1.36.78l11.1-6.8a.9.9 0 0 0 0-1.56L9.36 4.42A.9.9 0 0 0 8 5.2Z" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="hz-tbtn"
+            aria-label={copy.next}
+            tabIndex={tab}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onStep?.(1)}
+          >
+            <span>{copy.next}</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="m9.5 5 7 7-7 7"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </svg>
-          ) : (
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <rect x="6.5" y="5" width="3.8" height="14" rx="1.1" />
-              <rect x="13.7" y="5" width="3.8" height="14" rx="1.1" />
-            </svg>
-          )}
-        </button>
-
-        <button
-          type="button"
-          className="hz-tbtn"
-          aria-label={copy.next}
-          tabIndex={tab}
-          disabled={isLast}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => onStep?.(1)}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="m9.5 5 7 7-7 7"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
+          </button>
+        )}
       </div>
     </div>
   );
@@ -3078,7 +3104,7 @@ export function HorizonGabrielWrapped({
           copy={copy}
           onStep={step}
           onToggle={toggle}
-          onRingEnd={() => step(1)}
+          onAutoAdvance={() => step(1)}
         />
 
         {curtain ? (

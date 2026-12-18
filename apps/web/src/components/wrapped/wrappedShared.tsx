@@ -90,7 +90,7 @@ export const HZ_CSS = `
 @keyframes hzCard{from{opacity:0;transform:translate3d(0,26px,0) scale(.965)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
 
 .hz-head{position:absolute;left:var(--hz-m);right:var(--hz-m);top:clamp(16px,3.2cqh,34px);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:clamp(19px,1.85cqw,26px);font-weight:600;letter-spacing:-.02em;line-height:1;white-space:nowrap;z-index:25;pointer-events:none}
-.hz-head.electron{top:clamp(38px,4.4cqh,46px)}
+.hz-head.electron{top:clamp(50px,5.6cqh,60px)}
 .hz-brand{display:flex;align-items:baseline;gap:.32em}
 .hz-brand svg{height:.84em;width:auto;overflow:visible;flex:none}
 .hz-head-right{display:flex;align-items:center;gap:12px;pointer-events:auto}
@@ -111,8 +111,12 @@ export const HZ_CSS = `
   .hz-root .hz-ver button{padding:0 8px;font-size:11px}
 }
 
-.hz-transport{position:absolute;left:50%;bottom:clamp(14px,3cqh,28px);transform:translateX(-50%);display:flex;align-items:center;gap:14px;z-index:20}
-.hz-root .hz-tbtn{position:relative;width:48px;height:48px;border-radius:50%;display:grid;place-items:center;color:#F5F6F8;background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -10px rgba(0,0,0,.7);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);transition:background-color 160ms ease,transform 160ms ease,opacity 160ms ease}
+.hz-transport{position:absolute;left:50%;bottom:clamp(14px,3cqh,28px);transform:translateX(-50%);display:flex;align-items:center;gap:10px;z-index:20}
+.hz-root .hz-tbtn{position:relative;overflow:hidden;height:44px;padding:0 20px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:14px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;color:#F5F6F8;background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -10px rgba(0,0,0,.7);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);transition:background-color 160ms ease,transform 160ms ease,opacity 160ms ease}
+@keyframes hzPillProg{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.hz-pill-prog{position:absolute;inset:0;transform-origin:left center;transform:scaleX(0);opacity:.16;pointer-events:none}
+.hz-pill-prog.run{animation:hzPillProg var(--dur,7000ms) linear forwards}
+.hz-pill-prog.hold{animation-play-state:paused}
 .hz-root .hz-tbtn:hover{background:rgba(38,40,48,.72)}
 .hz-root .hz-tbtn:active{transform:scale(.95)}
 .hz-root .hz-tbtn:disabled{opacity:.36;cursor:default}
@@ -190,7 +194,11 @@ export function metrics(w: number, h: number): Omit<Vp, "hy"> {
     h,
     portrait,
     m: clamp(24, w * 0.044, 88),
-    top: portrait ? clamp(64, h * 0.12, 130) : clamp(58, h * 0.125, 150),
+    top: portrait
+      ? clamp(64, h * 0.12, 130)
+      : isElectron
+        ? clamp(78, h * 0.145, 168)
+        : clamp(58, h * 0.125, 150),
     hero: portrait
       ? clamp(76, Math.min(w * 0.25, h * 0.15), 170)
       : clamp(84, Math.min(w * 0.21, h * 0.33), 400),
@@ -212,7 +220,7 @@ export function finaleLayout(v: Omit<Vp, "hy">) {
   const bar = !portrait && w >= 820;
   const gap = Math.round(clamp(10, h * 0.018, 18));
   const transportBottom = clamp(14, h * 0.03, 28);
-  const headTop = isElectron ? clamp(38, h * 0.044, 46) : clamp(16, h * 0.032, 34);
+  const headTop = isElectron ? clamp(50, h * 0.056, 60) : clamp(16, h * 0.032, 34);
   const headH = portrait ? 30 : Math.max(clamp(14, w * 0.0125, 19), 28);
   const top = Math.round(headTop + headH + gap);
   const bottom = Math.round(transportBottom + TBTN + gap + (bar ? 0 : CTL_H + 10));

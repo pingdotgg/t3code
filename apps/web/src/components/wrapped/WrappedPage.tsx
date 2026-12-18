@@ -47,6 +47,96 @@ function T3HeaderMark() {
   );
 }
 
+const LIQUID_GLASS_CSS = `
+@keyframes wrappedHorizonSweep{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
+@keyframes wrappedGlassEnter{
+  0%{
+    opacity:0;
+    transform:translateY(28px) scale(.915);
+    filter:blur(22px) saturate(145%) brightness(1.1);
+    border-radius:36px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.34),inset 0 0 0 1px rgba(255,255,255,.18),0 40px 120px rgba(0,0,0,.68);
+  }
+  42%{
+    opacity:1;
+    filter:blur(4px) saturate(112%) brightness(1.03);
+    border-radius:18px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(255,255,255,.1),0 24px 80px rgba(0,0,0,.45);
+  }
+  100%{
+    opacity:1;
+    transform:translateY(0) scale(1);
+    filter:blur(0) saturate(100%) brightness(1);
+    border-radius:0;
+    box-shadow:inset 0 0 0 0 rgba(255,255,255,0),0 0 0 rgba(0,0,0,0);
+  }
+}
+@keyframes wrappedGlassExit{
+  0%{
+    opacity:1;
+    transform:translateY(0) scale(1);
+    filter:blur(0) saturate(100%) brightness(1);
+    border-radius:0;
+    box-shadow:inset 0 0 0 0 rgba(255,255,255,0),0 0 0 rgba(0,0,0,0);
+  }
+  38%{
+    opacity:.96;
+    transform:translateY(8px) scale(.965);
+    filter:blur(4px) saturate(118%) brightness(1.04);
+    border-radius:22px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.26),inset 0 0 0 1px rgba(255,255,255,.14),0 28px 90px rgba(0,0,0,.55);
+  }
+  100%{
+    opacity:0;
+    transform:translateY(24px) scale(.905);
+    filter:blur(22px) saturate(140%) brightness(1.08);
+    border-radius:36px;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.32),inset 0 0 0 1px rgba(255,255,255,.18),0 40px 120px rgba(0,0,0,.65);
+  }
+}
+@keyframes wrappedGlassVeilIn{
+  0%{opacity:0;backdrop-filter:blur(0px) saturate(100%);-webkit-backdrop-filter:blur(0px) saturate(100%)}
+  100%{opacity:1;backdrop-filter:blur(40px) saturate(210%);-webkit-backdrop-filter:blur(40px) saturate(210%)}
+}
+@keyframes wrappedGlassVeilOut{
+  0%{opacity:1;backdrop-filter:blur(40px) saturate(210%);-webkit-backdrop-filter:blur(40px) saturate(210%)}
+  100%{opacity:0;backdrop-filter:blur(0px) saturate(100%);-webkit-backdrop-filter:blur(0px) saturate(100%)}
+}
+@keyframes wrappedGlassAuroraIn{
+  0%{opacity:0;transform:scale(.92) translateY(6%)}
+  35%{opacity:.85}
+  100%{opacity:0;transform:scale(1.06) translateY(-2%)}
+}
+@keyframes wrappedGlassAuroraOut{
+  0%{opacity:0;transform:scale(1.04)}
+  40%{opacity:.7}
+  100%{opacity:0;transform:scale(.92) translateY(4%)}
+}
+@keyframes wrappedGlassStoryIn{
+  0%{opacity:0;transform:scale(.945);filter:blur(16px) brightness(1.06)}
+  100%{opacity:1;transform:scale(1);filter:blur(0) brightness(1)}
+}
+[data-wrapped-veil="in"]{animation:wrappedGlassVeilIn 720ms cubic-bezier(.16,1,.3,1) both}
+[data-wrapped-veil="out"]{animation:wrappedGlassVeilOut 600ms cubic-bezier(.32,.72,0,1) both}
+[data-wrapped-portal="in"]{animation:wrappedGlassEnter 820ms cubic-bezier(.16,1,.3,1) both;will-change:transform,opacity,filter,border-radius}
+[data-wrapped-portal="out"]{animation:wrappedGlassExit 600ms cubic-bezier(.32,.72,0,1) both;will-change:transform,opacity,filter,border-radius;pointer-events:none}
+[data-wrapped-aurora="in"]{
+  position:absolute;inset:0;pointer-events:none;z-index:60;
+  background:radial-gradient(75% 55% at 50% 68%,rgba(165,180,252,.28) 0%,rgba(129,140,248,.14) 38%,rgba(139,92,246,.06) 62%,rgba(11,13,18,0) 100%);
+  animation:wrappedGlassAuroraIn 920ms cubic-bezier(.16,1,.3,1) both;
+}
+[data-wrapped-aurora="out"]{
+  position:absolute;inset:0;pointer-events:none;z-index:60;
+  background:radial-gradient(75% 55% at 50% 68%,rgba(165,180,252,.24) 0%,rgba(129,140,248,.12) 40%,rgba(11,13,18,0) 100%);
+  animation:wrappedGlassAuroraOut 600ms cubic-bezier(.32,.72,0,1) both;
+}
+[data-wrapped-story-bloom]{position:absolute;inset:0;animation:wrappedGlassStoryIn 640ms cubic-bezier(.16,1,.3,1) both}
+@media (prefers-reduced-motion:reduce){
+  [data-wrapped-veil],[data-wrapped-portal],[data-wrapped-aurora],[data-wrapped-story-bloom]{animation:none !important}
+  [data-wrapped-aurora]{display:none}
+}
+`;
+
 function GraphicWrappedShell({
   isPulling = false,
   showHeader = true,
@@ -58,12 +148,11 @@ function GraphicWrappedShell({
 }) {
   return (
     <div
-      className="dark fixed inset-0 z-50 flex h-dvh w-screen flex-col justify-between overflow-hidden bg-[#0B0D12] text-[#F4EFE6]"
+      className="dark absolute inset-0 flex h-full w-full flex-col justify-between overflow-hidden bg-[#0B0D12] text-[#F4EFE6]"
       style={{
         fontFamily: '"Inter Variable","Inter",-apple-system,BlinkMacSystemFont,sans-serif',
       }}
     >
-      <style>{`@keyframes wrappedHorizonSweep{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}`}</style>
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 bottom-0"
@@ -90,7 +179,7 @@ function GraphicWrappedShell({
         <header
           className={cn(
             "relative z-10 flex items-center justify-between px-[clamp(24px,4.4vw,88px)] text-[clamp(19px,1.85vw,26px)] leading-none font-semibold tracking-[-0.02em]",
-            isElectron ? "pt-[clamp(38px,4.4vh,46px)]" : "pt-[clamp(16px,3.2vh,34px)]",
+            isElectron ? "pt-[clamp(50px,5.6vh,60px)]" : "pt-[clamp(16px,3.2vh,34px)]",
           )}
         >
           <div className="flex items-baseline gap-[0.32em]">
@@ -391,6 +480,7 @@ export function WrappedPage() {
   const [connectingRelayIds, setConnectingRelayIds] = useState<ReadonlySet<EnvironmentId>>(
     () => new Set(),
   );
+  const [exitingTo, setExitingTo] = useState<"/" | "/usage" | "/settings/connections" | null>(null);
 
   const refreshRelayOnOpen = useEffectEvent(() => {
     if (!relayDiscovery.refreshing && !relayDiscovery.offline) {
@@ -401,6 +491,23 @@ export function WrappedPage() {
   useEffect(() => {
     refreshRelayOnOpen();
   }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- complete navigation after the liquid-glass exit animation finishes
+  useEffect(() => {
+    if (!exitingTo) return;
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      void navigate({ to: exitingTo });
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void navigate({ to: exitingTo });
+    }, 610);
+    return () => window.clearTimeout(timer);
+  }, [exitingTo, navigate]);
 
   const savedEnvironmentIds = new Set(live.environments.map((env) => env.environmentId));
   const discoveredRelayEnvironments = Array.from(relayDiscovery.environments.values())
@@ -434,13 +541,13 @@ export function WrappedPage() {
   };
 
   const handleClose = () => {
-    void navigate({ to: "/" });
+    setExitingTo("/");
   };
   const handleOpenUsage = () => {
-    void navigate({ to: "/usage" });
+    setExitingTo("/usage");
   };
   const handleOpenConnections = () => {
-    void navigate({ to: "/settings/connections" });
+    setExitingTo("/settings/connections");
   };
   const handleReconnect = () => {
     const targets = live.environments.filter((env) => !env.isConnected || env.hasError);
@@ -462,8 +569,11 @@ export function WrappedPage() {
     readyCount === 0 &&
     live.environments.every((env) => !env.canReadDiagnostics || env.hasError);
 
+  const isExiting = exitingTo !== null;
+
+  let content: React.ReactNode;
   if (!started || live.storyModel === null) {
-    return (
+    content = (
       <WrappedLaunchScreen
         environments={live.environments}
         discoveredRelayEnvironments={discoveredRelayEnvironments}
@@ -484,22 +594,41 @@ export function WrappedPage() {
         onClose={handleClose}
       />
     );
-  }
-
-  const model = live.storyModel;
-  if (model.isEmpty) {
-    return <NoPromptsScreen onNewThread={handleClose} />;
+  } else if (live.storyModel.isEmpty) {
+    content = <NoPromptsScreen onNewThread={handleClose} />;
+  } else {
+    content = (
+      <div data-wrapped-story-bloom="">
+        <HorizonGabrielWrapped
+          model={live.storyModel}
+          initialBeatIndex={beatIndex}
+          hideMoney={hideMoney}
+          setHideMoney={setHideMoney}
+          onBeatChange={setBeatIndex}
+          onClose={handleClose}
+          onOpenUsage={handleOpenUsage}
+        />
+      </div>
+    );
   }
 
   return (
-    <HorizonGabrielWrapped
-      model={model}
-      initialBeatIndex={beatIndex}
-      hideMoney={hideMoney}
-      setHideMoney={setHideMoney}
-      onBeatChange={setBeatIndex}
-      onClose={handleClose}
-      onOpenUsage={handleOpenUsage}
-    />
+    <div
+      data-wrapped-veil={isExiting ? "out" : "in"}
+      className="fixed inset-0 z-50 h-dvh w-screen overflow-hidden bg-[#0B0D12]/40"
+    >
+      <style>{LIQUID_GLASS_CSS}</style>
+      <div
+        data-wrapped-portal={isExiting ? "out" : "in"}
+        className="relative h-full w-full overflow-hidden"
+      >
+        {content}
+        <div
+          key={isExiting ? "exit" : "enter"}
+          aria-hidden="true"
+          data-wrapped-aurora={isExiting ? "out" : "in"}
+        />
+      </div>
+    </div>
   );
 }
