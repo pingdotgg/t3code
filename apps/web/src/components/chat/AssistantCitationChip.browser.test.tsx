@@ -4,6 +4,7 @@ import {
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import { createRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -11,6 +12,8 @@ import * as Option from "effect/Option";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import "~/index.css";
 import { act, render } from "../../../test/render";
+import { OwnerWindowContext } from "../../lib/ownerWindow";
+import { PortalContainerContext } from "../ui/portal-container";
 import {
   ComposerPromptEditorTiptap,
   type ComposerPromptEditorHandle,
@@ -177,6 +180,58 @@ async function clickButton(label: string) {
   expect(button, `button ${label}`).toBeDefined();
   await act(async () => button!.click());
 }
+
+describe("citation comment focus restore in a thread pop-out", () => {
+  it("restores composer focus when the main window has its own focused control", async () => {
+    const popoutWindow = window.open("about:blank", "", "popup,width=640,height=480");
+    if (popoutWindow === null) throw new Error("expected pop-out window to open");
+    using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+    using source = setup();
+    const mainControl = document.createElement("button");
+    document.body.append(mainControl);
+    using _mainControl = { [Symbol.dispose]: () => mainControl.remove() };
+    mainControl.focus();
+    const onRestoreFocus = vi.fn();
+
+    function Composer() {
+      const [open, setOpen] = useState(true);
+      return (
+        <AssistantCitationChip
+          citation={citation}
+          commentEditor={{
+            open,
+            sourceAnchor: source.sourceAnchor,
+            onOpenChange: setOpen,
+            onSave: () => true,
+            onRestoreFocus,
+          }}
+        />
+      );
+    }
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popoutWindow}>
+          <PortalContainerContext value={popoutWindow.document.body}>
+            <Composer />
+          </PortalContainerContext>
+        </OwnerWindowContext>,
+        popoutWindow.document.body,
+      ),
+    );
+
+    const cancel = await vi.waitFor(() => {
+      const button = [...popoutWindow.document.querySelectorAll("button")].find(
+        (element) => element.textContent?.trim() === "Cancel",
+      );
+      if (!button) throw new Error("waiting for the comment editor in the pop-out");
+      return button;
+    });
+    expect(document.activeElement).toBe(mainControl);
+    await act(async () => cancel.click());
+
+    await vi.waitFor(() => expect(onRestoreFocus).toHaveBeenCalledOnce());
+  });
+});
 
 describe("citation comment source disappearance", () => {
   it("keeps a draft open and unsaved when the cited row unmounts mid-typing", async () => {
