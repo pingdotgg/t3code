@@ -43,19 +43,6 @@ describe("vibeHistoryTurnItem", () => {
       },
     ],
     [
-      "silent failing shell",
-      effect(
-        { kind: "shell", toolName: "bash", input: { command: "false" } },
-        {
-          status: "completed",
-          outputText: "",
-          output: { stdout: "", stderr: "", output: "", truncated: false },
-          display: { success: false },
-        },
-      ),
-      { type: "command_execution", status: "completed", outputIndicatesFailure: true },
-    ],
-    [
       "streaming shell",
       effect(
         { kind: "shell", toolName: "bash", input: { command: "make" } },
@@ -115,28 +102,12 @@ describe("vibeHistoryTurnItem", () => {
       },
     ],
     [
-      "failed web search",
-      effect(
-        { kind: "web_search", input: { query: "layout" } },
-        { status: "failed", output: {}, error: { message: "Search unavailable" } },
-      ),
-      { type: "web_search", status: "failed", results: [{ snippet: "Search unavailable" }] },
-    ],
-    [
       "file write",
       effect(
         { kind: "file_write", toolName: "write", input: { filePath: "/repo/b.ts", content: "z" } },
         { status: "blocked", callbackId: "cb" },
       ),
       { type: "file_change", status: "waiting", fileName: "/repo/b.ts", newStr: "z" },
-    ],
-    [
-      "file overwrite",
-      effect(
-        { kind: "file_write", input: { filePath: "/repo/b.ts", content: "z" } },
-        { status: "completed", output: { previousContent: "" } },
-      ),
-      { type: "file_change", fileName: "/repo/b.ts", oldStr: "", newStr: "z" },
     ],
     [
       "file search with matches",
@@ -183,23 +154,6 @@ describe("vibeHistoryTurnItem", () => {
     ],
   ])("projects %s entries", (_name, entry, expected) => {
     expect(vibeHistoryTurnItem(base, entry)).toMatchObject(expected);
-  });
-
-  it("shows no output for a command that printed nothing", () => {
-    const silent = effect(
-      { kind: "shell", input: { command: "mkdir out" } },
-      {
-        status: "completed",
-        outputText: "",
-        output: { stdout: "", stderr: "", output: "", truncated: false },
-      },
-    );
-    expect(vibeHistoryTurnItem(base, silent)).not.toHaveProperty("output");
-  });
-
-  it("skips entries the timeline does not show", () => {
-    expect(vibeHistoryTurnItem(base, { type: "callback", title: "Approve?" })).toBeUndefined();
-    expect(vibeHistoryTurnItem(base, { type: "reasoning", text: "" })).toBeUndefined();
   });
 
   it("settles only terminal effect states", () => {

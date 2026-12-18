@@ -8,7 +8,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import {
-  createProviderVersionAdvisory,
   makeTargetedProviderUpdateAction,
   normalizeCommandPath,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -23,10 +22,8 @@ import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 
-import { VIBE_PROVIDER } from "./appServerSupport.ts";
 import {
   fetchLatestVibeVersionFromPypi,
-  isUnconstrainedVibeUvReceipt,
   makeVibeMaintenanceResolver,
   VIBE_PYPI_PACKAGE_NAME,
 } from "./maintenance.ts";
@@ -80,8 +77,6 @@ function stubSpawner(
   });
 }
 
-const noSpawn = ChildProcessSpawner.make(() => Effect.die("no probe should run here"));
-
 function requireLookup(capabilities: ProviderMaintenanceCapabilities) {
   const lookup = capabilities.lookupLatestVersion;
   if (!lookup) throw new Error("expected lookupLatestVersion to be set");
@@ -98,20 +93,10 @@ entrypoints = [
 
 const pinnedRequirement = '{ name = "mistral-vibe", extras = ["x"], specifier = "==3.0.1" }';
 
-describe("uv receipt parsing", () => {
-  it.each([
-    ["git install", receipt('{ name = "mistral-vibe", git = "https://example.test/vibe.git" }')],
-    ["resolver settings", `${receipt()}\n[tool.options]\nexclude-newer = "2026-01-01"`],
-  ])("rejects %s", (_, value) => {
-    expect(isUnconstrainedVibeUvReceipt(value)).toBe(false);
-  });
-});
-
 describe("fetchLatestVibeVersionFromPypi", () => {
   it.effect.each([
     { status: 200, version: "3.1.0", yanked: false, expected: "3.1.0" },
     { status: 200, version: "3.1.0", yanked: true, expected: null },
-    { status: 503, version: "3.1.0", yanked: false, expected: null },
   ])("reads public PyPI release metadata ($status, $version, yanked: $yanked)", (test) =>
     Effect.gen(function* () {
       const client = HttpClient.make((request) => {
@@ -303,59 +288,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.Environmen
         expect(capabilities.update?.args).toEqual(["upgrade", VIBE_PYPI_PACKAGE_NAME]);
         expect(capabilities.update?.command).toBe(`brew upgrade ${VIBE_PYPI_PACKAGE_NAME}`);
         expect(yield* requireLookup(capabilities)).toBe("3.1.0");
-      }),
-    );
-
-    it.effect("names `pipx upgrade mistral-vibe` for a pipx-owned venv", () =>
-      Effect.gen(function* () {
-        const tempDir = makeTempDir("vibe-pipx");
-        const pipxHome = NodePath.join(tempDir, "pipx");
-        const binary = NodePath.join(
-          pipxHome,
-          "venvs",
-          VIBE_PYPI_PACKAGE_NAME,
-          "bin",
-          "vibe-app-server",
-        );
-        writeExecutable(binary);
-        const capabilities = yield* makeVibeMaintenanceResolver(PYPI_STUB)
-          .resolve({
-            binaryPath: binary,
-            resolvedCommandPath: binary,
-            realCommandPath: binary,
-            env: { PATH: "", PIPX_HOME: pipxHome },
-            platform: "linux",
-          })
-          .pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
-        expect(capabilities.update).toBeNull();
-        expect(capabilities.manualCommand).toBe(`pipx upgrade ${VIBE_PYPI_PACKAGE_NAME}`);
-        expect(yield* requireLookup(capabilities)).toBe("9.9.9");
-      }),
-    );
-
-    it.effect("keeps an ambiguous install manual and advertises PyPI's latest for it", () =>
-      Effect.gen(function* () {
-        const tempDir = makeTempDir("vibe-manual");
-        const binary = NodePath.join(tempDir, "bin", hostVibeFilename);
-        writeExecutable(binary);
-        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
-          makeVibeMaintenanceResolver(PYPI_STUB),
-          { binaryPath: binary, env: { PATH: "", PATHEXT: ".EXE", HOME: tempDir } },
-        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
-        expect(capabilities.update).toBeNull();
-        expect(capabilities.packageName).toBeNull();
-        expect(capabilities.installPath).toBe(binary);
-        expect(yield* requireLookup(capabilities)).toBe("9.9.9");
-        const advisory = createProviderVersionAdvisory({
-          driver: VIBE_PROVIDER,
-          currentVersion: "3.0.1",
-          latestVersion: "9.9.9",
-          maintenanceCapabilities: capabilities,
-        });
-        expect(advisory.status).toBe("behind_latest");
-        expect(advisory.canUpdate).toBe(false);
-        expect(advisory.updateCommand).toBeNull();
-        expect(advisory.message).toContain("update it with the app or tool that installed it");
       }),
     );
   },

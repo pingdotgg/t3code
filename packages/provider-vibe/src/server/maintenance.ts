@@ -29,7 +29,7 @@ export const VIBE_PYPI_PACKAGE_NAME = "mistral-vibe";
 
 // Only uv's plain registry install is compared against the public PyPI release.
 // A different requirement or persisted resolver options leave the install manual.
-export function isUnconstrainedVibeUvReceipt(receipt: string): boolean {
+function isUnconstrainedVibeUvReceipt(receipt: string): boolean {
   const sections = receipt.split(/\r?\n(?=\s*\[)/);
   const tool = sections.find((section) => /^\s*\[tool\][ \t]*\r?\n/.test(section));
   if (!tool || sections.some((section) => /^\s*\[tool\.options\]/.test(section))) {

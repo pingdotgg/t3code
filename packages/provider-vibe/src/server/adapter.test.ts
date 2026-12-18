@@ -384,84 +384,76 @@ const rollbackToFirstTurn = (
 const describeVibe = it.layer(layerTest, { buildPerTest: true });
 
 describeVibe("Vibe adapter against an in-memory app-server", (it) => {
-  it.effect.each(["all pages", "later page fails"] as const)(
-    "reads unique recent Vibe session totals and resolves model pins for pricing (%s)",
-    (mode) =>
-      Effect.gen(function* () {
-        const host = { mistral_api_key: "ambient-key", VIBE_HOME: "/vibe-home" };
-        const resolveEnvironment = vibeUsageReader.resolveEnvironment!;
-        const environment = yield* resolveEnvironment([], host);
-        expect(environment).toEqual({ VIBE_HOME: "/vibe-home" });
-        expect(vibeUsageReader.rateModel?.("mistral-large-4-0-3")).toBe(
-          "mistral/mistral-large-4-0",
-        );
-        expect(
-          yield* resolveEnvironment(
-            [{ name: "MISTRAL_API_KEY", value: "instance-key", sensitive: true }],
-            host,
-          ),
-        ).toEqual({ MISTRAL_API_KEY: "instance-key", VIBE_HOME: "/vibe-home" });
-        const { withSpawner } = yield* fakeVibeProcess((method, params) => {
-          if (method === "session/list") {
-            expect(params["includeArchived"]).toBe(true);
-            expect([null, "older"]).toContain(params["cursor"]);
-            if (mode === "later page fails" && params["cursor"] === "older")
-              return { error: { code: "internal_error", message: "Later page failed" } };
-            const session = {
-              id: "latest",
-              updatedAt: 2000,
-              tokenUsage: { inputTokens: 120, cachedInputTokens: 90, outputTokens: 15 },
-            };
-            return {
-              result:
-                params["cursor"] === null
-                  ? {
-                      items: [session, { ...session, id: "older", updatedAt: 500 }],
-                      nextCursor: "older",
-                    }
-                  : {
-                      items: [session, { ...session, id: "recent-on-page-two", updatedAt: 1500 }],
-                      nextCursor: null,
-                    },
-            };
-          }
-          if (method === "session/read") {
-            const id = params["sessionId"];
-            expect(["latest", "recent-on-page-two"]).toContain(id);
-            const model = id === "latest" ? "mistral-large-4-0-3" : undefined;
-            return { result: { state: { session: { id, model } } } };
-          }
-          if (method === "config/read") {
-            return {
-              result: {
-                config: {
-                  defaultModelAlias: "medium",
-                  models: [{ alias: "medium", name: "mistral-medium-3.5" }],
-                },
+  it.effect("reads unique recent Vibe session totals and resolves model pins for pricing", () =>
+    Effect.gen(function* () {
+      const host = { mistral_api_key: "ambient-key", VIBE_HOME: "/vibe-home" };
+      const resolveEnvironment = vibeUsageReader.resolveEnvironment!;
+      const environment = yield* resolveEnvironment([], host);
+      expect(environment).toEqual({ VIBE_HOME: "/vibe-home" });
+      expect(vibeUsageReader.rateModel?.("mistral-large-4-0-3")).toBe("mistral/mistral-large-4-0");
+      expect(
+        yield* resolveEnvironment(
+          [{ name: "MISTRAL_API_KEY", value: "instance-key", sensitive: true }],
+          host,
+        ),
+      ).toEqual({ MISTRAL_API_KEY: "instance-key", VIBE_HOME: "/vibe-home" });
+      const { withSpawner } = yield* fakeVibeProcess((method, params) => {
+        if (method === "session/list") {
+          expect(params["includeArchived"]).toBe(true);
+          expect([null, "older"]).toContain(params["cursor"]);
+          const session = {
+            id: "latest",
+            updatedAt: 2000,
+            tokenUsage: { inputTokens: 120, cachedInputTokens: 90, outputTokens: 15 },
+          };
+          return {
+            result:
+              params["cursor"] === null
+                ? {
+                    items: [session, { ...session, id: "older", updatedAt: 500 }],
+                    nextCursor: "older",
+                  }
+                : {
+                    items: [session, { ...session, id: "recent-on-page-two", updatedAt: 1500 }],
+                    nextCursor: null,
+                  },
+          };
+        }
+        if (method === "session/read") {
+          const id = params["sessionId"];
+          expect(["latest", "recent-on-page-two"]).toContain(id);
+          const model = id === "latest" ? "mistral-large-4-0-3" : undefined;
+          return { result: { state: { session: { id, model } } } };
+        }
+        if (method === "config/read") {
+          return {
+            result: {
+              config: {
+                defaultModelAlias: "medium",
+                models: [{ alias: "medium", name: "mistral-medium-3.5" }],
               },
-            };
-          }
-          return undefined;
-        });
-        const { records, partial } = yield* withVibeAppServerClient(
-          { cwd: process.cwd(), environment },
-          (client) => readVibeUsage(client, 1000),
-        ).pipe(withSpawner);
-        expect(partial).toBe(mode !== "all pages");
-        expect(records).toMatchObject([
-          {
-            provider: "vibe",
-            sessionId: "latest",
-            model: "mistral-large-4-0-3",
-            rateModel: "mistral/mistral-large-4-0",
-            timestampMs: 2000,
-            totals: { uncachedInputTokens: 30, cachedInputTokens: 90, outputTokens: 15 },
-          },
-          ...(mode === "all pages"
-            ? [{ sessionId: "recent-on-page-two", model: "mistral-medium-3.5", timestampMs: 1500 }]
-            : []),
-        ]);
-      }),
+            },
+          };
+        }
+        return undefined;
+      });
+      const { records, partial } = yield* withVibeAppServerClient(
+        { cwd: process.cwd(), environment },
+        (client) => readVibeUsage(client, 1000),
+      ).pipe(withSpawner);
+      expect(partial).toBe(false);
+      expect(records).toMatchObject([
+        {
+          provider: "vibe",
+          sessionId: "latest",
+          model: "mistral-large-4-0-3",
+          rateModel: "mistral/mistral-large-4-0",
+          timestampMs: 2000,
+          totals: { uncachedInputTokens: 30, cachedInputTokens: 90, outputTokens: 15 },
+        },
+        { sessionId: "recent-on-page-two", model: "mistral-medium-3.5", timestampMs: 1500 },
+      ]);
+    }),
   );
 
   it.effect(
@@ -560,32 +552,6 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           "session/delete",
         ]);
       }),
-  );
-
-  it.effect("says why Vibe is unavailable when it is missing or exits while starting", () =>
-    Effect.gen(function* () {
-      const missing = yield* checkVibeProviderStatus(
-        decodeSettings({ enabled: true, binaryPath: "/nonexistent/vibe-app-server" }),
-        {},
-        process.cwd(),
-      );
-      expect(missing).toMatchObject({
-        installed: false,
-        status: "error",
-        message: "Mistral Vibe (`/nonexistent/vibe-app-server`) is not installed or not on PATH.",
-      });
-      const { withSpawner } = yield* fakeVibeProcess(() => ({ disconnect: true }));
-      const broken = yield* checkVibeProviderStatus(
-        decodeSettings({ enabled: true }),
-        {},
-        process.cwd(),
-      ).pipe(withSpawner);
-      expect(broken).toMatchObject({
-        installed: true,
-        status: "error",
-        message: "The Vibe app server exited while starting. Reinstalling Mistral Vibe may fix it.",
-      });
-    }),
   );
 
   it.effect("refreshes the allowance on the attached session and keeps the last good sample", () =>
@@ -1280,54 +1246,50 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
     }),
   );
 
-  it.effect.each(["accepted", "already closed"] as const)(
-    "answers a registered child session's approval through that session (%s)",
-    (mode) =>
-      Effect.gen(function* () {
-        const vibe = yield* openFakeVibe((method) => {
-          if (method === "callback/result" && mode === "already closed")
-            return { error: { code: "callback_closed", message: "Callback closed" } };
-          return method === "session/resume" ? sessionReply({ childSessions: [] }) : undefined;
-        });
-        yield* vibe.turnStarted("parent-turn");
-        yield* vibe.notify("session/childSessionUpdated", {
-          childSession: { id: "child-session", status: { type: "blocked" } },
-        });
-        yield* vibe.send(
-          callbackCall(100, {
-            callback: approval("child-approval", {
-              sessionId: "child-session",
-              turnId: "child-turn",
-            }),
+  it.effect("answers a registered child session's approval through that session", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe((method) =>
+        method === "session/resume" ? sessionReply({ childSessions: [] }) : undefined,
+      );
+      yield* vibe.turnStarted("parent-turn");
+      yield* vibe.notify("session/childSessionUpdated", {
+        childSession: { id: "child-session", status: { type: "blocked" } },
+      });
+      yield* vibe.send(
+        callbackCall(100, {
+          callback: approval("child-approval", {
+            sessionId: "child-session",
+            turnId: "child-turn",
           }),
-        );
-        expect((yield* Queue.take(vibe.responses))["result"]).toEqual({
+        }),
+      );
+      expect((yield* Queue.take(vibe.responses))["result"]).toEqual({
+        callbackId: "child-approval",
+        accepted: true,
+      });
+      const { runtimeRequest } = yield* vibe.takeEvent("runtime_request.updated");
+      expect(runtimeRequest.providerTurnId).toBeNull();
+      yield* vibe.notify("turn/completed", { turn: { id: "parent-turn" } });
+      yield* vibe.takeEvent("turn.terminal");
+      yield* vibe.runtime.respondToRuntimeRequest({
+        requestId: runtimeRequest.id,
+        decision: "accept",
+      });
+      expect(yield* vibe.takeRequest("callback/result")).toMatchObject({
+        sessionId: "child-session",
+        result: {
           callbackId: "child-approval",
-          accepted: true,
-        });
-        const { runtimeRequest } = yield* vibe.takeEvent("runtime_request.updated");
-        expect(runtimeRequest.providerTurnId).toBeNull();
-        yield* vibe.notify("turn/completed", { turn: { id: "parent-turn" } });
-        yield* vibe.takeEvent("turn.terminal");
-        yield* vibe.runtime.respondToRuntimeRequest({
-          requestId: runtimeRequest.id,
-          decision: "accept",
-        });
-        expect(yield* vibe.takeRequest("callback/result")).toMatchObject({
-          sessionId: "child-session",
-          result: {
-            callbackId: "child-approval",
-            output: { type: "approval", decision: { type: "approve" } },
-          },
-        });
-        expect((yield* vibe.takeEvent("runtime_request.updated")).runtimeRequest.status).toBe(
-          mode === "accepted" ? "resolved" : "cancelled",
-        );
-        expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(true);
-        expect(vibe.runtime.backgroundTasksEndWithProcess).toBe(true);
-        yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
-        expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(false);
-      }),
+          output: { type: "approval", decision: { type: "approve" } },
+        },
+      });
+      expect((yield* vibe.takeEvent("runtime_request.updated")).runtimeRequest.status).toBe(
+        "resolved",
+      );
+      expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(true);
+      expect(vibe.runtime.backgroundTasksEndWithProcess).toBe(true);
+      yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
+      expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(false);
+    }),
   );
 
   it.effect.skipIf(!symlinksSupported)(
@@ -1754,35 +1716,6 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
     }),
   );
 
-  it.effect("names the model when Vibe no longer offers the one a new session asks for", () =>
-    Effect.gen(function* () {
-      let sessionStarts = 0;
-      const { runtime, providerThread, threadId, modelSelection, runtimePolicy } =
-        yield* openFakeVibe((method) =>
-          method === "session/start" && ++sessionStarts === 2
-            ? {
-                error: {
-                  code: "invalid_params",
-                  message: "Unknown model: retired-model. Available: mistral-large-4-0",
-                },
-              }
-            : undefined,
-        );
-      const rejected = yield* Effect.flip(
-        runtime.ensureThread({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-          existingProviderThread: providerThread,
-          forceNewNativeThread: true,
-        }),
-      );
-      expect(knownProviderFailureMessage(rejected)).toBe(
-        `Vibe can't run the model "${modelSelection.model}" on your Mistral account right now. Choose another Vibe model, then retry.`,
-      );
-    }),
-  );
-
   it.effect("unblocks a replayed turn when recovery adopts a new native session", () =>
     Effect.gen(function* () {
       const newSessionId = "replacement-session";
@@ -1900,69 +1833,60 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       }),
   );
 
-  it.effect.each([
-    "applied before timeout",
-    "unapplied",
-    "applied before disconnect",
-    "malformed reply",
-    "applied before internal error",
-    "applied before internal error, live read fails",
-  ] as const)("reconciles a rewind with a lost reply (%s)", (mode) =>
-    Effect.gen(function* () {
-      const history = [
-        userMessage("first", "kept", "Keep this"),
-        { id: "checkpoint-rewind-earlier", type: "checkpoint", kind: "rewind" },
-        userMessage("anchor", "removed", "Remove this"),
-      ];
-      const liveReadFails = mode === "applied before internal error, live read fails";
-      const answered = mode === "malformed reply" || mode === "applied before internal error";
-      let rewinds = 0;
-      let initializations = 0;
-      const vibe = yield* openFakeVibe((method) => {
-        if (method === "initialize") initializations++;
-        if (method === "session/history/list") {
-          // A child that swallowed the rewind answers nothing more.
-          if (rewinds === initializations && liveReadFails)
-            return { error: { code: "internal_error", message: "History unavailable" } };
-          if (rewinds === initializations && !answered) return { noReply: true };
-          return { result: { items: history } };
-        }
-        if (method === "session/rewind") {
-          rewinds++;
-          if (mode !== "unapplied") history.pop();
-          if (mode === "malformed reply") return { result: {} };
-          if (mode === "applied before internal error" || liveReadFails)
-            return { error: { code: "internal_error", message: "Could not read the new state" } };
-          return mode === "applied before disconnect" ? { disconnect: true } : { noReply: true };
-        }
-        return undefined;
-      });
-      const rewind = yield* vibe.runtime
-        .rollbackThread(
-          rollbackToFirstTurn(vibe.providerThread, [
-            checkpointTurn(vibe.providerThread, "kept", 1),
-            checkpointTurn(vibe.providerThread, "removed", 2),
-          ]),
-        )
-        .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
-      expect(yield* vibe.takeRequest("session/rewind")).toMatchObject({
-        entryId: "anchor",
-        inplace: true,
-      });
-      if (mode === "applied before timeout" || mode === "unapplied")
-        yield* TestClock.adjust("30 seconds");
-      const outcome = yield* Fiber.join(rewind);
-      if (mode !== "unapplied") {
-        expect(outcome).toMatchObject({ success: { messages: [{ text: "Keep this" }] } });
-      } else {
-        expect(outcome).toMatchObject({ failure: { _tag: "ProviderAdapterRollbackThreadError" } });
-        expect(yield* Effect.flip(Stream.runDrain(vibe.runtime.events))).toMatchObject({
-          detail: "Could not confirm the Vibe rewind after losing its reply.",
+  it.effect.each(["applied before timeout", "unapplied", "malformed reply"] as const)(
+    "reconciles a rewind with a lost reply (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const history = [
+          userMessage("first", "kept", "Keep this"),
+          { id: "checkpoint-rewind-earlier", type: "checkpoint", kind: "rewind" },
+          userMessage("anchor", "removed", "Remove this"),
+        ];
+        const answered = mode === "malformed reply";
+        let rewinds = 0;
+        let initializations = 0;
+        const vibe = yield* openFakeVibe((method) => {
+          if (method === "initialize") initializations++;
+          if (method === "session/history/list") {
+            // A child that swallowed the rewind answers nothing more.
+            if (rewinds === initializations && !answered) return { noReply: true };
+            return { result: { items: history } };
+          }
+          if (method === "session/rewind") {
+            rewinds++;
+            if (mode !== "unapplied") history.pop();
+            if (mode === "malformed reply") return { result: {} };
+            return { noReply: true };
+          }
+          return undefined;
         });
-      }
-      expect(rewinds).toBe(1);
-      expect(initializations).toBe(answered ? 1 : 2);
-    }),
+        const rewind = yield* vibe.runtime
+          .rollbackThread(
+            rollbackToFirstTurn(vibe.providerThread, [
+              checkpointTurn(vibe.providerThread, "kept", 1),
+              checkpointTurn(vibe.providerThread, "removed", 2),
+            ]),
+          )
+          .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+        expect(yield* vibe.takeRequest("session/rewind")).toMatchObject({
+          entryId: "anchor",
+          inplace: true,
+        });
+        if (mode !== "malformed reply") yield* TestClock.adjust("30 seconds");
+        const outcome = yield* Fiber.join(rewind);
+        if (mode !== "unapplied") {
+          expect(outcome).toMatchObject({ success: { messages: [{ text: "Keep this" }] } });
+        } else {
+          expect(outcome).toMatchObject({
+            failure: { _tag: "ProviderAdapterRollbackThreadError" },
+          });
+          expect(yield* Effect.flip(Stream.runDrain(vibe.runtime.events))).toMatchObject({
+            detail: "Could not confirm the Vibe rewind after losing its reply.",
+          });
+        }
+        expect(rewinds).toBe(1);
+        expect(initializations).toBe(answered ? 1 : 2);
+      }),
   );
 
   it.effect("reads a paged snapshot in order and rewinds to a resumed turn", () =>

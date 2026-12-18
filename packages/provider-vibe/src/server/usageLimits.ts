@@ -8,7 +8,7 @@ import {
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
 
-export const MISTRAL_USAGE_URL = "https://console.mistral.ai/usage";
+const MISTRAL_USAGE_URL = "https://console.mistral.ai/usage";
 
 /** The allowance renews monthly, so the window spans the calendar month before its reset. */
 function monthlyWindowDuration(resetAt: string | null | undefined) {

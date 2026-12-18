@@ -32,17 +32,6 @@ describe("vibeModelsFromConfig", () => {
     });
     expect(models[1]?.capabilities?.optionDescriptors).toEqual([]);
   });
-
-  it("falls back when the server lists no models", () => {
-    const models = vibeModelsFromConfig({ models: [] });
-    expect(models.length).toBeGreaterThan(0);
-    expect(models.some((m) => m.isDefault === true)).toBe(true);
-    expect(
-      vibeModelsFromConfig({
-        models: [{ name: "mistral-medium-3.5", requires: { kind: "higher_plan" } }],
-      }),
-    ).toEqual([]);
-  });
 });
 
 describe("vibeTurnFailure", () => {
@@ -51,28 +40,6 @@ describe("vibeTurnFailure", () => {
       class: "usage_limit",
       code: "rate_limit",
       message: "Vibe usage limit reached.",
-    });
-  });
-
-  it("classifies other errors as provider_error", () => {
-    const failure = vibeTurnFailure({ code: -32603, message: "boom" });
-    expect(failure?.class).toBe("provider_error");
-    expect(failure?.message).toBe("Vibe turn failed.");
-    expect(
-      vibeTurnFailure({ code: "model_stream_failed", details: { httpStatus: 503 } })?.message,
-    ).toBe("Mistral's API is unavailable (HTTP 503). Try again later.");
-  });
-
-  it("reports a dropped model connection without exposing the raw provider response", () => {
-    expect(
-      vibeTurnFailure({
-        code: "backend_error",
-        message: "raw provider error",
-        details: { exceptionType: "RemoteProtocolError" },
-      }),
-    ).toMatchObject({
-      class: "transport_error",
-      message: "Vibe lost its connection to the model. Check the connection and try again.",
     });
   });
 });

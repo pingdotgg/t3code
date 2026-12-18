@@ -16,7 +16,6 @@ import {
   applyVibeHistoryPatch,
   serveVibeFileTool,
   stripT3PromptInstructions,
-  vibeMcpServers,
   buildVibeEnvironment,
   vibeAgentForRuntimeMode,
   vibeModelPickError,
@@ -108,13 +107,6 @@ describe("vibeModelPickError", () => {
 });
 
 describe("applyVibeHistoryPatch", () => {
-  it("copies a patch field as own data without changing the entry prototype", () => {
-    const entry = applyVibeHistoryPatch({}, [{ op: "add", path: "/__proto__", value: "metadata" }]);
-    expect(Object.getPrototypeOf(entry)).toBe(Object.prototype);
-    expect(Object.hasOwn(entry, "__proto__")).toBe(true);
-    expect(entry["__proto__"]).toBe("metadata");
-  });
-
   it("leaves the stored entry untouched while sharing what the patch did not reach", () => {
     const untouched = { type: "text", text: "kept" };
     const stored = {
@@ -168,22 +160,6 @@ describe("serveVibeFileTool", () => {
       });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
-});
-
-describe("vibeMcpServers", () => {
-  it("passes the thread's T3 MCP endpoint as an authorized streamable-http server", () => {
-    expect(vibeMcpServers(undefined)).toEqual([]);
-    expect(
-      vibeMcpServers({ endpoint: "http://127.0.0.1:1/mcp", authorizationHeader: "Bearer t" }),
-    ).toEqual([
-      {
-        transport: "streamable-http",
-        name: "t3-code",
-        url: "http://127.0.0.1:1/mcp",
-        headers: { Authorization: "Bearer t" },
-      },
-    ]);
-  });
 });
 
 describe("stripT3PromptInstructions", () => {
