@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { msg, useMessages } from "gt-react";
 
 import type {
@@ -9,12 +11,17 @@ import type {
 import { collectProviderUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { toastManager } from "../ui/toast";
 import { usageLimitsBannerItem } from "./ComposerUsageLimits";
+
+const noLiveProvidersAtom = Atom.make(EMPTY_SERVER_PROVIDERS);
 
 /** Keep opened data live. Retain hidden panels during reconnect; clear when quota-spending work resumes. */
 export function useUsageLimitsPanel(input: {
   readonly environmentId: EnvironmentId;
+  readonly providerEnvironmentId?: EnvironmentId | undefined;
   readonly threadKey: string;
   readonly panelKey: string | null;
   readonly providerInstanceId: ProviderInstanceId | null;
@@ -25,6 +32,7 @@ export function useUsageLimitsPanel(input: {
 }) {
   const {
     environmentId,
+    providerEnvironmentId,
     threadKey,
     panelKey,
     providerInstanceId,
@@ -33,6 +41,7 @@ export function useUsageLimitsPanel(input: {
     providers,
     sources,
   } = input;
+  const liveEnvironmentId = providerEnvironmentId ?? environmentId;
   const messages = useMessages();
   const [panel, setPanel] = useState<{
     readonly key: string;
@@ -42,15 +51,32 @@ export function useUsageLimitsPanel(input: {
   if (panel !== null && panelKey !== null && panel.key !== panelKey) {
     setPanel(null);
   }
-  const report =
+  const activePanel =
     panel !== null && panelKey !== null && panel.key === panelKey && providerInstanceId !== null
-      ? collectProviderUsageLimits(providerInstanceId, providers, sources, panel.now, model)
+      ? panel
+      : null;
+  // Subscribe to raw check timestamps only while the usage-limits panel is open.
+  const liveProviders =
+    useAtomValue(
+      activePanel !== null
+        ? serverEnvironment.providersValueAtom(liveEnvironmentId)
+        : noLiveProvidersAtom,
+    ) ?? providers;
+  const report =
+    activePanel !== null && providerInstanceId !== null
+      ? collectProviderUsageLimits(
+          providerInstanceId,
+          liveProviders,
+          sources,
+          activePanel.now,
+          model,
+        )
       : null;
   const banner =
-    report !== null && panel !== null
+    report !== null && activePanel !== null
       ? // A fresh id per opening: the stack keeps the last dismissed id as "exiting".
         usageLimitsBannerItem(
-          `usage-limits:${panel.key}:${panel.now}`,
+          `usage-limits:${activePanel.key}:${activePanel.now}`,
           report,
           environmentId,
           () => setPanel(null),
@@ -63,9 +89,11 @@ export function useUsageLimitsPanel(input: {
 
   const open = useStableCallback(() => {
     const now = Date.now();
+    const live =
+      appAtomRegistry.get(serverEnvironment.providersValueAtom(liveEnvironmentId)) ?? providers;
     const nextReport =
       providerInstanceId !== null && panelKey !== null
-        ? collectProviderUsageLimits(providerInstanceId, providers, sources, now, model)
+        ? collectProviderUsageLimits(providerInstanceId, live, sources, now, model)
         : null;
     if (nextReport && panelKey !== null) {
       setPanel({ key: panelKey, threadKey, now });
