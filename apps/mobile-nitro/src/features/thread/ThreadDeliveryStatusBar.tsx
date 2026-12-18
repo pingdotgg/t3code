@@ -38,7 +38,9 @@ const NITRO_ICON_BY_BUILTIN: Record<ThreadDeliveryStatusBuiltinIcon, string> = {
   "cloud-upload": "arrow.up.circle",
   eye: "eye",
   "git-merge": "arrow.triangle.merge",
+  "git-merge-solid": "arrow.triangle.merge",
   rocket: "arrow.up.right.circle",
+  "rocket-solid": "arrow.up.right",
   "check-circle": "checkmark.circle",
   clock: "clock",
   "alert-triangle": "exclamationmark.triangle",
@@ -47,6 +49,11 @@ const NITRO_ICON_BY_BUILTIN: Record<ThreadDeliveryStatusBuiltinIcon, string> = {
   star: "star",
   tag: "tag",
 };
+
+const SOLID_NITRO_BUILTIN_ICONS = new Set<ThreadDeliveryStatusBuiltinIcon>([
+  "git-merge-solid",
+  "rocket-solid",
+]);
 
 function deliveryStatusToneColor(tone: ThreadDeliveryStatusTone, theme: Theme): string {
   switch (tone) {
@@ -84,11 +91,36 @@ export function DeliveryStatusNitroIcon(props: {
       </Text>
     );
   }
+  const color = deliveryStatusToneColor(props.tone, props.theme);
+  if (SOLID_NITRO_BUILTIN_ICONS.has(props.icon.name)) {
+    const badgeSize = size + 2;
+    return (
+      <View
+        layout={{
+          width: badgeSize,
+          height: badgeSize,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+        style={{
+          background: color,
+          cornerRadius: badgeSize / 2,
+          ...(props.opacity === undefined ? {} : { opacity: props.opacity }),
+        }}
+      >
+        <Icon
+          name={NITRO_ICON_BY_BUILTIN[props.icon.name]}
+          size={Math.max(8, size - 3)}
+          color={props.theme.screen}
+        />
+      </View>
+    );
+  }
   return (
     <Icon
       name={NITRO_ICON_BY_BUILTIN[props.icon.name]}
       size={size}
-      color={deliveryStatusToneColor(props.tone, props.theme)}
+      color={color}
       {...(props.opacity === undefined ? {} : { opacity: props.opacity })}
     />
   );

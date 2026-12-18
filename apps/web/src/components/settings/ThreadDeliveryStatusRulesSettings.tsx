@@ -133,8 +133,12 @@ function builtinIconLabel(
       return gt({ context: "thread status icon name" })`Review`;
     case "git-merge":
       return gt({ context: "thread status icon name" })`Merge`;
+    case "git-merge-solid":
+      return gt({ context: "thread status icon name" })`Merged (filled)`;
     case "rocket":
       return gt({ context: "thread status icon name" })`Deploy`;
+    case "rocket-solid":
+      return gt({ context: "thread status icon name" })`Deploy (filled)`;
     case "check-circle":
       return gt({ context: "thread status icon name" })`Check`;
     case "clock":
@@ -262,7 +266,7 @@ function StatusRuleIconPicker(props: {
           </div>
 
           {mode === "builtin" ? (
-            <div className="grid grid-cols-6 gap-1">
+            <div className="grid grid-cols-7 gap-1">
               {THREAD_DELIVERY_STATUS_BUILTIN_ICONS.map((iconName) => {
                 const selected = props.icon.kind === "builtin" && props.icon.name === iconName;
                 return (
@@ -276,7 +280,7 @@ function StatusRuleIconPicker(props: {
                       setOpen(false);
                     }}
                     className={cn(
-                      "flex size-8 cursor-pointer items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      "flex size-7 cursor-pointer items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       selected
                         ? cn("bg-accent ring-1 ring-inset ring-border", toneClass)
                         : "text-muted-foreground hover:text-foreground",

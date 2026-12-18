@@ -61,6 +61,41 @@ export function threadDeliveryStatusBadgeProps(tone: ThreadDeliveryStatusTone): 
   }
 }
 
+function GitMergeSolidIcon(props: { readonly className?: string | undefined }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={cn("opacity-100", props.className)}
+    >
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M12 1.5a10.5 10.5 0 1 0 0 21 10.5 10.5 0 0 0 0-21ZM7.5 9.05a2.1 2.1 0 1 1 2 0c0 2.05 1.85 3.15 4.45 3.15a2.1 2.1 0 1 1 0 2c-2.3 0-3.65.1-4.45.75a2.1 2.1 0 1 1-2 0V9.05Z"
+      />
+    </svg>
+  );
+}
+
+function RocketSolidIcon(props: { readonly className?: string | undefined }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={cn("opacity-100", props.className)}
+    >
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M20.65 3.35a.85.85 0 0 0-.65-.24c-4.35.16-7.73 1.72-10.22 4.21l-.84.84-3.1.18a1.2 1.2 0 0 0-.98.61l-1.56 2.75a.85.85 0 0 0 .54 1.25l2.74.69 3.78 3.78.69 2.74a.85.85 0 0 0 1.25.54l2.75-1.56a1.2 1.2 0 0 0 .61-.98l.18-3.1.84-.84c2.49-2.49 4.05-5.87 4.21-10.22a.85.85 0 0 0-.24-.65Zm-6.15 4.4a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5Z"
+      />
+      <path d="M5.6 15.15c-1.55.62-2.56 2.18-2.6 4.95a.85.85 0 0 0 .85.85c2.77-.04 4.33-1.05 4.95-2.6l-3.2-3.2Z" />
+    </svg>
+  );
+}
+
 export function ThreadDeliveryStatusBuiltinGlyph(props: {
   readonly name: ThreadDeliveryStatusBuiltinIcon;
   readonly className?: string | undefined;
@@ -75,8 +110,12 @@ export function ThreadDeliveryStatusBuiltinGlyph(props: {
       return <EyeIcon aria-hidden className={className} />;
     case "git-merge":
       return <MergedIcon aria-hidden className={className} />;
+    case "git-merge-solid":
+      return <GitMergeSolidIcon className={className} />;
     case "rocket":
       return <RocketIcon aria-hidden className={className} />;
+    case "rocket-solid":
+      return <RocketSolidIcon className={className} />;
     case "check-circle":
       return <CheckCircle2Icon aria-hidden className={className} />;
     case "clock":
