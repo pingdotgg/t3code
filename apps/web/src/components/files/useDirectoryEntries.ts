@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
-import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
+import { useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useMessages, msg } from "gt-react";
@@ -170,21 +170,23 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the root directory read on mount and marks the hook inactive so late reads are ignored
   useEffect(() => {
     active.current = true;
-    if (!hidden && !requests.current.has("") && !loaded.current.has(""))
-      void startRequest("", false);
+    if (!hidden && !requested.current.has("")) void startRequest("", false);
     return () => {
       active.current = false;
     };
   }, [hidden, startRequest]);
 
-  // A folder read fails at once while its environment is unreachable; read it again once a new
-  // session is up rather than leaving the error until someone retries by hand.
-  const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
-  // A listener alone does not compute the atom, so nothing would follow the connection.
-  useAtomMount(sessionGeneration);
-  useAtomSubscribe(sessionGeneration, () => {
-    for (const path of errors.keys()) void load(path);
-  });
+  // Check the current session on return too. A hidden chat can miss the reconnect notification.
+  const lastVisibleSession = useRef<number | null>(null);
+  useAtomSubscribe(
+    environmentCatalog.sessionGenerationAtom(environmentId),
+    (session) => {
+      if (hidden || lastVisibleSession.current === session) return;
+      lastVisibleSession.current = session;
+      for (const path of errors.keys()) void load(path);
+    },
+    { immediate: true },
+  );
 
   const entries: ProjectEntry[] = [];
   const visit = (path: string) => {
