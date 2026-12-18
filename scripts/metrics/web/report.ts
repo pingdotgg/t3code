@@ -224,6 +224,9 @@ export function soakLeaks(samples: ReadonlyArray<SoakSample>) {
 /** Event Timing reports only paints of 16 ms or more; a null paint is under it, so counts as 16. */
 export const PAINT_THRESHOLD_MS = 16;
 const censoredPaint = (value: number | null) => value ?? PAINT_THRESHOLD_MS;
+// Wheel events do not generate Event Timing entries.
+const stepPaint = (entry: Step) =>
+  entry.case === "scroll-long" ? entry.paintMs : censoredPaint(entry.paintMs);
 
 /**
  * Every compared metric of a file, one value per run: the median of the run's switches or steps
@@ -261,7 +264,7 @@ export function flatten(metrics: ClientMetrics): Map<string, number[]> {
     }
     for (const entry of run.steps ?? []) {
       const key = `step.${entry.case}.${entry.step}`;
-      add(`${key}.paintMs`, censoredPaint(entry.paintMs));
+      add(`${key}.paintMs`, stepPaint(entry));
       add(`${key}.loafMs`, entry.loafMs);
       add(`${key}.droppedPct`, entry.droppedPct);
       add(`${key}.renders`, entry.renders?.renders);
@@ -369,7 +372,7 @@ export function summaryTable(metrics: ClientMetrics) {
     for (const key of stepKeys) {
       const [name, step] = key.split("\u0000") as [string, string];
       const rows = steps.filter((entry) => entry.case === name && entry.step === step);
-      const paint = rows.map((entry) => censoredPaint(entry.paintMs));
+      const paint = present(rows.map(stepPaint));
       const loaf = rows.map((entry) => entry.loafMs);
       lines.push(
         `| ${name} | ${step} | ${rows.length} | ${cell(median(paint))} | ${cell(percentile(paint, 90))} | ${rows.filter((entry) => entry.paintMs !== null).length}/${rows.length} | ${cell(median(loaf))} | ${cell(percentile(loaf, 90))} | ${cell(median(rows.map((entry) => entry.droppedPct)))}% |`,
@@ -379,7 +382,7 @@ export function summaryTable(metrics: ClientMetrics) {
   if (switches.length || steps.length)
     lines.push(
       "",
-      "Paint percentiles use the 16 ms Event Timing reporting threshold for unreported inputs, as in comparisons.",
+      "Paint percentiles use the 16 ms Event Timing reporting threshold for unreported clicks and keys.",
     );
   const rendered = [
     ...switches.map((entry) => ({ key: `switch to ${entry.case} (${entry.visit})`, ...entry })),
