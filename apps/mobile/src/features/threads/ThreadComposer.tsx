@@ -20,6 +20,8 @@ import {
   type ModelSelection,
   type ServerConfig as T3ServerConfig,
 } from "@t3tools/contracts";
+import { isForkComposerCommand } from "@t3tools/shared/composerTrigger";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ComponentProps, ReactNode } from "react";
@@ -103,7 +105,9 @@ import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
 import {
   composerRunsDraftLocally,
+  FORK_UNAVAILABLE,
   type ActiveTurnComposerAction,
+  type ForkLatest,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
@@ -112,6 +116,7 @@ import {
 } from "./composerSendPresentation";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
+import { watchShownPage } from "./threadForkNavigation";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -161,6 +166,7 @@ export interface ThreadComposerProps {
   } | null;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
+  readonly onForkLatest?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
   readonly serverConfig: T3ServerConfig | null;
   readonly queueCount: number;
@@ -379,12 +385,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
+  const handlesFork = queuedEdit === null && !props.redirectsApproval;
   const draftRunsLocally = composerRunsDraftLocally({
     text: draftMessage,
     holdsOnlyText: draftAttachments.length === 0,
     // A redirect's text answers its approval, so `/side` there is that text.
     sideChat: !props.redirectsApproval,
     codexFeedback: selectedProviderStatus?.driver === "codex",
+    fork: handlesFork && draftContext === undefined,
     freshSession: props.onFreshSession !== undefined && draftContext === undefined,
   });
   const sendPresentation = resolveComposerSendPresentation(
@@ -432,6 +440,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     modelOptions: mentionModelOptions,
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
+    onForkLatest: props.onForkLatest,
     offersSideChat: props.offersSideChat === true,
   });
   const voiceInput = useVoiceInputController({
@@ -545,8 +554,45 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
     if (inFlightThreadIdsRef.current.has(threadKey)) return;
     inFlightThreadIdsRef.current.add(threadKey);
+    const stillOnSourcePage = watchShownPage();
     await inputRef.current?.flushPendingInput();
+    if (
+      pendingPastedTextAttachmentCountRef.current > 0 ||
+      pendingNativeImagePasteCountRef.current > 0 ||
+      appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
+    ) {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      return;
+    }
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+    if (
+      handlesFork &&
+      draftAtSend.attachments.length === 0 &&
+      draftAtSend.context === undefined &&
+      isForkComposerCommand(draftAtSend.text)
+    ) {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      if (!stillOnSourcePage()) return;
+      if (!props.onForkLatest) {
+        Dialog.alert(messages(FORK_UNAVAILABLE));
+        return;
+      }
+      await props.onForkLatest(() => {
+        const draft = getComposerDraftSnapshot(composerDraftKey);
+        if (
+          pendingPastedTextAttachmentCountRef.current > 0 ||
+          pendingNativeImagePasteCountRef.current > 0 ||
+          appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
+          draft.text !== draftAtSend.text ||
+          draft.attachments.length > 0 ||
+          draft.context !== undefined
+        )
+          return false;
+        onChangeDraftMessage("");
+        return true;
+      });
+      return;
+    }
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);
       return (

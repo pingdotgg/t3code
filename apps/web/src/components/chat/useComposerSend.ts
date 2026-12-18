@@ -6,7 +6,11 @@ import {
   wasLaunchThreadIdTaken,
 } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  isForkComposerCommand,
+  parseSideChatCommand,
+} from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
@@ -120,7 +124,11 @@ import {
 } from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
-import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  FORK_UNAVAILABLE,
+  type ComposerDispatchMode,
+  type ForkLatest,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
@@ -261,6 +269,7 @@ interface ComposerSendInput {
   readonly keepFullHistory: boolean;
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
+  readonly onForkLatest: ForkLatest | undefined;
   readonly resumeCompactionTokens: number | null;
   readonly needsLoadBalancing: boolean;
   readonly loadBalancing: DraftEnvironmentRouting["loadBalancing"];
@@ -350,6 +359,7 @@ export function useComposerSend(input: ComposerSendInput) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable,
+    onForkLatest,
     resumeCompactionTokens,
     needsLoadBalancing,
     loadBalancing,
@@ -439,8 +449,41 @@ export function useComposerSend(input: ComposerSendInput) {
   ) => {
     e?.preventDefault();
     let promptAtSend = quickText ?? detachedOverride?.prompt ?? promptRef.current;
-    let sendCtx = detachedOverride?.sendContext ?? composerRef.current?.getSendContext();
     const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
+    const fork =
+      quickText === undefined &&
+      !queuedRunEdit.isEditing &&
+      !activePendingUserInput &&
+      pendingApprovals.length === 0 &&
+      isForkComposerCommand(promptAtSend);
+    if (
+      fork &&
+      !directAnnotation &&
+      !draftHasNonPromptContent(composerDraftTarget) &&
+      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0
+    ) {
+      const clearCommand = () => {
+        if (
+          promptRef.current !== promptAtSend ||
+          draftHasNonPromptContent(composerDraftTarget) ||
+          countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0
+        )
+          return false;
+        setComposerDraftPrompt(composerDraftTarget, "");
+        if (isCurrentRouteThread()) {
+          promptRef.current = "";
+          composerRef.current?.resetCursorState();
+        }
+        return true;
+      };
+      if (!isCurrentRouteThread() || !onForkLatest) {
+        toastManager.add({ type: "info", title: m(FORK_UNAVAILABLE) });
+        return;
+      }
+      await onForkLatest(clearCommand);
+      return;
+    }
+    let sendCtx = detachedOverride?.sendContext ?? composerRef.current?.getSendContext();
     const quickReplyBlocked = () =>
       !activeThread ||
       !isCurrentRouteThread() ||
