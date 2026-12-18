@@ -34,12 +34,15 @@ export interface StoryProviderConfig {
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
   /** Reports a provider thread busy while its projected background roster is non-empty. */
   readonly reportsBackgroundWork?: boolean;
+  /** Sessions offer background compaction; the stub never expects it to be called. */
+  readonly prepareCompaction?: true;
 }
 
 /** The latest turn a thread started; `Story.emit` sends provider events into its session. */
@@ -186,9 +189,13 @@ export const make = (input: {
           updatedAt: now,
           lastError: null,
         },
+        prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
+          : {}),
+        ...(input.config.prepareCompaction === true
+          ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
           : {}),
         events: Stream.fromQueue(events),
         ...(input.config.reportsBackgroundWork

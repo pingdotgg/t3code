@@ -7,6 +7,13 @@ import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 describe("Spec: Delegated Completion Delivery", () => {
   const story = Story.make({ name: "delegated-completion" });
 
+  const referenceStory = Story.make({
+    name: "delegated-references",
+    providers: { codex: { prefersMessageReferences: true } },
+  });
+
+  const taskReference = /^.*task_status .*"taskId":"node:delegated-task:[^"]+"}$/;
+
   it.effect("delivers a project helper's result to the originating bot chat", () => {
     const parent = Thread.ref("bot-owner");
     const child = Thread.ref("project-helper");
@@ -68,7 +75,7 @@ describe("Spec: Delegated Completion Delivery", () => {
     () => {
       const parent = Thread.ref("wake-parent");
       const child = Thread.ref("wake-child");
-      return story(
+      return referenceStory(
         Story.runningTurn(parent, "delegate a review"),
         Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
         Story.turnStarts(child, /review diff/),
@@ -80,7 +87,7 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.emit(Provider.assistantMessage(child, "FOUND_BUG_42")),
         Story.emit(Provider.turnCompleted(child)),
 
-        Story.turnStarts(parent, /FOUND_BUG_42/),
+        Story.turnStarts(parent, taskReference),
         Story.emit(Provider.turnCompleted(parent)),
 
         Story.runs(parent, ["completed", "completed"]),
@@ -88,6 +95,7 @@ describe("Spec: Delegated Completion Delivery", () => {
           const task = p.subagents[0];
           assert.isDefined(task);
           assert.equal(task.status, "completed");
+          assert.equal(task.result, "FOUND_BUG_42");
           assert.equal(task.completionDelivery?.state, "delivered");
         }),
       );
@@ -100,7 +108,7 @@ describe("Spec: Delegated Completion Delivery", () => {
       const parent = Thread.ref("batch-parent");
       const first = Thread.ref("batch-first");
       const second = Thread.ref("batch-second");
-      return story(
+      return referenceStory(
         Story.runningTurn(parent, "spawn two workers"),
         Story.when(Thread.delegate(parent, "worker one", { as: first, completionWake: "always" })),
         Story.turnStarts(first, /worker one/),
@@ -111,7 +119,7 @@ describe("Spec: Delegated Completion Delivery", () => {
         // First child finishes while parent is running; provider declines live steer -> queues wake.
         Story.emit(Provider.assistantMessage(first, "RESULT_ONE")),
         Story.emit(Provider.turnCompleted(first)),
-        Story.call(Provider.steerTurn, { threadId: parent }),
+        Story.call(Provider.steerTurn, { threadId: parent, text: taskReference }),
         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
 
         // Second child finishes while wake is queued -> batched into the same queued wake.
@@ -775,6 +783,51 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.turnCompleted(parent)),
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[0]?.status, "interrupted");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "stopping a usage-limited delegated child with a queued agent follow-up settles the parent task",
+    () => {
+      const parent = Thread.ref("stop-limit-agent-parent");
+      const child = Thread.ref("stop-limit-agent-child");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(Thread.delegate(parent, "Do the work", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // An agent follow-up (no delegatedTaskId) is queued while the child hits its usage limit.
+        Story.when(
+          Thread.queue(child, "Check one more case", {
+            createdBy: "agent",
+            creationSource: "mcp",
+          }),
+        ),
+        Story.emit(
+          Provider.turnFailed(child, {
+            message: "Usage limit reached",
+            class: "usage_limit",
+            code: "usage_limit",
+            resetInMs: 60 * 60_000,
+          }),
+        ),
+        Story.runs(child, ["failed", "queued"]),
+
+        // Stopping the child holds the queued agent run, so the parent must receive the failure.
+        Story.when(Thread.stop(child)),
+        Story.runs(child, ["failed", "queued:held"]),
+        Story.turnStarts(parent),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.status, "failed");
+          assert.isTrue(
+            p.messages.some((message) => message.delegatedCompletion?.taskIds.includes(task.id)),
+          );
         }),
       );
     },
