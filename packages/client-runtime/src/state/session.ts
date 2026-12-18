@@ -1,104 +1,104 @@
 import { pipe } from "effect/Function";
-import type { AuthSessionState, EnvironmentId, ServerConfig } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+import {
+  type AuthEnvironmentScope,
+  AuthSessionState,
+  EnvironmentAuthInvalidError,
+  type EnvironmentId,
+  EnvironmentOperationForbiddenError,
+  EnvironmentScopeRequiredError,
+  type ServerConfig,
+  sessionGrantsScope,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpClient } from "effect/http";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import * as EnvironmentRegistry from "../connection/registry.ts";
+import type * as EnvironmentRegistry from "../connection/registry.ts";
 import type { PreparedConnection } from "../connection/model.ts";
-import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import * as ManagedRelay from "../relay/managedRelay.ts";
-import type { RemoteEnvironmentRequestError } from "../rpc/http.ts";
+import {
+  RemoteEnvironmentAuthFetchError,
+  RemoteEnvironmentAuthUndeclaredStatusError,
+} from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { safeErrorLogAttributes } from "../errors/safeLog.ts";
-import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
-import { followStreamInEnvironment } from "./environmentStreams.ts";
+import {
+  EnvironmentSessions,
+  initialConfigChanges,
+  loadEnvironmentSessionState,
+  preparedConnectionChanges,
+  transportSessionChanges,
+} from "./environmentSessions.ts";
 
-/** @public Required to name the error in consumers' inferred session results. */
-export class SessionHttpClientUnavailable extends Schema.TaggedError<SessionHttpClientUnavailable>()(
-  "SessionHttpClientUnavailable",
-  {},
-) {}
+export {
+  fetchEnvironmentSessionState,
+  loadEnvironmentSessionState,
+  SessionHttpClientUnavailable,
+} from "./environmentSessions.ts";
+export * as EnvironmentSessions from "./environmentSessions.ts";
 
-function initialConfigOption<E>(
-  initialConfig: Effect.Effect<ServerConfig, E>,
-): Effect.Effect<Option.Option<ServerConfig>> {
-  return initialConfig.pipe(
-    Effect.asSome,
-    Effect.catch((error) =>
-      Effect.logWarning("Could not load the initial environment configuration.").pipe(
-        Effect.annotateLogs({ ...safeErrorLogAttributes(error) }),
-        Effect.as(Option.none<ServerConfig>()),
-      ),
-    ),
-  );
-}
-
-const DEFAULT_SESSION_STATE_TIMEOUT_MS = 6_000;
-const MAX_SESSION_STATE_TIMEOUT_MS = 60_000;
 const SESSION_STATE_RETRY_BASE_MS = 2_000;
 const SESSION_STATE_RETRY_MAX_MS = 60_000;
 
-export const fetchEnvironmentSessionState = Effect.fn(
-  "clientRuntime.state.fetchEnvironmentSessionState",
-)(function* (input: {
-  readonly prepared: PreparedConnection;
-  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
-  readonly remoteAuthorization?: Option.Option<
-    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
-  >;
-  readonly timeoutMs?: number;
-}) {
-  const request = (
-    timeoutMs: number,
-  ): Effect.Effect<AuthSessionState, RemoteEnvironmentRequestError, HttpClient.HttpClient> =>
-    executeAuthenticatedEnvironmentHttpRequest({
-      ...input,
-      group: "auth",
-      method: "GET",
-      url: (urls) => urls.session(),
-      timeoutMs,
-      request: ({ client, headers }) => client.session({ headers }),
-      // This endpoint returns 200 with authenticated:false for expired credentials.
-      isUnauthorizedResponse: (response) => !response.authenticated,
-    }).pipe(
-      // A timeout says nothing about grants; failing would show a busy host as read-only.
-      Effect.catchTags({
-        RemoteEnvironmentAuthTimeoutError: (error) => {
-          const nextTimeoutMs = Math.min(timeoutMs * 2, MAX_SESSION_STATE_TIMEOUT_MS);
-          return nextTimeoutMs > timeoutMs ? request(nextTimeoutMs) : Effect.fail(error);
-        },
-      }),
-    );
-  return yield* request(input.timeoutMs ?? DEFAULT_SESSION_STATE_TIMEOUT_MS);
-});
+/**
+ * How long a failed session state read waits before asking again, after `failures` failures in
+ * a row on one connection: doubling from 2 seconds, at most a minute.
+ */
+export const sessionStateRetryDelayMs = (failures: number) =>
+  Math.min(SESSION_STATE_RETRY_BASE_MS * 2 ** failures, SESSION_STATE_RETRY_MAX_MS);
+
+const isSessionRejectionError = Schema.is(
+  Schema.Union([
+    EnvironmentAuthInvalidError,
+    EnvironmentScopeRequiredError,
+    EnvironmentOperationForbiddenError,
+  ]),
+);
+const isSessionResponse = Schema.is(AuthSessionState);
+const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
+const isAuthFetchError = Schema.is(RemoteEnvironmentAuthFetchError);
+
+/**
+ * True only when the host said no: its session lacks the scope, or it rejected the credential.
+ * A lookup that is still pending or failed on the network is not a denial.
+ */
+export function sessionDeniesScope(
+  result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
+  scope: AuthEnvironmentScope,
+): boolean {
+  if (result._tag === "Success") return !sessionGrantsScope(result.value, scope);
+  return result._tag === "Failure" && isSessionRejection(result.cause);
+}
+
+function isSessionRejection(cause: Cause.Cause<unknown>): boolean {
+  const error = Option.getOrNull(Cause.findErrorOption(cause));
+  if (isUndeclaredStatusError(error)) {
+    return error.status === 401 || error.status === 403;
+  }
+  // A twice-rejected relay credential arrives wrapping the `authenticated: false` response.
+  if (isAuthFetchError(error)) return isSessionResponse(error.cause);
+  return isSessionRejectionError(error);
+}
+
+const sharedOrDirectSessionStream = <A>(
+  select: (sessions: EnvironmentSessions["Service"]) => Stream.Stream<A>,
+  fallback: Stream.Stream<A, never, EnvironmentRegistry.EnvironmentRegistry>,
+) =>
+  Stream.unwrap(
+    Effect.serviceOption(EnvironmentSessions).pipe(
+      Effect.map(Option.match({ onNone: () => fallback, onSome: select })),
+    ),
+  );
 
 function makeEnvironmentSessionAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
 ) {
   const initialConfigAtom = Atom.family((environmentId: EnvironmentId) =>
     runtime.atom(
-      followStreamInEnvironment(
-        environmentId,
-        Stream.unwrap(
-          EnvironmentSupervisor.EnvironmentSupervisor.pipe(
-            Effect.map((supervisor) =>
-              SubscriptionRef.changes(supervisor.session).pipe(
-                Stream.mapEffect(
-                  Option.match({
-                    onNone: () => Effect.succeed(Option.none<ServerConfig>()),
-                    onSome: (session) => initialConfigOption(session.initialConfig),
-                  }),
-                ),
-              ),
-            ),
-          ),
-        ),
+      sharedOrDirectSessionStream(
+        (sessions) => sessions.initialConfig(environmentId),
+        initialConfigChanges(environmentId),
       ),
       { initialValue: Option.none() },
     ),
@@ -120,15 +120,13 @@ function makeEnvironmentSessionAtoms<R, E>(
 
   const preparedConnectionAtom = Atom.family((environmentId: EnvironmentId) =>
     runtime.atom(
-      followStreamInEnvironment(
-        environmentId,
-        Stream.unwrap(
-          EnvironmentSupervisor.EnvironmentSupervisor.pipe(
-            Effect.map((supervisor) => SubscriptionRef.changes(supervisor.prepared)),
-          ),
-        ),
+      sharedOrDirectSessionStream(
+        (sessions) => sessions.preparedConnection(environmentId),
+        preparedConnectionChanges(environmentId),
       ),
-      { initialValue: Option.none<PreparedConnection>() },
+      {
+        initialValue: Option.none<PreparedConnection>(),
+      },
     ),
   );
 
@@ -142,13 +140,9 @@ function makeEnvironmentSessionAtoms<R, E>(
 
   const transportSessionAtom = Atom.family((environmentId: EnvironmentId) =>
     runtime.atom(
-      followStreamInEnvironment(
-        environmentId,
-        Stream.unwrap(
-          EnvironmentSupervisor.EnvironmentSupervisor.pipe(
-            Effect.map((supervisor) => SubscriptionRef.changes(supervisor.session)),
-          ),
-        ),
+      sharedOrDirectSessionStream(
+        (sessions) => sessions.transportSession(environmentId),
+        transportSessionChanges(environmentId),
       ),
       { initialValue: Option.none() },
     ),
@@ -172,29 +166,14 @@ function makeEnvironmentSessionAtoms<R, E>(
           backoffConnection = connection.value;
           consecutiveFailures = 0;
         }
-        return Effect.gen(function* () {
-          const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-          const remoteAuthorization = yield* Effect.serviceOption(
-            RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
-          );
-          const client = yield* Effect.serviceOption(HttpClient.HttpClient);
-          if (Option.isNone(client)) return yield* new SessionHttpClientUnavailable();
-          return yield* fetchEnvironmentSessionState({
-            prepared,
-            signer,
-            remoteAuthorization,
-          }).pipe(Effect.provideService(HttpClient.HttpClient, client.value));
-        }).pipe(
+        return loadEnvironmentSessionState(prepared).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
               consecutiveFailures = 0;
             }),
           ),
           Effect.tapError(() => {
-            const delayMs = Math.min(
-              SESSION_STATE_RETRY_BASE_MS * 2 ** consecutiveFailures,
-              SESSION_STATE_RETRY_MAX_MS,
-            );
+            const delayMs = sessionStateRetryDelayMs(consecutiveFailures);
             consecutiveFailures += 1;
             return Effect.sleep(delayMs).pipe(
               Effect.andThen(Effect.sync(() => get.refreshSelf())),
@@ -224,6 +203,7 @@ function makeEnvironmentSessionAtoms<R, E>(
     preparedConnectionValueAtom,
     sessionStateAtom,
     sessionStateValueAtom,
+    transportSessionAtom,
   };
 }
 

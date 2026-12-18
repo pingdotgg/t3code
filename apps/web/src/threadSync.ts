@@ -1,27 +1,18 @@
-import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
+import type { ThreadSyncPhase } from "@t3tools/client-runtime/state/threads";
+import { mSource, msg } from "gt-react";
 
-export type ThreadSyncPhase = "loading" | "syncing";
+import type { MessageResolver } from "./i18n/messages";
 
-export function resolveThreadSyncPhase(input: {
-  readonly detailExists: boolean;
-  readonly shellExists: boolean;
-  readonly status: EnvironmentThreadStatus;
-}): ThreadSyncPhase | null {
-  if (!input.shellExists) {
-    return null;
+export function threadSyncLabel(
+  phase: ThreadSyncPhase,
+  resolve: MessageResolver = mSource,
+): string {
+  switch (phase) {
+    case "loading":
+      return resolve(msg("Loading messages..."));
+    case "syncing":
+      return resolve(msg("Syncing messages..."));
+    case "failed":
+      return resolve(msg("Could not sync messages"));
   }
-
-  switch (input.status) {
-    case "empty":
-    case "cached":
-    case "synchronizing":
-      return input.detailExists ? "syncing" : "loading";
-    case "deleted":
-    case "live":
-      return null;
-  }
-}
-
-export function threadSyncLabel(phase: ThreadSyncPhase): string {
-  return phase === "loading" ? "Loading messages..." : "Syncing messages...";
 }
