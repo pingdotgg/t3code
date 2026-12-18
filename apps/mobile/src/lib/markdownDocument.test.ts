@@ -2,6 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import { markdownForNativeRendering } from "./markdownDocument";
+import {
+  type EnrichedMarkdownAstNode,
+  parseEnrichedMarkdown,
+} from "./parseEnrichedMarkdown.test-support";
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
 
@@ -23,6 +27,21 @@ describe("bare URLs next to CJK text", () => {
     "are left alone when md4c already decides them: %s",
     (markdown) => {
       expect(render(markdown)).toBe(markdown);
+    },
+  );
+});
+
+describe("bare URLs with a double hyphen in the host", () => {
+  const links = (node: EnrichedMarkdownAstNode): string[] => [
+    ...(node.type === "Link" && node.attributes?.url ? [node.attributes.url] : []),
+    ...(node.children ?? []).flatMap(links),
+  ];
+
+  it.each(["https://demo--app.labs.example.xyz", "https://a--b.com"])(
+    "are linked by the native renderer: %s",
+    async (url) => {
+      const ast = await parseEnrichedMarkdown(render(`The demo at ${url} still runs.`));
+      expect(links(ast)).toEqual([url]);
     },
   );
 });
