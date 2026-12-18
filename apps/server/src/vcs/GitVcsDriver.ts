@@ -625,6 +625,8 @@ export class GitVcsDriver extends Context.Service<
 
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
+// Indexes are hashed on the event loop; larger ones go to Git instead.
+const IN_PROCESS_INDEX_MAX_BYTES = 16 * 1024 * 1024;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
 const CHECKPOINT_PREPARATION_TIMEOUT_MS = 5 * 60_000;
@@ -1308,6 +1310,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return target === undefined ? null : path.join(path.resolve(cwd, target), "index");
   });
 
+  // Null when the index is too large or in a format only Git reads.
+  const readIndexFlags = Effect.fnUntraced(
+    function* (indexPath: string) {
+      const { size } = yield* fileSystem.stat(indexPath);
+      if (size > IN_PROCESS_INDEX_MAX_BYTES) return null;
+      return indexHasFlaggedEntries(yield* fileSystem.readFile(indexPath));
+    },
+    (effect) => effect.pipe(Effect.orElseSucceed(() => null)),
+  );
+
   // Status hides edits to assume-unchanged and skip-worktree entries; a capture reads them.
   const hasFlaggedIndexEntries = Effect.fn("GitVcsDriver.hasFlaggedIndexEntries")(function* (
     cwd: string,
@@ -1315,13 +1327,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const indexPath = yield* resolveDirectIndexPath(cwd);
     const indexKey = indexPath === null ? null : yield* captureIndexes.checksum(indexPath);
     if (indexKey !== null && unflaggedIndexes.get(cwd) === indexKey) return false;
-    const directFlagged =
-      indexPath === null
-        ? null
-        : yield* fileSystem.readFile(indexPath).pipe(
-            Effect.map(indexHasFlaggedEntries),
-            Effect.orElseSucceed(() => null),
-          );
+    const directFlagged = indexPath === null ? null : yield* readIndexFlags(indexPath);
     const flagged = directFlagged ?? (yield* scanIndexFlags(cwd));
     if (flagged) unflaggedIndexes.delete(cwd);
     else if (indexKey !== null) unflaggedIndexes.set(cwd, indexKey);
@@ -1402,7 +1408,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
   // One bounded, disposable index per server. Only its HEAD entries and stat cache are reusable.
   // A composer can disappear or submit immediately, so captures never wait for this work.
-  const maxPreparedBytes = 16 * 1024 * 1024;
   let prepared:
     | {
         cwd: string;
@@ -1423,7 +1428,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       if (!head || !indexPath || prefix !== "") return;
       const source = yield* fileSystem.open(indexPath, { flag: "r" });
       const { size, mtime } = yield* source.stat;
-      if (size < 44n || size > maxPreparedBytes || Option.isNone(mtime)) return;
+      if (size < 44n || size > IN_PROCESS_INDEX_MAX_BYTES || Option.isNone(mtime)) return;
       const indexTime = Math.floor((mtime.value.getTime() - 1) / 1000);
       if (indexTime <= 0) return;
       const config = yield* readCaptureConfig(cwd, prepareOperation);
@@ -1477,7 +1482,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         args: [...args, "read-tree", "--reset", head],
         env,
       });
-      if ((yield* fileSystem.stat(scratch)).size > maxPreparedBytes) return;
+      if ((yield* fileSystem.stat(scratch)).size > IN_PROCESS_INDEX_MAX_BYTES) return;
       const bytes = yield* fileSystem.readFile(scratch);
       const directFlagged = indexHasFlaggedEntries(bytes);
       if (directFlagged === true) return;
@@ -1738,13 +1743,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             });
             // read-tree can rewrite the index, so restore its racy timestamp afterward.
             yield* fileSystem.utimes(tempIndexPath, indexTime, indexTime);
-            if (!sparseCheckout) {
-              const directFlagged = yield* fileSystem.readFile(tempIndexPath).pipe(
-                Effect.map(indexHasFlaggedEntries),
-                Effect.orElseSucceed(() => null),
-              );
-              if (directFlagged === false) return true;
-            }
+            if (!sparseCheckout && (yield* readIndexFlags(tempIndexPath)) === false) return true;
             // Manually flagged entries hide edits from add -A, so they are re-added below
             // with no stat cache. Every other entry keeps its stat data and is not rehashed.
             let fallback = false;

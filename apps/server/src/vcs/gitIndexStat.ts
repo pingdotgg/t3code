@@ -42,6 +42,22 @@ const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
  * conflicts, sparse entries, split indexes and fsmonitor data, returns null so callers use Git.
  */
 export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
+  const scan = scanIndex(bytes, true);
+  return scan === null || scan.flagged ? null : { bytes, entries: scan.entries };
+}
+
+/**
+ * Whether a SHA-1 v2/v3 index has an assume-unchanged or skip-worktree entry, read without
+ * `git ls-files -v`. Null for an index `parseIndex` would also refuse, so callers ask Git.
+ */
+export function indexHasFlaggedEntries(bytes: Uint8Array): boolean | null {
+  return scanIndex(bytes, false)?.flagged ?? null;
+}
+
+function scanIndex(
+  bytes: Uint8Array,
+  withPaths: boolean,
+): (ParsedIndex & { readonly flagged: boolean }) | null {
   if (bytes.length < 12 + SHA1_BYTES) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (decoder.decode(bytes.subarray(0, 4)) !== "DIRC") return null;
@@ -54,53 +70,8 @@ export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
 
   const count = view.getUint32(8);
   const entries: Array<{ offset: number; path: string }> = [];
-  let offset = 12;
-  for (let index = 0; index < count; index++) {
-    if (offset + ENTRY_FIXED_BYTES > bytes.length - SHA1_BYTES) return null;
-    const flags = view.getUint16(offset + 60);
-    if (flags & (FLAG_ASSUME_VALID | FLAG_STAGE)) return null;
-    let nameStart = offset + ENTRY_FIXED_BYTES;
-    if (flags & FLAG_EXTENDED) {
-      if (version < 3 || view.getUint16(nameStart) & EXTENDED_SKIP_WORKTREE) return null;
-      nameStart += 2;
-    }
-    const nameLength = flags & FLAG_NAME_LENGTH;
-    const nameEnd =
-      nameLength < FLAG_NAME_LENGTH ? nameStart + nameLength : bytes.indexOf(0, nameStart);
-    if (nameEnd < 0 || bytes[nameEnd] !== 0) return null;
-    entries.push({ offset, path: decoder.decode(bytes.subarray(nameStart, nameEnd)) });
-    // Entries are NUL-padded to a multiple of eight bytes, with at least one NUL.
-    offset += (nameEnd - offset + 8) & ~7;
-  }
-
-  // Extensions follow the entries as a 4-byte signature and a 4-byte length.
-  while (offset < bytes.length - SHA1_BYTES) {
-    if (offset + 8 > bytes.length - SHA1_BYTES) return null;
-    if (UNSAFE_EXTENSIONS.has(decoder.decode(bytes.subarray(offset, offset + 4)))) return null;
-    offset += 8 + view.getUint32(offset + 4);
-  }
-  return offset === bytes.length - SHA1_BYTES ? { bytes, entries } : null;
-}
-
-/**
- * Checks whether a SHA-1 v2/v3 index has any `assume-unchanged` or `skip-worktree` entries
- * without spawning `git ls-files -v`. Returns `null` on unsupported index versions, conflicts,
- * or unsafe extensions (`link`, `FSMN`, `sdir`, `UNTR`) so callers fall back to Git.
- */
-export function indexHasFlaggedEntries(bytes: Uint8Array): boolean | null {
-  if (bytes.length < 12 + SHA1_BYTES) return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (decoder.decode(bytes.subarray(0, 4)) !== "DIRC") return null;
-  const version = view.getUint32(4);
-  if (version !== 2 && version !== 3) return null;
-  const expected = NodeCrypto.createHash("sha1")
-    .update(bytes.subarray(0, bytes.length - SHA1_BYTES))
-    .digest();
-  if (!expected.equals(bytes.subarray(bytes.length - SHA1_BYTES))) return null;
-
-  const count = view.getUint32(8);
-  let offset = 12;
   let flagged = false;
+  let offset = 12;
   for (let index = 0; index < count; index++) {
     if (offset + ENTRY_FIXED_BYTES > bytes.length - SHA1_BYTES) return null;
     const flags = view.getUint16(offset + 60);
@@ -116,15 +87,19 @@ export function indexHasFlaggedEntries(bytes: Uint8Array): boolean | null {
     const nameEnd =
       nameLength < FLAG_NAME_LENGTH ? nameStart + nameLength : bytes.indexOf(0, nameStart);
     if (nameEnd < 0 || nameEnd >= bytes.length - SHA1_BYTES || bytes[nameEnd] !== 0) return null;
+    if (withPaths)
+      entries.push({ offset, path: decoder.decode(bytes.subarray(nameStart, nameEnd)) });
+    // Entries are NUL-padded to a multiple of eight bytes, with at least one NUL.
     offset += (nameEnd - offset + 8) & ~7;
   }
 
+  // Extensions follow the entries as a 4-byte signature and a 4-byte length.
   while (offset < bytes.length - SHA1_BYTES) {
     if (offset + 8 > bytes.length - SHA1_BYTES) return null;
     if (UNSAFE_EXTENSIONS.has(decoder.decode(bytes.subarray(offset, offset + 4)))) return null;
     offset += 8 + view.getUint32(offset + 4);
   }
-  return offset === bytes.length - SHA1_BYTES ? flagged : null;
+  return offset === bytes.length - SHA1_BYTES ? { bytes, entries, flagged } : null;
 }
 
 function kindForMode(mode: number): IndexEntryStat["kind"] {
