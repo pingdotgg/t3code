@@ -301,6 +301,15 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["#0  0x0000555555555135 in f (p=0x0) at my app/main.c:3", "my app/main.c:3", 39],
+    ["#1  0x0000555555555147 in main () at /work/my app/main.c:6", "/work/my app/main.c:6", 37],
+  ])("opens the spaced source path of the gdb frame %j at its line", (line, text, start) => {
+    expect(extractTerminalLinks(line, "/work")).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
     ["==12==    at 0x4018D5: g (w.c:2)", "w.c:2", 26],
     ["==12==    by 0x4018FA: main (w.c:3)", "w.c:3", 29],
     ["==12==    at 0x401136: Shape::area() const (shape.cpp:14)", "shape.cpp:14", 44],
