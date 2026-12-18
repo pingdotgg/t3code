@@ -588,12 +588,7 @@ private constructor(
       append(statusTitle ?: "").append('|').append(statusProgress).append('|')
       append(leadingTitleBrand).append('|').append(leadingTitle ?: "").append('|')
       append(leadingSubtitle ?: "").append('|')
-      titleMenu.forEach {
-        append(it.id).append(':').append(it.title).append(':').append(it.group).append(':')
-        append(it.subtitle ?: "").append(':').append(it.systemImage ?: "").append(':')
-        append(it.on).append(':').append(it.destructive == true).append(':')
-        append(it.disabled == true).append(':').append(it.keepsMenuOpen == true).append(',')
-      }
+      titleMenu.forEach { append(it.id).append(':').append(it.on).append(',') }
     }
     if (titleSig != lastTitleSignature) {
       lastTitleSignature = titleSig
@@ -816,5 +811,33 @@ private constructor(
       val view = NitroViewGroup(AndroidHost.context)
       return HybridNavigationBarItems(ViewState(view))
     }
+  }
+}
+
+private fun parseCssColor(raw: String?): Int? {
+  if (raw.isNullOrBlank()) return null
+  val text = raw.trim()
+  return try {
+    when {
+      text.length == 9 && text.startsWith("#") ->
+        Color.parseColor("#${text.substring(7, 9)}${text.substring(1, 7)}")
+      text.length == 4 && text.startsWith("#") ->
+        Color.parseColor("#${text[1]}${text[1]}${text[2]}${text[2]}${text[3]}${text[3]}")
+      text.startsWith("#") -> Color.parseColor(text)
+      text.startsWith("rgb", ignoreCase = true) -> {
+        val inner = text.substringAfter("(").substringBefore(")").split(",")
+        if (inner.size < 3) null
+        else {
+          val r = inner[0].trim().toDouble().toInt().coerceIn(0, 255)
+          val g = inner[1].trim().toDouble().toInt().coerceIn(0, 255)
+          val b = inner[2].trim().toDouble().toInt().coerceIn(0, 255)
+          val a = if (inner.size >= 4) (inner[3].trim().toDouble() * 255.0).toInt().coerceIn(0, 255) else 255
+          Color.argb(a, r, g, b)
+        }
+      }
+      else -> Color.parseColor(text)
+    }
+  } catch (_: Throwable) {
+    null
   }
 }

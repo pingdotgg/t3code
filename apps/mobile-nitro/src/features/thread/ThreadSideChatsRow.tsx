@@ -19,13 +19,12 @@ import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
  */
 export function ThreadSideChatsRow(props: {
   readonly sideChats: ReadonlyArray<EnvironmentThreadShell>;
-  readonly canOperate: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
-  const { sideChats, canOperate } = props;
+  const { sideChats } = props;
   if (sideChats.length === 0) return null;
 
   return (
@@ -61,20 +60,16 @@ export function ThreadSideChatsRow(props: {
             return (
               <ContextMenu
                 key={sideChat.id}
-                items={
-                  canOperate
-                    ? [
-                        {
-                          id: "delete",
-                          title: m(msg("Delete side chat")),
-                          systemImage: "trash",
-                          destructive: true,
-                        },
-                      ]
-                    : []
-                }
+                items={[
+                  {
+                    id: "delete",
+                    title: m(msg("Delete side chat")),
+                    systemImage: "trash",
+                    destructive: true,
+                  },
+                ]}
                 onSelect={(id) => {
-                  if (id === "delete" && canOperate) void confirmDeleteThread(sideChat);
+                  if (id === "delete") void confirmDeleteThread(sideChat);
                 }}
               >
                 <Pressable

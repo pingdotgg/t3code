@@ -1,6 +1,5 @@
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { T, useGT } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 
@@ -8,22 +7,17 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
-import { useEnvironmentScope } from "../../state/session";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 /**
  * The thread's side chats. Each opens as a normal thread, so its approvals and questions can be
- * answered from the phone; a long press deletes one when the user can operate the environment.
+ * answered from the phone; a long press deletes one.
  */
 export function ThreadSideChatsRow(props: {
   readonly sideChats: ReadonlyArray<EnvironmentThreadShell>;
 }) {
   const { sideChats } = props;
-  const canDeleteSideChat = useEnvironmentScope(
-    sideChats[0]?.environmentId ?? null,
-    AuthOrchestrationOperateScope,
-  );
   const openLinkedThread = useOpenLinkedThread();
   const { confirmDeleteThread } = useThreadListActions();
   const gt = useGT();
@@ -42,57 +36,6 @@ export function ThreadSideChatsRow(props: {
         <View className="flex-row gap-1 pr-4">
           {sideChats.map((sideChat) => {
             const needs = resolveThreadRequest(sideChat);
-            const pillProps = {
-              accessibilityRole: "button" as const,
-              accessibilityLabel:
-                needs === null
-                  ? gt`Open side chat ${{ title: sideChat.title }}`
-                  : needs === "approval"
-                    ? gt`Open side chat ${{ title: sideChat.title }}, needs approval`
-                    : gt`Open side chat ${{ title: sideChat.title }}, needs input`,
-              className:
-                "max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1",
-              ...(canDeleteSideChat
-                ? {
-                    accessibilityActions: [{ name: "delete", label: gt`Delete side chat` }],
-                    onAccessibilityAction: (event: {
-                      readonly nativeEvent: { readonly actionName: string };
-                    }) => {
-                      if (event.nativeEvent.actionName === "delete") {
-                        confirmDeleteThread(sideChat);
-                      }
-                    },
-                  }
-                : {}),
-              onPress: () => {
-                openLinkedThread({
-                  environmentId: sideChat.environmentId,
-                  threadId: sideChat.id,
-                });
-              },
-            };
-            const pillContent = (
-              <>
-                {needs === null ? null : (
-                  <View
-                    className={cn(
-                      "h-1.5 w-1.5 shrink-0 rounded-full",
-                      needs === "approval" ? "bg-warning-foreground" : "bg-adaptive-indigo-600-300",
-                    )}
-                  />
-                )}
-                <Text className="shrink text-xs text-foreground" numberOfLines={1}>
-                  {sideChat.title}
-                </Text>
-              </>
-            );
-            if (!canDeleteSideChat) {
-              return (
-                <Pressable key={sideChat.id} {...pillProps}>
-                  {pillContent}
-                </Pressable>
-              );
-            }
             return (
               <Menu
                 key={sideChat.id}
@@ -110,7 +53,41 @@ export function ThreadSideChatsRow(props: {
                   if (nativeEvent.event === "delete") confirmDeleteThread(sideChat);
                 }}
               >
-                <Pressable {...pillProps}>{pillContent}</Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    needs === null
+                      ? gt`Open side chat ${{ title: sideChat.title }}`
+                      : needs === "approval"
+                        ? gt`Open side chat ${{ title: sideChat.title }}, needs approval`
+                        : gt`Open side chat ${{ title: sideChat.title }}, needs input`
+                  }
+                  accessibilityActions={[{ name: "delete", label: gt`Delete side chat` }]}
+                  onAccessibilityAction={({ nativeEvent }) => {
+                    if (nativeEvent.actionName === "delete") confirmDeleteThread(sideChat);
+                  }}
+                  className="max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1"
+                  onPress={() => {
+                    openLinkedThread({
+                      environmentId: sideChat.environmentId,
+                      threadId: sideChat.id,
+                    });
+                  }}
+                >
+                  {needs === null ? null : (
+                    <View
+                      className={cn(
+                        "h-1.5 w-1.5 shrink-0 rounded-full",
+                        needs === "approval"
+                          ? "bg-warning-foreground"
+                          : "bg-adaptive-indigo-600-300",
+                      )}
+                    />
+                  )}
+                  <Text className="shrink text-xs text-foreground" numberOfLines={1}>
+                    {sideChat.title}
+                  </Text>
+                </Pressable>
               </Menu>
             );
           })}

@@ -5,18 +5,15 @@ import {
   sideChatStatusLabel,
   type ThreadListStatusInput,
 } from "@t3tools/client-runtime/state/thread-status";
-import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import type { NavigationAction, NavigationFilter } from "app-t3uikit";
+import type { ThreadId } from "@t3tools/contracts";
+import type { NavigationAction } from "app-t3uikit";
 import { mSource, type M } from "gt-i18n";
 
 import type { DetailRoutes } from "../../routes.ts";
 import type { HeaderMenu } from "../../ui/navigationBar.logic.ts";
-import { type StackRoute, isThreadRoute } from "./messageLinks.ts";
 import type { ThreadInspectorPreviewTarget } from "./threadInspectorContext.ts";
 
 export const SIDE_CHATS_CONTROL_ID = "side-chats";
-export const DELETE_SIDE_CHAT_TITLE_MENU_ID = "delete-side-chat";
 
 export type SideChatControlThread = Pick<EnvironmentThreadShell, "id" | "environmentId" | "title"> &
   ThreadListStatusInput;
@@ -140,89 +137,4 @@ export function threadHeaderTrailingButtonCount(input: {
   return (
     input.headerActionCount + 1 + Number(input.hasTerminalMenu) + Number(input.hasSideChatsMenu)
   );
-}
-
-export function shouldShowListedThreadTitleMenu(input: {
-  readonly thread: Pick<EnvironmentThreadShell, "lineage"> | null;
-  readonly inspectorPreview: boolean;
-}): boolean {
-  return input.thread !== null && !input.inspectorPreview && input.thread.lineage.sideChat !== true;
-}
-
-export function buildSideChatTitleMenu(input: {
-  readonly thread: Pick<EnvironmentThreadShell, "lineage"> | null;
-  readonly canOperate: boolean;
-  readonly deleteTitle: string;
-  readonly onDelete: () => void;
-}):
-  | {
-      readonly items: ReadonlyArray<NavigationFilter>;
-      readonly onSelect: (id: string) => void;
-    }
-  | undefined {
-  if (input.thread === null || input.thread.lineage.sideChat !== true || !input.canOperate) {
-    return undefined;
-  }
-  return {
-    items: [
-      {
-        id: DELETE_SIDE_CHAT_TITLE_MENU_ID,
-        title: input.deleteTitle,
-        group: "danger",
-        on: false,
-        systemImage: "trash",
-        destructive: true,
-      },
-    ],
-    onSelect: (id: string) => {
-      if (id === DELETE_SIDE_CHAT_TITLE_MENU_ID) input.onDelete();
-    },
-  };
-}
-
-export type DeletedSideChatExit =
-  | { readonly kind: "none" }
-  | { readonly kind: "pop" }
-  | {
-      readonly kind: "replace-parent";
-      readonly parent: ScopedThreadRef;
-    };
-
-export function resolveDeletedSideChatExit(input: {
-  readonly isSideChat: boolean;
-  readonly inspectorPreview: boolean;
-  readonly detailStatus: EnvironmentThreadStatus;
-  readonly environmentId: EnvironmentId;
-  readonly parentThreadId: ThreadId | null;
-  readonly routes: ReadonlyArray<StackRoute>;
-  readonly index: number;
-  readonly canGoBack: boolean;
-}): DeletedSideChatExit {
-  if (!input.isSideChat || input.inspectorPreview || input.detailStatus !== "deleted") {
-    return { kind: "none" };
-  }
-  if (input.parentThreadId !== null) {
-    const parent: ScopedThreadRef = {
-      environmentId: input.environmentId,
-      threadId: input.parentThreadId,
-    };
-    return isThreadRoute(input.routes[input.index - 1], parent)
-      ? { kind: "pop" }
-      : { kind: "replace-parent", parent };
-  }
-  return input.canGoBack ? { kind: "pop" } : { kind: "none" };
-}
-
-export function shouldClearPreviewedSideChat(input: {
-  readonly previewTarget: ThreadInspectorPreviewTarget | null;
-  readonly previewedShell: Pick<EnvironmentThreadShell, "lineage"> | null;
-  readonly hadSideChatShell: boolean;
-  readonly previewedDetailStatus: EnvironmentThreadStatus;
-  readonly parentShellPresent: boolean;
-}): boolean {
-  if (input.previewTarget?.type !== "thread") return false;
-  const isKnownSideChat = input.hadSideChatShell || input.previewedShell?.lineage.sideChat === true;
-  if (!isKnownSideChat) return false;
-  if (input.previewedDetailStatus === "deleted") return true;
-  return input.hadSideChatShell && input.previewedShell === null && input.parentShellPresent;
 }

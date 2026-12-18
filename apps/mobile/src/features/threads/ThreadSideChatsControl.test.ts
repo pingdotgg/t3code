@@ -11,9 +11,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildSideChatsControl,
-  buildSideChatTitleMenuItems,
-  DELETE_SIDE_CHAT_TITLE_MENU_ID,
-  shouldShowListedThreadTitleMenu,
   type SideChatControlItem,
   type SideChatsControlColors,
 } from "./sideChatsControl";
@@ -240,111 +237,5 @@ describe("buildSideChatsControl", () => {
     liveSideChats = [approvalChat, workingChat, idleChat];
     if (second && "onPress" in second) second.onPress();
     expect(opened).toEqual([{ environmentId: ENV_ID, threadId: ThreadId.make("sc-1") }]);
-  });
-});
-
-describe("side chat title menu", () => {
-  const rootLineage = {
-    rootThreadId: ThreadId.make("parent-1"),
-    parentThreadId: null,
-    relationshipToParent: null,
-  } as const;
-  const sideChatLineage = {
-    rootThreadId: ThreadId.make("parent-1"),
-    parentThreadId: ThreadId.make("parent-1"),
-    relationshipToParent: "fork" as const,
-    sideChat: true,
-  } as const;
-  const subagentLineage = {
-    rootThreadId: ThreadId.make("parent-1"),
-    parentThreadId: ThreadId.make("parent-1"),
-    relationshipToParent: "subagent" as const,
-  } as const;
-
-  it("exposes destructive Delete side chat only for side chats when operate scope is granted", () => {
-    let deleteCount = 0;
-    const items = buildSideChatTitleMenuItems({
-      thread: { lineage: sideChatLineage },
-      canOperate: true,
-      onDelete: () => {
-        deleteCount += 1;
-      },
-    });
-
-    expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({
-      id: DELETE_SIDE_CHAT_TITLE_MENU_ID,
-      title: "Delete side chat",
-      icon: "trash",
-      destructive: true,
-    });
-    const first = items[0];
-    if (first && "onPress" in first) first.onPress();
-    expect(deleteCount).toBe(1);
-
-    // Read-only or unknown operate scope must omit the destructive menu item.
-    expect(
-      buildSideChatTitleMenuItems({
-        thread: { lineage: sideChatLineage },
-        canOperate: false,
-        onDelete: () => {
-          deleteCount += 1;
-        },
-      }),
-    ).toEqual([]);
-
-    // Non-side-chat threads and missing threads never get Delete side chat.
-    expect(
-      buildSideChatTitleMenuItems({
-        thread: { lineage: rootLineage },
-        canOperate: true,
-        onDelete: () => {},
-      }),
-    ).toEqual([]);
-    expect(
-      buildSideChatTitleMenuItems({
-        thread: { lineage: subagentLineage },
-        canOperate: true,
-        onDelete: () => {},
-      }),
-    ).toEqual([]);
-    expect(
-      buildSideChatTitleMenuItems({
-        thread: null,
-        canOperate: true,
-        onDelete: () => {},
-      }),
-    ).toEqual([]);
-  });
-
-  it("omits listed-thread title actions for side chats while keeping them for listed threads", () => {
-    expect(
-      shouldShowListedThreadTitleMenu({
-        thread: { lineage: sideChatLineage },
-        denied: false,
-        hasServerConfig: true,
-      }),
-    ).toBe(false);
-    expect(
-      shouldShowListedThreadTitleMenu({
-        thread: { lineage: rootLineage },
-        denied: false,
-        hasServerConfig: true,
-      }),
-    ).toBe(true);
-    expect(
-      shouldShowListedThreadTitleMenu({
-        thread: { lineage: rootLineage },
-        denied: true,
-        hasServerConfig: true,
-      }),
-    ).toBe(false);
-    expect(
-      shouldShowListedThreadTitleMenu({
-        thread: { lineage: rootLineage },
-        denied: false,
-        hasServerConfig: false,
-      }),
-    ).toBe(false);
   });
 });

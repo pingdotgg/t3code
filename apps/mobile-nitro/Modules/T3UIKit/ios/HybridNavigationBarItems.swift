@@ -907,32 +907,11 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
       choices.isEmpty
       ? nil
       : { [weak self] _ in
-        let makeAction: (NavigationFilter) -> UIAction = { choice in
-          var attributes: UIMenuElement.Attributes = []
-          if choice.destructive == true { attributes.insert(.destructive) }
-          if choice.disabled == true { attributes.insert(.disabled) }
-          let image = choice.systemImage.flatMap { $0.isEmpty ? nil : UIImage(systemName: $0) }
-          return UIAction(
-            title: choice.title,
-            subtitle: choice.subtitle,
-            image: image,
-            attributes: attributes,
-            state: choice.on ? .on : .off
-          ) { _ in
-            self?.onTitleMenuSelected?.callAndForget(choice.id)
-          }
-        }
-        var groups: [String] = []
-        for choice in choices where !groups.contains(choice.group) { groups.append(choice.group) }
-        if groups.count <= 1 {
-          return UIMenu(children: choices.map(makeAction))
-        }
-        return UIMenu(
-          children: groups.map { group in
-            UIMenu(
-              title: "",
-              options: .displayInline,
-              children: choices.filter { $0.group == group }.map(makeAction))
+        UIMenu(
+          children: choices.map { choice in
+            UIAction(title: choice.title, state: choice.on ? .on : .off) { _ in
+              self?.onTitleMenuSelected?.callAndForget(choice.id)
+            }
           })
       }
   }
