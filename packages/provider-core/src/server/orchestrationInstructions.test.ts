@@ -178,5 +178,18 @@ describe("T3 device instructions", () => {
     const runtimeBlock = buildRuntimeInstructions({ harness: "acpRegistry", model: "default" });
     assert.equal(stripT3PromptInstructions(`Run tests.\n${runtimeBlock}`), "Run tests.");
     assert.equal(stripT3PromptInstructions(`Run tests.${runtimeBlock}`), "Run tests.");
+    const quotedOpener =
+      "Why does `<runtime_info>In case you're asked: you are running in T3 Code` appear? Please fix it.";
+    assert.equal(stripT3PromptInstructions(quotedOpener), quotedOpener);
+    const wrappedQuotedOpener = t3AcpPromptWithInstructions({
+      prompt: quotedOpener,
+      state: {
+        interactionMode: "plan",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.equal(stripT3PromptInstructions(wrappedQuotedOpener), quotedOpener);
   });
 });

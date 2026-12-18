@@ -151,15 +151,19 @@ export function t3AcpPromptWithInstructions(input: {
 
 const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
   /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>\s*$/;
-// buildRuntimeInstructions' block always opens with this and is always the prompt's last block,
-// with or without the envelope before it.
-const T3_RUNTIME_INSTRUCTIONS_OPENER =
-  "<runtime_info>In case you're asked: you are running in T3 Code";
+// buildRuntimeInstructions' block opens with this complete element (its text has no `<`) and is
+// always the prompt's last block, with or without the envelope before it.
+const T3_RUNTIME_INFO_OPENER = "<runtime_info>In case you're asked: you are running in T3 Code";
+const T3_RUNTIME_INFO_ELEMENT =
+  /^<runtime_info>In case you're asked: you are running in T3 Code[^<]*<\/runtime_info>/;
 
 /** Unwraps T3's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
 export function stripT3PromptInstructions(text: string): string {
-  const runtimeStart = text.lastIndexOf(T3_RUNTIME_INSTRUCTIONS_OPENER);
-  const prompt = runtimeStart === -1 ? text : text.slice(0, runtimeStart).trimEnd();
+  const runtimeStart = text.lastIndexOf(T3_RUNTIME_INFO_OPENER);
+  const prompt =
+    runtimeStart !== -1 && T3_RUNTIME_INFO_ELEMENT.test(text.slice(runtimeStart))
+      ? text.slice(0, runtimeStart).trimEnd()
+      : text;
   const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(prompt);
   if (match === null) return prompt;
   return match[1] ?? match[2] ?? "";
