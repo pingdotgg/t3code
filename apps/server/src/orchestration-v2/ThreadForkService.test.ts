@@ -149,6 +149,19 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
         threadId: ThreadId.make("linked-parent"),
         title: "Linked parent",
       },
+      pullRequests: [
+        {
+          host: "github.com",
+          repository: "acme/app",
+          number: 42,
+          url: "https://github.com/acme/app/pull/42",
+          source: "agent",
+          reviewTarget: true,
+          linkedAt: "2026-06-10T12:00:00.000Z",
+          snapshot: null,
+          stack: null,
+        },
+      ],
       historyOrigin: "v1_import",
       linkOrigin,
       tags: ["private"],
@@ -166,6 +179,8 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.isNull(result.targetThread.pinOrderKey);
     assert.isNull(result.targetThread.activeOrderKey);
     assert.isNull(result.targetThread.autoSettleDisabledAt);
+    assert.equal(result.targetThread.pullRequests?.[0]?.number, 42);
+    assert.isUndefined(result.targetThread.pullRequests?.[0]?.reviewTarget);
     assert.isUndefined(result.targetThread.delegatedFrom);
     assert.equal(result.targetThread.historyOrigin, "v1_import");
     assert.deepEqual(result.targetThread.linkOrigin, linkOrigin);
