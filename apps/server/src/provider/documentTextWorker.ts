@@ -743,7 +743,9 @@ function mathmlAccentOperator(script: XmlNode) {
       node = base;
     } else {
       if (!MATHML_ACCENT_WRAPPERS.has(node.name)) return;
-      const [only, other] = children(node).filter((child) => child.name !== "mspace");
+      const [only, other] = children(node).filter(
+        (child) => child.name !== "mspace" && (child.name !== "mtext" || child.hasText),
+      );
       if (!only || other || node.children.some((part) => typeof part === "string" && part.trim()))
         return;
       node = only;
