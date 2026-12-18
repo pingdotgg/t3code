@@ -45,6 +45,8 @@ const OFFICE_MATH_ELEMENTS = new Set([
   "accPr",
   "bar",
   "barPr",
+  "groupChr",
+  "groupChrPr",
   "pos",
   "phant",
   "phantPr",
@@ -584,6 +586,34 @@ function formatOfficeMathAccent(node: XmlNode) {
     combining && typeof value === "string" && more === undefined && /^\P{M}\p{M}*$/u.test(value)
       ? [base, mark]
       : [`accent[${combining ? "◌" : ""}${mark}](`, base, ")"];
+}
+
+function formatOfficeMathGroupCharacter(node: XmlNode) {
+  const parts = children(node).filter((part) => part.officeMath === "element");
+  const properties = parts.find((part) => part.name === "groupChrPr");
+  const base = parts.find((part) => part.name === "e");
+  if (!base || properties?.hasText || !hasVisibleText(base)) return;
+  if (node.children.some((part) => part !== properties && part !== base)) return;
+
+  const settings = children(properties);
+  // Omitted properties use a bottom curly bracket. An explicit empty character adds nothing.
+  const character = settings.find(
+    (part) => part.name === "chr" && part.officeMathChar !== undefined,
+  );
+  const mark = character?.officeMathChar ?? "⏟";
+  if (!mark) return;
+  const above = settings.some(
+    (part) => part.name === "pos" && part.officeMath === "element" && part.attrs.val === "top",
+  );
+  const label = above
+    ? mark === "⏞"
+      ? "overbrace"
+      : `above[${mark}]`
+    : mark === "⏟"
+      ? "underbrace"
+      : `below[${mark}]`;
+  node.mathExpression = true;
+  node.children = [`${label}(`, base, ")"];
 }
 
 function formatOfficeMathPhantom(node: XmlNode) {
@@ -1555,6 +1585,7 @@ function xml(
         const characterProperty = node.name === "chr" || node.name.endsWith("Chr");
         if (node.name === "nary") formatOfficeMathNary(node);
         else if (node.name === "acc" || node.name === "bar") formatOfficeMathAccent(node);
+        else if (node.name === "groupChr") formatOfficeMathGroupCharacter(node);
         else if (node.name === "phant") formatOfficeMathPhantom(node);
         else if (node.name === "d") formatOfficeMathDelimiter(node);
         else if (node.name === "f") formatOfficeMathFraction(node);

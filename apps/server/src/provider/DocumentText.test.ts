@@ -499,6 +499,61 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("preserves Office Math group characters and refreshes stale extracts", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
+      const group = (base: string, properties = "") =>
+        `<eq:groupChr>${properties}<eq:e>${mathRun(base)}</eq:e></eq:groupChr>`;
+      // The shape Pandoc emits for an annotated overbrace.
+      const annotated = `<eq:limUpp><eq:e>${group("x+y", '<eq:groupChrPr><eq:chr eq:val="⏞"/><eq:pos eq:val="top"/><eq:vertJc eq:val="bot"/></eq:groupChrPr>')}</eq:e><eq:lim>${mathRun("sum")}</eq:lim></eq:limUpp>`;
+      const cases = [
+        [annotated, "(overbrace(x+y))^sum"],
+        [group("a+b"), "underbrace(a+b)"],
+        [
+          group("A", '<eq:groupChrPr><eq:chr eq:val="→"/><eq:pos eq:val="top"/></eq:groupChrPr>'),
+          "above[→](A)",
+        ],
+        [group("q", "<eq:groupChrPr><eq:chr/></eq:groupChrPr>"), "q"],
+        [
+          "<eq:sSup><eq:e><eq:r><eq:t>y</eq:t></eq:r></eq:e><eq:sup><eq:r><eq:t>2</eq:t></eq:r></eq:sup></eq:sSup>",
+          "y^2",
+        ],
+      ] as const;
+      for (const extension of [".docx", ".pptx"] as const) {
+        const word = extension === ".docx";
+        const para = word ? "w:p" : "a:p";
+        const body = cases
+          .map(([source]) => `<${para}><eq:oMath>${source}</eq:oMath></${para}>`)
+          .join("");
+        const path = NodePath.join(config.attachmentsDir, `groups${extension}`);
+        const { local, central, end } = buildZip(
+          word
+            ? {
+                "word/document.xml": `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>${body}</w:body></w:document>`,
+              }
+            : {
+                "ppt/presentation.xml":
+                  '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+                "ppt/_rels/presentation.xml.rels":
+                  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+                "ppt/slides/slide1.xml": `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><p:cSld><p:spTree><p:sp><p:txBody>${body}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+              },
+        );
+        NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+        const stale = path + (word ? "-v20.txt" : "-v19.txt");
+        NodeFS.writeFileSync(stale, "(x+y)^sum");
+        const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
+        expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
+        const current = path + (word ? "-v21.txt" : "-v20.txt");
+        expect(yield* documents.ensure(path)).toBe(current);
+        expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
+        expect(attachmentStoragePaths(path)).toContain(stale);
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("extracts office and EPUB archives within size and entry limits", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -950,9 +1005,9 @@ describe("DocumentText", () => {
             item.ext === "odt"
               ? path + "-v6.txt"
               : item.ext === "docx"
-                ? path + "-v20.txt"
+                ? path + "-v21.txt"
                 : item.ext === "pptx"
-                  ? path + "-v19.txt"
+                  ? path + "-v20.txt"
                   : item.ext === "epub"
                     ? path + "-v13.txt"
                     : extractedTextPath(path);
