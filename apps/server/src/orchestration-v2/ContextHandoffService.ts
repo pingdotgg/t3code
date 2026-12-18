@@ -644,10 +644,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ),
         );
       const runsById = new Map(input.runs?.map((run) => [run.id, run]));
-      const coverage = handoffCoverage({
-        ...input,
-        threadId: input.sourceThreadId ?? input.threadId,
-      });
+      // The fork's own read covers its inherited items, even once their source is deleted.
+      const coverage = handoffCoverage(input);
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];

@@ -133,10 +133,11 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           rootThreadId: input.sourceProjection.thread.lineage.rootThreadId,
           ...(input.sideChat ? { sideChat: true } : {}),
         },
+        // The run's own thread, which is an ancestor of the source when the source inherited it.
         forkedFrom:
           sourceRun === null
             ? null
-            : { type: "run", threadId: input.sourceProjection.thread.id, runId: sourceRun.id },
+            : { type: "run", threadId: input.canonicalSourcePoint.threadId, runId: sourceRun.id },
         createdAt: input.createdAt,
         updatedAt: input.createdAt,
         archivedAt: null,
@@ -160,7 +161,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
       const transfer: OrchestrationV2ContextTransfer = {
         id: input.transferId,
         type: "fork",
-        sourceThreadId: input.sourceProjection.thread.id,
+        sourceThreadId: input.canonicalSourcePoint.threadId,
         targetThreadId: input.targetThreadId,
         sourcePoint: input.canonicalSourcePoint,
         basePoint: null,

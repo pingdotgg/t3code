@@ -1122,11 +1122,12 @@ const layerBase: Layer.Layer<
 
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
+          // A live source keeps the ancestors whose runs it inherited, which a fork may point at.
           if (input.commandType === "thread.fork") {
             for (const event of input.events) {
               if (event.type !== "thread.created" || event.payload.forkedFrom?.type !== "run")
                 continue;
-              const sourceId = event.payload.forkedFrom.threadId;
+              const sourceId = event.payload.lineage.parentThreadId;
               const source = yield* sql`
                 SELECT 1 FROM orchestration_v2_projection_threads
                 WHERE thread_id = ${sourceId} AND deleted_at IS NULL

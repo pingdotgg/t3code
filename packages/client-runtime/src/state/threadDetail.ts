@@ -788,7 +788,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
           : null;
       }
       if (projectedItem.item.runId === null) return null;
-      // An inherited reply belongs to the original thread, including its provider session.
+      // An inherited reply's provider session belongs to the original thread, but the fork is
+      // made from this one, since the original may have been deleted.
       const { sourceThreadId, item } = projectedItem;
       const source = get(
         quietThreadAtomFamily(threadKey({ environmentId, threadId: sourceThreadId })),
@@ -800,7 +801,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
         (session) => session.id === provider?.providerSessionId,
       )?.capabilities;
       return canForkProjectedAssistantItem({ projectedItem, capabilities })
-        ? { sourceThreadId, runId: projectedItem.item.runId }
+        ? { sourceThreadId: threadId, runId: projectedItem.item.runId }
         : null;
     }).pipe(
       Atom.withEquality(sameData),

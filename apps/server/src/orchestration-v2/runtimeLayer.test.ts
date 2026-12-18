@@ -1247,6 +1247,16 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         }),
       );
       assert.equal(result, "created");
+      const { thread } = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(
+        refork,
+        [],
+      );
+      assert.equal(thread.lineage.parentThreadId, forkThreadId);
+      assert.deepEqual(thread.forkedFrom, {
+        type: "run",
+        threadId: sourceThreadId,
+        runId: inherited.runId,
+      });
     }),
   );
 });

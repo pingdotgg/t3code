@@ -7041,23 +7041,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.source_point_type": command.sourcePoint.type,
     });
 
-    const sourceProjection = yield* projectionStore
-      .getThreadRecords(command.sourceThreadId, [
+    const readForkSource = (threadId: ThreadId) =>
+      projectionStore.getThreadRecords(threadId, [
         "runs",
         ...(command.sourcePoint.type === "checkpoint" ? (["checkpoints"] as const) : []),
         "providerThreads",
         "providerTurns",
         "attempts",
-      ])
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestratorProjectionError({
-              threadId: command.sourceThreadId,
-              cause,
-            }),
-        ),
-      );
+      ]);
+    const sourceProjection = yield* readForkSource(command.sourceThreadId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new OrchestratorProjectionError({
+            threadId: command.sourceThreadId,
+            cause,
+          }),
+      ),
+    );
     // Read under the source's lock; validate the modes copied here, not an earlier read.
     yield* refuseAboveDispatchModeLimit(command, command.sourceThreadId, sourceProjection.thread);
     if (sourceProjection.thread.deletedAt !== null) {
@@ -7092,7 +7092,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
-    const sourceRun = runForSourcePoint(sourceProjection, command.sourcePoint);
+    // A run or checkpoint the source inherited stays with the ancestor that made it, which may
+    // be deleted: the fork reads its history there, as the source does.
+    let runOwner = sourceProjection;
+    let sourceRun = runForSourcePoint(sourceProjection, command.sourcePoint);
+    const seenOwners = new Set([sourceProjection.thread.id]);
+    while (sourceRun === null && command.sourcePoint.type !== "latest_stable") {
+      const forkedFrom = runOwner.thread.lineage.sideChat ? null : runOwner.thread.forkedFrom;
+      if (forkedFrom?.type !== "run" || seenOwners.has(forkedFrom.threadId)) break;
+      seenOwners.add(forkedFrom.threadId);
+      const ancestor = yield* readForkSource(forkedFrom.threadId).pipe(
+        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: forkedFrom.threadId, cause }),
+        ),
+      );
+      const forkPoint = ancestor?.runs.find((run) => run.id === forkedFrom.runId);
+      if (ancestor === null || forkPoint === undefined) break;
+      const candidate = runForSourcePoint(ancestor, command.sourcePoint);
+      runOwner = ancestor;
+      sourceRun = candidate !== null && candidate.ordinal <= forkPoint.ordinal ? candidate : null;
+    }
 
     // A side chat may open during the parent's first turn; it starts from a digest instead.
     if (
@@ -7113,7 +7133,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const sourceProviderThread =
-      sourceRun === null ? undefined : providerThreadForRun(sourceProjection, sourceRun);
+      sourceRun === null ? undefined : providerThreadForRun(runOwner, sourceRun);
     const now = command.createdAt ?? (yield* DateTime.now);
     const emitEvent = emit(events, command);
     const transferId = yield* mapDispatchError(command)(
@@ -7140,13 +7160,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         sourceRun,
         sourceProviderThread,
         sourceTokenUsage:
-          sourceRun === null
-            ? undefined
-            : providerTurnForRun(sourceProjection, sourceRun)?.tokenUsage,
+          sourceRun === null ? undefined : providerTurnForRun(runOwner, sourceRun)?.tokenUsage,
         canonicalSourcePoint:
           sourceRun === null
             ? { threadId: sourceProjection.thread.id }
-            : contextSourcePointForRun(sourceProjection, sourceRun),
+            : contextSourcePointForRun(runOwner, sourceRun),
         transferId,
         targetThreadId: command.targetThreadId,
         ...(command.title === undefined ? {} : { title: command.title }),

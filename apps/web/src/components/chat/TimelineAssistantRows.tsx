@@ -219,9 +219,11 @@ function AssistantForkButton({
           disabled={busy}
           onClick={() => {
             setBusy(true);
-            void onForkFromRun({ sourceThreadId: projectedItem.sourceThreadId, runId }).finally(
-              () => setBusy(false),
-            );
+            // The thread on screen: an inherited reply's own thread may since have been deleted.
+            void onForkFromRun({
+              sourceThreadId: ctx.threadRef?.threadId ?? projectedItem.sourceThreadId,
+              runId,
+            }).finally(() => setBusy(false));
           }}
           aria-label={gt`Fork from this response`}
         />
