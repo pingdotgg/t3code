@@ -1463,7 +1463,7 @@ it.effect("a key rotation cut short keeps the binding unreadable until the old k
           Effect.sync(() => void told.push(change)).pipe(
             Effect.andThen(
               Effect.suspend(() =>
-                told.length === 1 ? Effect.void : Deferred.succeed(landed, undefined),
+                told.length < 3 ? Effect.void : Deferred.succeed(landed, undefined),
               ),
             ),
           ),
@@ -1478,14 +1478,15 @@ it.effect("a key rotation cut short keeps the binding unreadable until the old k
           Exit.isFailure(Option.getOrThrow(reading).exit),
           "read the binding while the old key's removal was pending",
         );
-        assert.deepStrictEqual(told, ["unknown"]);
+        // Told as it began, and again as it passed its deadline unsettled.
+        assert.deepStrictEqual(told, ["unknown", "unknown"]);
         // The removal lands: told again, as it settles.
         yield* Deferred.succeed(release, undefined);
         const settled = yield* TestClock.withLive(
           Effect.timeoutOption(Deferred.await(landed), "10 seconds"),
         );
         assert.isTrue(Option.isSome(settled), "the removal landed untold");
-        assert.deepStrictEqual(told, ["unknown", "unknown"]);
+        assert.deepStrictEqual(told, ["unknown", "unknown", "unknown"]);
         assert.isTrue(Option.isNone(yield* binding.account));
       }).pipe(
         Effect.ensuring(Deferred.succeed(release, undefined)),
@@ -1833,6 +1834,237 @@ it.effect("every change of the binding is told before it can block, and returns 
         took: "within its bound",
         ...(check === undefined ? {} : { shows: check.expect }),
       })),
+    );
+  }),
+);
+
+// ── Final pass ──────────────────────────────────────────────────────────────────────────────────
+
+it.effect("a same-account write that stalls after a failed one is told as unknown again", () =>
+  Effect.gen(function* () {
+    const gate = { failSet: false, stall: false };
+    yield* withWriteWaits((bounded) =>
+      Effect.gen(function* () {
+        const binding = yield* KevBinding.KevBinding;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+        yield* binding.bind(idToken("person-a"));
+        const told: Array<KevBinding.AccountChange> = [];
+        yield* binding.onAccountChange((change) => Effect.sync(() => void told.push(change)));
+        // A write fails, and is told as unknown.
+        yield* TestClock.adjust("1 second");
+        gate.failSet = true;
+        yield* binding.bind(idToken("person-a"));
+        assert.deepStrictEqual(told, ["unknown"]);
+        // The loader reads again and grants a lease for A; then A binds again and the write stalls.
+        assert.isTrue(Option.isSome((yield* binding.snapshot).account));
+        yield* TestClock.adjust("1 second");
+        gate.stall = true;
+        const rebinding = yield* bounded(binding.bind(idToken("person-a")));
+        assert.isAtMost(Option.getOrThrow(rebinding).took, WRITE_WAIT_MILLIS);
+        assert.deepStrictEqual(told, ["unknown", "unknown"], "the stalled write left the lease on");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          harness([], numbered(), boundByRelay, {
+            secrets: (real) => {
+              const memory = inMemory(real);
+              return {
+                ...memory,
+                set: (name, value) =>
+                  Effect.suspend(() => {
+                    if (name !== BINDING_SECRET) return memory.set(name, value);
+                    if (gate.stall) return Effect.never;
+                    if (!gate.failSet) return memory.set(name, value);
+                    gate.failSet = false;
+                    return Effect.fail(
+                      new ServerSecretStore.SecretStorePersistError({
+                        resource: `secret ${name}`,
+                        cause: new Error("the disk erred for a moment"),
+                      }),
+                    );
+                  }),
+              };
+            },
+          }),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect(
+  "a relay bind sends nothing once superseded, and binds reach TruSphere one at a time",
+  () =>
+    Effect.gen(function* () {
+      const sent: Array<Sent> = [];
+      const relayPending = yield* Deferred.make<void>();
+      const releaseRelay = yield* Deferred.make<void>();
+      let holdRelay = false;
+      yield* Effect.gen(function* () {
+        const binding = yield* KevBinding.KevBinding;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+        // B signs in with Google while the relay attests for an automatic renewal judged before.
+        const due = Option.getOrThrow(yield* binding.needsRelayBind);
+        const outcome = yield* binding.bindRelay(
+          () => binding.bind(idToken("person-b")).pipe(Effect.as(ATTESTATION)),
+          due,
+        );
+        assert.strictEqual(outcome._tag, "superseded");
+        assert.isFalse(
+          sent.some((request) => request.url.endsWith("/api/v1/trucode/bind-relay")),
+          "the superseded relay bind still asked TruSphere, which revokes B as it binds",
+        );
+        // A relay bind is with TruSphere; a Google bind waits for it rather than racing it.
+        holdRelay = true;
+        sent.length = 0;
+        const relaying = yield* Effect.forkChild(
+          binding.bindRelay(() => Effect.succeed(ATTESTATION)),
+        );
+        yield* Deferred.await(relayPending);
+        const binding2 = yield* Effect.forkChild(binding.bind(idToken("person-c")), {
+          startImmediately: true,
+        });
+        assert.deepStrictEqual(
+          sent.map((request) => new URL(request.url).pathname),
+          ["/api/v1/trucode/bind-relay"],
+          "two binds were with TruSphere at once",
+        );
+        yield* Deferred.succeed(releaseRelay, undefined);
+        assert.strictEqual((yield* Fiber.join(relaying))._tag, "bound");
+        assert.strictEqual((yield* Fiber.join(binding2))._tag, "bound");
+        assert.strictEqual((yield* binding.status).source, "google");
+      }).pipe(
+        Effect.provide(
+          harness(sent, numbered(), boundByRelay, {
+            secrets: inMemory,
+            beforeBindReply: (request) =>
+              holdRelay && request.url.endsWith("/api/v1/trucode/bind-relay")
+                ? Deferred.succeed(relayPending, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseRelay)),
+                  )
+                : Effect.void,
+          }),
+        ),
+      );
+    }),
+);
+
+/** A binding token as TruSphere mints it: a JWT whose `jti` is the binding row. */
+const rowToken = (row: string, serial: number) =>
+  `h.${Buffer.from(JSON.stringify({ jti: row, n: serial })).toString("base64url")}.s${serial}`;
+
+it.effect("a late revocation of an old token voids the renewed token for the same binding", () =>
+  Effect.gen(function* () {
+    let issued = 0;
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      yield* binding.bind(idToken("person-a"));
+      const sign = binding.authorize({ endpoint: `${BASE}/x`, body: new Uint8Array(), bot: "b" });
+      const old = Option.getOrThrow(yield* sign);
+      // The binding renews: a new token for the same row.
+      yield* TestClock.adjust("28 days");
+      const renewed = Option.getOrThrow(yield* sign);
+      assert.notStrictEqual(renewed["x-kev-binding"], old["x-kev-binding"]);
+      // A refusal of the old token that isn't about the row leaves the renewed one.
+      yield* binding.forget(old, "KEV_NOT_BOUND");
+      assert.isTrue(Option.isSome(yield* binding.account));
+      // TruSphere revoked the row: the old token's late refusal says so, and voids the renewal too.
+      yield* binding.forget(old, "KEV_BINDING_REVOKED");
+      assert.isTrue(Option.isNone(yield* binding.account), "the revoked binding's renewal served");
+      assert.isTrue(Option.isNone(yield* sign));
+    }).pipe(
+      Effect.provide(
+        harness(
+          [],
+          () =>
+            Response.json({
+              success: true,
+              data: { bindingToken: rowToken("row-1", ++issued), expiresIn: 2_592_000 },
+            }),
+          boundByRelay,
+          { secrets: inMemory },
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("a bind answered after the key rotated is not written over the new key's", () =>
+  Effect.gen(function* () {
+    const pending = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let hold = true;
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      // A's bind is with TruSphere when the key rotates.
+      const binding1 = yield* Effect.forkChild(binding.bind(idToken("person-a")));
+      yield* Deferred.await(pending);
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, sha256(RELAY_KEY));
+      hold = false;
+      yield* Deferred.succeed(release, undefined);
+      assert.strictEqual(
+        (yield* Fiber.join(binding1))._tag,
+        "failed",
+        "the old key's answer was written",
+      );
+      assert.strictEqual((yield* binding.status).state, "not-bound");
+      // The new key binds as usual.
+      assert.strictEqual((yield* binding.bind(idToken("person-b")))._tag, "bound");
+      assert.strictEqual((yield* binding.status).state, "bound");
+    }).pipe(
+      Effect.provide(
+        harness([], numbered(), boundByRelay, {
+          secrets: inMemory,
+          beforeBindReply: () =>
+            hold
+              ? Deferred.succeed(pending, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.void,
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("a bind whose answer's body never comes ends at its deadline", () =>
+  Effect.gen(function* () {
+    const asked = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      const binding1 = yield* Effect.forkChild(binding.bind(idToken("person-a")));
+      yield* Deferred.await(asked);
+      yield* TestClock.adjust("15 seconds");
+      const outcome = yield* TestClock.withLive(
+        Effect.timeoutOption(Fiber.join(binding1), "10 seconds"),
+      );
+      assert.isTrue(Option.isSome(outcome), "the bind waited on the body past its deadline");
+      assert.deepStrictEqual(Option.getOrThrow(outcome), {
+        _tag: "failed",
+        failure: { reason: "unreachable" },
+      });
+    }).pipe(
+      Effect.provide(
+        harness(
+          [],
+          () =>
+            new Response(new ReadableStream({ start: () => {} }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          boundByRelay,
+          {
+            secrets: inMemory,
+            beforeBindReply: () => Deferred.succeed(asked, undefined).pipe(Effect.asVoid),
+          },
+        ),
+      ),
     );
   }),
 );

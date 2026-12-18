@@ -107,8 +107,15 @@ server's and the web app's full privileges, so its integrity is the whole defenc
     and the next tick asks again. A renewal is stored only if no other write came since it
     began; then the binding is read again before anything is signed. A dead renewal is no binding: nothing is signed with it. The
     same holds for an automatic relay renewal (from the generation `needsRelayBind` judged it due
-    at; a binding that can't be read is never judged due). A dead code, on a renewal or on an
-    ordinary request, removes the binding only while the refused token is still the one stored:
+    at; a binding that can't be read is never judged due). TruSphere revokes another person's row
+    on this key as it binds, so binds (Google and relay) reach it one at a time, from the generation
+    check through the store: a superseded relay renewal sends nothing, and an answer is stored only
+    while the generation and signing key it was asked at still hold. One TruSphere may have acted
+    on but that isn't written (unreachable, cut short, or dropped) is told as "unknown". A dead
+    code, on a renewal or on an
+    ordinary request, removes the binding only while the refused token is still the one stored, or,
+    for `KEV_BINDING_REVOKED`, any token naming the same binding row (the JWT's `jti`; TruSphere
+    reuses the row and mints each renewal's token for it):
     one shared removal (`drop`) checks it as part of its write, and does nothing when the token
     known at the current generation is another; a check that can't read the token fails rather than
     count as written. A refused token is remembered in memory for the process and never signed with

@@ -88,9 +88,13 @@ export class KevBinding extends Context.Service<
     }) => Effect.Effect<Option.Option<Readonly<Record<string, string>>>>;
     /**
      * Drops the binding TruSphere no longer accepts; the next sign-in binds again. With the headers
-     * a refused request was signed with, only while their token is still the one stored.
+     * a refused request was signed with, only while their token is still the one stored, or with
+     * `code` KEV_BINDING_REVOKED, a token for the same binding row.
      */
-    readonly forget: (signedWith?: Readonly<Record<string, string>>) => Effect.Effect<void>;
+    readonly forget: (
+      signedWith?: Readonly<Record<string, string>>,
+      code?: string,
+    ) => Effect.Effect<void>;
     /**
      * Runs `remove`, the relay key's removal, as one more write of the binding: listeners hear
      * "unknown" before it, the binding stays unreadable until the store's call settles, and they hear
@@ -153,6 +157,8 @@ const SYSTEM_ONE_PATH = "/api/v1/kev/systemone";
 const RENEW_WITHIN_MILLIS = 3 * 24 * 60 * 60_000;
 /** How long a read of the binding waits for a write under way; within the add-on's 10 s. */
 const WRITE_WAIT = "5 seconds";
+/** How long a bind waits for the one before it: two 15 s requests and a store. */
+const BIND_LOCK_WAIT = "40 seconds";
 /** How many tokens TruSphere refused are remembered, so none is signed with again. */
 const REFUSED_KEPT = 64;
 /** Relay bindings last 7 days and renew with a fresh attestation in the last two. */
@@ -230,9 +236,9 @@ export const truSphereKevEndpoint = (setting: string) => {
   return base === null ? null : `${base}${SYSTEM_ONE_PATH}`;
 };
 
-/** The `sub` claim of a Google ID token TruSphere accepted; undefined when it has none. */
-const googleSubject = (idToken: string): string | undefined => {
-  const payload = idToken.split(".")[1];
+/** A string claim of a JWT, read without verifying it; undefined when it has none. */
+const jwtClaim = (jwt: string, name: "sub" | "jti"): string | undefined => {
+  const payload = jwt.split(".")[1];
   if (payload === undefined) return undefined;
   try {
     const claims: unknown = JSON.parse(
@@ -242,12 +248,24 @@ const googleSubject = (idToken: string): string | undefined => {
         ),
       ),
     );
-    const sub = (claims as { readonly sub?: unknown } | null)?.sub;
-    return typeof sub === "string" && sub !== "" ? sub : undefined;
+    const value = (claims as Record<string, unknown> | null)?.[name];
+    return typeof value === "string" && value !== "" ? value : undefined;
   } catch {
     return undefined;
   }
 };
+
+/** The `sub` claim of a Google ID token TruSphere accepted; undefined when it has none. */
+const googleSubject = (idToken: string) => jwtClaim(idToken, "sub");
+
+/**
+ * The binding row a binding token names (its `jti`). TruSphere keeps one row per person and key
+ * and mints every renewal's token for it, so a revoked row voids each token that names it.
+ */
+const bindingId = (token: string) => jwtClaim(token, "jti");
+
+/** The refusal that is about the binding row, not the one token sent. */
+const ROW_REVOKED_CODE = "KEV_BINDING_REVOKED";
 
 /** The verified email a relay attestation names (its `email` tag); undefined without one. */
 const attestedSubject = (attestation: unknown): string | undefined => {
@@ -324,19 +342,11 @@ const make = Effect.gen(function* () {
   const listeners = new Set<
     (change: AccountChange, expiresAt: number | null) => Effect.Effect<void>
   >();
-  let lastTold: AccountChange | null = null;
   // Each listener is told what the write left, from the write's own result: nothing is read again,
   // so a store that hangs never holds the write, nor an interrupt of it.
   const tell = (change: AccountChange, expiresAt: number | null = null) =>
-    Effect.suspend(() => {
-      lastTold = change;
-      return Effect.forEach(
-        [...listeners],
-        (listener) => Effect.exit(listener(change, expiresAt)),
-        {
-          discard: true,
-        },
-      );
+    Effect.forEach([...listeners], (listener) => Effect.exit(listener(change, expiresAt)), {
+      discard: true,
     });
 
   /** What listeners must hear before `after` is written over what is known now. */
@@ -356,10 +366,10 @@ const make = Effect.gen(function* () {
         : tell("unknown");
 
   /**
-   * Listeners hear first, before the lock or any store call. A detached fiber waits up to
-   * `WRITE_WAIT` for the lock, then holds it until the store's calls settle (Node cannot abort
-   * them); the caller waits up to `WRITE_WAIT` in all. A write not settled by then is told as
-   * "unknown", even if its caller is gone. `onlyIf` drops it unless still at that generation.
+   * Listeners hear first. A detached fiber waits up to `WRITE_WAIT` for the lock, then holds it
+   * until the store's calls settle; the caller waits up to `WRITE_WAIT` in all. A write unsettled by
+   * then is always told as "unknown" (a lease may be granted since the last one), caller or not.
+   * `onlyIf` drops it unless still at that generation.
    */
   const mutate = <E>(
     write: Effect.Effect<Held | "unknown", E>,
@@ -400,9 +410,8 @@ const make = Effect.gen(function* () {
             Effect.timeoutOption(WRITE_WAIT),
             Effect.tap((done) =>
               Effect.suspend(() =>
-                (Option.isNone(done) ||
-                  (Exit.isSuccess(done.value) && done.value.value === "unsettled")) &&
-                lastTold !== "unknown"
+                Option.isNone(done) ||
+                (Exit.isSuccess(done.value) && done.value.value === "unsettled")
                   ? tell("unknown")
                   : Effect.void,
               ),
@@ -455,16 +464,21 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  // Fingerprints of tokens TruSphere refused: never signed with again, whatever the disk holds.
+  // Fingerprints of tokens TruSphere refused, and binding rows it revoked: never signed with again,
+  // whatever the disk holds.
   const refused = new Set<string>();
+  const revokedRows = new Set<string>();
   const tokenId = (token: string) => bytesToHex(sha256(encoder.encode(token)));
-  const isRefused = (token: string) => refused.has(tokenId(token));
-  const refuse = (token: string) => {
-    refused.delete(tokenId(token));
-    refused.add(tokenId(token));
-    for (const oldest of refused) {
-      if (refused.size <= REFUSED_KEPT) break;
-      refused.delete(oldest);
+  const isRefused = (token: string) => {
+    const row = bindingId(token);
+    return refused.has(tokenId(token)) || (row !== undefined && revokedRows.has(row));
+  };
+  const remember = (kept: Set<string>, id: string) => {
+    kept.delete(id);
+    kept.add(id);
+    for (const oldest of kept) {
+      if (kept.size <= REFUSED_KEPT) break;
+      kept.delete(oldest);
     }
   };
 
@@ -482,21 +496,26 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * Removes the binding, told to listeners first. With `token`, a token TruSphere refused: it is
-   * never signed with again, and removed only while it is the token stored, checked as part of the
-   * write; nothing at all when it is known not to be. A check that can't read the token fails.
+   * Removes the binding, told to listeners first. With `token`, a token TruSphere refused, with
+   * `code` why: it is never signed with again, and removed only while it is the token stored, or,
+   * when `code` says the row was revoked, any token naming that row (a renewal's); checked as part
+   * of the write, and nothing at all when known not to be. A check that can't read the token fails.
    */
-  const drop = (token?: string) =>
+  const drop = (token?: string, code?: string) =>
     Effect.suspend(() => {
       const remove = secrets.remove(BINDING_SECRET).pipe(Effect.as(NOTHING));
       if (token === undefined) return mutate(remove, NOTHING);
-      refuse(token);
-      if (known !== null && known.generation === generation && known.token !== token)
+      remember(refused, tokenId(token));
+      const row = code === ROW_REVOKED_CODE ? bindingId(token) : undefined;
+      if (row !== undefined) remember(revokedRows, row);
+      const covers = (other: string | null) =>
+        other !== null && (other === token || (row !== undefined && bindingId(other) === row));
+      if (known !== null && known.generation === generation && !covers(known.token))
         return Effect.succeed("dropped" as const);
       return mutate(
         storedToken.pipe(
           Effect.flatMap((stored) =>
-            stored === token ? remove : Effect.succeed<Held | "unknown">("unknown"),
+            covers(stored) ? remove : Effect.succeed<Held | "unknown">("unknown"),
           ),
         ),
         NOTHING,
@@ -523,21 +542,21 @@ const make = Effect.gen(function* () {
         : HttpClientRequest.setHeader("x-kev-binding", input.renewing),
       HttpClientRequest.bodyUint8Array(input.body, "application/json"),
     );
-    const response = yield* http
-      .execute(request)
-      .pipe(
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-        Effect.timeout("15 seconds"),
-        Effect.option,
-      );
-    if (Option.isNone(response)) {
+    // The deadline covers the body too: 200 headers whose body never comes are unreachable.
+    const result = yield* http.execute(request).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.flatMap((response) => answer(response, now, input)),
+      Effect.timeout("15 seconds"),
+      Effect.option,
+    );
+    if (Option.isNone(result)) {
       yield* Effect.logWarning("binding this server for Kev through TruSphere failed", {
         renewing: input.renewing !== undefined,
         reason: "unreachable",
       });
       return failed("unreachable") as PostBindResult;
     }
-    return yield* answer(response.value, now, input);
+    return result.value;
   });
 
   const answer = Effect.fnUntraced(function* (
@@ -604,11 +623,81 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  // ── Remote binds ────────────────────────────────────────────────────────────────────────────
+  // TruSphere revokes another person's row on this key as it binds (`key_rebound`), so a bind it
+  // answers must also be the one written: one at a time, from the generation check to the store.
+  const bindLock = yield* Semaphore.make(1);
+  const pubkeyOf = (key: Uint8Array) => bytesToHex(schnorr.getPublicKey(key));
+
+  // A write under way, waited for up to `WRITE_WAIT`, as `consistent` does.
+  const settling = Effect.suspend(() =>
+    generation % 2 === 1
+      ? writeLock.withPermit(Effect.void).pipe(Effect.timeoutOption(WRITE_WAIT))
+      : Effect.void,
+  );
+
+  /**
+   * Runs `post` under `bindLock` (waited for up to `BIND_LOCK_WAIT`) only while the binding is at
+   * `onlyIf` and no write is unsettled, then stores its answer only while the generation seen then
+   * and the signing key hold. An outcome TruSphere may have acted on that isn't written is told as
+   * "unknown", unless what is known is already `account`.
+   */
+  const remoteBind = (input: {
+    readonly key: Uint8Array;
+    readonly account: string;
+    readonly onlyIf: number | undefined;
+    readonly post: Effect.Effect<PostBindResult>;
+  }) =>
+    Effect.uninterruptibleMask((restore) =>
+      restore(
+        settling.pipe(Effect.andThen(bindLock.take(1).pipe(Effect.timeoutOption(BIND_LOCK_WAIT)))),
+      ).pipe(
+        Effect.flatMap((taken) =>
+          Option.isNone(taken)
+            ? Effect.succeed(failed("failed"))
+            : Effect.gen(function* () {
+                if (input.onlyIf !== undefined && input.onlyIf !== generation)
+                  return { _tag: "superseded" } as KevBindOutcome;
+                // A write still unsettled leaves unknown what TruSphere would replace: send nothing.
+                if (generation % 2 === 1) return failed("failed");
+                const at = generation;
+                const ambiguous = Effect.suspend(() =>
+                  known !== null &&
+                  known.generation === generation &&
+                  Option.getOrNull(known.account) === input.account
+                    ? Effect.void
+                    : tell("unknown"),
+                );
+                const result = yield* restore(input.post).pipe(Effect.onInterrupt(() => ambiguous));
+                if (result._tag === "failed") {
+                  const { reason, status } = result.failure;
+                  if (reason !== "refused" || status === undefined || status < 400)
+                    yield* ambiguous;
+                  return result as KevBindOutcome;
+                }
+                const key = yield* relayKey.pipe(Effect.orElseSucceed(() => Option.none()));
+                const written =
+                  Option.isSome(key) && pubkeyOf(key.value) === pubkeyOf(input.key)
+                    ? yield* restore(store(result.binding, at))
+                    : "dropped";
+                if (written === "written")
+                  return { _tag: "bound", expiresAt: result.binding.expiresAt } as const;
+                // An unsettled write has told "unknown" itself.
+                if (written === "dropped") yield* ambiguous;
+                return written === "dropped" && input.onlyIf !== undefined
+                  ? ({ _tag: "superseded" } as const)
+                  : failed("failed");
+              }).pipe(Effect.ensuring(bindLock.release(1))),
+        ),
+      ),
+    );
+
   const bind: KevBinding["Service"]["bind"] = Effect.fn("KevBinding.bind")(function* (idToken) {
     const base = yield* currentBase;
     if (base === null) return failed("no-trusphere-url");
     const key = yield* relayKey;
     if (Option.isNone(key)) return failed("no-relay-key");
+    const subject = googleSubject(idToken);
     const attempt = (labelled: boolean) =>
       encodeBindBody({
         idToken,
@@ -619,22 +708,26 @@ const make = Effect.gen(function* () {
             base,
             key: key.value,
             body: encoder.encode(body),
-            subject: googleSubject(idToken),
+            subject,
           }),
         ),
       );
-    let result = yield* attempt(true);
-    // A TruSphere that predates device labels refuses the unknown key; bind without it.
-    if (
-      result._tag === "failed" &&
-      result.failure.code === "KEV_INVALID_REQUEST" &&
-      device !== undefined
-    ) {
-      result = yield* attempt(false);
-    }
-    if (result._tag === "failed") return result;
-    if ((yield* store(result.binding)) !== "written") return failed("failed");
-    return { _tag: "bound", expiresAt: result.binding.expiresAt } as const;
+    return yield* remoteBind({
+      key: key.value,
+      account: fingerprint({ base, pubkey: pubkeyOf(key.value), source: "google", subject }),
+      onlyIf: undefined,
+      post: Effect.gen(function* () {
+        const result = yield* attempt(true);
+        // A TruSphere that predates device labels refuses the unknown key; bind without it.
+        if (
+          result._tag === "failed" &&
+          result.failure.code === "KEV_INVALID_REQUEST" &&
+          device !== undefined
+        )
+          return yield* attempt(false);
+        return result;
+      }).pipe(Effect.orElseSucceed(() => failed("failed") as PostBindResult)),
+    });
   }, recordOutcome);
 
   const bindRelay: KevBinding["Service"]["bindRelay"] = Effect.fn("KevBinding.bindRelay")(
@@ -650,18 +743,19 @@ const make = Effect.gen(function* () {
         attestation: attestation.success,
         ...(device === undefined ? {} : { deviceLabel: device }),
       });
-      const result = yield* postBind({
-        base,
+      const subject = attestedSubject(attestation.success);
+      return yield* remoteBind({
         key: key.value,
-        body: encoder.encode(body),
-        source: "relay",
-        subject: attestedSubject(attestation.success),
+        account: fingerprint({ base, pubkey: pubkeyOf(key.value), source: "relay", subject }),
+        onlyIf,
+        post: postBind({
+          base,
+          key: key.value,
+          body: encoder.encode(body),
+          source: "relay",
+          subject,
+        }),
       });
-      if (result._tag === "failed") return result;
-      const written = yield* store(result.binding, onlyIf);
-      if (written === "dropped") return { _tag: "superseded" } as const;
-      if (written === "unsettled") return failed("failed");
-      return { _tag: "bound", expiresAt: result.binding.expiresAt } as const;
     },
     recordOutcome,
   );
@@ -776,7 +870,7 @@ const make = Effect.gen(function* () {
           result._tag === "bound"
             ? yield* store(result.binding, read.generation)
             : result.failure.code !== undefined && DEAD_BINDING_CODES.has(result.failure.code)
-              ? yield* drop(binding.token)
+              ? yield* drop(binding.token, result.failure.code)
               : "dropped";
         if (written === "unsettled") return Option.none<Readonly<Record<string, string>>>();
         continue;
@@ -815,11 +909,11 @@ const make = Effect.gen(function* () {
   const authorize: KevBinding["Service"]["authorize"] = (input) =>
     authorizeRequest({ url: input.endpoint, method: "POST", body: input.body, bot: input.bot });
 
-  const forget: KevBinding["Service"]["forget"] = (signedWith) =>
+  const forget: KevBinding["Service"]["forget"] = (signedWith, code) =>
     Effect.suspend(() => {
       if (signedWith === undefined) return drop();
       if (!signed.has(signedWith)) return Effect.void;
-      return drop(signedWith["x-kev-binding"]);
+      return drop(signedWith["x-kev-binding"], code);
     }).pipe(
       Effect.asVoid,
       Effect.catchCause(() => Effect.logWarning("forgetting this server's Kev binding failed")),
