@@ -4,7 +4,7 @@ import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -203,39 +203,28 @@ export function CommentComposer(props: {
   const sides = useSafeArea("bottom", "left", "right");
   const input = useRef<TextInputRef>(null);
   const draftRef = useRef("");
-  const sendingRef = useRef(false);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canSend = draft.trim() !== "" && !sending;
 
-  const send = async () => {
-    if (sendingRef.current || draftRef.current.trim() === "") return;
-    const body = draftRef.current;
-    sendingRef.current = true;
+  const send = () => {
+    if (!canSend) return;
+    const body = draft;
     setSending(true);
     setError(null);
-    let failure: string | null;
-    try {
-      failure = await props.onSend(body);
-    } catch (cause) {
-      failure =
-        cause instanceof Error && cause.message !== ""
-          ? cause.message
-          : mNow(msg("The request failed. Try again."));
-    } finally {
-      sendingRef.current = false;
+    void props.onSend(body).then((failure) => {
       setSending(false);
-    }
-    if (failure !== null) {
-      setError(failure);
-      return;
-    }
-    if (draftRef.current !== body) return;
-    draftRef.current = "";
-    setDraft("");
-    input.current?.setText("");
-    input.current?.blur();
+      if (failure !== null) {
+        setError(failure);
+        return;
+      }
+      if (draftRef.current !== body) return;
+      draftRef.current = "";
+      setDraft("");
+      input.current?.setText("");
+      input.current?.blur();
+    });
   };
 
   return (
@@ -299,7 +288,7 @@ export function CommentComposer(props: {
           }}
         />
         <Pressable
-          onPress={() => void send()}
+          onPress={send}
           layout={{
             width: SEND_SIZE,
             height: SEND_SIZE,
