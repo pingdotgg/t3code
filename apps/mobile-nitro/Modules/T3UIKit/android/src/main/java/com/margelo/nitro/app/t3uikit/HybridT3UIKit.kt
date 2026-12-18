@@ -478,16 +478,32 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               if (cont.isActive) cont.resume(0.0)
             }
           } else if (buttons.size <= 3) {
-            buttons.forEachIndexed { index, button ->
-              val listener = android.content.DialogInterface.OnClickListener { _, _ ->
-                resolved = true
-                if (cont.isActive) cont.resume(index.toDouble())
-              }
-              when {
-                button.style == "cancel" -> builder.setNegativeButton(button.title, listener)
-                index == buttons.lastIndex -> builder.setPositiveButton(button.title, listener)
-                else -> builder.setNeutralButton(button.title, listener)
-              }
+            fun listener(index: Int) = android.content.DialogInterface.OnClickListener { _, _ ->
+              resolved = true
+              if (cont.isActive) cont.resume(index.toDouble())
+            }
+            val cancelIndex = buttons.indexOfFirst { it.style == "cancel" }
+            val negativeIndex: Int
+            val positiveIndex: Int
+            val neutralIndex: Int
+            if (cancelIndex >= 0) {
+              negativeIndex = cancelIndex
+              val others = buttons.indices.filter { it != cancelIndex }
+              positiveIndex = others.lastOrNull() ?: -1
+              neutralIndex = if (others.size >= 2) others.first() else -1
+            } else {
+              positiveIndex = buttons.lastIndex
+              negativeIndex = if (buttons.size >= 2) buttons.lastIndex - 1 else -1
+              neutralIndex = if (buttons.size == 3) 0 else -1
+            }
+            if (neutralIndex >= 0) {
+              builder.setNeutralButton(buttons[neutralIndex].title, listener(neutralIndex))
+            }
+            if (negativeIndex >= 0) {
+              builder.setNegativeButton(buttons[negativeIndex].title, listener(negativeIndex))
+            }
+            if (positiveIndex >= 0) {
+              builder.setPositiveButton(buttons[positiveIndex].title, listener(positiveIndex))
             }
           } else {
             val labels = buttons.map { it.title }.toTypedArray()
