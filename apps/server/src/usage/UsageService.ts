@@ -1765,6 +1765,7 @@ export const make = Effect.gen(function* () {
     maxStaleMs: number | undefined,
   ) {
     let oldestReusedScanAtMs = startedAtMs;
+    const savedHistoryUnavailable = !scanCacheLoaded;
     const scanReadersCouldReuse =
       !scansFromMemory &&
       maxStaleMs !== undefined &&
@@ -1870,7 +1871,19 @@ export const make = Effect.gen(function* () {
     ) {
       lastScanReaderFreshAtMs = Math.max(lastScanReaderFreshAtMs, startedAtMs);
     }
-    const scanned: readonly ScannedDir[] = [...transcripts, ...pending, ...flattenedScanDirs];
+    // Without the saved cache, usage kept from deleted transcripts is missing from this read.
+    const transcriptDirs = savedHistoryUnavailable
+      ? transcripts.map((dir: ScannedDir): ScannedDir =>
+          dir.status === undefined || dir.status === "ok"
+            ? {
+                ...dir,
+                status: "partial",
+                message: dir.message ?? "Saved usage history could not be read.",
+              }
+            : dir,
+        )
+      : transcripts;
+    const scanned: readonly ScannedDir[] = [...transcriptDirs, ...pending, ...flattenedScanDirs];
     return { scanned, effectiveScannedAtMs: oldestReusedScanAtMs };
   });
 

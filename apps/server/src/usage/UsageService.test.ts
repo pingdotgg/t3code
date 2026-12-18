@@ -4008,8 +4008,16 @@ describe("UsageService", () => {
         // Unreadable scan cache files leave other readers answering and are never saved over.
         for (const target of [SCAN_CACHE_FILE_NAME, `${SCAN_CACHE_FILE_NAME}.changes`]) {
           failFileName = target;
-          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 7);
+          const live = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(live), 7);
+          assert.strictEqual(
+            live.sources.find((source) => source.fingerprint.provider === "claude")?.status,
+            "partial",
+          );
           yield* service.awaitPersisted;
+          // The incomplete read does not replace the saved daily summary.
+          const saved = yield* service.readSummary({ ...WINDOW, provisional: true });
+          assert.strictEqual(totalOutputTokens(saved), 25);
         }
 
         // An unreadable Antigravity cache is scanned around, and the saved history is back.
