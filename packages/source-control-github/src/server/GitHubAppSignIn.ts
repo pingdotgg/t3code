@@ -457,11 +457,15 @@ export const make = Effect.gen(function* () {
         new Map(current).set(host, { deferred, fiber, cancelled }),
       ]);
       if (previous !== undefined) {
-        yield* Ref.set(previous.cancelled, true);
-        yield* Fiber.interrupt(previous.fiber);
-        yield* Deferred.fail(
-          previous.deferred,
-          signInError(host, "failed", "A newer sign-in replaced this one."),
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            yield* Ref.set(previous.cancelled, true);
+            yield* Fiber.interrupt(previous.fiber);
+            yield* Deferred.fail(
+              previous.deferred,
+              signInError(host, "failed", "A newer sign-in replaced this one."),
+            );
+          }),
         );
       }
       return {
@@ -488,11 +492,15 @@ export const make = Effect.gen(function* () {
       const host = rawHost.trim().toLowerCase();
       const current = (yield* Ref.get(pending)).get(host);
       if (current === undefined) return;
-      yield* Ref.set(current.cancelled, true);
-      yield* Fiber.interrupt(current.fiber);
-      yield* Deferred.fail(
-        current.deferred,
-        signInError(host, "cancelled", "The sign-in was cancelled."),
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          yield* Ref.set(current.cancelled, true);
+          yield* Fiber.interrupt(current.fiber);
+          yield* Deferred.fail(
+            current.deferred,
+            signInError(host, "cancelled", "The sign-in was cancelled."),
+          );
+        }),
       );
     },
   );
