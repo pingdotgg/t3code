@@ -52,6 +52,8 @@ const NODE_FRAME_PATTERN = new RegExp(
   String.raw`^\s*at (?:[^(]+ \((${NODE_LOCATION})\)|(?:async )?(${NODE_LOCATION}))$`,
   "du",
 );
+// Go prints each stack frame as a tab, an absolute path with its line and maybe a `+0x1d` offset.
+const GO_FRAME_PATTERN = /^\s+((?:\/(?!\/)|[A-Za-z]:\/)[^:]+\.go:\d+)(?: \+0x[0-9a-f]+)?$/du;
 // The zero width (non-)joiner a word may hold between letters, as Persian `گزارش‌ها` does.
 const JOINER = /(?<=[\p{L}\p{M}])[\u200C\u200D](?=[\p{L}\p{M}])/u.source;
 // A bare path keeps ’ between letters or digits, as in `docs/team’s-notes.md`.
@@ -578,7 +580,8 @@ export function extractTerminalLinks(
   continues = false,
 ): TerminalLinkMatch[] {
   const frame = continues ? undefined : NODE_FRAME_PATTERN.exec(line)?.indices;
-  const location = frame?.[1] ?? frame?.[2];
+  const goFrame = continues || frame ? undefined : GO_FRAME_PATTERN.exec(line)?.indices;
+  const location = frame?.[1] ?? frame?.[2] ?? goFrame?.[1];
   if (location && !line.startsWith("file:", location[0])) {
     const [start, end] = location;
     return [{ kind: "path", text: line.slice(start, end), start, end }];
