@@ -946,6 +946,7 @@ describe("DocumentText", () => {
           frame("Weekly deliveries rose from 22 to 31") +
           frame("File: Proposed budget for next year") +
           frame("/orders returns the current customer’s orders") +
+          frame("See the revised wiring diagram in diagrams/flow.png") +
           "</draw:page></office:presentation></office:body></office:document-content>",
       });
       const path = NodePath.join(config.attachmentsDir, "picture-file-name.odp");
@@ -955,6 +956,7 @@ describe("DocumentText", () => {
       expect(extracted).toContain("Weekly deliveries rose from 22 to 31");
       expect(extracted).toContain("File: Proposed budget for next year");
       expect(extracted).toContain("/orders returns the current customer’s orders");
+      expect(extracted).toContain("See the revised wiring diagram in diagrams/flow.png");
       expect(extracted).not.toContain("photo.png");
     }).pipe(Effect.provide(layer)),
   );
