@@ -3065,6 +3065,8 @@
   "dd2d80a21f7be086": ["使用 ", ["provider"], " 进行听写？"],
   "e5f06e14a8030fcd": [["disclosure"], " 选择“此设备”以停止共享。"],
   "357ace21164fa023": ["使用 ", ["provider"]],
+  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
+  "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
   "a23cffd25d5f1c06": "请输入有效的 API 密钥。",
   "e1c627a9c7f04ca6": "使用此环境上保存的 API 密钥。模型选择仅对此设备生效。",
   "5b2c6347bde9c5e5": ["有权在 ", ["environment"], " 使用听写的人都可以使用此密钥产生费用。"],
@@ -3077,6 +3079,7 @@
   ],
   "5928d1f8829c3c4f": "无法加载模型 · 重试",
   "34cee2928e7ad757": "正在加载转写模型…",
+  "173abde648895f94": "Vertex AI",
   "e1a304bf7c2b8eb1": "API 密钥",
   "4e4c434d64935a3a": "值",
   "428d92940f992eef": "API key entered · Tap to edit",
@@ -7323,7 +7326,13 @@
   "82aeb2358dc16045": ["正在等待 ", ["groups"]],
   "1bd9dfcadea4c554": ["正在运行 ", ["groups"]],
   "5caab9cd43475707": ["等待你操作 · ", ["kind"]],
-  "ece450a743ee54dc": ["等待你操作 · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "等待你操作 · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "需要你",
   "94d9357656f20c22": ["等待你操作 · ", ["tasks"]],
   "d0a56145cb89b208": "正在等待子智能体",
@@ -10961,6 +10970,7 @@
   "9c239cd8bbce4799": "账户名称",
   "58e26374ba52ebca": [["provider"], " 配置文件夹"],
   "2ba0f280f63fb82d": ["搜索 ", ["provider"], " 模型"],
+  "f61f0546cbaf51dc": "Google Cloud project ID",
   "37f9b68c26ad0411": [["provider"], " API 密钥引用"],
   "3f8f50ccfe32de0f": "已保存密钥 · 输入新密钥以替换",
   "b42f1e77c4462130": "所有用它进行听写的人都将失去访问权限。",
@@ -12517,14 +12527,30 @@
   "78b96e6088c4cb45": "从分组中移除",
   "e94e473de6830d10": "分组",
   "a65290b28738cfdc": "无法更新分组",
-  "fd27cb192580730f": [["count", "plural", { "other": [["count"], " 个会话无法更新"] }]],
+  "fd27cb192580730f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个会话无法更新"]
+      }
+    ]
+  ],
   "c2cb29128044e0d2": "新建分组",
   "2cec26b48868bb17": "创建",
   "24f4b84c739c460f": ["要取消分组「", ["name"], "」吗？"],
   "3399ff8d8652ca56": "会话会留在当前列表中。",
   "9f93cd2411723c4a": "长按会话，选择“更多”→“添加到分组”。已分组的会话请选择“更多”→“分组”。分叉和智能体发起的会话会自动加入分组。子智能体保持独立。",
   "3842b7c563d94e76": "长按会话，打开“更多”，如有“整理”子菜单，请将其打开。选择“添加到分组”或“移到分组”。分叉和智能体发起的会话会自动加入分组。子智能体保持独立。",
-  "47cd1f3aafc890ef": [["count", "plural", { "other": [["shown"], " 个会话"] }]],
+  "47cd1f3aafc890ef": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["shown"], " 个会话"]
+      }
+    ]
+  ],
   "5ca008b1629ffacb": ["PR：", ["count"]],
   "3e9a8eef15d24479": "显示分组中的会话。",
   "5de57696f3ecc2e5": "隐藏分组中的会话。",
@@ -13087,8 +13113,24 @@
   "025dcc42eb22e58a": "在你的最后一条消息处打开线程",
   "3b2d9ef9d4799c03": "打开线程",
   "a4b4399b75cd2179": "将你最后发送的消息显示在顶部、回复显示在其下方，而不是跳到末尾。",
-  "d181b3bad4079daa": [["count", "plural", { "other": ["已撰写 ", ["count"], " 份 T3 反馈"] }]],
-  "e7c9da1231bedb7a": [["count", "plural", { "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"] }]],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -13103,8 +13145,24 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [["count", "plural", { "other": ["已搜索 T3 工具 ", ["count"], " 次"] }]],
-  "8da6d26f2524bdc3": [["count", "plural", { "other": ["尝试搜索 T3 工具 ", ["count"], " 次"] }]],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
   "0bbbf11cb77ddc50": [
     [
       "status",

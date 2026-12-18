@@ -3364,6 +3364,8 @@
   "dd2d80a21f7be086": ["Używać ", ["provider"], " do dyktowania?"],
   "e5f06e14a8030fcd": [["disclosure"], " Wybierz To urządzenie, aby zakończyć udostępnianie."],
   "357ace21164fa023": ["Użyj ", ["provider"]],
+  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
+  "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
   "a23cffd25d5f1c06": "Wprowadź prawidłowy klucz API.",
   "e1c627a9c7f04ca6": "Używa klucza API zapisanego na tym środowisku. Wybór modelu dotyczy tylko tego urządzenia.",
   "5b2c6347bde9c5e5": [
@@ -3380,6 +3382,7 @@
   ],
   "5928d1f8829c3c4f": "Nie udało się wczytać modeli · Ponów",
   "34cee2928e7ad757": "Wczytywanie modeli transkrypcji…",
+  "173abde648895f94": "Vertex AI",
   "e1a304bf7c2b8eb1": "Klucz API",
   "4e4c434d64935a3a": "Wartość",
   "428d92940f992eef": "API key entered · Tap to edit",
@@ -8830,7 +8833,13 @@
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
   "1bd9dfcadea4c554": ["Uruchomiono ", ["groups"]],
   "5caab9cd43475707": ["Czeka na ciebie · ", ["kind"]],
-  "ece450a743ee54dc": ["Czeka na ciebie · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Czeka na ciebie · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Czeka na ciebie",
   "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "d0a56145cb89b208": "Oczekiwanie na subagenta",
@@ -13005,6 +13014,7 @@
   "9c239cd8bbce4799": "Nazwa konta",
   "58e26374ba52ebca": ["Folder konfiguracji ", ["provider"]],
   "2ba0f280f63fb82d": ["Szukaj modeli ", ["provider"]],
+  "f61f0546cbaf51dc": "Google Cloud project ID",
   "37f9b68c26ad0411": ["Nazwa klucza API ", ["provider"]],
   "3f8f50ccfe32de0f": "Zapisany klucz · wprowadź nowy, aby zastąpić",
   "b42f1e77c4462130": "Wszyscy, którzy używają go do dyktowania, stracą dostęp.",

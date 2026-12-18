@@ -13,10 +13,13 @@ import {
   CloudSpeechModelId,
   SettingsSecretValue,
   isSecretReference,
+  parseVertexSpeechCredential,
   type SecretReference,
   type ServerSettingsError,
   type CloudSpeechKeys,
   type CloudSpeechProvider,
+  type SpeechStreamText,
+  type VertexSpeechLocation,
   EnvironmentSpeechTranscriptionResult,
   type SpeechAudioEncoding,
   type SpeechTranscriptionOptions,
@@ -26,16 +29,23 @@ import { splitReadAloudSpans } from "@t3tools/shared/read-aloud";
 import {
   cloudSpeechLanguages,
   effectiveSpeechLanguage,
+  encodeSpeechPcm16,
   encodeSpeechWav,
 } from "@t3tools/shared/speech";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import { isEncodableFormat, MAX_SYNTHESIS_BYTES, streamingMp3Encoder } from "./synthesisAudio.ts";
@@ -140,16 +150,90 @@ const endpoints = {
   xai: { url: "https://api.x.ai/v1/stt", model: "grok-voice-transcribe-2.0" },
   openrouter: { url: "https://openrouter.ai/api/v1/audio/transcriptions" },
   elevenlabs: { url: "https://api.elevenlabs.io/v1/speech-to-text", model: "scribe_v3" },
+  gemini: {
+    url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-transcribe-1:generateContent",
+    model: "gemini-transcribe-1",
+  },
 };
+const VERTEX_TOKEN_TTL_MS = 50 * 60_000;
+const GEMINI_LIVE_MODEL = "gemini-transcribe-live-1";
+const GEMINI_LIVE_API_URL =
+  "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+const vertexTranscribeUrl = (project: string, location: VertexSpeechLocation) =>
+  `https://aiplatform.${location}.rep.googleapis.com/v1/projects/${project}/locations/${location}/publishers/google/models/${endpoints.gemini.model}:generateContent`;
+const vertexLiveTranscribeUrl = (location: VertexSpeechLocation) =>
+  `wss://aiplatform.${location}.rep.googleapis.com/ws/google.cloud.aiplatform.v1beta1.LlmBidiService/BidiGenerateContent`;
+const vertexLiveModelResource = (project: string, location: VertexSpeechLocation) =>
+  `projects/${project}/locations/${location}/publishers/google/models/${GEMINI_LIVE_MODEL}`;
+
+export type CloudSpeechStream = {
+  readonly feed: (
+    pcm: Uint8Array,
+  ) => Effect.Effect<
+    { readonly revision: number; readonly text: SpeechStreamText | null },
+    CloudSpeechError | SpeechInvalidAudioError
+  >;
+  readonly finish: Effect.Effect<string, CloudSpeechError>;
+};
+
+export type CloudSpeechStreamWire = {
+  readonly audioEncoding: SpeechAudioEncoding;
+  readonly partialText: boolean;
+};
+
+type LiveSocketFactory = (url: string, headers: Readonly<Record<string, string>>) => WebSocket;
+
+const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const sendLiveJson = (socket: WebSocket, payload: unknown) => {
+  socket.send(encodeJsonString(payload));
+};
+
+export const CloudSpeechLiveSocket = Context.Reference<LiveSocketFactory>(
+  "t3/speech/CloudSpeechLiveSocket",
+  {
+    defaultValue: () => (url, headers) => new WebSocket(url, { headers } as unknown as string[]),
+  },
+);
+const GeminiTranscriptionResult = Schema.Struct({
+  candidates: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        content: Schema.optionalKey(
+          Schema.Struct({
+            parts: Schema.optionalKey(
+              Schema.Array(
+                Schema.Struct({
+                  text: Schema.optionalKey(Schema.String),
+                  audioTranscription: Schema.optionalKey(
+                    Schema.Struct({
+                      text: Schema.optionalKey(Schema.String),
+                    }),
+                  ),
+                }),
+              ),
+            ),
+          }),
+        ),
+      }),
+    ),
+  ),
+});
+const extractGeminiTranscript = (result: typeof GeminiTranscriptionResult.Type) =>
+  (result.candidates?.[0]?.content?.parts ?? [])
+    .map((part) => part.audioTranscription?.text ?? part.text ?? "")
+    .filter(Boolean)
+    .join(" ");
 const ELEVENLABS_API = "https://api.elevenlabs.io";
 const ELEVENLABS_DEFAULT_MODEL = "eleven_multilingual_v2";
 // George, a premade voice every account has, as in ElevenLabs' own examples.
 const ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb";
-// ElevenLabs authenticates with its own header rather than a bearer token.
+// ElevenLabs and Gemini API keys use provider-specific headers rather than Bearer auth.
 const authorize = (provider: CloudSpeechProvider, key: string) =>
   provider === "elevenlabs"
     ? HttpClientRequest.setHeader("xi-api-key", key)
-    : HttpClientRequest.bearerToken(Redacted.make(key));
+    : provider === "gemini"
+      ? HttpClientRequest.setHeader("x-goog-api-key", key)
+      : HttpClientRequest.bearerToken(Redacted.make(key));
 const OPENROUTER_CATALOG_URL =
   "https://openrouter.ai/api/v1/models?output_modalities=transcription&zdr=true";
 const isApiKey = Schema.is(CloudSpeechApiKey);
@@ -275,6 +359,41 @@ function openRouterBody(model: string, audio: ArrayBuffer, language: string) {
   });
 }
 
+function geminiBody(audio: ArrayBuffer, language: string, options: SpeechTranscriptionOptions) {
+  const vocabulary = speechRecognitionWords(
+    options.speechHints,
+    options.speechCustomWords.map(({ term }) => term),
+  );
+  // SMART mode strips fillers and formats punctuation unless a correction cue needs verbatim speech.
+  const mode =
+    options.speechRemoveFillerWords && !options.speechCorrectionWord ? "SMART" : "VERBATIM";
+  const audioTranscriptionConfig: {
+    mode: "SMART" | "VERBATIM";
+    languageCodes?: ReadonlyArray<string>;
+    customVocabulary?: ReadonlyArray<string>;
+  } = { mode };
+  if (language !== "auto") audioTranscriptionConfig.languageCodes = [language];
+  if (vocabulary.length > 0) audioTranscriptionConfig.customVocabulary = vocabulary;
+  return HttpClientRequest.bodyJsonUnsafe({
+    contents: [
+      {
+        role: "user",
+        parts: [
+          {
+            inlineData: {
+              mimeType: "audio/wav",
+              data: Buffer.from(audio).toString("base64"),
+            },
+          },
+        ],
+      },
+    ],
+    generationConfig: {
+      audioTranscriptionConfig,
+    },
+  });
+}
+
 export class CloudSpeech extends Context.Service<
   CloudSpeech,
   {
@@ -302,6 +421,11 @@ export class CloudSpeech extends Context.Service<
       model?: string | undefined,
       encoding?: SpeechAudioEncoding,
     ) => Effect.Effect<string, CloudSpeechError | SpeechInvalidAudioError | ServerSettingsError>;
+    readonly startStream: (
+      provider: CloudSpeechProvider,
+      options: SpeechTranscriptionOptions,
+      wire?: CloudSpeechStreamWire,
+    ) => Effect.Effect<CloudSpeechStream, CloudSpeechError | ServerSettingsError, Scope.Scope>;
   }
 >()("t3/speech/CloudSpeech") {}
 
@@ -311,7 +435,98 @@ export const layer = Layer.effect(
     const settings = yield* ServerSettings.ServerSettingsService;
     const resolver = yield* SecretResolver.SecretResolver;
     const http = yield* HttpClient.HttpClient;
+    const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
     const scope = yield* Effect.scope;
+    let vertexTokenCache: { readonly token: string; readonly expiresAt: number } | null = null;
+    let vertexTokenInFlight: Deferred.Deferred<string, CloudSpeechError> | null = null;
+    const fetchVertexAccessToken = Effect.fn("CloudSpeech.fetchVertexAccessToken")(function* (
+      forceRefresh = false,
+    ) {
+      if (Option.isNone(spawner)) {
+        return yield* new CloudSpeechError({
+          provider: "gemini",
+          reason: "unreadable-key",
+          cause: new Error("ChildProcessSpawner is unavailable for Vertex AI ADC."),
+        });
+      }
+      const now = yield* Clock.currentTimeMillis;
+      if (!forceRefresh && vertexTokenCache && vertexTokenCache.expiresAt > now) {
+        return { token: vertexTokenCache.token, fromCache: true } as const;
+      }
+      if (!forceRefresh && vertexTokenInFlight) {
+        const token = yield* Deferred.await(vertexTokenInFlight);
+        return { token, fromCache: false } as const;
+      }
+      const inFlight = yield* Deferred.make<string, CloudSpeechError>();
+      vertexTokenInFlight = inFlight;
+      const fetched = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const handle = yield* spawner.value.spawn(
+            ChildProcess.make("gcloud", ["auth", "application-default", "print-access-token"], {
+              env: {
+                CLOUDSDK_CORE_DISABLE_PROMPTS: "1",
+                CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK: "1",
+              },
+              extendEnv: true,
+              stdin: "ignore",
+              stderr: "pipe",
+            }),
+          );
+          const [stdout, stderr, exitCode] = yield* Effect.all(
+            [
+              handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
+              handle.stderr.pipe(Stream.decodeText(), Stream.mkString),
+              handle.exitCode,
+            ],
+            { concurrency: "unbounded" },
+          );
+          return { stdout: stdout.trim(), stderr: stderr.trim(), exitCode };
+        }),
+      ).pipe(
+        Effect.timeout("30 seconds"),
+        Effect.mapError(
+          (cause) => new CloudSpeechError({ provider: "gemini", reason: "unreadable-key", cause }),
+        ),
+        Effect.flatMap((result) => {
+          if (result.exitCode !== 0 || !result.stdout || /\s/.test(result.stdout)) {
+            return Effect.fail(
+              new CloudSpeechError({
+                provider: "gemini",
+                reason: "unreadable-key",
+                cause: new Error(
+                  result.stderr.slice(0, 500) ||
+                    `gcloud auth application-default print-access-token exited ${result.exitCode}`,
+                ),
+              }),
+            );
+          }
+          return Effect.succeed(result.stdout);
+        }),
+        Effect.onInterrupt(() =>
+          Effect.suspend(() => {
+            if (vertexTokenInFlight === inFlight) vertexTokenInFlight = null;
+            return Deferred.fail(
+              inFlight,
+              new CloudSpeechError({
+                provider: "gemini",
+                reason: "unreadable-key",
+                cause: new Error("Vertex AI token fetch was interrupted."),
+              }),
+            );
+          }),
+        ),
+        Effect.exit,
+      );
+      if (vertexTokenInFlight === inFlight) vertexTokenInFlight = null;
+      if (Exit.isFailure(fetched)) {
+        yield* Deferred.done(inFlight, fetched);
+        return yield* Effect.failCause(fetched.cause);
+      }
+      const refreshedAt = yield* Clock.currentTimeMillis;
+      vertexTokenCache = { token: fetched.value, expiresAt: refreshedAt + VERTEX_TOKEN_TTL_MS };
+      yield* Deferred.succeed(inFlight, fetched.value);
+      return { token: fetched.value, fromCache: false } as const;
+    });
     const credentials = settings.getSettings.pipe(
       Effect.map((value) => value.cloudSpeechCredentials),
     );
@@ -360,16 +575,20 @@ export const layer = Layer.effect(
       (exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
     );
     const configured = Effect.fn("CloudSpeech.configured")(function* (warm?: CloudSpeechProvider) {
-      const { openai, xai, openrouter, elevenlabs } = yield* credentials;
+      const { openai, xai, openrouter, elevenlabs, gemini } = yield* credentials;
       const keys: CloudSpeechKeys = {
         openai: Boolean(openai),
         xai: Boolean(xai),
         openrouter: Boolean(openrouter),
         elevenlabs: Boolean(elevenlabs),
+        gemini: Boolean(gemini),
       };
       // Warm the public ZDR catalog while the user records so stopping does not wait on a cold fetch.
       if (warm === "openrouter" && keys.openrouter) {
         yield* models.pipe(Effect.ignore, Effect.forkIn(scope));
+      }
+      if (warm === "gemini" && typeof gemini === "string" && gemini.startsWith("vertex:")) {
+        yield* fetchVertexAccessToken().pipe(Effect.ignore, Effect.forkIn(scope));
       }
       return keys;
     });
@@ -783,6 +1002,7 @@ export const layer = Layer.effect(
       provider: CloudSpeechProvider,
       key: Redacted.Redacted<string> | SecretReference | null,
     ) {
+      if (provider === "gemini") vertexTokenCache = null;
       yield* settings.updateSettings({
         cloudSpeechCredentials: {
           [provider]: Redacted.isRedacted(key) ? Redacted.value(key) : (key ?? ""),
@@ -825,14 +1045,34 @@ export const layer = Layer.effect(
           (reason, cause) => new CloudSpeechError({ provider, reason, cause }),
         );
         const audio = encodeSpeechWav(wavInput).buffer;
-        const request = HttpClientRequest.post(endpoints[provider].url).pipe(
-          authorize(provider, key),
-          provider === "openrouter"
-            ? openRouterBody(model!, audio, language)
-            : provider === "elevenlabs"
-              ? elevenLabsAudioBody(audio, language, options)
-              : audioBody(provider, audio, language, options),
-        );
+        const vertex =
+          provider === "gemini" && key.startsWith("vertex:")
+            ? parseVertexSpeechCredential(key)
+            : null;
+        if (provider === "gemini" && key.startsWith("vertex:") && !vertex) {
+          return yield* new CloudSpeechError({
+            provider: "gemini",
+            reason: "unreadable-key",
+            cause: new Error("Invalid Vertex AI project or location."),
+          });
+        }
+        const vertexAuth = vertex ? yield* fetchVertexAccessToken() : null;
+        const buildRequest = (accessToken?: string) =>
+          vertex
+            ? HttpClientRequest.post(vertexTranscribeUrl(vertex.project, vertex.location)).pipe(
+                HttpClientRequest.bearerToken(Redacted.make(accessToken ?? vertexAuth!.token)),
+                geminiBody(audio, language, options),
+              )
+            : HttpClientRequest.post(endpoints[provider].url).pipe(
+                authorize(provider, key),
+                provider === "openrouter"
+                  ? openRouterBody(model!, audio, language)
+                  : provider === "elevenlabs"
+                    ? elevenLabsAudioBody(audio, language, options)
+                    : provider === "gemini"
+                      ? geminiBody(audio, language, options)
+                      : audioBody(provider, audio, language, options),
+              );
         const unavailable = (cause: unknown) =>
           new CloudSpeechError({ provider, reason: "unavailable", cause });
         // A catalog fetch or vault lookup may have outlived the credential it started with.
@@ -842,7 +1082,13 @@ export const layer = Layer.effect(
             provider,
             reason: current ? "key-changed" : "missing-key",
           });
-        const response = yield* execute(request).pipe(Effect.mapError(unavailable));
+        let response = yield* execute(buildRequest()).pipe(Effect.mapError(unavailable));
+        if (vertex && vertexAuth?.fromCache && response.status === 401) {
+          const refreshed = yield* fetchVertexAccessToken(true);
+          response = yield* execute(buildRequest(refreshed.token)).pipe(
+            Effect.mapError(unavailable),
+          );
+        }
         // The error body is read after the deadline below, so it cannot cost the reason.
         if (response.status < 200 || response.status >= 300)
           return {
@@ -856,9 +1102,16 @@ export const layer = Layer.effect(
                     ? "model-unavailable"
                     : "unavailable",
           } as const;
-        const { text } = yield* HttpClientResponse.schemaBodyJson(
-          EnvironmentSpeechTranscriptionResult,
-        )(response).pipe(Effect.mapError(unavailable));
+        const text =
+          provider === "gemini"
+            ? extractGeminiTranscript(
+                yield* HttpClientResponse.schemaBodyJson(GeminiTranscriptionResult)(response).pipe(
+                  Effect.mapError(unavailable),
+                ),
+              )
+            : (yield* HttpClientResponse.schemaBodyJson(EnvironmentSpeechTranscriptionResult)(
+                response,
+              ).pipe(Effect.mapError(unavailable))).text;
         const corrected = applySpeechAliases(text, options.speechCustomWords);
         return (
           options.speechRemoveFillerWords
@@ -891,6 +1144,304 @@ export const layer = Layer.effect(
           ),
         ),
     );
-    return CloudSpeech.of({ configured, models, setKey, transcribe, synthesisModels, stream });
+    const startStream = Effect.fn("CloudSpeech.startStream")(function* (
+      provider: CloudSpeechProvider,
+      options: SpeechTranscriptionOptions,
+      wire: CloudSpeechStreamWire = { audioEncoding: "float32", partialText: true },
+    ) {
+      if (provider !== "gemini") {
+        return yield* new CloudSpeechError({ provider, reason: "unavailable" });
+      }
+      const source = (yield* credentials).gemini;
+      if (!source)
+        return yield* new CloudSpeechError({ provider: "gemini", reason: "missing-key" });
+      const key = yield* resolveKey(
+        source,
+        (reason, cause) => new CloudSpeechError({ provider: "gemini", reason, cause }),
+      );
+      const vertex = key.startsWith("vertex:") ? parseVertexSpeechCredential(key) : null;
+      if (key.startsWith("vertex:") && !vertex) {
+        return yield* new CloudSpeechError({
+          provider: "gemini",
+          reason: "unreadable-key",
+          cause: new Error("Invalid Vertex AI project or location."),
+        });
+      }
+      const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
+      const vocabulary = speechRecognitionWords(
+        options.speechHints,
+        options.speechCustomWords.map(({ term }) => term),
+      );
+      const mode =
+        options.speechRemoveFillerWords && !options.speechCorrectionWord ? "SMART" : "VERBATIM";
+      const createSocket = yield* CloudSpeechLiveSocket;
+
+      // Untraced: runs inside CloudSpeech.startStream's span.
+      const openSession = Effect.fnUntraced(function* (forceRefreshToken: boolean) {
+        const vertexAuth = vertex ? yield* fetchVertexAccessToken(forceRefreshToken) : null;
+        // Re-verify the stored credential after any vault or gcloud lookup before opening the socket.
+        const current = (yield* credentials).gemini;
+        if (!current || !sameCredential(source, current)) {
+          return yield* new CloudSpeechError({
+            provider: "gemini",
+            reason: current ? "key-changed" : "missing-key",
+          });
+        }
+        const url = vertex ? vertexLiveTranscribeUrl(vertex.location) : GEMINI_LIVE_API_URL;
+        const headers: Record<string, string> = vertex
+          ? { Authorization: `Bearer ${vertexAuth!.token}` }
+          : { "x-goog-api-key": key };
+        const modelResource = vertex
+          ? vertexLiveModelResource(vertex.project, vertex.location)
+          : `models/${GEMINI_LIVE_MODEL}`;
+
+        const ready = yield* Deferred.make<void, CloudSpeechError>();
+        const finalized = yield* Deferred.make<void, CloudSpeechError>();
+        let socketError: CloudSpeechError | null = null;
+        let committed = "";
+        let tentative = "";
+        let revision = 0;
+        let fedAudio = false;
+        let finishing = false;
+        let isReady = false;
+
+        const socket = createSocket(url, headers);
+        const closeSocket = () => {
+          try {
+            if (
+              socket.readyState === WebSocket.OPEN ||
+              socket.readyState === WebSocket.CONNECTING
+            ) {
+              socket.close(1000);
+            }
+          } catch {
+            // Socket may already be closed.
+          }
+        };
+
+        const failAll = (reason: CloudSpeechError["reason"], cause?: unknown) => {
+          const error = new CloudSpeechError({ provider: "gemini", reason, cause });
+          socketError ??= error;
+          Deferred.doneUnsafe(ready, Exit.fail(error));
+          Deferred.doneUnsafe(finalized, Exit.fail(error));
+        };
+
+        socket.addEventListener("open", () => {
+          const audioTranscriptionConfig: {
+            mode: "SMART" | "VERBATIM";
+            languageCodes?: ReadonlyArray<string>;
+            customVocabulary?: ReadonlyArray<string>;
+          } = { mode };
+          if (language !== "auto") audioTranscriptionConfig.languageCodes = [language];
+          if (vocabulary.length > 0) audioTranscriptionConfig.customVocabulary = vocabulary;
+          socket.send(
+            JSON.stringify({
+              setup: {
+                model: modelResource,
+                generationConfig: { responseModalities: ["TEXT"] },
+                ...(mode === "SMART"
+                  ? { realtimeInputConfig: { automaticActivityDetection: { disabled: true } } }
+                  : {}),
+                inputAudioTranscription: audioTranscriptionConfig,
+              },
+            }),
+          );
+        });
+
+        const handleMessageText = (rawText: string) => {
+          let parsed: {
+            readonly setupComplete?: unknown;
+            readonly serverContent?: {
+              readonly interimInputTranscription?: { readonly text?: string };
+              readonly inputTranscription?: { readonly text?: string };
+              readonly turnComplete?: boolean;
+              readonly generationComplete?: boolean;
+            };
+          };
+          try {
+            parsed = JSON.parse(rawText) as typeof parsed;
+          } catch {
+            return;
+          }
+          if (parsed.setupComplete !== undefined && !isReady) {
+            isReady = true;
+            if (mode === "SMART") {
+              socket.send(JSON.stringify({ realtimeInput: { activityStart: {} } }));
+            }
+            Deferred.doneUnsafe(ready, Exit.succeed(undefined));
+            return;
+          }
+          const sc = parsed.serverContent;
+          if (!sc) return;
+          if (sc.interimInputTranscription?.text !== undefined) {
+            tentative = sc.interimInputTranscription.text.trim();
+          }
+          if (sc.inputTranscription !== undefined) {
+            const segment = (sc.inputTranscription.text ?? "").trim();
+            if (mode === "SMART") {
+              committed = segment;
+            } else if (segment) {
+              committed = committed ? `${committed} ${segment}` : segment;
+            }
+            tentative = "";
+            if (finishing) Deferred.doneUnsafe(finalized, Exit.succeed(undefined));
+          }
+          if (finishing && (sc.turnComplete || sc.generationComplete)) {
+            Deferred.doneUnsafe(finalized, Exit.succeed(undefined));
+          }
+        };
+
+        socket.addEventListener("message", (event) => {
+          if (typeof event.data === "string") {
+            handleMessageText(event.data);
+          } else if (event.data instanceof Blob) {
+            void event.data
+              .text()
+              .then(handleMessageText)
+              .catch(() => undefined);
+          } else if (event.data instanceof ArrayBuffer) {
+            handleMessageText(new TextDecoder().decode(event.data));
+          }
+        });
+
+        socket.addEventListener("error", () => {
+          failAll("unavailable", new Error("Gemini Live WebSocket error."));
+        });
+
+        socket.addEventListener("close", (event) => {
+          const reasonText = event.reason || `WebSocket closed (${event.code})`;
+          if (!isReady) {
+            const authRejected =
+              event.code === 1008 || /unauth|permission|api key|401|403/i.test(reasonText);
+            failAll(authRejected ? "rejected-key" : "unavailable", new Error(reasonText));
+            return;
+          }
+          if (finishing) {
+            Deferred.doneUnsafe(finalized, Exit.succeed(undefined));
+          } else if (event.code !== 1000) {
+            failAll("unavailable", new Error(reasonText));
+          }
+        });
+
+        const readyExit = yield* Deferred.await(ready).pipe(
+          Effect.timeoutOrElse({
+            duration: "15 seconds",
+            orElse: () =>
+              Effect.fail(
+                new CloudSpeechError({
+                  provider: "gemini",
+                  reason: "unavailable",
+                  cause: new Error("Timed out waiting for Gemini Live setupComplete."),
+                }),
+              ),
+          }),
+          Effect.exit,
+        );
+        if (Exit.isFailure(readyExit)) {
+          closeSocket();
+          return {
+            failed: readyExit,
+            fromCache: vertexAuth?.fromCache === true,
+          } as const;
+        }
+
+        return {
+          fromCache: false,
+          closeSocket,
+          stream: {
+            // Untraced: called on every 100 ms audio frame.
+            feed: Effect.fnUntraced(function* (pcm: Uint8Array) {
+              if (socketError) return yield* socketError;
+              const pcm16 = yield* Effect.try({
+                try: (): Uint8Array => {
+                  if (wire.audioEncoding === "pcm16") {
+                    if (
+                      pcm.byteLength === 0 ||
+                      pcm.byteLength % Int16Array.BYTES_PER_ELEMENT !== 0
+                    ) {
+                      throw new Error("Invalid PCM16 audio.");
+                    }
+                    return pcm;
+                  }
+                  return encodeSpeechPcm16(decodeSpeechPcm(pcm));
+                },
+                catch: () =>
+                  new SpeechInvalidAudioError({
+                    byteLength: pcm.byteLength,
+                    message: "Invalid PCM audio.",
+                  }),
+              });
+              if (socket.readyState !== WebSocket.OPEN) {
+                return yield* new CloudSpeechError({
+                  provider: "gemini",
+                  reason: "unavailable",
+                  cause: new Error("Gemini Live WebSocket is not open."),
+                });
+              }
+              fedAudio = true;
+              sendLiveJson(socket, {
+                realtimeInput: {
+                  audio: {
+                    mimeType: "audio/pcm;rate=16000",
+                    data: Buffer.from(pcm16).toString("base64"),
+                  },
+                },
+              });
+              revision += 1;
+              return {
+                revision,
+                text: wire.partialText ? { committed, tentative } : null,
+              };
+            }),
+            finish: Effect.gen(function* () {
+              if (!fedAudio) {
+                closeSocket();
+                return "";
+              }
+              if (socketError) return yield* socketError;
+              finishing = true;
+              if (socket.readyState === WebSocket.OPEN) {
+                sendLiveJson(socket, {
+                  realtimeInput: mode === "SMART" ? { activityEnd: {} } : { audioStreamEnd: true },
+                });
+              }
+              const waitDuration =
+                mode === "VERBATIM" && committed && !tentative ? "2 seconds" : "15 seconds";
+              yield* Deferred.await(finalized).pipe(Effect.timeoutOption(waitDuration));
+              closeSocket();
+              const raw =
+                mode === "SMART"
+                  ? committed || tentative
+                  : [committed, tentative].filter(Boolean).join(" ");
+              const corrected = applySpeechAliases(raw, options.speechCustomWords);
+              return (
+                options.speechRemoveFillerWords && mode === "VERBATIM"
+                  ? removeSpeechFillerWords(corrected, language, options.speechCorrectionWord)
+                  : corrected
+              ).trim();
+            }),
+          } satisfies CloudSpeechStream,
+        } as const;
+      });
+
+      let opened = yield* openSession(false);
+      if ("failed" in opened && vertex && opened.fromCache) {
+        opened = yield* openSession(true);
+      }
+      if ("failed" in opened) {
+        return yield* Effect.failCause(opened.failed.cause);
+      }
+      yield* Effect.addFinalizer(() => Effect.sync(opened.closeSocket));
+      return opened.stream;
+    });
+    return CloudSpeech.of({
+      configured,
+      models,
+      setKey,
+      transcribe,
+      startStream,
+      synthesisModels,
+      stream,
+    });
   }),
 );

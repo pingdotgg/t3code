@@ -18,11 +18,15 @@ import {
   CloudSpeechProvider,
   CloudSpeechApiKey,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
+  formatVertexSpeechCredential,
+  isValidVertexProjectId,
+  VERTEX_SPEECH_LOCATIONS,
   type CloudSpeechModelId,
   isSecretReference,
   type CloudSpeechModel,
   type SecretProviderId,
   type SettingsSecretValue,
+  type VertexSpeechLocation,
   type VoiceTranscriptionDestination,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -165,6 +169,10 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
   const reloadModels = useAtomRefresh(catalogAtom);
   const [draft, setDraft] = useState("");
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
+  const [geminiAuth, setGeminiAuth] = useState<"api-key" | "vertex">("api-key");
+  const [vertexProject, setVertexProject] = useState("");
+  const [vertexLocation, setVertexLocation] = useState<VertexSpeechLocation>("us");
+  const vertexMode = editing?.provider === "gemini" && geminiAuth === "vertex";
   const sources =
     canUseReferences &&
     hasFeatureFlag(environment.serverConfig, "secretProviders") &&
@@ -172,8 +180,11 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
       ? configuredSecretSources(environment.serverConfig.settings.secretProviders, messages)
       : [];
   const source = sources.find((candidate) => candidate.id === sourceId);
-  const credential =
-    sourceId !== null
+  const credential = vertexMode
+    ? isValidVertexProjectId(vertexProject.trim())
+      ? formatVertexSpeechCredential(vertexProject.trim(), vertexLocation)
+      : undefined
+    : sourceId !== null
       ? source && secretRequestReference(source, draft)
       : isApiKey(draft.trim())
         ? draft.trim()
@@ -200,10 +211,16 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
         : null;
     setSourceId(ref?.provider ?? null);
     setDraft(ref?.reference ?? "");
+    setGeminiAuth("api-key");
+    setVertexProject("");
+    setVertexLocation("us");
     setEditing({ provider, enable });
   };
   const reset = () => {
     setDraft("");
+    setGeminiAuth("api-key");
+    setVertexProject("");
+    setVertexLocation("us");
     setEditing(null);
   };
   const changeKey = async (
@@ -360,8 +377,11 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
       if (routed) saveRouted();
       else if (credential) void changeKey(provider, credential);
     };
-    const keyFooter =
-      draft && !credential
+    const keyFooter = vertexMode
+      ? vertexProject.trim() && !credential
+        ? gt`Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).`
+        : gt`Uses gcloud Application Default Credentials on ${{ environment: environment.label }}.`
+      : draft && !credential
         ? (source?.invalidReferenceMessage ?? gt`Enter a valid API key.`)
         : routed
           ? key && !credential
@@ -374,71 +394,125 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
       <>
         <Text className="px-2 text-sm text-foreground-muted">{disclosure}</Text>
         {canManage ? (
-          <ListSection title={gt`API key`} footer={keyFooter}>
+          <ListSection title={vertexMode ? gt`Vertex AI` : gt`API key`} footer={keyFooter}>
             <View className="gap-3 px-4 py-3">
-              {routed && connection && (
-                <OpenRouterSignIn
-                  prepared={connection}
-                  onSignedIn={() => {
-                    reload();
-                    if (editing.enable)
-                      enable(pendingCloudVoiceChoice(id, "openrouter", routedModel));
-                    onClose();
-                  }}
-                />
-              )}
-              {sources.length > 0 && (
+              {provider === "gemini" && (
                 <View className="flex-row flex-wrap gap-2">
                   <Chip
-                    label={gt({ context: "enter the secret value directly" })`Value`}
+                    label={gt`API key`}
                     size="small"
-                    selected={sourceId === null}
+                    selected={geminiAuth === "api-key"}
                     disabled={saving}
-                    onPress={() => {
-                      setDraft("");
-                      setSourceId(null);
-                    }}
+                    onPress={() => setGeminiAuth("api-key")}
                   />
-                  {sources.map((candidate) => (
-                    <Chip
-                      key={candidate.id}
-                      label={candidate.label}
-                      size="small"
-                      selected={sourceId === candidate.id}
-                      disabled={saving}
-                      onPress={() => {
-                        setDraft("");
-                        setSourceId(candidate.id);
-                      }}
-                    />
-                  ))}
+                  <Chip
+                    label={gt`Vertex AI`}
+                    size="small"
+                    selected={geminiAuth === "vertex"}
+                    disabled={saving}
+                    onPress={() => setGeminiAuth("vertex")}
+                  />
                 </View>
               )}
-              <TextInput
-                key={sourceId ?? "literal"}
-                accessibilityLabel={
-                  sourceId
-                    ? gt`${{ provider: label }} API key reference`
-                    : gt`${{ provider: label }} API key`
-                }
-                placeholder={
-                  source?.referencePlaceholder ??
-                  (key ? gt`Saved key · enter a new one to replace` : gt`API key`)
-                }
-                secureTextEntry={sourceId === null}
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoComplete="off"
-                textContentType="none"
-                importantForAutofill="no"
-                maxLength={4096}
-                editable={!saving}
-                returnKeyType="done"
-                onSubmitEditing={submit}
-                value={draft}
-                onChangeText={setDraft}
-                className="rounded-lg bg-background px-3 py-2 text-foreground"
-              />
+              {vertexMode ? (
+                <>
+                  <TextInput
+                    key="vertex-project"
+                    accessibilityLabel={gt`Google Cloud project ID`}
+                    placeholder="my-gcp-project"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="off"
+                    textContentType="none"
+                    importantForAutofill="no"
+                    maxLength={64}
+                    editable={!saving}
+                    returnKeyType="done"
+                    onSubmitEditing={submit}
+                    value={vertexProject}
+                    onChangeText={setVertexProject}
+                    className="rounded-lg bg-background px-3 py-2 text-foreground"
+                  />
+                  <View className="flex-row flex-wrap gap-2">
+                    {VERTEX_SPEECH_LOCATIONS.map((loc) => (
+                      <Chip
+                        key={loc}
+                        label={loc.toUpperCase()}
+                        size="small"
+                        selected={vertexLocation === loc}
+                        disabled={saving}
+                        onPress={() => setVertexLocation(loc)}
+                      />
+                    ))}
+                  </View>
+                </>
+              ) : (
+                <>
+                  {routed && connection && (
+                    <OpenRouterSignIn
+                      prepared={connection}
+                      onSignedIn={() => {
+                        reload();
+                        if (editing.enable)
+                          enable(pendingCloudVoiceChoice(id, "openrouter", routedModel));
+                        onClose();
+                      }}
+                    />
+                  )}
+                  {sources.length > 0 && (
+                    <View className="flex-row flex-wrap gap-2">
+                      <Chip
+                        label={gt({ context: "enter the secret value directly" })`Value`}
+                        size="small"
+                        selected={sourceId === null}
+                        disabled={saving}
+                        onPress={() => {
+                          setDraft("");
+                          setSourceId(null);
+                        }}
+                      />
+                      {sources.map((candidate) => (
+                        <Chip
+                          key={candidate.id}
+                          label={candidate.label}
+                          size="small"
+                          selected={sourceId === candidate.id}
+                          disabled={saving}
+                          onPress={() => {
+                            setDraft("");
+                            setSourceId(candidate.id);
+                          }}
+                        />
+                      ))}
+                    </View>
+                  )}
+                  <TextInput
+                    key={sourceId ?? "literal"}
+                    accessibilityLabel={
+                      sourceId
+                        ? gt`${{ provider: label }} API key reference`
+                        : gt`${{ provider: label }} API key`
+                    }
+                    placeholder={
+                      source?.referencePlaceholder ??
+                      (key ? gt`Saved key · enter a new one to replace` : gt`API key`)
+                    }
+                    secureTextEntry={sourceId === null}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="off"
+                    textContentType="none"
+                    importantForAutofill="no"
+                    maxLength={4096}
+                    editable={!saving}
+                    returnKeyType="done"
+                    onSubmitEditing={submit}
+                    value={draft}
+                    onChangeText={setDraft}
+                    className="rounded-lg bg-background px-3 py-2 text-foreground"
+                  />
+                </>
+              )}
             </View>
           </ListSection>
         ) : null}

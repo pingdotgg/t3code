@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  CloudSpeechError,
   SPEECH_STREAM_PATH,
   SPEECH_STREAM_MAX_CHUNK_BYTES,
   SpeechStreamCommand,
@@ -15,7 +16,10 @@ import * as Scope from "effect/Scope";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Socket from "effect/socket/Socket";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as CloudSpeech from "./CloudSpeech.ts";
 import * as SpeechService from "./SpeechService.ts";
+
+const isCloudSpeechError = Schema.is(CloudSpeechError);
 
 // A recording client streams audio continuously; behind a proxy a vanished
 // client never closes the server side, so silence is the only sign it is gone.
@@ -30,11 +34,12 @@ const decodeCommand = Schema.decodeUnknownEffect(Schema.fromJsonString(SpeechStr
 export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   socket: Socket.Socket,
   speech: Pick<SpeechService.SpeechService["Service"], "startStream">,
+  cloudSpeech?: Pick<CloudSpeech.CloudSpeech["Service"], "startStream">,
 ) {
   const scope = yield* Scope.Scope;
   const writer = yield* socket.writer;
   const send = (event: SpeechStreamEvent) => writer.write(JSON.stringify(event));
-  let stream: SpeechService.SpeechStream | undefined;
+  let stream: SpeechService.SpeechStream | CloudSpeech.CloudSpeechStream | undefined;
   let ended = false;
   const fail = Effect.fn("speech.failSocket")(function* (message: string) {
     if (ended) return;
@@ -51,12 +56,22 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
         const command = yield* decodeCommand(data);
         if (command.type === "start") {
           if (stream) return yield* fail("Speech stream already started.");
-          stream = yield* speech
-            .startStream(command.options, {
-              audioEncoding: command.audioEncoding,
-              partialText: command.partialText,
-            })
-            .pipe(Scope.provide(scope));
+          if (command.cloudProvider) {
+            if (!cloudSpeech) return yield* fail("Cloud speech streaming is unavailable.");
+            stream = yield* cloudSpeech
+              .startStream(command.cloudProvider, command.options, {
+                audioEncoding: command.audioEncoding,
+                partialText: command.partialText,
+              })
+              .pipe(Scope.provide(scope));
+          } else {
+            stream = yield* speech
+              .startStream(command.options, {
+                audioEncoding: command.audioEncoding,
+                partialText: command.partialText,
+              })
+              .pipe(Scope.provide(scope));
+          }
           yield* send({ type: "ready" });
           return;
         }
@@ -75,7 +90,13 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
     }).pipe(
       Effect.catch((cause) =>
         Effect.logError("live transcription operation failed", { cause }).pipe(
-          Effect.andThen(fail("Live transcription failed. Please try recording again.")),
+          Effect.andThen(
+            fail(
+              isCloudSpeechError(cause)
+                ? cause.message
+                : "Live transcription failed. Please try recording again.",
+            ),
+          ),
         ),
       ),
     );
@@ -121,6 +142,7 @@ export const speechStreamRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const speech = yield* SpeechService.SpeechService;
+    const cloudSpeech = yield* CloudSpeech.CloudSpeech;
     return HttpRouter.add(
       "GET",
       SPEECH_STREAM_PATH,
@@ -133,7 +155,7 @@ export const speechStreamRouteLayer = Layer.unwrap(
         if (!session.success.scopes.includes(AuthOrchestrationOperateScope))
           return HttpServerResponse.empty({ status: 403 });
         const socket = yield* request.upgrade;
-        yield* runSpeechSocket(socket, speech).pipe(Effect.scoped);
+        yield* runSpeechSocket(socket, speech, cloudSpeech).pipe(Effect.scoped);
         return HttpServerResponse.empty();
       }),
     );

@@ -3257,6 +3257,8 @@
   "dd2d80a21f7be086": ["Usar o ", ["provider"], " para ditado?"],
   "e5f06e14a8030fcd": [["disclosure"], " Selecione Este dispositivo para parar de compartilhar."],
   "357ace21164fa023": ["Usar ", ["provider"]],
+  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
+  "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
   "a23cffd25d5f1c06": "Informe uma chave de API válida.",
   "e1c627a9c7f04ca6": "Usa a chave de API salva neste ambiente. A escolha do modelo vale só para este dispositivo.",
   "5b2c6347bde9c5e5": [
@@ -3273,6 +3275,7 @@
   ],
   "5928d1f8829c3c4f": "Não foi possível carregar os modelos · Tentar novamente",
   "34cee2928e7ad757": "Carregando modelos de transcrição…",
+  "173abde648895f94": "Vertex AI",
   "e1a304bf7c2b8eb1": "Chave de API",
   "4e4c434d64935a3a": "Valor",
   "428d92940f992eef": "API key entered · Tap to edit",
@@ -8080,7 +8083,13 @@
   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
   "1bd9dfcadea4c554": ["Executando ", ["groups"]],
   "5caab9cd43475707": ["Aguardando você · ", ["kind"]],
-  "ece450a743ee54dc": ["Aguardando você · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Aguardando você · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Precisa de você",
   "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
   "d0a56145cb89b208": "Aguardando um subagente",
@@ -11980,6 +11989,7 @@
   "9c239cd8bbce4799": "Nome da conta",
   "58e26374ba52ebca": ["Pasta de configuração do ", ["provider"]],
   "2ba0f280f63fb82d": ["Pesquisar modelos do ", ["provider"]],
+  "f61f0546cbaf51dc": "Google Cloud project ID",
   "37f9b68c26ad0411": ["Referência da chave de API do ", ["provider"]],
   "3f8f50ccfe32de0f": "Chave salva · informe uma nova para substituir",
   "b42f1e77c4462130": "Todos que a usam para ditado perderão o acesso.",
@@ -13637,7 +13647,14 @@
   "9f93cd2411723c4a": "Toque e segure uma thread. Escolha “Mais” → “Adicionar ao grupo” ou, se já estiver em um grupo, “Mais” → “Grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "3842b7c563d94e76": "Toque e segure uma thread. Em “Mais” e depois “Organizar”, se aparecer, escolha “Adicionar ao grupo” ou “Mover para o grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Mostra as threads do grupo.",

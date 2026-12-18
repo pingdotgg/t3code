@@ -3233,6 +3233,8 @@
   "dd2d80a21f7be086": ["Använda ", ["provider"], " för diktering?"],
   "e5f06e14a8030fcd": [["disclosure"], " Välj Den här enheten för att sluta dela."],
   "357ace21164fa023": ["Använd ", ["provider"]],
+  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
+  "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
   "a23cffd25d5f1c06": "Ange en giltig API-nyckel.",
   "e1c627a9c7f04ca6": "Använder API-nyckeln som sparats i den här miljön. Modellvalet gäller bara den här enheten.",
   "5b2c6347bde9c5e5": [
@@ -3249,6 +3251,7 @@
   ],
   "5928d1f8829c3c4f": "Kunde inte läsa in modeller · Försök igen",
   "34cee2928e7ad757": "Läser in transkriberingsmodeller…",
+  "173abde648895f94": "Vertex AI",
   "e1a304bf7c2b8eb1": "API-nyckel",
   "4e4c434d64935a3a": "Värde",
   "428d92940f992eef": "API key entered · Tap to edit",
@@ -8013,7 +8016,13 @@
   "82aeb2358dc16045": ["Väntar på ", ["groups"]],
   "1bd9dfcadea4c554": ["Kör ", ["groups"]],
   "5caab9cd43475707": ["Väntar på dig · ", ["kind"]],
-  "ece450a743ee54dc": ["Väntar på dig · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Väntar på dig · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Behöver dig",
   "94d9357656f20c22": ["Väntar på dig · ", ["tasks"]],
   "d0a56145cb89b208": "Väntar på en subagent",
@@ -11887,6 +11896,7 @@
   "9c239cd8bbce4799": "Kontonamn",
   "58e26374ba52ebca": [["provider"], "-konfigurationsmapp"],
   "2ba0f280f63fb82d": ["Sök ", ["provider"], "-modeller"],
+  "f61f0546cbaf51dc": "Google Cloud project ID",
   "37f9b68c26ad0411": ["Referens till ", ["provider"], "-API-nyckel"],
   "3f8f50ccfe32de0f": "Sparad nyckel · ange en ny för att ersätta den",
   "b42f1e77c4462130": "Alla som använder den för diktering förlorar åtkomsten.",
@@ -13522,7 +13532,14 @@
   "9f93cd2411723c4a": "Tryck länge på en tråd. Välj ”Mer” → ”Lägg till i grupp” eller ”Mer” → ”Grupp” om tråden redan ingår i en grupp. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "3842b7c563d94e76": "Tryck länge på en tråd. Öppna ”Mer” och sedan ”Organisera” om det visas. Välj ”Lägg till i grupp” eller ”Flytta till grupp”. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " tråd"], "other": [["shown"], " trådar"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd"],
+        "other": [["shown"], " trådar"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Visar gruppens trådar.",

@@ -3,6 +3,7 @@ import { msg } from "gt-i18n";
 import { translatableError } from "../errors/translatable.ts";
 import {
   SPEECH_STREAM_MAX_CHUNK_BYTES,
+  type CloudSpeechProvider,
   type SpeechAudioEncoding,
   SpeechStreamEvent,
   type SpeechStreamText,
@@ -17,6 +18,8 @@ const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamE
 export function openSpeechStream(input: {
   readonly url: string;
   readonly options: SpeechTranscriptionOptions;
+  /** Cloud speech provider when streaming through a cloud API instead of a local model. */
+  readonly cloudProvider?: CloudSpeechProvider | undefined;
   /** PCM16 only when the environment's speech status advertises `supportsStreamPcm16`. */
   readonly audioEncoding?: SpeechAudioEncoding;
   /** False asks the environment to acknowledge audio without transcript text. */
@@ -119,6 +122,7 @@ export function openSpeechStream(input: {
         JSON.stringify({
           type: "start",
           options: input.options,
+          ...(input.cloudProvider ? { cloudProvider: input.cloudProvider } : {}),
           ...(input.audioEncoding === "pcm16" ? { audioEncoding: "pcm16" } : {}),
           ...(input.partialText === false ? { partialText: false } : {}),
         }),

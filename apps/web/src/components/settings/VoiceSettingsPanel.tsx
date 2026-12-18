@@ -20,6 +20,7 @@ import {
   AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
   CloudSpeechProvider,
+  cloudSpeechSupportsStreaming,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
   type EnvironmentId,
@@ -1951,6 +1952,23 @@ export function VoiceSettingsPanel() {
               }
             />
             {prepared ? <SpeechEngineRows prepared={prepared} catalog={catalog} /> : null}
+            {destination.cloudProvider &&
+            cloudSpeechSupportsStreaming(destination.cloudProvider) ? (
+              <SettingsRow
+                {...setting("speech-streaming")}
+                title={gt`Streaming transcription`}
+                description={gt`Stream audio while recording for lower latency. Turn off to transcribe after stopping for highest accuracy.`}
+                control={
+                  <Switch
+                    aria-label={gt`Streaming transcription`}
+                    checked={settings.speechStreaming}
+                    onCheckedChange={(checked) =>
+                      void updateClientSettings({ speechStreaming: checked })
+                    }
+                  />
+                }
+              />
+            ) : null}
           </AdvancedGroup>
           {prepared && modelStatus ? (
             <AdvancedGroup title={gt`Models`}>

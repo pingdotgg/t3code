@@ -3259,6 +3259,8 @@
   "dd2d80a21f7be086": ["¿Usar ", ["provider"], " para el dictado?"],
   "e5f06e14a8030fcd": [["disclosure"], " Selecciona Este dispositivo para dejar de compartir."],
   "357ace21164fa023": ["Usar ", ["provider"]],
+  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
+  "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
   "a23cffd25d5f1c06": "Introduce una clave de API válida.",
   "e1c627a9c7f04ca6": "Usa la clave de API guardada en este entorno. La elección de modelo solo se aplica a este dispositivo.",
   "5b2c6347bde9c5e5": [
@@ -3275,6 +3277,7 @@
   ],
   "5928d1f8829c3c4f": "No se pudieron cargar los modelos · Reintentar",
   "34cee2928e7ad757": "Cargando modelos de transcripción…",
+  "173abde648895f94": "Vertex AI",
   "e1a304bf7c2b8eb1": "Clave de API",
   "4e4c434d64935a3a": "Valor",
   "428d92940f992eef": "API key entered · Tap to edit",
@@ -8080,7 +8083,13 @@
   "82aeb2358dc16045": ["Esperando a ", ["groups"]],
   "1bd9dfcadea4c554": ["Ejecutando ", ["groups"]],
   "5caab9cd43475707": ["Esperándote · ", ["kind"]],
-  "ece450a743ee54dc": ["Esperándote · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Esperándote · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Te necesita",
   "94d9357656f20c22": ["Esperándote · ", ["tasks"]],
   "d0a56145cb89b208": "Esperando a un subagente",
@@ -11993,6 +12002,7 @@
   "9c239cd8bbce4799": "Nombre de la cuenta",
   "58e26374ba52ebca": ["Carpeta de configuración de ", ["provider"]],
   "2ba0f280f63fb82d": ["Buscar modelos de ", ["provider"]],
+  "f61f0546cbaf51dc": "Google Cloud project ID",
   "37f9b68c26ad0411": ["Referencia de la clave de API de ", ["provider"]],
   "3f8f50ccfe32de0f": "Clave guardada · introduce una nueva para reemplazarla",
   "b42f1e77c4462130": "Todos los que la usen para el dictado perderán el acceso.",
@@ -13645,7 +13655,14 @@
   "9f93cd2411723c4a": "Mantén pulsado un hilo. Elige «Más» → «Añadir al grupo» o, si ya está agrupado, «Más» → «Grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "3842b7c563d94e76": "Mantén pulsado un hilo. En «Más» y luego «Organizar» si aparece, elige «Añadir al grupo» o «Mover al grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " hilo"], "other": [["shown"], " hilos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo"],
+        "other": [["shown"], " hilos"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Muestra los hilos del grupo.",

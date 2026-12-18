@@ -80,10 +80,16 @@ const makeCloudSpeech = (overrides: Partial<CloudSpeech.CloudSpeech["Service"]> 
           xai: false,
           openrouter: false,
           elevenlabs: false,
+          gemini: false,
         }),
       models: Effect.succeed([]),
       setKey: () => Effect.void,
       transcribe: () => Effect.succeed(""),
+      startStream: () =>
+        Effect.succeed({
+          feed: () => Effect.succeed({ revision: 1, text: null }),
+          finish: Effect.succeed(""),
+        }),
       ...overrides,
     }),
   );
