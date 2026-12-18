@@ -12645,6 +12645,8 @@
   "7635dd64bbbe10ec": "Open automation",
   "36e611becc48c0fc": "No project scripts",
   "e4cc0c9d2dab4b7a": "This project has no saved scripts yet",
+  "cc53b5d390836046": ["Bot message tone: ", ["emotion"]],
+  "4f5a45f5f3469dc0": "Bot message details",
   "ff14af278ec777a8": ["Dismiss message from ", ["guestName"]],
   "8f08cbfce09b2162": ["Send message from ", ["guestName"]],
   "fc276e57fc0e5c99": "Could not share the link",

@@ -12853,6 +12853,8 @@
   "7635dd64bbbe10ec": "Abrir automatización",
   "36e611becc48c0fc": "No hay scripts del proyecto",
   "e4cc0c9d2dab4b7a": "Este proyecto aún no tiene scripts guardados",
+  "cc53b5d390836046": ["Tono del mensaje del bot: ", ["emotion"]],
+  "4f5a45f5f3469dc0": "Detalles del mensaje del bot",
   "ff14af278ec777a8": ["Descartar el mensaje de ", ["guestName"]],
   "8f08cbfce09b2162": ["Enviar el mensaje de ", ["guestName"]],
   "fc276e57fc0e5c99": "No se pudo compartir el enlace",

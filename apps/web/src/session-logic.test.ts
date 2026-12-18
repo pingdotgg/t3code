@@ -1159,6 +1159,15 @@ describe("native provider presentation in the v2 timeline", () => {
       "sent:거의 다 찾았어요.",
       "assistant:오늘은 맑아요.",
     ]);
+    expect(rows.find((row) => row.kind === "sent-message")).toMatchObject({
+      botMessage: { emotion: "happy", final: false },
+    });
+    expect(
+      rows.find((row) => row.kind === "message" && row.message.role === "assistant"),
+    ).toMatchObject({
+      followsBotUpdate: true,
+      message: { botMessage: { emotion: "happy", final: true } },
+    });
   });
 
   it("keeps async answers in the question row, including incrementally appended replies", () => {

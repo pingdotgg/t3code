@@ -12900,6 +12900,8 @@
   "7635dd64bbbe10ec": "Ouvrir l’automatisation",
   "36e611becc48c0fc": "Aucun script de projet",
   "e4cc0c9d2dab4b7a": "Ce projet n’a pas encore de script enregistré",
+  "cc53b5d390836046": ["Ton du message du bot : ", ["emotion"]],
+  "4f5a45f5f3469dc0": "Détails du message du bot",
   "ff14af278ec777a8": ["Ignorer le message de ", ["guestName"]],
   "8f08cbfce09b2162": ["Envoyer le message de ", ["guestName"]],
   "fc276e57fc0e5c99": "Impossible de partager le lien",

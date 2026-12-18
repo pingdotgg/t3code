@@ -43,6 +43,7 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { botEmotionDotClassName } from "../threads/BotEmotionDot";
 import { AppText as Text } from "../../components/ui/AppText";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useAppActive } from "../../lib/appState";
@@ -273,7 +274,7 @@ function WorkingBotFab(props: {
   const latestAssistantItemId = findLatestActiveBotAssistantItemId(tail);
   const liveAssistantText = useAssistantMessageText(props.threadRef, latestAssistantItemId);
   const queued = useThreadQueuedCount(props.threadRef);
-  const { text, hasReasoning } = resolveBotAgentText(
+  const { text, hasReasoning, emotion } = resolveBotAgentText(
     tail,
     latestAssistantItemId,
     liveAssistantText,
@@ -284,7 +285,12 @@ function WorkingBotFab(props: {
       ? gt({ context: "connection status" })`Connecting`
       : gt({ context: "thread status" })`Working`;
   const displayText = text ?? fallbackText;
-  const tone = resolveMobileBotCapsuleTone(props.status, false);
+  const baseTone = resolveMobileBotCapsuleTone(props.status, false);
+  const emotionDot = emotion === null ? null : botEmotionDotClassName(emotion);
+  const tone =
+    emotionDot === null
+      ? baseTone
+      : { ...baseTone, dotClassName: emotionDot, pingClassName: emotionDot };
 
   const queuedLabel =
     queued > 0

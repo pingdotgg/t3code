@@ -10465,6 +10465,8 @@
   "ec4a8e73f4673cde": "Dismiss branch change notice",
   "c186a804cc67f057": "Open approval",
   "f7a70ef48552c98f": "Open question",
+  "cc53b5d390836046": ["Bot message tone: ", ["emotion"]],
+  "4f5a45f5f3469dc0": "Bot message details",
   "9ac6bebc42b426de": "Resume",
   "426354e32729bb5a": "Clear",
   "0e3886b02fb92ae3": "Agent not responding to Stop",

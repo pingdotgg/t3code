@@ -24,6 +24,7 @@ import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
+import { BotEmotionDotButton, BotEmotionInspector } from "./BotEmotionDot";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
@@ -53,6 +54,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   return (
     <>
       <div className="relative min-w-0 px-1 py-0.5">
+        {row.followsBotUpdate ? <div aria-hidden className="mb-2.5 h-px bg-border" /> : null}
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
         <div
           data-thread-find-text="true"
@@ -125,6 +127,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             showCopyButton={row.showAssistantCopyButton}
             copyStreaming={row.assistantCopyStreaming}
           />
+        ) : !row.assistantMetaBelow && row.message.botMessage ? (
+          <BotReplyInlineMeta meta={row.message.botMessage} className="mt-1.5" />
         ) : null}
       </div>
     </>
@@ -151,16 +155,60 @@ export function HomeWidgetTimelineRow() {
   );
 }
 
-/** Text an agent sent with `send_to_user`, shown as its own words. */
+/** Text an agent sent with `send_to_user` or the bot's `send_message`, shown as its own words. */
 export function SentMessageTimelineRow({
   row,
 }: {
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const botMessage = row.botMessage;
+
+  if (botMessage && !botMessage.final) {
+    return (
+      <div className="min-w-0 px-1 py-0.5" data-bot-message-kind="update">
+        <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        <div className="flex items-start gap-2">
+          <BotEmotionDotButton
+            className="mt-1"
+            meta={botMessage}
+            expanded={inspectorOpen}
+            onToggle={() => setInspectorOpen((prev) => !prev)}
+          />
+          <div className="min-w-0 flex-1">
+            {/* Sent messages have no message id; citations name their turn item instead. */}
+            <AssistantCitationSource
+              messageId={MessageId.make(row.id)}
+              {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+              itemKey={row.id}
+              request={ctx.citationRequest}
+              listRef={ctx.listRef}
+            >
+              <ChatMarkdown
+                text={row.text}
+                className="text-xs leading-relaxed text-muted-foreground"
+                previewMarkdownFences
+                cwd={ctx.markdownCwd}
+                threadRef={ctx.threadRef ?? undefined}
+                lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
+                skills={ctx.skills}
+                headingLevelOffset={MESSAGE_HEADING_LEVEL}
+                onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+                onRunShellCommand={ctx.onRunShellCommand}
+                onImageExpand={ctx.onImageExpand}
+              />
+            </AssistantCitationSource>
+            {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="min-w-0 px-1 py-0.5">
+    <div className="min-w-0 px-1 py-0.5" data-bot-message-kind={botMessage ? "final" : undefined}>
+      {row.followsBotUpdate ? <div aria-hidden className="mb-2.5 h-px bg-border" /> : null}
       <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
       {/* Sent messages have no message id; citations name their turn item instead. */}
       <AssistantCitationSource
@@ -183,6 +231,41 @@ export function SentMessageTimelineRow({
           onImageExpand={ctx.onImageExpand}
         />
       </AssistantCitationSource>
+      {botMessage ? (
+        <div className="mt-1.5">
+          <div className="flex items-center gap-2 text-xs tabular-nums">
+            <BotEmotionDotButton
+              meta={botMessage}
+              expanded={inspectorOpen}
+              onToggle={() => setInspectorOpen((prev) => !prev)}
+            />
+          </div>
+          {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function BotReplyInlineMeta({
+  meta,
+  className,
+}: {
+  readonly meta: NonNullable<ChatMessage["botMessage"]>;
+  readonly className?: string;
+}) {
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+
+  return (
+    <div className={className}>
+      <div className="flex items-center gap-2 text-xs tabular-nums">
+        <BotEmotionDotButton
+          meta={meta}
+          expanded={inspectorOpen}
+          onToggle={() => setInspectorOpen((prev) => !prev)}
+        />
+      </div>
+      {inspectorOpen ? <BotEmotionInspector meta={meta} /> : null}
     </div>
   );
 }
@@ -273,17 +356,17 @@ function AssistantMessageMeta({
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const botMessage = message.botMessage;
+  const controlsClassName = cn(
+    "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
+    alwaysVisible || inspectorOpen
+      ? "opacity-100"
+      : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
+  );
 
-  return (
-    <div
-      className={cn(
-        "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
-        alwaysVisible
-          ? "opacity-100"
-          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
-        className,
-      )}
-    >
+  const controls = (
+    <>
       {projectedItem && projectedItem.item.status !== "completed" ? (
         <AssistantStatusBadge status={projectedItem.item.status} />
       ) : null}
@@ -309,6 +392,24 @@ function AssistantMessageMeta({
           {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}
         </SharedTooltipTrigger>
       )}
+    </>
+  );
+
+  if (!botMessage) {
+    return <div className={cn(controlsClassName, className)}>{controls}</div>;
+  }
+
+  return (
+    <div className={className}>
+      <div className="flex items-center gap-2">
+        <BotEmotionDotButton
+          meta={botMessage}
+          expanded={inspectorOpen}
+          onToggle={() => setInspectorOpen((prev) => !prev)}
+        />
+        <div className={controlsClassName}>{controls}</div>
+      </div>
+      {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
     </div>
   );
 }

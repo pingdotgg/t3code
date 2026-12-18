@@ -3,7 +3,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { botMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import { botMessageFromToolItem, type BotSentMessageMeta } from "@t3tools/shared/toolOutput";
 
 import type { ThreadStructureTurnItem } from "./models.ts";
 
@@ -32,17 +32,70 @@ export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean
 
 type ToolItem = Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>;
 
-const finalBotReplies = new WeakMap<ToolItem, string | null>();
-const botReplyCopiesByRows = new WeakMap<object, ReadonlySet<string>>();
+interface FinalBotReplyInfo {
+  readonly text: string;
+  readonly meta: BotSentMessageMeta;
+}
 
-function finalBotReply(item: ToolItem): string | null {
+interface BotReplyPresentation {
+  readonly hiddenIds: ReadonlySet<string>;
+  readonly metaByAssistantItemId: ReadonlyMap<string, BotSentMessageMeta>;
+}
+
+const finalBotReplies = new WeakMap<ToolItem, FinalBotReplyInfo | null>();
+const botReplyPresentationByRows = new WeakMap<object, BotReplyPresentation>();
+
+function finalBotReply(item: ToolItem): FinalBotReplyInfo | null {
   let reply = finalBotReplies.get(item);
   if (reply === undefined) {
     const sent = botMessageFromToolItem(item);
-    reply = sent?.final === true ? sent.text.trim() : null;
+    reply =
+      sent?.final === true
+        ? { text: sent.text.trim(), meta: { emotion: sent.emotion?.label, final: true } }
+        : null;
     finalBotReplies.set(item, reply);
   }
   return reply;
+}
+
+function analyzeBotReplyCopies(
+  rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
+): BotReplyPresentation {
+  const cached = botReplyPresentationByRows.get(rows);
+  if (cached !== undefined) return cached;
+  const replies = new Map<
+    string,
+    { readonly itemId: string; readonly text: string; readonly meta: BotSentMessageMeta }
+  >();
+  const hiddenIds = new Set<string>();
+  const metaByAssistantItemId = new Map<string, BotSentMessageMeta>();
+  for (const { item } of rows) {
+    if (item.type === "user_message") replies.clear();
+    if (item.providerTurnId === null) continue;
+    if (item.type === "dynamic_tool" && item.status === "completed") {
+      const reply = finalBotReply(item);
+      if (reply !== null) {
+        replies.set(item.providerTurnId, {
+          itemId: item.id,
+          text: reply.text,
+          meta: reply.meta,
+        });
+      }
+    } else if (item.type === "assistant_message") {
+      const reply = replies.get(item.providerTurnId);
+      const text = item.text.trim();
+      if (reply === undefined || !reply.text.startsWith(text)) continue;
+      if (!item.streaming && text === reply.text) {
+        hiddenIds.add(reply.itemId);
+        metaByAssistantItemId.set(item.id, reply.meta);
+      } else {
+        hiddenIds.add(item.id);
+      }
+    }
+  }
+  const result: BotReplyPresentation = { hiddenIds, metaByAssistantItemId };
+  botReplyPresentationByRows.set(rows, result);
+  return result;
 }
 
 /**
@@ -53,25 +106,17 @@ function finalBotReply(item: ToolItem): string | null {
 export function botReplyCopyItemIds(
   rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
 ): ReadonlySet<string> {
-  const cached = botReplyCopiesByRows.get(rows);
-  if (cached !== undefined) return cached;
-  const replies = new Map<string, { readonly itemId: string; readonly text: string }>();
-  const hidden = new Set<string>();
-  for (const { item } of rows) {
-    if (item.type === "user_message") replies.clear();
-    if (item.providerTurnId === null) continue;
-    if (item.type === "dynamic_tool" && item.status === "completed") {
-      const text = finalBotReply(item);
-      if (text !== null) replies.set(item.providerTurnId, { itemId: item.id, text });
-    } else if (item.type === "assistant_message") {
-      const reply = replies.get(item.providerTurnId);
-      const text = item.text.trim();
-      if (reply === undefined || !reply.text.startsWith(text)) continue;
-      hidden.add(!item.streaming && text === reply.text ? reply.itemId : item.id);
-    }
-  }
-  botReplyCopiesByRows.set(rows, hidden);
-  return hidden;
+  return analyzeBotReplyCopies(rows).hiddenIds;
+}
+
+/**
+ * Metadata carried over onto a settled `assistant_message` that replaced a final `send_message`,
+ * so clients keep showing the emotion indicator after the turn settles.
+ */
+export function botReplyMetadataByAssistantItemId(
+  rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
+): ReadonlyMap<string, BotSentMessageMeta> {
+  return analyzeBotReplyCopies(rows).metaByAssistantItemId;
 }
 
 export function workspacePreparationRetryRunIds(

@@ -28,6 +28,7 @@ import {
 } from "../../state/entities";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
+import { botEmotionDotClass } from "../chat/BotEmotionDot";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, useSidebar } from "../ui/sidebar";
@@ -200,7 +201,7 @@ function WorkingBotBand({
   const latestAssistantItemId = findLatestActiveBotAssistantItemId(tail);
   const liveAssistantText = useAssistantMessageText(threadRef, latestAssistantItemId);
   const queued = useAtomValue(environmentThreadDetails.queuedCountAtom(threadRef));
-  const { text, hasReasoning } = resolveBotAgentText(
+  const { text, hasReasoning, emotion } = resolveBotAgentText(
     tail,
     latestAssistantItemId,
     liveAssistantText,
@@ -211,7 +212,8 @@ function WorkingBotBand({
       ? gt`Connecting`
       : gt`Working`;
   const displayText = text ?? fallbackText;
-  const tone = resolveBotCapsuleTone({ state: status, dotClass: "bg-info", joined });
+  const dotClass = emotion === null ? "bg-info" : botEmotionDotClass(emotion);
+  const tone = resolveBotCapsuleTone({ state: status, dotClass, joined });
 
   return (
     <BotBandShell
@@ -232,7 +234,7 @@ function WorkingBotBand({
       <BotStatusCapsule
         state={status}
         tone={tone}
-        dotClass="bg-info"
+        dotClass={dotClass}
         text={displayText}
         textClassName={text === null ? "text-muted-foreground" : "text-foreground"}
         trailing={

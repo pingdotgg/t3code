@@ -37,6 +37,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { botEmotionDotClass } from "./chat/BotEmotionDot";
 import { createBotThread, openBotPane, useBotPaneStore } from "../botPane";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { isElectron } from "../env";
@@ -959,7 +960,7 @@ function FloatingBotPillSummary({
   const tail = turnItems.slice(-BOT_ACTIVITY_TURN_ITEM_TAIL);
   const latestAssistantItemId = findLatestActiveBotAssistantItemId(tail);
   const liveAssistantText = useAssistantMessageText(threadRef, latestAssistantItemId);
-  const { text, hasReasoning } = resolveBotAgentText(
+  const { text, hasReasoning, emotion } = resolveBotAgentText(
     tail,
     latestAssistantItemId,
     liveAssistantText,
@@ -968,6 +969,11 @@ function FloatingBotPillSummary({
     identities.find((identity) => identity.environmentId === threadRef.environmentId)?.label ??
     threadRef.environmentId;
   const isWorking = status === "working" || status === "preparing";
+  const dotClass =
+    emotion !== null &&
+    (status === null || status === "ready" || status === "working" || status === "preparing")
+      ? botEmotionDotClass(emotion)
+      : resolveStatusDotClass(status);
   const peekText =
     text ??
     (hasReasoning
@@ -982,7 +988,7 @@ function FloatingBotPillSummary({
         aria-hidden
         className={cn(
           "size-2 shrink-0 rounded-full",
-          resolveStatusDotClass(status),
+          dotClass,
           isWorking && "motion-safe:animate-status-pulse",
         )}
       />

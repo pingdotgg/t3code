@@ -19,6 +19,7 @@ import {
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
+import { sameBotSentMessageMeta, type BotSentMessageMeta } from "@t3tools/shared/toolOutput";
 import {
   IDLE_COMPACTING_LABELS,
   IDLE_COMPACTION_TITLES,
@@ -716,6 +717,8 @@ type MessagesTimelineRowContent =
       groupedWithPrevious?: boolean;
       /** Set when the message above is a steer too, so the label shows once. */
       continuesSteer?: boolean;
+      /** Set when a final bot reply immediately follows a mid-turn bot update in the same run. */
+      followsBotUpdate?: boolean;
     }
   | {
       kind: "assistant-meta";
@@ -751,7 +754,10 @@ type MessagesTimelineRowContent =
       kind: "sent-message";
       id: string;
       createdAt: string;
+      runId?: RunId | null;
       text: string;
+      botMessage?: BotSentMessageMeta | undefined;
+      followsBotUpdate?: boolean;
     }
   | {
       kind: "home-widget";
@@ -2720,7 +2726,9 @@ export function deriveMessagesTimelineRows(
         id: timelineEntry.id,
         historyEndOrdinal: timelineEntry.historyOrdinal,
         createdAt: timelineEntry.createdAt,
+        runId: timelineEntry.runId,
         text: timelineEntry.text,
+        ...(timelineEntry.botMessage !== undefined ? { botMessage: timelineEntry.botMessage } : {}),
       });
       continue;
     }
@@ -2945,8 +2953,21 @@ export function deriveMessagesTimelineRows(
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
       return { ...row, continuesWorkLog: true };
     }
-    if (!timelineRowIsOwnUserMessage(row)) return row;
     const previous = result[index - 1];
+    if (
+      previous?.kind === "sent-message" &&
+      previous.botMessage?.final === false &&
+      ((row.kind === "message" &&
+        row.message.role === "assistant" &&
+        row.message.botMessage?.final === true &&
+        previous.runId === row.message.runId) ||
+        (row.kind === "sent-message" &&
+          row.botMessage?.final === true &&
+          previous.runId === row.runId))
+    ) {
+      return { ...row, followsBotUpdate: true };
+    }
+    if (!timelineRowIsOwnUserMessage(row)) return row;
     const groupedWithNext = timelineRowIsOwnUserMessage(result[index + 1]);
     const groupedWithPrevious = timelineRowIsOwnUserMessage(previous);
     const continuesSteer =
@@ -3375,7 +3396,13 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
 
     case "sent-message": {
       const bs = b as typeof a;
-      return a.createdAt === bs.createdAt && a.text === bs.text;
+      return (
+        a.createdAt === bs.createdAt &&
+        a.runId === bs.runId &&
+        a.text === bs.text &&
+        sameBotSentMessageMeta(a.botMessage, bs.botMessage) &&
+        a.followsBotUpdate === bs.followsBotUpdate
+      );
     }
 
     case "home-widget": {
@@ -3450,7 +3477,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
-        a.continuesSteer === bm.continuesSteer
+        a.continuesSteer === bm.continuesSteer &&
+        a.followsBotUpdate === bm.followsBotUpdate
       );
     }
   }

@@ -12848,6 +12848,8 @@
   "7635dd64bbbe10ec": "Abrir automação",
   "36e611becc48c0fc": "Nenhum script do projeto",
   "e4cc0c9d2dab4b7a": "Este projeto ainda não tem scripts salvos",
+  "cc53b5d390836046": ["Tom da mensagem do bot: ", ["emotion"]],
+  "4f5a45f5f3469dc0": "Detalhes da mensagem do bot",
   "ff14af278ec777a8": ["Dispensar a mensagem de ", ["guestName"]],
   "8f08cbfce09b2162": ["Enviar a mensagem de ", ["guestName"]],
   "fc276e57fc0e5c99": "Não foi possível compartilhar o link",

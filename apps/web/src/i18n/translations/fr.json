@@ -10699,6 +10699,8 @@
   "ec4a8e73f4673cde": "Ignorer l’avis de changement de branche",
   "c186a804cc67f057": "Ouvrir l’approbation",
   "f7a70ef48552c98f": "Ouvrir la question",
+  "cc53b5d390836046": ["Ton du message du bot : ", ["emotion"]],
+  "4f5a45f5f3469dc0": "Détails du message du bot",
   "9ac6bebc42b426de": "Reprendre",
   "426354e32729bb5a": "Effacer",
   "0e3886b02fb92ae3": "L’agent ne répond pas à l’arrêt",

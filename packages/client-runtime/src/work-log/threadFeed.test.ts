@@ -707,10 +707,30 @@ describe("buildThreadFeed", () => {
       ...shownUpdates,
       "sent:다 됐어요.",
     ]);
-    expect(shown([...beforeCopy, projected(reply(4), 4)], cache)).toEqual([
-      ...shownUpdates,
-      "assistant:다 됐어요.",
-    ]);
+    const settled = buildThreadFeed([...beforeCopy, projected(reply(4), 4)], { cache });
+    expect(
+      settled.flatMap((entry) =>
+        entry.type === "sent-message"
+          ? [`sent:${entry.text}`]
+          : entry.type === "message"
+            ? [`${entry.message.role}:${entry.message.text}`]
+            : [],
+      ),
+    ).toEqual([...shownUpdates, "assistant:다 됐어요."]);
+    expect(settled.find((entry) => entry.type === "sent-message")).toMatchObject({
+      botMessage: { emotion: "happy", final: false },
+    });
+    expect(
+      settled.find((entry) => entry.type === "message" && entry.message.role === "assistant"),
+    ).toMatchObject({
+      message: { botMessage: { emotion: "happy", final: true } },
+    });
+    const presented = deriveThreadFeedPresentation(settled, null, new Set());
+    expect(
+      presented.find((entry) => entry.type === "message" && entry.message.role === "assistant"),
+    ).toMatchObject({
+      followsBotUpdate: true,
+    });
 
     const failedFinal: ToolItem = { ...final, status: "failed", output: { isError: true } };
     const steer: OrchestrationV2TurnItem = {

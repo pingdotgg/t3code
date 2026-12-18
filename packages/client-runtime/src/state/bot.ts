@@ -1,4 +1,5 @@
 import type {
+  BotEmotionLabel,
   EnvironmentId,
   OrchestrationV2TurnItem,
   ServerConfig,
@@ -184,9 +185,14 @@ export function resolveBotAgentText(
   turnItems: ReadonlyArray<BotTurnItemRow>,
   liveAssistantItemId: string | undefined,
   liveAssistantText: string | null,
-): { readonly text: string | null; readonly hasReasoning: boolean } {
+): {
+  readonly text: string | null;
+  readonly hasReasoning: boolean;
+  readonly emotion: BotEmotionLabel | null;
+} {
   let hasReasoning = false;
   let resolved: string | null = null;
+  let emotion: BotEmotionLabel | null = null;
 
   for (let index = turnItems.length - 1; index >= 0; index -= 1) {
     const item = turnItems[index]!.item;
@@ -199,13 +205,22 @@ export function resolveBotAgentText(
       }
       continue;
     }
-    if (resolved !== null) continue;
 
     if (item.type === "dynamic_tool") {
       const sent = item.status === "completed" ? botMessageFromToolItem(item) : undefined;
-      if (sent !== undefined) resolved = formatBotAgentTextSnippet(sent.text, "assistant");
+      if (sent !== undefined) {
+        if (emotion === null && sent.emotion !== undefined) {
+          emotion = sent.emotion.label;
+        }
+        if (resolved === null) {
+          resolved = formatBotAgentTextSnippet(sent.text, "assistant");
+        }
+      }
       continue;
     }
+
+    if (resolved !== null) continue;
+
     if (item.type === "assistant_message") {
       const source =
         item.id === liveAssistantItemId && liveAssistantText !== null
@@ -219,5 +234,5 @@ export function resolveBotAgentText(
     }
   }
 
-  return { text: resolved, hasReasoning };
+  return { text: resolved, hasReasoning, emotion };
 }
