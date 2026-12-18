@@ -8,13 +8,29 @@ import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
+const app = vi.hoisted(() => ({
+  files: new Map<string, string>(),
+  registry: { current: undefined as unknown },
+}));
+
 vi.mock("../platform/native.ts", () => {
   let nextUuid = 0;
   return {
     randomUUID: () => `00000000-0000-4000-8000-${String(++nextUuid).padStart(12, "0")}`,
+    t3Platform: () => ({
+      readCacheFile: async (name: string) => app.files.get(name),
+      writeCacheFile: async (name: string, contents: string) => {
+        app.files.set(name, contents);
+      },
+      removeCacheFiles: async () => {},
+    }),
   };
 });
-vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
+vi.mock("../connection/environmentOwnedData.ts", () => ({ clearWhenEnvironmentRemoved: () => {} }));
+vi.mock("./registry.ts", () => {
+  app.registry.current ??= AtomRegistry.make();
+  return { appAtomRegistry: app.registry.current };
+});
 
 const { appAtomRegistry } = await import("./registry.ts");
 const { addReviewComment, pendingReviewCommentsAtom, takeReviewComments } =
@@ -114,4 +130,30 @@ it("takes only captured review comments and restores them ahead of newer ones", 
   expect(
     appAtomRegistry.get(pendingReviewCommentsAtom(ref)).map((item) => item.record.text),
   ).toEqual(["before send", "added during upload"]);
+});
+
+it("keeps unsent review comments and file quotes across an app restart", async () => {
+  vi.useFakeTimers();
+  try {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("restart") };
+    expect(addReviewComment(ref, target, "")).toBe(true);
+    expect(addReviewComment(ref, target, "survives restart")).toBe(true);
+    await vi.runAllTimersAsync();
+
+    // A relaunch: fresh modules over a fresh atom registry, with only the cache files kept.
+    vi.resetModules();
+    app.registry.current = undefined;
+    const relaunched = await import("./reviewComments.ts");
+    const { appAtomRegistry: relaunchedRegistry } = await import("./registry.ts");
+    relaunchedRegistry.get(relaunched.pendingReviewCommentsAtom(ref));
+    await vi.runAllTimersAsync();
+
+    expect(
+      relaunchedRegistry
+        .get(relaunched.pendingReviewCommentsAtom(ref))
+        .map((comment) => comment.record.text),
+    ).toEqual(["", "survives restart"]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
