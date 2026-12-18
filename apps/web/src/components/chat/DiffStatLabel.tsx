@@ -4,17 +4,29 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 
 function formatCompactDiffCount(value: number, decimal: Intl.NumberFormat): string {
-  if (value < 1000) return String(value);
+  if (value < 1000) return decimal.format(value);
   if (value < 999_500) {
     const k = value / 1000;
-    return `${k < 10 ? decimal.format(Math.round(value / 100) / 10) : Math.round(k)}k`;
+    return `${decimal.format(k < 10 ? Math.round(value / 100) / 10 : Math.round(k))}k`;
   }
   if (value < 999_500_000) {
     const m = value / 1_000_000;
-    return `${m < 10 ? decimal.format(Math.round(value / 100_000) / 10) : Math.round(m)}m`;
+    return `${decimal.format(m < 10 ? Math.round(value / 100_000) / 10 : Math.round(m))}m`;
   }
   const b = value / 1_000_000_000;
-  return `${b < 10 ? decimal.format(Math.round(value / 100_000_000) / 10) : Math.round(b)}b`;
+  return `${decimal.format(b < 10 ? Math.round(value / 100_000_000) / 10 : Math.round(b))}b`;
+}
+
+/**
+ * Exact counts below 100,000, then the short form (123k, 2.3m). For rows that keep their totals
+ * on one line beside a label, where a seven-digit count would run out of the row.
+ */
+export function useDiffTotalFormat(): (count: number) => string {
+  const locale = useFormattingLocale();
+  const exact = new Intl.NumberFormat(locale);
+  const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  return (count) =>
+    count < 100_000 ? exact.format(count) : formatCompactDiffCount(count, decimal);
 }
 
 export const DiffStatLabel = memo(function DiffStatLabel(props: {

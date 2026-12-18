@@ -38,13 +38,17 @@ export function headerPath(line: string, prefix: string): string | null {
   return path.startsWith(prefix) ? path.slice(prefix.length) : null;
 }
 
+const HEADER_CANDIDATE = /(?:^|\n)((?:diff --git |--- |\+\+\+ |@@)[^\n]*?)(?=\r?\n|$)/g;
+
 export function parseReviewGuideChange(nameOnly: string, patch: string): ReviewGuideChange {
   const hunks = new Map<string, FileHunks>();
   let oldPath: string | null = null;
   let current: FileHunks | null = null;
   // Inside a file's hunks a `--- ` or `+++ ` line is a removed or added source line, not a header.
   let inHunks = false;
-  for (const line of patch.split(/\r?\n/)) {
+  // Only header candidates matter, so skip splitting (and allocating) every other patch line.
+  for (const match of patch.matchAll(HEADER_CANDIDATE)) {
+    const line = match[1]!;
     if (line.startsWith("diff --git ")) {
       oldPath = null;
       current = null;

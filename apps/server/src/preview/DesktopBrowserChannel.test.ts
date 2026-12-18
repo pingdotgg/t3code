@@ -1,6 +1,4 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeStream from "@effect/platform-node/NodeStream";
-import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -13,27 +11,13 @@ import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 import type * as SocketServer from "effect/socket/SocketServer";
 import * as Stream from "effect/Stream";
-import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 
-vi.mock("@effect/platform-node/NodeStream", () => ({ fromReadable: vi.fn() }));
-vi.mock("@effect/platform-node/NodeSocketServer", async (importOriginal) => {
-  const original = await importOriginal<typeof NodeSocketServer>();
-  return { makeWebSocket: vi.fn(original.makeWebSocket) };
-});
-vi.mock("node:net", () => ({
-  Socket: class {
-    destroy() {}
-  },
-}));
-
 it.effect("protects unknown desktop visibility until an explicit hidden report arrives", () =>
   Effect.gen(function* () {
     const input = yield* Queue.unbounded<Uint8Array>();
-    vi.mocked(NodeStream.fromReadable).mockReturnValue(Stream.fromQueue(input));
-    const config = yield* ServerConfig.ServerConfig;
     yield* Effect.gen(function* () {
       const channel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
       const key = { threadId: "thread-1", tabId: "tab-1" };
@@ -61,21 +45,14 @@ it.effect("protects unknown desktop visibility until an explicit hidden report a
       yield* channel.awaitAttached({ threadId: key.threadId, tabId: "sentinel-3" }, "5 seconds");
       expect(channel.isShown(key)).toBe(true);
     }).pipe(
-      Effect.provide(
-        DesktopBrowserChannel.layer.pipe(
-          Layer.provide(
-            ServerConfig.layer({ ...config, desktopBrowserFd: 41, desktopBrowserControlFd: 42 }),
-          ),
-        ),
+      Effect.provideServiceEffect(
+        DesktopBrowserChannel.DesktopBrowserChannel,
+        DesktopBrowserChannel.makeFromInput({
+          pipe: { input: Stream.fromQueue(input), writeLine: () => Effect.void },
+        }),
       ),
     );
-  }).pipe(
-    Effect.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "desktop-browser-channel-" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
-    ),
-  ),
+  }),
 );
 
 const SECRET = "desktop-browser-socket-secret";
@@ -288,7 +265,6 @@ it.layer(layer)("DesktopBrowserChannel over a desktop socket", (it) => {
 
   it.effect("binds a relay opened across reconnect to the replacement desktop", () =>
     Effect.gen(function* () {
-      const channel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
       const stale = yield* fakeDesktop();
       const fresh = yield* fakeDesktop();
       const relay = yield* fakeDesktop();
@@ -298,14 +274,14 @@ it.layer(layer)("DesktopBrowserChannel over a desktop socket", (it) => {
         address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 1234),
         run: (handler) => handler(relay.socket).pipe(Effect.orDie, Effect.andThen(Effect.never)),
       };
-      using _relayServer = vi
-        .spyOn(NodeSocketServer, "makeWebSocket")
-        .mockReturnValue(
+      const channel = yield* DesktopBrowserChannel.makeFromInput({
+        socketSecret: SECRET,
+        makeRelay: () =>
           Deferred.succeed(opening, undefined).pipe(
             Effect.andThen(Deferred.await(resumeOpening)),
             Effect.as(relayServer),
           ),
-        );
+      });
       yield* Queue.offer(stale.frames, attached);
       const staleSession = yield* Effect.scoped(channel.serveSocket(stale.socket)).pipe(
         Effect.forkChild,

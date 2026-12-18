@@ -78,7 +78,12 @@ const queuedRunId = (
   indexOrRunId: number | RunId,
 ): RunId | undefined =>
   typeof indexOrRunId === "number"
-    ? projection.runs.filter((run) => run.status === "queued")[indexOrRunId]?.id
+    ? projection.runs
+        .filter((run) => run.status === "queued")
+        .toSorted(
+          (left, right) =>
+            (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+        )[indexOrRunId]?.id
     : indexOrRunId;
 
 const orFail = <A>(value: A | undefined, message: string): Effect.Effect<A, StepFailed> =>
@@ -107,6 +112,7 @@ interface SendOptions {
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
+  readonly explicitQueue?: true;
 }
 
 const dispatchMessage = (
@@ -133,6 +139,7 @@ const dispatchMessage = (
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
+  ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",

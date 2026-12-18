@@ -1,22 +1,22 @@
+import { useAtomValue } from "@effect/atom-react";
 import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { listedThreadGroups } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  createListedThreadGroupsCache,
+  listedThreadGroups,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
-import {
-  readEnvironmentThreadGroupsEnabled,
-  readThreadShells,
-  useThreadShells,
-  useDelegatedUnderParent,
-} from "../state/entities";
-import { threadEnvironment } from "../state/threads";
+import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
+import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { textDirection } from "../textDirection";
 import { Button } from "./ui/button";
@@ -84,13 +84,13 @@ export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null
 
 /**
  * Moves threads into or out of groups, each on its own environment. A thread that changed group
- * since the caller read it keeps its newer group.
+ * since the caller read it keeps its newer group. Returns the changes that failed.
  */
 export function useSetThreadGroups() {
   const gt = useGT();
   const m = useMessages();
   const setGroup = useOrchestrationCommand(threadEnvironment.setGroup, { reportFailure: false });
-  return async (changes: readonly GroupChange[]) => {
+  return async (changes: readonly GroupChange[]): Promise<readonly GroupChange[]> => {
     const results = await Promise.all(
       changes.map(({ thread, group }) =>
         setGroup({
@@ -109,26 +109,54 @@ export function useSetThreadGroups() {
           gt`Check the connection and try again.`,
       });
     }
+    return changes.filter((_, index) => results[index]?._tag === "Failure");
   };
 }
 
+const EMPTY_THREAD_GROUPS_ATOM = Atom.make<ReadonlyArray<ThreadGroup>>(Object.freeze([]));
+const ZERO_MEMBER_COUNT_ATOM = Atom.make(0);
+
+const visibleThreadsAtom = Atom.make((get) =>
+  filterVisibleThreadListThreads(get(environmentThreadShells.threadShellsAtom), {
+    delegatedUnderParent: get(environmentThreadShells.delegatedUnderParentAtom),
+  }),
+);
+
+const readListedThreadGroups = createListedThreadGroupsCache();
+const listedThreadGroupsAtom = Atom.make((get) => readListedThreadGroups(get(visibleThreadsAtom)));
+
+const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
+  Atom.make(
+    (get) => get(visibleThreadsAtom).filter((thread) => thread.group?.id === groupId).length,
+  ),
+);
+
 function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
   const gt = useGT();
-  const shells = useThreadShells();
-  const all = filterVisibleThreadListThreads(shells, {
-    delegatedUnderParent: useDelegatedUnderParent(),
-  });
-  const groups = listedThreadGroups(all);
+  const groups = useAtomValue(
+    request.kind === "add" ? listedThreadGroupsAtom : EMPTY_THREAD_GROUPS_ATOM,
+  );
+  const memberCount = useAtomValue(
+    request.kind === "rename"
+      ? visibleGroupMemberCountAtom(request.group.id)
+      : ZERO_MEMBER_COUNT_ATOM,
+  );
   const [name, setName] = useState(request.kind === "rename" ? request.group.name : "");
   // The heading may miss the icon when a filter hides the member that holds it.
-  const [icon, setIcon] = useState<ThreadGroup["icon"] | null>(
+  const [icon, setIcon] = useState<ThreadGroup["icon"] | null>(() =>
     request.kind === "rename"
       ? (request.group.icon ??
-          shells.find((thread) => thread.group?.id === request.group.id && thread.group.icon)?.group
-            ?.icon)
+        readThreadShells().find(
+          (thread) => thread.group?.id === request.group.id && thread.group.icon,
+        )?.group?.icon)
       : undefined,
   );
   const [busy, setBusy] = useState(false);
+  // After a partial failure, retry only the threads that did not move: the moved ones no longer
+  // match their snapshot group, so resending them would fail the server's membership check.
+  const [pendingThreads, setPendingThreads] = useState(
+    request.kind === "add" ? request.threads : [],
+  );
   const setGroups = useSetThreadGroups();
   const removing = request.kind === "dissolve";
   // Match only offered groups so typing a name cannot silently reopen a settled group.
@@ -142,10 +170,15 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     // A rename or ungroup covers every member, including threads a filter or the archive hides.
     const targets =
       request.kind === "add"
-        ? request.threads
-        : shells.filter((thread) => thread.group?.id === request.group.id);
-    await setGroups(targets.map((thread) => ({ thread, group: target })));
-    close();
+        ? pendingThreads
+        : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
+    const failed = await setGroups(targets.map((thread) => ({ thread, group: target })));
+    if (failed.length === 0) {
+      close();
+      return;
+    }
+    setPendingThreads(failed.map((change) => change.thread));
+    setBusy(false);
   };
 
   const title =
@@ -201,7 +234,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                   fallbackName={request.group.name}
                   icon={icon}
                   onIconChange={setIcon}
-                  count={all.filter((thread) => thread.group?.id === request.group.id).length}
+                  count={memberCount}
                 />
               </Suspense>
             ) : removing ? null : (

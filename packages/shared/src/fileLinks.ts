@@ -10,7 +10,8 @@ import {
 
 const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|-(\d+))?$/;
 
-const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+)|-L?(\d+))?$/i;
+// GitHub's selection anchors may carry columns on both ends: `#L12C5-L14C2`.
+const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+))?(?:-L?(\d+)(?:C\d+)?)?$/i;
 
 /**
  * Keeps paths percent-encoded to avoid double decoding. `localhost` and `localHostname` (the
@@ -121,20 +122,31 @@ function inferHomeFromCwd(cwd: string): string | undefined {
   return undefined;
 }
 
-/** `~/rest` under the home folder `cwd` sits in, or undefined when `cwd` names none. */
-export function expandHomePath(path: string, cwd: string): string | undefined {
-  const home = inferHomeFromCwd(cwd);
+/**
+ * `~/rest` under the host's `homeDirectory`, or else under the home folder `cwd` sits in, which
+ * only a home one level below `/home` or `/Users` names. Undefined when neither gives a home.
+ */
+export function expandHomePath(
+  path: string,
+  cwd: string,
+  homeDirectory?: string,
+): string | undefined {
+  const home = homeDirectory || inferHomeFromCwd(cwd);
   if (!home) return undefined;
   return joinPath(home, path.slice(2), isWindowsAbsolutePath(home) ? "\\" : "/");
 }
 
-export function resolvePathLinkTarget(rawPath: string, cwd: string): string {
+export function resolvePathLinkTarget(
+  rawPath: string,
+  cwd: string,
+  homeDirectory?: string,
+): string {
   const position = splitFilePathPosition(rawPath);
   const { path } = position;
 
   let resolvedPath = path;
   if (path.startsWith("~/") || (isWindowsAbsolutePath(cwd) && path.startsWith("~\\"))) {
-    resolvedPath = expandHomePath(path, cwd) ?? path;
+    resolvedPath = expandHomePath(path, cwd, homeDirectory) ?? path;
   } else if (!isAbsolutePath(path)) {
     const separator: "/" | "\\" = isWindowsAbsolutePath(cwd) ? "\\" : "/";
     resolvedPath = joinPath(cwd, path.replace(/^(?:\.\/)+/, ""), separator);
