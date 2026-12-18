@@ -22,6 +22,7 @@ import {
 } from "react";
 
 import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { PortalContainerContext } from "../ui/portal-container";
 import { Spinner } from "../ui/spinner";
@@ -220,26 +221,15 @@ function bufferedEnd(video: HTMLVideoElement): number {
   return 0;
 }
 
-const CONTROL_BUTTON_CLASS_NAME =
-  "inline-flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center rounded-md px-1 text-white/90 outline-none transition-colors hover:bg-white/15 hover:text-white focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-inset [&_svg]:size-4";
-
 function ControlButton({
   label,
-  className,
   children,
   ...props
-}: ComponentProps<"button"> & { readonly label: string }) {
+}: ComponentProps<typeof Button> & { readonly label: string }) {
   return (
     <Tooltip>
       <TooltipTrigger
-        render={
-          <button
-            type="button"
-            aria-label={label}
-            className={cn(CONTROL_BUTTON_CLASS_NAME, className)}
-            {...props}
-          />
-        }
+        render={<Button aria-label={label} size="icon-sm" variant="media-action" {...props} />}
       >
         {children}
       </TooltipTrigger>
@@ -318,10 +308,15 @@ export function MediaVideoControls({ video }: MediaVideoControlsProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- playback can start with no pointer or key event (autoplay, media keys), so the idle timer starts from the video's own event; it must also not outlive the controls
   useEffect(() => {
     const hideWhenIdle = () => restartIdleTimer(idleTimerRef, () => setIdle(true));
+    // Resuming after the bar timed out shows it again for a moment, like resuming from the bar.
+    const onPlay = () => {
+      setIdle(false);
+      hideWhenIdle();
+    };
     if (!video.paused) hideWhenIdle();
-    video.addEventListener("play", hideWhenIdle);
+    video.addEventListener("play", onPlay);
     return () => {
-      video.removeEventListener("play", hideWhenIdle);
+      video.removeEventListener("play", onPlay);
       if (idleTimerRef.current !== null) clearTimeout(idleTimerRef.current);
     };
   }, [video]);
@@ -575,17 +570,10 @@ export function MediaVideoControls({ video }: MediaVideoControlsProps) {
             <Menu open={rateMenuOpen} onOpenChange={setRateMenuOpen}>
               <MenuTrigger
                 render={
-                  <button
-                    type="button"
-                    aria-label={gt`Playback speed`}
-                    className={cn(
-                      CONTROL_BUTTON_CLASS_NAME,
-                      "px-1.5 text-xs font-medium tabular-nums",
-                    )}
-                  />
+                  <Button aria-label={gt`Playback speed`} size="compact" variant="media-action" />
                 }
               >
-                {formatPlaybackRate(state.rate)}
+                <span className="tabular-nums">{formatPlaybackRate(state.rate)}</span>
               </MenuTrigger>
               <MenuPopup side="top" align="end" sideOffset={8} width="content">
                 <MenuRadioGroup
