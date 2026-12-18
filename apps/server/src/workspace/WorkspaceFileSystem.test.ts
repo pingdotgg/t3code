@@ -368,6 +368,38 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
+    it.effect.skipIf(!symlinksSupported)("refuses every way out of the root when contained", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const outsideDir = yield* makeTempDir;
+        yield* writeTextFile(outsideDir, "secret.json", "{}");
+        yield* writeTextFile(cwd, "data/inside.json", "{}");
+        yield* fileSystem.symlink(outsideDir, path.join(cwd, "folder"));
+        yield* fileSystem.symlink(path.join(outsideDir, "secret.json"), path.join(cwd, "file"));
+        yield* fileSystem.symlink(path.join(cwd, "data"), path.join(cwd, "alias"));
+        const read = (relativePath: string) =>
+          workspaceFileSystem.readFile({ cwd, relativePath, contained: true });
+
+        for (const escape of [
+          path.join(outsideDir, "secret.json"),
+          `../${path.basename(outsideDir)}/secret.json`,
+          "~/secret.json",
+          "folder/secret.json",
+          "file",
+        ]) {
+          const error = yield* Effect.flip(read(escape));
+          expect([escape, error._tag]).toEqual([
+            escape,
+            expect.stringMatching(/^Workspace(PathOutsideRoot|FilePathEscape)Error$/),
+          ]);
+        }
+        expect((yield* read("alias/inside.json")).contents).toBe("{}");
+      }),
+    );
+
     it.effect("drops a multibyte character split by the read limit", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

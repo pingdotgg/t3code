@@ -142,7 +142,10 @@ export class WorkspaceFileSystem extends Context.Service<
     ) => Effect.Effect<FilesystemGetMetadataResult>;
 
     readonly readFile: (
-      input: ProjectReadFileInput,
+      input: ProjectReadFileInput & {
+        /** Refuses every path that leads out of the root, where a person's own read may follow it. */
+        readonly contained?: boolean;
+      },
     ) => Effect.Effect<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
@@ -294,7 +297,7 @@ export const make = Effect.gen(function* () {
    * in to its host with the user's NTLM credentials.
    */
   const resolveReadTarget = Effect.fn("WorkspaceFileSystem.resolveReadTarget")(function* (
-    input: ProjectReadFileInput,
+    input: Parameters<WorkspaceFileSystem["Service"]["readFile"]>[0],
   ) {
     const resolveRealpath = yield* Realpath;
     const requestedPath = input.relativePath;
@@ -303,8 +306,9 @@ export const make = Effect.gen(function* () {
         ? expandHomePath(requestedPath, yield* HostProcess.HomeDirectory)
         : yield* toHostPath(requestedPath);
     if (
-      isNetworkPath(hostPath) &&
-      !KnownWorkspaces.isWithinRoot(path, path.resolve(hostPath), path.resolve(input.cwd))
+      (input.contained === true && path.isAbsolute(hostPath)) ||
+      (isNetworkPath(hostPath) &&
+        !KnownWorkspaces.isWithinRoot(path, path.resolve(hostPath), path.resolve(input.cwd)))
     ) {
       return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
         workspaceRoot: input.cwd,
@@ -406,7 +410,7 @@ export const make = Effect.gen(function* () {
     });
     // A link out of the workspace reads like an absolute path would; writes still refuse it.
     const outsideRoot = !isInsideRealRoot(realWorkspaceRoot, resolved.realTargetPath);
-    if (outsideRoot && isNetworkPath(resolved.realTargetPath)) {
+    if (outsideRoot && (input.contained === true || isNetworkPath(resolved.realTargetPath))) {
       return yield* new WorkspaceFilePathEscapeError({
         workspaceRoot: input.cwd,
         relativePath: input.relativePath,
@@ -447,7 +451,10 @@ export const make = Effect.gen(function* () {
         try: () =>
           NodeFSP.open(
             realTargetPath,
-            NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NONBLOCK ?? 0),
+            NodeFS.constants.O_RDONLY |
+              (NodeFS.constants.O_NONBLOCK ?? 0) |
+              // The path is resolved, so a link here was swapped in after the containment check.
+              (input.contained === true ? (NodeFS.constants.O_NOFOLLOW ?? 0) : 0),
           ),
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({
