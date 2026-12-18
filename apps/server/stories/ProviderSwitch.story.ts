@@ -278,7 +278,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       claude: { driver: "claudeAgent" },
       antigravity: {
         driver: "antigravity",
-        capabilities: { turns: { supportsNativeGoals: true } },
+        capabilities: { turns: { runsSlashCommandsAnywhereInPrompt: true } },
       },
     },
   });
@@ -312,7 +312,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     },
   );
 
-  it.effect("[#59390] keeps /goal first and defers history after switching to Antigravity", () => {
+  it.effect("[#59390] keeps /goal first before Antigravity advertises native goals", () => {
     const t = Thread.ref("antigravity-goal-handoff");
     const model = { instanceId: ProviderInstanceId.make("antigravity"), model: "neon" };
     return story(

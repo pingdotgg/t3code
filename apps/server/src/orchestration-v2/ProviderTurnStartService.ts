@@ -1812,17 +1812,15 @@ export const layer: Layer.Layer<
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
-      const isNativeGoal = (candidate: typeof providerMessage) =>
-        goalDriver && parseGoalCommand(candidate) !== null;
-      const goalCommand = isNativeGoal(providerMessage);
-      // Antigravity finds skills after inline history. Native goals need the leading
-      // command for ACP goal tracking, and a bare /compact sends no prompt.
+      const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
+      // Native controls (/compact, /goal, /logout) must lead the prompt even where skills need not.
       const defersInlineContext = (candidate: typeof providerMessage) =>
         isSlashCommandMessage(candidate) &&
-        (session.driver !== "antigravity" ||
-          isCompactionCommandMessage(candidate) ||
-          isNativeGoal(candidate));
+        (session.providerSession.capabilities.turns.runsSlashCommandsAnywhereInPrompt !== true ||
+          isProviderCommand(candidate));
       const deferForCommand = defersInlineContext(providerMessage);
+      // If even the coverage note cannot fit, let the command run and keep history pending.
+      const deferIfOverBudget = !deferForCommand && isSlashCommandMessage(providerMessage);
       const followUp = resumeSource ?? run;
       const opensThread =
         followUp.ordinal === 1 &&
@@ -2745,6 +2743,7 @@ export const layer: Layer.Layer<
             providerThread: { ...resumed.success, id: providerThread.id },
             budget: context.budget,
             deferInline: deferForCommand,
+            deferIfOverBudget,
             alreadyDeliveredItemIds: context.deliveredItemIds,
             persist: () => Effect.void,
           }).pipe(
@@ -3178,8 +3177,7 @@ export const layer: Layer.Layer<
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline,
-            // If even the coverage note cannot fit, let the command run and keep history pending.
-            deferIfOverBudget: !deferInline && isSlashCommandMessage(providerMessage),
+            deferIfOverBudget,
             providerThread: targetThread,
             runId: run.id,
             budget: deliveryTarget.budget,

@@ -380,6 +380,8 @@ export type OrchestrationV2ThreadCapabilities = typeof OrchestrationV2ThreadCapa
 
 export const OrchestrationV2TurnCapabilities = Schema.Struct({
   supportsNativeGoals: Schema.optional(Schema.Boolean),
+  // Runs a skill command found after inline context, so history need not wait for the next turn.
+  runsSlashCommandsAnywhereInPrompt: Schema.optional(Schema.Boolean),
   exposesNativeTurnId: Schema.Boolean,
   emitsTurnStarted: Schema.Boolean,
   emitsTurnCompleted: Schema.Boolean,
