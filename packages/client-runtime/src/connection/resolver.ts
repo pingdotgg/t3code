@@ -97,6 +97,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
 
   return Effect.fn("clientRuntime.connection.broker.primary")(function* (
     target: PrimaryConnectionTarget,
+    freshDescriptor = false,
   ) {
     const bearerToken = yield* auth.bearerToken;
     if (Option.isNone(bearerToken)) {
@@ -116,6 +117,8 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
       wsBaseUrl: target.wsBaseUrl,
       bearerToken: bearerToken.value,
       connectionMethod: "direct",
+      allowSavedDescriptor: !freshDescriptor,
+      allowPersistedCache: !freshDescriptor,
     });
     return {
       ...authorized,
@@ -130,6 +133,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
+    freshDescriptor = false,
   ) {
     const target = entry.target;
     const profile = yield* Effect.fromOption(entry.profile, () =>
@@ -149,10 +153,14 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         actual: profile.environmentId,
       });
     }
+    const allowSavedDescriptor = !freshDescriptor;
+    const allowPersistedCache = !freshDescriptor && profile.learned !== true;
     if (profile.authorization === "t3-connect") {
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
         directEndpoint: { httpBaseUrl: profile.httpBaseUrl, wsBaseUrl: profile.wsBaseUrl },
+        allowSavedDescriptor,
+        allowPersistedCache,
       });
       return { ...authorized, target } satisfies PreparedConnection;
     }
@@ -171,6 +179,8 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
             connectionId: credentialConnectionId(target.connectionId),
             httpBaseUrl: profile.httpBaseUrl,
             wsBaseUrl: profile.wsBaseUrl,
+            allowSavedDescriptor,
+            allowPersistedCache,
           })
         : yield* remote.authorizeBearer({
             expectedEnvironmentId: target.environmentId,
@@ -178,6 +188,8 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
             wsBaseUrl: profile.wsBaseUrl,
             bearerToken: credential.token,
             connectionMethod: "direct",
+            allowSavedDescriptor,
+            allowPersistedCache,
           });
     return {
       ...authorized,
@@ -190,9 +202,11 @@ const makeRelayBroker = Effect.fn("clientRuntime.connection.broker.makeRelay")(f
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
 
   return Effect.fnUntraced(
-    function* (target: RelayConnectionTarget) {
+    function* (target: RelayConnectionTarget, freshDescriptor = false) {
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
+        allowSavedDescriptor: !freshDescriptor,
+        allowPersistedCache: !freshDescriptor,
       });
       return {
         ...authorized,
@@ -280,10 +294,12 @@ export const make = Effect.gen(function* () {
   const bearer = yield* makeBearerBroker();
   const relay = yield* makeRelayBroker();
   const ssh = yield* makeSshBroker();
+  const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const httpClient = yield* HttpClient.HttpClient;
 
   const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
     entry: ConnectionCatalogEntry,
+    freshDescriptor = false,
   ) {
     const target: ConnectionTarget = entry.target;
     yield* Effect.annotateCurrentSpan({
@@ -295,37 +311,56 @@ export const make = Effect.gen(function* () {
     } = yield* (() => {
       switch (target._tag) {
         case "PrimaryConnectionTarget":
-          return primary(target);
+          return primary(target, freshDescriptor);
         case "BearerConnectionTarget":
-          return bearer({ ...entry, target });
+          return bearer({ ...entry, target }, freshDescriptor);
         case "RelayConnectionTarget":
-          return relay(target);
+          return relay(target, freshDescriptor);
         case "SshConnectionTarget":
           return ssh({ ...entry, target });
       }
     })();
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;
-    const descriptor =
-      authorizedDescriptor ??
-      (yield* fetchRemoteEnvironmentDescriptor({
+    let descriptorFromCache = prepared.descriptorFromCache === true;
+    let descriptor = authorizedDescriptor;
+    if (descriptor === undefined && !freshDescriptor) {
+      const saved = yield* remote.readSavedDescriptor({
+        expectedEnvironmentId: target.environmentId,
+        httpBaseUrl: prepared.httpBaseUrl,
+        allowPersistedCache: true,
+      });
+      if (Option.isSome(saved)) {
+        descriptor = saved.value;
+        descriptorFromCache = true;
+      }
+    }
+    if (descriptor === undefined) {
+      descriptor = yield* fetchRemoteEnvironmentDescriptor({
         httpBaseUrl: prepared.httpBaseUrl,
       }).pipe(
         Effect.mapError(mapRemoteEnvironmentError),
         Effect.provideService(HttpClient.HttpClient, httpClient),
-      ));
+      );
+      if (descriptor.environmentId === target.environmentId) {
+        yield* remote.rememberVerifiedDescriptor(prepared.httpBaseUrl, descriptor);
+      }
+    }
     if (descriptor.environmentId !== target.environmentId) {
       return yield* environmentMismatchError({
         expected: target.environmentId,
         actual: descriptor.environmentId,
       });
     }
-    return { prepared, descriptor };
+    return {
+      prepared: descriptorFromCache ? { ...prepared, descriptorFromCache: true } : prepared,
+      descriptor,
+    };
   });
 
   const prepare = Effect.fn("clientRuntime.connection.broker.prepare")(function* (
     entry: ConnectionCatalogEntry,
   ) {
-    const { prepared, descriptor } = yield* authorize(entry);
+    const { prepared, descriptor } = yield* authorize(entry, false);
     const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
     if (compatibilityError !== null) {
       return yield* compatibilityError;
@@ -337,7 +372,16 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  return ConnectionResolver.of({ prepare, prepareForUpdate: authorize });
+  const prepareForUpdate = Effect.fn("clientRuntime.connection.broker.prepareForUpdate")(function* (
+    entry: ConnectionCatalogEntry,
+  ) {
+    return yield* authorize(entry, true);
+  });
+
+  return ConnectionResolver.of({
+    prepare,
+    prepareForUpdate,
+  });
 });
 
 export const layer = Layer.effect(ConnectionResolver, make);

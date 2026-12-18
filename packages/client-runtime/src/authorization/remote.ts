@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -20,6 +21,7 @@ import {
   executeEnvironmentHttpRequest,
   hedgeIdempotentRequest,
   makeEnvironmentHttpApiGroupClient,
+  RemoteEnvironmentAuthTimeoutError,
   RemoteEnvironmentAuthUndeclaredStatusError,
   type RemoteEnvironmentRequestError,
 } from "../rpc/http.ts";
@@ -249,27 +251,61 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
   readonly use?: AuthWebSocketTicketUse;
   /** Proof for the bare path, used only when the server lacks the `/:use` route. */
   readonly fallbackProof?: Effect.Effect<string, E>;
+  /** Mints a fresh proof per attempt so the request can hedge without replaying a `jti`. */
+  readonly createProof?: (use: AuthWebSocketTicketUse | undefined) => Effect.Effect<string, E>;
   readonly timeoutMs?: number;
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
   const fallbackProof = input.fallbackProof;
+  const createProof = input.createProof;
+  const timeoutMs = input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS;
   return yield* issueWebSocketTicketWithFallback(
     input.use,
-    (use) =>
-      Effect.gen(function* () {
+    (use) => {
+      const requestUrl = environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use));
+      const sendWithProof = (dpopProof: string) => {
+        const headers = { authorization: `DPoP ${input.accessToken}`, dpop: dpopProof };
+        return use === undefined
+          ? client.webSocketTicket({ headers })
+          : client.webSocketTicketFor({ headers, params: { use } });
+      };
+      if (createProof !== undefined) {
+        let usedInitialProof = false;
+        const proofForAttempt = Effect.suspend(() => {
+          if (use === input.use && !usedInitialProof) {
+            usedInitialProof = true;
+            return Effect.succeed(input.dpopProof);
+          }
+          return createProof(use);
+        });
+        // Each hedged attempt mints its own DPoP proof (distinct `jti`) so an unused duplicate
+        // ticket never triggers replay detection while still recovering from a black-holed socket.
+        const attempt = Effect.flatMap(proofForAttempt, (dpopProof) =>
+          executeEnvironmentHttpRequest(requestUrl, timeoutMs, sendWithProof(dpopProof)),
+        );
+        return hedgeIdempotentRequest(attempt).pipe(
+          Effect.timeoutOption(Duration.millis(timeoutMs)),
+          Effect.flatMap(
+            Option.match({
+              onNone: () =>
+                Effect.fail(new RemoteEnvironmentAuthTimeoutError({ requestUrl, timeoutMs })),
+              onSome: Effect.succeed,
+            }),
+          ),
+        );
+      }
+      return Effect.gen(function* () {
         // The proof names the path it signs, so the fallback request needs its own.
         const dpopProof =
           use === input.use || fallbackProof === undefined ? input.dpopProof : yield* fallbackProof;
-        const headers = { authorization: `DPoP ${input.accessToken}`, dpop: dpopProof };
         return yield* executeEnvironmentHttpRequest(
-          environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
-          input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
-          use === undefined
-            ? client.webSocketTicket({ headers })
-            : client.webSocketTicketFor({ headers, params: { use } }),
+          requestUrl,
+          timeoutMs,
+          sendWithProof(dpopProof),
         );
-      }),
-    fallbackProof !== undefined,
+      });
+    },
+    fallbackProof !== undefined || createProof !== undefined,
   );
 });
 
@@ -350,23 +386,19 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
   readonly connectionMethod?: ClientConnectionMethod;
   readonly timeoutMs?: number;
 }) {
-  const ticketProof = yield* input.createProof({
-    method: "POST",
-    url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath("rpc")),
-    accessToken: input.accessToken,
-  });
+  const makeTicketProof = (use: AuthWebSocketTicketUse | undefined) =>
+    input.createProof({
+      method: "POST",
+      url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
+      accessToken: input.accessToken,
+    });
+  const ticketProof = yield* makeTicketProof("rpc");
   const issued = yield* issueRemoteDpopWebSocketTicket({
     httpBaseUrl: input.httpBaseUrl,
     accessToken: input.accessToken,
     dpopProof: ticketProof,
     use: "rpc",
-    fallbackProof: Effect.suspend(() =>
-      input.createProof({
-        method: "POST",
-        url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(undefined)),
-        accessToken: input.accessToken,
-      }),
-    ),
+    createProof: makeTicketProof,
     ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
   });
   const url = rpcSocketUrl(input.wsBaseUrl);

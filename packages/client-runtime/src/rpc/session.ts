@@ -62,6 +62,7 @@ import {
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
+import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import { environmentMismatchError } from "../connection/errors.ts";
 import { recordServerClock } from "../clock.ts";
 
@@ -85,6 +86,7 @@ function withIdleOnlyClientPings(
     readonly pingInterval: Duration.Duration;
     readonly pingTimeout: Duration.Duration;
     readonly onPingTimeout: () => void;
+    readonly onPingReply?: (rttMs: number) => void;
   },
 ): Socket.Socket {
   const intervalMillis = Duration.toMillis(options.pingInterval);
@@ -149,7 +151,15 @@ function withIdleOnlyClientPings(
             return;
           }
           if (closed) return;
-          lastInboundNanos = clock.monotonicTimeNanosUnsafe();
+          const receivedAtNanos = clock.monotonicTimeNanosUnsafe();
+          if (
+            firstPingSentNanos !== undefined &&
+            lastPingSentNanos === firstPingSentNanos &&
+            receivedAtNanos >= lastPingSentNanos
+          ) {
+            options.onPingReply?.(Number(receivedAtNanos - lastPingSentNanos) / 1_000_000);
+          }
+          lastInboundNanos = receivedAtNanos;
           firstPingSentNanos = undefined;
           lastPingSentNanos = undefined;
           if (consumerWaiter !== undefined) {
@@ -258,6 +268,8 @@ export interface RpcSession {
   readonly awaitingReply: Effect.Effect<boolean>;
   /** Wakes the supervisor on the first request after a frame, including one already sent. */
   readonly awaitRequest?: Effect.Effect<void>;
+  /** Passive round-trip estimate for this live socket, used to pace resume checks on slow links. */
+  readonly roundTripMs?: Effect.Effect<Option.Option<number>>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -466,9 +478,27 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       "connection.environment.id": connection.environmentId,
     });
 
+    const sessionClock = yield* Clock.Clock;
     const connected = yield* Deferred.make<void>();
     const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
     let pingTimedOut = false;
+    let socketOpenedAtNanos: bigint | undefined;
+    let measuredRttMs: number | undefined;
+    let hasLightweightRtt = false;
+    const recordRttMs = (sampleMs: number, lightweight: boolean) => {
+      if (!Number.isFinite(sampleMs) || sampleMs < 0) return;
+      if (!lightweight) {
+        if (measuredRttMs === undefined) {
+          measuredRttMs = sampleMs;
+        }
+        return;
+      }
+      measuredRttMs =
+        !hasLightweightRtt || measuredRttMs === undefined
+          ? sampleMs
+          : measuredRttMs * 0.5 + sampleMs * 0.5;
+      hasLightweightRtt = true;
+    };
     const socketFailure = () =>
       new ConnectionTransientErrorClass({
         reason: "transport",
@@ -507,9 +537,18 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const awaitingReply = yield* Latch.make();
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
+      socket.addEventListener("open", () => {
+        socketOpenedAtNanos = sessionClock.monotonicTimeNanosUnsafe();
+      });
       socket.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply.closeUnsafe();
+        if (inboundFrames === 1 && socketOpenedAtNanos !== undefined) {
+          recordRttMs(
+            Number(sessionClock.monotonicTimeNanosUnsafe() - socketOpenedAtNanos) / 1_000_000,
+            false,
+          );
+        }
       });
       return socket;
     };
@@ -526,6 +565,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           pingTimeout: PING_TIMEOUT_DURATION,
           onPingTimeout: () => {
             pingTimedOut = true;
+          },
+          onPingReply: (rttMs) => {
+            recordRttMs(rttMs, true);
           },
         });
       }),
@@ -903,14 +945,20 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         Effect.flatMap(() => Effect.fail(configSubscriptionEndedError)),
       ),
     ).pipe(
-      Effect.filterOrElse(
-        (config) => config.environment.environmentId === connection.environmentId,
-        (config) =>
-          environmentMismatchError({
-            expected: connection.environmentId,
-            actual: config.environment.environmentId,
-          }),
-      ),
+      Effect.flatMap((config) => {
+        if (config.environment.environmentId !== connection.environmentId) {
+          return Effect.fail(
+            environmentMismatchError({
+              expected: connection.environmentId,
+              actual: config.environment.environmentId,
+            }),
+          );
+        }
+        const compatibilityError = orchestrationProtocolCompatibilityError(config.environment);
+        return compatibilityError === null
+          ? Effect.succeed(config)
+          : Effect.fail(compatibilityError);
+      }),
       Effect.withSpan("environment.initialSync"),
     );
     const serverConfigEvents = Stream.unwrap(
@@ -984,9 +1032,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Effect.flatMap(() =>
         Effect.gen(function* () {
           const requestedAtMs = yield* Clock.currentTimeMillis;
+          const startedAtNanos = yield* Clock.monotonicTimeNanos;
           const result = yield* protocolClient[WS_METHODS.serverProbe]({}).pipe(
             Effect.mapError(mapRpcError),
           );
+          const endedAtNanos = yield* Clock.monotonicTimeNanos;
+          recordRttMs(Number(endedAtNanos - startedAtNanos) / 1_000_000, true);
           if (result.serverTime !== undefined) {
             recordServerClock(connection.environmentId, {
               serverTimeMs: Date.parse(result.serverTime),
@@ -1008,6 +1059,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
       awaitRequest: awaitingReply.await,
+      roundTripMs: Effect.sync(() => Option.fromUndefinedOr(measuredRttMs)),
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;

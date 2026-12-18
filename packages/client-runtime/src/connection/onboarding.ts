@@ -20,6 +20,7 @@ import {
   bootstrapRemoteBearerSession,
   exchangeRemoteDpopAccessToken,
 } from "../authorization/remote.ts";
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import {
   deriveWsBaseUrl,
   environmentEndpointUrl,
@@ -186,6 +187,12 @@ const preparePairingRegistration = Effect.fn(
   // An outdated server is still saved so it can be updated from this client.
   if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
     return yield* compatibilityError;
+  }
+  const remoteAuth = yield* Effect.serviceOption(
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+  );
+  if (Option.isSome(remoteAuth)) {
+    yield* remoteAuth.value.rememberVerifiedDescriptor(target.httpBaseUrl, descriptor);
   }
   // A key-bound session renews itself, but only on a host that can renew it. The proof is made
   // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.

@@ -70,12 +70,33 @@ const QUICK_CONNECTION_PROBE_TIMEOUT = "3 seconds";
 const LONG_RESUME_PROBE_TIMEOUT = "1500 millis";
 // A probe still unanswered this long checks the host with a fresh request. If
 // the host answers while the socket stays silent, the socket is dead.
-const SILENT_SOCKET_CHECK_AFTER = "500 millis";
-// A socket that died while the app was suspended gives no close event, and
-// waiting for its probe to time out costs seconds. A resume whose probe
-// is still unanswered this long connects a replacement beside the socket, and
-// whichever answers first wins. A healthy LAN or tailnet socket answers sooner.
-const RESUME_REPLACEMENT_AFTER = "150 millis";
+const SILENT_SOCKET_CHECK_MIN_MS = 500;
+const SILENT_SOCKET_CHECK_MAX_MS = 1_000;
+// A socket that died during suspension gives no close event, so a resume whose
+// probe stays unanswered this long races a replacement beside it. Scales with
+// measured RTT so slow links stop opening a second connection on every foreground.
+const RESUME_REPLACEMENT_MIN_MS = 150;
+const RESUME_REPLACEMENT_MAX_MS = 1_000;
+
+function resumeReplacementAfterMs(rttMs: number | undefined): number {
+  if (rttMs === undefined || !Number.isFinite(rttMs) || rttMs <= 0) {
+    return RESUME_REPLACEMENT_MIN_MS;
+  }
+  return Math.min(
+    RESUME_REPLACEMENT_MAX_MS,
+    Math.max(RESUME_REPLACEMENT_MIN_MS, Math.round(rttMs * 2 + 50)),
+  );
+}
+
+function silentSocketCheckAfterMs(rttMs: number | undefined): number {
+  if (rttMs === undefined || !Number.isFinite(rttMs) || rttMs <= 0) {
+    return SILENT_SOCKET_CHECK_MIN_MS;
+  }
+  return Math.min(
+    SILENT_SOCKET_CHECK_MAX_MS,
+    Math.max(SILENT_SOCKET_CHECK_MIN_MS, Math.round(rttMs * 2 + 50)),
+  );
+}
 // Pooled HTTP connections usually died with the socket, and a request on one
 // stalls until it times out. Before a replacement connects, host checks start
 // this far apart, each taking one such connection. The first answer drops the
@@ -1241,7 +1262,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     longResume: boolean,
   ) {
     const startedAt = yield* Clock.monotonicTimeNanos;
-    yield* Effect.sleep(SILENT_SOCKET_CHECK_AFTER);
+    const rttMs = Option.getOrUndefined(yield* lease.session.roundTripMs ?? Effect.succeedNone);
+    yield* Effect.sleep(Duration.millis(silentSocketCheckAfterMs(rttMs)));
     const configLoaded = yield* lease.session.initialConfig.pipe(
       Effect.as(true),
       Effect.catchCause(() => Effect.succeed(false)),
@@ -1363,7 +1385,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (replacement !== undefined || replacementDue !== undefined) return;
         if (!isResume(signal)) return;
-        replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
+        const rttMs = Option.getOrUndefined(yield* lease.session.roundTripMs ?? Effect.succeedNone);
+        replacementDue = yield* Effect.forkChild(
+          Effect.sleep(Duration.millis(resumeReplacementAfterMs(rttMs))),
+        );
       });
       yield* armReplacement(next);
       const stopSilentSocketCheck = Effect.suspend(() =>

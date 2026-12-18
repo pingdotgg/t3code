@@ -28,6 +28,8 @@ const ROUTING_CEILINGS = {
   "relay-refused-dead-direct-http-probes": 4,
   "mobile-long-resume-dead-socket-ms": 1_500,
   "mobile-long-resume-open-sockets": 1,
+  "mobile-short-resume-slow-link-new-sockets": 0,
+  "reconnect-https-descriptor-fetches": 0,
   "cold-start-remembered-route-ms": 150,
   "cold-start-dual-lan-same-tier-ms": 150,
   "disposal-open-sockets-after-disable": 0,
@@ -456,6 +458,60 @@ const measureMobileLongResumeDeadSocket = Effect.fn("routingBenchmark.mobileLong
   },
 );
 
+const measureSlowLinkResumeAndHttpsReconnect = Effect.fn(
+  "routingBenchmark.slowLinkResumeAndHttpsReconnect",
+)(function* () {
+  const httpsOrigin = "https://slow-mobile-box.example.test";
+  const box = Story.Host.define("bench-slow-resume", {
+    label: "Slow Mobile Box",
+    httpBaseUrl: httpsOrigin,
+  });
+
+  let slowResumeNewSockets = 0;
+  let reconnectDescriptorFetches = 0;
+
+  yield* Story.make({ name: "bench-slow-resume-and-https-reconnect", hosts: [box] })(
+    Story.Client.registerBearer(box, { httpBaseUrl: httpsOrigin }),
+    Story.Client.awaitConnected(box, { minGeneration: 1 }),
+    Story.do(
+      "measure slow-link short resume replacement sockets and HTTPS reconnect descriptor fetches",
+      (state) =>
+        Effect.gen(function* () {
+          const host = state.host(box);
+          // Establish a 300ms RTT measurement via a foreground probe on the live socket.
+          host.setProbeBehavior({ mode: "ok", delay: "300 millis" });
+          yield* state.platform.emitWakeup("application-active");
+          yield* TestClock.adjust("350 millis");
+
+          // Short background return on a healthy 300ms-RTT link must wait past 150ms and open 0 extra sockets.
+          const socketsBeforeResume = host.sockets.length;
+          yield* state.platform.emitWakeup("application-active-probe");
+          yield* TestClock.adjust("400 millis");
+          slowResumeNewSockets = host.sockets.length - socketsBeforeResume;
+          expect((yield* state.currentState(box.environmentId))?.generation).toBe(1);
+
+          // Reconnect on the verified HTTPS origin must reuse the saved descriptor (0 descriptor GETs).
+          host.setProbeBehavior({ mode: "ok" });
+          const descriptorBefore = host.httpRequests.filter(
+            (r) => new URL(r.url).pathname === "/.well-known/t3/environment",
+          ).length;
+          host.dropSockets({ code: 1012, reason: "network-change" });
+          yield* TestClock.adjust("1 second");
+          yield* state.awaitState(
+            box.environmentId,
+            (s) => s.phase === "connected" && s.generation >= 2,
+          );
+          const descriptorAfter = host.httpRequests.filter(
+            (r) => new URL(r.url).pathname === "/.well-known/t3/environment",
+          ).length;
+          reconnectDescriptorFetches = descriptorAfter - descriptorBefore;
+        }),
+    ),
+  );
+
+  return { slowResumeNewSockets, reconnectDescriptorFetches };
+});
+
 const measureDisposalHygiene = Effect.fn("routingBenchmark.disposalHygiene")(function* () {
   const lanOrigin = "http://192.168.1.76:3773";
   const relayOrigin = "https://tunnel-dispose.example.test";
@@ -642,6 +698,7 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
       const silentDirectProbes = yield* measureSilentDirectProbesIn30m();
       const relayRefused = yield* measureRelayRefusedDeadDirectAttempt();
       const mobileResume = yield* measureMobileLongResumeDeadSocket();
+      const slowResumeAndReconnect = yield* measureSlowLinkResumeAndHttpsReconnect();
       const coldStart = yield* measureColdStartRouteMemory();
       const disposal = yield* measureDisposalHygiene();
 
@@ -715,6 +772,20 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           unit: "count",
           observed: mobileResume.openSocketsAfter,
           ceiling: ROUTING_CEILINGS["mobile-long-resume-open-sockets"],
+        },
+        {
+          id: "mobile-short-resume-slow-link-new-sockets",
+          label: "Extra sockets opened on healthy 300ms-RTT short resume",
+          unit: "count",
+          observed: slowResumeAndReconnect.slowResumeNewSockets,
+          ceiling: ROUTING_CEILINGS["mobile-short-resume-slow-link-new-sockets"],
+        },
+        {
+          id: "reconnect-https-descriptor-fetches",
+          label: "Descriptor GETs on verified HTTPS reconnect",
+          unit: "count",
+          observed: slowResumeAndReconnect.reconnectDescriptorFetches,
+          ceiling: ROUTING_CEILINGS["reconnect-https-descriptor-fetches"],
         },
         {
           id: "cold-start-remembered-route-ms",

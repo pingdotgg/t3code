@@ -177,6 +177,8 @@ export interface PreparedConnection {
   readonly target: ConnectionTarget;
   /** What the server said about itself while this connection was prepared. */
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+  /** True when `descriptor` was reused from a verified cache rather than fetched on this attempt. */
+  readonly descriptorFromCache?: boolean;
 }
 
 export type SupervisorConnectionPhase =

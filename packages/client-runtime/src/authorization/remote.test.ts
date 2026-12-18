@@ -332,4 +332,44 @@ describe("remote environment authorization", () => {
       expect(yield* Fiber.join(fiber)).toMatchObject({ environmentId: "environment-remote" });
     }),
   );
+
+  it.effect("hedges a hung DPoP websocket-ticket request with a fresh proof per attempt", () =>
+    Effect.gen(function* () {
+      const attempts: Array<{
+        readonly dpop: string | null;
+        readonly resolve: (response: Response) => void;
+        readonly reject: (error: unknown) => void;
+      }> = [];
+      let proofCount = 0;
+      const fetchFn = ((_input, init) =>
+        new Promise<Response>((resolve, reject) => {
+          attempts.push({
+            dpop: new Headers(init?.headers).get("dpop"),
+            resolve,
+            reject,
+          });
+        })) satisfies typeof fetch;
+      const fiber = yield* resolveRemoteDpopWebSocketConnectionUrl({
+        wsBaseUrl: "wss://remote.example.com/",
+        httpBaseUrl: "https://remote.example.com/",
+        accessToken: "dpop-access-token",
+        createProof: () => Effect.sync(() => `proof-${++proofCount}`),
+      }).pipe(provideRemoteHttp(fetchFn), Effect.forkChild({ startImmediately: true }));
+
+      yield* TestClock.adjust(Duration.millis(1_999));
+      expect(attempts).toHaveLength(1);
+      yield* TestClock.adjust(Duration.millis(1));
+      expect(attempts).toHaveLength(2);
+      expect(attempts[0]?.dpop).toBe("proof-1");
+      expect(attempts[1]?.dpop).toBe("proof-2");
+
+      attempts[0]?.reject(new TypeError("Network request failed"));
+      attempts[1]?.resolve(
+        Response.json({ ticket: "hedged-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+      );
+      const socketUrl = new URL(yield* Fiber.join(fiber));
+      expect(socketUrl.searchParams.get("wsTicket")).toBe("hedged-ticket");
+      expect(socketUrl.searchParams.get("dpop")).toBe("proof-3");
+    }),
+  );
 });

@@ -2,6 +2,7 @@ import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -448,13 +449,32 @@ export const make = Effect.gen(function* () {
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
             : undefined;
-        const session = yield* Effect.gen(function* () {
+        const { session, config } = yield* Effect.gen(function* () {
           yield* reportProgress({ stage: "opening", prepared });
           const opened = yield* sessions.connect(prepared);
           yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
-          yield* opened.ready;
-          return opened;
+          const config = yield* opened.initialConfig;
+          return { session: opened, config };
         }).pipe(
+          Effect.catch((error) => {
+            if (!prepared.descriptorFromCache) return Effect.fail(error);
+            if (error._tag === "ConnectionBlockedError" && error.reason === "configuration") {
+              return remote
+                .forgetVerifiedDescriptor(prepared.environmentId, prepared.httpBaseUrl)
+                .pipe(Effect.andThen(Effect.fail(error)));
+            }
+            return remote.diagnoseCachedDescriptorFailure({
+              expectedEnvironmentId: prepared.environmentId,
+              httpBaseUrl: prepared.httpBaseUrl,
+              connectionMethod:
+                prepared.target._tag === "RelayConnectionTarget"
+                  ? "relay"
+                  : prepared.target._tag === "SshConnectionTarget"
+                    ? "ssh"
+                    : "direct",
+              cause: error,
+            });
+          }),
           Effect.catchIf(
             (error) =>
               directBearerToken !== undefined &&
@@ -464,14 +484,26 @@ export const make = Effect.gen(function* () {
               probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
           ),
         );
+        yield* remote.rememberVerifiedDescriptor(prepared.httpBaseUrl, config.environment);
+        const verifiedPrepared: PreparedConnection =
+          prepared.descriptorFromCache &&
+          (prepared.label !== config.environment.label ||
+            !Equal.equals(prepared.descriptor, config.environment))
+            ? {
+                ...prepared,
+                label: config.environment.label,
+                descriptor: config.environment,
+                descriptorFromCache: false,
+              }
+            : prepared;
         // The server closes a socket when its session expires, unless the same key renewed it.
-        if (prepared.httpAuthorization?._tag === "Dpop") {
+        if (verifiedPrepared.httpAuthorization?._tag === "Dpop") {
           yield* remote
             .renewDpopBeforeExpiry({
-              expectedEnvironmentId: prepared.environmentId,
-              expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
-              ...(prepared.httpAuthorization.directConnection
-                ? { directConnection: prepared.httpAuthorization.directConnection }
+              expectedEnvironmentId: verifiedPrepared.environmentId,
+              expiresAtEpochMs: verifiedPrepared.httpAuthorization.expiresAtEpochMs,
+              ...(verifiedPrepared.httpAuthorization.directConnection
+                ? { directConnection: verifiedPrepared.httpAuthorization.directConnection }
                 : {}),
             })
             .pipe(
@@ -481,7 +513,7 @@ export const make = Effect.gen(function* () {
               Effect.forkScoped,
             );
         }
-        return { prepared, session } satisfies RouteConnection;
+        return { prepared: verifiedPrepared, session } satisfies RouteConnection;
       }),
       routeOrder,
       options,
