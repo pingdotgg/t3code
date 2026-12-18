@@ -639,4 +639,96 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       );
     },
   );
+
+  it.effect(
+    "[#59116] tells the new provider which background work is still running, on a first and a repeat switch",
+    () => {
+      const t = Thread.ref("handoff-active-background");
+      const stillRunning =
+        /still running and was not stopped by this handoff[^\n]*\n- \[monitor\] task=bg-monitor: watch build logs\n- \[command\] task=cmd:http-server[^\n]*: python3 -m http\.server 18765\n/;
+      return story(
+        Story.runningTurn(t, "start dev server"),
+        Story.emit(
+          Provider.commandItem(t, {
+            id: "cmd:http-server",
+            command: "python3 -m http.server 18765",
+            status: "running",
+          }),
+        ),
+        Story.emit(
+          Provider.backgroundTasks(t, [
+            { taskId: "bg-monitor", kind: "monitor", description: "watch build logs" },
+          ]),
+        ),
+        Story.emit(Provider.assistantMessage(t, "Server is listening on 18765.")),
+        Story.emit(Provider.turnCompleted(t)),
+
+        Story.when(Thread.send(t, "what is running?", { modelSelection: claudeModel })),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(
+          t,
+          new RegExp(
+            `${stillRunning.source}[\\s\\S]*Exit code: none yet \\(running when handed off\\)[\\s\\S]*what is running\\?`,
+          ),
+          { provider: claude, model: "claude-sonnet-4-6" },
+        ),
+        Story.emit(Provider.turnCompleted(t)),
+
+        Story.when(Thread.send(t, "quick note on codex", { modelSelection: codexModel })),
+        Story.call(claude.unloadThread, { threadId: t }),
+        Story.succeed(claude.unloadThread),
+        Story.turnStarts(t, /quick note on codex/, { provider: codex, model: "gpt-5.4" }),
+        Story.emit(Provider.turnCompleted(t)),
+
+        // The run that started the work predates Claude's last turn, so the delta has no item for it.
+        Story.when(Thread.send(t, "still running?", { modelSelection: claudeModel })),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(
+          t,
+          new RegExp(
+            `delta_since_target_last_seen[\\s\\S]*${stillRunning.source}[\\s\\S]*still running\\?`,
+          ),
+          { provider: claude, model: "claude-sonnet-4-6" },
+        ),
+        Story.emit(Provider.turnCompleted(t)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#59116] a restart on another provider lists earlier background work, not the tool the restart interrupts",
+    () => {
+      const t = Thread.ref("handoff-restart-background");
+      return story(
+        Story.runningTurn(t, "start dev server"),
+        Story.emit(
+          Provider.commandItem(t, {
+            id: "cmd:http-server",
+            command: "python3 -m http.server 18765",
+            status: "running",
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(t)),
+
+        Story.when(Thread.send(t, "run the tests")),
+        Story.turnStarts(t, /run the tests/, { provider: codex }),
+        Story.emit(
+          Provider.commandItem(t, { id: "cmd:foreground", command: "vp test", status: "running" }),
+        ),
+
+        Story.when(Thread.restart(t, "switch over", { modelSelection: claudeModel })),
+        Story.turnInterrupts(t),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(
+          t,
+          /Still running:\n- \[command\] task=cmd:http-server[^\n]*: python3 -m http\.server 18765\nSelected[\s\S]*switch over/,
+          { provider: claude, model: "claude-sonnet-4-6" },
+        ),
+        Story.emit(Provider.turnCompleted(t)),
+      );
+    },
+  );
 });

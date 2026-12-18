@@ -1467,6 +1467,16 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
 });
 export type OrchestrationV2HistoricalMessage = typeof OrchestrationV2HistoricalMessage.Type;
 
+/** Background work still running when a provider handoff was prepared. */
+export const OrchestrationV2HandoffBackgroundTask = Schema.Struct({
+  taskId: Schema.String,
+  kind: Schema.String,
+  description: Schema.optional(Schema.String),
+  /** The turn item that started the work, when history has one. */
+  itemId: Schema.optional(TurnItemId),
+});
+export type OrchestrationV2HandoffBackgroundTask = typeof OrchestrationV2HandoffBackgroundTask.Type;
+
 export const OrchestrationV2ContextHandoff = Schema.Struct({
   id: ContextHandoffId,
   transferId: Schema.optional(Schema.NullOr(ContextTransferId)),
@@ -1494,6 +1504,7 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       coverage: Schema.String,
       omittedItems: NonNegativeInt,
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
+      activeBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2HandoffBackgroundTask)),
     }),
   ),
   delivery: Schema.optional(

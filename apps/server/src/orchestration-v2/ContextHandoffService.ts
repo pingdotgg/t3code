@@ -1,6 +1,7 @@
 import {
   type OrchestrationV2AppThread,
   OrchestrationV2ContextHandoff,
+  type OrchestrationV2HandoffBackgroundTask,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
@@ -90,6 +91,8 @@ export interface ContextHandoffServiceV2Shape {
       "delta_since_target_last_seen" | "full_thread_summary"
     >;
     readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
+    /** Work that keeps running in the thread after the switch; delivery lists it for the new provider. */
+    readonly activeBackgroundTasks?: ReadonlyArray<OrchestrationV2HandoffBackgroundTask>;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   /** Parent activity after the fork point, prepended to a side chat's first provider turn. */
@@ -623,6 +626,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         "delta_since_target_last_seen" | "full_thread_summary"
       >;
       readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
+      readonly activeBackgroundTasks?: ReadonlyArray<OrchestrationV2HandoffBackgroundTask>;
       readonly createdAt: DateTime.Utc;
     }) {
       const handoffId = yield* idAllocator.allocate
@@ -668,6 +672,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ];
         }),
         coverage,
+        activeBackgroundTasks: input.activeBackgroundTasks,
         budget: historyBudget,
       });
       observe?.("handoff", input.items, selected.messages);
@@ -688,6 +693,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coverage,
           omittedItems: selected.omittedItems,
           omittedItemIds: selected.omittedItemIds,
+          ...(input.activeBackgroundTasks === undefined
+            ? {}
+            : { activeBackgroundTasks: input.activeBackgroundTasks }),
         },
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,

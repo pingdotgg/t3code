@@ -49,6 +49,7 @@ import {
   type PullRequestWatchUntil,
   type OrchestrationV2AppThread,
   type OrchestrationV2ContextHandoff,
+  type OrchestrationV2HandoffBackgroundTask,
   type OrchestrationV2ContextSourcePoint,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ContextTransferResolution,
@@ -127,6 +128,7 @@ import {
   backgroundWorkNeedsUserAction,
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
+  nativeTaskIdFromTurnItem,
   pendingBackgroundTurnItems,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
@@ -2209,6 +2211,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .getHandoffItems(threadId, runIds)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
+  // Reads every provider thread, since the work stays with the provider being left. A restart
+  // passes the run it replaces: that run's open tools end with it, and it counts as settled.
+  const readActiveBackgroundTasksForHandoff = Effect.fn(
+    "Orchestrator.readActiveBackgroundTasksForHandoff",
+  )(function* (
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "providerThreads">,
+    replacedRun?: OrchestrationV2Run,
+  ) {
+    const threadId = projection.thread.id;
+    const records = yield* projectionStore
+      .getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+        turnItemStatuses: ["pending", "running", "waiting"],
+      })
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    const turnItems = records.turnItems.filter((item) => item.runId !== replacedRun?.id);
+    const itemIdByTaskId = new Map(
+      turnItems.map((item) => [nativeTaskIdFromTurnItem(item), item.id]),
+    );
+    return derivePendingBackgroundWork({
+      latestRun:
+        replacedRun === undefined
+          ? projection.runs.findLast(isHandoffSourceRun)
+          : { ...replacedRun, status: "interrupted" },
+      providerThreads: projection.providerThreads,
+      turnItems,
+      hasActiveRun: false,
+      runs: projection.runs,
+      pullRequests: projection.thread.pullRequests,
+    }).map((task): OrchestrationV2HandoffBackgroundTask => {
+      const itemId = itemIdByTaskId.get(task.taskId);
+      return {
+        taskId: task.taskId,
+        kind: task.kind,
+        ...(task.description === undefined ? {} : { description: task.description }),
+        ...(itemId === undefined ? {} : { itemId }),
+      };
+    });
+  });
+
   // Only a thread that ran on several instances can hold a session another one compacted past,
   // and a command read keeps every run of such a thread.
   const readProviderThreadsRetiredByCompaction = (
@@ -3358,6 +3400,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       }
                     : { from: 1, to: 1 },
                 runs: projection.runs,
+                activeBackgroundTasks: yield* readActiveBackgroundTasksForHandoff(projection),
                 strategy: handoffStrategy,
                 items: [
                   ...inheritedItems,
@@ -7939,6 +7982,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   .map((run) => run.id),
           ),
           runs: input.projection.runs,
+          activeBackgroundTasks: yield* readActiveBackgroundTasksForHandoff(
+            input.projection,
+            targetRun,
+          ),
           createdAt: now,
         })
         .pipe(mapDispatchError(input.command));
@@ -10512,6 +10559,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : "delta_since_target_last_seen",
               items: providerSwitchItems,
               runs: projection.runs,
+              activeBackgroundTasks: yield* readActiveBackgroundTasksForHandoff(projection),
               createdAt: now,
             })
             .pipe(

@@ -146,6 +146,15 @@ describe("handoff budget", () => {
     assert.equal(command?.kind, "command_execution");
     assert.include(command!.text, "Exit code: 1");
     assert.include(command!.text, "界".repeat(300));
+    assert.include(
+      historicalMessage({
+        ...base,
+        status: "running",
+        type: "command_execution",
+        input: "vp run dev",
+      })?.text,
+      "Exit code: none yet (running when handed off)",
+    );
     assert.equal(
       historicalMessage({
         ...base,
@@ -326,6 +335,115 @@ describe("handoff budget", () => {
       const ids = selected.messages.map((m) => m.itemId);
       assert.deepEqual(conversationIds(selected.messages), conversationIds(candidates));
       assert.include(ids, TurnItemId.make("c6-1"));
+    });
+  });
+
+  describe("background work that outlives the handoff", () => {
+    const monitors = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        taskId: `monitor-${index}`,
+        kind: "monitor",
+        description: `${index}`.repeat(200),
+      }));
+    const listed = (context: string) =>
+      Array.from(context.matchAll(/^- \[monitor\] task=(monitor-\d+)/gmu), (match) => match[1]);
+
+    // regression: #59116 a provider-reported monitor has no history item, so the list is its only record.
+    it("lists every task in full when the handoff has room", () => {
+      const tasks = monitors(5);
+      const selected = selectHistory({
+        messages,
+        coverage: "runs 1-2",
+        activeBackgroundTasks: tasks,
+        budget: 64_000,
+      });
+      for (const task of tasks) {
+        assert.include(
+          selected.context,
+          `\n- [monitor] task=${task.taskId}: ${task.description}\n`,
+        );
+      }
+    });
+
+    it("shortens descriptions before it drops a task, and says how many it could not list", () => {
+      const coverage = "runs 1-2";
+      const tight = selectHistory({
+        messages: [],
+        coverage,
+        activeBackgroundTasks: monitors(5),
+        budget: 1_200,
+      });
+      assert.deepEqual(
+        listed(tight.context),
+        monitors(5).map((task) => task.taskId),
+      );
+      assert.notInclude(tight.context, "0".repeat(200));
+      assert.isAtMost(historyCost([], tight.context), 1_200);
+
+      const crowded = selectHistory({
+        messages: [],
+        coverage,
+        activeBackgroundTasks: monitors(400),
+        budget: 64_000,
+      });
+      const count = listed(crowded.context).length;
+      assert.isAbove(count, 100);
+      assert.include(crowded.context, `\n- ${400 - count} more not listed.`);
+    });
+
+    const runningCommand = (id: string, bytes: number): OrchestrationV2HistoricalMessage => ({
+      ...message(id, "assistant", `Command: ${"s".repeat(bytes)}\nExit code: none yet`),
+      kind: "command_execution",
+      status: "running",
+    });
+
+    it("keeps a surviving command's item ahead of older conversation", () => {
+      const candidates = [
+        message("item:first", "user", "f".repeat(1_500)),
+        runningCommand("item:server", 600),
+        message("item:ask", "user", "What is running?"),
+        message("item:reply", "assistant", "r".repeat(600)),
+      ];
+      const select = (activeBackgroundTasks: ReadonlyArray<{ itemId: TurnItemId }>) =>
+        selectHistory({
+          messages: candidates,
+          coverage: "runs 1-2",
+          activeBackgroundTasks: activeBackgroundTasks.map((task) => ({
+            ...task,
+            taskId: "exec-1",
+            kind: "command",
+          })),
+          budget: 3_600,
+        }).messages.map((item) => item.itemId);
+      assert.deepEqual(
+        select([]),
+        ["item:first", "item:ask", "item:reply"].map((id) => TurnItemId.make(id)),
+      );
+      assert.deepEqual(
+        select([{ itemId: TurnItemId.make("item:server") }]),
+        ["item:server", "item:ask", "item:reply"].map((id) => TurnItemId.make(id)),
+      );
+    });
+
+    it("gives no priority to a running command the handoff interrupts", () => {
+      const selected = selectHistory({
+        messages: [
+          message("item:ask", "user", "Run the script"),
+          message("item:reply", "assistant", "r".repeat(1_800)),
+          runningCommand("item:foreground", 1_600),
+        ],
+        coverage: handoffCoverage({
+          threadId: "0".repeat(36),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          items: [{ id: "i".repeat(40) }],
+        }),
+        activeBackgroundTasks: [],
+        budget: 4_096,
+      });
+      assert.deepEqual(
+        selected.messages.map((item) => item.itemId),
+        ["item:ask", "item:reply"].map((id) => TurnItemId.make(id)),
+      );
     });
   });
 
@@ -844,6 +962,48 @@ describe("handoff delivery", () => {
       });
       assert.include(result.context, "Agent teams");
       assert.notMatch(result.context, /(?:^|\s)\/(?:goal|swarm|teamwork)\b/u);
+    }),
+  );
+
+  // regression: #59116 delivery re-fits the handoff to what the target has left, and the list must survive that.
+  it.effect("keeps every task's ID when the target has little room left", () =>
+    Effect.gen(function* () {
+      const appThreadId = ThreadId.make("0".repeat(36));
+      const tasks = ["a", "b", "c"].map((name) => ({
+        taskId: `monitor-${name}`,
+        kind: "monitor",
+        description: `/compact ${name.repeat(190)}`,
+      }));
+      const result = yield* deliverContextHandoffs({
+        handoffs: [
+          {
+            ...handoff,
+            strategy: "delta_since_target_last_seen",
+            history: {
+              messages: [],
+              coverage: handoffCoverage({
+                threadId: appThreadId,
+                coveredRunOrdinals: { from: 2, to: 2 },
+                items: [],
+              }),
+              omittedItems: 0,
+              activeBackgroundTasks: tasks,
+            },
+          },
+        ],
+        providerThread: { ...providerThread, appThreadId },
+        budget: 1_600,
+        alreadyDeliveredItemIds: new Set(),
+        persist: () => Effect.void,
+      });
+      assert.include(result.context, "detailed coverage references omitted");
+      for (const task of tasks) {
+        assert.match(
+          result.context,
+          new RegExp(`\\n- \\[monitor\\] task=${task.taskId}: /\u2060compact`, "u"),
+        );
+      }
+      assert.isAtMost(historyCost([], result.context), 1_600);
     }),
   );
 });

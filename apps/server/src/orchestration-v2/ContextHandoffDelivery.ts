@@ -108,6 +108,14 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const selected = selectHistory({
       messages,
       coverage: fullCoverage,
+      // The newest handoff that carries a list saw the thread last.
+      activeBackgroundTasks: pending
+        .findLast((handoff) => handoff.history?.activeBackgroundTasks !== undefined)
+        ?.history?.activeBackgroundTasks?.map((task) =>
+          task.description === undefined
+            ? task
+            : { ...task, description: quoteSlashCommands(task.description) },
+        ),
       omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
       omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
       budget,
