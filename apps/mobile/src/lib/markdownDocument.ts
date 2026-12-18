@@ -695,12 +695,23 @@ const autolinkParser = unified()
 const blocksNativeAutolink = (text: string | undefined) =>
   text !== undefined && /[^\0-\x7f\s]/u.test(text);
 
+// The scheme URLs md4c's permissive scan (md_analyze_permissive_autolink) links in full: ASCII
+// host labels, then path, query and fragment from its fixed character sets, without the
+// punctuation it trims from the end. It is stricter than md4c where that is simpler; any other
+// URL is wrapped, which links it the same.
+const NATIVE_BARE_URL =
+  /^https?:\/\/[a-z0-9]+(?:[-_][a-z0-9]+)*(?:\.[a-z0-9]+(?:[-_][a-z0-9]+)*)*(?::\d+)?(?:\/(?:[\w.+~%:@&!,;-]+(?:\/[\w.+~%:@&!,;-]+)*)?\/?)?(?:\?(?:[\w.=:!~%,;@+-]+(?:&[\w.=:!~%,;@+-]+)*)?)?(?:#[\w.+:%~/!?=&@,;-]*)?$/i;
+const nativeLinksWhole = (url: string) => NATIVE_BARE_URL.test(url) && !/[?!.,:;]$/.test(url);
+// Where md4c starts a scheme autolink; it leaves one after any other ASCII as text.
+const startsNativeAutolink = (before: string | undefined) =>
+  before === undefined || /[\s({[*_~]/.test(before);
+
 function mayNeedNativeAutolinks(markdown: string): boolean {
-  if (!/[^\0-\x7f]/u.test(markdown)) return false;
-  // A bare URL matches its source and contains no whitespace. Let the parser decide
-  // where it ends if any non-ASCII text follows the scheme before the next space.
+  // A bare URL matches its source and contains no whitespace. Let the parser decide where it
+  // ends if anything md4c would not link follows the scheme before the next space.
   for (const match of markdown.matchAll(/https?:\/\/\S*/gi)) {
-    if (blocksNativeAutolink(markdown[match.index - 1]) || blocksNativeAutolink(match[0])) {
+    const url = match[0].replace(/[?!.,:;]+$/, "");
+    if (blocksNativeAutolink(markdown[match.index - 1]) || !nativeLinksWhole(url)) {
       return true;
     }
   }
@@ -708,13 +719,14 @@ function mayNeedNativeAutolinks(markdown: string): boolean {
 }
 
 /**
- * Wraps bare URLs that touch CJK text or full-width punctuation as `<url>` so md4c links them,
- * ending each where web does.
+ * Wraps bare URLs as `<url>` where md4c would not link them in full on its own (next to CJK
+ * text, or with characters its scan rejects), ending each where web does.
  */
 export function markdownWithNativeAutolinks(markdown: string): string {
   if (!mayNeedNativeAutolinks(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
+  const bareLinks: MarkdownEdit[] = [];
   const visit = (node: MarkdownNode) => {
     if (node.type === "link") {
       const label = node.children.length === 1 ? node.children[0] : undefined;
@@ -727,21 +739,25 @@ export function markdownWithNativeAutolinks(markdown: string): string {
         start !== undefined &&
         end !== undefined &&
         isBareLink(node, source) &&
-        (blocksNativeAutolink(source[start - 1]) || blocksNativeAutolink(source[end]))
+        (blocksNativeAutolink(source[start - 1]) ||
+          blocksNativeAutolink(source[end]) ||
+          (startsNativeAutolink(source[start - 1]) && !nativeLinksWhole(node.url)))
       ) {
-        edits.push({ start, end, content: `<${node.url}>` });
+        bareLinks.push({ start, end, content: `<${node.url}>` });
       }
       return;
     }
-    // md4c may read `$`, `\(` or `\[` as math when math rendering is on, and a URL inside math is not a link.
+    if (node.type === "linkReference" || !("children" in node)) return;
     const inlineBlock =
       node.type === "paragraph" || node.type === "heading" || node.type === "tableCell";
-    if (
-      inlineBlock &&
-      /\$|\\[([]/.test(source.slice(node.position?.start.offset, node.position?.end.offset))
-    )
-      return;
-    if (node.type !== "linkReference" && "children" in node) node.children.forEach(visit);
+    if (!inlineBlock) return node.children.forEach(visit);
+    bareLinks.length = 0;
+    node.children.forEach(visit);
+    // md4c may read `$`, `\(` or `\[` as math when math rendering is on, and a URL inside math
+    // is not a link. A wrapped URL's own text is never read as math.
+    let rest = source.slice(node.position?.start.offset, node.position?.end.offset);
+    for (const link of bareLinks) rest = rest.replace(source.slice(link.start, link.end), " ");
+    if (!/\$|\\[([]/.test(rest)) edits.push(...bareLinks);
   };
   visit(autolinkParser.runSync(autolinkParser.parse(source), source));
   return applyMarkdownEdits(markdown, edits);
