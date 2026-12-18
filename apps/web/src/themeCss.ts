@@ -103,6 +103,52 @@ function stripFetches(parent: RuleParent): void {
   }
 }
 
+const playStateVariable = "--t3-theme-animation-play-state";
+
+function gateAnimation(style: CSSStyleDeclaration): void {
+  const declared = Array.from({ length: style.length }, (_, index) => style.item(index));
+  if (!declared.includes("animation-play-state")) return;
+  // A longhand set beside a var() shorthand empties the shorthand's text, which pop-outs copy.
+  if (pendingLonghands(style).includes("animation-play-state")) return;
+  const own = style.getPropertyValue("animation-play-state") || "running";
+  style.setProperty(
+    "animation-play-state",
+    `var(${playStateVariable}, ${own})`,
+    style.getPropertyPriority("animation-play-state"),
+  );
+}
+
+function gateAnimations(rules: CSSRuleList): void {
+  for (const rule of rules) {
+    if (rule instanceof CSSKeyframesRule) continue;
+    if ("style" in rule && rule.style instanceof CSSStyleDeclaration) gateAnimation(rule.style);
+    if ("cssRules" in rule && rule.cssRules instanceof CSSRuleList) gateAnimations(rule.cssRules);
+  }
+}
+
+/** Theme animations keep the GPU busy, so they pause while `view` is hidden or out of focus. */
+export function followWindowActivity(view: Window & typeof globalThis): () => void {
+  const sheet = new view.CSSStyleSheet();
+  sheet.replaceSync(`:root { ${playStateVariable}: paused; }`);
+  const document = view.document;
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  const sync = () => {
+    // Focus inside a <webview> leaves the host's hasFocus() false.
+    sheet.disabled =
+      !document.hidden && (document.hasFocus() || document.activeElement?.localName === "webview");
+  };
+  sync();
+  view.addEventListener("focus", sync);
+  view.addEventListener("blur", sync);
+  document.addEventListener("visibilitychange", sync);
+  return () => {
+    view.removeEventListener("focus", sync);
+    view.removeEventListener("blur", sync);
+    document.removeEventListener("visibilitychange", sync);
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((other) => other !== sheet);
+  };
+}
+
 const themeCssListeners = new Set<() => void>();
 
 /**
@@ -126,10 +172,12 @@ export function applyThemeCss(css: string | undefined): void {
     // Adopted sheets order after the document's own, and they cannot hold @import.
     themeSheet = new CSSStyleSheet();
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, themeSheet];
+    followWindowActivity(window);
   }
   try {
     themeSheet.replaceSync(withoutFetchingShorthands(next));
     stripFetches(themeSheet);
+    gateAnimations(themeSheet.cssRules);
   } catch (error) {
     // A half-cleaned sheet can still fetch; leave none applied so the next call retries.
     themeSheet.replaceSync("");
