@@ -771,6 +771,10 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     if (access === "update" && parsed === null && databaseResult._tag === "Failure") {
       return yield* databaseResult.failure;
     }
+    // A replacement for a corrupt record must still protect a possible opt-out on the next load.
+    if (parsed === null && unreadable) {
+      return { preferences: { draftHandoffEnabled: false }, unreadable };
+    }
     return { preferences: parsed === null ? {} : sanitizePreferences(parsed), unreadable };
   });
 

@@ -121,6 +121,17 @@ describe("mobile connection storage", () => {
     });
   });
 
+  it("keeps handoff off when an unrelated save replaces corrupt preferences", async () => {
+    mocks.setPreferencesJson('{"draftHandoffEnabled":fal', 10);
+    await savePreferencesPatch({ baseFontSize: 19 });
+    await expect(loadPreferences()).resolves.toEqual({
+      baseFontSize: 19,
+      draftHandoffEnabled: false,
+    });
+    await savePreferencesPatch({ draftHandoffEnabled: true });
+    await expect(loadPreferences()).resolves.toMatchObject({ draftHandoffEnabled: true });
+  });
+
   it("falls back to secure storage when SQLite cannot save preferences", async () => {
     await expect(loadPreferences()).resolves.toEqual({});
     mocks.setPreferencesJson(JSON.stringify({ draftHandoffEnabled: true }), 9);
