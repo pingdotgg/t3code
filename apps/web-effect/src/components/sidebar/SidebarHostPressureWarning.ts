@@ -5,6 +5,9 @@ import {
   type HostPressureDismissals,
   canHideHostPressureUntilClear,
   hideHostPressure,
+  hostPressureExplanation,
+  hostPressureSummary,
+  hostPressureTitle,
   shownHostPressureKinds,
   type ShownHostPressure,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
@@ -51,12 +54,9 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   HostPressureEntry,
   hostPressureAgentUsage,
-  kindExplanation,
-  kindTitle,
-  machinesTitle,
-  startsTitleGroup,
   StoredHostPressureDismissals,
 } from "./hostPressure.ts";
+import { formatBytes } from "../settings/DataFormat.ts";
 import { SidebarClock } from "./sidebarClock.ts";
 
 // apps/web's SidebarHostPressureWarning: one footer notice for every machine where work stalls,
@@ -313,8 +313,11 @@ export const SidebarHostPressureWarning = Html.component({
       if (strained.length === 0) return h.div.class("contents");
       const only = strained.length === 1 ? strained[0]! : null;
       // One icon in the footer's utility row, so warnings never shift the thread list above.
-      const fullTitle =
-        only === null ? machinesTitle(m, strained) : kindTitle(m, only.kinds[0]!, only.label);
+      const fullTitle = m(
+        only === null
+          ? hostPressureSummary(strained)
+          : hostPressureTitle(only.kinds[0]!, only.label),
+      );
       const canHideUntilClear = canHideHostPressureUntilClear(strained);
       const rows: AgentRows = { titles: h.props.threadTitles, stopping: model.stopping };
       const hideChoice = (
@@ -409,11 +412,10 @@ function kindExplanations(
       .key(kind)
       .class(index === 0 ? "" : "mt-3")
       .children(
-        startsTitleGroup(kinds, index) &&
-          Popover.Title(h, popover).children(kindTitle(m, kind, machineName)),
+        Popover.Title(h, popover).children(m(hostPressureTitle(kind, machineName))),
         h.p
           .class("mt-1 max-w-64 text-2xs text-muted-foreground")
-          .children(kindExplanation(m, kind, pressure)),
+          .children(m(hostPressureExplanation(kind, pressure, formatBytes))),
       ),
   );
 }
@@ -440,14 +442,12 @@ function machinesDetails(
           kinds.length > 1 &&
             h.p
               .class("mt-0.5 text-2xs text-muted-foreground")
-              .children(
-                [...new Set(entry.kinds.map((kind) => kindTitle(m, kind, null)))].join(" · "),
-              ),
+              .children(entry.kinds.map((kind) => m(hostPressureTitle(kind, null))).join(" · ")),
           entry.kinds.includes("memory") &&
             entry.pressure.macOSMemory &&
             h.p
               .class("mt-1 text-2xs text-muted-foreground")
-              .children(kindExplanation(m, "memory", entry.pressure)),
+              .children(m(hostPressureExplanation("memory", entry.pressure, formatBytes))),
           agentList(h, m, entry, rows),
         ),
     ),

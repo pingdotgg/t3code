@@ -6,7 +6,6 @@ import {
   type HostPressureLevel,
   HostResourcesSnapshot,
   WS_METHODS,
-  worstHostPressureLevel,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -174,11 +173,8 @@ export function machineLoadRows(
 ): ReadonlyArray<Row> {
   const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
   const storage = summarizeHostStorage(snapshot);
-  // CPU and storage stalls both slow work down, so the CPU row carries the worse of the two.
-  const cpuTone =
-    pressure === undefined
-      ? null
-      : toneOf(worstHostPressureLevel({ ...pressure, memory: "none", disk: "none" }));
+  const cpuTone = toneOf(pressure?.cpu);
+  const ioTone = toneOf(pressure?.io);
   const cpuValue =
     snapshot.cpuUtilization === null
       ? m(msg("Unavailable"))
@@ -205,7 +201,7 @@ export function machineLoadRows(
                 },
               )}`,
             )
-          : m(msg`Work waits for a free CPU or for the disk, so agents run slowly.`),
+          : m(msg`Some tasks are waiting for a free CPU.`),
       ],
     },
     {
@@ -238,6 +234,22 @@ export function machineLoadRows(
       ),
       tooltip: [],
       storage: storageTooltip(m, storage, pressure?.disk, pressure?.diskFreeBytes),
+    });
+  }
+  if (ioTone !== null) {
+    const ioValue =
+      ioTone === "error"
+        ? m(msg({ context: "disk I/O wait time" })`High wait time`)
+        : m(msg({ context: "disk I/O wait time" })`Elevated wait time`);
+    rows.push({
+      ...base,
+      key: "io",
+      label: m(msg({ context: "machine load row label" })`Disk I/O`),
+      fill: null,
+      tone: ioTone,
+      value: ioValue,
+      ariaValue: ioValue,
+      tooltip: [m(msg`Some tasks are waiting for disk reads or writes.`)],
     });
   }
   return rows;
