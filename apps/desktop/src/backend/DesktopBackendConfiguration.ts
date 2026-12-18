@@ -128,11 +128,11 @@ const WSL_SERVER_SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
 // Bedrock or Vertex variables, often in ~/.bashrc) would never reach the server. The server's
 // stdin carries the bootstrap, so it waits on fd 3 while anything the profile runs reads /dev/null.
 const WSL_LAUNCH_SCRIPT = `exec 3<&0 </dev/null; inner=$1; shift; command -v bash >/dev/null 2>&1 && exec bash -c "$inner" bash "$@"; exec env "$@" <&3 3<&-`;
-// Copies what a WSL terminal (an interactive login bash) exports. Only bash can eval its
-// export -p quoting. WSL gives the launch a pty, which an interactive bash would take over and
-// then ignore SIGTERM on, so it runs in its own session. A file rather than a pipe, so a daemon
-// the profile starts can't hold it open.
-const WSL_LOGIN_ENV_SCRIPT = `f=$(mktemp) && { { setsid -w timeout -s KILL 10 bash -ilc 'printf "\\n%s\\n" T3_LOGIN_ENV; export -p' 3<&- >"$f"; } 2>/dev/null; eval "$(sed '1,/^T3_LOGIN_ENV$/d' "$f")" 2>/dev/null; rm -f "$f"; }; exec env "$@" <&3 3<&-`;
+// Imports what a WSL terminal (interactive login bash) exports, except T3's own T3CODE_*/VITE_*.
+// Only bash can eval export -p. WSL gives the launch a pty an interactive bash would seize (and
+// ignore SIGTERM on), hence setsid. A file, not a pipe, so profile daemons can't hold it open;
+// it is removed before the import can rebind f.
+const WSL_LOGIN_ENV_SCRIPT = `f=$(mktemp) && { { setsid -w timeout -s KILL 10 bash -ilc 'printf "\\n%s\\n" T3_LOGIN_ENV; unset \${!T3CODE_*} \${!VITE_*}; export -p' 3<&- >"$f"; } 2>/dev/null; e=$(sed '1,/^T3_LOGIN_ENV$/d' "$f"); rm -f "$f"; eval "$e" 2>/dev/null; }; exec env "$@" <&3 3<&-`;
 
 const nodeBinDirOf = (nodePath: string): string => {
   const lastSlash = nodePath.lastIndexOf("/");
@@ -781,11 +781,6 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       WSL_LAUNCH_SCRIPT,
       "sh",
       WSL_LOGIN_ENV_SCRIPT,
-      // The desktop owns these; the profile may also export a relative T3CODE_HOME the probe rejected.
-      ...[
-        ...DESKTOP_BACKEND_ENV_NAMES,
-        ...(preflight.t3Home === null ? ["T3CODE_HOME"] : []),
-      ].flatMap((name) => ["-u", name]),
       `PATH=${launchPath}`,
       ...(preflight.t3Home === null ? [] : [`T3CODE_HOME=${preflight.t3Home}`]),
       ...command,

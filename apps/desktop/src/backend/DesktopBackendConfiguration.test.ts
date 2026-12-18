@@ -1,3 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the rendered WSL launcher in a real shell.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -28,6 +33,49 @@ import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopWslServerTree from "../wsl/DesktopWslServerTree.ts";
+
+const canRunWslLauncher =
+  NodeChildProcess.spawnSync("setsid", ["-w", "timeout", "1", "bash", "-c", "true"]).status === 0;
+
+// Runs the WSL launcher in a real shell against a stock Ubuntu-style home.
+const assertLauncherImportsProfile = (launcher: ReadonlyArray<string>) => {
+  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-wsl-launch-"));
+  try {
+    const notes = NodePath.join(home, "notes.txt");
+    const tmp = NodePath.join(home, "tmp");
+    NodeFS.mkdirSync(tmp);
+    NodeFS.writeFileSync(notes, "keep");
+    NodeFS.writeFileSync(
+      NodePath.join(home, ".profile"),
+      'read -r answer || true\n. "$HOME/.bashrc"\n',
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(home, ".bashrc"),
+      [
+        "case $- in *i*) ;; *) return;; esac",
+        "export CLAUDE_CODE_USE_FOUNDRY=1",
+        `export f=${notes} e=x`,
+        "export VITE_DEV_SERVER_URL=http://localhost:5173 T3CODE_PORT=4999",
+        "",
+      ].join("\n"),
+    );
+    const [command = "sh", ...args] = launcher;
+    const result = NodeChildProcess.spawnSync(command, [...args, "sh", "-c", "head -n 1; env"], {
+      cwd: home,
+      env: { HOME: home, PATH: process.env.PATH, TMPDIR: tmp },
+      input: '{"bootstrap":1}\n',
+      encoding: "utf8",
+    });
+    const lines = result.stdout.split("\n");
+    assert.equal(lines[0], '{"bootstrap":1}');
+    assert.include(lines, "CLAUDE_CODE_USE_FOUNDRY=1");
+    assert.isFalse(lines.some((line) => /^(VITE_DEV_SERVER_URL|T3CODE_PORT)=/.test(line)));
+    assert.equal(NodeFS.readFileSync(notes, "utf8"), "keep");
+    assert.deepEqual(NodeFS.readdirSync(tmp), []);
+  } finally {
+    NodeFS.rmSync(home, { recursive: true, force: true });
+  }
+};
 
 const layerShellEnvironment = (prepared = true) =>
   Layer.succeed(DesktopShellEnvironment.DesktopShellEnvironment, {
@@ -339,8 +387,6 @@ describe("DesktopBackendConfiguration", () => {
 
       assert.equal(config.runningDistro, "Ubuntu");
       assert.deepEqual(config.args.slice(0, 5), ["-d", "Ubuntu", "--cd", "~", "--exec"]);
-      const unset = config.args.flatMap((arg, i) => (arg === "-u" ? [config.args[i + 1]] : []));
-      assert.includeMembers(unset, ["T3CODE_PORT", "T3CODE_HOME"]);
       assert.deepEqual(observedDistros, ["Ubuntu", "Ubuntu", "Ubuntu"]);
       assert.isTrue(Option.isNone(config.preflightFailure));
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -404,20 +450,14 @@ describe("DesktopBackendConfiguration", () => {
             config.entryPath,
             path.join(baseDir, "server.asar/apps/server/dist/bin.mjs"),
           );
-          assert.deepEqual(config.args.slice(0, 8), [
+          const launcher = config.args.slice(5, 10);
+          assert.deepEqual(config.args, [
             "-d",
             "Ubuntu",
             "--cd",
             "~",
             "--exec",
-            "sh",
-            "-c",
-            config.args[7] ?? "",
-          ]);
-          const unset = config.args.flatMap((arg, i) => (arg === "-u" ? [config.args[i + 1]] : []));
-          assert.include(unset, "T3CODE_PORT");
-          assert.notInclude(unset, "T3CODE_HOME");
-          assert.deepEqual(config.args.slice(-5), [
+            ...launcher,
             `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${resolvedPath}`,
             `T3CODE_HOME=${t3Home}`,
             `${linuxAppRoot}/t3`,
@@ -425,6 +465,7 @@ describe("DesktopBackendConfiguration", () => {
             "0",
           ]);
           assert.notInclude(config.args, "/usr/bin/node");
+          if (canRunWslLauncher) assertLauncherImportsProfile(launcher);
           assert.equal(config.wslRuntimeId, `sha256-${archiveHash}`);
           assert.equal(config.wslT3Home, t3Home);
           assert.equal(legacyCleanupCount, 1);
