@@ -151,7 +151,7 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("reuses the token agy refreshed until the instance's sign-in changes", () =>
+    it.effect("reuses the token agy refreshed until sign-out or a new sign-in", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({
@@ -166,6 +166,8 @@ describe("Antigravity usage limits", () => {
         const path = yield* Path.Path;
         yield* usage.probe;
         yield* usage.probe;
+        yield* usage.clear;
+        yield* usage.probe;
         yield* fs.writeFileString(
           path.join(usage.profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
           "other-account-token",
@@ -175,6 +177,7 @@ describe("Antigravity usage limits", () => {
         expect(seen.trim().split("\n")).toEqual([
           "instance-token",
           "refreshed-token",
+          "instance-token",
           "other-account-token",
         ]);
       }).pipe(Effect.scoped),

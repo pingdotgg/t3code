@@ -200,6 +200,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     // through to the host Keychain or a terminal login.
     if (!token || (token === unified && !(yield* fs.exists(path.join(profile, token))))) {
       lastRead = undefined;
+      refreshed = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -257,6 +258,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       (yield* tokenIdentity(path.join(profile, token))).fingerprint !== stored.fingerprint
     ) {
       lastRead = undefined;
+      refreshed = undefined;
       return yield* Effect.fail("credentialChanged" as const);
     }
     if (Number(exitCode) === 0) {
@@ -278,6 +280,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     if (/please sign in/i.test(stderr.text)) {
       lastRead = undefined;
+      refreshed = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -328,6 +331,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }).pipe(Effect.orElseSucceed(() => undefined)),
     clear: Effect.gen(function* () {
       lastRead = undefined;
+      refreshed = undefined;
       yield* removeOldCopy;
     }),
   };
