@@ -672,9 +672,17 @@ async function importPastedImages(
     }
     accepted.push({ ...picked, kind, id: randomUUID() });
   }
+  const current = readDraftAttachments(input.key);
+  const available = Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - current.length);
+  const kept = accepted.slice(0, available);
+  if (accepted.length > available) {
+    rejected.push(...accepted.slice(available));
+    const limitProblem = mNow(ATTACHMENT_LIMIT_MESSAGE);
+    if (!problems.includes(limitProblem)) problems.push(limitProblem);
+  }
   discardAttachmentFiles(rejected);
-  if (accepted.length > 0) {
-    setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
+  if (kept.length > 0) {
+    setDraft(input.key, input.environmentId, [...current, ...kept]);
   }
   if (problems.length > 0) fail(problems.join("\n\n"));
 }
@@ -722,14 +730,16 @@ async function importPastedText(
     if (isCurrent()) void showAlert(title, mNow(msg("Try again.")));
     return true;
   }
-  if (!isCurrent()) {
+  const current = readDraftAttachments(input.key);
+  if (!isCurrent() || current.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
     void t3Platform()
       .removeCacheFiles(path)
       .catch(() => undefined);
+    if (isCurrent()) void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
   }
   setDraft(input.key, input.environmentId, [
-    ...readDraftAttachments(input.key),
+    ...current,
     {
       id,
       kind: "file",
