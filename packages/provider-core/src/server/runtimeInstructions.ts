@@ -47,6 +47,30 @@ export function buildRuntimeInstructions(runtime: {
   return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
 }
 
+const RUNTIME_INFO_OPENER = "<runtime_info>In case you're asked: you are running in T3 Code";
+const RUNTIME_INFO_ELEMENT =
+  /^<runtime_info>In case you're asked: you are running in T3 Code[^<]*<\/runtime_info>/;
+const WORKSPACE_BLOCK = /^\n\n<workspace_folders>\n[^<>]*\n<\/workspace_folders>$/;
+
+/** Drops a trailing block only when everything from its opener on is what buildRuntimeInstructions emits. */
+export function stripTrailingRuntimeInstructions(text: string): string {
+  const start = text.lastIndexOf(RUNTIME_INFO_OPENER);
+  if (start === -1) return text;
+  let rest = text.slice(start).trimEnd();
+  const runtimeInfo = RUNTIME_INFO_ELEMENT.exec(rest);
+  if (runtimeInfo === null) return text;
+  rest = rest.slice(runtimeInfo[0].length);
+  if (rest.startsWith(`\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`)) {
+    rest = rest.slice(PULL_REQUEST_LINKING_INSTRUCTIONS.length + 2);
+  }
+  const feedback = Object.values(AGENT_FEEDBACK_INSTRUCTIONS).find(
+    (line) => line !== "" && rest.startsWith(`\n${line}`),
+  );
+  if (feedback !== undefined) rest = rest.slice(feedback.length + 1);
+  if (rest !== "" && !WORKSPACE_BLOCK.test(rest)) return text;
+  return text.slice(0, start).trimEnd();
+}
+
 function toSingleLine(value: string): string {
   return value.replaceAll(/\s+/g, " ").trim();
 }

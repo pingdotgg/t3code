@@ -178,18 +178,36 @@ describe("T3 device instructions", () => {
     const runtimeBlock = buildRuntimeInstructions({ harness: "acpRegistry", model: "default" });
     assert.equal(stripT3PromptInstructions(`Run tests.\n${runtimeBlock}`), "Run tests.");
     assert.equal(stripT3PromptInstructions(`Run tests.${runtimeBlock}`), "Run tests.");
-    const quotedOpener =
-      "Why does `<runtime_info>In case you're asked: you are running in T3 Code` appear? Please fix it.";
-    assert.equal(stripT3PromptInstructions(quotedOpener), quotedOpener);
-    const wrappedQuotedOpener = t3AcpPromptWithInstructions({
-      prompt: quotedOpener,
-      state: {
-        interactionMode: "plan",
-        hasT3Mcp: true,
-        hasDeviceTools: false,
-        hasBrowserTools: false,
+    const fullBlock = buildRuntimeInstructions({
+      harness: "acpRegistry",
+      agentFeedback: "auto",
+      runtimePolicy: {
+        cwd: "/repo/a",
+        workspace: {
+          folders: [{ name: "a", path: "/repo/a", isGitRepository: true }],
+          extraRoots: [],
+        },
       },
     });
-    assert.equal(stripT3PromptInstructions(wrappedQuotedOpener), quotedOpener);
+    assert.equal(stripT3PromptInstructions(`Run tests.\n${fullBlock}`), "Run tests.");
+
+    const runtimeInfoLine = runtimeBlock.split("\n")[0];
+    for (const quoted of [
+      "<runtime_info>In case you're asked: you are running in T3 Code",
+      runtimeInfoLine,
+    ]) {
+      const question = `Why does \`${quoted}\` appear? Please fix it.`;
+      assert.equal(stripT3PromptInstructions(question), question);
+      const wrapped = t3AcpPromptWithInstructions({
+        prompt: question,
+        state: {
+          interactionMode: "plan",
+          hasT3Mcp: true,
+          hasDeviceTools: false,
+          hasBrowserTools: false,
+        },
+      });
+      assert.equal(stripT3PromptInstructions(wrapped), question);
+    }
   });
 });
