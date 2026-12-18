@@ -105,7 +105,9 @@ function codexResetCreditsToContract(
   const expiries = (summary.credits ?? [])
     .filter((credit) => credit.status === "available")
     .map((credit) => credit.expiresAt)
-    .filter((value): value is number => typeof value === "number");
+    .filter(
+      (value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0,
+    );
   const nextExpiresAt =
     expiries.length > 0 ? isoFromEpochSeconds(Math.min(...expiries)) : undefined;
   return {

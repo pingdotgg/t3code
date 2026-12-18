@@ -13,6 +13,23 @@ import {
 const checkedAt = "2026-07-18T10:00:00.000Z";
 
 describe("codexRateLimitsToLimits", () => {
+  it("uses the next known expiry even when another available credit has a zero timestamp", () => {
+    const { resetCredits } = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: { primary: { usedPercent: 12 } },
+      resetCredits: {
+        availableCount: 3,
+        credits: [
+          { status: "available", expiresAt: 0 },
+          { status: "available", expiresAt: 1_787_000_000 },
+          { status: "available", expiresAt: 1_784_500_000 },
+          { status: "redeemed", expiresAt: 1_784_400_000 },
+        ],
+      },
+    });
+    expect(resetCredits).toEqual({ availableCount: 3, nextExpiresAt: "2026-07-19T22:26:40.000Z" });
+  });
+
   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
     const usageLimits = codexRateLimitsToLimits({
       checkedAt,
