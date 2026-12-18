@@ -72,7 +72,7 @@ function layer(input: {
   );
   const layerService = SourceControlRepositoryService.layer.pipe(
     Layer.provide(
-      Layer.mock(ProcessRunner.ProcessRunner)({
+      Layer.succeed(ProcessRunner.ProcessRunner, {
         run: (run) =>
           Effect.succeed({
             stdout:

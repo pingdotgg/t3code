@@ -110,7 +110,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       expect(aliasIdentity?.locator.cloneUrl).toBe("git@github.com:owner/repo.git");
       // A userless remote takes the alias's login, and scp syntax turns into a URL for its port.
       // The key reads the path as scp sends it, so `#` and `%20` stay part of the name.
-      expect(forkIdentity?.canonicalKey).toBe("git.example.com/team/repo%232%20");
+      expect(forkIdentity?.canonicalKey).toBe("git.example.com/team/repo%232%2520");
       expect(forkIdentity?.locator).toMatchObject({
         remoteUrl: "gitea:team/repo#2%20.git",
         cloneUrl: "ssh://git@git.example.com:2222/team/repo#2%2520.git",
