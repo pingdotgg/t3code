@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@t3tools/contracts";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -445,7 +446,10 @@ it.effect(
             ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
             speechLanguage: "auto",
           })
-          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+          .pipe(
+            Effect.provideService(FetchHttpClient.Fetch, upstream),
+            Effect.provideService(SpawnExecutableResolution, (command) => command),
+          );
 
       // Invalid vertex project/location fails without spawning gcloud or sending audio.
       yield* service.setKey("gemini", Redacted.make("vertex:../evil:us"));

@@ -26,6 +26,7 @@ import {
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { splitReadAloudSpans } from "@t3tools/shared/read-aloud";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   cloudSpeechLanguages,
   effectiveSpeechLanguage,
@@ -461,13 +462,23 @@ export const layer = Layer.effect(
       vertexTokenInFlight = inFlight;
       const fetched = yield* Effect.scoped(
         Effect.gen(function* () {
+          const spawnEnv = {
+            env: {
+              CLOUDSDK_CORE_DISABLE_PROMPTS: "1",
+              CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK: "1",
+            },
+            extendEnv: true,
+          } as const;
+          // Resolve Windows .cmd launchers such as gcloud.cmd before spawning.
+          const resolved = yield* resolveSpawnCommand(
+            "gcloud",
+            ["auth", "application-default", "print-access-token"],
+            spawnEnv,
+          );
           const handle = yield* spawner.value.spawn(
-            ChildProcess.make("gcloud", ["auth", "application-default", "print-access-token"], {
-              env: {
-                CLOUDSDK_CORE_DISABLE_PROMPTS: "1",
-                CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK: "1",
-              },
-              extendEnv: true,
+            ChildProcess.make(resolved.command, resolved.args, {
+              shell: resolved.shell,
+              ...spawnEnv,
               stdin: "ignore",
               stderr: "pipe",
             }),
