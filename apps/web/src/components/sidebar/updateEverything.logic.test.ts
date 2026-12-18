@@ -282,18 +282,154 @@ describe("localSwitchBlockReason", () => {
 describe("runUpdateEverything", () => {
   it("still updates remote machines when the local download fails", async () => {
     const calls: string[] = [];
+    const machineA = EnvironmentId.make("machine-a");
     const result = await runUpdateEverything({
       prepareLocal: async () => null,
-      updateProviders: async () => {
+      providerMachineIds: [machineA],
+      updateProviders: async (onMachineFinished) => {
         calls.push("providers");
+        onMachineFinished(machineA);
       },
-      updateServers: async () => {
+      servers: [{ environmentId: machineA }],
+      updateServer: async () => {
         calls.push("servers");
+        return "updated";
       },
     });
 
     expect(calls).toEqual(["providers", "servers"]);
     expect(result.localVersion).toBeNull();
+    expect(await Promise.all(result.servers)).toEqual(["updated"]);
+  });
+
+  it("pipelines each machine's server update while another machine's providers are still pending", async () => {
+    const machineA = EnvironmentId.make("machine-a");
+    const machineB = EnvironmentId.make("machine-b");
+    const machineC = EnvironmentId.make("machine-c");
+    const providersA = Promise.withResolvers<void>();
+    const providersB = Promise.withResolvers<void>();
+    const stageB = Promise.withResolvers<void>();
+    const serverStarted = new Map<EnvironmentId, PromiseWithResolvers<void>>([
+      [machineA, Promise.withResolvers<void>()],
+      [machineB, Promise.withResolvers<void>()],
+      [machineC, Promise.withResolvers<void>()],
+    ]);
+    const serverDone = new Map<EnvironmentId, PromiseWithResolvers<void>>([
+      [machineA, Promise.withResolvers<void>()],
+      [machineB, Promise.withResolvers<void>()],
+      [machineC, Promise.withResolvers<void>()],
+    ]);
+    const events: string[] = [];
+    let settled = false;
+
+    const run = runUpdateEverything({
+      prepareLocal: async () => "0.2.0",
+      providerMachineIds: [machineA, machineB],
+      updateProviders: async (onMachineFinished) => {
+        await Promise.all([
+          providersA.promise.then(() => {
+            events.push("providers-done:a");
+            onMachineFinished(machineA);
+          }),
+          providersB.promise.then(() => {
+            events.push("providers-done:b");
+            onMachineFinished(machineB);
+          }),
+        ]);
+        return ["a", "b"];
+      },
+      stageServers: () => new Map([[machineB, stageB.promise]]),
+      servers: [
+        { environmentId: machineA },
+        { environmentId: machineB },
+        { environmentId: machineC },
+      ],
+      updateServer: async ({ environmentId }) => {
+        events.push(`server-start:${environmentId}`);
+        serverStarted.get(environmentId)!.resolve();
+        await serverDone.get(environmentId)!.promise;
+        events.push(`server-done:${environmentId}`);
+        return environmentId;
+      },
+    }).then((outcome) => {
+      settled = true;
+      return outcome;
+    });
+
+    // Server-only Machine C starts and completes immediately while A and B are updating providers.
+    await serverStarted.get(machineC)!.promise;
+    serverDone.get(machineC)!.resolve();
+    await Promise.resolve();
+    expect(events).toEqual(["server-start:machine-c", "server-done:machine-c"]);
+
+    // Machine B finishes providers, waits only for its own stage, then completes its server while A is blocked.
+    providersB.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(events).toEqual(["server-start:machine-c", "server-done:machine-c", "providers-done:b"]);
+
+    stageB.resolve();
+    await serverStarted.get(machineB)!.promise;
+    serverDone.get(machineB)!.resolve();
+    await Promise.resolve();
+    expect(events).toEqual([
+      "server-start:machine-c",
+      "server-done:machine-c",
+      "providers-done:b",
+      "server-start:machine-b",
+      "server-done:machine-b",
+    ]);
+
+    // Desktop restart cannot begin while Machine A is still updating providers.
+    expect(settled).toBe(false);
+
+    // Unblock Machine A; its server runs and only then does the whole run settle.
+    providersA.resolve();
+    await serverStarted.get(machineA)!.promise;
+    expect(settled).toBe(false);
+
+    serverDone.get(machineA)!.resolve();
+    const outcome = await run;
+    expect(settled).toBe(true);
+    expect(outcome.localVersion).toBe("0.2.0");
+    expect(outcome.providers).toEqual(["a", "b"]);
+    expect(await Promise.all(outcome.servers)).toEqual([machineA, machineB, machineC]);
+  });
+
+  it("still runs ready machines when another machine fails or staging rejects", async () => {
+    const machineA = EnvironmentId.make("machine-a");
+    const machineB = EnvironmentId.make("machine-b");
+    const providersA = Promise.withResolvers<void>();
+    const serverStartedB = Promise.withResolvers<void>();
+
+    const run = runUpdateEverything({
+      prepareLocal: async () => null,
+      providerMachineIds: [machineA, machineB],
+      updateProviders: async (onMachineFinished) => {
+        await Promise.all([
+          providersA.promise.then(() => onMachineFinished(machineA)),
+          Promise.resolve().then(() => onMachineFinished(machineB)),
+        ]);
+        return ["failed-a", "ok-b"];
+      },
+      stageServers: () => new Map([[machineB, Promise.reject(new Error("stage failed"))]]),
+      servers: [{ environmentId: machineA }, { environmentId: machineB }],
+      updateServer: async ({ environmentId }) => {
+        if (environmentId === machineB) {
+          serverStartedB.resolve();
+          return { environmentId, status: "failed" as const };
+        }
+        return { environmentId, status: "updated" as const };
+      },
+    });
+
+    await serverStartedB.promise;
+    providersA.resolve();
+    const outcome = await run;
+    expect(await Promise.all(outcome.servers)).toEqual([
+      { environmentId: machineA, status: "updated" },
+      { environmentId: machineB, status: "failed" },
+    ]);
   });
 });
 
@@ -324,7 +460,7 @@ describe("resolveRestoredRetry", () => {
       desktopAppUpdate: false,
       targetVersion: "0.1.12",
     });
-    const run = { localVersion: null, phase: "servers" as const, restartAt: null, machines: [] };
+    const run = { localVersion: null, phase: "updating" as const, restartAt: null, machines: [] };
     const view = { machine: restored("remote"), status: "failed" as const, restoredRetry: retry };
     expect(describeUpdateCapsule(run, [view], null, 0).action).toBe("retry");
     expect(describeUpdateCapsule(run, [{ ...view, restoredRetry: null }], null, 0).action).toBe(
@@ -367,11 +503,113 @@ it("settles provider-only rows independently and keeps pending server work visib
     targetVersion: "0.1.12",
   };
   const pending = finishMachineProviders({ ...row, server }, failure);
-  expect(resolveUpdateRunMachineStatus(pending, "providers", { status: "idle" })).toBe("waiting");
+  expect(resolveUpdateRunMachineStatus(pending, { status: "idle" })).toBe("waiting");
   expect(pending).toMatchObject({
     result: null,
     updatesProviders: false,
     providerFailure: "offline",
     server,
+  });
+});
+
+it("reports mixed machine statuses, elapsed timers, and capsule progress during pipelined updates", () => {
+  const serverTarget = (id: string) => ({
+    environmentId: EnvironmentId.make(id),
+    serverLabel: id,
+    selfUpdate: "boot-service" as const,
+    desktopAppUpdate: false,
+    targetVersion: "0.2.0",
+  });
+  const machineA: UpdateRunMachine = {
+    environmentId: EnvironmentId.make("machine-a"),
+    label: "Machine A",
+    updatesProviders: true,
+    server: serverTarget("machine-a"),
+    handedOffVersion: null,
+    startedAt: 0,
+    result: null,
+    failure: null,
+    providerFailure: null,
+  };
+  const machineB: UpdateRunMachine = {
+    environmentId: EnvironmentId.make("machine-b"),
+    label: "Machine B",
+    updatesProviders: false,
+    server: serverTarget("machine-b"),
+    handedOffVersion: null,
+    startedAt: 120_000,
+    result: null,
+    failure: null,
+    providerFailure: null,
+  };
+  const run = {
+    localVersion: null,
+    phase: "updating" as const,
+    restartAt: null,
+    machines: [machineA, machineB],
+  };
+
+  expect(resolveUpdateRunMachineStatus(machineA, { status: "idle" })).toBe("providers");
+  expect(
+    resolveUpdateRunMachineStatus(machineB, {
+      status: "running",
+      stage: "downloading",
+      fromVersion: "0.1.0",
+      targetVersion: "0.2.0",
+    }),
+  ).toBe("downloading");
+  expect(
+    resolveUpdateRunMachineStatus(machineB, {
+      status: "running",
+      stage: "resuming",
+      fromVersion: "0.1.0",
+      targetVersion: "0.2.0",
+    }),
+  ).toBe("restarting");
+
+  const doneB: UpdateRunMachine = { ...machineB, result: "done", server: null };
+  expect(resolveUpdateRunMachineStatus(doneB, { status: "idle" })).toBe("done");
+
+  const views = (statusB: "downloading" | "done", machineBState = machineB) => [
+    { machine: machineA, status: "providers" as const, restoredRetry: null },
+    { machine: machineBState, status: statusB, restoredRetry: null },
+  ];
+
+  // Capsule advances from 0 of 2 to 1 of 2 while Machine A is still updating providers.
+  expect(describeUpdateCapsule(run, views("downloading"), null, 150_000)).toEqual({
+    tone: "default",
+    label: "0 of 2 updated",
+    action: null,
+  });
+  expect(describeUpdateCapsule(run, views("done", doneB), null, 150_000)).toEqual({
+    tone: "default",
+    label: "1 of 2 updated",
+    action: null,
+  });
+
+  // At 3m, stalled Machine A triggers slow status while Machine B is done.
+  expect(describeUpdateCapsule(run, views("done", doneB), null, 180_000)).toEqual({
+    tone: "slow",
+    label: "Machine A",
+    slow: { status: "updating providers", elapsed: "3m" },
+    action: null,
+  });
+
+  // Once Machine A finishes providers and resets startedAt for its server phase, elapsed resets.
+  const serverPhaseA = { ...finishMachineProviders(machineA, null), startedAt: 200_000 };
+  expect(
+    describeUpdateCapsule(
+      run,
+      [
+        { machine: serverPhaseA, status: "downloading", restoredRetry: null },
+        { machine: doneB, status: "done", restoredRetry: null },
+      ],
+      null,
+      210_000,
+    ),
+  ).toEqual({
+    tone: "default",
+    label: "1 of 2 updated",
+    action: null,
   });
 });
