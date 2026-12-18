@@ -469,8 +469,17 @@ function serializeAnchor(anchor: Element, inTableCell: boolean, following: strin
   const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href, () => following);
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
-  if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
-    return shown;
+  if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown)) {
+    if (!inTableCell) return shown;
+    // Copy as Markdown has no HTML fallback. A neighboring "+" can become part of
+    // the local name, and a trailing word can extend the domain.
+    let start = anchor;
+    while (!start.previousSibling && start.parentElement?.tagName === "SPAN") {
+      start = start.parentElement;
+    }
+    const before = start.previousSibling?.textContent ?? "";
+    if (!/[\w.+-]$/.test(before) && !/^(?:[\w-]|\.[\w-])/.test(following)) return shown;
+  }
   return markdownAnchor(label, href, inTableCell);
 }
 
@@ -610,15 +619,18 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
       }
       return protectVerbatim(wrapInlineCode(content));
     }
-    case "SUP": {
+    case "SUP":
+    case "SUB": {
       const content = serializeChildren(element, inTableCell, following);
       // User messages show raw HTML literally. Keep 10<sup>9</sup> distinct from 109
       // without changing linked footnotes or other markup.
       if (element.children.length || !/^[+−-]?\d+$/.test(content)) return content;
+      const [digits, plus, minus] =
+        element.tagName === "SUP" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
       return content
-        .replace("+", "⁺")
-        .replace(/[−-]/, "⁻")
-        .replace(/\d/g, (digit) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(digit)]!);
+        .replace("+", plus)
+        .replace(/[−-]/, minus)
+        .replace(/\d/g, (digit) => digits[Number(digit)]!);
     }
     case "STRONG":
     case "B":
@@ -966,6 +978,13 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
     if (isSkippedElement(element, true) && !element.hasAttribute("data-markdown-copy")) continue;
     if (element.tagName === "INPUT") {
       parts.push(checkboxMarker(element));
+      continue;
+    }
+    if (element.hasAttribute("data-footnote-ref")) {
+      // Bracketed so a reference after a number ("12" + "1") does not copy as "121".
+      parts.push("[");
+      collectHtmlCellText(element, parts, preformatted);
+      parts.push("]");
       continue;
     }
     if (element.hasAttribute("data-markdown-math")) {
