@@ -502,6 +502,13 @@ import {
   HomeWidgetListResult,
 } from "./homeWidget.ts";
 import {
+  PanelWidgetDataEvent,
+  PanelWidgetError,
+  PanelWidgetListInput,
+  PanelWidgetListResult,
+  PanelWidgetTarget,
+} from "./panelWidget.ts";
+import {
   SecretRequestAnswerInput,
   SecretRequestError,
   SecretStorePastedInput,
@@ -718,6 +725,9 @@ export const WS_METHODS = {
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
+  panelWidgetsSubscribe: "panelWidgets.subscribe",
+  panelWidgetsSubscribeData: "panelWidgets.subscribeData",
+  panelWidgetsDelete: "panelWidgets.delete",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2717,6 +2727,26 @@ const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
   error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
 });
 
+const WsPanelWidgetsSubscribeRpc = Rpc.make(WS_METHODS.panelWidgetsSubscribe, {
+  payload: PanelWidgetListInput,
+  success: PanelWidgetListResult,
+  error: Schema.Union([PanelWidgetError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsPanelWidgetsSubscribeDataRpc = Rpc.make(WS_METHODS.panelWidgetsSubscribeData, {
+  payload: PanelWidgetTarget,
+  success: PanelWidgetDataEvent,
+  error: Schema.Union([PanelWidgetError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsPanelWidgetsDeleteRpc = Rpc.make(WS_METHODS.panelWidgetsDelete, {
+  payload: PanelWidgetTarget,
+  success: PanelWidgetTarget,
+  error: Schema.Union([PanelWidgetError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -2880,6 +2910,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,
+  WsPanelWidgetsSubscribeRpc,
+  WsPanelWidgetsSubscribeDataRpc,
+  WsPanelWidgetsDeleteRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

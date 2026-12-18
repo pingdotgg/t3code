@@ -339,7 +339,7 @@ export const requireThreadMcpCapability = <const C extends "preview" | "device">
     Effect.withSpan("mcp.requireCapability"),
   );
 
-const threadCallerRequired = (operation: string) =>
+export const threadCallerRequired = (operation: string) =>
   new OrchestratorMcpFailure({
     code: "thread_credential_required",
     message: `${operation} acts as the calling T3 thread, so it needs an agent running inside T3 Code. This MCP client signed in from outside a thread.`,
