@@ -50,7 +50,7 @@ function recordFoldHeight(
 }
 
 export function CollapsibleUserMessageBody(props: {
-  readonly foldKey: string;
+  readonly foldKey: string | null;
   readonly availableWidth: number;
   readonly typographyKey: string;
   readonly collapsible: boolean;
@@ -66,7 +66,9 @@ export function CollapsibleUserMessageBody(props: {
       ? Math.round(props.availableWidth)
       : 0;
   const cacheKey =
-    widthBucket > 0 ? `${props.foldKey}\0${widthBucket}\0${props.typographyKey}` : null;
+    props.foldKey !== null && widthBucket > 0
+      ? `${props.foldKey}\0${widthBucket}\0${props.typographyKey}`
+      : null;
   const cachedDecision = cacheKey !== null ? foldDecisionCache.get(cacheKey) : undefined;
   const [measurement, setMeasurement] = useState<FoldMeasurement>({
     cacheKey,
