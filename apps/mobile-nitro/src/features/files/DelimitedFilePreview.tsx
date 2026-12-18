@@ -78,38 +78,46 @@ export function DelimitedFilePreview(props: {
   const theme = useTheme();
   const m = useMessages();
   const { rows, truncated } = props.table;
-  const columns = Math.max(0, ...rows.map((row) => row.length));
-  const lazy = rows.length > MAX_EAGER_ROWS;
+  const notice = truncated ? (
+    <View
+      layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}
+      style={{ background: theme.subtle }}
+    >
+      <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+        {m(msg("Table limited to the first 100 rows and 30 columns. Source shows the rest."))}
+      </Text>
+    </View>
+  ) : null;
 
+  if (rows.length <= MAX_EAGER_ROWS) {
+    return (
+      <ScrollView layout={{ flex: 1 }}>
+        <ScrollViewContent layout={{ paddingBottom: BOTTOM_PADDING }}>
+          {notice}
+          <ScrollView layout={{ flex: undefined, flexDirection: "row" }}>
+            <ScrollViewContent layout={{ flexDirection: "column" }}>
+              {rows.map((cells, index) => (
+                // oxlint-disable-next-line react/no-array-index-key -- Rows retain their position in the preview.
+                <TableRow key={index} cells={cells} isHeader={index === 0} />
+              ))}
+            </ScrollViewContent>
+          </ScrollView>
+        </ScrollViewContent>
+      </ScrollView>
+    );
+  }
+
+  // The recycled list scrolls vertically inside the horizontal scroller, so the notice stays above
+  // it and the content is sized from the widest row instead of measured.
+  const columns = Math.max(...rows.map((row) => row.length));
   return (
     <View layout={{ flex: 1 }}>
-      {truncated ? (
-        <View
-          layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 10 }}
-          style={{ background: theme.subtle }}
-        >
-          <Text fontSize={12} color={theme.muted} numberOfLines={0}>
-            {m(msg("Table limited to the first 100 rows and 30 columns. Source shows the rest."))}
-          </Text>
-        </View>
-      ) : null}
+      {notice}
       <ScrollView layout={{ flex: 1, flexDirection: "row" }}>
         <ScrollViewContent
-          layout={{
-            width: columns * CELL_WIDTH,
-            minWidth: "100%",
-            flexShrink: 0,
-            ...(lazy ? { height: "100%" } : { paddingBottom: BOTTOM_PADDING }),
-          }}
+          layout={{ width: columns * CELL_WIDTH, minWidth: "100%", height: "100%", flexShrink: 0 }}
         >
-          {lazy ? (
-            <TableList rows={rows} />
-          ) : (
-            rows.map((cells, index) => (
-              // oxlint-disable-next-line react/no-array-index-key -- Rows retain their position in the preview.
-              <TableRow key={index} cells={cells} isHeader={index === 0} />
-            ))
-          )}
+          <TableList rows={rows} />
         </ScrollViewContent>
       </ScrollView>
     </View>
