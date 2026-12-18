@@ -16395,11 +16395,11 @@
   "ebc0a2d2235b1fbd": "Google Gemini authentication",
   "e1a304bf7c2b8eb1": "Chave de API",
   "173abde648895f94": "Vertex AI",
-  "f61f0546cbaf51dc": "Google Cloud project ID",
+  "f61f0546cbaf51dc": "ID do projeto do Google Cloud",
   "68cfef0af18d2fa0": "Multi-region",
   "17ef45500c95e05b": "Vertex AI multi-region",
-  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
-  "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
+  "b062eff52359b00f": "Insira um ID de projeto do Google Cloud (6–30 caracteres: letras minúsculas, números ou hífens; deve começar com uma letra e terminar com uma letra ou um número).",
+  "8ee3bf4fdc26f0cd": ["Usa as credenciais padrão do aplicativo gcloud em ", ["environment"], "."],
   "4c5ece9751576cc4": ["Chave de API da ", ["company"]],
   "0dc44541671c825b": ["Referência da chave de API da ", ["company"]],
   "3bb51add3e84fb82": "Informe a chave de API",
@@ -21084,7 +21084,7 @@
   "668fb6a958fc31ba": "Remover palavras de preenchimento",
   "0d6a19b554e8592c": "Indisponível com o Apple Speech.",
   "a72926e04273ad08": "Remove “hã” e “é…” das transcrições.",
-  "b9132e394b8c9b45": "Stream audio while recording for lower latency. Turn off to transcribe after stopping for highest accuracy.",
+  "b9132e394b8c9b45": "Transmita o áudio durante a gravação para reduzir a latência. Desative para transcrever após parar com a máxima precisão.",
   "d1ea42d0cb13accf": "Dicionário",
   "855880dd1df18bb9": "Seu dicionário",
   "4aff6a945816a99f": "Nomes e termos para escrever do seu jeito, salvos neste dispositivo.",
@@ -23831,11 +23831,21 @@
     " nas configurações de Controle de versão."
   ],
   "a21254b9f28477f8": ["Conta do ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Padrão (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Padrão (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Padrão",
   "9074ac3bf0bf490a": [
     "Este login não está mais conectado, então ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " usa a conta padrão."
   ],
   "4e1b110c75783939": "Remover substituição",

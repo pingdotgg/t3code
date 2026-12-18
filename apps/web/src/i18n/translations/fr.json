@@ -16440,11 +16440,15 @@
   "ebc0a2d2235b1fbd": "Google Gemini authentication",
   "e1a304bf7c2b8eb1": "Clé API",
   "173abde648895f94": "Vertex AI",
-  "f61f0546cbaf51dc": "Google Cloud project ID",
+  "f61f0546cbaf51dc": "ID du projet Google Cloud",
   "68cfef0af18d2fa0": "Multi-region",
   "17ef45500c95e05b": "Vertex AI multi-region",
-  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
-  "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
+  "b062eff52359b00f": "Saisissez un identifiant de projet Google Cloud (6–30 caractères : lettres minuscules, chiffres ou tirets ; il doit commencer par une lettre et se terminer par une lettre ou un chiffre).",
+  "8ee3bf4fdc26f0cd": [
+    "Utilise les identifiants par défaut de l'application gcloud sur ",
+    ["environment"],
+    "."
+  ],
   "4c5ece9751576cc4": ["Clé API ", ["company"]],
   "0dc44541671c825b": ["Référence de la clé API ", ["company"]],
   "3bb51add3e84fb82": "Saisissez la clé API",
@@ -21178,7 +21182,7 @@
   "668fb6a958fc31ba": "Supprimer les mots de remplissage",
   "0d6a19b554e8592c": "Indisponible avec Apple Speech.",
   "a72926e04273ad08": "Retire les « euh » et « hum » des transcriptions.",
-  "b9132e394b8c9b45": "Stream audio while recording for lower latency. Turn off to transcribe after stopping for highest accuracy.",
+  "b9132e394b8c9b45": "Diffusez l'audio pendant l'enregistrement pour réduire la latence. Désactivez cette option pour transcrire après l'arrêt avec la précision maximale.",
   "d1ea42d0cb13accf": "Dictionnaire",
   "855880dd1df18bb9": "Votre dictionnaire",
   "4aff6a945816a99f": "Noms et termes à orthographier à votre façon, enregistrés sur cet appareil.",
@@ -23930,11 +23934,21 @@
     " dans les réglages de Gestion de versions."
   ],
   "a21254b9f28477f8": ["Compte ", ["label"], " pour ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Par défaut (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Par défaut (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Par défaut",
   "9074ac3bf0bf490a": [
     "Cet identifiant n’est plus connecté, ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " utilise donc le compte par défaut."
   ],
   "4e1b110c75783939": "Supprimer le remplacement",

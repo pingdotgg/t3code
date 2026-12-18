@@ -3286,8 +3286,12 @@
   "dd2d80a21f7be086": ["Utiliser ", ["provider"], " pour la dictée ?"],
   "e5f06e14a8030fcd": [["disclosure"], " Sélectionnez Cet appareil pour arrêter le partage."],
   "357ace21164fa023": ["Utiliser ", ["provider"]],
-  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
-  "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
+  "b062eff52359b00f": "Saisissez un identifiant de projet Google Cloud (6–30 caractères : lettres minuscules, chiffres ou tirets ; il doit commencer par une lettre et se terminer par une lettre ou un chiffre).",
+  "8ee3bf4fdc26f0cd": [
+    "Utilise les identifiants par défaut de l'application gcloud sur ",
+    ["environment"],
+    "."
+  ],
   "a23cffd25d5f1c06": "Saisissez une clé d’API valide.",
   "e1c627a9c7f04ca6": "Utilise la clé d’API enregistrée dans cet environnement. Le choix du modèle ne s’applique qu’à cet appareil.",
   "5b2c6347bde9c5e5": [
@@ -12157,7 +12161,7 @@
   "9c239cd8bbce4799": "Nom du compte",
   "58e26374ba52ebca": ["Dossier de configuration ", ["provider"]],
   "2ba0f280f63fb82d": ["Rechercher des modèles ", ["provider"]],
-  "f61f0546cbaf51dc": "Google Cloud project ID",
+  "f61f0546cbaf51dc": "ID du projet Google Cloud",
   "37f9b68c26ad0411": ["Référence de la clé d’API ", ["provider"]],
   "3f8f50ccfe32de0f": "Clé enregistrée · saisissez-en une nouvelle pour la remplacer",
   "b42f1e77c4462130": "Toutes les personnes qui l’utilisent pour la dictée perdront l’accès.",

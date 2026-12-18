@@ -15444,11 +15444,15 @@
   "ebc0a2d2235b1fbd": "Google Gemini authentication",
   "e1a304bf7c2b8eb1": "API 키",
   "173abde648895f94": "Vertex AI",
-  "f61f0546cbaf51dc": "Google Cloud project ID",
+  "f61f0546cbaf51dc": "Google Cloud 프로젝트 ID",
   "68cfef0af18d2fa0": "Multi-region",
   "17ef45500c95e05b": "Vertex AI multi-region",
-  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
-  "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
+  "b062eff52359b00f": "Google Cloud 프로젝트 ID를 입력하세요(6–30자: 소문자, 숫자 또는 하이픈; 문자로 시작하고 문자 또는 숫자로 끝나야 합니다).",
+  "8ee3bf4fdc26f0cd": [
+    "gcloud Application Default Credentials를 ",
+    ["environment"],
+    "에서 사용합니다."
+  ],
   "4c5ece9751576cc4": [["company"], " API 키"],
   "0dc44541671c825b": [["company"], " API 키 참조"],
   "3bb51add3e84fb82": "API 키 입력",
@@ -20015,7 +20019,7 @@
   "668fb6a958fc31ba": "군말 제거",
   "0d6a19b554e8592c": "Apple Speech에서는 사용할 수 없습니다.",
   "a72926e04273ad08": "받아쓰기에서 “음”, “어” 같은 말을 뺍니다.",
-  "b9132e394b8c9b45": "Stream audio while recording for lower latency. Turn off to transcribe after stopping for highest accuracy.",
+  "b9132e394b8c9b45": "낮은 지연 시간을 위해 녹음 중 오디오를 스트리밍합니다. 최고 정확도로 전사하려면 끄세요.",
   "d1ea42d0cb13accf": "사전",
   "855880dd1df18bb9": "내 사전",
   "4aff6a945816a99f": "원하는 철자로 표기할 이름과 용어입니다. 이 기기에 저장됩니다.",
@@ -22595,11 +22599,21 @@
     " 소유자 설정을 따릅니다."
   ],
   "a21254b9f28477f8": [["repository"], "에 대한 ", ["label"], " 계정"],
-  "ee6b90e6f14ca6b5": ["기본값(", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "기본값(",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "기본값",
   "9074ac3bf0bf490a": [
     "이 로그인이 더 이상 로그인되어 있지 않아 ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "은(는) 기본 계정을 사용합니다."
   ],
   "4e1b110c75783939": "재정의 해제",

@@ -16164,7 +16164,7 @@
   "f61f0546cbaf51dc": "Google Cloud project ID",
   "68cfef0af18d2fa0": "Multi-region",
   "17ef45500c95e05b": "Vertex AI multi-region",
-  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
+  "b062eff52359b00f": "Enter a Google Cloud project ID (6–30 characters: lowercase letters, digits, or hyphens; must start with a letter and end with a letter or digit).",
   "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
   "4c5ece9751576cc4": [["company"], " API key"],
   "0dc44541671c825b": [["company"], " API key reference"],
@@ -23516,11 +23516,21 @@
     " owner in Source control settings."
   ],
   "a21254b9f28477f8": [["label"], " account for ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Default (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Default (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Default",
   "9074ac3bf0bf490a": [
     "This login is no longer signed in, so ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " uses the default account."
   ],
   "4e1b110c75783939": "Clear override",

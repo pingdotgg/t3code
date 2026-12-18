@@ -17562,11 +17562,15 @@
   "ebc0a2d2235b1fbd": "Google Gemini authentication",
   "e1a304bf7c2b8eb1": "API-ключ",
   "173abde648895f94": "Vertex AI",
-  "f61f0546cbaf51dc": "Google Cloud project ID",
+  "f61f0546cbaf51dc": "ID проекта Google Cloud",
   "68cfef0af18d2fa0": "Multi-region",
   "17ef45500c95e05b": "Vertex AI multi-region",
-  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
-  "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
+  "b062eff52359b00f": "Введите ID проекта Google Cloud (6–30 символов: строчные буквы, цифры или дефисы; должен начинаться с буквы и заканчиваться буквой или цифрой).",
+  "8ee3bf4fdc26f0cd": [
+    "Используются учетные данные приложения gcloud по умолчанию на ",
+    ["environment"],
+    "."
+  ],
   "4c5ece9751576cc4": ["API-ключ ", ["company"]],
   "0dc44541671c825b": ["Ссылка на API-ключ ", ["company"]],
   "3bb51add3e84fb82": "Введите API-ключ",
@@ -22421,7 +22425,7 @@
   "668fb6a958fc31ba": "Удалять слова-паразиты",
   "0d6a19b554e8592c": "Недоступно с Apple Speech.",
   "a72926e04273ad08": "Убирать «э-э» и «м-м» из расшифровки.",
-  "b9132e394b8c9b45": "Stream audio while recording for lower latency. Turn off to transcribe after stopping for highest accuracy.",
+  "b9132e394b8c9b45": "Передавайте аудио потоком во время записи, чтобы снизить задержку. Отключите, чтобы расшифровать после остановки с максимальной точностью.",
   "d1ea42d0cb13accf": "Словарь",
   "855880dd1df18bb9": "Ваш словарь",
   "4aff6a945816a99f": "Имена и термины, которые нужно писать по-вашему; хранятся на этом устройстве.",
@@ -25355,11 +25359,21 @@
     " в настройках контроля версий."
   ],
   "a21254b9f28477f8": ["Аккаунт ", ["label"], " для ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["По умолчанию (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "По умолчанию (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "По умолчанию",
   "9074ac3bf0bf490a": [
     "Этот вход больше не активен, поэтому ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " использует аккаунт по умолчанию."
   ],
   "4e1b110c75783939": "Сбросить переопределение",

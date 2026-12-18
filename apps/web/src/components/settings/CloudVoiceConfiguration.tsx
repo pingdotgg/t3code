@@ -334,7 +334,7 @@ export function CloudVoiceConfiguration({
           </div>
           {vertexProject.trim() && !credential ? (
             <p className="text-sm text-muted-foreground">
-              {gt`Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).`}
+              {gt`Enter a Google Cloud project ID (6–30 characters: lowercase letters, digits, or hyphens; must start with a letter and end with a letter or digit).`}
             </p>
           ) : (
             <p className="text-sm text-muted-foreground">

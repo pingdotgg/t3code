@@ -441,6 +441,10 @@ export const layer = Layer.effect(
     const scope = yield* Effect.scope;
     let vertexTokenCache: { readonly token: string; readonly expiresAt: number } | null = null;
     let vertexTokenInFlight: Deferred.Deferred<string, CloudSpeechError> | null = null;
+    // A token Vertex rejected must not linger in the cache until its TTL expires.
+    const evictVertexToken = (token: string) => {
+      if (vertexTokenCache?.token === token) vertexTokenCache = null;
+    };
     const fetchVertexAccessToken = Effect.fn("CloudSpeech.fetchVertexAccessToken")(function* (
       forceRefresh = false,
     ) {
@@ -1096,7 +1100,14 @@ export const layer = Layer.effect(
           });
         let response = yield* execute(buildRequest()).pipe(Effect.mapError(unavailable));
         if (vertex && vertexAuth?.fromCache && response.status === 401) {
-          const refreshed = yield* fetchVertexAccessToken(true);
+          evictVertexToken(vertexAuth.token);
+          const refreshExit = yield* Effect.exit(fetchVertexAccessToken(true));
+          if (Exit.isFailure(refreshExit)) {
+            // The upload was already attempted; keep the original rejection rather
+            // than reporting an unreadable key that claims no audio was sent.
+            return { rejected: response, reason: "rejected-key" } as const;
+          }
+          const refreshed = refreshExit.value;
           const currentAfterRefresh = (yield* credentials)[provider];
           if (!currentAfterRefresh || !sameCredential(source, currentAfterRefresh))
             return yield* new CloudSpeechError({
@@ -1335,6 +1346,7 @@ export const layer = Layer.effect(
           if (!isReady) {
             const authRejected =
               event.code === 1008 || /unauth|permission|api key|401|403/i.test(reasonText);
+            if (authRejected && vertexAuth?.fromCache) evictVertexToken(vertexAuth.token);
             failAll(authRejected ? "rejected-key" : "unavailable", new Error(reasonText));
             return;
           }
@@ -1434,20 +1446,22 @@ export const layer = Layer.effect(
               }
               finishing = true;
               sendLiveJson(socket, { realtimeInput: { activityEnd: {} } });
-              yield* Deferred.await(finalized).pipe(
-                Effect.timeoutOrElse({
-                  duration: "15 seconds",
-                  orElse: () =>
-                    Effect.fail(
-                      new CloudSpeechError({
-                        provider: "gemini",
-                        reason: "unavailable",
-                        cause: new Error("Timed out waiting for Gemini Live final transcript."),
-                      }),
-                    ),
-                }),
+              yield* Effect.ensuring(
+                Deferred.await(finalized).pipe(
+                  Effect.timeoutOrElse({
+                    duration: "15 seconds",
+                    orElse: () =>
+                      Effect.fail(
+                        new CloudSpeechError({
+                          provider: "gemini",
+                          reason: "unavailable",
+                          cause: new Error("Timed out waiting for Gemini Live final transcript."),
+                        }),
+                      ),
+                  }),
+                ),
+                Effect.sync(closeSocket),
               );
-              closeSocket();
               const corrected = applySpeechAliases(committed, options.speechCustomWords);
               return (
                 options.speechRemoveFillerWords && mode === "VERBATIM"

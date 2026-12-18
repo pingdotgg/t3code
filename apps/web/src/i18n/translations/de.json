@@ -16431,11 +16431,15 @@
   "ebc0a2d2235b1fbd": "Google Gemini authentication",
   "e1a304bf7c2b8eb1": "API-Schlüssel",
   "173abde648895f94": "Vertex AI",
-  "f61f0546cbaf51dc": "Google Cloud project ID",
+  "f61f0546cbaf51dc": "Google-Cloud-Projekt-ID",
   "68cfef0af18d2fa0": "Multi-region",
   "17ef45500c95e05b": "Vertex AI multi-region",
-  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
-  "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
+  "b062eff52359b00f": "Gib eine Google-Cloud-Projekt-ID ein (6–30 Zeichen: Kleinbuchstaben, Ziffern oder Bindestriche; muss mit einem Buchstaben beginnen und mit einem Buchstaben oder einer Ziffer enden).",
+  "8ee3bf4fdc26f0cd": [
+    "Verwendet gcloud Application Default Credentials auf ",
+    ["environment"],
+    "."
+  ],
   "4c5ece9751576cc4": [["company"], "-API-Schlüssel"],
   "0dc44541671c825b": ["Referenz auf ", ["company"], "-API-Schlüssel"],
   "3bb51add3e84fb82": "API-Schlüssel eingeben",
@@ -21135,7 +21139,7 @@
   "668fb6a958fc31ba": "Füllwörter entfernen",
   "0d6a19b554e8592c": "Mit Apple Speech nicht verfügbar.",
   "a72926e04273ad08": "„Äh“ und „ähm“ aus Transkripten entfernen.",
-  "b9132e394b8c9b45": "Stream audio while recording for lower latency. Turn off to transcribe after stopping for highest accuracy.",
+  "b9132e394b8c9b45": "Audio während der Aufnahme streamen für geringere Latenz. Ausschalten, um nach dem Stoppen mit höchster Genauigkeit zu transkribieren.",
   "d1ea42d0cb13accf": "Wörterbuch",
   "855880dd1df18bb9": "Dein Wörterbuch",
   "4aff6a945816a99f": "Namen und Begriffe in deiner Schreibweise, auf diesem Gerät gespeichert.",
@@ -23885,11 +23889,21 @@
     " in den Versionskontrolle-Einstellungen."
   ],
   "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " das Standardkonto."
   ],
   "4e1b110c75783939": "Überschreibung entfernen",

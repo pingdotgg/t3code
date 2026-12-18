@@ -1263,7 +1263,11 @@ export function CloudVoiceScreen() {
 
   const keyFooter = vertexMode
     ? vertexProject.trim() && !credential
-      ? m(msg("Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens)."))
+      ? m(
+          msg(
+            "Enter a Google Cloud project ID (6–30 characters: lowercase letters, digits, or hyphens; must start with a letter and end with a letter or digit).",
+          ),
+        )
       : m(msg`Uses gcloud Application Default Credentials on ${{ environment: envLabel }}.`)
     : draft && !credential
       ? (source?.invalidReferenceMessage ?? m(msg("Enter a valid API key.")))

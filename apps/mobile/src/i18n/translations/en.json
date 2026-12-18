@@ -3218,7 +3218,7 @@
   "dd2d80a21f7be086": ["Use ", ["provider"], " for dictation?"],
   "e5f06e14a8030fcd": [["disclosure"], " Select This device to stop sharing."],
   "357ace21164fa023": ["Use ", ["provider"]],
-  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
+  "b062eff52359b00f": "Enter a Google Cloud project ID (6–30 characters: lowercase letters, digits, or hyphens; must start with a letter and end with a letter or digit).",
   "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
   "a23cffd25d5f1c06": "Enter a valid API key.",
   "e1c627a9c7f04ca6": "Uses the API key saved on this environment. The model choice applies only to this device.",

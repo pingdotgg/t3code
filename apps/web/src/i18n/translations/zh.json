@@ -15171,11 +15171,11 @@
   "ebc0a2d2235b1fbd": "Google Gemini authentication",
   "e1a304bf7c2b8eb1": "API 密钥",
   "173abde648895f94": "Vertex AI",
-  "f61f0546cbaf51dc": "Google Cloud project ID",
+  "f61f0546cbaf51dc": "Google Cloud 项目 ID",
   "68cfef0af18d2fa0": "Multi-region",
   "17ef45500c95e05b": "Vertex AI multi-region",
-  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
-  "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
+  "b062eff52359b00f": "输入 Google Cloud 项目 ID（6–30 个字符：小写字母、数字或连字符；必须以字母开头，以字母或数字结尾）。",
+  "8ee3bf4fdc26f0cd": ["在 ", ["environment"], " 上使用 gcloud 应用默认凭据。"],
   "4c5ece9751576cc4": [["company"], " API 密钥"],
   "0dc44541671c825b": [["company"], " API 密钥引用"],
   "3bb51add3e84fb82": "输入 API 密钥",
@@ -19675,7 +19675,7 @@
   "668fb6a958fc31ba": "移除语气词",
   "0d6a19b554e8592c": "Apple Speech 不支持此功能。",
   "a72926e04273ad08": "从转写文本中移除“嗯”“呃”等语气词。",
-  "b9132e394b8c9b45": "Stream audio while recording for lower latency. Turn off to transcribe after stopping for highest accuracy.",
+  "b9132e394b8c9b45": "录制时流式传输音频以降低延迟。关闭后可在停止后以最高精度进行转录。",
   "d1ea42d0cb13accf": "词典",
   "855880dd1df18bb9": "你的词典",
   "4aff6a945816a99f": "按你的习惯拼写姓名和术语，保存在此设备上。",
@@ -22216,9 +22216,23 @@
     " 所有者的设置。"
   ],
   "a21254b9f28477f8": [["repository"], " 使用的 ", ["label"], " 账户"],
-  "ee6b90e6f14ca6b5": ["默认（", { "t": "RedactedLogin", "i": 1 }, "）"],
+  "ee6b90e6f14ca6b5": [
+    "默认（",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    "）"
+  ],
   "affaa9baf4210546": "默认",
-  "9074ac3bf0bf490a": ["此登录账户已不再登录，因此 ", { "i": 1, "v": "v" }, " 使用默认账户。"],
+  "9074ac3bf0bf490a": [
+    "此登录账户已不再登录，因此 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 使用默认账户。"
+  ],
   "4e1b110c75783939": "清除覆盖",
   "8c55d525001ecbb6": "仓库所有者",
   "4e15e440ba9dc3f5": "仓库",

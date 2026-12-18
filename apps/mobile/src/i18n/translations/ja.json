@@ -3154,8 +3154,12 @@
   "dd2d80a21f7be086": ["音声入力に ", ["provider"], " を使用しますか？"],
   "e5f06e14a8030fcd": [["disclosure"], " 共有を停止するには「このデバイス」を選択してください。"],
   "357ace21164fa023": [["provider"], " を使用"],
-  "01da46dc8b296f3e": "Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).",
-  "8ee3bf4fdc26f0cd": ["Uses gcloud Application Default Credentials on ", ["environment"], "."],
+  "b062eff52359b00f": "Google Cloud プロジェクト ID を入力してください（6～30 文字：小文字、数字、ハイフン。英字で始まり、英数字で終わる必要があります）。",
+  "8ee3bf4fdc26f0cd": [
+    "gcloud Application Default Credentials を ",
+    ["environment"],
+    " で使用します。"
+  ],
   "a23cffd25d5f1c06": "有効な API キーを入力してください。",
   "e1c627a9c7f04ca6": "この環境に保存されている API キーを使用します。モデルの選択はこのデバイスにのみ適用されます。",
   "5b2c6347bde9c5e5": [
@@ -11460,7 +11464,7 @@
   "9c239cd8bbce4799": "アカウント名",
   "58e26374ba52ebca": [["provider"], " の設定フォルダー"],
   "2ba0f280f63fb82d": [["provider"], " のモデルを検索"],
-  "f61f0546cbaf51dc": "Google Cloud project ID",
+  "f61f0546cbaf51dc": "Google Cloud プロジェクト ID",
   "37f9b68c26ad0411": [["provider"], " の API キーの参照"],
   "3f8f50ccfe32de0f": "保存済みのキー · 置き換えるには新しいキーを入力",
   "b42f1e77c4462130": "音声入力にこのキーを使っている全員がアクセスできなくなります。",

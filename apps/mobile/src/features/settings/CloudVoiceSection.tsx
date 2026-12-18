@@ -379,7 +379,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     };
     const keyFooter = vertexMode
       ? vertexProject.trim() && !credential
-        ? gt`Enter a Google Cloud project ID (6–30 lowercase letters, digits, or hyphens).`
+        ? gt`Enter a Google Cloud project ID (6–30 characters: lowercase letters, digits, or hyphens; must start with a letter and end with a letter or digit).`
         : gt`Uses gcloud Application Default Credentials on ${{ environment: environment.label }}.`
       : draft && !credential
         ? (source?.invalidReferenceMessage ?? gt`Enter a valid API key.`)
