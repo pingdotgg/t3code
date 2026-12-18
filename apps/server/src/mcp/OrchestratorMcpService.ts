@@ -2371,8 +2371,8 @@ const make = Effect.gen(function* () {
         model: task.model,
       };
     const startHold =
-      status === "starting" && launches !== undefined && childRun?.activeAttemptId != null
-        ? yield* launches.startHold(childRun.activeAttemptId)
+      status === "starting" && launches !== undefined && executionRun?.activeAttemptId != null
+        ? yield* launches.startHold(executionRun.activeAttemptId)
         : undefined;
     const result = {
       taskId: task.id,

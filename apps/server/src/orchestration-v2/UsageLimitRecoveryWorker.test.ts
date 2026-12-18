@@ -532,6 +532,10 @@ describe("limitRecoveryCommand arming", () => {
                 ["Review the change", "Continue where you left off."],
               );
             } else {
+              assert.deepEqual((yield* service.taskStatus(scope, waiting.id)).startHeld, {
+                until: resetAt,
+                reason: "usage_limit",
+              });
               yield* TestClock.adjust("59 seconds");
               yield* orchestrator.dispatch(sibling);
               assert.deepEqual(
