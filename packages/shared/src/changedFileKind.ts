@@ -85,7 +85,8 @@ const TEST_DIRS = new Set([
   "tests",
 ]);
 
-const DOCS_NAME = /\.(md|mdx|markdown|rst|adoc|txt)$/i;
+const DOCS_NAME =
+  /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|\.(md|mdx|markdown|rst|adoc|txt)$/i;
 // Plain-text files that tools read as config or input, not prose.
 const NOT_DOCS_NAME =
   /^(requirements.*|(dev|test)-requirements|constraints.*|CMakeLists|robots|llms)\.txt$/i;

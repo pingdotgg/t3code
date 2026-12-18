@@ -56,6 +56,12 @@ describe("classifyChangedFile", () => {
     ["src/latest_tests_helper.rs", "code"],
     ["README.md", "docs"],
     ["tests/README.md", "tests"],
+    ["README", "docs"],
+    ["packages/example/CHANGELOG", "docs"],
+    ["LICENCE", "docs"],
+    ["__fixtures__/README", "mocks"],
+    ["src/License.ts", "code"],
+    ["bin/readme-tool", "code"],
   ] as const)("%s is %s", (path, kind) => {
     expect(classifyChangedFile(path)).toBe(kind);
   });
