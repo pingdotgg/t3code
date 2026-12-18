@@ -196,40 +196,16 @@ export async function startSideChat(
   const { environmentId } = input.source;
   const readShell = (threadId: ThreadId) =>
     appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
-  const reused = reuseUnconfirmed ? unconfirmedForks.readReusable(input.source, readShell) : null;
+  const reusable = reuseUnconfirmed ? unconfirmedForks.readReusable(input.source, readShell) : null;
+  if (reusable?._tag === "open") {
+    return { _tag: "Started", ref: { environmentId, threadId: reusable.targetThreadId } };
+  }
+  const reused = reusable?.fork ?? null;
   const { targetThreadId, commandId } = reused ?? {
     targetThreadId: ThreadId.make(randomUUID()),
     commandId: CommandId.make(randomUUID()),
   };
-  // Stored before sending so an app restart while the fork is in flight still resends it.
-  unconfirmedForks.write(input.source, { targetThreadId, commandId });
-  const fork = await runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.forkSideChat,
-    {
-      environmentId,
-      input: {
-        commandId,
-        sourceThreadId: input.source.threadId,
-        targetThreadId,
-        title: mNow(msg("Side chat")),
-        creationSource: "mobile",
-      },
-    },
-    { reportFailure: false },
-  );
-  const outcomeUnknown =
-    fork._tag === "Failure" &&
-    (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
-  if (!outcomeUnknown) unconfirmedForks.write(input.source, null);
-  if (fork._tag === "Failure") {
-    return {
-      _tag: "Failed",
-      message: isAtomCommandInterrupted(fork)
-        ? null
-        : failureMessage(fork, mNow(msg("Could not start a side chat."))),
-    };
-  }
+  const pendingTurn = reused?.turn;
   const targetRef = { environmentId, threadId: targetThreadId };
   // Drops the empty side chat a failed start leaves behind; one that got its message stays.
   const discard = () =>
@@ -239,7 +215,45 @@ export async function startSideChat(
       { environmentId, input: { threadId: targetThreadId, onlyIfUnused: true } },
       { reportFailure: false },
     );
+  if (pendingTurn === undefined) {
+    // Stored before sending so an app restart while the fork is in flight still resends it.
+    unconfirmedForks.write(input.source, { targetThreadId, commandId });
+    const fork = await runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.forkSideChat,
+      {
+        environmentId,
+        input: {
+          commandId,
+          sourceThreadId: input.source.threadId,
+          targetThreadId,
+          title: mNow(msg("Side chat")),
+          creationSource: "mobile",
+        },
+      },
+      { reportFailure: false },
+    );
+    const outcomeUnknown =
+      fork._tag === "Failure" &&
+      (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
+    if (!outcomeUnknown) unconfirmedForks.write(input.source, null);
+    if (fork._tag === "Failure") {
+      return {
+        _tag: "Failed",
+        message: isAtomCommandInterrupted(fork)
+          ? null
+          : failureMessage(fork, mNow(msg("Could not start a side chat."))),
+      };
+    }
+  }
   if (!(await waitForThreadShell(targetRef))) {
+    // A side chat with an unconfirmed turn may already be running; keep it for retry.
+    if (pendingTurn !== undefined) {
+      return {
+        _tag: "Failed",
+        message: mNow(msg("The side chat was created, but it did not reach this device.")),
+      };
+    }
     discard();
     // The resent fork's side chat was deleted since; start a new one instead.
     if (reused !== null) return startSideChat(input, false);
@@ -250,14 +264,18 @@ export async function startSideChat(
   }
   const sideChat = readShell(targetThreadId);
   if (sideChat === null) {
-    discard();
+    if (pendingTurn === undefined) discard();
     return { _tag: "Failed", message: mNow(msg("The side chat is no longer available.")) };
   }
-  // A reused side chat not yet loaded at the retry may turn out to have its own run.
   if (reused !== null && sideChatHasStarted(sideChat)) {
+    if (pendingTurn !== undefined) {
+      unconfirmedForks.write(input.source, null);
+      return { _tag: "Started", ref: targetRef };
+    }
+    // A reused side chat not yet loaded at the retry may turn out to have its own run.
     return startSideChat(input, false);
   }
-  if (input.runtimeMode !== sideChat.runtimeMode) {
+  if (pendingTurn === undefined && input.runtimeMode !== sideChat.runtimeMode) {
     const mode = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.setRuntimeMode,
@@ -279,15 +297,22 @@ export async function startSideChat(
       };
     }
   }
+  const turnIdentity = pendingTurn ?? {
+    commandId: CommandId.make(randomUUID()),
+    messageId: MessageId.make(randomUUID()),
+  };
+  // Stored before sending so a lost reply or restart reuses this turn instead of forking again.
+  unconfirmedForks.write(input.source, { targetThreadId, commandId, turn: turnIdentity });
   const turn = await runAtomCommand(
     appAtomRegistry,
     threadEnvironment.startTurn,
     {
       environmentId,
       input: {
+        commandId: turnIdentity.commandId,
         threadId: targetThreadId,
         message: {
-          messageId: MessageId.make(randomUUID()),
+          messageId: turnIdentity.messageId,
           role: "user",
           text: input.prompt,
           attachments: input.attachments,
@@ -310,12 +335,26 @@ export async function startSideChat(
     { reportFailure: false },
   );
   if (turn._tag === "Failure") {
+    const turnOutcomeUnknown = isAtomCommandOutcomeUnknown(turn) || isAtomCommandInterrupted(turn);
+    if (turnOutcomeUnknown) {
+      const latestShell = readShell(targetThreadId);
+      if (latestShell !== null && sideChatHasStarted(latestShell)) {
+        unconfirmedForks.write(input.source, null);
+        return { _tag: "Started", ref: targetRef };
+      }
+      return {
+        _tag: "Failed",
+        message: failureMessage(turn, mNow(msg("Could not send the side chat message."))),
+      };
+    }
+    unconfirmedForks.write(input.source, null);
     discard();
     return {
       _tag: "Failed",
       message: failureMessage(turn, mNow(msg("Could not send the side chat message."))),
     };
   }
+  unconfirmedForks.write(input.source, null);
   return { _tag: "Started", ref: targetRef };
 }
 
