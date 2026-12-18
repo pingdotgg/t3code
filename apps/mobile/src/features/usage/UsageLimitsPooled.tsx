@@ -572,7 +572,11 @@ function CheckViaAcp({ request }: { readonly request: NonNullable<LimitNotice["c
         <Text className="text-sm font-t3-medium text-warning-foreground">{retry.after}</Text>
       ) : null}
       {feedback ? (
-        <Text accessibilityRole="alert" className="text-sm text-warning-foreground">
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          className="text-sm text-warning-foreground"
+        >
           {feedback}
         </Text>
       ) : null}
