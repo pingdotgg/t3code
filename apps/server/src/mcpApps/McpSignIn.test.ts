@@ -24,6 +24,8 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
@@ -229,6 +231,8 @@ const withHarness = <A, E>(
     readonly noReconnect?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
+    /** T3's first start waits for release, then fails as one a retry replaced does. */
+    readonly heldFirstStart?: { readonly arrived: () => void; readonly release: Promise<void> };
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
@@ -241,6 +245,7 @@ const withHarness = <A, E>(
   }) => Effect.Effect<A, E>,
 ) => {
   let releasedCount = 0;
+  let held = options.heldFirstStart;
   let holdsToken = options.routed === true;
   const calls = {
     t3Completed: [] as Array<string>,
@@ -294,8 +299,23 @@ const withHarness = <A, E>(
   const layerOAuth = Layer.succeed(
     McpClientOAuth.McpClientOAuth,
     McpClientOAuth.McpClientOAuth.of({
-      start: (server) =>
-        options.t3CantSignIn || options.untrusted
+      start: (server) => {
+        if (held !== undefined) {
+          const { arrived, release } = held;
+          held = undefined;
+          arrived();
+          return Effect.promise(() => release).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new McpClientOAuth.McpClientOAuthError({
+                  server: server.name,
+                  detail: "Start the sign-in to logs again.",
+                }),
+              ),
+            ),
+          );
+        }
+        return options.t3CantSignIn || options.untrusted
           ? Effect.fail(
               new McpClientOAuth.McpClientOAuthError({
                 server: server.name,
@@ -305,7 +325,8 @@ const withHarness = <A, E>(
                 ...(options.untrusted ? { untrusted: true } : {}),
               }),
             )
-          : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
+          : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" });
+      },
       complete: (_server, callbackUrl) =>
         Effect.sync(() => {
           holdsToken = true;
@@ -449,6 +470,26 @@ it.effect("never falls back to the agent when T3 refused to trust the sign-in se
     }),
   ),
 );
+
+it.effect("keeps a retry's sign-in with T3 when the start it replaced fails late", () => {
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  return withHarness(
+    { enabled: true, heldFirstStart: { arrived: arrived.resolve, release: release.promise } },
+    ({ service, calls }) =>
+      Effect.gen(function* () {
+        const first = yield* service.start(input).pipe(Effect.forkChild);
+        yield* Effect.promise(() => arrived.promise);
+        const retry = yield* service.start(input);
+        assert.strictEqual(retry.authorizationUrl, "https://logs.example/authorize");
+        release.resolve();
+        assert.isTrue(Exit.isFailure(yield* Fiber.await(first)));
+        yield* service.complete({ ...input, callbackUrl });
+        assert.deepStrictEqual(calls.native, []);
+        assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+      }),
+  );
+});
 
 it.effect("checks the server against current settings, and spares a session already routed", () =>
   Effect.gen(function* () {
