@@ -236,7 +236,7 @@ function setup() {
       ]),
     ),
     providersByEnvironment: new Map([a, b].map((id) => [id, [provider]])),
-    loadBalancingSettings: { loadBalancingWeights: {} },
+    loadBalancingSettings: { loadBalancingWeights: {}, loadBalancingSlotScope: "all" },
     referencedThreadContexts: [],
     activeProviderInstanceId: provider.instanceId,
     selectedProvider: provider.driver,

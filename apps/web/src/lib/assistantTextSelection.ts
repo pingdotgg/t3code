@@ -133,10 +133,17 @@ function selectedTextBoundary(range: Range, node: Node, last: boolean): Text | n
   return null;
 }
 
+type CapturedTextSelectionSourceKind = "assistant" | "user" | "error";
+
 export function captureAssistantTextSelection(
   viewport: HTMLElement,
   selection: Selection | null,
-): { source: HTMLElement; selector: AssistantTextSelector; range: Range } | null {
+): {
+  source: HTMLElement;
+  selector: AssistantTextSelector;
+  range: Range;
+  sourceKind: CapturedTextSelectionSourceKind;
+} | null {
   if (selection === null || selection.isCollapsed || selection.rangeCount !== 1) return null;
   const range = selection.getRangeAt(0).cloneRange();
   const first = selectedTextBoundary(range, range.commonAncestorContainer, false);
@@ -169,7 +176,14 @@ export function captureAssistantTextSelection(
   }
   if (rawStart === null) return null;
   const selector = createAssistantTextSelector(stream.text, rawStart, rawEnd);
-  return selector === null ? null : { source, selector, range };
+  if (selector === null) return null;
+  const kind = source.dataset?.assistantCitationSourceKind;
+  return {
+    source,
+    selector,
+    range,
+    sourceKind: kind === "user" || kind === "error" ? kind : "assistant",
+  };
 }
 
 /** How much of a response a reply carries: enough to recognise it, not to resend it. */

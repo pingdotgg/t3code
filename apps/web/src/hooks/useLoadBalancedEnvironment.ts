@@ -1,8 +1,12 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import {
+  chooseLoadBalancedEnvironment,
+  planLoadBalancedSlots,
+} from "@t3tools/client-runtime/load-balancing";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { AgentSlotScope, EnvironmentId, HostResourcesSnapshot } from "@t3tools/contracts";
+import { DEFAULT_AGENT_SLOT_SETTINGS } from "@t3tools/contracts";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { useContext } from "react";
 
 import { serverEnvironment } from "../state/server";
@@ -41,10 +45,65 @@ const hostResourcesAtom = Atom.family((environmentIdsKey: string) =>
   }),
 );
 
+/**
+ * The arsenal and queue length are server settings, so they must be written before the work is
+ * dispatched. Only changed values are sent; a client that never sends writes nothing.
+ */
+async function applySlotPlan(
+  registry: AtomRegistry.AtomRegistry,
+  candidates: ReadonlyArray<{
+    environmentId: EnvironmentId;
+    resources: HostResourcesSnapshot | null;
+    receivedAt: number;
+    weight: number;
+    alwaysOn?: boolean | undefined;
+  }>,
+  scope: AgentSlotScope,
+): Promise<void> {
+  const plan = planLoadBalancedSlots(candidates, Date.now());
+  await Promise.all(
+    plan.map(async (entry) => {
+      const environmentId = entry.environmentId as EnvironmentId;
+      const current = registry.get(serverEnvironment.configValueAtom(environmentId))?.settings
+        .agentSlots;
+      if (
+        current?.enabled === true &&
+        current.scope === scope &&
+        current.slots === entry.slots &&
+        current.queueLength === entry.queueLength
+      ) {
+        return;
+      }
+      await runAtomCommand(
+        registry,
+        serverEnvironment.updateSettings,
+        {
+          environmentId,
+          input: {
+            patch: {
+              agentSlots: {
+                ...(current ?? DEFAULT_AGENT_SLOT_SETTINGS),
+                enabled: true,
+                scope,
+                slots: entry.slots,
+                queueLength: entry.queueLength,
+                staleRunMinutes:
+                  current?.staleRunMinutes ?? DEFAULT_AGENT_SLOT_SETTINGS.staleRunMinutes,
+              },
+            },
+          },
+        },
+        { reportFailure: false },
+      );
+    }),
+  );
+}
+
 /** Only mounted for unresolved automatic drafts, so idle clients do not poll hosts. */
 export function useLoadBalancedEnvironment(
   environmentIds: readonly EnvironmentId[],
   weights: Readonly<Record<string, number>>,
+  slotScope: AgentSlotScope = "all",
 ) {
   const registry = useContext(RegistryContext);
   const refresh = (ids: readonly EnvironmentId[]) => {
@@ -70,6 +129,7 @@ export function useLoadBalancedEnvironment(
         };
       }),
     );
+    await applySlotPlan(registry, candidates, slotScope);
     return chooseLoadBalancedEnvironment(candidates, Date.now()) as EnvironmentId | null;
   };
   const { evaluatedAt, resources } = useAtomValue(hostResourcesAtom(environmentIds.join("\n")));

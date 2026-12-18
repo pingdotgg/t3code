@@ -21,6 +21,11 @@ const preferences = [
   { value: 0, label: msg("Manual only") },
 ] as const;
 
+const scopeItems = [
+  { value: "all", label: msg("All runs") },
+  { value: "subagents", label: msg("Subagents only") },
+] as const;
+
 const summaryLabels = {
   100: ({ environment }: { environment: string }) => msg`${{ environment }} prefer`,
   25: ({ environment }: { environment: string }) => msg`${{ environment }} less often`,
@@ -58,6 +63,7 @@ export function LoadBalancingSettings({
   const settings = useClientSettings((current) => ({
     loadBalancingEnabled: current.loadBalancingEnabled,
     loadBalancingWeights: current.loadBalancingWeights,
+    loadBalancingSlotScope: current.loadBalancingSlotScope,
   }));
   const settingsHydrated = useClientSettingsHydrated();
   const gt = useGT();
@@ -91,6 +97,37 @@ export function LoadBalancingSettings({
           weighted by each machine's preference.
         </T>
       </p>
+      <div className="flex items-center justify-between gap-3 px-3 py-2.5 sm:px-4">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">{gt`Slot scope`}</p>
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Which runs wait for a slot on each machine. Subagents only keeps your own turns
+              running.
+            </T>
+          </p>
+        </div>
+        <Select
+          items={scopeItems.map((entry) => ({ ...entry, label: m(entry.label) }))}
+          value={settings.loadBalancingSlotScope}
+          disabled={!settingsHydrated || !settings.loadBalancingEnabled}
+          onValueChange={(value) => {
+            if (value === null) return;
+            updateClientSettings({ loadBalancingSlotScope: value });
+          }}
+        >
+          <SelectTrigger size="xs" className="w-32" aria-label={gt`Slot scope`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {scopeItems.map(({ value, label }) => (
+              <SelectItem key={value} value={value}>
+                {m(label)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </div>
       {environments.map((environment) => (
         <EnvironmentRow
           key={environment.environmentId}

@@ -143,7 +143,13 @@ export function AssistantCitationEmbed({
       citation={citation}
       copyMarkdown={serializeAssistantCitation(citation)}
       cardCopyMarkdown={serializeAssistantCitation(quoted)}
-      label={gt`Go to quoted response: ${{ label: assistantCitationLabel(quoted) }}`}
+      label={
+        citation.sourceKind === "user"
+          ? gt`Go to quoted user text: ${{ label: assistantCitationLabel(quoted) }}`
+          : citation.sourceKind === "error"
+            ? gt`Go to quoted error text: ${{ label: assistantCitationLabel(quoted) }}`
+            : gt`Go to quoted response: ${{ label: assistantCitationLabel(quoted) }}`
+      }
       comment={comment}
       leading={leading}
       trailing={trailing}
@@ -299,7 +305,13 @@ export function AssistantCitationChip({
     <Link
       {...sourceLinkProps}
       className="inline-flex min-w-0 items-center gap-[0.2em] self-baseline text-inherit no-underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current rounded-sm"
-      aria-label={gt`View cited assistant text: ${{ label }}`}
+      aria-label={
+        citation.sourceKind === "user"
+          ? gt`View cited user text: ${{ label }}`
+          : citation.sourceKind === "error"
+            ? gt`View cited error text: ${{ label }}`
+            : gt`View cited assistant text: ${{ label }}`
+      }
     >
       <QuoteIcon aria-hidden="true" />
       <ContextChipLabel className="max-w-[16em]" dir={textDirection(label)}>

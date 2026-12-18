@@ -52,6 +52,7 @@ import {
   LinkIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
+import { AssistantCitationSource } from "./AssistantCitationSource";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
@@ -468,7 +469,13 @@ function AutomationMessageRow({
               className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
               data-thread-find-text="true"
             >
-              <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
+              <UserMessageBody
+                text={text}
+                skills={ctx.skills}
+                markdownCwd={ctx.markdownCwd}
+                messageId={row.message.id}
+                itemKey={row.id}
+              />
             </div>
           </div>
         ) : null}
@@ -1296,6 +1303,8 @@ function UserTimelineRow({
                     skills={ctx.skills}
                     markdownCwd={ctx.markdownCwd}
                     collapsible={!folded}
+                    messageId={row.message.id}
+                    itemKey={row.id}
                   />
                 </div>
               )}
@@ -1406,6 +1415,8 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   skills: ReadonlyArray<ServerProviderSkill>;
   markdownCwd: string | undefined;
   collapsible?: boolean;
+  messageId?: MessageId;
+  itemKey?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
   const revealForFind = () => setExpanded(true);
@@ -1447,6 +1458,8 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
               renderContextReference={props.renderContextReference}
               skills={props.skills}
               markdownCwd={props.markdownCwd}
+              {...(props.messageId ? { messageId: props.messageId } : {})}
+              {...(props.itemKey ? { itemKey: props.itemKey } : {})}
             />
             {props.quotes.map(({ record, start }) => (
               <div key={start} className="min-w-0">
@@ -1484,12 +1497,14 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   renderContextReference?: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ServerProviderSkill>;
   markdownCwd: string | undefined;
+  messageId?: MessageId;
+  itemKey?: string;
 }) {
   const ctx = use(TimelineRowCtx);
   if (props.text.length === 0) {
     return null;
   }
-  return (
+  const body = (
     <ChatMarkdown
       text={props.text}
       cwd={props.markdownCwd}
@@ -1502,5 +1517,18 @@ const UserMessageBody = memo(function UserMessageBody(props: {
       renderContextReference={props.renderContextReference}
       headingLevelOffset={MESSAGE_HEADING_LEVEL}
     />
+  );
+  if (!props.messageId || !props.itemKey) return body;
+  return (
+    <AssistantCitationSource
+      messageId={props.messageId}
+      sourceKind="user"
+      {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+      itemKey={props.itemKey}
+      request={ctx.citationRequest}
+      listRef={ctx.listRef}
+    >
+      {body}
+    </AssistantCitationSource>
   );
 });
