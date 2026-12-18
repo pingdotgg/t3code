@@ -714,12 +714,14 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "desktop-control",
-    title: msg("Desktop control"),
+    title: msg("Tandem"),
     to: "/settings/labs",
     scope: "environment",
     desktopControlOnly: true,
     searchTerms: [
-      msg("computer use screen mouse keyboard click type agents control mac desktop screenshot"),
+      msg(
+        "tandem desktop control computer use screen mouse keyboard click type agents mac pill screenshot",
+      ),
     ],
   },
   {

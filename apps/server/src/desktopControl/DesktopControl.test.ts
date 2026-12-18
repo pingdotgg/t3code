@@ -224,11 +224,11 @@ describe("DesktopControl", () => {
           expect(interrupted).toEqual([
             {
               threadId: "thread-a",
-              reason: "The user pressed Escape twice, which stops desktop control",
+              reason: "The user pressed Escape twice, which stops Tandem",
             },
           ]);
           const refused = yield* Effect.flip(desktop.act({ commands: "click 2 2" }, thread));
-          expect(refused.message).toContain("stopped desktop control for this turn");
+          expect(refused.message).toContain("stopped Tandem for this turn");
           expect(sent).toHaveLength(1);
 
           shell.run = RunId.make("run-2");
@@ -261,7 +261,7 @@ describe("DesktopControl", () => {
         yield* Effect.gen(function* () {
           const desktop = yield* DesktopControl.DesktopControl;
           const steering = yield* desktop.act({ commands: "click 1 1\nclick 2 2" }, thread);
-          expect(steering.stopped).toContain("new request from the TruHub pill");
+          expect(steering.stopped).toContain("new request from the Tandem pill");
           expect(steering.results.map((r) => r.status)).toEqual(["done", "skipped"]);
 
           yield* ask("use the blue one");
@@ -293,6 +293,9 @@ describe("DesktopControl", () => {
           // The session's answer shows under the pill as it streams; other threads' don't.
           const answer = (threadId: string, text: string) =>
             Queue.offer(answers, { threadId: ThreadId.make(threadId), text });
+          yield* answer("thread-new", "Done.");
+          yield* TestClock.adjust("200 millis");
+          expect(replies).toEqual([]);
           yield* answer("thread-a", "Not the pill's thread.");
           yield* answer("thread-new", "Lunch is");
           yield* answer("thread-new", "Lunch is on **Friday** at `12:00`.");

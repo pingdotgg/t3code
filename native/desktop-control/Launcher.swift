@@ -338,7 +338,7 @@ final class Launcher: NSObject, NSTextFieldDelegate {
     stop.toolTip = "Stop agent (⌃⌥⎋ or ⎋⎋)"
     close.style = .bare
     close.action = { [weak self] in self?.dismiss() }
-    close.toolTip = "Hide TruHub (⌃ then ⇧⇧)"
+    close.toolTip = "Hide Tandem (⌃ then ⇧⇧)"
     for view in [mark, badge, label, divider, meter, field, mic, send, stop, close] as [NSView] {
       background.addSubview(view)
     }
@@ -563,7 +563,7 @@ final class Launcher: NSObject, NSTextFieldDelegate {
       if prefix > 0 { cursor += 1 + 8 }
       field.isHidden = false
       let placeholder =
-        listening ? "Listening…" : working ? "Type to steer…" : done ? "Ask next…" : "Tell TruHub what to do…"
+        listening ? "Listening…" : working ? "Type to steer…" : done ? "Ask next…" : "Tell Tandem what to do…"
       if field.placeholderString != placeholder {
         field.placeholderAttributedString = NSAttributedString(
           string: placeholder,

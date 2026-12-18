@@ -616,7 +616,7 @@ function DesktopControlRow() {
             onCheckedChange={(checked) =>
               updateSettings({ enableDesktopControl: Boolean(checked) })
             }
-            aria-label={gt`Desktop control`}
+            aria-label={gt`Tandem`}
           />
         }
       />

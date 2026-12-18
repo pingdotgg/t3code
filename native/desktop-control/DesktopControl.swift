@@ -748,12 +748,13 @@ final class CursorView: NSView {
   private var lastPulse: TimeInterval = 0
   private(set) var typing = false
   private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+  // AppKit sets the layer's isGeometryFlipped from this, overriding one set by hand.
+  override var isFlipped: Bool { true }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
     layer = CALayer()
     wantsLayer = true
-    layer?.isGeometryFlipped = true
     let hot = Self.hotspot
 
     for (index, echo) in echoes.enumerated() {
@@ -1146,12 +1147,12 @@ final class MenuBar: NSObject, NSMenuDelegate {
       }()
     item.button?.image = icon
     item.button?.title = count == 0 ? "" : count == 1 ? " 1 mark" : " \(count) marks"
-    item.button?.toolTip = "TruHub desktop control"
+    item.button?.toolTip = "Tandem"
   }
 
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
-    let ask = NSMenuItem(title: "Ask TruHub…  ⌃ then ⇧⇧", action: #selector(askTruHub), keyEquivalent: "")
+    let ask = NSMenuItem(title: "Ask Tandem…  ⌃ then ⇧⇧", action: #selector(askTruHub), keyEquivalent: "")
     ask.target = self
     menu.addItem(ask)
     menu.addItem(.separator())

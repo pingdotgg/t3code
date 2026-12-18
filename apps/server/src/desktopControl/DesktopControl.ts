@@ -240,7 +240,7 @@ export class Turns extends Context.Service<
 
 // The agent sees only the text, so it says where the request came from and what to reach for.
 const fromPill = (text: string) =>
-  `[Said or typed in the TruHub pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act; your reply is shown under the pill, so keep it short and plain.]\n\n${text}`;
+  `[Said or typed in the Tandem pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act. Your reply is shown under the pill: when you did what I asked, reply only "Done." and don't describe it. Answer in a sentence or two only when I asked a question or you need something from me.]\n\n${text}`;
 
 const makeTurns = Effect.fn("Turns.make")(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -325,6 +325,8 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           modelSelection,
           runtimeMode: model?.runtimeMode ?? "full-access",
           interactionMode: "default",
+          // Kept together in the sidebar, apart from the user's own threads.
+          group: { id: "tandem", name: "Tandem" },
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId: MessageId.make(`desktop-pill:${id}`),
@@ -437,7 +439,7 @@ const STOPPED: Readonly<Record<StopReason, string>> = {
 
 /** A pill request stopped the batch; it is the thread's next message. */
 const STEERED =
-  "The user sent you a new request from the TruHub pill, which stopped these actions. It's the next message in this thread: read it and follow it.";
+  "The user sent you a new request from the Tandem pill, which stopped these actions. It's the next message in this thread: read it and follow it.";
 
 /** The pill's last word for a run that ended. */
 const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
@@ -450,6 +452,8 @@ const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
 /** Restart a helper that ended on its own after this long. */
 const HELPER_RESTART = Duration.seconds(1);
 const ANSWER_BATCH = Duration.millis(120);
+const QUIET_REPLY_WORDS = 3;
+const wordCount = (text: string) => text.split(/\s+/).filter((word) => word !== "").length;
 
 /** An answer as the pill shows it: plain text, without Markdown's marks. */
 const plainAnswer = (markdown: string) =>
@@ -488,7 +492,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const current = yield* turns.current(threadId);
     if (current === null) return;
     yield* Ref.update(stopped, (map) => new Map(map).set(threadId, current.run));
-    yield* turns.interrupt(threadId, `${STOPPED[reason]}, which stops desktop control`);
+    yield* turns.interrupt(threadId, `${STOPPED[reason]}, which stops Tandem`);
   });
   yield* helper.stops.pipe(Stream.runForEach(onStop), Effect.forkScoped);
 
@@ -545,7 +549,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Stream.runForEach((batch) =>
       Effect.gen(function* () {
         const text = plainAnswer(batch.at(-1)?.text ?? "");
-        if (text === "" || (yield* Ref.getAndSet(answered, text)) === text) return;
+        // "Done." and the like say nothing the pill's status doesn't; only words worth reading show.
+        if (wordCount(text) <= QUIET_REPLY_WORDS) return;
+        if ((yield* Ref.getAndSet(answered, text)) === text) return;
         yield* helper.reply(text).pipe(Effect.ignore);
       }),
     ),
@@ -577,7 +583,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       const current = yield* turns.current(threadId);
       if (current !== null && current.run === map.get(threadId)) {
         return yield* unavailable(
-          "The user stopped desktop control for this turn. Don't use it again until they send a new message.",
+          "The user stopped Tandem for this turn. Don't use it again until they send a new message.",
         );
       }
       yield* Ref.update(stopped, (all) => {
@@ -599,7 +605,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (!current.enableDesktopControl) {
       yield* helper.stop;
       return yield* unavailable(
-        "Desktop control is turned off in TruHub Settings > Labs. Ask the user to turn it on.",
+        "Tandem is turned off in TruHub Settings > Labs. Ask the user to turn it on.",
       );
     }
     return yield* helper.info;
@@ -1003,7 +1009,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           stopped:
             stopped === "steer"
               ? STEERED
-              : `${STOPPED[stopped]}, which stops desktop control and ends this turn.`,
+              : `${STOPPED[stopped]}, which stops Tandem and ends this turn.`,
         };
   });
 

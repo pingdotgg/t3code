@@ -378,14 +378,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               <SharedTooltipTrigger
                 render={
                   <SidebarMenuButton
-                    aria-label={gt`Ask TruHub on this Mac`}
+                    aria-label={gt`Ask Tandem`}
                     onClick={openDesktopLauncher}
                     size="icon"
                   >
                     <MousePointerClickIcon />
                   </SidebarMenuButton>
                 }
-                label={gt`Ask TruHub on this Mac (hold Control, press Shift twice)`}
+                label={gt`Ask Tandem (hold Control, press Shift twice)`}
               />
             </SidebarMenuItem>
           )}

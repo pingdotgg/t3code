@@ -1688,9 +1688,9 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:desktop-launcher",
-      searchTerms: ["ask", "desktop", "mac", "computer", "pill", "control", "voice"],
-      title: gt`Ask TruHub on this Mac`,
-      description: gt`Opens the pill to type or talk to an agent that uses your Mac`,
+      searchTerms: ["tandem", "ask", "desktop", "mac", "computer", "pill", "control", "voice"],
+      title: gt`Ask Tandem`,
+      description: gt`Opens the pill to type or talk to Tandem, an agent that uses your Mac`,
       icon: <MousePointerClickIcon className={ITEM_ICON_CLASS} />,
       run: async () => openDesktopLauncher(),
     });
