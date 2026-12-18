@@ -561,6 +561,17 @@ describe("GhosttyTerminalSurface visibility", () => {
     },
   );
 
+  it("drops a clipboard read pending when Ctrl+D exits the foreground program", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    const pending = surface.pasteFromClipboard(() => Promise.resolve("old input"));
+    key(surface, "d", "KeyD", { ctrlKey: true });
+    await pending;
+    await surface.pasteFromClipboard(() => Promise.resolve("new input"));
+    expect(harness.onData.mock.calls).toEqual([["\x04"], ["new input"]]);
+  });
+
   it("does not send a pending paste into the next prompt after Ctrl+C", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();

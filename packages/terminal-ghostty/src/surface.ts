@@ -1447,7 +1447,7 @@ export class GhosttyTerminalSurface {
     const data = this.core.encodeKey(event);
     if (data.length === 0) return;
     // Don't insert delayed clipboard text into the prompt after an interrupt.
-    if (data === "\x03") this.cancelPendingPaste();
+    if (data === "\x03" || data === "\x04") this.cancelPendingPaste();
     this.encodedKeyCodes.add(event.code);
     event.preventDefault();
     event.stopPropagation();
