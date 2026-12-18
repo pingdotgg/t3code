@@ -332,6 +332,9 @@ export function MediaVideoControls({ video }: MediaVideoControlsProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    // Left and Right inside the player stay in it, as they did on the stock player's own video:
+    // the expanded dialog would otherwise turn the ones the bar skips into gallery navigation.
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") event.stopPropagation();
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || rateMenuOpen) {
       return;
     }
