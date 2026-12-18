@@ -3498,6 +3498,63 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #59481 a detached command that finishes during the next turn must leave the roster
+  it.effect(
+    "drops a detached command from pendingBackgroundTasks when it finishes during the next turn",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-followup-roster-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        const updatesBeforeFollowUp = new Set(agy.harness.eventsOf("provider_thread.updated"));
+        const followUp = yield* agy.thread.startTurn("follow-up");
+        const followUpStart = yield* agy.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.status === "active" && !updatesBeforeFollowUp.has(e),
+        );
+        assert.deepEqual(
+          followUpStart.providerThread.pendingBackgroundTasks?.map((task) => task.taskId),
+          [agy.command.toolCallId],
+        );
+
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
+            e.turnItem.status === "completed",
+        );
+        yield* agy.send(u.msg("Still working."));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.runId === followUp.runId &&
+            e.turnItem.type === "assistant_message" &&
+            e.turnItem.text.includes("Still working."),
+        );
+        const latest = agy.harness.eventsOf("provider_thread.updated").at(-1)!.providerThread;
+        assert.equal(latest.status, "active");
+        assert.deepEqual(latest.pendingBackgroundTasks ?? [], []);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #56585 a detached command blocked on stdin must not hold a finished thread forever
   it.effect("stops awaiting a detached command that never reports again", () =>
     Effect.gen(function* () {
