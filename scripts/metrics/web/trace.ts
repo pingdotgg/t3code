@@ -321,6 +321,11 @@ export function analyzeTrace(
     (mark) => mark.label !== END_LABEL && !options.skipCases?.has(mark.label.split(":")[0]!),
   );
   const tasks = onMain.filter((event) => event.name === "RunTask" && event.ph === "X");
+  // Preserve trace order: events from different chunks need not be timestamp-sorted.
+  const inputs = onMain.filter((event) => event.name === "EventDispatch");
+  const layouts = onMain.filter(
+    (event) => event.ph === "X" && (event.name === "UpdateLayoutTree" || event.name === "Layout"),
+  );
   const taskAt = (at: number) =>
     tasks.find((task) => task.ts! <= at && task.ts! + (task.dur ?? 0) >= at);
   const sites = new Map<string, { ms: number; count: number }>();
@@ -339,12 +344,9 @@ export function analyzeTrace(
   for (const mark of starts) {
     const next = ordered.find((candidate) => candidate.ts > mark.ts);
     const end = Math.min(next?.ts ?? Infinity, mark.ts + STEP_WINDOW_MS * 1_000);
-    const input = onMain.find(
+    const input = inputs.find(
       (event) =>
-        event.name === "EventDispatch" &&
-        event.ts! >= mark.ts &&
-        event.ts! < end &&
-        INPUT_EVENTS.has(event.args?.data?.type ?? ""),
+        event.ts! >= mark.ts && event.ts! < end && INPUT_EVENTS.has(event.args?.data?.type ?? ""),
     );
     const task = input === undefined ? undefined : taskAt(input.ts!);
     const window: Window = {
@@ -361,9 +363,8 @@ export function analyzeTrace(
       const start = task.ts!;
       const stop = start + (task.dur ?? 0);
       window.inputTaskMs = (task.dur ?? 0) / 1_000;
-      for (const event of onMain) {
-        if (event.ph !== "X" || event.ts! < start || event.ts! > stop) continue;
-        if (event.name !== "UpdateLayoutTree" && event.name !== "Layout") continue;
+      for (const event of layouts) {
+        if (event.ts! < start || event.ts! > stop) continue;
         // Frames without a URL are the harness's own injected scripts (Playwright's hit tests).
         const stack = event.args?.beginData?.stackTrace ?? [];
         if (!stack.some((frame) => frame.url !== "")) continue;
