@@ -146,10 +146,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const caBundlePath = yield* resolveAntigravityCaBundle(
-    yield* HostProcess.Platform,
-    input.environment,
-  );
+  const platform = yield* HostProcess.Platform;
+  const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
   const profile = path.join(input.profileDirectory, "antigravity-acp");
   const legacy = "antigravity-oauth-token";
   const unified = `${legacy}-unified`;
@@ -231,6 +229,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     const stored = copy ? yield* tokenIdentity(copy) : undefined;
     const env = antigravityUsageEnvironment(
+      platform,
       input.environment,
       token ? usageHome : undefined,
       caBundlePath,
