@@ -288,11 +288,16 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
     if (mark.startsWith("\n")) {
       opener = undefined;
     } else if (mark.startsWith("`")) {
-      hidden.add(index);
       const closer = codeClosers.get(index);
       if (closer !== undefined) {
-        hidden.add(closer);
+        hidden.add(index).add(closer);
         index = closer;
+      } else if (
+        mark.length >= 3 &&
+        /(?:^|\n) {0,3}$/.test(context.slice(Math.max(0, at - 4), at))
+      ) {
+        // A fence may run to the end of a block; an unmatched inline mark is literal text.
+        hidden.add(index);
       }
     } else if (opener !== undefined && /\S/.test(context[at - 1] ?? " ")) {
       hidden.add(opener).add(index);
