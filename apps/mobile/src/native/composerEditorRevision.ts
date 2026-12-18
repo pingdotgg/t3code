@@ -9,6 +9,14 @@ interface ComposerEditorSelection {
   readonly end: number;
 }
 
+export function resolveComposerNativeResetGeneration(
+  incomingResetGeneration: number | undefined,
+  currentResetGeneration: number,
+): number {
+  // Clients built before resetGeneration omit the field; treat them as current so OTA updates still type.
+  return incomingResetGeneration ?? currentResetGeneration;
+}
+
 export function acknowledgeComposerNativeEvent(
   mostRecentEventCount: number,
   incomingEventCount: number,
