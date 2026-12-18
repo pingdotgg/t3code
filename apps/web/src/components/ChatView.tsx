@@ -630,11 +630,11 @@ export default function ChatView(props: ChatViewProps) {
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
-    currentRouteThreadKeyRef.current = routeThreadKey;
+    currentRouteThreadKeyRef.current = hiddenThread ? null : routeThreadKey;
     return () => {
       currentRouteThreadKeyRef.current = null;
     };
-  }, [routeThreadKey]);
+  }, [hiddenThread, routeThreadKey]);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -2533,9 +2533,8 @@ export default function ChatView(props: ChatViewProps) {
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
   useProactivePanels({
-    threadRef: isServerThread && !embedded ? activeThreadRef : null,
-    enabled:
-      settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded && !hiddenThread,
+    threadRef: isServerThread && !embedded && !hiddenThread ? activeThreadRef : null,
+    enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet,
     poppedOut,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
