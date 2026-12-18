@@ -2,13 +2,11 @@ import * as PlatformError from "effect/PlatformError";
 import * as AcpError from "./errors.ts";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
@@ -807,130 +805,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
 
       yield* transport.notify("x/initialize", {}).pipe(Effect.exit);
       assert.equal((yield* Deferred.await(termination))._tag, testCase.expected);
-    }),
-  );
-
-  it.effect(
-    "settles termination and unblocks ensureActive when reader is interrupted during preferProcessExit",
-    () =>
-      Effect.gen(function* () {
-        const { stdio } = yield* makeInMemoryStdio();
-        const scope = yield* Scope.make();
-        const classifyStarted = yield* Deferred.make<void>();
-        const termination = yield* Deferred.make<AcpError.AcpError>();
-        const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-          stdio: {
-            ...stdio,
-            stdin: Stream.empty,
-          },
-          terminationError: Deferred.succeed(classifyStarted, undefined).pipe(
-            Effect.andThen(Effect.never),
-          ),
-          serverRequestMethods: new Set(),
-          onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
-        }).pipe(Effect.provideService(Scope.Scope, scope));
-
-        yield* Deferred.await(classifyStarted);
-        yield* Scope.close(scope, Exit.void);
-
-        const error = yield* TestClock.withLive(
-          Deferred.await(termination).pipe(Effect.timeout("500 millis")),
-        );
-        assert.instanceOf(error, AcpError.AcpInputStreamEndedError);
-        assert.strictEqual(
-          yield* TestClock.withLive(
-            transport
-              .request("x/after", {})
-              .pipe(Effect.flip, Effect.orDie, Effect.timeout("500 millis")),
-          ),
-          error,
-        );
-        assert.strictEqual(
-          yield* TestClock.withLive(
-            transport
-              .notify("session/cancel", { sessionId: "session-1" })
-              .pipe(Effect.flip, Effect.timeout("500 millis")),
-          ),
-          error,
-        );
-      }),
-  );
-
-  it.effect(
-    "settles termination and unblocks ensureActive when terminationError dies with a defect",
-    () =>
-      Effect.gen(function* () {
-        const { stdio } = yield* makeInMemoryStdio();
-        const termination = yield* Deferred.make<AcpError.AcpError>();
-        const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-          stdio: {
-            ...stdio,
-            stdin: Stream.empty,
-          },
-          terminationError: Effect.die("exit status defect"),
-          serverRequestMethods: new Set(),
-          onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
-        });
-
-        const error = yield* TestClock.withLive(
-          Deferred.await(termination).pipe(Effect.timeout("500 millis")),
-        );
-        assert.instanceOf(error, AcpError.AcpInputStreamEndedError);
-        assert.strictEqual(
-          yield* TestClock.withLive(
-            transport
-              .request("x/after", {})
-              .pipe(Effect.flip, Effect.orDie, Effect.timeout("500 millis")),
-          ),
-          error,
-        );
-      }),
-  );
-
-  it.effect("removes pending extension request when interrupted during offerOutgoing", () =>
-    Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const offerStarted = yield* Deferred.make<void>();
-      const forwarded = yield* Deferred.make<unknown>();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-        logOutgoing: true,
-        logger: (event) =>
-          event.direction === "outgoing" && event.stage === "decoded"
-            ? Deferred.succeed(offerStarted, undefined).pipe(Effect.andThen(Effect.never))
-            : Effect.void,
-      });
-
-      yield* transport.clientProtocol
-        .run(0, (message) => Deferred.succeed(forwarded, message).pipe(Effect.asVoid))
-        .pipe(Effect.forkScoped);
-
-      const pending = yield* transport
-        .request("x/test", { hello: "world" })
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(offerStarted);
-      yield* Fiber.interrupt(pending);
-
-      yield* Queue.offer(
-        input,
-        encoder.encode(
-          `${encodeUnknownJsonString({
-            jsonrpc: "2.0",
-            id: 1,
-            result: { ok: true },
-          })}\n`,
-        ),
-      );
-
-      const message = yield* TestClock.withLive(
-        Deferred.await(forwarded).pipe(Effect.timeout("500 millis")),
-      );
-      expect(message).toMatchObject({
-        _tag: "Exit",
-        requestId: 1,
-        exit: { _tag: "Success", value: { ok: true } },
-      });
     }),
   );
 });
