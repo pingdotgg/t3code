@@ -21,7 +21,7 @@ export function PanelIcon({ panel, open }: { panel: keyof typeof dividers; open:
     >
       <rect x="3" y="4.25" width="18" height="15.5" rx="3.75" />
       <path
-        className="transition-[d] ease-out [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) motion-reduce:transition-none"
+        className="[[data-panel-animations=true]_&]:motion-safe:transition-[d] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) ease-out"
         d={open ? dividers[panel].open : dividers[panel].closed}
       />
     </svg>
