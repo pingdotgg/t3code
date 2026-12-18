@@ -231,6 +231,18 @@ it("surfaces waiting drain reason and cancel targets in sidebar pill only while 
   const installingView = getProviderUpdateSidebarPillView([installing]);
   expect(installingView?.detail).toBeUndefined();
   expect(installingView?.cancelTargets).toBeUndefined();
+
+  // A non-waiting active instance of the same driver must not hide a waiting sibling installation.
+  const waitingOtherInstall = provider({
+    driver: driver("codex"),
+    instanceId: instanceId("codex-path"),
+    updateState: waiting.updateState,
+  });
+  const mixedDriverView = getProviderUpdateSidebarPillView([installing, waitingOtherInstall]);
+  expect(mixedDriverView).toMatchObject({
+    detail: "Waiting for a background server to stop.",
+    cancelTargets: [{ driver: "codex", instanceId: "codex-path", providerName: "Codex" }],
+  });
 });
 
 it("treats cancelled provider update runs as non-failures", () => {

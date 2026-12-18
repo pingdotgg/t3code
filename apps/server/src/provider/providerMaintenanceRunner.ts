@@ -958,7 +958,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                       targetVersion === undefined &&
                       fresh.requireVerifiedLatestVersion === true
                     ) {
-                      yield* setRunningMessage("Checking for the latest version");
+                      if (!(waitedForDrain && drainTimeout === undefined)) {
+                        yield* setRunningMessage("Checking for the latest version");
+                      }
                       const rechecked = yield* resolveCandidate;
                       if (rechecked.unverifiedLatest) {
                         if (!(yield* settleBeforeInstall())) {

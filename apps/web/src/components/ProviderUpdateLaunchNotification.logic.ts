@@ -421,12 +421,13 @@ export function getProviderUpdateSidebarPillView(
   resolve: MessageResolver = mSource,
 ): ProviderUpdateSidebarPillView | null {
   // Filter active instances before deduplicating drivers because update state is per instance.
-  const activeProviders = dedupeProvidersByDriver(providers.filter(isProviderUpdateActive));
+  const activeInstances = providers.filter(isProviderUpdateActive);
+  const activeProviders = dedupeProvidersByDriver(activeInstances);
   if (activeProviders.length > 0) {
     const activeProvider = activeProviders[0]!;
     const activeProviderName =
       PROVIDER_DISPLAY_NAMES[activeProvider.driver] ?? activeProvider.driver;
-    const waitingProviders = activeProviders.filter(isProviderUpdateWaiting);
+    const waitingProviders = collectWaitingUpdateProviders(activeInstances);
     const waitingMessages = waitingProviders.flatMap((provider) => {
       const message = providerUpdateWaitMessage(provider.updateState, resolve);
       if (!message) return [];
@@ -451,18 +452,13 @@ export function getProviderUpdateSidebarPillView(
           : resolve(
               msg`${{ providers: formatProviderList(activeProviders, resolve) }} updates are in progress.`,
             );
-    const cancelTargets: ProviderUpdateSidebarPillCancelTarget[] = activeProviders.flatMap(
-      (provider) =>
-        isProviderUpdateCancellable(provider.updateState)
-          ? [
-              {
-                driver: provider.driver,
-                instanceId: provider.instanceId,
-                providerName: PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver,
-              },
-            ]
-          : [],
-    );
+    const cancelTargets: ProviderUpdateSidebarPillCancelTarget[] = dedupeProvidersByDriver(
+      activeInstances.filter((provider) => isProviderUpdateCancellable(provider.updateState)),
+    ).map((provider) => ({
+      driver: provider.driver,
+      instanceId: provider.instanceId,
+      providerName: PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver,
+    }));
     return {
       key: `loading:${activeProviders
         .map((provider) => `${provider.driver}:${provider.updateState?.status ?? "idle"}`)
