@@ -275,6 +275,10 @@ describe("orchestration V2 wire projection", () => {
 
     expect(output).toMatchObject({ t3McpApp });
     expect(typeof (output as { result?: unknown } | undefined)?.result).toBe("object");
+    expect(output).toMatchObject({
+      result: { structuredContent: result.structuredContent, _meta: result._meta },
+    });
+    expect(JSON.stringify(output).length).toBeLessThan(270_000);
   });
 
   it("keeps failure evidence without retaining command output", () => {

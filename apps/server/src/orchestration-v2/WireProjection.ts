@@ -19,6 +19,7 @@ import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import * as Predicate from "effect/Predicate";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import {
   commandIndicatesFailure,
@@ -569,12 +570,54 @@ function boundToolOutput(output: unknown): unknown {
   const app =
     MCP_APP_OUTPUT_KEY in output ? readMcpAppReference(output[MCP_APP_OUTPUT_KEY]) : undefined;
   if (app === undefined) return boundToolResult(output);
-  // The app receives this result, so its image data stays unless it is too large to send.
-  const fits = boundDynamicValue(output.result) === output.result;
-  return {
-    [MCP_APP_OUTPUT_KEY]: app,
-    result: fits ? output.result : boundToolResult(output.result),
-  };
+  return { [MCP_APP_OUTPUT_KEY]: app, result: boundMcpAppResult(output.result) };
+}
+
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
+
+/** The app receives this result, so it stays an object: only the model-facing text is cut. */
+function boundMcpAppResult(result: unknown): unknown {
+  if (boundDynamicValue(result) === result) return result;
+  if (!Predicate.isObject(result) || !Array.isArray(result.content)) {
+    return boundToolResult(result);
+  }
+  const { content, ...rest } = result;
+  if (boundDynamicValue(rest) !== rest) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: `Tool result is too large to show here (over ${MAX_ON_DEMAND_BYTES} bytes).`,
+        },
+      ],
+      isError: true,
+    };
+  }
+  let remaining = MAX_ON_DEMAND_BYTES - jsonBytes(rest);
+  const bounded: unknown[] = [];
+  for (const block of omitToolOutputImageData(content) as ReadonlyArray<unknown>) {
+    const bytes = jsonBytes(block);
+    if (bytes <= remaining) {
+      bounded.push(block);
+      remaining -= bytes;
+      continue;
+    }
+    if (Predicate.isObject(block) && block.type === "text" && typeof block.text === "string") {
+      // JSON escaping can grow text up to sixfold, so shrink until the encoded block fits.
+      let budget = remaining - jsonBytes({ ...block, text: "" });
+      while (budget > TRUNCATION_MARKER_BYTES) {
+        const truncated = { ...block, text: truncateDetail(block.text, budget) };
+        const overflow = jsonBytes(truncated) - remaining;
+        if (overflow <= 0) {
+          bounded.push(truncated);
+          break;
+        }
+        budget -= overflow;
+      }
+    }
+    break;
+  }
+  return { ...rest, content: bounded };
 }
 
 export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
