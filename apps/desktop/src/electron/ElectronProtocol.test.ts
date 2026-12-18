@@ -176,8 +176,8 @@ describe("ElectronProtocol", () => {
           assetDirectory: directory,
           clerkFrontendApiHostname: undefined,
         });
-        const request = (path: string, init?: RequestInit) =>
-          Effect.promise(() => handler!(new Request(`t3code://app${path}`, init)));
+        const request = (path: string) =>
+          Effect.promise(() => handler!(new Request(`t3code://app${path}`)));
         const changed = vi.fn<() => void>();
         yield* frontend.onChange(changed);
         const select = (server: string) => frontend.choose({ server }, () => Effect.succeed(true));
@@ -262,8 +262,21 @@ describe("ElectronProtocol", () => {
         assert.equal(reload.mock.calls.length, 1);
         assert.equal(changed.mock.calls.length, 0);
 
-        // A failed document load needs to recover even if Vite never restarted.
-        const unavailable = yield* request("/app.js", { headers: { accept: "text/html" } });
+        // The document request starts on the old watch but fails on the new one.
+        const response = Promise.withResolvers<Response>();
+        const started = Promise.withResolvers<void>();
+        netFetchMock.mockImplementationOnce(() => {
+          started.resolve();
+          return response.promise;
+        });
+        const pending = handler!(
+          new Request("t3code://app/", { headers: { accept: "text/html" } }),
+        );
+        yield* Effect.promise(() => started.promise);
+        yield* reconnect;
+        assert.equal(reload.mock.calls.length, 1);
+        response.resolve(new Response(null, { status: 503 }));
+        const unavailable = yield* Effect.promise(() => pending);
         assert.include(yield* Effect.promise(() => unavailable.text()), "Try again");
         yield* reconnect;
         assert.equal(reload.mock.calls.length, 2);

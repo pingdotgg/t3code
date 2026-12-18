@@ -128,15 +128,19 @@ const make = Effect.gen(function* () {
       while (!(reopened = yield* open(next.selection))) yield* Effect.sleep("1 second");
       next = reopened;
       yield* Effect.gen(function* () {
-        const previous = current;
-        current = next.source;
-        const sameInstance =
-          previous !== undefined &&
-          "identity" in previous &&
+        if (
+          current &&
           "identity" in current &&
-          previous.identity.instance === current.identity.instance;
-        if (!sameInstance) yield* notify;
-        if (!sameInstance || previous.documentUnavailable) yield* reload;
+          "identity" in next.source &&
+          current.identity.instance === next.source.identity.instance
+        ) {
+          // In-flight document requests still report their result on this source.
+          if (current.documentUnavailable) yield* reload;
+          return;
+        }
+        current = next.source;
+        yield* notify;
+        yield* reload;
       }).pipe(
         switches.withPermits(1),
         Effect.onInterrupt(() => reopened.cancel),
