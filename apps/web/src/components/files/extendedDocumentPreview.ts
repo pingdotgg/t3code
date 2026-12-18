@@ -4,6 +4,7 @@ import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebo
 import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
+import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 
 import { base64Bytes } from "../../lib/base64";
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
@@ -498,10 +499,23 @@ function withoutOdsDrawings(node: XmlNode): XmlNode | undefined {
   }
   return children ? { ...node, children } : node;
 }
-function odsCellText(cell: XmlNode): string {
+// Calc saves a raised or lowered run, such as the 2 of m², as a span with a text style.
+function withOdsScriptNumbers(node: XmlNode, styles: Map<string, XmlNode>): XmlNode {
+  if (node.name === "text:span") {
+    const script = odfStyleMarks(styles, "text", node.attrs["text:style-name"]).script;
+    const value = script && scriptNumber(script, text(node));
+    if (value) return { name: "#text", attrs: {}, children: [], text: value };
+  }
+  const children = node.children.map((child) => withOdsScriptNumbers(child, styles));
+  return children.some((child, index) => child !== node.children[index])
+    ? { ...node, children }
+    : node;
+}
+function odsCellText(cell: XmlNode, styles: Map<string, XmlNode>): string {
   const paragraphs = cell.children
     .filter((child) => child.name !== "office:annotation")
     .map(withoutOdsDrawings)
+    .map((child) => child && withOdsScriptNumbers(child, styles))
     .flatMap((child) => (!child ? [] : child.name === "text:p" ? [child] : find(child, "text:p")))
     .map(text);
   return paragraphs.some(Boolean) ? paragraphs.join("\n") : "";
@@ -539,6 +553,10 @@ export async function openDocument(
           hidden.add(style.attrs["style:name"]);
     const visible = tables.filter((table) => !hidden.has(table.attrs["table:style-name"] ?? ""));
     if (!visible.length) throw new PreviewError({ code: "ods-sheet-count" });
+    const textStyles = new Map<string, XmlNode>();
+    for (const style of find(root, "style:style", "office:body"))
+      if (style.attrs["style:family"] === "text" && style.attrs["style:name"])
+        textStyles.set(`auto\ntext\n${style.attrs["style:name"]}`, style);
     let cellBytes = 0;
     return {
       type: "ods",
@@ -584,7 +602,7 @@ export async function openDocument(
           for (const cell of row.children.filter((child) =>
             ["table:table-cell", "table:covered-table-cell"].includes(child.name),
           )) {
-            const display = odsCellText(cell);
+            const display = odsCellText(cell, textStyles);
             const value =
               cell.name === "table:covered-table-cell" ||
               // An empty display paragraph is how Calc stores a value its number format hides.
