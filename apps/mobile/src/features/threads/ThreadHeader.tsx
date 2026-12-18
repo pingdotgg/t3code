@@ -33,6 +33,7 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
+import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import {
   threadTerminalMenu,
@@ -60,6 +61,7 @@ export function ThreadHeader(props: {
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
+  const verticalBar = (useNativeLayoutMetrics()?.verticalBarEdge ?? "none") !== "none";
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
@@ -157,11 +159,26 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const threadMenu =
-    gitMenu && props.activityMenu
-      ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
-      : (gitMenu ?? props.activityMenu);
-  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
+  // The Duo's vertical bar has room for the thread's lineage beside its branch and PRs, as
+  // desktop's thread details show them; a horizontal bar shares one menu.
+  const menus = (
+    verticalBar
+      ? [
+          gitMenu,
+          props.activityMenu && {
+            ...props.activityMenu,
+            title: gt`Lineage and activity`,
+            icon: "arrow.triangle.branch",
+          },
+          terminalMenu,
+        ]
+      : [
+          gitMenu && props.activityMenu
+            ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
+            : (gitMenu ?? props.activityMenu),
+          terminalMenu,
+        ]
+  ).filter((menu): menu is AppBarMenu => menu != null);
 
   const bar = (
     <AppBar

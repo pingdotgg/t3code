@@ -35,7 +35,13 @@ vi.mock("./useControlTheme", () => ({ useControlTheme: () => ({ colors: {} }) })
 vi.mock("../../native/NativeWorkspaceColumns", () => ({
   useNativeWorkspaceColumnsSupported: () => false,
 }));
-vi.mock("../../native/native-layout-metrics", () => ({ useDeviceType: () => "phone" }));
+vi.mock("../../native/native-layout-metrics", () => ({
+  useDeviceType: () => "phone",
+  useNativeLayoutMetrics: () => null,
+}));
+vi.mock("../../features/layout/workspace/navigation-tabs", () => ({
+  useWorkspaceTabBarCount: () => 4,
+}));
 vi.mock("../../native/use-native-mail-search-toolbar", () => ({
   useNativeMailSearchToolbar: () => false,
 }));

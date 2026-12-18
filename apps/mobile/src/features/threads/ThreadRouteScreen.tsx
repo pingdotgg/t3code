@@ -151,6 +151,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -752,6 +753,7 @@ function ThreadRouteContent(
   const detailHistory = useSelectedThreadDetailHistory();
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
+  const openLinkedThread = useOpenLinkedThread();
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const composer = useThreadComposerState({
     startSideChat,
@@ -1548,11 +1550,21 @@ function ThreadRouteContent(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
   );
   const activityItems: AppBarMenuItem[] = [];
+  const parentThreadId = selectedThread?.lineage.parentThreadId ?? null;
+  if (parentThreadId !== null && environmentIdRaw !== null) {
+    activityItems.push({
+      id: "thread-parent",
+      title: gt`Parent thread`,
+      icon: "arrow.turn.left.up",
+      onPress: () =>
+        openLinkedThread({ environmentId: environmentIdRaw, threadId: String(parentThreadId) }),
+    });
+  }
   if (hasSubagents && !props.inspectorPresentation) {
     activityItems.push({
       id: "thread-agents",
       title: gt`Agents`,
-      icon: "person.2",
+      icon: "cpu",
       onPress: handleOpenAgentsInspector,
     });
   }
@@ -1569,7 +1581,7 @@ function ThreadRouteContent(
     activityItems.push({
       id: "thread-background-work",
       title: gt`Background work`,
-      icon: "terminal",
+      icon: "circle.dashed",
       selected: activity?.kind === "background",
       onPress: () => toggleActivity("background"),
     });

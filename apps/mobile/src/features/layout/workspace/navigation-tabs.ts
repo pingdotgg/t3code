@@ -6,6 +6,7 @@ import {
   NAVIGATION_TAB_LABELS,
   effectiveHiddenNavigationTabs,
   enabledNavigationTabs,
+  visibleNavigationTabs,
   type NavigationTab,
 } from "./navigation-tab-order";
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
@@ -45,6 +46,11 @@ export function useHiddenNavigationTabs() {
   const selected = useWorkspaceTabsSelector((state) => state.selectedTab) ?? "threads";
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
   return effectiveHiddenNavigationTabs(saved?.hiddenNavigationTabs, selected, saved?.sharedSlotTab);
+}
+
+/** Buttons in the iOS workspace tab bar, Settings included. */
+export function useWorkspaceTabBarCount() {
+  return visibleNavigationTabs(useNavigationTabOrder(), useHiddenNavigationTabs()).length + 1;
 }
 
 export function useEnabledNavigationTabs() {

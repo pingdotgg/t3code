@@ -3,6 +3,7 @@ import {
   deriveBottomControlInsets,
   deriveContentSideInsets,
   deriveSharedTopBand,
+  verticalBarTrailingSlots,
   type NativeLayoutMetrics,
 } from "./reserved-regions";
 import { deriveLayout, deriveWorkspacePaneLayout } from "./layout";
@@ -111,5 +112,39 @@ describe("Duo workspace sizing", () => {
         auxiliaryPanePreferredVisible: false,
       }).contentPaneWidth,
     ).toBe(960);
+  });
+});
+
+describe("vertical bar room", () => {
+  // The folded Duo as it reports itself: the status block tops the bar, four tabs end it.
+  const folded: NativeLayoutMetrics = {
+    width: 466,
+    height: 678,
+    hasHinge: true,
+    horizontalSizeClass: "compact",
+    verticalBarEdge: "right",
+    safeArea: { top: 0, bottom: 34, left: 0, right: 84 },
+    bottomBarInset: 24,
+    reservedRegions: [
+      { kind: "occlusion", x: 399.67, y: 29.33, width: 37, height: 37 },
+      { kind: "occlusion", x: 382, y: 0, width: 84, height: 170 },
+    ],
+  };
+
+  it("fits the four buttons the simulator draws clear of the tabs", () => {
+    expect(verticalBarTrailingSlots(folded, 1, 4)).toBe(4);
+    expect(verticalBarTrailingSlots(folded, 1, 5)).toBe(3);
+  });
+
+  it("loses room to a Live Activity growing the status block", () => {
+    const live = {
+      ...folded,
+      reservedRegions: [{ kind: "occlusion" as const, x: 382, y: 0, width: 84, height: 200 }],
+    };
+    expect(verticalBarTrailingSlots(live, 1, 4)).toBe(3);
+  });
+
+  it("has no answer without a vertical bar", () => {
+    expect(verticalBarTrailingSlots({ ...folded, verticalBarEdge: "none" }, 1, 4)).toBeNull();
   });
 });
