@@ -340,13 +340,19 @@ export function deriveWorkflowGroups(
   agents: ReadonlyArray<RuntimeSubagent>,
   resolve: M = mSource,
 ): ReadonlyArray<SubagentWorkflowGroup> {
-  const workflows = agents
-    .filter((agent) => agent.kind === "workflow")
-    .sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt) || a.id.localeCompare(b.id));
+  const workflows = agents.filter((agent) => agent.kind === "workflow");
+  if (workflows.length === 0) return [];
+  if (workflows.length > 1) {
+    workflows.sort(
+      (a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt) || a.id.localeCompare(b.id),
+    );
+  }
   const members = groupBy(
     agents.filter((agent) => agent.kind !== "workflow" && agent.parentAgentId !== null),
     (agent) => agent.parentAgentId!,
   );
+  const compareAgentIndex = (a: RuntimeSubagent, b: RuntimeSubagent) =>
+    (a.agentIndex ?? 0) - (b.agentIndex ?? 0);
 
   return workflows.map((workflow) => {
     const workflowMembers = Object.hasOwn(members, workflow.id) ? members[workflow.id]! : [];
@@ -354,14 +360,22 @@ export function deriveWorkflowGroups(
     // provider only admits a phase once something in it starts. Members seed
     // the map; the declared titles then overwrite whatever they guessed.
     const phaseTitles = new Map<number, string>();
+    const membersByPhase = new Map<number, RuntimeSubagent[]>();
+    const unphasedMembers: RuntimeSubagent[] = [];
     for (const member of workflowMembers) {
-      if (member.phaseIndex === null) continue;
+      if (member.phaseIndex === null) {
+        unphasedMembers.push(member);
+        continue;
+      }
       phaseTitles.set(
         member.phaseIndex,
         member.phaseTitle ??
           phaseTitles.get(member.phaseIndex) ??
           resolve(msg`Phase ${{ number: member.phaseIndex + 1 }}`),
       );
+      const bucket = membersByPhase.get(member.phaseIndex);
+      if (bucket !== undefined) bucket.push(member);
+      else membersByPhase.set(member.phaseIndex, [member]);
     }
     for (const phase of workflow.phases) phaseTitles.set(phase.index, phase.title);
     const knownPhases = Array.from(phaseTitles.entries())
@@ -369,17 +383,23 @@ export function deriveWorkflowGroups(
       .sort((a, b) => a.index - b.index);
 
     const phases = knownPhases.map((phase) => {
-      const phaseMembers = workflowMembers
-        .filter((member) => member.phaseIndex === phase.index)
-        .sort((a, b) => (a.agentIndex ?? 0) - (b.agentIndex ?? 0));
-      const hasActiveMember = phaseMembers.some(
+      const phaseMembers = membersByPhase.get(phase.index) ?? [];
+      if (phaseMembers.length > 1) phaseMembers.sort(compareAgentIndex);
+      let hasActiveMember = false;
+      let settledCount = 0;
+      for (const member of phaseMembers) {
         // Idle members count as active for phase-liveness: a resumable Codex
         // member has not finished the phase.
-        (member) => isActiveSubagentStatus(member.status) || member.status === "idle",
-      );
-      const settledCount = phaseMembers.filter((member) =>
-        isTerminalSubagentStatus(member.status),
-      ).length;
+        if (
+          !hasActiveMember &&
+          (isActiveSubagentStatus(member.status) || member.status === "idle")
+        ) {
+          hasActiveMember = true;
+        }
+        if (isTerminalSubagentStatus(member.status)) {
+          settledCount += 1;
+        }
+      }
       const state: "pending" | "running" | "done" =
         phaseMembers.length === 0 ? "pending" : hasActiveMember ? "running" : "done";
       return {
@@ -391,9 +411,7 @@ export function deriveWorkflowGroups(
       };
     });
 
-    const unphasedMembers = workflowMembers
-      .filter((member) => member.phaseIndex === null)
-      .sort((a, b) => (a.agentIndex ?? 0) - (b.agentIndex ?? 0));
+    if (unphasedMembers.length > 1) unphasedMembers.sort(compareAgentIndex);
 
     return { workflow, phases, unphasedMembers };
   });

@@ -229,16 +229,87 @@ export function subagentCardDetail(detail: string | null | undefined): string | 
   return markdownText(detail).replace(/\s+/g, " ").trim() || null;
 }
 
+const MARKDOWN_PREVIEW_PREFIX_LIMIT = 4096;
+const MARKDOWN_PREVIEW_MAX_PREFIX_LIMIT = 8192;
+
+function findBalancedLinkClose(text: string, start: number, maxEnd: number): number {
+  let depth = 0;
+  for (let i = start; i < maxEnd; i += 1) {
+    const ch = text[i];
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      if (depth === 0) return i;
+      depth -= 1;
+    }
+  }
+  return -1;
+}
+
+function boundMarkdownPrefix(trimmed: string): string {
+  if (trimmed.length <= MARKDOWN_PREVIEW_PREFIX_LIMIT) return trimmed;
+  let end = MARKDOWN_PREVIEW_PREFIX_LIMIT;
+  const maxEnd = Math.min(trimmed.length, MARKDOWN_PREVIEW_MAX_PREFIX_LIMIT);
+
+  const lastCode = trimmed.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff && end < trimmed.length) {
+    end += 1;
+  }
+
+  const lastOpenBracket = trimmed.lastIndexOf("[", end - 1);
+  if (lastOpenBracket !== -1) {
+    const closeBracket = trimmed.indexOf("]", lastOpenBracket + 1);
+    if (closeBracket === -1) {
+      const nextCloseBracket = trimmed.indexOf("]", end);
+      if (
+        nextCloseBracket !== -1 &&
+        nextCloseBracket + 1 < maxEnd &&
+        trimmed[nextCloseBracket + 1] === "("
+      ) {
+        const linkEnd = findBalancedLinkClose(trimmed, nextCloseBracket + 2, maxEnd);
+        if (linkEnd !== -1) end = linkEnd + 1;
+      }
+    } else if (
+      closeBracket + 1 >= end &&
+      closeBracket + 1 < maxEnd &&
+      trimmed[closeBracket + 1] === "("
+    ) {
+      const linkEnd = findBalancedLinkClose(trimmed, closeBracket + 2, maxEnd);
+      if (linkEnd !== -1) end = linkEnd + 1;
+    } else if (closeBracket < end && trimmed[closeBracket + 1] === "(") {
+      const linkEnd = findBalancedLinkClose(trimmed, closeBracket + 2, maxEnd);
+      if (linkEnd !== -1 && linkEnd >= end) end = linkEnd + 1;
+    }
+  }
+
+  return trimmed.slice(0, end);
+}
+
+function cardPreviewCandidate(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trimStart();
+  if (!trimmed) return null;
+  return markdownText(boundMarkdownPrefix(trimmed)).trimStart() || null;
+}
+
 /** The one-line preview of a subagent's progress or result, as plain text. */
 export function subagentCardPreview(input: {
   readonly status: OrchestrationV2TurnItemStatus;
   readonly result?: string | null | undefined;
   readonly progress?: string | null | undefined;
 }): string | null {
+  const terminal = isTerminalSubagentStatus(input.status);
+  const preferred = terminal ? input.result : input.progress;
+  const fallback = terminal ? input.progress : input.result;
+  const text = cardPreviewCandidate(preferred) ?? cardPreviewCandidate(fallback);
+  if (text === null) return null;
   const preview = subagentDetailPreview({
-    status: input.status,
-    result: input.result && markdownText(input.result),
-    progress: input.progress && markdownText(input.progress),
+    status: "running",
+    progress: text,
   });
   return preview === null || CHILD_TASK_ENDED.test(preview) ? null : preview;
 }

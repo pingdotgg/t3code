@@ -18,6 +18,7 @@ import {
   isActiveSubagentStatus,
   isTerminalSubagentStatus,
   projectedSubagentsToRuntime,
+  type RuntimeSubagent,
   type SubagentWorkflowGroup,
 } from "./subagentRuntime.ts";
 import { selectLatestSubagentsByChildThread } from "./threadRelationships.ts";
@@ -42,6 +43,9 @@ export interface ThreadTurnSubagents {
 export interface SubagentPillSegment {
   readonly label: string;
   readonly accessibilityLabel: string;
+  readonly active: boolean;
+  readonly liveCount: number;
+  readonly compactLabel?: string;
 }
 
 function orderKey(subagent: Subagent): number {
@@ -137,6 +141,8 @@ export function resolveSubagentPillSegment(
           },
         )}`,
       ),
+      active: true,
+      liveCount: turn.liveCount,
     };
   }
   return {
@@ -150,7 +156,52 @@ export function resolveSubagentPillSegment(
         },
       )}`,
     ),
+    active: false,
+    liveCount: 0,
   };
+}
+
+export function resolveThreadSubagentsPillSegment(
+  input: {
+    readonly overview: Pick<
+      ThreadSubagentsOverview,
+      "liveCount" | "settledCount" | "totalCount" | "rows"
+    >;
+    readonly turn?: ThreadTurnSubagents | null | undefined;
+    readonly runningSubagentCount?: number | undefined;
+    readonly compact?: boolean | undefined;
+  },
+  resolve: M = mSource,
+): SubagentPillSegment | null {
+  const liveCount = Math.max(input.overview.liveCount, input.runningSubagentCount ?? 0);
+  if (liveCount > 0) {
+    const label = resolve(
+      msg`${plural(
+        { count: liveCount },
+        {
+          one: part`${{ count: liveCount }} active agent`,
+          other: part`${{ count: liveCount }} active agents`,
+        },
+      )}`,
+    );
+    const compactLabel = resolve(
+      msg({ context: "number of agents working" })`${plural(
+        { count: liveCount },
+        {
+          one: part`${{ count: liveCount }} active`,
+          other: part`${{ count: liveCount }} active`,
+        },
+      )}`,
+    );
+    return {
+      label: input.compact === true ? compactLabel : label,
+      compactLabel,
+      accessibilityLabel: label,
+      active: true,
+      liveCount,
+    };
+  }
+  return resolveSubagentPillSegment(input.turn ?? null, resolve);
 }
 
 export interface SubagentThreadTarget {
@@ -445,11 +496,6 @@ interface OverviewTreeNode {
   readonly children: ReadonlyArray<OverviewTreeNode>;
 }
 
-const workflowMembers = (group: SubagentWorkflowGroup) => [
-  ...group.phases.flatMap((phase) => phase.members),
-  ...group.unphasedMembers,
-];
-
 function compareOverviewNodes(left: OverviewTreeNode, right: OverviewTreeNode): number {
   if (left.row.subtreeActive !== right.row.subtreeActive) {
     return left.row.subtreeActive ? -1 : 1;
@@ -564,6 +610,7 @@ export function hasAnyThreadSubagents(input: {
 function resolveFocusSubagentRunId(
   projection: Pick<Projection, "runs" | "subagents"> | null | undefined,
   eligible: ReadonlyArray<Subagent>,
+  toMillis: (value: DateTime.Utc | null | undefined) => number = dateTimeMillis,
 ): RunId | null {
   if (projection == null || eligible.length === 0) return null;
   const eligibleRunIds = new Set<RunId>();
@@ -586,10 +633,10 @@ function resolveFocusSubagentRunId(
     return latestStartedRun.id;
   }
   let latestUpdated = eligible[0]!;
-  let latestUpdatedMs = DateTime.toEpochMillis(latestUpdated.updatedAt);
+  let latestUpdatedMs = toMillis(latestUpdated.updatedAt);
   for (let i = 1; i < eligible.length; i += 1) {
     const candidate = eligible[i]!;
-    const ms = DateTime.toEpochMillis(candidate.updatedAt);
+    const ms = toMillis(candidate.updatedAt);
     if (ms > latestUpdatedMs) {
       latestUpdated = candidate;
       latestUpdatedMs = ms;
@@ -598,11 +645,7 @@ function resolveFocusSubagentRunId(
   return latestUpdated.runId;
 }
 
-/**
- * Builds the subagent overview (active first, then focus turn, then earlier history).
- * Passing `includeEarlier: false` skips materializing older settled subtrees while keeping counts exact.
- */
-export function deriveThreadSubagentsOverview(input: {
+export interface DeriveThreadSubagentsOverviewInput {
   readonly currentThreadId: ThreadId;
   readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -612,7 +655,110 @@ export function deriveThreadSubagentsOverview(input: {
   readonly focusedSettledLimit?: number | undefined;
   readonly earlierLimit?: number | undefined;
   readonly resolve?: M;
-}): ThreadSubagentsOverview {
+}
+
+interface OverviewCacheEntry {
+  readonly currentThreadId: ThreadId;
+  readonly includeEarlier: boolean;
+  readonly focusedSettledLimit: number;
+  readonly earlierLimit: number;
+  readonly mergedOrder: boolean;
+  readonly reopenedRemoteTaskIds: ReadonlySet<NodeId> | undefined;
+  readonly isThreadHidden: ((threadId: ThreadId) => boolean) | undefined;
+  readonly resolve: M;
+  readonly result: ThreadSubagentsOverview;
+}
+
+const OVERVIEW_CACHE_ENTRIES_PER_KEY = 8;
+const NULL_PROJECTION_KEY = {};
+const overviewCache = new WeakMap<
+  object,
+  WeakMap<ReadonlyArray<OrchestrationV2ThreadShell>, OverviewCacheEntry[]>
+>();
+
+function sameOptionalNodeIdSet(
+  left: ReadonlySet<NodeId> | undefined,
+  right: ReadonlySet<NodeId> | undefined,
+): boolean {
+  if (left === right) return true;
+  return (left?.size ?? 0) === 0 && (right?.size ?? 0) === 0;
+}
+
+/**
+ * Memoized wrapper around `deriveThreadSubagentsOverview`, WeakMap-keyed by
+ * `(projection, shells)` so old snapshots can be garbage-collected automatically.
+ */
+export function deriveThreadSubagentsOverviewCached(
+  input: DeriveThreadSubagentsOverviewInput,
+): ThreadSubagentsOverview {
+  const projectionKey: object = input.projection ?? NULL_PROJECTION_KEY;
+  const includeEarlier = input.includeEarlier ?? true;
+  const focusedSettledLimit = Math.max(
+    0,
+    input.focusedSettledLimit ?? DEFAULT_FOCUSED_SETTLED_SUBAGENT_LIMIT,
+  );
+  const earlierLimit = includeEarlier
+    ? Math.max(0, input.earlierLimit ?? Number.POSITIVE_INFINITY)
+    : 0;
+  const mergedOrder = input.includeEarlier === undefined && input.earlierLimit === undefined;
+  const resolve = input.resolve ?? mSource;
+
+  let byShells = overviewCache.get(projectionKey);
+  if (byShells === undefined) {
+    byShells = new WeakMap();
+    overviewCache.set(projectionKey, byShells);
+  }
+  let entries = byShells.get(input.shells);
+  if (entries === undefined) {
+    entries = [];
+    byShells.set(input.shells, entries);
+  } else {
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      if (
+        entry.currentThreadId === input.currentThreadId &&
+        entry.includeEarlier === includeEarlier &&
+        entry.focusedSettledLimit === focusedSettledLimit &&
+        entry.earlierLimit === earlierLimit &&
+        entry.mergedOrder === mergedOrder &&
+        entry.isThreadHidden === input.isThreadHidden &&
+        entry.resolve === resolve &&
+        sameOptionalNodeIdSet(entry.reopenedRemoteTaskIds, input.reopenedRemoteTaskIds)
+      ) {
+        if (i > 0) {
+          entries.splice(i, 1);
+          entries.unshift(entry);
+        }
+        return entry.result;
+      }
+    }
+  }
+
+  const result = deriveThreadSubagentsOverview(input);
+  entries.unshift({
+    currentThreadId: input.currentThreadId,
+    includeEarlier,
+    focusedSettledLimit,
+    earlierLimit,
+    mergedOrder,
+    reopenedRemoteTaskIds: input.reopenedRemoteTaskIds,
+    isThreadHidden: input.isThreadHidden,
+    resolve,
+    result,
+  });
+  if (entries.length > OVERVIEW_CACHE_ENTRIES_PER_KEY) {
+    entries.length = OVERVIEW_CACHE_ENTRIES_PER_KEY;
+  }
+  return result;
+}
+
+/**
+ * Builds the subagent overview (active first, then focus turn, then earlier history).
+ * Passing `includeEarlier: false` skips materializing older settled subtrees while keeping counts exact.
+ */
+export function deriveThreadSubagentsOverview(
+  input: DeriveThreadSubagentsOverviewInput,
+): ThreadSubagentsOverview {
   const resolve = input.resolve ?? mSource;
   const includeEarlier = input.includeEarlier ?? true;
   const focusedSettledLimit = Math.max(
@@ -622,9 +768,30 @@ export function deriveThreadSubagentsOverview(input: {
   const earlierLimit = includeEarlier
     ? Math.max(0, input.earlierLimit ?? Number.POSITIVE_INFINITY)
     : 0;
+  const epochMillisCache = new Map<DateTime.Utc, number>();
+  const cachedDateTimeMillis = (value: DateTime.Utc | null | undefined): number => {
+    if (value == null) return 0;
+    const cached = epochMillisCache.get(value);
+    if (cached !== undefined) return cached;
+    const ms = DateTime.toEpochMillis(value);
+    epochMillisCache.set(value, ms);
+    return ms;
+  };
+  const workflowMembersCache = new Map<SubagentWorkflowGroup, ReadonlyArray<RuntimeSubagent>>();
+  const getWorkflowMembers = (group: SubagentWorkflowGroup): ReadonlyArray<RuntimeSubagent> => {
+    const cached = workflowMembersCache.get(group);
+    if (cached !== undefined) return cached;
+    const list: RuntimeSubagent[] = [];
+    for (const phase of group.phases) {
+      for (const member of phase.members) list.push(member);
+    }
+    for (const member of group.unphasedMembers) list.push(member);
+    workflowMembersCache.set(group, list);
+    return list;
+  };
   const isHidden = (threadId: ThreadId) => input.isThreadHidden?.(threadId) === true;
   const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
-  const focusRunId = resolveFocusSubagentRunId(input.projection, eligible);
+  const focusRunId = resolveFocusSubagentRunId(input.projection, eligible, cachedDateTimeMillis);
 
   const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
   const childSubagentsByParentId = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
@@ -717,7 +884,7 @@ export function deriveThreadSubagentsOverview(input: {
 
   const workflowMemberThreadIds = new Set<ThreadId>();
   for (const group of workflowGroupsById.values()) {
-    for (const member of workflowMembers(group)) {
+    for (const member of getWorkflowMembers(group)) {
       if (member.childThreadId !== null)
         workflowMemberThreadIds.add(member.childThreadId as ThreadId);
     }
@@ -850,7 +1017,7 @@ export function deriveThreadSubagentsOverview(input: {
         }
       }
     }
-    childNodes.sort(compareOverviewNodes);
+    if (childNodes.length > 1) childNodes.sort(compareOverviewNodes);
 
     return {
       row: {
@@ -876,11 +1043,11 @@ export function deriveThreadSubagentsOverview(input: {
         completedAt,
         updatedAt,
         sortTimeMs: Math.max(
-          dateTimeMillis(startedAt),
-          dateTimeMillis(completedAt),
-          dateTimeMillis(reconciled?.updatedAt),
-          dateTimeMillis(childShell?.updatedAt),
-          dateTimeMillis(childShell?.createdAt),
+          cachedDateTimeMillis(startedAt),
+          cachedDateTimeMillis(completedAt),
+          cachedDateTimeMillis(reconciled?.updatedAt),
+          cachedDateTimeMillis(childShell?.updatedAt),
+          cachedDateTimeMillis(childShell?.createdAt),
         ),
       },
       children: childNodes,
@@ -895,11 +1062,18 @@ export function deriveThreadSubagentsOverview(input: {
     return buildNode({ ...entry, depth, parentThreadId: input.currentThreadId });
   };
 
+  const activeWorkflowMemberStatusCache = new Map<
+    SubagentWorkflowGroup,
+    OrchestrationV2TurnItemStatus | null
+  >();
   const activeWorkflowMemberStatus = (
     group: SubagentWorkflowGroup,
   ): OrchestrationV2TurnItemStatus | null => {
+    if (activeWorkflowMemberStatusCache.has(group)) {
+      return activeWorkflowMemberStatusCache.get(group)!;
+    }
     let best: OrchestrationV2TurnItemStatus | null = null;
-    for (const member of workflowMembers(group)) {
+    for (const member of getWorkflowMembers(group)) {
       if (member.childThreadId === null) continue;
       const shell = shellsById.get(member.childThreadId as ThreadId);
       if (shell === undefined || !isSubagentShellActive(shell)) continue;
@@ -908,6 +1082,7 @@ export function deriveThreadSubagentsOverview(input: {
         best = status;
       }
     }
+    activeWorkflowMemberStatusCache.set(group, best);
     return best;
   };
 
@@ -939,7 +1114,7 @@ export function deriveThreadSubagentsOverview(input: {
       if (
         isOrchestrationV2WorkActive(normalizeSubagentStatus(workflowGroup.workflow.status)) ||
         activeWorkflowMemberStatus(workflowGroup) !== null ||
-        workflowMembers(workflowGroup).some(
+        getWorkflowMembers(workflowGroup).some(
           (member) =>
             member.childThreadId !== null &&
             activeSubtreeThreadIds.has(member.childThreadId as ThreadId),
@@ -965,11 +1140,11 @@ export function deriveThreadSubagentsOverview(input: {
     childShell: OrchestrationV2ThreadShell | null,
   ): number =>
     Math.max(
-      dateTimeMillis(projected?.startedAt),
-      dateTimeMillis(projected?.completedAt),
-      dateTimeMillis(projected?.updatedAt),
-      dateTimeMillis(childShell?.updatedAt),
-      dateTimeMillis(childShell?.createdAt),
+      cachedDateTimeMillis(projected?.startedAt),
+      cachedDateTimeMillis(projected?.completedAt),
+      cachedDateTimeMillis(projected?.updatedAt),
+      cachedDateTimeMillis(childShell?.updatedAt),
+      cachedDateTimeMillis(childShell?.createdAt),
     );
 
   type RootCandidate =
@@ -1043,11 +1218,13 @@ export function deriveThreadSubagentsOverview(input: {
     });
   }
 
-  rootCandidates.sort((left, right) => {
-    if (left.active !== right.active) return left.active ? -1 : 1;
-    if (left.sortTimeMs !== right.sortTimeMs) return right.sortTimeMs - left.sortTimeMs;
-    return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
-  });
+  if (rootCandidates.length > 1) {
+    rootCandidates.sort((left, right) => {
+      if (left.active !== right.active) return left.active ? -1 : 1;
+      if (left.sortTimeMs !== right.sortTimeMs) return right.sortTimeMs - left.sortTimeMs;
+      return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
+    });
+  }
 
   const primaryCandidates: RootCandidate[] = [];
   const earlierCandidates: RootCandidate[] = [];
@@ -1097,7 +1274,7 @@ export function deriveThreadSubagentsOverview(input: {
   const collectMaterializedWorkflowMembers = (nodes: ReadonlyArray<OverviewTreeNode>) => {
     for (const node of nodes) {
       if (node.row.workflowGroup !== null) {
-        for (const member of workflowMembers(node.row.workflowGroup)) {
+        for (const member of getWorkflowMembers(node.row.workflowGroup)) {
           if (member.childThreadId !== null) {
             materializedWorkflowMemberIds.add(member.childThreadId as ThreadId);
           }
@@ -1126,7 +1303,7 @@ export function deriveThreadSubagentsOverview(input: {
       }
     }
     if (memberChildNodes.length === 0) continue;
-    memberChildNodes.sort(compareOverviewNodes);
+    if (memberChildNodes.length > 1) memberChildNodes.sort(compareOverviewNodes);
     workflowMemberDescendants.set(memberThreadId, flattenOverviewNodes(memberChildNodes));
   }
 
@@ -1135,7 +1312,7 @@ export function deriveThreadSubagentsOverview(input: {
     if (workflowGroup === null || node.row.subtreeActive) return node;
     const memberActive =
       activeWorkflowMemberStatus(workflowGroup) !== null ||
-      workflowMembers(workflowGroup).some(
+      getWorkflowMembers(workflowGroup).some(
         (member) =>
           member.childThreadId !== null &&
           workflowMemberDescendants
@@ -1146,9 +1323,9 @@ export function deriveThreadSubagentsOverview(input: {
   };
 
   primaryRootNodes = primaryRootNodes.map(markWorkflowSubtreeActive);
-  primaryRootNodes.sort(compareOverviewNodes);
+  if (primaryRootNodes.length > 1) primaryRootNodes.sort(compareOverviewNodes);
   earlierRootNodes = earlierRootNodes.map(markWorkflowSubtreeActive);
-  earlierRootNodes.sort(compareOverviewNodes);
+  if (earlierRootNodes.length > 1) earlierRootNodes.sort(compareOverviewNodes);
 
   const primaryRows = flattenOverviewNodes(primaryRootNodes);
   const earlierRows = flattenOverviewNodes(earlierRootNodes);
@@ -1156,9 +1333,11 @@ export function deriveThreadSubagentsOverview(input: {
     earlierRows.length === 0
       ? primaryRows
       : input.includeEarlier === undefined && input.earlierLimit === undefined
-        ? flattenOverviewNodes(
-            [...primaryRootNodes, ...earlierRootNodes].sort(compareOverviewNodes),
-          )
+        ? (() => {
+            const combined = [...primaryRootNodes, ...earlierRootNodes];
+            if (combined.length > 1) combined.sort(compareOverviewNodes);
+            return flattenOverviewNodes(combined);
+          })()
         : [...primaryRows, ...earlierRows];
 
   const statuses: OrchestrationV2TurnItemStatus[] = [];
@@ -1236,7 +1415,7 @@ export function deriveThreadSubagentsOverview(input: {
       countUnmaterializedShellDescendants(entry.childThreadId, seenThreads, true);
     }
     if (workflowGroup !== null) {
-      for (const member of workflowMembers(workflowGroup)) {
+      for (const member of getWorkflowMembers(workflowGroup)) {
         if (member.childThreadId !== null) {
           seenThreads.add(member.childThreadId as ThreadId);
           countUnmaterializedShellDescendants(member.childThreadId as ThreadId, seenThreads, false);
