@@ -231,6 +231,8 @@ describe("attachment preview classification", () => {
     ["api.raml", "application/raml+yaml", "text"],
     ["requests.http", "", "text"],
     ["WebApi.http", "application/octet-stream", "text"],
+    ["requests.rest", "", "text"],
+    ["api.rest", "application/octet-stream", "text"],
     ["install.cmd", "", "text"],
     [".gitignore", "application/octet-stream", "text"],
     [".dockerignore", "application/octet-stream", "text"],
