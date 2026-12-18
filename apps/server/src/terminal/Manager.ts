@@ -2485,7 +2485,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   // A held line resolves `true` once written; input typed after a failed one is dropped with it.
   const heldLines = new WeakMap<
     PtyAdapter.PtyProcess,
-    { readonly written: Deferred.Deferred<boolean>; readonly cancel: Deferred.Deferred<void> }
+    {
+      readonly written: Deferred.Deferred<boolean>;
+      readonly cancel: Deferred.Deferred<void>;
+      cancelled?: boolean;
+    }
   >();
   // Output that keeps arriving would otherwise start a probe as soon as the last one ends.
   const rawInputProbeSpacing = "250 millis";
@@ -4683,12 +4687,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     // A command can reach a new shell before its line editor reads raw. Only a line the kernel
     // would cut waits for that, so a startup prompt can still be answered.
+    let heldLine:
+      | {
+          readonly written: Deferred.Deferred<boolean>;
+          readonly cancel: Deferred.Deferred<void>;
+          cancelled?: boolean;
+        }
+      | undefined;
     if (!input.reply && canonicalLineBytes !== undefined) {
       // Input after a held line that has no Enter yet continues that line, so it keeps its place.
       let held = heldLines.get(process);
       // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.
       if (held && /[\x03\x04]/.test(input.data)) {
         if (heldLines.get(process) === held) heldLines.delete(process);
+        held.cancelled = true;
         Deferred.doneUnsafe(held.written, Effect.succeed(false));
         Deferred.doneUnsafe(held.cancel, Effect.void);
         held = undefined;
@@ -4711,6 +4723,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           /[\r\n]$/.test(input.data) && phase !== "start"
             ? undefined
             : { written: Deferred.makeUnsafe<boolean>(), cancel: Deferred.makeUnsafe<void>() };
+        heldLine = line;
         if (line) {
           heldLines.set(process, line);
           hold.release = (written) => {
@@ -4755,6 +4768,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         return yield* new TerminalProcessChangedError();
       }
       if (!activePastes.has(process)) break;
+    }
+    if (heldLine?.cancelled) {
+      return yield* writeError("Input cancelled before the shell was ready");
     }
     if (phase !== "start" || viewerId === undefined) {
       yield* writeData(input.data, input.binary);
