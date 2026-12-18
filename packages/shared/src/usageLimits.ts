@@ -142,6 +142,10 @@ export function exhaustedUsageWindow(
 /** The windows that meter `model` on this account, to compare headroom between accounts. */
 function modelUsageWindows(provider: ServerProvider, model: string) {
   const windows = planUsageWindows(provider.driver, provider.usageLimits?.windows ?? []);
+  // Without both detailed pools, Cursor reports only its total.
+  const hasCursorPools =
+    windows.some((window) => window.id === "apiPercentUsed") &&
+    windows.some((window) => window.id === "autoPercentUsed");
   const hasClaudePlanWindows =
     provider.driver === "claudeAgent" &&
     windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
@@ -155,6 +159,7 @@ function modelUsageWindows(provider: ServerProvider, model: string) {
           windowLimitsModel(window, model)
         );
       case "cursor":
+        if (!hasCursorPools) return window.id === "totalPercentUsed";
         return (
           window.id === "apiPercentUsed" ||
           (/^(auto|default|grok|composer)/.test(model) && window.id === "autoPercentUsed")
@@ -303,19 +308,28 @@ function automaticFallbackSelections(
         return [];
       }
       const sameDriver = entry.driver === exhausted.driver;
-      const model =
-        (sameDriver ? entry.models.find((item) => item.slug === selection.model) : undefined) ??
-        entry.models.find((item) => item.isDefault) ??
-        entry.models[0];
-      if (!model) return [];
-      const left = headroom(entry, model.slug);
-      if (left === null) return [];
-      const keepsModel = sameDriver && model.slug === selection.model;
-      if (sameModelOnly && !keepsModel) return [];
-      const candidate: ModelSelection = keepsModel
-        ? { ...selection, instanceId: entry.instanceId }
-        : { instanceId: entry.instanceId, model: model.slug };
-      return [{ candidate, sameDriver, keepsModel, left }];
+      // A saved default can name an alias of the model another account advertises.
+      const sameModel = sameDriver
+        ? entry.models.find(
+            (item) => item.slug === selection.model || item.aliases?.includes(selection.model),
+          )
+        : undefined;
+      const fallbackModel = sameModelOnly
+        ? undefined
+        : (entry.models.find((item) => item.isDefault) ?? entry.models[0]);
+      // Same model first, then the account's default as its own candidate.
+      return [sameModel, fallbackModel === sameModel ? undefined : fallbackModel].flatMap(
+        (model) => {
+          if (!model) return [];
+          const left = headroom(entry, model.slug);
+          if (left === null) return [];
+          const keepsModel = model === sameModel;
+          const candidate: ModelSelection = keepsModel
+            ? { ...selection, instanceId: entry.instanceId }
+            : { instanceId: entry.instanceId, model: model.slug };
+          return [{ candidate, sameDriver, keepsModel, left }];
+        },
+      );
     })
     .sort(
       (a, b) =>

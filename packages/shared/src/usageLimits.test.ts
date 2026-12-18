@@ -231,6 +231,39 @@ describe("new thread model fallback", () => {
         [codexAccount("codex_a", 100), claude],
         { instanceId: claude.instanceId, model: "claude-opus-5-5" },
       ],
+      [
+        "an account's default when only its requested model is spent there",
+        [
+          claude,
+          {
+            ...codexAccount("codex_split", 0),
+            usageLimits: {
+              checkedAt: limited.checkedAt,
+              windows: [
+                { ...window, usedPercent: 100, modelIds: [selection.model] },
+                { ...window, id: "seven_day", usedPercent: 10 },
+              ],
+            },
+          },
+        ],
+        { instanceId: ProviderInstanceId.make("codex_split"), model: "gpt-6.1-luna" },
+      ],
+      [
+        "an account that reports only Cursor's total",
+        [
+          codexAccount("codex_a", 100),
+          provider({
+            instanceId: ProviderInstanceId.make("cursor"),
+            driver: ProviderDriverKind.make("cursor"),
+            models: [model("auto", true)],
+            usageLimits: {
+              checkedAt: limited.checkedAt,
+              windows: [{ ...window, id: "totalPercentUsed", usedPercent: 37 }],
+            },
+          }),
+        ],
+        { instanceId: ProviderInstanceId.make("cursor"), model: "auto" },
+      ],
       ["nothing while the setting is off", [codexAccount("codex_a", 0), claude], selection, false],
     ] as const)("switches to %s", (_name, providers, expected, enabled: boolean = true) => {
       expect(resolve([...providers], enabled)).toMatchObject(expected);

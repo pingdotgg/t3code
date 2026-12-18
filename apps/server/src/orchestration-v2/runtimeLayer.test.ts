@@ -1781,31 +1781,37 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         attachments: [],
         dispatchMode: { type: "start_immediately" },
       });
-      const queuedId = CommandId.make("runtime-fallback-queued-send");
-      yield* orchestrator
-        .dispatch({
-          type: "message.dispatch",
-          commandId: queuedId,
-          threadId,
-          createdBy: "user",
-          creationSource: "web",
-          messageId: MessageId.make(queuedId),
-          text: "Follow my latest selection when this starts.",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
-        })
-        .pipe(
-          Effect.provideService(AccountFallback, {
+      // Whether or not the thread's pick moved since preflight, a send that named none follows it.
+      for (const threadSelection of [
+        { ...modelSelection, model: "previous-pick" },
+        modelSelection,
+      ]) {
+        const queuedId = CommandId.make(`runtime-fallback-queued-send:${threadSelection.model}`);
+        yield* orchestrator
+          .dispatch({
+            type: "message.dispatch",
             commandId: queuedId,
-            threadSelection: { ...modelSelection, model: "previous-pick" },
-            requestedSelection: undefined,
-          }),
+            threadId,
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(queuedId),
+            text: "Follow my latest selection when this starts.",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
+          })
+          .pipe(
+            Effect.provideService(AccountFallback, {
+              commandId: queuedId,
+              threadSelection,
+              requestedSelection: undefined,
+            }),
+          );
+        const queued = yield* orchestrator.getThreadProjection(threadId);
+        assert.isTrue(
+          queued.messages.find((m) => m.id === MessageId.make(queuedId))?.followsThreadSelection,
         );
-      const queued = yield* orchestrator.getThreadProjection(threadId);
-      assert.isTrue(
-        queued.messages.find((m) => m.id === MessageId.make(queuedId))?.followsThreadSelection,
-      );
+      }
     }),
   );
 
@@ -5604,6 +5610,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "manual-snooze",
     "auto-settle",
     "auto-settle-disabled",
+    "settled",
+    "replacement",
+    "account-switch",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -5830,7 +5839,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
         });
       }
-      if (["stop", "settled", "archive", "replacement"].includes(scenario)) {
+      if (scenario === "settled") {
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make(`recovery:settle:${scenario}`),
+          threadId,
+        });
+      }
+      if (["stop", "settled", "archive", "replacement", "account-switch"].includes(scenario)) {
         const switchId = CommandId.make(`account-switch:${scenario}`);
         const result = yield* orchestrator
           .dispatch({
@@ -5848,19 +5864,24 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           .pipe(
             Effect.provideService(AccountFallback, {
               commandId: switchId,
-              threadSelection: modelSelection,
+              // The thread's pick moved after the worker read it.
+              threadSelection:
+                scenario === "replacement"
+                  ? { ...modelSelection, model: "previous-pick" }
+                  : modelSelection,
               requestedSelection: undefined,
             }),
             Effect.exit,
           );
-        assert.equal(result._tag, "Failure");
-        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
+        const switched = scenario === "account-switch";
+        assert.equal(result._tag, switched ? "Success" : "Failure");
+        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, switched ? 2 : 1);
       }
       const before = yield* orchestrator.getThreadProjection(threadId);
       yield* orchestrator.dispatch(resume!);
       yield* orchestrator.dispatch(resume!);
       const after = yield* orchestrator.getThreadProjection(threadId);
-      const resumes = scenario === "resume" || scenario === "auto-settle";
+      const resumes = ["resume", "auto-settle", "replacement"].includes(scenario);
       assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
       if (resumes) {
         assert.equal(after.runs.at(-1)?.status, "starting");

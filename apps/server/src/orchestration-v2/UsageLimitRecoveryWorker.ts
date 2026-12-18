@@ -44,7 +44,7 @@ function canSwitchAccount(thread: ProjectionStore.ProjectionLimitRecoveryCandida
 
 /** Continues a thread that just hit a usage limit on another account with usage left. */
 export function limitSwitchCommand(
-  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+  thread: ProjectionStore.ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string },
   input: {
     readonly providers: ReadonlyArray<ServerProvider>;
     readonly settings: ServerSettingsValue;
@@ -52,7 +52,13 @@ export function limitSwitchCommand(
     readonly excludedInstances: ReadonlySet<ProviderInstanceId>;
   },
 ) {
-  if (!thread.latestRunId || !canSwitchAccount(thread, input.nowMs)) return null;
+  // A model picked since the failure is no longer the run being continued.
+  if (
+    !thread.latestRunId ||
+    thread.latestRunModel !== thread.modelSelection.model ||
+    !canSwitchAccount(thread, input.nowMs)
+  )
+    return null;
   const selection = thread.modelSelection;
   const next = availableAccountSelection({
     selection,
@@ -133,12 +139,21 @@ const makeSweep = Effect.gen(function* () {
     // A sweep shares one usage snapshot. Give each login at most one continuation
     // before reading usage again, even if several instances share that login.
     const excludedInstances = new Set(limited.keys());
+    // Another candidate's account just ran out too, even if the snapshot has not caught up.
+    for (const thread of switchAccounts ? candidates : []) {
+      if (canSwitchAccount(thread, nowMs)) excludedInstances.add(thread.modelSelection.instanceId);
+    }
     let acted = false;
     for (const thread of candidates) {
       const switchCommand = switchAccounts
         ? limitSwitchCommand(thread, { providers, settings: preferences, nowMs, excludedInstances })
         : null;
-      if (switchCommand !== null && !attemptedSwitches.has(switchCommand.commandId)) {
+      if (
+        switchCommand !== null &&
+        !attemptedSwitches.has(switchCommand.commandId) &&
+        // An earlier dispatch in this sweep can outlast the window or the reset.
+        canSwitchAccount(thread, DateTime.toEpochMillis(yield* DateTime.now))
+      ) {
         attemptedSwitches.set(switchCommand.commandId, nowMs + ACCOUNT_SWITCH_WINDOW_MS);
         excludedInstances.add(switchCommand.modelSelection.instanceId);
         acted = true;

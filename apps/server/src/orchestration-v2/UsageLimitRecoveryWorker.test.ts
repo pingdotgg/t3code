@@ -508,6 +508,24 @@ describe("limitSwitchCommand", () => {
         providers: [providers[0]!, other],
       }),
     );
+    assert.isNull(
+      UsageLimitRecoveryWorker.limitSwitchCommand(
+        { ...justLimited, latestRunModel: "sonnet" },
+        input,
+      ),
+    );
+    // A saved alias matches the model another account advertises under its own slug.
+    const aliased = {
+      ...providers[1]!,
+      models: [{ ...providers[1]!.models[0]!, slug: "opus", aliases: ["claude-opus-5-5"] }],
+    };
+    assert.deepInclude(
+      UsageLimitRecoveryWorker.limitSwitchCommand(justLimited, {
+        ...input,
+        providers: [providers[0]!, aliased],
+      })?.modelSelection,
+      { instanceId: ProviderInstanceId.make("claude_personal"), model: "claude-opus-5-5" },
+    );
   });
 
   it("leaves a due auto-resume on its original account", () => {
