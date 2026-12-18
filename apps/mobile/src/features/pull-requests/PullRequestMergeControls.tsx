@@ -1,6 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { hasUnmetRequiredCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
@@ -181,6 +182,12 @@ export function PullRequestMergeControls(props: {
       (stack.stack ? stackAutoMerge && scope !== null && !scope.reason : canMergeSingle)) &&
     permissions.canWrite &&
     canPerformPullRequestAction(pr, autoAction);
+  // The host refuses a direct merge while a required check is unmet, so scheduling leads.
+  const leadsWithAutoMerge =
+    status === null &&
+    autoAction === "enable-auto-merge" &&
+    canAutoMerge &&
+    hasUnmetRequiredCheck(pr.checks);
 
   const perform = async (
     action: "merge" | "enable-auto-merge" | "disable-auto-merge",
@@ -359,20 +366,28 @@ export function PullRequestMergeControls(props: {
             ? gt`Working…`
             : !permissions.connected
               ? gt`Reconnect to merge`
-              : (status?.label ?? label)
+              : leadsWithAutoMerge
+                ? gt`Enable auto-merge`
+                : (status?.label ?? label)
         }
         accessibilityLabel={
-          status
-            ? status.label
-            : scope
-              ? pullRequestStackMergeLabel(label, scope.layers.length, pr.number, m)
-              : label
+          leadsWithAutoMerge
+            ? gt`Enable auto-merge`
+            : status
+              ? status.label
+              : scope
+                ? pullRequestStackMergeLabel(label, scope.layers.length, pr.number, m)
+                : label
         }
-        icon={status?.icon ?? PullRequestGlyph.merged}
-        disabled={status?.action ? stateAction.busy : !canMerge || status !== null}
+        icon={leadsWithAutoMerge ? "clock" : (status?.icon ?? PullRequestGlyph.merged)}
+        disabled={
+          status?.action ? stateAction.busy : !leadsWithAutoMerge && (!canMerge || status !== null)
+        }
         loading={busy || stateAction.busy || (!status?.action && checkingStack)}
         onPress={() =>
-          status?.action ? void stateAction.perform(status.action) : confirm("merge")
+          status?.action
+            ? void stateAction.perform(status.action)
+            : confirm(leadsWithAutoMerge ? "enable-auto-merge" : "merge")
         }
         menuTitle={gt`Merge options`}
         actions={
@@ -385,15 +400,19 @@ export function PullRequestMergeControls(props: {
                   state: id === method ? ("on" as const) : ("off" as const),
                   attributes: { disabled: !canMerge && !canAutoMerge },
                 })),
-                ...(canAutoMerge
-                  ? [
-                      {
-                        id: autoAction,
-                        title: pr.autoMergeEnabled ? cancelLabel : gt`Enable auto-merge`,
-                        image: "clock",
-                      },
-                    ]
-                  : []),
+                ...(leadsWithAutoMerge
+                  ? canMerge
+                    ? [{ id: "direct-merge", title: label, image: PullRequestGlyph.merged }]
+                    : []
+                  : canAutoMerge
+                    ? [
+                        {
+                          id: autoAction,
+                          title: pr.autoMergeEnabled ? cancelLabel : gt`Enable auto-merge`,
+                          image: "clock",
+                        },
+                      ]
+                    : []),
               ]
         }
         onPressAction={(id) => {
@@ -401,7 +420,8 @@ export function PullRequestMergeControls(props: {
           if (selected) {
             setSelectedMethod(selected);
             void savePreferences({ pullRequestMergeMethod: selected });
-          } else if (id === autoAction && canAutoMerge) confirm(autoAction);
+          } else if (id === "direct-merge" && leadsWithAutoMerge) confirm("merge");
+          else if (id === autoAction && canAutoMerge) confirm(autoAction);
         }}
       />
       {permissions.connected && !status && reason ? (

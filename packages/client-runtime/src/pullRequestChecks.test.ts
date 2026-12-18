@@ -1,7 +1,7 @@
 import type { PullRequestCheck, PullRequestDetail } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolvePullRequestDetailChecks } from "./pullRequestChecks.ts";
+import { hasUnmetRequiredCheck, resolvePullRequestDetailChecks } from "./pullRequestChecks.ts";
 
 const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =>
   ({ title: "Cache the title", state: "open", checks: [], ...overrides }) as PullRequestDetail;
@@ -67,4 +67,17 @@ describe("resolvePullRequestDetailChecks", () => {
     const refreshed = detail({ observedAt: 3_000, checks: [pending] });
     expect(resolvePullRequestDetailChecks(refreshed, checks, true)).toBe(refreshed);
   });
+});
+
+// regression: #59261 mobile led with a direct merge the host refuses
+it("tells a required check the host does not accept from one that merely ended neutral", () => {
+  const queue: PullRequestCheck = {
+    name: "gitea-mq",
+    status: "neutral",
+    url: null,
+    description: "Waiting to be queued for merge",
+    required: true,
+  };
+  expect(hasUnmetRequiredCheck([queue])).toBe(false);
+  expect(hasUnmetRequiredCheck([{ ...queue, unmet: true }])).toBe(true);
 });

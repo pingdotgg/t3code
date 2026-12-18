@@ -35,3 +35,8 @@ export function pullRequestChecksRefreshIntervalMs(
     ? 45_000
     : 60_000;
 }
+
+// Nothing is running, yet the host refuses a direct merge until a merge is requested another way.
+export function hasUnmetRequiredCheck(checks: ReadonlyArray<PullRequestCheck>): boolean {
+  return checks.some((check) => check.unmet === true);
+}

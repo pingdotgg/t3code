@@ -9,6 +9,7 @@ import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
+import { hasUnmetRequiredCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 
 import { isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
@@ -335,11 +336,6 @@ export function classifyPullRequestChecks(
     return "pending";
   }
   return "passing";
-}
-
-// Nothing is running, yet the host refuses a direct merge until a merge is requested another way.
-export function hasUnmetRequiredCheck(checks: ReadonlyArray<PullRequestCheck>): boolean {
-  return checks.some((check) => check.unmet === true);
 }
 
 export function describePullRequestChecks(

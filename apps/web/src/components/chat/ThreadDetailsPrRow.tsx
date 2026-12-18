@@ -1,3 +1,4 @@
+import { hasUnmetRequiredCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
@@ -38,7 +39,6 @@ import {
   buildFixFindingsHandoff,
   buildResolveConflictsPrompt,
   classifyPullRequestChecks,
-  hasUnmetRequiredCheck,
   describePullRequestChecks,
   isPullRequestConflicting,
   resolvePullRequestMergeMethod,

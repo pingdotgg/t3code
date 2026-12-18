@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { hasUnmetRequiredCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   PullRequestAction,
@@ -655,6 +656,12 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
       (stack.stack ? stackAutoMerge && scope !== null && scope.reason === null : canMergeSingle)) &&
     permissions.canWrite &&
     canPerformPullRequestAction(pr, autoAction);
+  // The host refuses a direct merge while a required check is unmet, so scheduling leads.
+  const leadsWithAutoMerge =
+    status === null &&
+    autoAction === "enable-auto-merge" &&
+    canAutoMerge &&
+    hasUnmetRequiredCheck(pr.checks);
 
   const perform = async (
     action: "merge" | "enable-auto-merge" | "disable-auto-merge",
@@ -783,7 +790,9 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
   };
   const working = busy || stateAction.busy;
   const loading = working || (!status?.action && checkingStack);
-  const enabled = status?.action ? !stateAction.busy : canMerge && status === null;
+  const enabled = status?.action
+    ? !stateAction.busy
+    : leadsWithAutoMerge || (canMerge && status === null);
   const menu = status?.final
     ? []
     : [
@@ -794,18 +803,31 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           on: id === method,
           disabled: !canMerge && !canAutoMerge,
         })),
-        ...(canAutoMerge
-          ? [
-              {
-                id: autoAction,
-                title: pr.autoMergeEnabled ? cancelLabel : m(msg("Enable auto-merge")),
-                group: "",
-                on: false,
-                systemImage: "clock",
-                disabled: false,
-              },
-            ]
-          : []),
+        ...(leadsWithAutoMerge
+          ? canMerge
+            ? [
+                {
+                  id: "direct-merge",
+                  title: label,
+                  group: "",
+                  on: false,
+                  systemImage: "arrow.triangle.merge",
+                  disabled: false,
+                },
+              ]
+            : []
+          : canAutoMerge
+            ? [
+                {
+                  id: autoAction,
+                  title: pr.autoMergeEnabled ? cancelLabel : m(msg("Enable auto-merge")),
+                  group: "",
+                  on: false,
+                  systemImage: "clock",
+                  disabled: false,
+                },
+              ]
+            : []),
       ];
   const menuEnabled = menu.some((item) => item.disabled !== true);
   const textColor = enabled ? theme.prominentActionForeground : theme.muted;
@@ -824,7 +846,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           onPress={() => {
             if (!enabled) return;
             if (status?.action) void stateAction.perform(status.action);
-            else confirm("merge");
+            else confirm(leadsWithAutoMerge ? "enable-auto-merge" : "merge");
           }}
           layout={{
             flex: 1,
@@ -843,7 +865,11 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           {loading ? (
             <ActivityIndicator layout={{ width: 16, height: 16 }} />
           ) : (
-            <Icon name={status?.icon ?? "arrow.triangle.merge"} size={16} color={iconColor} />
+            <Icon
+              name={leadsWithAutoMerge ? "clock" : (status?.icon ?? "arrow.triangle.merge")}
+              size={16}
+              color={iconColor}
+            />
           )}
           <Text
             fontSize={14}
@@ -857,7 +883,9 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
               ? m(msg("Working…"))
               : !permissions.connected
                 ? m(msg("Reconnect to merge"))
-                : (status?.label ?? label)}
+                : leadsWithAutoMerge
+                  ? m(msg("Enable auto-merge"))
+                  : (status?.label ?? label)}
           </Text>
         </Pressable>
         {menu.length > 0 ? (
@@ -883,7 +911,8 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
                   if (selected) {
                     setSelectedMethod(selected);
                     void savePreferences({ pullRequestMergeMethod: selected });
-                  } else if (id === autoAction && canAutoMerge) confirm(autoAction);
+                  } else if (id === "direct-merge" && leadsWithAutoMerge) confirm("merge");
+                  else if (id === autoAction && canAutoMerge) confirm(autoAction);
                 }}
               />
             ) : null}
