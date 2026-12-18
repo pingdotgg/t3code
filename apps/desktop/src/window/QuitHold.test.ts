@@ -118,15 +118,16 @@ describe("makeQuitShortcutHandler", () => {
     expect(harness.notifications).toEqual([]);
   });
 
-  it("does not quit on a quick second press in hold mode", async () => {
+  it("quits on a quick second press in hold mode, as its hint says", async () => {
     const harness = makeHarness({ mode: "hold" });
     await harness.send(makeInput({}));
     await harness.send(makeInput({ type: "keyUp" }));
+    expect(harness.notifications).toContainEqual({ state: "down", mode: "hold" });
     vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS - 100);
     await harness.send(makeInput({}));
     await harness.send(makeInput({ type: "keyUp" }));
 
-    expect(harness.quit).not.toHaveBeenCalled();
+    expect(harness.quit).toHaveBeenCalledTimes(1);
   });
 
   it("quits immediately on a quick second press in double-click mode", async () => {
