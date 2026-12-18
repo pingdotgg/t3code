@@ -250,7 +250,12 @@ export const make = Effect.gen(function* () {
   const wslDistro = Effect.gen(function* () {
     if (!windows) return Option.none<string | null>();
     const current = yield* settings.get;
-    if (!current.wslOnly || !current.wslBackendEnabled || !(yield* wslEnvironment.isAvailable)) {
+    if (
+      !current.localEnvironmentEnabled ||
+      !current.wslOnly ||
+      !current.wslBackendEnabled ||
+      !(yield* wslEnvironment.isAvailable)
+    ) {
       return Option.none<string | null>();
     }
     return Option.some(current.wslDistro);
@@ -302,9 +307,19 @@ export const make = Effect.gen(function* () {
     if (!environment.isPackaged) {
       return { supported: false, installedPath: null, onPath: false, launcherPath: null } as const;
     }
-    const distro = yield* wslDistro;
-    if (Option.isSome(distro)) return yield* runInWsl(distro.value, "state");
     const launcherPath = (yield* exists(launcher)) ? launcher : null;
+    const distro = yield* wslDistro;
+    if (Option.isSome(distro)) {
+      // Unreachable WSL still leaves the Windows launcher for the boot-error triage command.
+      return yield* runInWsl(distro.value, "state").pipe(
+        Effect.orElseSucceed(() => ({
+          supported: false,
+          installedPath: null,
+          onPath: false,
+          launcherPath,
+        })),
+      );
+    }
     const found = yield* installedAt;
     // Our link into another T3 home is not this app's command; Install updates it in place.
     const installed =

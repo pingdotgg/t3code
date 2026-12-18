@@ -45,6 +45,7 @@ const commandIn = (
     env?: NodeJS.ProcessEnv;
     /** Turns WSL-only mode on for this distro. */
     wslOnly?: string;
+    localEnvironmentEnabled?: boolean;
   },
   spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"],
 ) =>
@@ -66,6 +67,7 @@ const commandIn = (
             ...(input.wslOnly === undefined
               ? {}
               : { wslOnly: true, wslBackendEnabled: true, wslDistro: input.wslOnly }),
+            localEnvironmentEnabled: input.localEnvironmentEnabled ?? true,
           }),
           DesktopWslEnvironment.layerTest({ isAvailable: true }),
         ),
@@ -348,6 +350,42 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* fs.readFileString(theirs)).toBe("npm's t3\n");
         // The launcher the Windows command uses is never written in WSL-only mode.
         expect(yield* fs.exists(path.join(home, ".t3", "bin", "t3.cmd"))).toBe(false);
+      }),
+  );
+  it.effect.skipIf(!hasPosixShell)(
+    "in WSL-only mode keeps the Windows launcher when WSL is off or does not answer",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const launcher = path.join(home, ".t3", "bin", "t3.cmd");
+        yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+        yield* fs.writeFileString(launcher, "");
+        // A distro that fails to start prints nothing.
+        const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawned: Array<string> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          spawned.push((command as ChildProcess.StandardCommand).command);
+          return real.spawn(ChildProcess.make("sh", ["-c", "exit 1"]));
+        });
+
+        const failing = yield* commandIn({ home, platform: "win32", wslOnly: "Ubuntu" }, spawner);
+        expect(yield* failing.state).toEqual({
+          supported: false,
+          installedPath: null,
+          onPath: false,
+          launcherPath: launcher,
+        });
+        expect(spawned).toEqual(["wsl.exe"]);
+
+        // With the local environment off the app runs remote-only and manages the Windows command.
+        const remoteOnly = yield* commandIn(
+          { home, platform: "win32", wslOnly: "Ubuntu", localEnvironmentEnabled: false },
+          spawner,
+        );
+        expect(yield* remoteOnly.state).toMatchObject({ supported: true, launcherPath: launcher });
+        expect(spawned).toEqual(["wsl.exe"]);
       }),
   );
 });
