@@ -5,6 +5,7 @@ import {
   type PullRequestChecksState,
   type PullRequestUnavailableError,
   type PullRequestWatchUntil,
+  type PullRequestWatchDelivery,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -64,10 +65,13 @@ export class PullRequestWatchService extends Context.Service<
       readonly target: PullRequestTarget;
       readonly watching: boolean;
       readonly until?: PullRequestWatchUntil | undefined;
+      readonly delivery?: PullRequestWatchDelivery | undefined;
     }) => Effect.Effect<
       ResolvedTarget & {
         readonly watching: boolean;
         readonly wasWatching: boolean;
+        readonly delivery?: PullRequestWatchDelivery;
+        readonly followUpAt?: string | undefined;
         /** Set when the PR already ended, so no watch was registered. */
         readonly state?: "merged" | "closed";
         /** CI as the start read saw it. Checks that already passed never wake the watch. */
@@ -114,6 +118,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly target: PullRequestTarget;
     readonly watching: boolean;
+    readonly delivery?: PullRequestWatchDelivery | undefined;
     readonly until?: PullRequestWatchUntil | undefined;
   }) {
     const { watching } = input;
@@ -167,6 +172,7 @@ const make = Effect.gen(function* () {
     // A closed snapshot still gets a read below, since the PR may have reopened.
     if (watching && before?.snapshot?.state === "merged") return alreadyEnded("merged");
     // A pending rollup has no failure yet, so any failure the first read finds is news.
+    let headSha: string | undefined;
     let checksPendingAtStart: boolean | undefined;
     let checksStateAtStart: PullRequestChecksState | undefined;
     if (watching && !wasWatching) {
@@ -189,6 +195,7 @@ const make = Effect.gen(function* () {
           }),
         );
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
+      if (input.delivery === "snooze") headSha = read?.headSha;
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
     }
@@ -221,8 +228,10 @@ const make = Effect.gen(function* () {
         number: key.number,
         watching,
         ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
+        ...(watching && input.delivery && { delivery: input.delivery }),
         ...(watching && input.until !== undefined && { until: input.until }),
         ...(watching && { expectedEndedWatch }),
+        ...(headSha && { headSha }),
         ...(watching && checksPendingAtStart !== undefined
           ? { checksPending: checksPendingAtStart }
           : {}),
@@ -235,6 +244,7 @@ const make = Effect.gen(function* () {
         ),
       );
     const after = yield* requireThread(thread.id);
+    const current = watchedLink(after)?.watch;
     const now = yield* DateTime.now;
     const snoozedUntil =
       !watching && after.snoozedUntil != null && DateTime.isGreaterThan(after.snoozedUntil, now)
@@ -242,7 +252,11 @@ const make = Effect.gen(function* () {
         : undefined;
     return {
       ...target,
-      watching: watchedLink(after)?.watch !== undefined,
+      watching: current !== undefined,
+      ...(current?.inbox && {
+        delivery: current.inbox.once ? ("snooze" as const) : ("inbox" as const),
+        followUpAt: current.inbox.followUpAt,
+      }),
       wasWatching,
       ...(checksStateAtStart !== undefined && { checksState: checksStateAtStart }),
       ...(snoozedUntil !== undefined && { snoozedUntil }),

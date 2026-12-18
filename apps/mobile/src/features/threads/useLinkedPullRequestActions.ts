@@ -186,11 +186,40 @@ export function useLinkedPullRequestActions(input: {
     return [
       { id: "copy", title: gt`Copy link`, image: "link" },
       { id: "browser", title: gt`Open in browser`, image: "safari" },
+      ...(link.inboxNotice?.url ? [{ id: "update", title: gt`Open update`, image: "safari" }] : []),
+      ...(!watching && canStartWatch && capabilities?.threadPullRequestSnooze === true && open
+        ? [{ id: "snooze", title: gt`Snooze until next update`, image: "clock" }]
+        : []),
+      ...(!link.watch?.inbox &&
+      canStartWatch &&
+      capabilities?.threadPullRequestInbox === true &&
+      open
+        ? [
+            {
+              id: "track",
+              title:
+                link.endedWatch?.inbox && !link.endedWatch.inbox.once
+                  ? gt`Resume tracking`
+                  : link.snapshot?.isDraft
+                    ? gt`Track when ready`
+                    : gt`Track & snooze`,
+              image: "bell",
+            },
+          ]
+        : []),
       ...((watching ? canWatch : canStartWatch) && open
         ? [
             {
               id: "watch",
-              title: watching ? gt`Stop watching` : gt`Watch for changes`,
+              title: link.watch?.inbox
+                ? link.watch.inbox.once
+                  ? gt`Wake thread`
+                  : gt`Stop tracking`
+                : watching
+                  ? gt`Stop watching`
+                  : capabilities?.threadPullRequestInbox
+                    ? gt`Watch with agent`
+                    : gt`Watch for changes`,
               image: watching ? "eye.slash" : "eye",
             },
           ]
@@ -212,8 +241,11 @@ export function useLinkedPullRequestActions(input: {
     if (action === "copy") {
       notifyClipboardWriteStart();
       void Clipboard.setStringAsync(link.url);
-    } else if (action === "browser")
-      void tryOpenExternalUrl(link.url, "pull-request").then((opened) => {
+    } else if (action === "browser" || action === "update")
+      void tryOpenExternalUrl(
+        action === "update" ? (link.inboxNotice?.url ?? link.url) : link.url,
+        "pull-request",
+      ).then((opened) => {
         if (!opened) {
           const term = changeRequestTermKind(
             (
@@ -241,7 +273,7 @@ export function useLinkedPullRequestActions(input: {
           );
         }
       });
-    else if (action === "watch" && thread !== null)
+    else if ((action === "watch" || action === "track" || action === "snooze") && thread !== null)
       void run(
         gt`Couldn't change watching`,
         watch({
@@ -251,7 +283,12 @@ export function useLinkedPullRequestActions(input: {
             host: link.host,
             repository: link.repository,
             number: link.number,
-            watching: link.watch === undefined,
+            watching: action === "track" || link.watch === undefined,
+            ...(action === "track"
+              ? { delivery: "inbox" as const }
+              : action === "snooze"
+                ? { delivery: "snooze" as const }
+                : {}),
           },
         }),
       );

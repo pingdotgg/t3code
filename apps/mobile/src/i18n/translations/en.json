@@ -703,6 +703,7 @@
   "9a8534c8e2ca9b28": "Limited",
   "ceaaa8a697aee9fd": "Goal",
   "52faf41995975ee3": "Done",
+  "7b93ff8fb9f99f65": "PR update",
   "b5c3f1ccd2e94ddb": "You:",
   "94b8ad6efba40687": "Agent:",
   "3b5b5a99c61ce092": "Woke",
@@ -3754,6 +3755,8 @@
     " while this machine is overloaded. Stopping it helps the rest."
   ],
   "3d6039f3e56f6448": "Waiting for host state",
+  "01920cebf525e7aa": "Tracking",
+  "408f4d6163ed4752": "Follow up",
   "3b9a568cd929340c": [
     [
       "term",
@@ -3800,6 +3803,11 @@
     ]
   ],
   "7160327ea6c0726c": "Open in browser",
+  "f6866f438d18c0b6": "Open update",
+  "ea70612ae328b515": "Resume tracking",
+  "2cdcae79c2b64d28": "Track when ready",
+  "f78dafde7086a910": "Track & snooze",
+  "6984ea1b81aefde0": "Stop tracking",
   "37cf0f199f9afac1": "Stop watching",
   "7d81dfc4935197f7": "Watch for changes",
   "4b45e056cfaefaf6": "Dismiss from thread",
@@ -14224,5 +14232,8 @@
   "1200e62a6d540c14": [["hop"], " · Not checked"],
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
-  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+  "54676ef969357a68": "Until next update",
+  "6556aefe46b82683": "Snooze until next update",
+  "2d1bde7b643dd1c6": "Watch with agent"
 }

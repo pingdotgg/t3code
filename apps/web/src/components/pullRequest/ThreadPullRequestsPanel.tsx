@@ -26,6 +26,8 @@ import * as Schema from "effect/Schema";
 import {
   ArrowDownUpIcon,
   ArrowUpRightIcon,
+  BellIcon,
+  ClockIcon,
   EyeIcon,
   EyeOffIcon,
   HashIcon,
@@ -142,6 +144,8 @@ function LinkRowImpl({
   onSetWatching,
   onIntent,
   canStartWatch,
+  canTrackInbox,
+  canSnoozePr,
   showRepository,
   focusDefault,
 }: {
@@ -150,9 +154,13 @@ function LinkRowImpl({
   reference: PullRequestRef | null;
   speedMode: boolean;
   onUnlink: (link: ThreadPullRequestLink) => void;
-  onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
+  onSetWatching:
+    | ((link: ThreadPullRequestLink, watching: boolean, delivery?: "inbox" | "snooze") => void)
+    | null;
   onIntent: (link: ThreadPullRequestLink | null) => void;
   canStartWatch: boolean;
+  canTrackInbox: boolean;
+  canSnoozePr: boolean;
   /** Only when the links span several repositories; the number's tooltip names it either way. */
   showRepository: boolean;
   focusDefault: boolean;
@@ -167,6 +175,7 @@ function LinkRowImpl({
     : undefined;
   const { link, depth, stack } = line;
   const snapshot = link.snapshot;
+  const noticeUrl = link.inboxNotice?.url;
   const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, {
     restoreDetail: true,
   });
@@ -231,161 +240,192 @@ function LinkRowImpl({
           baseBranch={status.baseBranch}
         />
       )}
-      <a
-        href={link.url}
-        onClick={(event) => openPrLink(event, link.url, threadRef)}
-        // Outside drops use the URL; the composer uses this context-chip payload.
-        onDragStart={
-          status === null
-            ? undefined
-            : (event) =>
-                event.dataTransfer.setData(
-                  COMPOSER_PULL_REQUEST_DRAG_TYPE,
-                  encodePullRequestDragPayload({
-                    number: link.number,
-                    title: status.title,
-                    url: link.url,
-                    headBranch: status.headBranch,
-                    baseBranch: status.baseBranch,
-                    state: status.state,
-                    isDraft,
-                  }),
-                )
-        }
-        className="flex min-w-0 flex-1"
-        data-workspace-focus-default={focusDefault ? "" : undefined}
-      >
-        <PullRequestRowLines
-          number={
-            <SharedTooltipTrigger
-              // The number and the title beside it share a baseline; the row's glyphs stay centered.
-              render={
-                <span
-                  className={cn(
-                    PULL_REQUEST_ROW_NUMBER_CLASS,
-                    "self-baseline [&+span]:self-baseline",
-                  )}
-                />
-              }
-              label={
-                <span className="flex flex-col gap-0.5">
-                  <span>{link.repository}</span>
-                  <span>{resolve(SOURCE_LABELS[link.source])}</span>
-                  <span>
-                    <T context="followed by a relative time such as 5m ago or just now">
-                      linked{" "}
-                      <Var>
-                        <RelativeTime timestamp={link.linkedAt} />
-                      </Var>
-                    </T>
+      <div className="min-w-0 flex-1">
+        <a
+          href={link.url}
+          onClick={(event) => openPrLink(event, link.url, threadRef)}
+          // Outside drops use the URL; the composer uses this context-chip payload.
+          onDragStart={
+            status === null
+              ? undefined
+              : (event) =>
+                  event.dataTransfer.setData(
+                    COMPOSER_PULL_REQUEST_DRAG_TYPE,
+                    encodePullRequestDragPayload({
+                      number: link.number,
+                      title: status.title,
+                      url: link.url,
+                      headBranch: status.headBranch,
+                      baseBranch: status.baseBranch,
+                      state: status.state,
+                      isDraft,
+                    }),
+                  )
+          }
+          className="flex min-w-0 flex-1"
+          data-workspace-focus-default={focusDefault ? "" : undefined}
+        >
+          <PullRequestRowLines
+            number={
+              <SharedTooltipTrigger
+                // The number and the title beside it share a baseline; the row's glyphs stay centered.
+                render={
+                  <span
+                    className={cn(
+                      PULL_REQUEST_ROW_NUMBER_CLASS,
+                      "self-baseline [&+span]:self-baseline",
+                    )}
+                  />
+                }
+                label={
+                  <span className="flex flex-col gap-0.5">
+                    <span>{link.repository}</span>
+                    <span>{resolve(SOURCE_LABELS[link.source])}</span>
+                    <span>
+                      <T context="followed by a relative time such as 5m ago or just now">
+                        linked{" "}
+                        <Var>
+                          <RelativeTime timestamp={link.linkedAt} />
+                        </Var>
+                      </T>
+                    </span>
                   </span>
-                </span>
-              }
-            >
-              {showRepository ? null : <span className="sr-only">{`${link.repository} `}</span>}
-              {`#${link.number}`}
-            </SharedTooltipTrigger>
-          }
-          title={status?.title ?? link.repository}
-          signals={
-            open ? (
-              <>
-                {watching ? (
-                  <SharedTooltipTrigger
-                    render={<span className="inline-flex shrink-0" />}
-                    label={
-                      <>
-                        <T>
-                          Watching: the agent wakes when checks finish, someone comments, or the
-                          branch conflicts
-                        </T>
-                      </>
-                    }
-                  >
-                    <EyeIcon role="img" aria-label={gt`Watching`} className="size-3.5" />
-                  </SharedTooltipTrigger>
-                ) : null}
-                {checksState ? <ChecksGlyph state={checksState} /> : null}
-                {reviewDecision ? (
-                  <PullRequestReviewDecisionGlyph decision={reviewDecision} />
-                ) : null}
-              </>
-            ) : null
-          }
-          status={
-            reference === null ? (
-              <PullRequestDiffStat
-                additions={additions}
-                deletions={deletions}
-                className="font-mono"
-              />
-            ) : (
-              <PullRequestChangeBreakdownStat
-                environmentId={threadRef.environmentId}
-                reference={reference}
-                additions={additions}
-                deletions={deletions}
-                className="font-mono"
-              />
-            )
-          }
-          meta={
-            <>
-              {stack ? (
-                <SharedTooltipTrigger
-                  render={
-                    <span className="inline-flex shrink-0 items-center gap-0.5 text-foreground/70" />
-                  }
-                  label={
-                    stack.kind === "native"
-                      ? gt`${{ host: sourceControlClients.hostLabelForChangeRequestUrl(link.url) }} stack of ${{ size: stack.size }}: merging a layer lands the ones below it.`
-                      : gt`${{ size: stack.size }} ${select(
-                          { terms: changeRequestTermKind(linkHost.changeRequest) },
-                          {
-                            mr: "merge requests",
-                            cr: "change requests",
-                            other: "pull requests",
-                          },
-                        )} chained by base branch.`
-                  }
-                >
-                  <PullRequestGlyph.stack aria-hidden className="size-3" />
-                  {stack.size}
-                </SharedTooltipTrigger>
-              ) : null}
-              {author ? (
-                <PullRequestRowAuthor
-                  actor={author}
-                  className="shrink-0"
-                  labelClassName="max-w-28"
-                />
-              ) : null}
-              {status !== null ? (
+                }
+              >
+                {showRepository ? null : <span className="sr-only">{`${link.repository} `}</span>}
+                {`#${link.number}`}
+              </SharedTooltipTrigger>
+            }
+            title={status?.title ?? link.repository}
+            signals={
+              open ? (
                 <>
-                  {showRepository ? (
+                  {watching ? (
                     <SharedTooltipTrigger
-                      render={<span className="flex min-w-0 max-w-32 font-mono" />}
-                      label={link.repository}
+                      render={<span className="inline-flex shrink-0" />}
+                      label={
+                        link.watch?.inbox
+                          ? link.watch.inbox.once
+                            ? gt`Snooze until next update`
+                            : gt`Tracking for your inbox`
+                          : gt`Watching for agent updates`
+                      }
                     >
-                      <MiddleTruncate
-                        value={link.repository}
-                        showTitle={false}
-                        variant="cap-aligned"
-                      />
+                      <EyeIcon role="img" aria-label={gt`Watching`} className="size-3.5" />
                     </SharedTooltipTrigger>
                   ) : null}
-                  <PullRequestRowBranches head={status.headBranch} base={status.baseBranch} />
+                  {checksState ? <ChecksGlyph state={checksState} /> : null}
+                  {reviewDecision ? (
+                    <PullRequestReviewDecisionGlyph decision={reviewDecision} />
+                  ) : null}
                 </>
+              ) : null
+            }
+            status={
+              reference === null ? (
+                <PullRequestDiffStat
+                  additions={additions}
+                  deletions={deletions}
+                  className="font-mono"
+                />
               ) : (
-                <span className="truncate font-mono">
-                  {link.host}/{link.repository}
-                </span>
-              )}
-            </>
-          }
-          updatedAt={updatedAt}
-        />
-      </a>
+                <PullRequestChangeBreakdownStat
+                  environmentId={threadRef.environmentId}
+                  reference={reference}
+                  additions={additions}
+                  deletions={deletions}
+                  className="font-mono"
+                />
+              )
+            }
+            meta={
+              <>
+                {stack ? (
+                  <SharedTooltipTrigger
+                    render={
+                      <span className="inline-flex shrink-0 items-center gap-0.5 text-foreground/70" />
+                    }
+                    label={
+                      stack.kind === "native"
+                        ? gt`${{ host: sourceControlClients.hostLabelForChangeRequestUrl(link.url) }} stack of ${{ size: stack.size }}: merging a layer lands the ones below it.`
+                        : gt`${{ size: stack.size }} ${select(
+                            { terms: changeRequestTermKind(linkHost.changeRequest) },
+                            {
+                              mr: "merge requests",
+                              cr: "change requests",
+                              other: "pull requests",
+                            },
+                          )} chained by base branch.`
+                    }
+                  >
+                    <PullRequestGlyph.stack aria-hidden className="size-3" />
+                    {stack.size}
+                  </SharedTooltipTrigger>
+                ) : null}
+                {author ? (
+                  <PullRequestRowAuthor
+                    actor={author}
+                    className="shrink-0"
+                    labelClassName="max-w-28"
+                  />
+                ) : null}
+                {status !== null ? (
+                  <>
+                    {showRepository ? (
+                      <SharedTooltipTrigger
+                        render={<span className="flex min-w-0 max-w-32 font-mono" />}
+                        label={link.repository}
+                      >
+                        <MiddleTruncate
+                          value={link.repository}
+                          showTitle={false}
+                          variant="cap-aligned"
+                        />
+                      </SharedTooltipTrigger>
+                    ) : null}
+                    <PullRequestRowBranches head={status.headBranch} base={status.baseBranch} />
+                  </>
+                ) : (
+                  <span className="truncate font-mono">
+                    {link.host}/{link.repository}
+                  </span>
+                )}
+              </>
+            }
+            updatedAt={updatedAt}
+          />
+        </a>
+        {link.watch?.inbox ? (
+          <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
+            <span className="shrink-0">
+              {link.watch.inbox.once ? <T>Until next update</T> : <T>Tracking</T>}
+            </span>
+            {link.watch.inbox.followUpAt && !link.watch.inbox.notifiedAt ? (
+              <span className="truncate">
+                <span aria-hidden>· </span>
+                <T>Follow up</T> {new Date(link.watch.inbox.followUpAt).toLocaleDateString()}
+              </span>
+            ) : null}
+            {link.watch.inbox.status ? (
+              <span className="truncate">{link.watch.inbox.status}</span>
+            ) : null}
+          </div>
+        ) : null}
+        {link.inboxNotice ? (
+          <SharedTooltipTrigger
+            label={link.inboxNotice.summary}
+            render={
+              <a
+                className="line-clamp-2 pr-5 text-xs wrap-anywhere text-foreground hover:underline"
+                href={noticeUrl ?? link.url}
+                onClick={(event) => openPrLink(event, noticeUrl ?? link.url, threadRef)}
+              />
+            }
+          >
+            {link.inboxNotice.summary}
+          </SharedTooltipTrigger>
+        ) : null}
+      </div>
       {actionEntry !== null ? (
         <PullRequestSpeedActions
           entry={actionEntry}
@@ -447,10 +487,44 @@ function LinkRowImpl({
               <ArrowUpRightIcon className="size-3.5" />
               <T context="verb, open a link">Open</T>
             </MenuItem>
+            {noticeUrl ? (
+              <MenuItem onClick={(event) => openPrLink(event, noticeUrl, threadRef)}>
+                <ArrowUpRightIcon className="size-3.5" />
+                <T>Open update</T>
+              </MenuItem>
+            ) : null}
+            {onSetWatching && open && !watching && canStartWatch && canSnoozePr ? (
+              <MenuItem onClick={() => onSetWatching(link, true, "snooze")}>
+                <ClockIcon className="size-3.5" />
+                <T>Snooze until next update</T>
+              </MenuItem>
+            ) : null}
+            {onSetWatching !== null &&
+            open &&
+            !link.watch?.inbox &&
+            canStartWatch &&
+            canTrackInbox ? (
+              <MenuItem onClick={() => onSetWatching(link, true, "inbox")}>
+                <BellIcon className="size-3.5" />
+                {link.endedWatch?.inbox && !link.endedWatch.inbox.once
+                  ? gt`Resume tracking`
+                  : isDraft
+                    ? gt`Track when ready`
+                    : gt`Track & snooze`}
+              </MenuItem>
+            ) : null}
             {onSetWatching !== null && open && (watching || canStartWatch) ? (
               <MenuItem onClick={() => onSetWatching(link, !watching)}>
                 {watching ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
-                {watching ? gt`Stop watching` : gt`Watch for changes`}
+                {link.watch?.inbox
+                  ? link.watch.inbox.once
+                    ? gt`Wake thread`
+                    : gt`Stop tracking`
+                  : watching
+                    ? gt`Stop watching`
+                    : canTrackInbox
+                      ? gt`Watch with agent`
+                      : gt`Watch for changes`}
               </MenuItem>
             ) : null}
             <MenuItem onClick={() => onUnlink(link)}>
@@ -651,7 +725,11 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       },
     });
   };
-  const handleSetWatching = (link: ThreadPullRequestLink, watching: boolean) => {
+  const handleSetWatching = (
+    link: ThreadPullRequestLink,
+    watching: boolean,
+    delivery?: "inbox" | "snooze",
+  ) => {
     void watch({
       environmentId: threadRef.environmentId,
       input: {
@@ -660,6 +738,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         repository: link.repository,
         number: link.number,
         watching,
+        ...(delivery ? { delivery } : {}),
       },
     });
   };
@@ -669,6 +748,8 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     speedMode,
     references,
     supportsWatch,
+    canSnoozePr: capabilities?.threadPullRequestSnooze === true,
+    canTrackInbox: capabilities?.threadPullRequestInbox === true,
     thread,
     opensInApp,
     primaryEnvironmentId,
@@ -776,6 +857,8 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               onSetWatching={supportsWatch ? handleSetWatching : null}
               onIntent={intendLink}
               canStartWatch={canStartWatch}
+              canSnoozePr={rowInputs.canSnoozePr}
+              canTrackInbox={capabilities?.threadPullRequestInbox === true}
               showRepository={showRepository}
               focusDefault={issues.length === 0}
             />

@@ -786,6 +786,7 @@
   "9a8534c8e2ca9b28": "Ograniczone",
   "ceaaa8a697aee9fd": "Cel",
   "52faf41995975ee3": "Gotowe",
+  "7b93ff8fb9f99f65": "Aktualizacja PR",
   "b5c3f1ccd2e94ddb": "Ty:",
   "94b8ad6efba40687": "Agent:",
   "3b5b5a99c61ce092": "Obudzony",
@@ -3939,6 +3940,8 @@
     ", gdy ta maszyna jest przeciążona. Zatrzymanie go pomoże pozostałym."
   ],
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
+  "01920cebf525e7aa": "Śledzenie",
+  "408f4d6163ed4752": "Przypomnienie",
   "3b9a568cd929340c": [
     [
       "term",
@@ -3985,6 +3988,11 @@
     ]
   ],
   "7160327ea6c0726c": "Otwórz w przeglądarce",
+  "f6866f438d18c0b6": "Otwórz aktualizację",
+  "ea70612ae328b515": "Wznów śledzenie",
+  "2cdcae79c2b64d28": "Śledź od zgłoszenia do przeglądu",
+  "f78dafde7086a910": "Śledź i odłóż",
+  "6984ea1b81aefde0": "Przestań śledzić",
   "37cf0f199f9afac1": "Przestań obserwować",
   "7d81dfc4935197f7": "Obserwuj zmiany",
   "4b45e056cfaefaf6": "Odrzuć z wątku",
@@ -15580,5 +15588,8 @@
   "1200e62a6d540c14": [["hop"], " · Nie sprawdzono"],
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
-  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
+  "54676ef969357a68": "Do następnej aktualizacji",
+  "6556aefe46b82683": "Odłóż do następnej aktualizacji",
+  "2d1bde7b643dd1c6": "Obserwuj z agentem"
 }

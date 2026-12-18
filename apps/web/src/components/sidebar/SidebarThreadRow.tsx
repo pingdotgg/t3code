@@ -1,4 +1,5 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
+import { ThreadPrTrackingMenuItems } from "../pullRequest/ThreadPrTracking";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -109,6 +110,7 @@ import {
 } from "../Icons";
 import {
   hasUnseenCompletion,
+  hasUnseenInboxNotice,
   resolveThreadListRowStatus,
   shouldRecedeThreadListRow,
   type ThreadListStatus,
@@ -497,6 +499,7 @@ function SidebarThreadTooltip({
 }
 
 function SnoozeMenuButton(props: {
+  threadRef: ScopedThreadRef;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSnooze: (preset: Pick<SnoozePreset, "snoozedUntil">) => void;
@@ -555,6 +558,7 @@ function SnoozeMenuButton(props: {
             <MenuSeparator />
           </>
         ) : null}
+        {open ? <ThreadPrTrackingMenuItems threadRef={props.threadRef} /> : null}
         {presets.map((preset) => (
           <MenuItem
             key={preset.id}
@@ -840,12 +844,14 @@ export function resolveSidebarThreadStatus(
           icon: "connection" as const,
           className: "text-muted-foreground",
         }
-      : resolveThreadStatusPresentation(gt, {
-          status,
-          goal: thread.goal?.status === "active",
-          woke: isWoke,
-          unread: isUnread,
-        });
+      : status === "ready" && hasUnseenInboxNotice({ ...thread, lastVisitedAt })
+        ? { label: gt`PR update`, icon: "woke" as const, className: "text-info-foreground" }
+        : resolveThreadStatusPresentation(gt, {
+            status,
+            goal: thread.goal?.status === "active",
+            woke: isWoke,
+            unread: isUnread,
+          });
   return { status, topStatus, isWoke, isUnread };
 }
 
@@ -2125,6 +2131,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   >
                     {showSnoozeButton ? (
                       <SnoozeMenuButton
+                        threadRef={threadRef}
                         open={snoozeMenuOpen}
                         onOpenChange={setSnoozeMenuOpen}
                         onSnooze={handleSnoozePreset}
@@ -2298,6 +2305,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     ) : null}
                     {showSnoozeButton ? (
                       <SnoozeMenuButton
+                        threadRef={threadRef}
                         open={snoozeMenuOpen}
                         onOpenChange={setSnoozeMenuOpen}
                         onSnooze={handleSnoozePreset}

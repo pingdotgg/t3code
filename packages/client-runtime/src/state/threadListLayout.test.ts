@@ -1,4 +1,5 @@
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
@@ -16,6 +17,9 @@ import {
   threadTitleActions,
 } from "./threadList.ts";
 
+import { threadPrTrackingActions } from "../threadPullRequestCompatibility.ts";
+import { hasUnseenCompletion } from "./threadStatus.ts";
+
 const NOW = "2026-06-02T00:00:00.000Z";
 const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   environmentId: EnvironmentId.make("environment-1"),
@@ -29,6 +33,54 @@ it("offers the matching pin action in the title menu only for eligible threads",
   expect(threadTitleActions(thread, NOW)?.pin).toBe("pinThread");
   expect(threadTitleActions({ ...thread, pinnedAt: NOW }, NOW)?.pin).toBe("unpinThread");
   expect(threadTitleActions({ ...thread, archivedAt: NOW }, NOW)).toBeNull();
+});
+
+it("targets only the chosen visible PR when the same number appears in several repositories", () => {
+  const pr = (repository: string) => ({
+    host: "github.com",
+    repository,
+    number: 42,
+    url: "https://github.com/" + repository + "/pull/42",
+    source: "manual" as const,
+    linkedAt: NOW,
+    snapshot: null,
+    stack: null,
+  });
+  const thread = {
+    ...active!,
+    pullRequests: [
+      pr("acme/web"),
+      pr("acme/api"),
+      { ...pr("acme/old"), source: "stack-dismissed" as const },
+    ],
+  };
+  const caps = {
+    repositoryIdentity: true,
+    threadPullRequestWatch: true,
+    threadPullRequestInbox: true,
+  };
+  const choices = threadPrTrackingActions(thread, caps, mSource);
+  expect(choices.map((item) => item.key)).toEqual([
+    "github.com/acme/web#42",
+    "github.com/acme/api#42",
+  ]);
+  const [target] = threadPrTrackingActions(thread, caps, mSource, {
+    key: choices[1]!.key,
+    isDraft: true,
+  });
+  expect(target?.label).toBe("Track when ready");
+  expect(target?.input).toEqual({
+    threadId: thread.id,
+    host: "github.com",
+    repository: "acme/api",
+    number: 42,
+    watching: true,
+    delivery: "inbox",
+  });
+  expect(
+    threadPrTrackingActions(thread, { ...caps, threadPullRequestInbox: false }, mSource),
+  ).toEqual([]);
+  expect(threadPrTrackingActions({ ...thread, settledAt: NOW }, caps, mSource)).toEqual([]);
 });
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {
@@ -225,4 +277,27 @@ describe("buildThreadListItems", () => {
       `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
     ]);
   });
+});
+
+it("marks a PR notice unread until the thread is visited, even without an agent run", () => {
+  const noticeAt = "2026-06-01T12:00:00.000Z";
+  const thread = {
+    latestRun: null,
+    lastVisitedAt: "2026-06-01T11:00:00.000Z",
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "example/repo",
+        number: 1,
+        url: "https://github.com/example/repo/pull/1",
+        source: "manual" as const,
+        linkedAt: noticeAt,
+        snapshot: null,
+        stack: null,
+        inboxNotice: { kind: "feedback" as const, at: noticeAt, summary: "Review received" },
+      },
+    ],
+  };
+  expect(hasUnseenCompletion(thread)).toBe(true);
+  expect(hasUnseenCompletion({ ...thread, lastVisitedAt: noticeAt })).toBe(false);
 });

@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  INDEFINITE_SNOOZE_UNTIL,
   IssueTrackerKind,
   MessageId,
   type ModelSelection,
@@ -74,6 +75,7 @@ const layerTest = Layer.mergeAll(
       databaseLayer: layerDatabase,
       runEffectWorker: false,
       settings: {
+        prTracking: { "github.com/pingdotgg/t3code": { autoTrack: true } },
         providerInstances: {
           [modelSelection.instanceId]: { driver, enabled: true },
         },
@@ -447,6 +449,222 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       });
       assert.isFalse(yield* watched);
     }),
+  );
+
+  it.effect.each(["merged", "closed", "snooze", "wake", "push"] as const)(
+    "tracks a PR without a provider run until %s",
+    (terminal) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make(`inbox-${terminal}`);
+        const projectId = ProjectId.make(`project-${terminal}`);
+        const start = yield* DateTime.now;
+        const at = DateTime.formatIso(start);
+        yield* seedProject({
+          projectId,
+          title: "Tracking",
+          workspaceRoot: "/workspace/inbox",
+          defaultModelSelection: null,
+          createdAt: at,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: "Inbox",
+          modelSelection,
+          commandId: CommandId.make(`create-${terminal}`),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const url = "https://github.com/pingdotgg/t3code/pull/12";
+        const change = (watching: boolean, id: string) =>
+          orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${id}-${terminal}`),
+            threadId,
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 12,
+            watching,
+            delivery: terminal === "snooze" || terminal === "push" ? "snooze" : "inbox",
+            ...(terminal === "push" && { headSha: "before-push" }),
+            link: { url, source: "manual" },
+          });
+        if (terminal === "merged") {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.link",
+            commandId: CommandId.make("inbox-owned-link"),
+            threadId,
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 12,
+            url,
+            source: "created",
+          });
+        } else {
+          if (terminal === "snooze") {
+            yield* orchestrator.dispatch({
+              type: "thread.snooze",
+              commandId: CommandId.make("timed-before-pr"),
+              threadId,
+              snoozedUntil: "2099-07-25T09:00:00.000Z",
+            });
+          }
+          yield* change(true, "start");
+        }
+        const projection = orchestrator.getThreadProjection(threadId);
+        let detail: PullRequestDetail = {
+          ...watchedPullRequestDetail({ projectId, number: 12, at }),
+          checks: [],
+          isDraft: true,
+        };
+        const comments: PullRequestComment[] = [];
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          layerWatchSource({
+            detail: () => Effect.succeed(detail),
+            activity: () =>
+              Effect.succeed({
+                comments,
+                commentCount: comments.length,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              }),
+            watchFingerprint: () =>
+              Effect.succeed({ status: detail.state, remarks: String(comments.length) }),
+          }),
+        );
+        const makeReactor = PullRequestWatchReactor.makeFromSource.pipe(Effect.provide(host));
+        const first = yield* makeReactor;
+        if (terminal === "push") {
+          yield* first.sweep;
+          const awake = (yield* projection).thread;
+          assert.isNull(awake.snoozedUntil);
+          assert.isUndefined(awake.pullRequests?.[0]?.watch);
+          assert.include(awake.pullRequests?.[0]?.inboxNotice?.summary, "New commits");
+          return;
+        }
+        if (terminal === "snooze") {
+          detail = {
+            ...detail,
+            isDraft: false,
+            checks: [{ name: "build", status: "pending", description: null, url: null }],
+          };
+          yield* first.sweep;
+          const sleeping = (yield* projection).thread;
+          assert.equal(DateTime.formatIso(sleeping.snoozedUntil!), INDEFINITE_SNOOZE_UNTIL);
+          assert.isUndefined(sleeping.pullRequests?.[0]?.watch?.inbox?.followUpAt);
+          detail = {
+            ...detail,
+            checks: [{ name: "build", status: "success", description: null, url: null }],
+          };
+          yield* (yield* makeReactor).sweep;
+          const awake = yield* projection;
+          assert.isNull(awake.thread.snoozedUntil);
+          assert.isUndefined(awake.thread.pullRequests?.[0]?.watch);
+          assert.equal(awake.thread.pullRequests?.[0]?.inboxNotice?.kind, "activity");
+          assert.isEmpty(awake.runs);
+          return;
+        }
+        yield* first.sweep;
+        assert.isNull((yield* projection).thread.snoozedUntil);
+        if (terminal === "wake") {
+          yield* orchestrator.dispatch({
+            type: "thread.snooze",
+            commandId: CommandId.make("draft-snooze"),
+            threadId,
+            snoozedUntil: "2099-07-25T09:00:00.000Z",
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.unsnooze",
+            commandId: CommandId.make("draft-wake"),
+            threadId,
+            reason: "user",
+          });
+        }
+        detail = {
+          ...detail,
+          isDraft: false,
+          checks: [{ name: "test", status: "success", description: null, url: null }],
+        };
+        yield* first.sweep;
+        const parked = (yield* projection).thread;
+        if (terminal === "wake") {
+          assert.isNull(parked.snoozedUntil);
+          assert.isDefined(parked.pullRequests?.[0]?.watch?.inbox?.followUpAt);
+          return;
+        }
+        assert.isNotNull(parked.snoozedUntil);
+        assert.isEmpty(
+          (yield* orchestrator.getThreadShell(threadId))?.pendingBackgroundTasks ?? [],
+        );
+        const deadline = parked.pullRequests?.[0]?.watch?.inbox?.followUpAt;
+        assert.equal(deadline, DateTime.formatIso(DateTime.add(start, { days: 4 })));
+        yield* change(false, "stop");
+        assert.isNull((yield* projection).thread.snoozedUntil);
+        yield* TestClock.adjust("1 hour");
+        yield* change(true, "resume");
+        const restarted = yield* makeReactor;
+        yield* restarted.sweep;
+        assert.equal(
+          (yield* projection).thread.pullRequests?.[0]?.watch?.inbox?.followUpAt,
+          deadline,
+        );
+        comments.push({
+          id: "review",
+          kind: "issue-comment",
+          body: "Please check the filter",
+          createdAt: DateTime.formatIso(DateTime.add(start, { minutes: 30 })),
+          author: { login: "reviewer", name: null, avatarUrl: null },
+          url: url + "#issuecomment-12",
+          path: null,
+          reviewState: null,
+        });
+        yield* restarted.sweep;
+        const active = (yield* projection).thread;
+        assert.isNull(active.snoozedUntil);
+        assert.equal(active.pullRequests?.[0]?.inboxNotice?.kind, "feedback");
+        assert.isDefined(active.pullRequests?.[0]?.watch?.inbox);
+        yield* TestClock.adjust("96 hours");
+        if (terminal === "closed") {
+          yield* restarted.sweep;
+          assert.equal(
+            (yield* projection).thread.pullRequests?.[0]?.inboxNotice?.kind,
+            "follow-up",
+          );
+        }
+        const endedAt = DateTime.formatIso(yield* DateTime.now);
+        detail = {
+          ...detail,
+          state: terminal,
+          closedAt: endedAt,
+          mergedAt: terminal === "merged" ? endedAt : null,
+        };
+        if (terminal === "closed")
+          comments.push({
+            ...comments[0]!,
+            id: "answer",
+            createdAt: endedAt,
+            body: "Closing this because #22 covers it.",
+          });
+        yield* restarted.sweep;
+        yield* (yield* makeReactor).sweep;
+        const ended = yield* projection;
+        assert.lengthOf(ended.runs, 0);
+        const link = ended.thread.pullRequests?.[0];
+        assert.isUndefined(link?.watch);
+        assert.equal(link?.snapshot?.state, terminal);
+        if (terminal === "closed") assert.include(link?.inboxNotice?.summary, "#22");
+        else assert.isUndefined(link?.inboxNotice);
+        assert.isTrue((yield* (yield* ProjectionReplay.ProjectionReplay).rebuild).valid);
+      }),
   );
 
   it.effect("wakes once when a watched pull request merges, naming the merge commit", () =>

@@ -76,6 +76,8 @@ import {
   ThreadPullRequestSnapshot,
   ThreadPullRequestStack,
   ThreadPullRequestWatch,
+  PullRequestInboxNotice,
+  PullRequestWatchDelivery,
   PullRequestWatchUntil,
 } from "./threadPullRequest.ts";
 import {
@@ -3795,6 +3797,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     ...ThreadPullRequestKey.fields,
     watching: Schema.Boolean,
+    delivery: Schema.optional(PullRequestWatchDelivery),
+    headSha: Schema.optional(TrimmedNonEmptyString),
     /** With `watching`, sets how long the watch holds its thread; absent keeps the current one. */
     until: Schema.optional(PullRequestWatchUntil),
     /** Whether CI was pending with no failure yet when the watch started, so any failure is news. */
@@ -4175,6 +4179,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     ...ThreadPullRequestKey.fields,
     startedAt: IsoDateTime,
     watch: Schema.NullOr(ThreadPullRequestWatch),
+    inboxNotice: Schema.optional(PullRequestInboxNotice),
+    terminalSnapshot: Schema.optional(ThreadPullRequestSnapshot),
     /**
      * The watch's `checksPending` when this read started. A push that clears it during the read
      * makes the read's answer describe the old head, so the cleared answer stays.

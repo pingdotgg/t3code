@@ -39,6 +39,16 @@ vi.mock("gt-react", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react")>();
   return { ...gt, useMessages: () => gt.mSource };
 });
+vi.mock("../components/pullRequest/ThreadPrTracking", () => ({
+  readPrTracking: () => [
+    {
+      id: "pr-tracking:start:github.com/team/repo#42",
+      label: "Track & snooze",
+      link: { number: 42 },
+    },
+  ],
+  useChangePrTracking: () => () => recordEffect("track"),
+}));
 vi.mock("../components/customSnoozeDialogStore", () => ({
   requestCustomSnooze: async () => ({ snoozedUntil: "2099-01-02T00:00:00Z" }),
 }));
@@ -194,16 +204,19 @@ beforeEach(() => {
 });
 
 describe("thread menu permissions", () => {
-  it.each(["delete"] as const)("%s rechecks after the native menu closes", async (action) => {
-    state.granted.add("secondary");
-    const choice = deferred<ThreadActionMenuId | null>();
-    state.show.mockReturnValue(choice.promise);
-    createMenu().openMenu(position);
-    state.granted.delete("secondary");
-    choice.resolve(action);
-    await state.completed.promise;
-    expect(state.effects).toEqual([]);
-  });
+  it.each(["delete", "pr-tracking:start:github.com/team/repo#42"] as const)(
+    "%s rechecks after the native menu closes",
+    async (action) => {
+      state.granted.add("secondary");
+      const choice = deferred<ThreadActionMenuId | null>();
+      state.show.mockReturnValue(choice.promise);
+      createMenu().openMenu(position);
+      state.granted.delete("secondary");
+      choice.resolve(action);
+      await state.completed.promise;
+      expect(state.effects).toEqual([]);
+    },
+  );
 });
 
 describe("thread menu settle", () => {
@@ -232,6 +245,14 @@ describe("thread menu settle", () => {
 });
 
 describe("thread menu snooze", () => {
+  it("sends the chosen PR to tracking instead of setting a timer", async () => {
+    state.granted.add("secondary");
+    const menu = createMenu().readMenu()!;
+    const action = menu.items.find((item) => item.label === "Track & snooze")!;
+    await menu.run(action.id);
+    expect(state.effects).toEqual(["track"]);
+  });
+
   it.each([
     ["snooze:hour", "2099-01-01T00:00:00Z"],
     ["snooze:custom", "2099-01-02T00:00:00Z"],

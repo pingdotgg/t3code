@@ -165,6 +165,7 @@ import {
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
+import { readPrTracking, useChangePrTracking } from "./pullRequest/ThreadPrTracking";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
@@ -3289,6 +3290,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const changePrTracking = useChangePrTracking();
   const handleThreadContextMenu = useStableCallback(
     (
       threadRef: ScopedThreadRef,
@@ -3331,6 +3333,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           messages,
         );
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
+        const prTracking = readPrTracking(threadRef, messages);
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
@@ -3373,6 +3376,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   pinning: configLoaded,
                   titleRegeneration: configLoaded,
                 },
+                prTracking,
                 snoozePresets,
                 confirmsDelete: confirmThreadDelete,
               },
@@ -3389,6 +3393,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value), messages)
         )
           return;
+        const tracking = prTracking.find((choice) => choice.id === clicked.value);
+        if (tracking) return changePrTracking(threadRef, tracking);
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"

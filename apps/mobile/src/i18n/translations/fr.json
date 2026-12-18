@@ -719,6 +719,7 @@
   "9a8534c8e2ca9b28": "Limité",
   "ceaaa8a697aee9fd": "Objectif",
   "52faf41995975ee3": "Terminé",
+  "7b93ff8fb9f99f65": "Mise à jour de la PR",
   "b5c3f1ccd2e94ddb": "Vous :",
   "94b8ad6efba40687": "Agent :",
   "3b5b5a99c61ce092": "Réveillé",
@@ -3833,6 +3834,8 @@
     " alors que cette machine est surchargée. L’arrêter aide les autres."
   ],
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
+  "01920cebf525e7aa": "Suivi actif",
+  "408f4d6163ed4752": "Relancer le",
   "3b9a568cd929340c": [
     [
       "term",
@@ -3879,6 +3882,11 @@
     ]
   ],
   "7160327ea6c0726c": "Ouvrir dans le navigateur",
+  "f6866f438d18c0b6": "Ouvrir la mise à jour",
+  "ea70612ae328b515": "Reprendre le suivi",
+  "2cdcae79c2b64d28": "Suivre dès la mise en revue",
+  "f78dafde7086a910": "Suivre et mettre en attente",
+  "6984ea1b81aefde0": "Arrêter le suivi",
   "37cf0f199f9afac1": "Arrêter la surveillance",
   "7d81dfc4935197f7": "Surveiller les changements",
   "4b45e056cfaefaf6": "Écarter du fil",
@@ -14502,5 +14510,8 @@
   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
-  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+  "54676ef969357a68": "Jusqu’à la prochaine mise à jour",
+  "6556aefe46b82683": "Reporter jusqu’à la prochaine mise à jour",
+  "2d1bde7b643dd1c6": "Suivre avec l’agent"
 }

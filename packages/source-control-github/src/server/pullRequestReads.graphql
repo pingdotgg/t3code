@@ -92,6 +92,15 @@ fragment PullRequestCoreFields on PullRequest {
     }
   }
   closedAt
+  lastClose: timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
+    nodes {
+      ... on ClosedEvent {
+        actor {
+          login
+        }
+      }
+    }
+  }
   headRefName
   baseRefName
   headRefOid
@@ -162,6 +171,9 @@ fragment PullRequestCoreFields on PullRequest {
     }
   }
   labels(first: 100) {
+    pageInfo {
+      hasNextPage
+    }
     nodes {
       name
       color

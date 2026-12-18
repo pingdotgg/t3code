@@ -931,3 +931,314 @@ describe("pullRequestWatchMessage", () => {
     );
   });
 });
+
+describe("inbox tracking", () => {
+  it("coalesces an initial blocker and label, and sends the original deadline once", async () => {
+    const { evaluatePullRequestInbox } = await import("./pullRequestInbox.ts");
+    const now = Date.parse(STARTED);
+    const settings = {
+      autoTrack: false,
+      followUpDays: 4,
+      labels: { help: { action: "wake" as const } },
+    };
+    const pr = {
+      ...detail({ checks: [check("test", "failure")] }),
+      state: "open" as const,
+      isDraft: false,
+      labels: [{ name: "help", color: null }],
+      labelsComplete: true,
+      url: "https://github.com/o/r/pull/1",
+    };
+    const first = evaluatePullRequestInbox({
+      watch: watch({ inbox: {} }),
+      detail: pr,
+      remarks: [],
+      now,
+      settings,
+    });
+    assert.equal(first.notice?.kind, "blocked");
+    assert.include(first.notice?.summary, "help");
+    const again = evaluatePullRequestInbox({
+      watch: first.next,
+      detail: pr,
+      remarks: [],
+      now,
+      settings,
+    });
+    assert.isUndefined(again.notice);
+    const partial = {
+      ...pr,
+      checks: [check("build", "failure"), { ...check("approval", "pending"), placeholder: true }],
+    };
+    const read = (state: ThreadPullRequestWatch, data: typeof pr) =>
+      evaluatePullRequestInbox({ watch: state, detail: data, remarks: [], now, settings });
+    const failure = read(again.next, partial);
+    assert.include(failure.notice?.summary, "build");
+    assert.isUndefined(read(failure.next, partial).notice);
+    const conflict = read(again.next, { ...pr, mergeability: "conflicting" });
+    const unknown = read(conflict.next, { ...pr, mergeability: "unknown" });
+    assert.isUndefined(read(unknown.next, { ...pr, mergeability: "conflicting" }).notice);
+    const ejected = evaluatePullRequestInbox({
+      watch: again.next,
+      detail: {
+        ...pr,
+        mergeQueueRemoval: { id: "ejection", reason: "failed", removedAt: STARTED },
+      },
+      remarks: [],
+      now,
+      settings,
+    });
+    assert.include(ejected.notice?.summary, "merge queue");
+    const due = evaluatePullRequestInbox({
+      watch: again.next,
+      detail: pr,
+      remarks: [],
+      now: now + 4 * 86_400_000,
+      settings,
+    });
+    assert.equal(due.notice?.kind, "follow-up");
+    assert.isUndefined(
+      evaluatePullRequestInbox({
+        watch: due.next,
+        detail: pr,
+        remarks: [],
+        now: now + 5 * 86_400_000,
+        settings,
+      }).notice,
+    );
+  });
+
+  it("keeps incomplete label membership and alerts on a confirmed removal and re-addition", async () => {
+    const { evaluatePullRequestInbox } = await import("./pullRequestInbox.ts");
+    const now = Date.parse(STARTED);
+    const settings = {
+      autoTrack: false,
+      followUpDays: 4,
+      labels: { help: { action: "wake" as const } },
+    };
+    const pr = {
+      ...detail(),
+      state: "open" as const,
+      isDraft: false,
+      labels: [{ name: "help", color: null }],
+      labelsComplete: true,
+      url: "https://github.com/o/r/pull/1",
+    };
+    const first = evaluatePullRequestInbox({
+      watch: watch({ inbox: {} }),
+      detail: pr,
+      remarks: [],
+      now,
+      settings,
+    });
+    const partial = evaluatePullRequestInbox({
+      watch: first.next,
+      detail: { ...pr, labels: [], labelsComplete: false },
+      remarks: [],
+      now,
+      settings,
+    });
+    assert.isUndefined(
+      evaluatePullRequestInbox({ watch: partial.next, detail: pr, remarks: [], now, settings })
+        .notice,
+    );
+    const removed = evaluatePullRequestInbox({
+      watch: partial.next,
+      detail: { ...pr, labels: [] },
+      remarks: [],
+      now,
+      settings,
+    });
+    assert.equal(
+      evaluatePullRequestInbox({ watch: removed.next, detail: pr, remarks: [], now, settings })
+        .notice?.kind,
+      "blocked",
+    );
+  });
+});
+
+describe("closed inbox evidence", () => {
+  it("attributes an explicit author explanation but does not infer a reason from other comments", async () => {
+    const { closedPullRequestNotice } = await import("./pullRequestInbox.ts");
+    const link = {
+      url: "https://github.com/o/r/pull/1",
+      snapshot: { author: { login: "alice" }, closedAt: "2026-10-02T13:00:00.000Z" },
+    } as import("@t3tools/contracts").ThreadPullRequestLink;
+    const explanation = remark("alice", STARTED, "I am closing this PR because it is superseded.");
+    const notice = closedPullRequestNotice(link, [explanation], Date.parse(STARTED));
+    assert.include(notice.summary, "alice");
+    assert.include(notice.summary, "superseded");
+    assert.equal(notice.url, explanation.url);
+    const unrelated = remark("reviewer", STARTED, "This needs work.");
+    const reason = {
+      ...remark(
+        "alex",
+        "2026-10-02T12:59:59.000Z",
+        "> [!NOTE]\n> Written on behalf of Alex\n\nClosing this in favor of #42.",
+      ),
+      kind: "issue-comment" as const,
+    };
+    const incorrect = remark("another", reason.createdAt, "Closing because it conflicts.");
+    const verified = closedPullRequestNotice(
+      link,
+      [incorrect, reason, explanation],
+      Date.parse(STARTED),
+      "alex",
+    );
+    assert.include(verified.summary, "#42");
+    assert.equal(verified.url, reason.url);
+    assert.include(
+      closedPullRequestNotice(
+        link,
+        [{ ...reason, body: "Closing this PR." }],
+        Date.parse(STARTED),
+        "alex",
+      ).summary,
+      "No explicit closing reason",
+    );
+    assert.include(
+      closedPullRequestNotice(link, [unrelated], Date.parse(STARTED)).summary,
+      "No explicit closing reason",
+    );
+    assert.include(
+      closedPullRequestNotice(
+        { ...link, snapshot: { ...link.snapshot!, closedAt: null } },
+        [explanation],
+        Date.parse(STARTED),
+      ).summary,
+      "Couldn’t verify",
+    );
+    assert.include(
+      closedPullRequestNotice(link, null, Date.parse(STARTED)).summary,
+      "Couldn’t verify",
+    );
+  });
+});
+
+describe("inbox feedback", () => {
+  it("ignores a known bot progress refresh but retains changes to a finding beside it", async () => {
+    const { evaluatePullRequestInbox } = await import("./pullRequestInbox.ts");
+    const now = Date.parse(STARTED);
+    const settings = { autoTrack: false, followUpDays: 4, labels: {} };
+    const pr = {
+      ...detail({ checks: [] }),
+      state: "open" as const,
+      isDraft: false,
+      labels: [],
+      labelsComplete: true,
+      url: "https://github.com/o/r/pull/1",
+    };
+    const old = remark(
+      "coderabbitai[bot]",
+      "2026-10-01T12:00:00.000Z",
+      `${codeRabbitReply("Review triggered.")}\n\nFix the race.`,
+    );
+    const baseline = evaluatePullRequestInbox({
+      watch: watch({ inbox: {} }),
+      detail: pr,
+      remarks: [old],
+      now,
+      settings,
+    });
+    const progress = {
+      ...old,
+      body: `${codeRabbitReply("Full review triggered.")}\n\nFix the race.`,
+    };
+    const refreshed = evaluatePullRequestInbox({
+      watch: baseline.next,
+      detail: pr,
+      remarks: [progress],
+      now,
+      settings,
+    });
+    assert.isUndefined(refreshed.notice);
+    const changed = {
+      ...progress,
+      body: progress.body.replace("Fix the race.", "Fix the deadlock."),
+    };
+    assert.equal(
+      evaluatePullRequestInbox({
+        watch: refreshed.next,
+        detail: pr,
+        remarks: [changed],
+        now,
+        settings,
+      }).notice?.kind,
+      "feedback",
+    );
+  });
+
+  it("keeps rechecking quiet, then reports a finding on the same bot comment", async () => {
+    const { evaluatePullRequestInbox } = await import("./pullRequestInbox.ts");
+    const read = (watchState: ThreadPullRequestWatch, body: string) =>
+      evaluatePullRequestInbox({
+        watch: watchState,
+        detail: {
+          ...detail(),
+          state: "open",
+          isDraft: false,
+          labels: [],
+          url: "https://github.com/o/r/pull/1",
+        },
+        settings: { autoTrack: false, followUpDays: 4, labels: {} },
+        now: Date.parse(STARTED),
+        remarks: [remark("macroscopeapp", STARTED, body)],
+      });
+    const first = read(watch({ inbox: {} }), "<!-- pending -->\nRechecking…");
+    assert.isUndefined(first.notice);
+    const again = read(
+      first.next,
+      "<!-- review -->\nDismissing prior approval to re-evaluate a12bc34",
+    );
+    assert.isUndefined(again.notice);
+    const finding = read(
+      again.next,
+      "<!-- review -->\n#### Approvability\n**Please handle the conflict**",
+    );
+    assert.equal(
+      finding.notice?.summary,
+      "macroscopeapp: Approvability Please handle the conflict",
+    );
+  });
+
+  it("alerts once for a meaningful edit at the same host timestamp", async () => {
+    const { evaluatePullRequestInbox } = await import("./pullRequestInbox.ts");
+    const now = Date.parse(STARTED);
+    const settings = { autoTrack: false, followUpDays: 4, labels: {} };
+    const pr = {
+      ...detail({ checks: [] }),
+      state: "open" as const,
+      isDraft: false,
+      labels: [],
+      labelsComplete: true,
+      url: "https://github.com/o/r/pull/1",
+    };
+    const old = remark("reviewer", "2026-10-01T12:00:00.000Z", "Please fix this.");
+    const baseline = evaluatePullRequestInbox({
+      watch: watch({ inbox: {} }),
+      detail: pr,
+      remarks: [old],
+      now,
+      settings,
+    });
+    assert.isUndefined(baseline.notice);
+    const edited = { ...old, body: "Please fix this race." };
+    const changed = evaluatePullRequestInbox({
+      watch: baseline.next,
+      detail: pr,
+      remarks: [edited],
+      now,
+      settings,
+    });
+    assert.equal(changed.notice?.kind, "feedback");
+    assert.isUndefined(
+      evaluatePullRequestInbox({
+        watch: changed.next,
+        detail: pr,
+        remarks: [edited],
+        now,
+        settings,
+      }).notice,
+    );
+  });
+});

@@ -1,3 +1,6 @@
+import { threadPrTrackingActions } from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
@@ -63,6 +66,8 @@ export function ThreadHeader(props: {
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const watch = useAtomCommand(threadEnvironment.watchPullRequest);
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const thread = !denied && serverConfig ? props.thread : undefined;
   const triage = useThreadListActions();
@@ -83,6 +88,29 @@ export function ThreadHeader(props: {
         : { title: gt({ context: "verb, thread action" })`Unpin`, icon: "pin.slash" }),
       onPress: () => void triage[pin](thread),
     });
+    const choices = canOperate
+      ? threadPrTrackingActions(thread, serverConfig.environment.capabilities, m)
+      : [];
+    for (const choice of choices) {
+      if (choice.link.watch?.inbox?.once && menu.primary === "unsnoozeThread") continue;
+      titleMenu.push({
+        id: choice.id,
+        title: choices.length > 1 ? choice.label + " · " + choice.key : choice.label,
+        icon: choice.input.watching ? "bell" : "bell.slash",
+        onPress: () => {
+          if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+          const current = appAtomRegistry.get(
+            environmentThreadShells.threadShellAtom({ environmentId, threadId: thread.id }),
+          );
+          const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+          const live = threadPrTrackingActions(current, config?.environment.capabilities, m).find(
+            (item) => item.id === choice.id,
+          );
+          if (live && live.link.watch?.startedAt === choice.link.watch?.startedAt)
+            void watch({ environmentId, input: live.input });
+        },
+      });
+    }
     if (snoozeKey) {
       const date = new Date(now);
       const choices = threadTitleSnoozes(date, serverConfig.settings.snoozePresets, m);
@@ -123,7 +151,6 @@ export function ThreadHeader(props: {
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];

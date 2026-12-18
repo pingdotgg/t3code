@@ -120,6 +120,26 @@ function LinkedPullRequestRow(props: {
         <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
           {snapshot?.title ?? m(msg("Waiting for host state"))}
         </Text>
+        {link.watch?.inbox ? (
+          <Text fontSize={12} color={theme.muted}>
+            {link.watch.inbox.once ? m(msg("Until next update")) : m(msg("Tracking"))}
+          </Text>
+        ) : null}
+        {link.inboxNotice ? (
+          <Text fontSize={12} color={theme.foreground}>
+            {link.inboxNotice.summary}
+          </Text>
+        ) : null}
+        {link.watch?.inbox?.status ? (
+          <Text fontSize={12} color={theme.muted}>
+            {link.watch.inbox.status}
+          </Text>
+        ) : null}
+        {link.watch?.inbox?.followUpAt && !link.watch.inbox.notifiedAt ? (
+          <Text fontSize={12} color={theme.muted}>
+            {m(msg("Follow up"))} {new Date(link.watch.inbox.followUpAt).toLocaleString()}
+          </Text>
+        ) : null}
         <View layout={{ height: 1, marginTop: 6 }} style={{ background: theme.borderSubtle }} />
       </View>
     </Pressable>
@@ -243,11 +263,45 @@ export function ThreadPullRequestsScreen() {
     return [
       { id: "copy", title: m(msg("Copy link")), systemImage: "link" },
       { id: "browser", title: m(msg("Open in browser")), systemImage: "safari" },
+      ...(link.inboxNotice?.url
+        ? [{ id: "update", title: m(msg("Open update")), systemImage: "safari" }]
+        : []),
+      ...(!watching &&
+      canStartWatch &&
+      capabilities?.threadPullRequestSnooze === true &&
+      isOpenLink(link)
+        ? [{ id: "snooze", title: m(msg("Snooze until next update")), systemImage: "clock" }]
+        : []),
+      ...(!link.watch?.inbox &&
+      canStartWatch &&
+      capabilities?.threadPullRequestInbox === true &&
+      isOpenLink(link)
+        ? [
+            {
+              id: "track",
+              title:
+                link.endedWatch?.inbox && !link.endedWatch.inbox.once
+                  ? m(msg("Resume tracking"))
+                  : link.snapshot?.isDraft
+                    ? m(msg("Track when ready"))
+                    : m(msg("Track & snooze")),
+              systemImage: "bell",
+            },
+          ]
+        : []),
       ...((watching ? canWatch : canStartWatch) && isOpenLink(link)
         ? [
             {
               id: "watch",
-              title: watching ? m(msg("Stop watching")) : m(msg("Watch for changes")),
+              title: link.watch?.inbox
+                ? link.watch.inbox.once
+                  ? m(msg("Wake thread"))
+                  : m(msg("Stop tracking"))
+                : watching
+                  ? m(msg("Stop watching"))
+                  : capabilities?.threadPullRequestInbox
+                    ? m(msg("Watch with agent"))
+                    : m(msg("Watch for changes")),
               systemImage: watching ? "eye.slash" : "eye",
             },
           ]
@@ -271,8 +325,9 @@ export function ThreadPullRequestsScreen() {
   const onMenu = (link: ThreadPullRequestLink, id: string) => {
     if (id === "copy") copyText(link.url);
     else if (id === "browser") openUrl(link.url);
+    else if (id === "update" && link.inboxNotice?.url) openUrl(link.inboxNotice.url);
     else if (id === "unlink") setLinked(link, false);
-    else if (id === "watch" && thread !== null)
+    else if ((id === "watch" || id === "track" || id === "snooze") && thread !== null)
       void report(
         mNow(msg("Couldn't change watching")),
         runAtomCommand(
@@ -285,7 +340,12 @@ export function ThreadPullRequestsScreen() {
               host: link.host,
               repository: link.repository,
               number: link.number,
-              watching: link.watch === undefined,
+              watching: id === "track" || link.watch === undefined,
+              ...(id === "track"
+                ? { delivery: "inbox" as const }
+                : id === "snooze"
+                  ? { delivery: "snooze" as const }
+                  : {}),
             },
           },
           { reportFailure: false },

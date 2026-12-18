@@ -5,6 +5,9 @@ import {
   type OrchestrationV2Notification,
   type PullRequestComment,
   type PullRequestDetail,
+  type PullRequestInboxNotice,
+  type ThreadPullRequestSnapshot,
+  type ProjectId,
   type PullRequestRef,
   type PullRequestThreadCommentsResult,
   type ThreadPullRequestLink,
@@ -24,6 +27,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -45,6 +49,9 @@ import {
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import { resolveInboxSettings } from "../pullRequest/resolveInboxSettings.ts";
+import type { PullRequestTrackingSettings } from "@t3tools/shared/projectSettings";
+import { closedPullRequestNotice, evaluatePullRequestInbox } from "./pullRequestInbox.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -219,6 +226,16 @@ function planRead(
   }
   // Nothing on the host changes when the no-checks deadline passes, or when a push to another
   // branch clears a watch's answer, so either alone prompts a read.
+  if (
+    group.targets.some(
+      ({ watch: { inbox } }) =>
+        inbox &&
+        (inbox.interrupted ||
+          (!inbox.notifiedAt && inbox.followUpAt && Date.parse(inbox.followUpAt) <= now)),
+    )
+  ) {
+    return { detail: true, activity: true };
+  }
   const checksDue = group.targets.some(
     ({ watch }) =>
       watch.checksPending === undefined ||
@@ -272,7 +289,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.awaitingBaseline === right.awaitingBaseline &&
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
-    left.until === right.until
+    left.until === right.until &&
+    (left.inbox === right.inbox || JSON.stringify(left.inbox) === JSON.stringify(right.inbox))
   );
 }
 
@@ -298,9 +316,20 @@ export class PullRequestWatchSource extends Context.Service<
   >
 >()("t3/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSource") {}
 
+const defaultInboxSettings: PullRequestTrackingSettings = {
+  autoTrack: false,
+  followUpDays: 4,
+  labels: {},
+};
+
 /** @public */
 export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource")(function* (
   pullRequests: PullRequestWatchSource["Service"],
+  settingsFor: (
+    project: ProjectId,
+    repository: string,
+    branch: string,
+  ) => Effect.Effect<PullRequestTrackingSettings> = () => Effect.succeed(defaultInboxSettings),
 ) {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -398,6 +427,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     next: ThreadPullRequestWatch | null,
     wake?: Wake,
     endedWatch?: ThreadPullRequestWatch,
+    inboxNotice?: PullRequestInboxNotice,
+    terminalSnapshot?: ThreadPullRequestSnapshot,
   ) {
     const uuid = yield* random.uuidV4();
     yield* engine.dispatch({
@@ -409,6 +440,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       watch: next,
       ...checksBeforeOf(target),
       ...(endedWatch === undefined ? {} : { endedWatch }),
+      ...(inboxNotice && { inboxNotice }),
+      ...(terminalSnapshot && { terminalSnapshot }),
       ...(wake === undefined
         ? {}
         : { wake: { ...wake, messageId: MessageId.make(`message:pr-watch:${uuid}`) } }),
@@ -416,6 +449,24 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   });
 
   const giveUp = (target: WatchTarget, cause: Cause.Cause<PullRequestService.PullRequestError>) => {
+    if (target.watch.inbox) {
+      const inbox = target.watch.inbox;
+      if (inbox.interrupted) return Effect.void;
+      return Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        record(
+          target,
+          { ...target.watch, inbox: { ...inbox, interrupted: true } },
+          undefined,
+          undefined,
+          {
+            kind: "unavailable",
+            at: DateTime.formatIso(DateTime.makeUnsafe(now)),
+            summary: "Tracking interrupted. T3 will retry.",
+            url: target.link.url,
+          },
+        ),
+      );
+    }
     const error = Option.getOrUndefined(Cause.findErrorOption(cause));
     // The message is the host's own setup instruction, never the subprocess output in `cause`.
     const unusable =
@@ -612,6 +663,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">,
   ) => {
     const reason = detail.state === "merged" ? "merged" : "closed";
+    if (target.watch.inbox && target.link.snapshot?.state === "merged") {
+      return record(target, null, undefined, undefined, undefined, target.link.snapshot).pipe(
+        Effect.tap(() => ended(target, reason)),
+      );
+    }
     return endedByAgent(target)
       ? record(target, null).pipe(Effect.tap(() => ended(target, reason)))
       : hold({
@@ -683,6 +739,32 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
                 }).pipe(Effect.as(null)),
       ),
     );
+
+  // Closing remarks can predate the watch cursor. Read the whole discussion once per PR.
+  const closureDiscussion = Effect.fn("PullRequestWatchReactor.closureDiscussion")(
+    function* (
+      key: string,
+      reference: PullRequestRef,
+      now: number,
+      first: ProviderChangeRequestActivity | undefined,
+    ) {
+      let page = first ?? (yield* pullRequests.activity(reference, "conversation"));
+      if (page.reviewThreadsTruncated) return null;
+      const threads = page.reviewThreads;
+      const comments = [...page.comments];
+      const cursors = new Set<string>();
+      while (page.nextRemarks) {
+        const key = [page.nextRemarks.commentsAfter, page.nextRemarks.reviewsAfter].join("\n");
+        if (cursors.has(key) || cursors.size >= 20) return null;
+        cursors.add(key);
+        page = yield* pullRequests.activity(reference, page.nextRemarks);
+        comments.push(...page.comments);
+      }
+      if (page.commentsTruncated && page.reviewThreadsTruncated !== false) return null;
+      return yield* readRemarks(key, reference, comments, threads, now, 0);
+    },
+    Effect.orElseSucceed(() => null),
+  );
 
   const readGroup = Effect.fn("PullRequestWatchReactor.readGroup")(function* (
     group: WatchGroup,
@@ -757,7 +839,44 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     }
     if (detail.state !== "open") {
       lastReads.delete(group.key);
-      return yield* eachTarget(group, (target) => finished(group.key, target, detail));
+      const snapshot: ThreadPullRequestSnapshot = {
+        additions: detail.additions,
+        deletions: detail.deletions,
+        changedFiles: detail.changedFiles,
+        mergeability: detail.mergeability,
+        reviewDecision: detail.reviewDecision,
+        state: detail.state,
+        title: detail.title,
+        headBranch: detail.headBranch,
+        baseBranch: detail.baseBranch,
+        updatedAt: detail.updatedAt,
+        syncedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+        isDraft: detail.isDraft,
+        closedAt: detail.closedAt,
+        mergedAt: detail.mergedAt,
+        author: detail.author,
+      };
+      const comments =
+        detail.state === "closed" && group.targets.some((t) => t.watch.inbox)
+          ? yield* closureDiscussion(
+              group.key,
+              reference,
+              now,
+              Exit.isSuccess(activityRead) && !pending
+                ? Option.getOrUndefined(activityRead.value)
+                : undefined,
+            )
+          : null;
+      return yield* eachTarget(group, (target) => {
+        if (!target.watch.inbox) return finished(group.key, target, detail);
+        const notice =
+          snapshot.state === "closed"
+            ? closedPullRequestNotice({ ...target.link, snapshot }, comments, now, detail.closedBy)
+            : undefined;
+        return record(target, null, undefined, undefined, notice, snapshot).pipe(
+          Effect.tap(() => ended(target, notice ? "closed" : "merged")),
+        );
+      });
     }
 
     // A failed comments read leaves remarks incomplete, so the next pass reads them again;
@@ -870,7 +989,30 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
+    const settings = targets.some(
+      ({ watch }) =>
+        watch.inbox && !watch.inbox.once && (!detail.isDraft || watch.inbox.followUpAt),
+    )
+      ? yield* settingsFor(
+          reference.projectId,
+          `${reference.host}/${reference.repository}`.toLowerCase(),
+          detail.baseBranch,
+        )
+      : defaultInboxSettings;
     yield* eachTarget({ ...group, targets }, (target) => {
+      if (target.watch.inbox) {
+        const { next, notice } = evaluatePullRequestInbox({
+          watch: target.watch,
+          detail,
+          remarks,
+          now,
+          settings,
+        });
+        if (notice && target.watch.inbox.once) return record(target, null, undefined, next, notice);
+        return !notice && watchesEqual(next, target.watch)
+          ? Effect.void
+          : record(target, next, undefined, undefined, notice);
+      }
       const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
       if (report.changes.length > 0) {
         const wake = {
@@ -1160,6 +1302,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
 export const makeFromSource = Effect.flatMap(PullRequestWatchSource, makeWithSource);
 
 /** @public */
-export const make = Effect.flatMap(PullRequestService.PullRequestService, makeWithSource);
+export const make = Effect.gen(function* () {
+  const context = yield* Effect.context<Effect.Services<ReturnType<typeof resolveInboxSettings>>>();
+  return yield* makeWithSource(
+    yield* PullRequestService.PullRequestService,
+    (project, repository, branch) =>
+      resolveInboxSettings(project, repository, branch).pipe(Effect.provide(context)),
+  );
+});
 
 export const layer = Layer.effect(PullRequestWatchReactor, make);

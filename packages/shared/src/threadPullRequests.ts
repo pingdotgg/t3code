@@ -1,6 +1,11 @@
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
 import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t3tools/contracts";
 
 import { parseUrl } from "./url.ts";
+
+export const pullRequestDigest = (value: string) =>
+  bytesToHex(sha256(utf8ToBytes(value)).subarray(0, 8));
 
 /** Tombstones prevent sync from re-adding hidden members. */
 export function visibleThreadPullRequests(

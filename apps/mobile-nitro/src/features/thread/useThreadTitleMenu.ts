@@ -1,3 +1,5 @@
+import { threadPrTrackingActions } from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -9,9 +11,14 @@ import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/cont
 import { msg } from "gt-i18n";
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentScopeDenied } from "../../state/server.ts";
+import {
+  serverEnvironment,
+  useEnvironmentScopeDenied,
+  useEnvironmentScope,
+  readEnvironmentScope,
+} from "../../state/server.ts";
 import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
 import * as Actions from "../home/threadListActions.ts";
 
@@ -20,6 +27,7 @@ export function useThreadTitleMenu(
   thread: EnvironmentThreadShell | null,
 ) {
   const m = useMessages();
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const listNow = useThreadListNow(thread ? [thread] : []);
@@ -45,10 +53,40 @@ export function useThreadTitleMenu(
           : m(msg({ context: "verb, thread action" })`Settle`),
   };
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
-  const items = menu.snooze ? [pin, snooze, primary] : [pin, primary];
+  const tracking = canOperate
+    ? threadPrTrackingActions(thread, config.environment.capabilities, m)
+    : [];
+  const choices = tracking
+    .filter((choice) => !choice.link.watch?.inbox?.once || menu.primary !== "unsnoozeThread")
+    .map((choice) => ({
+      id: choice.id,
+      title: tracking.length > 1 ? choice.label + " · " + choice.key : choice.label,
+    }));
+  const items = [pin, ...choices, ...(menu.snooze ? [snooze] : []), primary];
   return {
     items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
     onSelect: async (id: string) => {
+      const choice = tracking.find((item) => item.id === id);
+      if (choice) {
+        if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+        const latest = appAtomRegistry.get(
+          environmentThreadShells.threadShellAtom({ environmentId, threadId: thread.id }),
+        );
+        const currentConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+        const live = threadPrTrackingActions(
+          latest,
+          currentConfig?.environment.capabilities,
+          m,
+        ).find((item) => item.id === id);
+        if (live && live.link.watch?.startedAt === choice.link.watch?.startedAt)
+          await runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.watchPullRequest,
+            { environmentId, input: live.input },
+            { reportFailure: true },
+          );
+        return;
+      }
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
       if (id !== snooze.id || !menu.snooze) return;

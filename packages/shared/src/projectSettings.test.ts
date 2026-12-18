@@ -11,6 +11,7 @@ import {
   hasProjectSettingsOverrides,
   resolveNewThreadEnvMode,
   resolveProjectSettings,
+  resolvePrTracking,
   resolveSendEnvMode,
   resolveWorktreeCleanup,
 } from "./projectSettings.ts";
@@ -18,6 +19,34 @@ import { applyServerSettingsPatch } from "./serverSettings.ts";
 
 const projectId = ProjectId.make("project-a");
 const otherProjectId = ProjectId.make("project-b");
+
+describe("resolvePrTracking", () => {
+  it("inherits each label field and keeps personal preferences repository scoped", () => {
+    const repository = "github.com/team/repo";
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      prTracking: { [repository]: { autoTrack: true, labels: { ready: { action: "wake" } } } },
+      projectSettingsOverrides: {
+        [projectId]: { prTracking: { [repository]: { followUpDays: 7 } } },
+      },
+    });
+    const file = {
+      prTracking: {
+        followUpDays: 3,
+        labels: { ready: { action: "status" as const, text: "Waiting" } },
+      },
+    };
+    expect(resolvePrTracking(settings, projectId, file, repository)).toEqual({
+      autoTrack: true,
+      followUpDays: 7,
+      labels: { ready: { action: "wake", text: "Waiting" } },
+    });
+    expect(resolvePrTracking(settings, projectId, null, "github.com/team/other")).toEqual({
+      autoTrack: false,
+      followUpDays: 4,
+      labels: {},
+    });
+  });
+});
 
 describe("resolveSendEnvMode", () => {
   // regression: #21404 non-git projects send from the current checkout, git repos keep their mode

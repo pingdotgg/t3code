@@ -20,6 +20,8 @@ import {
   PullRequestUnavailableError,
   PullRequestVisibility,
   PullRequestWatchUntil,
+  PullRequestWatchDelivery,
+  PullRequestInboxNotice,
   SourceControlFailureReason,
   ThreadPullRequestLinkSource,
   TrimmedNonEmptyString,
@@ -337,6 +339,8 @@ export const WatchPullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
   watching: Schema.Boolean,
   wasWatching: Schema.Boolean,
+  delivery: Schema.optional(PullRequestWatchDelivery),
+  followUpAt: Schema.optional(Schema.String),
   state: Schema.optional(
     Schema.Literals(["merged", "closed"]).annotate({
       description: "The PR already ended, so nothing was watched.",
@@ -365,6 +369,9 @@ export const ThreadPullRequestEntry = Schema.Struct({
   ...PullRequestIdentity,
   source: ThreadPullRequestLinkSource,
   watching: Schema.Boolean,
+  delivery: Schema.optional(PullRequestWatchDelivery),
+  followUpAt: Schema.optional(Schema.String),
+  inboxNotice: Schema.optional(PullRequestInboxNotice),
   state: Schema.NullOr(PullRequestState),
   title: Schema.NullOr(Schema.String),
   headBranch: Schema.NullOr(Schema.String),
@@ -480,17 +487,23 @@ const ListThreadPullRequestsTool = Tool.make("list_thread_pull_requests", {
 
 const WatchPullRequestInput = Schema.Struct({
   ...PullRequestTargetInput.fields,
+  delivery: Schema.optional(
+    PullRequestWatchDelivery.annotate({
+      description:
+        "snooze until next update or inbox through closure. Both notify the user without turns. Leave on at handback. Omit to keep delivery or start an agent watch.",
+    }),
+  ),
   until: Schema.optional(
     PullRequestWatchUntil.annotate({
       description:
-        'How long this thread stays working. Omit to keep the current value; a new watch starts at "checks". "checks": until checks finish, for a PR you hand to the user. "merged": until it merges, closes or is unwatched, when you act on it yourself, such as merging after approval.',
+        "Hold Working through checks (default) or until merged or closed when you must act. Omit to keep.",
     }),
   ),
 });
 
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
-    "Watch an open PR for this thread, linking it if needed. T3 wakes you on failed checks, passed required checks, new comments or reviews, conflicts, and once on merge or close unless you did it via CLI. Handle old comments first; only new ones wake you. After this call, end your turn. The watch stays on: do not call this again on a wake. A wake is not a merge decision. Check readiness yourself.",
+    "Watch and link an open PR. End your turn. Agent wakes on check results, new comments or reviews, conflicts and merge or close unless you did it. Handle old feedback first. Never rearm on wake. Verify before merging.",
   parameters: WatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,

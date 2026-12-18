@@ -710,6 +710,7 @@
   "9a8534c8e2ca9b28": "Begränsad",
   "ceaaa8a697aee9fd": "Mål",
   "52faf41995975ee3": "Klar",
+  "7b93ff8fb9f99f65": "PR-uppdatering",
   "b5c3f1ccd2e94ddb": "Du:",
   "94b8ad6efba40687": "Agent:",
   "3b5b5a99c61ce092": "Väckt",
@@ -3789,6 +3790,8 @@
     " medan den här datorn är överbelastad. Att stoppa den hjälper resten."
   ],
   "3d6039f3e56f6448": "Väntar på värdens status",
+  "01920cebf525e7aa": "Bevakas",
+  "408f4d6163ed4752": "Följ upp",
   "3b9a568cd929340c": [
     [
       "term",
@@ -3835,6 +3838,11 @@
     ]
   ],
   "7160327ea6c0726c": "Öppna i webbläsaren",
+  "f6866f438d18c0b6": "Öppna uppdatering",
+  "ea70612ae328b515": "Återuppta bevakning",
+  "2cdcae79c2b64d28": "Bevaka när redo för granskning",
+  "f78dafde7086a910": "Bevaka och pausa",
+  "6984ea1b81aefde0": "Sluta bevaka",
   "37cf0f199f9afac1": "Sluta bevaka",
   "7d81dfc4935197f7": "Bevaka ändringar",
   "4b45e056cfaefaf6": "Avfärda från tråden",
@@ -14310,5 +14318,8 @@
   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
-  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+  "54676ef969357a68": "Till nästa uppdatering",
+  "6556aefe46b82683": "Pausa till nästa uppdatering",
+  "2d1bde7b643dd1c6": "Bevaka med agent"
 }

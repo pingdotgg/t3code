@@ -9,9 +9,17 @@ import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  PullRequestRef,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
+  BellIcon,
+  BellOffIcon,
+  ClockIcon,
   EyeIcon,
   EyeOffIcon,
   FileDiffIcon,
@@ -104,7 +112,7 @@ export function ThreadDetailsPrRow({
   environmentId: EnvironmentId;
   pr: ThreadPr;
   number: number;
-  reference?: Pick<PullRequestRef, "host" | "repository" | "number"> | null;
+  reference?: Pick<ThreadPullRequestLink, "host" | "repository" | "number" | "watch"> | null;
   status: PrStatusIndicator | null;
   project: EnvironmentProject | null;
   label: string;
@@ -515,6 +523,10 @@ export function ThreadDetailsPrRow({
 
   const watching =
     onStopWatching !== undefined && (detail?.state ?? pr?.state ?? "open") === "open";
+  const inbox = linkedReference?.watch?.inbox;
+  const watchLabel = inbox?.once ? gt`Wake thread` : inbox ? gt`Stop tracking` : null;
+  const WatchingIcon = inbox?.once ? ClockIcon : inbox ? BellIcon : EyeIcon;
+  const StopIcon = inbox ? BellOffIcon : EyeOffIcon;
   const watchControl = (part: "secondary" | "icon") =>
     watching ? (
       <SharedTooltipTrigger
@@ -525,24 +537,26 @@ export function ThreadDetailsPrRow({
             size="sm"
             part={part}
             className="group/watch"
-            aria-label={gt`Stop watching #${{ number }}`}
+            aria-label={watchLabel ?? gt`Stop watching #${{ number }}`}
             onClick={onStopWatching}
           />
         }
         label={
-          <>
-            <T>
-              Watching: the agent wakes when checks finish, someone comments, or the branch
-              conflicts. Click to stop.
-            </T>
-          </>
+          watchLabel ?? (
+            <>
+              <T>
+                Watching: the agent wakes when checks finish, someone comments, or the branch
+                conflicts. Click to stop.
+              </T>
+            </>
+          )
         }
       >
-        <EyeIcon
+        <WatchingIcon
           aria-hidden
           className={cn(part === "icon" ? "size-3.5" : "size-4", "group-hover/watch:hidden")}
         />
-        <EyeOffIcon
+        <StopIcon
           aria-hidden
           className={cn(part === "icon" ? "size-3.5" : "size-4", "hidden group-hover/watch:block")}
         />

@@ -92,6 +92,7 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         mergedBy: null,
         closedAt: null,
         isCrossRepository: false,
+        lastClose: { nodes: [] },
         maintainerCanModify: true,
         headRepositoryOwner: null,
         headRepository: null,
@@ -111,7 +112,7 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         viewerCanUpdateBranch: true,
         baseRef: { compare: { behindBy: 2 } },
         reviewRequests: { nodes: [] },
-        labels: { nodes: [] },
+        labels: { nodes: [], pageInfo: { hasNextPage: false } },
         commits: { nodes: [] },
         ...pullRequest,
       },
@@ -500,7 +501,10 @@ function searchItem(number: number, repository: string, updatedAt: string) {
     updatedAt,
     repository: { nameWithOwner: repository },
     reviewRequests: { nodes: [{ requestedReviewer: { __typename: "User", login: "hubot" } }] },
-    labels: { nodes: [{ name: "bug", color: "ff0000", description: "Something is broken" }] },
+    labels: {
+      nodes: [{ name: "bug", color: "ff0000", description: "Something is broken" }],
+      pageInfo: { hasNextPage: false },
+    },
   };
 }
 
@@ -3069,6 +3073,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   ],
                 },
                 labels: {
+                  pageInfo: { hasNextPage: false },
                   nodes: [{ name: "bug", color: "ff0000", description: "Something is broken" }],
                 },
                 commits: {

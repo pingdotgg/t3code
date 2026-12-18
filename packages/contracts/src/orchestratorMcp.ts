@@ -30,6 +30,8 @@ import {
 import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 import { PullRequestState } from "./pullRequest.ts";
 import {
+  PullRequestInboxNotice,
+  PullRequestWatchDelivery,
   ThreadLinkedPullRequest,
   ThreadPullRequestKey,
   ThreadPullRequestLinkSource,
@@ -436,6 +438,9 @@ export const OrchestratorMcpThreadPullRequest = Schema.Struct({
   state: Schema.NullOr(PullRequestState),
   watching: Schema.Boolean,
   watchStartedAt: Schema.NullOr(IsoDateTime),
+  delivery: Schema.optional(PullRequestWatchDelivery),
+  followUpAt: Schema.optional(IsoDateTime),
+  inboxNotice: Schema.optional(PullRequestInboxNotice),
 });
 export type OrchestratorMcpThreadPullRequest = typeof OrchestratorMcpThreadPullRequest.Type;
 

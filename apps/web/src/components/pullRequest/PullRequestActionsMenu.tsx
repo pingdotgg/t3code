@@ -57,6 +57,7 @@ import {
 } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
+import { ThreadPrTrackingMenuItems } from "./ThreadPrTracking";
 import { PullRequestThreadLinks } from "./PullRequestThreadLinks";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
@@ -270,6 +271,9 @@ export function PullRequestActionsMenu({
         }
       />
       <MenuPopup align="end" side="bottom">
+        {linkThreadRef?.environmentId === environmentId && detail.state === "open" ? (
+          <ThreadPrTrackingMenuItems threadRef={linkThreadRef} detail={detail} />
+        ) : null}
         <PullRequestThreadLinks
           display="menu-item"
           environmentId={environmentId}

@@ -34,11 +34,24 @@ export type ThreadListStatusInput = Pick<
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
   readonly lastVisitedAt?: string | null | undefined;
   readonly source?: Pick<EnvironmentThreadShell["source"], "latestRunQuiet"> | undefined;
+  readonly pullRequests?: EnvironmentThreadShell["pullRequests"] | undefined;
 };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
 
+export function hasUnseenInboxNotice(thread: ThreadUnseenCompletionInput): boolean {
+  const visitedAtMs = Date.parse(thread.lastVisitedAt ?? "");
+  return (
+    thread.pullRequests?.some((link) => {
+      if (link.source === "stack-dismissed") return false;
+      const noticeAt = Date.parse(link.inboxNotice?.at ?? "");
+      return Number.isFinite(noticeAt) && (!Number.isFinite(visitedAtMs) || noticeAt > visitedAtMs);
+    }) ?? false
+  );
+}
+
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
+  if (hasUnseenInboxNotice(thread)) return true;
   const completedAt = thread.latestRun?.completedAt;
   if (!completedAt) return false;
   if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {

@@ -234,6 +234,15 @@ export function isAutoSettlementCandidate(
   }
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return false;
   if (thread.pendingRuntimeRequest !== null) return false;
+  // Closing without merging asks for a decision even after the watch itself has ended.
+  if (
+    visibleThreadPullRequests(thread.pullRequests ?? []).some(
+      (link) =>
+        link.watch?.inbox !== undefined ||
+        (link.snapshot?.state === "closed" && link.inboxNotice?.kind === "closed"),
+    )
+  )
+    return false;
   // A guest is waiting on the owner; settling would hide the Request.
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   if (thread.activityRunStatus != null) return false;

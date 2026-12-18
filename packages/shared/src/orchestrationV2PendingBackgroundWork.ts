@@ -433,7 +433,7 @@ function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
   return (pullRequests ?? []).flatMap((link) =>
-    link.watch === undefined || link.source === "stack-dismissed"
+    link.watch === undefined || link.watch.inbox !== undefined || link.source === "stack-dismissed"
       ? []
       : [
           {

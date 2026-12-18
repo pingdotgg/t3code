@@ -23,6 +23,49 @@ import { readCustomModelEntries } from "./model.ts";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "./path.ts";
 import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";
 
+export interface PullRequestTrackingSettings {
+  readonly autoTrack: boolean;
+  readonly followUpDays: number;
+  readonly labels: Readonly<
+    Record<string, { readonly action: "wake" | "status" | "ignore"; readonly text?: string }>
+  >;
+}
+
+export function resolvePrTracking(
+  settings: ServerSettings,
+  projectId: ProjectId,
+  projectFile: T3ProjectFile | null,
+  repository: string,
+): PullRequestTrackingSettings {
+  const shared = projectFile?.prTracking;
+  const environment = settings.prTracking[repository];
+  const project = settings.projectSettingsOverrides[projectId]?.prTracking?.[repository];
+  const labels: Record<string, { action: "wake" | "status" | "ignore"; text?: string }> = {};
+  const names = new Set([
+    ...Object.keys(shared?.labels ?? {}),
+    ...Object.keys(environment?.labels ?? {}),
+    ...Object.keys(project?.labels ?? {}),
+  ]);
+  for (const name of names) {
+    const base = shared?.labels?.[name];
+    const env = environment?.labels?.[name];
+    const local = project?.labels?.[name];
+    const action = local?.action ?? env?.action ?? base?.action;
+    const text = local?.text ?? env?.text ?? base?.text;
+    if (action !== undefined)
+      Object.defineProperty(labels, name, {
+        value: { action, ...(text === undefined ? {} : { text }) },
+        enumerable: true,
+        configurable: true,
+      });
+  }
+  return {
+    autoTrack: project?.autoTrack ?? environment?.autoTrack ?? false,
+    followUpDays: project?.followUpDays ?? environment?.followUpDays ?? shared?.followUpDays ?? 4,
+    labels,
+  };
+}
+
 export type ProjectSettingSource = "environment" | "project" | "t3.json";
 
 export type ProjectSettingSources = Readonly<

@@ -712,6 +712,7 @@
   "9a8534c8e2ca9b28": "Limitado",
   "ceaaa8a697aee9fd": "Objetivo",
   "52faf41995975ee3": "Hecho",
+  "7b93ff8fb9f99f65": "Actualización de PR",
   "b5c3f1ccd2e94ddb": "Tú:",
   "94b8ad6efba40687": "Agente:",
   "3b5b5a99c61ce092": "Reactivado",
@@ -3816,6 +3817,8 @@
     " mientras esta máquina está sobrecargada. Detenerlo ayuda al resto."
   ],
   "3d6039f3e56f6448": "Esperando el estado del host",
+  "01920cebf525e7aa": "En seguimiento",
+  "408f4d6163ed4752": "Seguimiento",
   "3b9a568cd929340c": [
     [
       "term",
@@ -3862,6 +3865,11 @@
     ]
   ],
   "7160327ea6c0726c": "Abrir en el navegador",
+  "f6866f438d18c0b6": "Abrir actualización",
+  "ea70612ae328b515": "Reanudar seguimiento",
+  "2cdcae79c2b64d28": "Seguir al pasar a revisión",
+  "f78dafde7086a910": "Seguir y posponer",
+  "6984ea1b81aefde0": "Dejar de seguir",
   "37cf0f199f9afac1": "Dejar de seguir",
   "7d81dfc4935197f7": "Seguir los cambios",
   "4b45e056cfaefaf6": "Descartar del hilo",
@@ -14457,5 +14465,8 @@
   "1200e62a6d540c14": [["hop"], " · Sin comprobar"],
   "35191466396e93e0": ["+", ["percent"], " % ahora"],
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
-  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
+  "54676ef969357a68": "Hasta la próxima actualización",
+  "6556aefe46b82683": "Posponer hasta la próxima actualización",
+  "2d1bde7b643dd1c6": "Supervisar con el agente"
 }

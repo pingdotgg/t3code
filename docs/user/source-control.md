@@ -82,6 +82,27 @@ Without a supported hosting integration, the link is saved but its status cannot
   - Watched threads stay in the **Working** section while checks run (or until merge/close if the agent is waiting to act) and never auto-settle.
   - Watching stops automatically on merge/close, Stop, settle/archive, 10 comment-only wakes in a row, or 8 consecutive read failures. Subagents cannot watch PRs—the parent thread watches instead.
 
+### Track a PR in your inbox
+
+On web or desktop, choose **Track & snooze** beside the thread title. In a narrow window, look for the bell. You can also right-click the thread in the sidebar or open the linked PR’s **⋯** menu. On mobile, tap the thread title. If several PRs are open, choose the one to track. The thread can stay visible while another PR needs attention.
+
+Open **Linked items** to see all the options, or long-press a linked PR on mobile.
+
+- **Snooze until next update** brings the thread back once for new feedback, a push, a conflict or a failed check. Passing checks wake the thread when all required checks pass. If none are marked required, T3 waits for all checks to finish. It replaces an existing snooze timer and stops watching after the first update. **Wake thread** cancels the wait.
+- **Track & snooze** keeps watching through feedback and passing checks until the PR merges or closes. For a draft, **Track when ready** waits until the PR is ready for review. If the PR already needs attention, the thread stays visible.
+- **Watch with agent** sends updates to the agent. Switching to inbox tracking hands the PR to you.
+
+Tracking can start while a thread stays visible. For example, T3 keeps a pinned thread visible, as well as one that needs your attention or has another open PR.
+
+With ongoing inbox tracking, the following rules apply.
+
+- New comments, changed findings, reviews and blockers bring the thread back to Active. Open the linked PR’s menu and choose **Open update** to see the source. Passing checks stay quiet.
+- By default, T3 reminds you once after four days if the PR is still open. For drafts, the clock starts when T3 detects the PR is ready for review. The server checks the current PR state first, including after a restart.
+- A merge cancels the reminder and uses your [settlement rules](./thread-sidebar.md#settlement-rules-and-hooks). Closing without merging brings the thread back with a link to the explanation when one is available. Settle it when you’re done.
+- Choose **Wake thread** from the thread action menu to work while tracking continues. A timed snooze you set yourself keeps its deadline when feedback arrives. Snooze indefinitely to wait for the next update. **Stop tracking** cancels the reminder and leaves the PR linked. **Resume tracking** checks what changed while tracking was off.
+
+In **Settings → Projects**, select the project and open **PR tracking** to track newly created PRs automatically on that server. If you have several environments selected, choose one before editing its rules. You can also change the follow-up delay for new watches, set label preferences or copy a prompt to set up [shared rules](./t3-json.md#pr-tracking). The server tracks PRs while your apps are closed. Tracking alone never starts an agent turn.
+
 ## GitHub stacks
 
 The Pull requests page displays stack layer positions and navigation:

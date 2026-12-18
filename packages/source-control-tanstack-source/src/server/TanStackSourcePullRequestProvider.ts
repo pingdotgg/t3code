@@ -448,6 +448,7 @@ export const make = Effect.gen(function* () {
           mergeCommitSha: pull.mergeCommitSha,
           mergedBy: Json.toActor(pull.mergedBy, input.host),
           closedAt: null,
+          labelsComplete: pull.labels !== undefined,
           reviewers: [],
           checks,
           ...(checksState === null ? {} : { checksState }),
