@@ -168,23 +168,24 @@ describe("sidebar collision detection", () => {
   });
 
   it.each([
-    { from: "Pinned above", section: "active", source: "p", expected: "g2" },
-    { from: "Active below", section: "pinned", source: "c", expected: "group-end" },
+    // From below, the upper half of the Active label under a pinned group's last member.
+    { from: "below", section: "pinned", source: "c", offset: 10, expected: "group-end:pinned:G" },
+    // From above, the lower half of the last member, where the end slot's middle is nearer.
+    { from: "above", section: "active", source: "p", offset: -4, expected: "g2" },
   ] as const)(
-    "joins a group last just under its last member from $from",
-    ({ section, source, expected }) => {
+    "joins a group last near its last member's bottom from $from",
+    ({ section, source, offset, expected }) => {
       const member = (key: string): SidebarListItem => ({
         kind: "thread",
         key,
         section,
         group: "G",
       });
-      const groupEnd = `group-end:${section}:G`;
       const group: SidebarListItem[] = [
         { kind: "group", key: "heading", section, group: "G" },
         member("g1"),
         member("g2"),
-        { kind: "group-end", key: groupEnd, section, group: "G" },
+        { kind: "group-end", key: `group-end:${section}:G`, section, group: "G" },
       ];
       const items =
         section === "active"
@@ -194,8 +195,7 @@ describe("sidebar collision detection", () => {
       const home = rects[activeIndex]!;
       const g2 = rects[items.findIndex((item) => sidebarListItemId(item) === "g2")]!;
       const detect = createSidebarCollisionDetection(() => true, { items });
-      // The dragged card's middle sits 10px under the last member.
-      const top = g2.bottom + 10 - home.height / 2;
+      const top = g2.bottom + offset - home.height / 2;
       const collisionRect = { ...home, top, bottom: top + home.height };
       const over = detect({
         active: {
@@ -217,7 +217,7 @@ describe("sidebar collision detection", () => {
         })),
         pointerCoordinates: null,
       })[0]?.id;
-      expect(over).toBe(expected === "group-end" ? groupEnd : expected);
+      expect(over).toBe(expected);
     },
   );
 

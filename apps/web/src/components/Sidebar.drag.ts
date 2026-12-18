@@ -34,9 +34,10 @@ const endsSection = (item: SidebarListItem) =>
   item.kind === "marker" && (item.marker === "pinned-divider" || isShelfHeader(item));
 
 /**
- * A group's end slot has no height, so nearest-center gives it almost no room: a short row below
- * (the Active label) wins a few pixels under the last member, and from above it means "after the
- * group". The upper half row under the last member joins the group as its last member instead.
+ * A group's end slot has no height, so nearest-center gives it the wrong room. From above it takes
+ * the lower half of the last member, where the drop should join the group. From below, a short row
+ * under it (the Active label) wins a few pixels under the last member, so the upper half row there
+ * joins the group as its last member.
  */
 function groupEndOver(
   items: readonly SidebarListItem[],
@@ -53,17 +54,16 @@ function groupEndOver(
   const slotRect = rects.get(slot.key);
   const lastRect = rects.get(last.key);
   if (!slotRect || !lastRect) return nearest;
-  const next = items[end + 1];
-  const nextRect = next && rects.get(sidebarListItemId(next));
+  const y = collisionRect.top + collisionRect.height / 2;
+  // dnd-kit drops after the row it is over on the way down, before it on the way up.
+  if (items.findIndex((item) => item === source) < end)
+    return end === index && y < slotRect.top ? last.key : nearest;
+  const nextRect = rects.get(sidebarListItemId(items[end + 1] ?? slot));
   const limit = Math.min(
     slotRect.top + lastRect.height / 2,
     nextRect ? nextRect.top + nextRect.height / 2 : Infinity,
   );
-  const y = collisionRect.top + collisionRect.height / 2;
-  if (y < lastRect.top + lastRect.height / 2 || y >= limit) return nearest;
-  // dnd-kit drops after the row it is over on the way down, before it on the way up.
-  const down = items.findIndex((item) => item === source) < end;
-  return down ? last.key : slot.key;
+  return end !== index && y < limit ? slot.key : nearest;
 }
 
 /**
