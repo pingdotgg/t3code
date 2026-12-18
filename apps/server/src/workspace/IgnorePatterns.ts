@@ -14,6 +14,7 @@ type Token =
   | { readonly type: "folders" };
 
 interface Pattern {
+  readonly basenameOnly: boolean;
   readonly prefix: string;
   readonly tokens: ReadonlyArray<Token>;
   readonly fast: ((relativePath: string) => boolean) | undefined;
@@ -23,13 +24,10 @@ interface Pattern {
 
 export type IgnoreDecision = "ignored" | "included";
 
-const utf8 = new TextEncoder();
-
 // Git wildcards consume UTF-8 bytes, including inside character classes.
-const globBytes = (value: string) =>
-  Array.from(utf8.encode(value), (byte) => String.fromCharCode(byte));
+const globBytes = (value: string) => Buffer.from(value).toString("latin1");
 
-function parseClass(chars: ReadonlyArray<string>, start: number) {
+function parseClass(chars: string, start: number) {
   let index = start + 1;
   const negated = chars[index] === "!" || chars[index] === "^";
   if (negated) index += 1;
@@ -129,14 +127,18 @@ function parseLine(rawLine: string): Pattern | undefined {
       prefix += token.char;
     }
   }
-  return { tokens, fast, prefix, negated, folderOnly };
+  // After the leading `folders`, no token of a slash-free rule can consume `/`, so it can only
+  // match the last segment.
+  const basenameOnly =
+    !anchored && !line.includes("/") && !tokens.some((token) => token.type === "any");
+  return { tokens, fast, prefix, negated, folderOnly, basenameOnly };
 }
 
 /**
  * States are token positions. A `folders` token that has consumed part of a segment is `~position`
  * instead: it may only finish after the next `/`, so an inner globstar never matches `xbar` as `bar`.
  */
-function matches(tokens: ReadonlyArray<Token>, path: ReadonlyArray<string>): boolean {
+function matches(tokens: ReadonlyArray<Token>, path: string): boolean {
   let states = new Set<number>();
   const add = (set: Set<number>, position: number) => {
     // Wildcards also match nothing, so reaching one reaches the token after it.
@@ -195,14 +197,20 @@ export function parseIgnoreFile(contents: string): IgnoreFile {
   const patterns = contents.split("\n").flatMap((line) => parseLine(line) ?? []);
   return {
     decide: (relativePath, isFolder) => {
-      let path: ReadonlyArray<string> | undefined;
+      let path: string | undefined;
+      let basename: string | undefined;
       for (let index = patterns.length - 1; index >= 0; index -= 1) {
         const pattern = patterns[index]!;
         if (pattern.folderOnly && !isFolder) continue;
         if (pattern.prefix && !relativePath.startsWith(pattern.prefix)) continue;
         const matched = pattern.fast
           ? pattern.fast(relativePath)
-          : matches(pattern.tokens, (path ??= globBytes(relativePath)));
+          : matches(
+              pattern.tokens,
+              pattern.basenameOnly
+                ? (basename ??= globBytes(relativePath.slice(relativePath.lastIndexOf("/") + 1)))
+                : (path ??= globBytes(relativePath)),
+            );
         if (matched) return pattern.negated ? "included" : "ignored";
       }
       return undefined;
