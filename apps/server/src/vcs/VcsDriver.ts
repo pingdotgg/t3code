@@ -125,6 +125,17 @@ export interface VcsCheckpointOps {
    * False, copying nothing, when a file, HEAD or a submodule changed, or when that cannot be told
    * without a capture.
    */
+  /**
+   * Read-only check that `checkpointRef`'s commit already holds the folder's current state,
+   * without writing a new Git ref. Returns false when the folder changed, has submodules, or
+   * cannot be verified without a capture.
+   */
+  readonly isCheckpointRefUnchanged: (input: {
+    readonly cwd: string;
+    readonly checkpointRef: CheckpointRef;
+    /** Folders below `cwd` left out, as in a capture. */
+    readonly excludePaths?: ReadonlyArray<string>;
+  }) => Effect.Effect<boolean, VcsError>;
   readonly copyCheckpointRefIfUnchanged: (
     input: Omit<VcsListAuthoredPathsInput, "range"> & {
       /** Folders below `cwd` left out, as in a capture. */

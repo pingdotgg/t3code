@@ -523,3 +523,96 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
     }).pipe(Effect.provide(layerTest));
   }),
 );
+
+it.effect(
+  "reuses a dirty repository ref across untouched turns and copies lazily when changed",
+  () =>
+    Effect.gen(function* () {
+      const repository = makeCheckpointScope(
+        ThreadId.make("thread:dirty-reuse"),
+        CheckpointScopeId.make("scope:dirty-reuse:repo"),
+        NOW,
+        {
+          kind: "manual",
+          cwd: "/workspace/repo",
+          label: "repo",
+          repositoryPath: "/workspace/repo",
+        },
+      );
+      const untouched = yield* Ref.make(true);
+      const existingRefs = yield* Ref.make(new Set<string>(["/0"]));
+      const calls = yield* Ref.make<ReadonlyArray<string>>([]);
+      const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
+      const ordinal = (checkpointRef: string) =>
+        checkpointRef.slice(checkpointRef.lastIndexOf("/"));
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            layerNoTrackedFolders,
+            checkpointStoreTestLayer({
+              isGitRepository: () => Effect.succeed(true),
+              resolveCleanHead: () => Effect.succeed(null),
+              hasCheckpointRef: ({ checkpointRef }) =>
+                Ref.get(existingRefs).pipe(Effect.map((refs) => refs.has(ordinal(checkpointRef)))),
+              isCheckpointRefUnchanged: ({ checkpointRef, excludePaths }) =>
+                record(`check ${ordinal(checkpointRef)} without ${excludePaths?.join()}`).pipe(
+                  Effect.andThen(Ref.get(untouched)),
+                ),
+              copyCheckpointRef: ({ fromCheckpointRef, toCheckpointRef }) =>
+                record(
+                  `materialize ${ordinal(fromCheckpointRef)} to ${ordinal(toCheckpointRef)}`,
+                ).pipe(
+                  Effect.andThen(
+                    Ref.update(
+                      existingRefs,
+                      (refs) => new Set([...refs, ordinal(toCheckpointRef)]),
+                    ),
+                  ),
+                  Effect.as(true),
+                ),
+              captureCheckpoint: ({ checkpointRef }) =>
+                record(`snapshot ${ordinal(checkpointRef)}`).pipe(
+                  Effect.andThen(
+                    Ref.update(existingRefs, (refs) => new Set([...refs, ordinal(checkpointRef)])),
+                  ),
+                  Effect.as(null),
+                ),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const captureTurn = (ordinalWithinScope: number) =>
+          checkpoints.captureRepository({
+            scope: repository,
+            runId: repository.runId!,
+            nodeId: repository.nodeId!,
+            ordinalWithinScope,
+            capturedAt: repository.createdAt,
+            baselineCapturedAt: repository.createdAt,
+            baselineRecorded: true,
+            excludePaths: ["nested"],
+          });
+
+        assert.isTrue(Option.isNone(yield* captureTurn(1)));
+        assert.isTrue(Option.isNone(yield* captureTurn(2)));
+        assert.deepEqual(yield* Ref.get(calls), [
+          "check /0 without nested",
+          "check /0 without nested",
+        ]);
+
+        // Once turn 3 modifies the folder, the baseline /2 is lazily copied from /0 before snapshotting /3.
+        yield* Ref.set(untouched, false);
+        yield* captureTurn(3);
+        assert.deepEqual((yield* Ref.get(calls)).slice(2), [
+          "check /0 without nested",
+          "materialize /0 to /2",
+          "snapshot /3",
+        ]);
+      }).pipe(Effect.provide(layerTest));
+    }),
+);

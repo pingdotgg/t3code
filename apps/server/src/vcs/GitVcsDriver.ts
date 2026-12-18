@@ -2536,6 +2536,61 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
     }),
 
+    isCheckpointRefUnchanged: Effect.fn("GitVcsDriver.checkpoints.isCheckpointRefUnchanged")(
+      function* (input) {
+        const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+        const from = input.checkpointRef;
+        const resolved = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            "--show-toplevel",
+            "--show-prefix",
+            `${from}^{commit}`,
+            `${from}^{tree}`,
+            `${from}^1`,
+          ],
+          allowNonZeroExit: true,
+        });
+        const lines = resolved.stdout.split("\n");
+        if (resolved.exitCode !== 0 || lines.length !== 7) return false;
+        const [gitCommonDir = "", topLevel = "", prefix = "", _commit = "", tree = "", head = ""] =
+          lines;
+        if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
+        const hasSubmodules = yield* fileSystem
+          .exists(path.join(topLevel, ".gitmodules"))
+          .pipe(Effect.orElseSucceed(() => true));
+        if (hasSubmodules && (yield* listSubmodules(input.cwd)).length > 0) return false;
+        return yield* captureIndexes.unchanged({
+          location: captureIndexes.locate({
+            gitCommonDir,
+            checkpointRef: from,
+            cwd: input.cwd,
+          }),
+          fingerprint: Effect.gen(function* () {
+            const config = yield* readCaptureConfig(input.cwd);
+            return yield* captureIndexes.fingerprint({
+              cwd: input.cwd,
+              config: `${config.exitCode}\0${config.stdout}`,
+              gitCommonDir,
+              topLevel,
+              prefix,
+              hostEnv: yield* HostProcess.Environment,
+            });
+          }),
+          topLevel,
+          prefix,
+          excludePaths: input.excludePaths ?? [],
+          head,
+          tree,
+          indexConfig,
+        });
+      },
+    ),
+
     copyCheckpointRefIfUnchanged: Effect.fn(
       "GitVcsDriver.checkpoints.copyCheckpointRefIfUnchanged",
     )(function* (input) {

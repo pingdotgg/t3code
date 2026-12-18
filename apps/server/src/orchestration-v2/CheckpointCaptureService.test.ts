@@ -1160,4 +1160,39 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       }),
     ),
   );
+
+  it.effect("does not rewrite git refs for an untouched dirty tracked repository", () =>
+    withTrackedRepositories("capture-dirty-subrepo-no-ref-copy", (thread) =>
+      Effect.gen(function* () {
+        const { root } = thread;
+        const repoPath = `${root}/sub`;
+        yield* thread.initRepository(repoPath);
+        yield* Ref.set(thread.folders, [{ name: "sub", path: repoPath, isGitRepository: true }]);
+
+        // Turn 1 leaves uncommitted changes in `sub`.
+        yield* thread.turn(1, thread.write(`${repoPath}/README.md`, "# dirty\n"));
+        yield* thread.takeGitCommands;
+
+        // Turn 2 leaves `sub` untouched: must not run update-ref on `sub`.
+        yield* thread.turn(2, Effect.void);
+        const turn2Subcommands = (yield* thread.takeGitCommands).map(gitSubcommand);
+        assert.notInclude(turn2Subcommands, "update-ref");
+
+        // Turn 3 modifies `sub` again: must materialize baseline and capture the diff.
+        const turn3Recorded = yield* thread.turn(
+          3,
+          thread.write(`${repoPath}/README.md`, "# changed\n"),
+        );
+        assert.deepEqual(
+          turn3Recorded
+            .filter(
+              (entry) =>
+                entry.type === "checkpoint" && entry.label === "sub" && entry.ordinal === 3,
+            )
+            .map((entry) => entry.files),
+          [["README.md"]],
+        );
+      }),
+    ),
+  );
 });
