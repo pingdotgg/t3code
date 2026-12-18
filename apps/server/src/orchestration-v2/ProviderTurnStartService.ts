@@ -483,6 +483,7 @@ export const layer: Layer.Layer<
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const fileSystem = yield* FileSystem.FileSystem;
+    const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
     const path = yield* Path.Path;
     const projects = yield* ProjectStore.ProjectStoreV2;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
@@ -3574,16 +3575,25 @@ export const layer: Layer.Layer<
             ),
             Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
           );
+          const resolvedCwd = cwd === undefined ? undefined : path.resolve(cwd);
+          const sharedCheckoutRoot =
+            resolvedCwd !== undefined && thread.worktreePath === null
+              ? yield* gitWorkflow.repositoryRoot(resolvedCwd).pipe(
+                  Effect.orElseSucceed(() => null),
+                  Effect.flatMap((root) => {
+                    const target = root ?? resolvedCwd;
+                    return fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+                  }),
+                )
+              : undefined;
           const withLease =
-            cwd === undefined
+            resolvedCwd === undefined
               ? startSettled
               : withTurnStartReservation(
                   fileSystem,
                   path,
-                  path.resolve(cwd),
-                  thread.worktreePath === null
-                    ? startSettled
-                    : withTurnStartLease(path.resolve(thread.worktreePath), startSettled),
+                  resolvedCwd,
+                  withTurnStartLease(sharedCheckoutRoot ?? resolvedCwd, startSettled),
                 );
           // Keep the checkout's queue position across setup, without holding the git lease.
           let providerTurn = yield* withLease;
