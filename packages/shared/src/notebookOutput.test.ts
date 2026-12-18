@@ -6,6 +6,10 @@ it.each([
   ["Processing…\r\u001b[2KDone", "Done"],
   ["12 failed | done\rOK\u001b[7X!", "OK!       | done"],
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
+  [
+    "Before\nInstalling dependencies with npm\r\u001b[JInstalled\nInstalling tools\rReady\u009b0\0J\nAfter\n",
+    "Before\nInstalled\nReady\nAfter\n",
+  ],
   ["Result: FAIL\u001b[9`PASS", "Result: PASS"],
   ["Status: FAIL\r\u001b[8aPASS", "Status: PASS"],
   ["FAIL\rPAS\u001b[1b", "PASS"],
