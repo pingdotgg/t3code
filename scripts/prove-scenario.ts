@@ -94,7 +94,7 @@ export function readSide(
   const files = (kind: string) =>
     (attempt.artifacts ?? []).flatMap((artifact) =>
       artifact.kind === kind && artifact.path !== undefined
-        ? [`${resultsDir}/${artifact.path}`]
+        ? [`${resultsDir}/${artifact.path.replaceAll("\\", "/")}`]
         : [],
     );
   const error = attempt.error;
@@ -325,7 +325,7 @@ const prove = Effect.fn("prove")(function* (input: {
   const proof = buildProof(
     base,
     head,
-    (capture) => links.get(capture) ?? path.relative(proveDir, capture),
+    (capture) => links.get(capture) ?? path.relative(proveDir, capture).split(path.sep).join("/"),
   );
   const json = yield* encodeProof(proof);
   yield* fs.writeFileString(path.join(proveDir, "proof.md"), proof.markdown);
