@@ -3,16 +3,18 @@ import {
   resolveSideThreadOpenTarget,
   type SideThreadOpenIntent,
 } from "@t3tools/client-runtime/side-thread";
-import type {
-  OrchestrationV2ThreadShell,
-  ScopedThreadRef,
-  SideThreadOpenTarget,
+import {
+  isBotThreadId,
+  type OrchestrationV2ThreadShell,
+  type ScopedThreadRef,
+  type SideThreadOpenTarget,
 } from "@t3tools/contracts";
 
 import type { ToolCallDiffTarget } from "../diffPanelStore";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import type { useNavigate } from "@tanstack/react-router";
 
+import { closeBotPane, isBotPaneOpen } from "../botPane";
 import { getClientSettings } from "../hooks/useSettings";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
 import { isElementOfAnyWindow } from "./ownerWindow";
@@ -57,22 +59,24 @@ export function resolveThreadOpenRoute(
   return parentRef;
 }
 
+/** Whether `panelRef` has a mounted right panel that can show another conversation as a tab. */
+function hasThreadPanel(panelRef: ScopedThreadRef | null): panelRef is ScopedThreadRef {
+  if (panelRef === null) return false;
+  const host = rightPanelHostRef(panelRef);
+  return !isThreadPoppedOut(host) && !(isBotPaneOpen() && isBotThreadId(host.threadId));
+}
+
 /**
  * Whether `panelRef`'s right panel can show `threadRef` as a tab: a thread of the same environment
- * that is not the one the panel belongs to. A thread pop-out shows one conversation, so its panel
- * takes none.
+ * that is not the one the panel belongs to. A thread pop-out and the bot pane show no such tab.
  */
 function canOpenThreadInPanel(
   threadRef: ScopedThreadRef,
   panelRef: ScopedThreadRef | null,
 ): panelRef is ScopedThreadRef {
-  if (panelRef === null) return false;
+  if (!hasThreadPanel(panelRef)) return false;
   const host = rightPanelHostRef(panelRef);
-  return (
-    host.environmentId === threadRef.environmentId &&
-    host.threadId !== threadRef.threadId &&
-    !isThreadPoppedOut(host)
-  );
+  return host.environmentId === threadRef.environmentId && host.threadId !== threadRef.threadId;
 }
 
 /**
@@ -94,6 +98,8 @@ export function openSideThread(input: {
   if (target === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openThread(panelRef, threadRef.threadId);
   } else {
+    // Closing here also reveals a thread that is already open behind the bot pane.
+    if (isBotPaneOpen()) closeBotPane();
     input.navigate(threadRef);
   }
   return target;
@@ -113,12 +119,13 @@ export function openLinkedThreadRead(input: {
   const place = resolveSideThreadOpenTarget({
     preference: getClientSettings().sideThreadOpenTarget,
     intent: input.intent,
-    panelAvailable: panelRef !== null && !isThreadPoppedOut(rightPanelHostRef(panelRef)),
+    panelAvailable: hasThreadPanel(panelRef),
   });
   if (place === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openLinkedThread(panelRef, target);
     return;
   }
+  if (isBotPaneOpen()) closeBotPane();
   void input.navigate({
     to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
     params: linkedThreadRouteParams(target),

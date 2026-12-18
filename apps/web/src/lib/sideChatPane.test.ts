@@ -1,10 +1,11 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { botThreadId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
 
+import { useBotPaneStore } from "../botPane";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadRightPanelState } from "../rightPanelStore";
-import { openSideThread, resolveThreadOpenRoute } from "./sideChatPane";
+import { openLinkedThreadRead, openSideThread, resolveThreadOpenRoute } from "./sideChatPane";
 
 const environmentId = EnvironmentId.make("environment:test");
 const mainRef = scopeThreadRef(environmentId, ThreadId.make("main"));
@@ -54,4 +55,55 @@ it("opens a side thread beside the thread the click was in, or in its place", ()
   expect(open({ threadRef: sideChatRef, panelRef: null, intent: "panel" })).toBe("main");
   expect(navigated).toEqual([sideChatRef, mainRef, elsewhere, sideChatRef]);
   expect(surfaces()).toHaveLength(1);
+});
+
+it("opens subagents and linked threads in the main view and closes the bot pane when it is open", () => {
+  useRightPanelStore.setState(useRightPanelStore.getInitialState());
+  useBotPaneStore.setState({ open: true, creation: null });
+  const botRef = scopeThreadRef(environmentId, botThreadId(environmentId));
+  const navigated: unknown[] = [];
+  const botSurfaces = () =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, botRef).surfaces;
+
+  expect(
+    openSideThread({
+      threadRef: sideChatRef,
+      panelRef: botRef,
+      intent: "primary",
+      navigate: (ref) => void navigated.push(ref),
+    }),
+  ).toBe("main");
+  expect(useBotPaneStore.getState().open).toBe(false);
+  expect(navigated).toEqual([sideChatRef]);
+  expect(botSurfaces()).toEqual([]);
+
+  useBotPaneStore.setState({ open: true, creation: null });
+  const linkedNavigate = vi.fn();
+  const linkedTarget = {
+    viaEnvironmentId: environmentId,
+    environmentId: EnvironmentId.make("environment:linked"),
+    threadId: ThreadId.make("linked-thread"),
+    label: "Remote",
+    title: "Remote task",
+  };
+  openLinkedThreadRead({
+    panelRef: botRef,
+    target: linkedTarget,
+    intent: "primary",
+    navigate: linkedNavigate as never,
+  });
+  expect(useBotPaneStore.getState().open).toBe(false);
+  expect(linkedNavigate).toHaveBeenCalledOnce();
+  expect(botSurfaces()).toEqual([]);
+
+  // Once the bot pane is closed, the full bot page mounts a right panel and hosts tabs normally.
+  expect(
+    openSideThread({
+      threadRef: sideChatRef,
+      panelRef: botRef,
+      intent: "primary",
+      navigate: (ref) => void navigated.push(ref),
+    }),
+  ).toBe("panel");
+  expect(botSurfaces().map((surface) => surface.id)).toEqual(["thread:side-chat"]);
 });
