@@ -54,6 +54,7 @@ export function desktopViteClient(code: string, target: URL) {
       while (!willUnload) {
         try {
           const probe = await fetch(${JSON.stringify(target.pathname)});
+          await probe.body?.cancel();
           if (probe.ok && !willUnload) return await wsTransport.connect(handlers);
         } catch {}
         await new Promise(resolve => setTimeout(resolve, 1000));
@@ -65,7 +66,7 @@ export function desktopViteClient(code: string, target: URL) {
     .replace(socket, `let firstConnect = true; ${socket}`)
     .replace(open, open + retry)
     .replace("onDisconnection();", "clearInterval(pingIntervalId); onDisconnection();")
-    .replace(reload, `await waitForSuccessfulPing(url.href); await ${connect};`);
+    .replace(reload, `await ${connect};`);
 }
 
 export function frontendProof(
