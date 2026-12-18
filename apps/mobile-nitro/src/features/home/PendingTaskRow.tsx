@@ -11,6 +11,7 @@ import { clearDraftAttachments } from "../../state/composerAttachments.ts";
 import { clearComposerDraft, forgetNewChatTarget } from "../../state/composerDrafts.ts";
 import { newChatDraftAtom, type PendingTask } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { clearReviewComments } from "../../state/reviewComments.ts";
 import { holdQueuedChat, removeQueuedChat, retryQueuedChat } from "../../state/threadOutbox.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
@@ -38,6 +39,7 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
     clearComposerDraft(task.draftKey);
     forgetNewChatTarget(task.draftKey);
     clearDraftAttachments(task.draftKey, task.environmentId);
+    clearReviewComments({ environmentId: task.environmentId, threadId: task.draft.threadId });
     return true;
   }
   const release = holdQueuedChat(task.messageId);
