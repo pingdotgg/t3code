@@ -507,6 +507,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           withSpawner,
         );
         expect(methods).toEqual(["initialize", "config/read"]);
+        expect(initial.installed).toBe(false);
         for (const snapshot of [initial, status]) {
           expect(snapshot.models).toMatchObject([
             { slug: "local", name: "devstral-custom", isDefault: true },
@@ -1629,6 +1630,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         id: first.id,
         nodeId: input(1).rootNodeId,
         runAttemptId: input(1).attemptId,
+        model: "mistral-large",
         status: "interrupted",
       });
       expect((yield* takeEvent("provider_thread.updated")).providerThread.status).toBe("idle");

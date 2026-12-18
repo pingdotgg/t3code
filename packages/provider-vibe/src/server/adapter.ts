@@ -154,6 +154,7 @@ interface RunIdentity {
   readonly rootNodeId: NodeId;
   readonly ordinal: number;
   readonly providerTurnOrdinal: number;
+  readonly model: string;
 }
 
 const isTurnTerminalNotification = (method: string) =>
@@ -666,6 +667,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
             ordinal = Math.max(ordinal, assigned + 1);
         }
         state.turnOrdinals.set(nativeTurnId, ordinal);
+        const model = run?.model ?? persistedTurn?.model;
         const providerTurn: OrchestrationV2ProviderTurn = {
           id: providerTurnId,
           providerThreadId: state.thread.id,
@@ -680,6 +682,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
           status: "running",
           startedAt,
           completedAt: null,
+          ...(model ? { model } : {}),
         };
         state.activeTurn = {
           providerTurn,
@@ -1803,6 +1806,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         rootNodeId: turnInput.rootNodeId,
         ordinal: turnInput.runOrdinal,
         providerTurnOrdinal: turnInput.providerTurnOrdinal,
+        model: modelAlias,
       } satisfies RunIdentity;
       state.startingRun = startingRun;
       const startingConnection = connection;

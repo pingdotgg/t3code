@@ -156,21 +156,15 @@ export const buildInitialVibeProviderSnapshot = Effect.fn(
     enabled: settings.enabled,
     checkedAt,
     models,
-    probe: settings.enabled
-      ? {
-          installed: true,
-          version: null,
-          status: "warning",
-          auth: { status: "unknown" },
-          message: "Checking Mistral Vibe availability...",
-        }
-      : {
-          installed: false,
-          version: null,
-          status: "warning",
-          auth: { status: "unknown" },
-          message: "Vibe is disabled in T3 Code settings.",
-        },
+    probe: {
+      installed: false,
+      version: null,
+      status: "warning",
+      auth: { status: "unknown" },
+      message: settings.enabled
+        ? "Checking Mistral Vibe availability..."
+        : "Vibe is disabled in T3 Code settings.",
+    },
   });
 });
 
