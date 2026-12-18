@@ -21,7 +21,10 @@ export function createTerminalOutputWriter(
         const output = pending;
         pending = null;
         const update = readTerminalOutputUpdate(output, cursor);
-        if (update.type === "none") continue;
+        if (update.type === "none") {
+          cursor = update.cursor;
+          continue;
+        }
         try {
           await writeOutput(update.data, update.type === "reset");
         } catch (error) {
