@@ -12094,8 +12094,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ELSE 0 END
     `;
 
-    const PENDING_PROVIDER_THREAD_IN_FILTER_LIMIT = 64;
-
     const selectShellProviderThreadRows = (threadIds?: ReadonlyArray<ThreadId>) =>
       threadIds === undefined
         ? sql<PayloadRow & { readonly thread_id: string }>`
@@ -12109,34 +12107,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
           `;
 
-    // For callers that only derive pendingBackgroundTasks (not providerInstanceHistory or goal),
-    // read via migration 098's partial index. Above the IN-list threshold, scan the sparse index
-    // once and filter in memory instead of probing every requested thread ID.
-    const selectShellPendingProviderThreadRows = (threadIds: ReadonlyArray<ThreadId>) => {
-      if (threadIds.length === 0) return Effect.succeed([]);
-      if (threadIds.length <= PENDING_PROVIDER_THREAD_IN_FILTER_LIMIT) {
-        return sql<PayloadRow & { readonly thread_id: string }>`
-          SELECT provider_thread.thread_id, provider_thread.payload_json
-          FROM orchestration_v2_projection_provider_threads provider_thread
-            INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
-          WHERE ${providerThreadHasPendingTasksSql}
-            AND provider_thread.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
-        `;
-      }
-      return sql<PayloadRow & { readonly thread_id: string }>`
+    // Only for callers that consume pendingBackgroundTasks, not providerInstanceHistory or goal.
+    const selectShellPendingProviderThreadRows = (threadIds: ReadonlyArray<ThreadId>) =>
+      sql<PayloadRow & { readonly thread_id: string }>`
         SELECT provider_thread.thread_id, provider_thread.payload_json
         FROM orchestration_v2_projection_provider_threads provider_thread
           INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
         WHERE ${providerThreadHasPendingTasksSql}
-          AND provider_thread.thread_id IS NOT NULL
-      `.pipe(
-        Effect.map((rows) => {
-          if (rows.length === 0) return rows;
-          const allowed = new Set<string>(threadIds);
-          return rows.filter((row) => allowed.has(row.thread_id));
-        }),
-      );
-    };
+          AND provider_thread.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
+      `;
 
     const selectShellPendingTurnItemRows = (
       threadIds?: ReadonlyArray<ThreadId>,
