@@ -109,7 +109,6 @@ export const makeCodexByokCatalog = Effect.fn("CodexByokCatalog.make")(function*
     const previous: typeof Catalog.Type =
       text === undefined ? { models: [] } : yield* decodeCatalog(text);
     if (customModels.length === 0 && previous.t3GeneratedModels === undefined) return undefined;
-    const useBundledModels = text === undefined || previous.t3UsesBundledModels === true;
     const previouslyGenerated = new Set(previous.t3GeneratedModels);
     const models = new Map(
       previous.models
@@ -119,32 +118,25 @@ export const makeCodexByokCatalog = Effect.fn("CodexByokCatalog.make")(function*
     const generated = new Set(
       customModels.filter(({ slug }) => !models.has(slug)).map(({ slug }) => slug),
     );
-    const bundled =
-      generated.size === 0 && !useBundledModels
-        ? []
-        : (yield* spawner
-            .string(
-              ChildProcess.make(executable || "codex", ["debug", "models", "--bundled"], {
-                env: environment,
-                extendEnv: false,
-              }),
-            )
-            .pipe(Effect.timeout("5 seconds"), Effect.flatMap(decodeCatalog))).models;
-    const bundledBySlug = new Map(bundled.map((model) => [model.slug, model]));
+    const { models: bundled } = yield* spawner
+      .string(
+        ChildProcess.make(executable || "codex", ["debug", "models", "--bundled"], {
+          env: environment,
+          extendEnv: false,
+        }),
+      )
+      .pipe(Effect.timeout("5 seconds"), Effect.flatMap(decodeCatalog));
     const fallbackInstructions = bundled.find(
       (model) => model.supported_in_api === true && typeof model.base_instructions === "string",
     )?.base_instructions;
-    if (useBundledModels) {
-      for (const model of bundled) {
-        if (models.has(model.slug)) continue;
-        models.set(model.slug, model);
-        generated.add(model.slug);
-      }
+    for (const model of bundled) {
+      if (models.has(model.slug)) continue;
+      models.set(model.slug, model);
+      generated.add(model.slug);
     }
     for (const custom of customModels) {
       const base =
         models.get(custom.slug) ??
-        bundledBySlug.get(custom.slug) ??
         (typeof fallbackInstructions === "string"
           ? fallbackModel(custom.slug, fallbackInstructions)
           : undefined);
@@ -157,7 +149,7 @@ export const makeCodexByokCatalog = Effect.fn("CodexByokCatalog.make")(function*
       ...previous,
       models: [...models.values()],
       t3GeneratedModels: [...generated],
-      ...(useBundledModels && { t3UsesBundledModels: true }),
+      t3UsesBundledModels: true,
     });
     if (text !== contents) {
       yield* writeFileStringAtomically({ filePath, contents });

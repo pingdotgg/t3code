@@ -429,6 +429,7 @@ const cleanupFixture = (
     const worktreeListCalls: Array<string> = [];
     const worktreeListMatchPaths: Array<((path: string) => boolean) | undefined> = [];
     let snapshotReads = 0;
+    let worktreePathReads = 0;
     let onSnapshotRead: Effect.Effect<void> = Effect.void;
     let terminalListener: ((event: TerminalMetadataStreamEvent) => Effect.Effect<void>) | undefined;
     let terminals: TerminalSummary[] = [];
@@ -597,15 +598,16 @@ const cleanupFixture = (
             };
           }),
         getThreadWorktreePaths: (input?: { includeArchived?: boolean }) =>
-          Effect.sync(() =>
-            threads.flatMap((thread) =>
+          Effect.sync(() => {
+            worktreePathReads++;
+            return threads.flatMap((thread) =>
               thread.deletedAt === null &&
               (input?.includeArchived === true || thread.archivedAt === null) &&
               thread.worktreePath !== null
                 ? [{ threadId: thread.id, worktreePath: thread.worktreePath }]
                 : [],
-            ),
-          ),
+            );
+          }),
         getThreadShell: (threadId: ThreadId) =>
           Effect.sync(() => threads.find((thread) => thread.id === threadId) ?? null),
         findThread: (threadId: ThreadId) =>
@@ -964,6 +966,7 @@ const cleanupFixture = (
       fullStatusCalls: () => fullStatusCalls,
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
+      worktreePathReads: () => worktreePathReads,
       setOnSnapshotRead: (hook: Effect.Effect<void>) => {
         onSnapshotRead = hook;
       },
@@ -2345,6 +2348,7 @@ describe("merged local branch cleanup", () => {
           const mergedReport = yield* fixture.service.runNow;
           expect(mergedReport.counts.failed).toBe(0);
           expect(fixture.snapshotReads()).toBe(1);
+          expect(fixture.worktreePathReads()).toBe(0);
           expect(
             (yield* fixture.command(fixture.repo, ["branch", "--list", "feature"])).stdout,
           ).toContain("feature");
@@ -4590,6 +4594,24 @@ describe("subagent worktree ownership", () => {
                         ? "Thread has no branch"
                         : "Not settled",
       });
+    }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
+  it.effect("counts nested thread bindings but excludes sibling paths with the same prefix", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture({ ...disabledCleanup, worktreeSettledAfterDays: 8 });
+      fixture.setThreads([
+        shell({ branch: "feature", settledAt: at(-20 * DAY_MS), worktreePath: fixture.worktree }),
+        ...["/src/lib", "/src/lib", "-other"].map((suffix, index) =>
+          shell({ id: ThreadId.make(`other-${index}`), worktreePath: fixture.worktree + suffix }),
+        ),
+      ]);
+      const report = yield* fixture.service.runNow;
+      expect(report.entries).toContainEqual(
+        expect.objectContaining({ path: fixture.worktree, reason: "Shared by 3 threads" }),
+      );
+      expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
     }).pipe(Effect.provide(cleanupTestLayer)),
   );
 

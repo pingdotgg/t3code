@@ -1,7 +1,10 @@
 import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Hash from "effect/Hash";
 import { dual } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -123,6 +126,26 @@ const isTransientQueryTransportError = (error: unknown): boolean => {
   return reason.status === undefined;
 };
 
+type Send = Parameters<GraphQLMiddleware.Implementation["execute"]>[0]["next"];
+
+class PendingQuery {
+  readonly key: string;
+  readonly send: ReturnType<Send>;
+
+  constructor(key: string, send: ReturnType<Send>) {
+    this.key = key;
+    this.send = send;
+  }
+
+  [Equal.symbol](other: unknown): boolean {
+    return other instanceof PendingQuery && this.key === other.key;
+  }
+
+  [Hash.symbol](): number {
+    return Hash.string(this.key);
+  }
+}
+
 /** Share REST's credentials/slots/quota/pause; leave non-rate-limit errors to each lookup. */
 export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
   GitHubGraphQlAuth,
@@ -132,6 +155,11 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
     GitHubGraphQlAuth,
     Effect.gen(function* () {
       const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+      const pending = yield* Cache.make({
+        lookup: (query: PendingQuery) => query.send,
+        capacity: Infinity,
+        timeToLive: Duration.zero,
+      });
       return GitHubGraphQlAuth.of({
         execute: Effect.fn("GitHubGraphQlAuth.execute")(function* ({ request, next }) {
           const target = yield* GitHubGraphQlTarget;
@@ -156,7 +184,7 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
               resource: "graphql",
               allowReserve: target.allowReserve ?? (yield* SourceControlRateLimit.Interactive),
             },
-            (headers, held) => {
+            (headers, held, fingerprint) => {
               const send = () =>
                 next({ ...request, query, headers: Headers.setAll(request.headers, headers) });
               const sent =
@@ -169,7 +197,30 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                       }),
                     )
                   : send();
-              return sent.pipe(
+              const answerEffect =
+                request.kind === "query" &&
+                Object.keys(request.headers).length === 0 &&
+                request.urlParams.params.length === 0
+                  ? Effect.flatMap(SourceControlRateLimit.CredentialScope, (scope) =>
+                      Cache.get(
+                        pending,
+                        new PendingQuery(
+                          JSON.stringify([
+                            host,
+                            fingerprint,
+                            scope,
+                            target.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+                            query,
+                            request.operationName,
+                            request.variables,
+                            request.extensions,
+                          ]),
+                          sent,
+                        ),
+                      ),
+                    )
+                  : sent;
+              return answerEffect.pipe(
                 Effect.tap(({ data }) => {
                   if (request.kind !== "query" || !hasQueryCost(data)) return Effect.void;
                   cost += data.rateLimit.cost;

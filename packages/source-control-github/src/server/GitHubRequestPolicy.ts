@@ -266,6 +266,7 @@ export class GitHubRequestPolicy extends Context.Service<
       send: (
         headers: Readonly<Record<string, string>>,
         held: GitHubCredentialOrigin,
+        fingerprint: string,
       ) => Effect.Effect<GitHubAnswer<A>, E, R>,
     ) => Effect.Effect<A, E | GitHubApiError, R>;
     /**
@@ -409,6 +410,7 @@ export const make = Effect.gen(function* () {
     send: (
       headers: Readonly<Record<string, string>>,
       held: GitHubCredentialOrigin,
+      fingerprint: string,
     ) => Effect.Effect<GitHubAnswer<A>, E, R>,
   ) {
     const host = GitHubCredentials.normalizeGitHubHost(input.host);
@@ -494,6 +496,7 @@ export const make = Effect.gen(function* () {
             const answer = yield* send(
               { ...REQUEST_HEADERS, authorization: `Bearer ${Redacted.value(held.token)}` },
               originOf(held),
+              held.fingerprint,
             ).pipe(
               Effect.timeoutOrElse({
                 duration: input.timeout ?? DEFAULT_TIMEOUT,

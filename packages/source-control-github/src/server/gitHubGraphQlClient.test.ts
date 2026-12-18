@@ -16,6 +16,8 @@ import { GraphQLClient, GraphQLResolver } from "effect/graphql";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import * as GitHubRest from "./GitHubRest.ts";
+import { PinnedGitHubCredential } from "./GitHubRequestPolicy.ts";
+import { PullRequestMutationsGraphQLGroup } from "./pullRequestMutations.graphql.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
@@ -111,6 +113,75 @@ const exhausted = (resource: string) => ({
 });
 
 describe("GitHubGraphQlAuth", () => {
+  it.effect("shares only overlapping reads under the same credential and releases failures", () => {
+    let failing = true;
+    const { layer, requests } = harness(() =>
+      Effect.delay(
+        Effect.sync(() =>
+          failing
+            ? json({}, { status: 500 })
+            : json({ data: { repository: { pullRequest: stats } } }),
+        ),
+        "1 second",
+      ),
+    );
+    return Effect.gen(function* () {
+      const client = yield* GraphQLClient.make(
+        PullRequestBatchesGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
+      ).pipe(Effect.provide(GitHubGraphQlClient.layer));
+      const read = (account: string) =>
+        client.PullRequestStats({ owner: "acme", name: "web", number: 7 }).pipe(
+          GitHubGraphQlClient.call({ host: "github.com", operation: "stats" }),
+          Effect.provideService(PinnedGitHubCredential, {
+            host: "github.com",
+            token: Redacted.make(account),
+            credentialFingerprint: account,
+          }),
+          Effect.provideService(SourceControlRateLimit.CredentialScope, "shared"),
+        );
+      const reads = yield* Effect.forEach(
+        ["one", "one", "two"],
+        (account) => Effect.flip(read(account)),
+        {
+          concurrency: "unbounded",
+        },
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(reads);
+      expect(requests.map((request) => request.headers["authorization"]).toSorted()).toEqual([
+        "Bearer one",
+        "Bearer two",
+      ]);
+      failing = false;
+      const retry = yield* read("one").pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(retry)).toEqual({ repository: { pullRequest: stats } });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("sends identical concurrent mutations independently", () => {
+    const { layer, requests } = harness(() =>
+      Effect.delay(
+        Effect.sync(() => json({ data: { addReaction: { reaction: { content: "HEART" } } } })),
+        "1 second",
+      ),
+    );
+    return Effect.gen(function* () {
+      const client = yield* GraphQLClient.make(
+        PullRequestMutationsGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
+      ).pipe(Effect.provide(GitHubGraphQlClient.layer));
+      const write = client
+        .AddReaction({ subjectId: "issue", content: "HEART" })
+        .pipe(GitHubGraphQlClient.call({ host: "github.com", operation: "react" }));
+      const writes = yield* Effect.all([write, write], { concurrency: "unbounded" }).pipe(
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(writes);
+      expect(requests).toHaveLength(2);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("asks again with the user's own credential when the app token gets NOT_FOUND", () => {
     const { layer, requests } = harness(
       (request) =>

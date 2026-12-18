@@ -2690,10 +2690,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       remoteName,
     ];
     const objectsPath = path.join(gitCommonDir, "objects");
-    const fetchOptions = {
-      fallbackErrorDetail: "Background Git fetch exited with a non-zero status.",
-      timeoutMs: Duration.toMillis(STATUS_UPSTREAM_FETCH_TIMEOUT),
-    };
+    const runStatusFetch = (operation: string, args: readonly string[], env: NodeJS.ProcessEnv) =>
+      executeGitWithStableDiagnostics(operation, fetchCwd, args, {
+        env,
+        allowNonZeroExit: true,
+        timeoutMs: Duration.toMillis(STATUS_UPSTREAM_FETCH_TIMEOUT),
+      }).pipe(
+        Effect.flatMap((result) => {
+          if (result.exitCode === 0) return Effect.succeed(result);
+          const reason = classifyGitFailure(result.stderr);
+          const error = new GitCommandError({
+            operation,
+            command: "git fetch",
+            cwd: fetchCwd,
+            ...(reason === null ? {} : { reason }),
+            detail: fetchFailureDetail(result.stderr) ?? gitFailureDetail(reason),
+            ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+            stdoutLength: result.stdout.length,
+            stderrLength: result.stderr.length,
+          });
+          return Effect.fail({
+            _tag: "StatusFetchFailure" as const,
+            error,
+            retryReason: fetchRetryReason(result.stderr),
+          });
+        }),
+      );
     // A failed or killed fetch leaves its partial `tmp_pack_*` behind, and nothing tells it apart
     // from another Git process's. So the download goes to a directory only this fetch writes to,
     // named like Git's own quarantine so `git gc` prunes one a crash left. Refs must not point at
@@ -2715,14 +2737,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "-v",
             ])
           : "";
-        const options = (writableObjects: string, hookEnv?: NodeJS.ProcessEnv) => ({
-          ...fetchOptions,
-          env: {
-            ...STATUS_UPSTREAM_REFRESH_ENV,
-            ...sshEnv,
-            ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
-            ...hookEnv,
-          },
+        const fetchEnv = (writableObjects: string, hookEnv?: NodeJS.ProcessEnv) => ({
+          ...STATUS_UPSTREAM_REFRESH_ENV,
+          ...sshEnv,
+          ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
+          ...hookEnv,
         });
         // A repository nobody has listed refs for has no snapshot to replace, so it takes no
         // snapshot cache slot.
@@ -2746,11 +2765,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         });
         const hooks = yield* resolveFetchHooks;
         if (hooks !== null) {
-          yield* executeGit(
+          yield* runStatusFetch(
             "GitVcsDriver.fetchRemoteForStatus",
-            fetchCwd,
             ["-c", `core.hooksPath=${hooks}`, ...fetchArgs("--quiet")],
-            options(privateObjects, {
+            fetchEnv(privateObjects, {
               T3CODE_FETCH_SOURCE_OBJECTS: privateObjects,
               T3CODE_FETCH_TARGET_OBJECTS: objectsPath,
             }),
@@ -2768,11 +2786,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           );
           return sshEnv;
         }
-        const { stderr } = yield* executeGit(
+        const { stderr } = yield* runStatusFetch(
           "GitVcsDriver.fetchRemoteForStatus.download",
-          fetchCwd,
           fetchArgs("--dry-run"),
-          options(privateObjects),
+          fetchEnv(privateObjects),
         );
         yield* adoptPrivateObjects(privateObjects, objectsPath);
         // A dry run names each ref it would move on stderr and is silent when none would.
@@ -2784,11 +2801,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const sealedObjects = path.join(privateObjects, "sealed");
         yield* fileSystem.makeDirectory(sealedObjects);
         yield* fileSystem.writeFileString(path.join(sealedObjects, "pack"), "");
-        yield* executeGit(
+        yield* runStatusFetch(
           "GitVcsDriver.fetchRemoteForStatus",
-          fetchCwd,
           ["-c", "fetch.unpackLimit=1", ...fetchArgs("--quiet")],
-          options(sealedObjects),
+          fetchEnv(sealedObjects),
         ).pipe(Effect.ensuring(invalidateRefs));
         return sshEnv;
       }),
@@ -2806,6 +2822,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ).pipe(
       // A background poll must not start the repository's hooks (e.g. reference-transaction).
       Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }),
+      Effect.retry({
+        times: 1,
+        while: (failure) => failure._tag === "StatusFetchFailure" && failure.retryReason !== null,
+      }),
+      Effect.mapError((failure) =>
+        failure._tag === "StatusFetchFailure" ? failure.error : failure,
+      ),
       Effect.mapError((error) =>
         error._tag === "GitCommandError"
           ? error
@@ -2832,12 +2855,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // healthy writer. A separate safety limit prevents a hung transport from
         // occupying its worker slot indefinitely.
         const fetch = isolatedFetch.pipe(
-          Effect.tap(() =>
-            Effect.sync(() => {
-              statusRemoteRefreshFailures.delete(key);
-            }),
-          ),
           Effect.tap((sshEnv) => refreshRemoteHead(gitCommonDir, remoteName, sshEnv)),
+          Effect.tap(() =>
+            Clock.currentTimeMillis.pipe(
+              Effect.tap((now) => Effect.sync(() => rememberStatusRemoteRefreshSuccess(key, now))),
+            ),
+          ),
           Effect.asVoid,
           Effect.tapError(() => recordStatusRemoteRefreshFailure(key)),
           Effect.tapCause((cause) => Effect.logWarning("Background Git fetch failed", cause)),
@@ -3165,6 +3188,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // Kept apart from the Cache so a poll can tell a stale value from one another poll is fetching.
   const statusRemoteRefreshSuccess = new Map<string, number>();
   const rememberStatusRemoteRefreshSuccess = (key: string, now: number) => {
+    statusRemoteRefreshFailures.delete(key);
     statusRemoteRefreshSuccess.delete(key);
     statusRemoteRefreshSuccess.set(key, now + Duration.toMillis(STATUS_UPSTREAM_REFRESH_INTERVAL));
     if (statusRemoteRefreshSuccess.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
@@ -3193,15 +3217,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const refreshStatusRemoteCacheEntry = Effect.fn("refreshStatusRemoteCacheEntry")(function* (
     cacheKey: StatusRemoteRefreshCacheKey,
   ) {
-    const key = statusRemoteRefreshFailureKey(cacheKey);
-    return yield* fetchRemoteForStatus(cacheKey.gitCommonDir, cacheKey.remoteName).pipe(
-      Effect.tap(() =>
-        Clock.currentTimeMillis.pipe(
-          Effect.tap((now) => Effect.sync(() => rememberStatusRemoteRefreshSuccess(key, now))),
-        ),
-      ),
-      Effect.as(true as const),
-    );
+    return yield* fetchRemoteForStatus(cacheKey.gitCommonDir, cacheKey.remoteName);
   });
 
   const statusRemoteRefreshCache = yield* Cache.makeWith(refreshStatusRemoteCacheEntry, {

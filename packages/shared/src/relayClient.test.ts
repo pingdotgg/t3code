@@ -1030,6 +1030,10 @@ describe("RelayClient", () => {
       const escalated = tracker.record(line, 5_000);
       expect(escalated).toMatchObject({ backoffMs: 10_000 });
       expect(escalated?.recommendation).toContain("10000ms");
+      tracker.registered();
+      tracker.record(line, 6_000);
+      tracker.record(line, 7_000);
+      expect(tracker.record(line, 8_000)).toMatchObject({ backoffMs: 5_000 });
     });
 
     it("preserves TLS EOF streak across interleaved warnings and resets after the window", () => {

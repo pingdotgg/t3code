@@ -17,6 +17,7 @@ import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -40,6 +41,7 @@ export class ThreadPrediction extends Context.Service<
 // Predictions are a best-effort hint: a slow model answer loses its value once the user types.
 const PREDICTION_GENERATION_TIMEOUT = Duration.seconds(4);
 const PREDICTION_HARD_TIMEOUT = Duration.seconds(5);
+const NATIVE_FALLBACK_TIMEOUT = Duration.seconds(12);
 // Short-lived so an edited message or changed run re-predicts soon while repeated polls reuse work.
 const PREDICTION_CACHE_TTL = Duration.seconds(30);
 const PREDICTION_CACHE_CAPACITY = 128;
@@ -169,19 +171,27 @@ const make = Effect.gen(function* () {
         const suggestion = yield* providerSessions.subscribePromptSuggestion(input.threadId).pipe(
           Stream.filter((value) => value !== null && value.runId === input.sourceRunId),
           Stream.runHead,
-          Effect.timeoutOption("4 seconds"),
         );
         return (
-          Option.getOrNull(Option.flatten(suggestion))?.text.slice(
-            0,
-            MAX_THREAD_PREDICTION_LENGTH,
-          ) ?? null
+          Option.getOrNull(suggestion)?.text.trim().slice(0, MAX_THREAD_PREDICTION_LENGTH) || null
         );
       }).pipe(Effect.orElseSucceed(() => null));
       const modelBestEffort = model.pipe(Effect.orElseSucceed(() => null));
-      const [first, second] =
-        preference?.source === "native" ? [native, modelBestEffort] : [modelBestEffort, native];
-      text = (yield* first) ?? (yield* second);
+      if (preference?.source === "native") {
+        text = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const pending = yield* Effect.forkScoped(native);
+            const early = yield* Fiber.join(pending).pipe(Effect.timeoutOption("4 seconds"));
+            if (Option.isSome(early)) return early.value ?? (yield* modelBestEffort);
+            return yield* Effect.race(
+              Fiber.join(pending).pipe(Effect.flatMap(Effect.fromNullishOr)),
+              modelBestEffort.pipe(Effect.flatMap(Effect.fromNullishOr)),
+            ).pipe(Effect.orElseSucceed(() => null));
+          }),
+        );
+      } else {
+        text = (yield* modelBestEffort) ?? (yield* native);
+      }
     } else {
       text = yield* model;
     }
@@ -210,6 +220,7 @@ const make = Effect.gen(function* () {
   const predict = Effect.fn("ThreadPrediction.predict")(
     function* (input: ThreadPredictionInput) {
       const empty: ThreadPredictionResult = { sourceRunId: input.sourceRunId, text: null };
+      const timeout = input.suggestionFallback ? NATIVE_FALLBACK_TIMEOUT : PREDICTION_HARD_TIMEOUT;
       const computed = yield* Effect.gen(function* () {
         const shell = yield* projections.getThreadShell(input.threadId);
         if (threadPredictionSourceRun(shell) !== input.sourceRunId || !shell) return empty;
@@ -243,12 +254,12 @@ const make = Effect.gen(function* () {
           sourceRunId: input.sourceRunId,
           text: threadPredictionSourceRun(current) === input.sourceRunId ? result.text : null,
         } satisfies ThreadPredictionResult;
-      }).pipe(Effect.timeoutOption(PREDICTION_HARD_TIMEOUT));
+      }).pipe(Effect.timeoutOption(timeout));
       if (Option.isNone(computed)) {
         yield* Effect.logWarning("Thread prediction timed out; returning no suggestion.", {
           threadId: input.threadId,
           sourceRunId: input.sourceRunId,
-          timeout: Duration.format(PREDICTION_HARD_TIMEOUT),
+          timeout: Duration.format(timeout),
         });
         return empty;
       }

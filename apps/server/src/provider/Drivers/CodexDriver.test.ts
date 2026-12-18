@@ -1026,6 +1026,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           const catalog = yield* fs.readFileString(catalogPath);
           expect(JSON.parse(catalog).models).toEqual([
             manual,
+            expect.objectContaining({ slug: "bundled-model", context_window: 120_000 }),
             expect.objectContaining({
               slug,
               display_name: "Custom model",
@@ -1059,7 +1060,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
                         slug: "bundled-model",
                         supported_in_api: true,
                         base_instructions: "Fixture instructions",
+                        context_window: 120_000,
                       },
+                      { slug: "manual-model", context_window: 100_000 },
                     ],
                   }),
                 ),

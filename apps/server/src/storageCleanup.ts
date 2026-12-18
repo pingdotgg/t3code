@@ -2376,7 +2376,8 @@ const make = Effect.gen(function* () {
       };
     });
     const handledWorkspaces = new Set<string>();
-    let workspaceInventory: Effect.Success<ReturnType<typeof managedWorktrees.list>> | undefined;
+    type WorkspaceGroup = Effect.Success<ReturnType<typeof managedWorktrees.list>>[number];
+    let workspaceByThread: Map<ThreadId, WorkspaceGroup> | undefined;
     // A cwd in a deleted folder cannot be resolved, so stored spellings are compared too.
     const occupies = Effect.fnUntraced(function* (
       worktreePaths: ReadonlyArray<string>,
@@ -2481,6 +2482,20 @@ const make = Effect.gen(function* () {
       canonical(thread.worktreePath!),
     );
     const groups = Map.groupBy(liveThreads, (_thread, index) => liveKeys[index]!);
+    const projectsById = new Map(snapshot.projects.map((project) => [project.id, project]));
+    const nestedThreadCounts = new Map<string, number>();
+    const unindexedKeys: string[] = [];
+    for (const [key, members] of groups) {
+      if (path.sep !== "/" || canonicalPaths.get(key) !== key) {
+        unindexedKeys.push(...members.map(() => key));
+        continue;
+      }
+      let child = key;
+      for (let parent = path.dirname(child); parent !== child; parent = path.dirname(child)) {
+        nestedThreadCounts.set(parent, (nestedThreadCounts.get(parent) ?? 0) + members.length);
+        child = parent;
+      }
+    }
     const deletedKeys = yield* Effect.forEach(deletedThreads, (thread) =>
       canonical(thread.worktreePath!),
     );
@@ -2544,16 +2559,22 @@ const make = Effect.gen(function* () {
             });
             continue;
           }
-          workspaceInventory ??= yield* managedWorktrees.list({
-            projectIds: [...new Set(automaticCandidates.map((member) => member.projectId))],
-            threadIds: new Set(automaticCandidates.map((member) => member.id)),
-            skipBlockedInspection: true,
-            resolveKeepWhen: (projectId) =>
-              resolveWorktreeCleanup(serverSettings, projectId).worktreeKeepWhen,
-          });
-          const workspaceGroup = workspaceInventory.find((group) =>
-            group.threads.some((member) => member.id === thread.id),
-          );
+          if (workspaceByThread === undefined) {
+            const inventory = yield* managedWorktrees.list({
+              projectIds: [...new Set(automaticCandidates.map((member) => member.projectId))],
+              threadIds: new Set(automaticCandidates.map((member) => member.id)),
+              skipBlockedInspection: true,
+              resolveKeepWhen: (projectId) =>
+                resolveWorktreeCleanup(serverSettings, projectId).worktreeKeepWhen,
+            });
+            workspaceByThread = new Map();
+            for (const group of inventory) {
+              for (const member of group.threads) {
+                if (!workspaceByThread.has(member.id)) workspaceByThread.set(member.id, group);
+              }
+            }
+          }
+          const workspaceGroup = workspaceByThread.get(thread.id);
           if (!workspaceGroup || handledWorkspaces.has(workspaceGroup.id)) continue;
           handledWorkspaces.add(workspaceGroup.id);
           if (workspaceGroup.resources.every((resource) => !resource.present)) continue;
@@ -3185,7 +3206,7 @@ const make = Effect.gen(function* () {
       const members = deleted ? [thread, ...group] : group;
       const project = deleted
         ? { workspaceRoot: thread.workspaceRoot }
-        : snapshot.projects.find((entry) => entry.id === thread.projectId);
+        : projectsById.get(thread.projectId);
       const entry: StorageCleanupReportEntry = {
         kind: "worktree",
         outcome: "kept",
@@ -3238,7 +3259,11 @@ const make = Effect.gen(function* () {
         )
           return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
-        const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
+        const elsewhere =
+          guardedPaths[0] === worktreeKey && guardedPaths[1] === worktreeKey
+            ? (nestedThreadCounts.get(worktreeKey) ?? 0) +
+              (yield* threadsElsewhereInFolder(unindexedKeys))
+            : yield* threadsElsewhereInFolder(liveKeys);
         if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined))
           return keep(`shared by ${members.length + elsewhere} threads`);
         if (project === undefined) return keep("project is unavailable");
@@ -3977,7 +4002,7 @@ const make = Effect.gen(function* () {
     now: number,
     entries: StorageCleanupReportEntry[],
     trigger: StorageCleanupReport["trigger"],
-    sharedThreadSnapshot?: CleanupThreadSnapshotReader,
+    sharedThreadSnapshot: CleanupThreadSnapshotReader,
     projectIds?: ReadonlySet<ProjectId>,
   ) {
     if (
@@ -3990,20 +4015,13 @@ const make = Effect.gen(function* () {
     let waitingOnSession = false;
     let waitingOnTerminal = false;
     const projects = yield* projectStore.listShells();
-    const readCachedThreads =
-      sharedThreadSnapshot === undefined
-        ? yield* Effect.cachedWithTTL(
-            projections.getShellSnapshot().pipe(
-              NodeSqliteClient.readOnly,
-              Effect.map((snapshot) => [...snapshot.threads, ...snapshot.archivedThreads]),
-              Effect.withSpan("StorageCleanup.readMergedBranchThreads"),
-            ),
-            (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-          )
-        : sharedThreadSnapshot.pipe(
-            Effect.map((snapshot) => snapshot.threads),
-            Effect.withSpan("StorageCleanup.readMergedBranchThreads"),
-          );
+    const readThreadsByBranch = yield* Effect.cachedWithTTL(
+      sharedThreadSnapshot.pipe(
+        Effect.map(({ threads }) => Map.groupBy(threads, (thread) => thread.branch)),
+        Effect.withSpan("StorageCleanup.readMergedBranchThreads"),
+      ),
+      (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    );
     const managedRoots = yield* Effect.forEach(
       managedWorktreesDirectories(
         settings,
@@ -4024,7 +4042,7 @@ const make = Effect.gen(function* () {
       branch: string | null;
     };
     type WorkspaceReferenceSnapshot = {
-      readonly references: ReadonlyArray<WorkspaceReference>;
+      readonly branchesByCommon: Map<string, Set<string>>;
       readonly uniqueWorkspaceRoots: ReadonlyArray<{ readonly workspaceRoot: string }>;
       readonly workspaceRealPathCache: Map<string, string>;
     };
@@ -4084,8 +4102,16 @@ const make = Effect.gen(function* () {
           ),
         ),
       ].map((workspaceRoot) => ({ workspaceRoot }));
+      const branchesByCommon = new Map<string, Set<string>>();
+      for (const { commonDir, branch } of references) {
+        if (commonDir === null || branch === null) continue;
+        const key = pathKey(commonDir);
+        const names = branchesByCommon.get(key) ?? new Set<string>();
+        names.add(branch);
+        branchesByCommon.set(key, names);
+      }
       const referenceSnapshot: WorkspaceReferenceSnapshot = {
-        references,
+        branchesByCommon,
         uniqueWorkspaceRoots,
         workspaceRealPathCache: new Map<string, string>(),
       };
@@ -4569,7 +4595,6 @@ const make = Effect.gen(function* () {
               })(function* () {
                 const currentSettings = yield* settingsService.getSettings;
                 if (!enabled(currentSettings, project.id)) return "automatic cleanup is disabled";
-                const latestProjects = yield* projectStore.listShells();
                 const worktreePath = branch.worktreePath;
                 const commonKey = pathKey(common);
                 const resolvedWorktreePaths =
@@ -4581,14 +4606,8 @@ const make = Effect.gen(function* () {
                   "StorageCleanup.workspaceReferenceProtection",
                   { attributes: routineSpan },
                 )(function* (referenceSnapshot: WorkspaceReferenceSnapshot) {
-                  for (const reference of referenceSnapshot.references) {
-                    if (
-                      reference.commonDir !== null &&
-                      pathKey(reference.commonDir) === commonKey &&
-                      reference.branch === branch.name
-                    )
-                      return "branch is retained by a multi-repository workspace";
-                  }
+                  if (referenceSnapshot.branchesByCommon.get(commonKey)?.has(branch.name))
+                    return "branch is retained by a multi-repository workspace";
                   if (
                     resolvedWorktreePaths !== null &&
                     (yield* containsProjectRoot(
@@ -4605,22 +4624,20 @@ const make = Effect.gen(function* () {
                 const cachedRetention = yield* workspaceReferenceProtection(cachedReferences);
                 if (cachedRetention !== null) return cachedRetention;
                 // Only unarchived, undeleted threads keep a branch or worktree in use.
-                const threads = yield* readCachedThreads;
-                const paths = yield* projections.getThreadWorktreePaths({ includeArchived: true });
-                const ids = new Set([
-                  ...threads
-                    .filter(
-                      (thread) => owners.has(thread.projectId) && thread.branch === branch.name,
-                    )
-                    .map((thread) => thread.id),
-                  ...paths
-                    .filter(
-                      (thread) =>
-                        worktreePath !== null &&
-                        pathKey(thread.worktreePath) === pathKey(worktreePath),
-                    )
-                    .map((thread) => thread.threadId),
-                ]);
+                const threads = (yield* readThreadsByBranch).get(branch.name) ?? [];
+                const ids = new Set<ThreadId>();
+                for (const thread of threads) {
+                  if (owners.has(thread.projectId)) ids.add(thread.id);
+                }
+                if (worktreePath !== null) {
+                  const key = pathKey(worktreePath);
+                  const paths = yield* projections.getThreadWorktreePaths({
+                    includeArchived: true,
+                  });
+                  for (const binding of paths) {
+                    if (pathKey(binding.worktreePath) === key) ids.add(binding.threadId);
+                  }
+                }
                 const related = (yield* Effect.forEach(ids, (id) =>
                   projections.getThreadShell(id),
                 )).filter((thread) => thread !== null);
@@ -4641,7 +4658,7 @@ const make = Effect.gen(function* () {
                   if (
                     yield* containsProjectRoot(
                       resolvedWorktreePaths,
-                      latestProjects,
+                      yield* projectStore.listShells(),
                       projectRealPathCache,
                     )
                   )
