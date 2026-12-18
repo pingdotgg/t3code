@@ -1,5 +1,6 @@
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback } from "react";
+import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -68,10 +69,11 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 
 let prewarmHost: T3MarkdownView | null = null;
 
-const preparedMarkdown = (text: string, windowsDrivePaths: boolean | undefined) =>
-  markdownWithNativeAutolinks(
-    markdownWithMultilineFileLinks(markdownWithHtmlImages(text), windowsDrivePaths),
-  );
+// Only iOS renders with md4c; Android's own renderer already links these URLs.
+const preparedMarkdown = (text: string, windowsDrivePaths: boolean | undefined) => {
+  const prepared = markdownWithMultilineFileLinks(markdownWithHtmlImages(text), windowsDrivePaths);
+  return Platform.OS === "ios" ? markdownWithNativeAutolinks(prepared) : prepared;
+};
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
 export function prewarmMarkdown(

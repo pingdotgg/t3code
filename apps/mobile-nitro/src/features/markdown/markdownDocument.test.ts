@@ -24,6 +24,9 @@ describe("markdownWithNativeAutolinks", () => {
     expect(
       markdownWithNativeAutolinks("The demo at (https://demo--app.labs.example.xyz/a_(b)) runs."),
     ).toBe("The demo at (<https://demo--app.labs.example.xyz/a_(b)>) runs.");
+    expect(markdownWithNativeAutolinks("**https://demo--app.example.xyz**; then")).toBe(
+      "**<https://demo--app.example.xyz>**; then",
+    );
   });
 
   it.each([

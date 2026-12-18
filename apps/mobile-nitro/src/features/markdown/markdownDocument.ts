@@ -933,18 +933,41 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 // md4c ends a bare URL's host at two punctuation marks in a row and leaves the URL plain text, so
 // a preview-branch host like `demo--app.example.xyz` needs `<url>` to link. apps/mobile does the same.
 const NATIVE_UNLINKABLE_URL = /(?<![^\s*_~(])(?<!\]\()https?:\/\/[^/?#\s<]*?[-_.][-_][^\s<]*/gi;
-const CODE_SPAN = /(`+).*?(?<!`)\1(?!`)/g;
 
+/** Masks single-line code spans, pairing each backtick run with the next one of its length. */
+function maskCodeSpans(line: string): string {
+  if (!line.includes("`")) return line;
+  const runs = [...line.matchAll(/`+/g)];
+  const closer: Array<number | undefined> = [];
+  const nextOfLength = new Map<number, number>();
+  for (let index = runs.length - 1; index >= 0; index -= 1) {
+    closer[index] = nextOfLength.get(runs[index]![0].length);
+    nextOfLength.set(runs[index]![0].length, index);
+  }
+  let masked = "";
+  let cursor = 0;
+  for (let index = 0; index < runs.length; index += 1) {
+    const close = closer[index];
+    if (close === undefined) continue;
+    const end = runs[close]!.index + runs[close]![0].length;
+    masked += line.slice(cursor, runs[index]!.index) + "x".repeat(end - runs[index]!.index);
+    cursor = end;
+    index = close;
+  }
+  return masked + line.slice(cursor);
+}
+
+// md4c keeps these out of a scheme link's end, and stops at a `)` it has not seen opened.
 function autolinkEnd(url: string): number {
   let end = url.length;
-  for (;;) {
-    const last = url[end - 1]!;
-    if ("?!.,:*_~".includes(last)) end -= 1;
-    else if (last !== ")") return end;
-    const head = url.slice(0, end);
-    if (head.split(")").length > head.split("(").length) end -= 1;
-    else return end;
+  while ("?!.,:;*_~)".includes(url[end - 1]!)) {
+    if (url[end - 1] === ")") {
+      const head = url.slice(0, end);
+      if (head.split(")").length <= head.split("(").length) break;
+    }
+    end -= 1;
   }
+  return end;
 }
 
 /** Wraps bare URLs md4c would leave as plain text (see above) as `<url>`, outside code and links. */
@@ -954,7 +977,7 @@ export const markdownWithNativeAutolinks = cached((markdown: string): string => 
   let cursor = 0;
   visitMarkdownLines(mediaScanSource(markdown), (line, start, code) => {
     if (code) return;
-    const text = line.replace(CODE_SPAN, (span) => "x".repeat(span.length));
+    const text = maskCodeSpans(line);
     for (const match of text.matchAll(NATIVE_UNLINKABLE_URL)) {
       const before = text.slice(0, match.index);
       if (before.split("[").length > before.split("]").length) continue;
