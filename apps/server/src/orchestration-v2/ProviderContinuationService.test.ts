@@ -662,3 +662,32 @@ describe("ProviderContinuationService", () => {
     },
   );
 });
+
+it.effect("replaces inline delegated reports with task_status references only when preferred", () =>
+  Effect.gen(function* () {
+    const { delegatedCompletionText, withDelegatedTaskReferences } = yield* Effect.promise(
+      () => import("./NotificationMailbox.ts"),
+    );
+    const now = yield* DateTime.now;
+    const report = {
+      id: MessageId.make("message:delegated-report"),
+      threadId: ThreadId.make("thread:parent"),
+      runId: null,
+      nodeId: null,
+      createdBy: "agent" as const,
+      creationSource: "server" as const,
+      role: "user" as const,
+      text: "Inline 15 KB report body",
+      streaming: false,
+      attachments: [],
+      delegatedCompletion: { taskIds: [NodeId.make("task:1")] },
+      createdAt: now,
+      updatedAt: now,
+    };
+    assert.equal(withDelegatedTaskReferences(report, {}).text, report.text);
+    assert.equal(
+      withDelegatedTaskReferences(report, { prefersDelegatedTaskReferences: true }).text,
+      delegatedCompletionText(["task:1"]),
+    );
+  }),
+);
