@@ -586,6 +586,8 @@ async function collectProductionDependencyPackages(
     byIdentity: new Map(),
   };
   const visited = new Set<string>();
+  // Bundles share most of their tree, so the same edge would otherwise be resolved once per bundle.
+  const resolutions = new Map<string, ReturnType<typeof resolveDependencyPackage>>();
 
   const visitManifest = async (
     packageJsonPath: string,
@@ -593,7 +595,13 @@ async function collectProductionDependencyPackages(
     packageJson: PackageJson,
   ): Promise<void> => {
     for (const dependencyName of dependencyNames(packageJson)) {
-      const resolved = await resolveDependencyPackage(dependencyName, packageJsonPath);
+      const edge = `${packageJsonPath}\0${dependencyName}`;
+      let resolution = resolutions.get(edge);
+      if (!resolution) {
+        resolution = resolveDependencyPackage(dependencyName, packageJsonPath);
+        resolutions.set(edge, resolution);
+      }
+      const resolved = await resolution;
       if (!resolved) continue;
       const visitKey = `${bundle}:${resolved.packageRoot}`;
       if (visited.has(visitKey)) continue;
