@@ -26,6 +26,8 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_CAPTURE_CONCURRENCY = 6;
+// A single wedged sub-repository under heavy disk I/O must not block queued turns for minutes.
+const REPOSITORY_CAPTURE_BUDGET = "30 seconds";
 
 export class CheckpointCaptureExecutionError extends Schema.TaggedError<CheckpointCaptureExecutionError>()(
   "CheckpointCaptureExecutionError",
@@ -184,19 +186,33 @@ export const layer: Layer.Layer<
                   createdAt: recorded.createdAt,
                 }
               : recorded;
-        const captured = yield* checkpoints.captureRepository({
-          scope: target,
-          runId: run.id,
-          nodeId: rootNode.id,
-          ordinalWithinScope: run.ordinal,
-          capturedAt,
-          baselineCapturedAt: run.requestedAt,
-          baselineRecorded: context.repositoryScopesWithBaseline.includes(target.id),
-          ...excluded(target),
-        });
+        const bounded = yield* checkpoints
+          .captureRepository({
+            scope: target,
+            runId: run.id,
+            nodeId: rootNode.id,
+            ordinalWithinScope: run.ordinal,
+            capturedAt,
+            baselineCapturedAt: run.requestedAt,
+            baselineRecorded: context.repositoryScopesWithBaseline.includes(target.id),
+            ...excluded(target),
+          })
+          .pipe(Effect.timeoutOption(REPOSITORY_CAPTURE_BUDGET));
+        if (Option.isNone(bounded)) {
+          if (checkpoints.invalidateRepositoryState !== undefined) {
+            yield* checkpoints.invalidateRepositoryState(target.id);
+          }
+          yield* Effect.logWarning("orchestration V2 repository checkpoint capture timed out", {
+            threadId: input.threadId,
+            runId: run.id,
+            scopeId: target.id,
+            cwd: target.cwd,
+          });
+          return [];
+        }
         // Only a repository with something to show is recorded, so the rest cost no events,
         // rows or bytes on the wire.
-        return Option.match(captured, {
+        return Option.match(bounded.value, {
           onNone: () => [],
           onSome: (capture) => [{ scope: changed ? target : null, ...capture }],
         });
