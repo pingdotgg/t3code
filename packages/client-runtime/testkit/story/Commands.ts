@@ -485,20 +485,25 @@ export const Commands = {
         );
         const reg = state.registry();
         const envId = hostRef.environmentId;
-        const error =
+        const exit =
           kind === "unary"
-            ? yield* reg
-                .run(envId, requestGuarded(tag as EnvironmentUnaryRpcTag, input as never))
-                .pipe(Effect.flip)
-            : yield* reg
-                .run(
+            ? yield* Effect.exit(
+                reg.run(envId, requestGuarded(tag as EnvironmentUnaryRpcTag, input as never)),
+              )
+            : yield* Effect.exit(
+                reg.run(
                   envId,
                   runStreamGuarded(tag as EnvironmentStreamCommandRpcTag, input as never).pipe(
                     Stream.runDrain,
                   ),
-                )
-                .pipe(Effect.flip);
-        expect(error).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
+                ),
+              );
+        expect(exit._tag).toBe("Failure");
+        if (exit._tag === "Failure") {
+          expect(Cause.squash<unknown>(exit.cause)).toMatchObject({
+            _tag: "EnvironmentAuthorizationError",
+          });
+        }
         expect(serverHits).toBe(0);
         expect(host.sockets[0]!.sentRequests(tag)).toHaveLength(0);
       }),
