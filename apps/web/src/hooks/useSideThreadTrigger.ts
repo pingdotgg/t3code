@@ -15,6 +15,9 @@ import { readLocalApi } from "../localApi";
  */
 export const SideThreadsOpenContext = createContext(true);
 
+/** False where no right panel can show a side thread tab, such as the bot pane. */
+export const SideThreadPanelContext = createContext(true);
+
 /**
  * The handlers every row, card and chip that opens a subagent, a side chat or a linked thread
  * shares: click and Enter open it where the setting says, the modifier or a middle click in the
@@ -24,6 +27,7 @@ export const SideThreadsOpenContext = createContext(true);
 export function useSideThreadTrigger() {
   const gt = useGT();
   const canOpen = use(SideThreadsOpenContext);
+  const hasPanel = use(SideThreadPanelContext);
   return (open: (intent: SideThreadOpenIntent) => void, options?: { readonly panel?: boolean }) => {
     if (!canOpen) return {};
     const mac = isMacPlatform(navigator.platform);
@@ -49,7 +53,7 @@ export function useSideThreadTrigger() {
         event.preventDefault();
         event.stopPropagation();
         const items = [
-          ...(options?.panel === false
+          ...(options?.panel === false || !hasPanel
             ? []
             : ([{ id: "panel", label: gt`Open in side panel` }] as const)),
           { id: "main", label: gt`Open in main view` },
