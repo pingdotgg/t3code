@@ -1207,7 +1207,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           ...(settingsSecretLiteral(options.settings.serverPassword)
             ? { serverPassword: settingsSecretLiteral(options.settings.serverPassword) }
             : {}),
-          environment: options.environment,
+          // An external server keeps the environment it was started with.
+          environment: {
+            ...options.environment,
+            ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
+          },
         });
         const broken = brokenVersionDetail({
           name: "OpenCode",
