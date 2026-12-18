@@ -412,6 +412,7 @@ export function SettingsThreadRowsRouteScreen() {
                   onOpenThreadPullRequests={noop}
                   onDeleteThread={noop}
                   onNewThreadOnBranch={noop}
+                  onNewThreadInProject={noop}
                   onRenameThread={noop}
                   onRegenerateThreadTitle={noop}
                   onSettleThread={noopAsync}

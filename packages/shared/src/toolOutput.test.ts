@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  botMessageFromToolItem,
   commandIndicatesFailure,
   compactDynamicToolOutput,
   compactT3McpToolOutput,
@@ -51,6 +52,41 @@ describe("compactDynamicToolOutput", () => {
       compactT3McpToolOutput("t3-code.preview_recording_stop", { isError: true, id: "ignored" }),
     ).toEqual({ isError: true });
     expect(compactT3McpToolOutput("other.send_to_user", output)).toBeUndefined();
+  });
+
+  it("reads a bot message's emotion and final flag back through the server's compaction and the client's", () => {
+    const toolName = "mcp__t3-code__send_message";
+    const sent = (fields: object) => [
+      {
+        type: "text",
+        text: JSON.stringify({ sentMessage: "다 됐어요.", message: "Shown.", ...fields }),
+      },
+    ];
+    const stored = compactT3McpToolOutput(
+      toolName,
+      sent({ emotion: { label: "happy" }, final: true }),
+    );
+    const wire = compactDynamicToolOutput(stored, toolName);
+    expect(botMessageFromToolItem({ toolName, output: wire })).toEqual({
+      text: "다 됐어요.",
+      emotion: { label: "happy" },
+      final: true,
+    });
+    expect(
+      botMessageFromToolItem({
+        toolName,
+        output: sent({ emotion: { label: "furious" }, final: false }),
+      }),
+    ).toEqual({ text: "다 됐어요.", emotion: undefined, final: false });
+    expect(
+      botMessageFromToolItem({
+        toolName,
+        output: { isError: true, sentMessage: "x", final: true },
+      }),
+    ).toBeUndefined();
+    expect(
+      botMessageFromToolItem({ toolName: "mcp__t3-code__send_to_user", output: stored }),
+    ).toBeUndefined();
   });
 
   it("keeps a saved widget's id through the server's compaction and the client's", () => {

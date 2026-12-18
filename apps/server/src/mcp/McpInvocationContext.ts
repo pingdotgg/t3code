@@ -1,6 +1,7 @@
 import {
   type AgentFeedbackMode,
   type AuthMcpClientAccess,
+  botThreadId,
   type EnvironmentId,
   McpCapabilityUnavailableError,
   OrchestratorMcpFailure,
@@ -239,6 +240,18 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
   return (
     scope === undefined || (scope.thread !== undefined && scope.capabilities.has("background-wait"))
   );
+};
+
+/** The environment's bot conversation itself, not a delegated child of it or any other thread. */
+export const isBotMainCaller = (scope: McpInvocationScope | undefined): boolean =>
+  scope?.thread !== undefined &&
+  scope.thread.subagent !== true &&
+  scope.thread.threadId === botThreadId(scope.environmentId);
+
+/** `McpSchema.EnabledWhen` for tools only the bot conversation is offered. */
+export const botMainThreadOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  return isBotMainCaller(fiber && Context.getOrUndefined(fiber.context, McpInvocationContext));
 };
 
 /** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */

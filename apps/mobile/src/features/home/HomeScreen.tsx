@@ -808,6 +808,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onToggleMultiSelect={toggleSelection}
         fullSwipeWidth={fullSwipeWidth}
         onNewThreadOnBranch={props.onNewThreadOnBranch}
+        onNewThreadInProject={onNewThreadInProject}
         thread={thread}
         variant={item.item.variant}
         outline={item.item.outline}

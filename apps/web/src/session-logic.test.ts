@@ -8,6 +8,7 @@ import {
   PlanId,
   ProviderInstanceId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
@@ -1046,6 +1047,118 @@ describe("native provider presentation in the v2 timeline", () => {
     sourceThreadId: item.threadId,
     sourceItemId: item.id,
     item,
+  });
+
+  it("shows the bot's updates and final message once while its copy streams, also incrementally", () => {
+    const providerTurnId = ProviderTurnId.make("bot-turn");
+    const inTurn = (id: string, ordinal: number) => ({
+      ...base,
+      id: TurnItemId.make(id),
+      nodeId: NodeId.make(`node-${id}`),
+      providerTurnId,
+      ordinal,
+    });
+    const sent = (id: string, ordinal: number, text: string, final: boolean) => ({
+      ...inTurn(id, ordinal),
+      type: "dynamic_tool" as const,
+      toolName: "mcp__t3-code__send_message",
+      input: {},
+      output: { sentMessage: text, emotion: { label: "happy" }, final },
+    });
+    const assistant = (id: string, ordinal: number, text: string, streaming = false) => ({
+      ...inTurn(id, ordinal),
+      type: "assistant_message" as const,
+      messageId: MessageId.make(id),
+      text,
+      streaming,
+    });
+    const turn: OrchestrationV2TurnItem[] = [
+      {
+        ...inTurn("ask", 0),
+        providerTurnId: null,
+        type: "user_message",
+        messageId: MessageId.make("ask"),
+        inputIntent: "turn_start",
+        text: "날씨 알려줘",
+        createdBy: "user",
+        creationSource: "web",
+        attachments: [],
+      },
+      assistant("narration", 1, "확인해 볼게요."),
+      sent("update-1", 2, "날씨를 찾는 중이에요.", false),
+      {
+        ...inTurn("fetch", 3),
+        type: "command_execution",
+        input: "curl",
+        output: "ok",
+        exitCode: 0,
+      },
+      sent("update-2", 4, "거의 다 찾았어요.", false),
+      sent("final", 5, "오늘은 맑아요.", true),
+    ];
+    const shown = (entries: ReadonlyArray<TimelineEntry>) =>
+      entries.flatMap((entry) =>
+        entry.kind === "sent-message"
+          ? [`sent:${entry.text}`]
+          : entry.kind === "message"
+            ? [`${entry.message.role}:${entry.message.text}`]
+            : [],
+      );
+    const asSent = [
+      "user:날씨 알려줘",
+      "assistant:확인해 볼게요.",
+      "sent:날씨를 찾는 중이에요.",
+      "sent:거의 다 찾았어요.",
+    ];
+    // The same row objects stay, so later steps take the incremental path.
+    const turnRows = turn.map((item, position) => ({ ...visible(item), position }));
+    let projection = deriveTimelineEntriesFromVisibleTurnItemsWithState({
+      visibleTurnItems: turnRows,
+      optimisticMessages: [],
+    });
+    for (const [copy, expected] of [
+      [assistant("copy", 6, "", true), [...asSent, "sent:오늘은 맑아요."]],
+      [assistant("copy", 6, "오늘은", true), [...asSent, "sent:오늘은 맑아요."]],
+      [assistant("copy", 6, "오늘은 맑아요."), [...asSent, "assistant:오늘은 맑아요."]],
+    ] as const) {
+      const input = {
+        visibleTurnItems: [...turnRows, { ...visible(copy), position: turnRows.length }],
+        optimisticMessages: [],
+      };
+      projection = deriveTimelineEntriesFromVisibleTurnItemsWithState(input, projection);
+      expect(shown(projection.entries)).toEqual(expected);
+      expect(projection.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(input));
+    }
+
+    // Settled, the turn folds like any other: its work and narration fold, its messages stay.
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: projection.entries,
+      latestRun: {
+        runId: base.runId,
+        status: "completed",
+        startedAt: DateTime.formatIso(timestamp),
+        completedAt: DateTime.formatIso(timestamp),
+      },
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(
+      rows.flatMap((row) =>
+        row.kind === "sent-message"
+          ? [`sent:${row.text}`]
+          : row.kind === "message"
+            ? [`${row.message.role}:${row.message.text}`]
+            : [row.kind],
+      ),
+    ).toEqual([
+      "user:날씨 알려줘",
+      "turn-fold",
+      "sent:날씨를 찾는 중이에요.",
+      "sent:거의 다 찾았어요.",
+      "assistant:오늘은 맑아요.",
+    ]);
   });
 
   it("keeps async answers in the question row, including incrementally appended replies", () => {

@@ -654,6 +654,93 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
 }
 
 describe("buildThreadFeed", () => {
+  it("shows the bot's updates and final message once, in order, and keeps every other reply text", () => {
+    type ToolItem = Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>;
+    type AssistantItem = Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }>;
+    const firstTurn = ProviderTurnId.make("provider-turn-1");
+    // Claude gives every item its own node; only the provider turn ties a reply to its messages.
+    const inTurn = (id: string, ordinal: number, providerTurnId = firstTurn) => ({
+      ...base(id, "2026-06-20T00:00:02.000Z", ordinal),
+      nodeId: NodeId.make(`node-${id}`),
+      providerTurnId,
+    });
+    const sent = (id: string, ordinal: number, text: string, final: boolean): ToolItem => ({
+      ...inTurn(id, ordinal),
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__send_message",
+      input: {},
+      output: { sentMessage: text, emotion: { label: "happy" }, final },
+    });
+    const reply = (
+      ordinal: number,
+      providerTurnId = firstTurn,
+      text = "다 됐어요.",
+    ): AssistantItem => ({
+      ...assistantMessage(),
+      ...inTurn(`reply-${ordinal}`, ordinal, providerTurnId),
+      text,
+    });
+    const shown = (rows: OrchestrationV2ProjectedTurnItem[], cache?: ThreadFeedCache) =>
+      buildThreadFeed(rows, cache === undefined ? undefined : { cache }).flatMap((entry) =>
+        entry.type === "sent-message"
+          ? [`sent:${entry.text}`]
+          : entry.type === "message"
+            ? [`${entry.message.role}:${entry.message.text}`]
+            : [],
+      );
+    const rowsOf = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+      items.map((item, index) => projected(item, index));
+    const updates = [
+      userMessage(),
+      sent("update-1", 1, "확인해 볼게요.", false),
+      sent("update-2", 2, "절반쯤 했어요.", false),
+    ];
+    const shownUpdates = ["user:Run checks", "sent:확인해 볼게요.", "sent:절반쯤 했어요."];
+
+    // The cached feed rebuilds the earlier sent row once the copy completes.
+    const cache = createThreadFeedCache();
+    const final = sent("final", 3, "다 됐어요.", true);
+    const beforeCopy = rowsOf([...updates, final]);
+    expect(shown(beforeCopy, cache)).toEqual([...shownUpdates, "sent:다 됐어요."]);
+    const streaming = { ...reply(4, firstTurn, "다 "), streaming: true };
+    expect(shown([...beforeCopy, projected(streaming, 4)], cache)).toEqual([
+      ...shownUpdates,
+      "sent:다 됐어요.",
+    ]);
+    expect(shown([...beforeCopy, projected(reply(4), 4)], cache)).toEqual([
+      ...shownUpdates,
+      "assistant:다 됐어요.",
+    ]);
+
+    const failedFinal: ToolItem = { ...final, status: "failed", output: { isError: true } };
+    const steer: OrchestrationV2TurnItem = {
+      ...userMessage(),
+      ...inTurn("steer", 4),
+      messageId: MessageId.make("message-steer"),
+      inputIntent: "steer",
+      text: "하나만 더",
+    };
+    const addition = "하나 더 알려 드릴게요.";
+    for (const [items, tail] of [
+      [[...updates, reply(3)], ["assistant:다 됐어요."]],
+      [[...updates, failedFinal, reply(4)], ["assistant:다 됐어요."]],
+      [
+        [...updates, final, reply(4, ProviderTurnId.make("provider-turn-retry"))],
+        ["sent:다 됐어요.", "assistant:다 됐어요."],
+      ],
+      [
+        [...updates, final, steer, reply(5)],
+        ["sent:다 됐어요.", "user:하나만 더", "assistant:다 됐어요."],
+      ],
+      [
+        [...updates, final, reply(4, firstTurn, addition)],
+        ["sent:다 됐어요.", `assistant:${addition}`],
+      ],
+    ] as const) {
+      expect(shown(rowsOf(items))).toEqual([...shownUpdates, ...tail]);
+    }
+  });
+
   it("hides a withdrawn reply after its replacement completes", () => {
     const reply = assistantMessage();
     const withdrawn: OrchestrationV2TurnItem = {
