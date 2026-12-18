@@ -103,6 +103,11 @@ export function shortcutKeyFromEvent(
   // An unshifted "+" is a dedicated zoom key (German, Spanish, Nordic); Czech types it on Digit1.
   const isZoomPlus = layoutKey === "+" && !event.shiftKey && !event.altKey;
   if (isZoomPlus && !event.code?.startsWith("Digit")) return layoutKey;
+  // XKB's Control transform maps Ctrl+KP_2 to NUL on Wayland, so Electron reports "Unidentified".
+  // NumLock-off numpad keys report End, ArrowDown, etc. and keep those names.
+  const numpadDigit =
+    event.key === "Unidentified" ? event.code?.match(/^Numpad([0-9])$/)?.[1] : undefined;
+  if (numpadDigit) return numpadDigit;
   const physicalKey = event.code ? EVENT_CODE_SHORTCUT_KEYS[event.code] : undefined;
   return physicalKey ?? layoutKey;
 }
@@ -132,11 +137,25 @@ export function shiftedBracketKey(event: Pick<ShortcutEventLike, "key" | "shiftK
   return event.key === "{" ? "[" : event.key === "}" ? "]" : undefined;
 }
 
+// French AZERTY types "." on Shift+Comma. Dvorak puts comma and period on
+// letter keys, where falling back to Ctrl+Shift+E would open the effort picker.
+export function ctrlShiftPunctuationKey(event: ShortcutEventLike) {
+  if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return undefined;
+  if (event.code === "Comma" && event.key === ".") return ",";
+  if (!event.code?.startsWith("Key")) return undefined;
+  return event.key === "<" ? "," : event.key === ">" ? "." : undefined;
+}
+
 export function resolveEventKeys(
   event: ShortcutEventLike,
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
   allowDottedIFallback = false,
 ): Set<string> {
+  const punctuation = ctrlShiftPunctuationKey(event);
+  if (punctuation) {
+    // Keep saved Dvorak "<" and ">" bindings. On AZERTY, "." would match the opposite direction.
+    return new Set(event.key === "." ? [punctuation] : [punctuation, event.key]);
+  }
   const layoutKey = normalizeEventKey(event.key);
   const keys = new Set([layoutKey]);
   if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
