@@ -8,16 +8,18 @@ import { PullRequestMarkdown, PullRequestMarkdownContext } from "./PullRequestMa
 import { pullRequestMarkdownExtensions } from "./pullRequestMarkdown.logic";
 
 const requested = vi.hoisted(() => [] as Array<AssetResource | null>);
+const signing = vi.hoisted(() => ({ failed: false }));
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
   useAssetUrlState: (_environmentId, resource) => {
     requested.push(resource);
-    return { _tag: "Loading" };
+    return signing.failed ? { _tag: "Failure" } : { _tag: "Loading" };
   },
 }));
 
 function setup() {
   requested.length = 0;
+  signing.failed = false;
 }
 
 async function renderBody(
@@ -114,6 +116,15 @@ it("resolves and proxies a GitLab project upload in the change request's reposit
       ]),
     ),
   );
+});
+
+it("loads an upload-shaped image directly with its query when the server cannot sign it", async () => {
+  setup();
+  signing.failed = true;
+  const src =
+    "https://cdn.example.test/assets/blog/uploads/648d97c6eef5ce5df8d1004565b3ee5a/photo.png?sig=abc";
+  await using screen = await renderBody("github", { text: `![shot](${src})` });
+  await expect.element(screen.getByRole("img", { name: "shot" })).toHaveAttribute("src", src);
 });
 
 it("decodes a media link label's character references as the host does", async () => {

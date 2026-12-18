@@ -6,6 +6,7 @@ const PROJECT_UPLOAD_PATH = /^\/([^/]+(?:\/[^/]+)+)\/uploads\/([0-9a-f]{32})\/([
 const PROJECT_UPLOAD_RELATIVE_PATH = /^\/uploads\/[0-9a-f]{32}\/[^/]+(?:[?#].*)?$/u;
 
 interface GitLabMediaTarget {
+  /** Keeps the query: clients load this URL directly when the server cannot serve it. */
   readonly fetchUrl: string;
   readonly fileName: string;
   readonly apiUrl: string;
@@ -43,7 +44,7 @@ function parseGitLabMediaTarget(url: URL): GitLabMediaTarget | null {
       return null;
     }
     return {
-      fetchUrl: `${url.origin}${url.pathname}`,
+      fetchUrl: `${url.origin}${url.pathname}${url.search}`,
       fileName: filePartName(file),
       apiUrl: `${url.origin}/api/v4/projects/${projectId}/uploads/${secret}/${file}`,
     };
@@ -69,7 +70,7 @@ function parseGitLabMediaTarget(url: URL): GitLabMediaTarget | null {
     return null;
   }
   return {
-    fetchUrl: `${url.origin}${url.pathname}`,
+    fetchUrl: `${url.origin}${url.pathname}${url.search}`,
     fileName: filePartName(file),
     apiUrl: `${url.origin}/api/v4/projects/${encodeURIComponent(scope)}/uploads/${secret}/${file}`,
   };

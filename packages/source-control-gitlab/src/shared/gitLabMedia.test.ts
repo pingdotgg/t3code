@@ -22,7 +22,7 @@ describe("GitLab media URLs", () => {
       `http://gitlab.internal/group/sub/project/uploads/${SECRET}/shot%20one.png?v=1`,
     );
     expect(gitLabMediaUrl(url)).toEqual({
-      fetchUrl: `http://gitlab.internal/group/sub/project/uploads/${SECRET}/shot%20one.png`,
+      fetchUrl: `http://gitlab.internal/group/sub/project/uploads/${SECRET}/shot%20one.png?v=1`,
       fileName: "shot one.png",
       kind: "unknown",
     });
