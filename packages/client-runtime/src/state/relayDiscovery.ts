@@ -32,6 +32,16 @@ export function createRelayEnvironmentDiscoveryAtoms<R, E>(
       ),
   });
 
+  // An earlier refresh may have finished listing but still be checking host statuses.
+  const refreshOnOpen = createRuntimeCommand(runtime, {
+    label: "relay-environment-discovery:refresh-on-open",
+    concurrency: { mode: "serial", key: () => "refresh-on-open" },
+    execute: (_input: void) =>
+      RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.pipe(
+        Effect.flatMap((discovery) => discovery.refreshOnOpen),
+      ),
+  });
+
   const refreshAfterMutation = createRuntimeCommand(runtime, {
     label: "relay-environment-discovery:refresh-after-mutation",
     concurrency: { mode: "serial", key: () => "refresh-after-mutation" },
@@ -45,6 +55,7 @@ export function createRelayEnvironmentDiscoveryAtoms<R, E>(
     stateAtom,
     stateValueAtom,
     refresh,
+    refreshOnOpen,
     refreshAfterMutation,
   };
 }

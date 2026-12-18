@@ -50,7 +50,7 @@ export function useConnectionController() {
     "environment pin",
   );
   const refreshRelayEnvironments = useAtomCommand(
-    relayEnvironmentDiscovery.refresh,
+    relayEnvironmentDiscovery.refreshOnOpen,
     "relay environment refresh",
   );
 
