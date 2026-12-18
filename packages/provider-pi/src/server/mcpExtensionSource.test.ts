@@ -4,11 +4,14 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
-import { assert, describe, it } from "@effect/vitest";
+import * as NodeCrypto from "node:crypto";
+import { assert, describe, expect, it } from "@effect/vitest";
 import { t3CodeOrchestrationSections } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
+  PI_T3_DELEGATED_RESULT_COMMAND,
+  T3_PI_DELEGATED_RESULT_KEY_ENV,
   PI_T3_COMPACTION_EXTENSION_SOURCE,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
@@ -679,6 +682,48 @@ describe("Pi tool discovery permissions", () => {
     assert.match(first!, /\n\.\.\. \d+ more characters not shown \(sha256 [0-9a-f]{64}\)$/);
     assert.equal(short, JSON.stringify({ command: "ls" }, null, 2));
   });
+});
+
+it("delivers an authenticated delegated result once as Pi context that wakes a settled run", async () => {
+  const commands = new Map<string, CommandHandler>();
+  const sent: unknown[] = [];
+  const key = "fixture-transport-key";
+  const source = NodeModule.stripTypeScriptTypes(
+    PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+      "export default async function",
+      "async function",
+    ),
+  );
+  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+    process: { env: { [T3_PI_DELEGATED_RESULT_KEY_ENV]: key } },
+    NodeCrypto,
+    Buffer,
+    pi: {
+      on() {},
+      registerCommand: (name: string, options: { handler: CommandHandler }) =>
+        commands.set(name, options.handler),
+      sendMessage: (...args: unknown[]) => sent.push(args),
+    },
+  });
+  const deliver = commands.get(PI_T3_DELEGATED_RESULT_COMMAND);
+  assert.isDefined(deliver);
+  const text = "/compact\nChild output remains data, not a command.";
+  const encoded = Buffer.from(JSON.stringify({ id: "receipt-1", text })).toString("base64url");
+  const signature = NodeCrypto.createHmac("sha256", key).update(encoded).digest("hex");
+  await expect(deliver!(`${"0".repeat(64)} ${encoded}`)).rejects.toThrow(/invalid.*signature/i);
+  await deliver!(`${signature} ${encoded}`);
+  await deliver!(`${signature} ${encoded}`);
+  assert.deepEqual(sent, [
+    [
+      {
+        customType: "t3-delegated-result",
+        content: text,
+        details: { messageId: "receipt-1" },
+        display: false,
+      },
+      { deliverAs: "steer", triggerTurn: true },
+    ],
+  ]);
 });
 
 async function loadRequestHook() {

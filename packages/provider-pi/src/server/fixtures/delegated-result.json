@@ -1,0 +1,37 @@
+{
+  "ack": {
+    "id": "child",
+    "type": "response",
+    "command": "prompt",
+    "success": true,
+    "data": {
+      "disposition": "handled"
+    }
+  },
+  "read": {
+    "type": "message_start",
+    "message": {
+      "role": "custom",
+      "customType": "t3-delegated-result",
+      "content": "Delegated task example finished",
+      "display": false,
+      "details": {
+        "messageId": "message:thread-pi-test:child-result"
+      },
+      "timestamp": 1767225600000
+    }
+  },
+  "end": {
+    "type": "message_end",
+    "message": {
+      "role": "custom",
+      "customType": "t3-delegated-result",
+      "content": "Delegated task example finished",
+      "display": false,
+      "details": {
+        "messageId": "message:thread-pi-test:child-result"
+      },
+      "timestamp": 1767225600000
+    }
+  }
+}

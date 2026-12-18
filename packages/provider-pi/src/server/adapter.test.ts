@@ -51,6 +51,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 import { PI_PROVIDER } from "./adapter.ts";
+// Pi 1.10.0 RPC, real T3 extension and a loopback model. Only the timestamps were normalized.
+import delegatedResult from "./fixtures/delegated-result.json" with { type: "json" };
 import {
   FAKE_SESSION_FILE,
   type FakePi,
@@ -69,6 +71,8 @@ import {
 } from "./fakePi.testkit.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
+  piDelegatedResultPrompt,
+  T3_PI_DELEGATED_RESULT_KEY_ENV,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
@@ -3709,6 +3713,102 @@ describe("PiAdapter", () => {
             .filter((r) => r["type"] === "prompt"),
           1,
         );
+      }),
+  );
+
+  piEach(
+    ["read", "exit", "read before ack", "retry"] as const,
+    "tracks delegated results separately from user steering: %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi();
+        const turn = yield* beginTurn(thread, fake);
+        const { ack, read, end } = delegatedResult;
+        const text = read.message.content;
+        const messageId = MessageId.make(read.message.details.messageId);
+        const steer = harness.session.steerTurn({
+          threadId: turn.threadId,
+          runId: turn.runId,
+          providerThread: turn.providerThread,
+          providerTurnId: (yield* turn.awaitStarted()).id,
+          message: {
+            messageId,
+            text,
+            attachments: [],
+            createdBy: "system",
+            creationSource: "server",
+            delegatedCompletion: {
+              parentRunId: turn.runId,
+              generation: 1,
+              taskIds: [NodeId.make("child")],
+            },
+          },
+        });
+        const deliver = Effect.gen(function* () {
+          fake.deferNextLifecycle("prompt");
+          yield* steer;
+          const prompt = yield* fake.takeRequest("prompt");
+          if (outcome === "read before ack") yield* fake.emitAll(read, end);
+          yield* fake.emit({ ...ack, id: prompt["id"] });
+          return prompt;
+        });
+        const delivered = yield* deliver;
+        const key = fake.lastSpawn().env[T3_PI_DELEGATED_RESULT_KEY_ENV];
+        if (typeof key !== "string") return assert.fail("Missing delegated result transport key");
+        assert.equal(delivered["message"], piDelegatedResultPrompt(key, messageId, text));
+        if (outcome === "retry") yield* deliver;
+        if (outcome !== "read before ack") {
+          assert.equal(
+            (yield* harness.awaitEventOf("steer.updated", (e) => e.status === "pending")).messageId,
+            messageId,
+          );
+        }
+        fake.setStreaming(true);
+        const userId = yield* turn.steer(text);
+        const user = yield* fake.takeRequest("prompt");
+        assert.equal(user["message"], text);
+        yield* fake.emit({
+          type: "message_start",
+          message: { role: "user" },
+        });
+        assert.equal(
+          (yield* harness.awaitEventOf(
+            "steer.updated",
+            (e) => e.messageId === userId && e.status === "completed",
+          )).atPromptStart,
+          true,
+        );
+        if (outcome === "exit") {
+          yield* fake.closeStdout;
+          assert.equal(
+            (yield* harness.awaitEventOf(
+              "steer.updated",
+              (e) => e.messageId === messageId && e.status !== "pending",
+            )).status,
+            "cancelled",
+          );
+        } else {
+          if (outcome !== "read before ack") yield* fake.emitAll(read, end);
+          assert.deepInclude(
+            yield* harness.awaitEventOf(
+              "steer.updated",
+              (e) => e.messageId === messageId && e.status === "completed",
+            ),
+            { atPromptStart: true },
+          );
+          if (outcome === "retry") {
+            yield* deliver;
+            yield* fake.closeStdout;
+            yield* turn.awaitTerminal();
+            assert.deepEqual(
+              harness
+                .eventsOf("steer.updated")
+                .filter((e) => e.messageId === messageId)
+                .map((e) => e.status),
+              ["pending", "completed"],
+            );
+          }
+        }
       }),
   );
 
