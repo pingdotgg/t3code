@@ -15,6 +15,7 @@ import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { render } from "../../../test/render";
 
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
+import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 import { PreviewPositionKey } from "./previewPosition";
 
@@ -28,6 +29,17 @@ vi.mock("~/lib/openPullRequestLink", () => ({
   useOpenChangeRequestLink: () => links.openChangeRequestLink,
 }));
 vi.mock("~/lib/openIssueLink", () => ({ useOpenIssueLink: () => links.openIssueLink }));
+const htmlRenderAssets = vi.hoisted(() => ({ url: "" }));
+vi.mock("~/assets/longLivedAssetUrls", () => ({
+  useLongLivedAssetUrl: () => ({
+    _tag: "Success",
+    url: htmlRenderAssets.url,
+    expiresAt: Date.now() + 3_600_000,
+  }),
+}));
+vi.mock("~/assets/assetUrls", () => ({
+  useAssetUrlRefresh: () => async () => htmlRenderAssets.url,
+}));
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
@@ -419,6 +431,62 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
     else expect(scroller.scrollTop).toBeLessThan(scrollTop);
   },
 );
+
+describe("HtmlRenderFrame", () => {
+  it("keeps text typed into a render after switching threads and back", async () => {
+    // The sandbox is an opaque origin, so the page reports its note to the host instead.
+    const html = injectHtmlRenderBootstrap(
+      `<!doctype html><html><body><label>Note <textarea></textarea></label><script>
+        const note = document.querySelector("textarea");
+        const report = () => parent.postMessage({ note: note.value }, "*");
+        note.addEventListener("input", report);
+        addEventListener("message", (event) => {
+          if (event.data === "read-note") report();
+        });
+      </script></body></html>`,
+    );
+    htmlRenderAssets.url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(htmlRenderAssets.url) };
+    const notes: Array<{ source: MessageEventSource | null; note: string }> = [];
+    const onMessage = (event: MessageEvent) => {
+      if (typeof event.data?.note === "string")
+        notes.push({ source: event.source, note: event.data.note });
+    };
+    window.addEventListener("message", onMessage);
+    using _listener = { [Symbol.dispose]: () => window.removeEventListener("message", onMessage) };
+    const environmentId = EnvironmentId.make("local");
+    const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
+    const formThread = (
+      <HtmlRenderFrame
+        environmentId={environmentId}
+        threadRef={threadRef}
+        htmlRender={{ attachmentId: "render-question-form", title: "Question form", height: 200 }}
+      />
+    );
+    await using screen = await render(formThread);
+    const iframe = () => screen.container.querySelector("iframe")!;
+    await page
+      .frameLocator(screen.getByTitle("Question form"))
+      .getByRole("textbox")
+      .fill("My answer");
+    await vi.waitFor(() => expect(notes.at(-1)?.note).toBe("My answer"));
+
+    // Switching threads unmounts the chat timeline, then going back mounts the render again.
+    await screen.rerender(<p>Other thread</p>);
+    await vi.waitFor(() => expect(screen.container.querySelector("iframe")).toBeNull());
+    await screen.rerender(formThread);
+    await vi.waitFor(() => expect(iframe()).not.toBeNull());
+    const shown = iframe().contentWindow;
+
+    await vi.waitFor(() => {
+      shown?.postMessage("read-note", "*");
+      expect(
+        notes.filter((entry) => entry.source === shown).map((entry) => entry.note),
+        "the reopened render lost the typed note",
+      ).toContain("My answer");
+    });
+  });
+});
 
 describe("BrowserDocumentFrame", () => {
   it("opens the next revision where the reader left the page", async () => {
