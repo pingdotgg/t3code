@@ -892,7 +892,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       } ?: return@async null
 
       val pickedLocalDate = Instant.ofEpochMilli(pickedDateUtcMs).atZone(ZoneOffset.UTC).toLocalDate()
-      var chosen = ZonedDateTime.of(
+      val pickedZoned = ZonedDateTime.of(
         pickedLocalDate.year,
         pickedLocalDate.monthValue,
         pickedLocalDate.dayOfMonth,
@@ -901,7 +901,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         0,
         0,
         zone,
-      ).toInstant()
+      )
+      var chosen = pickedZoned.toInstant()
+      // A repeated local time resolves to its first occurrence; use the second once the first has passed.
+      if (minInstant != null && chosen.isBefore(minInstant)) {
+        chosen = pickedZoned.withLaterOffsetAtOverlap().toInstant()
+      }
       if (minInstant != null && chosen.isBefore(minInstant)) {
         chosen = minInstant
       }
