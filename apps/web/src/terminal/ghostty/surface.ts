@@ -2030,9 +2030,7 @@ export class GhosttyTerminalSurface {
     const magnitude = Math.abs(rows);
     if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) {
       const button = rows < 0 ? 4 : 5;
-      for (let index = 0; index < magnitude; index += 1) {
-        this.sendMouse("press", button, event);
-      }
+      this.sendMouse("press", button, event, magnitude);
       return;
     }
     if (this.core.isAlternateScreen()) {
@@ -2575,7 +2573,12 @@ export class GhosttyTerminalSurface {
     );
   }
 
-  private sendMouse(action: TerminalMouseAction, button: number | null, event: MouseEvent): void {
+  private sendMouse(
+    action: TerminalMouseAction,
+    button: number | null,
+    event: MouseEvent,
+    count = 1,
+  ): void {
     const bounds = this.canvas.getBoundingClientRect();
     const report = this.core.encodeMouse({
       action,
@@ -2602,8 +2605,12 @@ export class GhosttyTerminalSurface {
     const resolution = resolveTerminalMouseData(action, report, this.lastMouseMotionData);
     this.lastMouseMotionData = resolution.nextMotionData;
     if (!resolution.send) return;
-    if (report.binary) this.options.onBinary(report.data);
-    else this.options.onData(report.data);
+    // Each wheel notch has the same position, button and modifiers. Encode
+    // once while preserving individual PTY reports and the binary channel.
+    for (let index = 0; index < count; index += 1) {
+      if (report.binary) this.options.onBinary(report.data);
+      else this.options.onData(report.data);
+    }
   }
 
   private synchronizeMouseTrackingState(): boolean {
