@@ -440,6 +440,8 @@ describe("DocumentText", () => {
         `<eq:f>${properties}<eq:num>${numerator}</eq:num><eq:den>${denominator}</eq:den></eq:f>`;
       const power = (base: string, exponent: string) =>
         `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${exponent}</eq:sup></eq:sSup>`;
+      const accent = (value: string, mark?: string) =>
+        `<eq:acc>${mark === undefined ? "" : `<eq:accPr><eq:chr eq:val="${mark}"/></eq:accPr>`}<eq:e>${mathRun(value)}</eq:e></eq:acc>`;
       const padding = `<eq:phant><eq:phantPr><eq:show eq:val="off"/></eq:phantPr><eq:e>${mathRun("−")}</eq:e></eq:phant>`;
       const series = (symbol: string, operand = mathRun("i")) =>
         `<eq:nary><eq:naryPr><eq:chr eq:val="${symbol}"/></eq:naryPr><eq:sub>${mathRun("i=1")}</eq:sub>` +
@@ -495,6 +497,7 @@ describe("DocumentText", () => {
               `<w:p><eq:oMath>${mathRun("2")}<eq:rad><eq:radPr><eq:degHide/></eq:radPr><eq:deg>${mathRun("3")}</eq:deg><eq:e>${half}</eq:e></eq:rad></eq:oMath></w:p>` +
               `<w:p><eq:oMath>${power(mathRun("10"), mathRun("3"))}${mathRun(" vs 103")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath><eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t+1")}</eq:sub></eq:sSub>${mathRun("=")}<eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t")}</eq:sub></eq:sSub>${mathRun("+1")}</eq:oMath></w:p>` +
+              `<w:p><eq:oMath>${mathRun("x vs ")}${accent("x", "&#x307;")}${mathRun(" vs ")}${accent("x", "&#x308;")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${mathRun("Signs: ")}${padding}${mathRun("42 vs ")}<eq:phant><eq:e>${mathRun("−")}</eq:e></eq:phant>${mathRun("42")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${series("∏", boxed)}${mathRun(" vs ")}${series("∑")}${mathRun("+1")}</eq:oMath></w:p>` +
               `<w:p><eq:oMath>${matrix("1", "23")}</eq:oMath></w:p>` +
@@ -516,6 +519,7 @@ describe("DocumentText", () => {
             "2 sqrt(1/2)",
             "10^3 vs 103",
             "y_(t+1)=y_t+1",
+            "x vs x\u0307 vs x\u0308",
             "Signs: 42 vs −42",
             "∏_(i=1)^4 (i+1) vs ∑_(i=1)^4 i+1",
             "[[1, 23], [4, 5]]",
@@ -571,6 +575,7 @@ describe("DocumentText", () => {
               `<a:p><eq:oMath>${power(mathRun("2"), half)}${mathRun("x")}</eq:oMath></a:p>` +
               `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${mathRun("i")}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
               `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${padding}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
+              `<a:p><eq:oMath>${accent("x+y")}${mathRun(" vs ")}${accent("x", "&#x20D7;")}</eq:oMath></a:p>` +
               `<a:p><eq:oMath><eq:nary><eq:sub>${mathRun("0")}</eq:sub><eq:sup>${mathRun("1")}</eq:sup><eq:e>${mathRun("x")}</eq:e></eq:nary></eq:oMath></a:p>` +
               `<a:p><eq:oMath>${matrix("", "123")}</eq:oMath></a:p>` +
               '<a:p><eq:oMath><eq:d><eq:dPr><eq:begChr eq:val="["/><eq:sepChr eq:val=","/><eq:endChr eq:val=")"/></eq:dPr>' +
@@ -587,7 +592,7 @@ describe("DocumentText", () => {
               '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
           },
           expected: [
-            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
+            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\naccent[◌\u0302](x+y) vs x\u20D7\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
           ],
           absent: ["Hidden numbers", "Only decoration", "UnnamedImage.png"],
         },
@@ -761,6 +766,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v10.txt", "i=14i vs i=14i");
             NodeFS.writeFileSync(path + "-v11.txt", "Signs: −42 vs −42");
             NodeFS.writeFileSync(path + "-v12.txt", "Signs: −42 vs −42");
+            NodeFS.writeFileSync(path + "-v13.txt", "x vs x vs x");
           }
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
@@ -788,6 +794,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v9.txt", "01");
             NodeFS.writeFileSync(path + "-v10.txt", "01x");
             NodeFS.writeFileSync(path + "-v11.txt", "x_(−)^2");
+            NodeFS.writeFileSync(path + "-v12.txt", "x+y vs x");
           }
           if (item.ext === "epub") {
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
@@ -804,9 +811,9 @@ describe("DocumentText", () => {
             item.ext === "odt"
               ? path + "-v4.txt"
               : item.ext === "docx"
-                ? path + "-v13.txt"
+                ? path + "-v14.txt"
                 : item.ext === "pptx"
-                  ? path + "-v12.txt"
+                  ? path + "-v13.txt"
                   : item.ext === "epub"
                     ? path + "-v10.txt"
                     : extractedTextPath(path);
