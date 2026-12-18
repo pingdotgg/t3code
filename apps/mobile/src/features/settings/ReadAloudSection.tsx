@@ -504,6 +504,7 @@ export function ReadAloudSection() {
           {/* Starts below the sheet's translucent header, which otherwise covers the first row. */}
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"
+            keyboardShouldPersistTaps="handled"
             contentContainerClassName="gap-3 px-5 pt-2 pb-8"
           >
             {sheet === "source" ? (
