@@ -16,6 +16,7 @@ import * as Ref from "effect/Ref";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import * as EventSink from "./EventSink.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -65,7 +66,15 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
   openSession: () => Effect.die("ThreadImportService test does not run the effect worker"),
 };
 
-const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuation = false) => {
+const layerFor = (
+  dispatched: Ref.Ref<ReadonlyArray<CommandId>>,
+  options?: {
+    readonly rejectContinuation?: boolean;
+    readonly failNextWrite?: { count: number };
+  },
+) => {
+  const rejectContinuation = options?.rejectContinuation ?? false;
+  const failNextWrite = options?.failNextWrite;
   const baseRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-import-service" },
     ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
@@ -79,6 +88,27 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuat
       },
     },
   );
+  const decoratedSink = Layer.effect(
+    EventSink.EventSinkV2,
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      return EventSink.EventSinkV2.of({
+        ...sink,
+        write: (input) => {
+          if (failNextWrite !== undefined && failNextWrite.count > 0) {
+            failNextWrite.count -= 1;
+            return Effect.fail(
+              new EventSink.EventSinkWriteError({
+                eventCount: input.events.length,
+                cause: new Error("transient write failure"),
+              }),
+            );
+          }
+          return sink.write(input);
+        },
+      });
+    }),
+  ).pipe(Layer.provide(baseRuntime));
   const decoratedThreads = Layer.effect(
     ThreadManagement.ThreadManagementService,
     Effect.gen(function* () {
@@ -106,7 +136,7 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuat
   return Layer.mergeAll(
     baseRuntime,
     ThreadImportService.layer.pipe(
-      Layer.provide(Layer.mergeAll(baseRuntime, decoratedThreads, NodeCrypto.layer)),
+      Layer.provide(Layer.mergeAll(baseRuntime, decoratedSink, decoratedThreads, NodeCrypto.layer)),
     ),
   );
 };
@@ -183,6 +213,35 @@ it.effect("a continuation failure still confirms the imported thread", () =>
       assert.isNull(first.runId);
       const retried = yield* imports.importThread(request);
       assert.deepEqual(retried, { ...first, created: false });
-    }).pipe(Effect.provide(layerFor(dispatched, true)));
+    }).pipe(Effect.provide(layerFor(dispatched, { rejectContinuation: true })));
+  }),
+);
+
+it.effect("runs workspace commit only after the thread write succeeds", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    const events: Array<string> = [];
+    const failNextWrite = { count: 1 };
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const withWorkspace = {
+        ...request,
+        workspace: () =>
+          Effect.succeed({
+            worktreePath: "/tmp/imported",
+            branch: null,
+            undo: Effect.sync(() => void events.push("undo")),
+            commit: Effect.sync(() => void events.push("commit")),
+          }),
+      };
+
+      const failure = yield* imports.importThread(withWorkspace).pipe(Effect.flip);
+      assert.equal(failure._tag, "ThreadImportWriteError");
+      assert.deepEqual(events, ["undo"]);
+
+      const retried = yield* imports.importThread(withWorkspace);
+      assert.isTrue(retried.created);
+      assert.deepEqual(events, ["undo", "commit"]);
+    }).pipe(Effect.provide(layerFor(dispatched, { failNextWrite })));
   }),
 );
