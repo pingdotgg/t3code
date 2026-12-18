@@ -275,10 +275,16 @@ describe("isBranchPullRequestLinkedElsewhere", () => {
   it("leaves a shared checkout's branch pull request to the thread that linked it", () => {
     const owner = thread([link(42)]);
     const bystander = thread([]);
+    const worktreeOwner = thread([link(42)], "/worktrees/feature");
+    const worktreeFork = thread([], "/worktrees/feature");
     expect(elsewhere(bystander, owner)).toBe(true);
     expect(elsewhere(owner, bystander)).toBe(false);
     expect(elsewhere(bystander)).toBe(false);
-    expect(elsewhere(thread([], "/worktrees/feature"), owner)).toBe(false);
+    expect(elsewhere(worktreeFork, owner)).toBe(false);
+    expect(elsewhere(bystander, worktreeOwner)).toBe(false);
+    expect(elsewhere(worktreeFork, worktreeOwner)).toBe(true);
+    expect(elsewhere(worktreeOwner, worktreeFork)).toBe(false);
+    expect(elsewhere(thread([], "/worktrees/other"), worktreeOwner)).toBe(false);
     expect(elsewhere(bystander, { ...owner, projectId: "other" })).toBe(false);
     expect(elsewhere(bystander, thread([link(42, { source: "stack" })]))).toBe(false);
     expect(elsewhere(bystander, thread([link(42, { source: "stack-dismissed" })]))).toBe(false);
