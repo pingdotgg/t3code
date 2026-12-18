@@ -3,6 +3,7 @@ import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -218,7 +219,7 @@ import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
 import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
-} from "../markdown-clipboard";
+} from "@t3tools/shared/markdownClipboard";
 import { readAloudController } from "../speech/readAloud";
 import {
   jumpReadAloudOnClick,
@@ -808,6 +809,34 @@ describe("ChatMarkdown workspace file opens", () => {
       ),
     );
   });
+
+  // regression: a reply cites a file its delegate wrote with a leading `./`
+  it("opens a ./ path from the agent's folders without searching for it", async () => {
+    setup();
+    filesystemMetadata.mockImplementation(async ({ input }: { input: { paths: string[] } }) =>
+      AsyncResult.success({
+        entries: input.paths.map((path) => (path.startsWith("/child/") ? { kind: "file" } : null)),
+      }),
+    );
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("`./src/newFile.ts:12` and `././src/newFile.ts`", {
+      cwd: "/repo",
+      threadRef,
+      agentDirectories: () => [() => ["/child"]],
+    });
+    const opened = [];
+    for (const link of screen.container.querySelectorAll("a")) {
+      await act(async () => link.click());
+      await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(opened.length + 1));
+      opened.push(openFile.mock.lastCall?.slice(1));
+    }
+
+    expect(opened).toEqual([
+      ["/child/src/newFile.ts", 12],
+      ["/child/src/newFile.ts", undefined],
+    ]);
+    expect(workspaceSearch).not.toHaveBeenCalled();
+  });
 });
 
 describe("ChatMarkdown media previews", () => {
@@ -822,7 +851,7 @@ describe("ChatMarkdown media previews", () => {
     await using screen = await renderText("[Shot](shot.png)", {
       cwd: "/repo",
       threadRef,
-      agentDirectories: () => ["/agent"],
+      agentDirectories: () => [() => ["/agent"]],
     });
     contextMenuChoice.value = "preview-media";
     await act(async () =>
@@ -1139,6 +1168,12 @@ describe("ChatMarkdown copy", () => {
       "child c",
       "> 2. child b\n> 3. child c",
     ],
+    [
+      "> - outer\n>   - child a\n>   - child b",
+      "outer",
+      "child b",
+      "> outer\n> - child a\n> - child b",
+    ],
   ])("keeps the quote when copying %j from %j to %j", async (source, from, to, copy) => {
     setup();
     await using screen = await renderText(source);
@@ -1153,7 +1188,10 @@ describe("ChatMarkdown copy", () => {
     const selection = window.getSelection()!;
     selection.removeAllRanges();
     selection.addRange(range);
-    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
+    const payload = chatMarkdownClipboardPayload(selection);
+    expect(payload?.text).toBe(copy);
+    const html = new DOMParser().parseFromString(payload?.html ?? "", "text/html");
+    expect(html.querySelectorAll("li:not(ul > li, ol > li)")).toHaveLength(0);
   });
 
   it("copies matching footnote labels from separate rendered file chunks", async () => {
@@ -1756,4 +1794,63 @@ it("reads a list item's word from its text, not from a formula's TeX beside it",
   expect(last && readAloudSourceAt("reply", markdown, last, (last as Text).data.indexOf("x"))).toBe(
     markdown.lastIndexOf("x"),
   );
+});
+
+describe("ChatMarkdown copy of a triple-clicked paragraph", () => {
+  it.each([
+    "## Next steps",
+    "> [!NOTE]\n> Check the logs.",
+    "<details><summary>More</summary>\n\nHidden body\n\n</details>",
+  ])("leaves out the block after it: %s", async (block) => {
+    setup();
+    await using screen = await renderText(`Intro words here\n\n${block}`);
+    const paragraph = screen.container.querySelector("p")!;
+    window.getSelection()?.removeAllRanges();
+    await userEvent.tripleClick(paragraph, { position: { x: 5, y: 5 } });
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toBe("Intro words here");
+  });
+});
+
+describe("ChatMarkdown copy of a details block", () => {
+  it("keeps raised and lowered numbers in its summary", async () => {
+    setup();
+    await using screen = await renderText(
+      "<details><summary>Rate 10<sup>6</sup> of H<sub>2</sub>O</summary>\n\nHidden body\n\n</details>",
+    );
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
+      "<summary>Rate 10⁶ of H₂O</summary>",
+    );
+  });
+});
+
+it("follows a link to a heading in a separate reply in the same pop-out", async () => {
+  setup();
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  onTestFinished(() => frame.remove());
+  const doc = frame.contentDocument!;
+  const mainScroll = vi.fn();
+  const popoutScroll = vi.fn();
+  await using _screen = await render(
+    <>
+      <ChatMarkdown cwd={undefined} text="## Details" />
+      {createPortal(
+        <>
+          <ChatMarkdown cwd={undefined} text="[Go to details](#details)" />
+          <ChatMarkdown cwd={undefined} text="## Details" />
+        </>,
+        doc.body,
+      )}
+    </>,
+  );
+  document.querySelector("h2")!.scrollIntoView = mainScroll;
+  doc.querySelector("h2")!.scrollIntoView = popoutScroll;
+  doc.querySelector("a")!.click();
+  expect(popoutScroll).toHaveBeenCalledOnce();
+  expect(mainScroll).not.toHaveBeenCalled();
 });
