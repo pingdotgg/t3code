@@ -785,6 +785,29 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("refreshes permission paths after missing an agent change during disconnect", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        stepStarted("msg_before_gap"),
+        ...reconnected({}, "succeeded"),
+        ...reqData("session.get", { sessionID: SESSION }, sessionInfo({ agent: "x" })),
+        ...req("agent.list", "<any>", agentList),
+        ...req("session.update", {
+          sessionID: SESSION,
+          permissions: [...supervisedRules.slice(0, 3), ...mcpRules],
+        }),
+        ...promptSeq(),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.equal(
+        (yield* thread.turn("two", { runtimePolicy: policy("approval-required") })).terminal.status,
+        "completed",
+      );
+    }),
+  );
+
   it.effect("restores the native agent after resuming a session left in Plan mode", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed(
@@ -802,6 +825,27 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             { type: "agent-switched" },
           ),
           ...req("session.switchAgent", { sessionID: SESSION, agent: "x" }),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { agent: "plan" },
+      );
+      assert.equal((yield* thread.turn("continue")).terminal.status, "completed");
+    }),
+  );
+
+  it.effect("keeps an external switch while reading Plan history", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed(
+        [
+          out("message.list", {
+            sessionID: SESSION,
+            order: "desc",
+            limit: "1",
+            type: "agent-switched",
+          }),
+          ev("session.agent.selected", { sessionID: SESSION, previous: "plan", agent: "x" }),
+          reply("message.list", { data: [], cursor: {} }),
           ...promptSeq(),
           execOk(),
         ],
@@ -877,7 +921,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { location: { directory: WORK }, model: "<any>", permissions: planRules },
           sessionInfo({ permissions: planRules, agent: "x" }),
         ),
-        ...req("session.switchAgent", { sessionID: SESSION, agent: "plan" }),
+        out("session.switchAgent", { sessionID: SESSION, agent: "plan" }),
+        ev("session.agent.selected", { sessionID: SESSION, previous: "x", agent: "plan" }),
+        reply("session.switchAgent", null),
         ...withInstructions([
           ...promptSeq(),
           execOk(),
@@ -887,6 +933,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             sessionInfo({ permissions: planRules, agent: "plan" }),
           ),
           ...req("session.switchAgent", { sessionID: SESSION, agent: "x" }),
+          ev("session.agent.selected", { sessionID: SESSION, previous: "plan", agent: "x" }),
           ...req("session.update", { sessionID: SESSION, permissions: t3Rules }),
           ...promptSeq(),
           execOk(),
@@ -3097,6 +3144,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...addMcp("docs"),
           ...promptSeq("<any>", PROMPT_ID),
           ...reconnected({}, "succeeded"),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...rmMcp("docs_wiki"),
           ...addMcp("docs"),
           ...promptSeq(),
