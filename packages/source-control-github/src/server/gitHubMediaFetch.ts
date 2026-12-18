@@ -76,11 +76,16 @@ export const make = Effect.gen(function* () {
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const signedUrls = new Map<string, { readonly at: number; readonly url: string }>();
 
-  // Read on every fetch, so media loads as soon as the user signs in or switches accounts.
-  const credential = (options?: { readonly personal: true }) =>
-    Effect.suspend(() => rest.credential("github.com", options)).pipe(
-      Effect.orElseSucceed(() => null),
-    );
+  // Both media hosts are served by github.com's account, as the login Settings choose for the
+  // repository. Read on every fetch, so media loads as soon as the user signs in or switches.
+  const credential = (repository: string | undefined, options?: { readonly personal?: true }) =>
+    Effect.suspend(() =>
+      rest.credential("github.com", {
+        ...options,
+        repository:
+          repository !== undefined && REPOSITORY_PATTERN.test(repository) ? repository : null,
+      }),
+    ).pipe(Effect.orElseSucceed(() => null));
 
   const fetchFollowingRedirects = Effect.fnUntraced(function* (
     url: string,
@@ -130,14 +135,17 @@ export const make = Effect.gen(function* () {
     held: GitHubRequestPolicy.GitHubHeldCredential,
   ) {
     const rendered = yield* rest
-      .rest({
-        host: "github.com",
-        operation: "renderMarkdown",
-        method: "POST",
-        path: "markdown",
-        accept: "text/html",
-        body: { text: `![](${url})`, mode: "gfm", context: repository },
-      })
+      .withRepositoryAccount(
+        { host: "github.com", repository },
+        rest.rest({
+          host: "github.com",
+          operation: "renderMarkdown",
+          method: "POST",
+          path: "markdown",
+          accept: "text/html",
+          body: { text: `![](${url})`, mode: "gfm", context: repository },
+        }),
+      )
       .pipe(
         Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
           host: "github.com",
@@ -168,8 +176,9 @@ export const make = Effect.gen(function* () {
   const fetchForCredential = Effect.fnUntraced(function* (
     request: SourceControlMediaRequest,
     signedIn: GitHubRequestPolicy.GitHubHeldCredential | null,
+    upload: string | undefined,
   ) {
-    const repository = signedIn === null ? undefined : uploadRepository(request);
+    const repository = signedIn === null ? undefined : upload;
     const cacheKey =
       signedIn === null || repository === undefined
         ? null
@@ -224,12 +233,14 @@ export const make = Effect.gen(function* () {
   });
 
   return Effect.fn("GitHubMediaFetch.fetchMedia")(function* (request: SourceControlMediaRequest) {
-    const signedIn = yield* credential();
-    const response = yield* fetchForCredential(request, signedIn);
+    const upload = uploadRepository(request);
+    const account = upload ?? request.repository;
+    const signedIn = yield* credential(account);
+    const response = yield* fetchForCredential(request, signedIn, upload);
     if (signedIn?.source === "app" && isRefusedMediaResponse(response)) {
-      const personal = yield* credential({ personal: true });
+      const personal = yield* credential(account, { personal: true });
       if (personal !== null && personal.fingerprint !== signedIn.fingerprint) {
-        return yield* fetchForCredential(request, personal);
+        return yield* fetchForCredential(request, personal, upload);
       }
     }
     return response;

@@ -13,6 +13,12 @@ export const CLAUDE_COMPACTION_TITLE = "T3 Code (background compaction)";
 const queuedCommand = (entry: Entry) =>
   field(field(entry, "attachment"), "type") === "queued_command";
 
+const isEnqueue = (entry: Entry) =>
+  field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue";
+
+const isCompactCommand = (content: unknown) =>
+  typeof content === "string" && content.startsWith("<command-name>/compact</command-name>");
+
 const TASK_NOTIFICATION = "<task-notification>";
 
 const startsWithTaskNotification = (value: unknown) =>
@@ -145,9 +151,29 @@ function unusedCompaction(entries: ReadonlyArray<Entry> | undefined, interrupted
             field(boundary, "logicalParentUuid") === uuidOf(entry))
       );
     }
-    if (field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue") {
+    if (isEnqueue(entry)) {
       const content = field(entry, "content");
       if (content === "/compact") return true;
+      // A prompt.submit plugin can strip content from every enqueue, including ordinary prompts.
+      // Only infer /compact for a single enqueue followed by the copy's own command.
+      if (content === undefined) {
+        const sessionId = field(entry, "sessionId");
+        return (
+          typeof sessionId === "string" &&
+          field(title, "sessionId") === sessionId &&
+          !entries.some((row) => row !== entry && isEnqueue(row) && !copiedOrSidechain(row)) &&
+          entries.some(
+            (row, i) =>
+              i > index &&
+              field(row, "type") === "user" &&
+              field(row, "sessionId") === sessionId &&
+              !copiedOrSidechain(row) &&
+              field(row, "isCompactSummary") !== true &&
+              field(row, "rowSource") === "local" &&
+              isCompactCommand(field(field(row, "message"), "content")),
+          )
+        );
+      }
       const unclaimed = notifications.get(content) ?? 0;
       notifications.set(content, unclaimed - 1);
       return unclaimed > 0;
@@ -156,8 +182,8 @@ function unusedCompaction(entries: ReadonlyArray<Entry> | undefined, interrupted
     if (field(entry, "type") !== "user" || field(entry, "isCompactSummary") === true) return true;
     const content = field(field(entry, "message"), "content");
     return (
-      typeof content === "string" &&
-      /^(<local-command-(caveat|stdout)>|<command-name>\/compact<\/command-name>)/.test(content)
+      isCompactCommand(content) ||
+      (typeof content === "string" && /^<local-command-(caveat|stdout)>/.test(content))
     );
   });
 }

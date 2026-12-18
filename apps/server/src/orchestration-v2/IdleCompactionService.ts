@@ -139,18 +139,17 @@ export const make = Effect.gen(function* () {
         // The next scheduled run would miss the cache, so compact while it is warm.
         const compactNow = nextRunMs !== null && nextRunMs > window.endMs;
         if (!compactNow && recordsMode !== "beforeCacheExpires") return;
-        // Dispatch treats the run as busy until its turn-end capture commits, and that commit
-        // reports the run again, with its checkpoint, before the capture effect settles.
-        if (
-          compactNow &&
-          !latestRun?.checkpointId &&
-          (yield* orchestrator.hasUnsettledCheckpointCapture(threadId))
-        )
-          return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
         }
+        // Dispatch treats the run as busy until its turn-end capture commits, and that commit
+        // reports the run again, with its checkpoint, before the capture effect settles.
+        if (
+          !latestRun?.checkpointId &&
+          (yield* orchestrator.hasUnsettledCheckpointCapture(threadId))
+        )
+          return;
         // A copy still being prepared answers this /compact once ready; a second compaction now
         // would discard it. If it is dropped instead, the next pass sends a plain /compact.
         // Past the cache expiry the window closes, so a copy that never settles sends nothing.
