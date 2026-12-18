@@ -26,6 +26,9 @@ describe("isJsonToolText", () => {
   it.each([
     ['{"screenshot":{"mimeType":"image/png"}}', true],
     ['{"count":1}\n\nFinished.', false],
+    ['\n{"a":1}\n{"b":2}', true],
+    ['-1\n\n"done"', true],
+    ["src/a.ts(1,2): error TS2304\n\nFound 1 error.", false],
   ] as const)("classifies %j as JSON: %s", (text, expected) => {
     expect(isJsonToolText(text)).toBe(expected);
   });
@@ -226,6 +229,35 @@ describe("fileReadExcerpt", () => {
       startLine: null,
       lines: ["1\tred", "2\tblue"],
     });
+  });
+
+  it("keeps an EOF marker that belongs to an unnumbered file read", () => {
+    const item = {
+      ...toolItem("intro\n\n(End of file - total 50 lines)\n\nmore markdown text after example"),
+      toolName: "read",
+      input: { path: "/repo/docs.md" },
+    };
+    expect(fileReadExcerpt(item)).toEqual({
+      path: "/repo/docs.md",
+      startLine: null,
+      lines: [
+        "intro",
+        "",
+        "(End of file - total 50 lines)",
+        "",
+        "more markdown text after example",
+      ],
+    });
+  });
+
+  it("keeps a system reminder after the EOF footer as a note", () => {
+    const note = "<system-reminder>\nProject instructions\n</system-reminder>";
+    const item = {
+      ...toolItem("1:   const rows = [\n2:\n3: \t];\n\n(End of file - total 3 lines)\n\n" + note),
+      toolName: "read",
+      input: { filePath: path },
+    };
+    expect(fileReadExcerpt(item)).toEqual({ ...excerpt, startLine: null, note });
   });
 
   it("removes line prefixes from OpenCode reads without an EOF footer", () => {

@@ -244,7 +244,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   return { subscribe, getSnapshot: () => view, dispatch };
 }
 
-/** Ctrl+Tab's recent threads: a tap flips back, a hold shows the list. */
+/** With a Ctrl shortcut, a tap switches threads and a hold shows the list. */
 export function RecentThreadSwitcher() {
   const router = useRouter();
   const registry = use(RegistryContext);

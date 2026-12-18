@@ -445,9 +445,10 @@ function newestCommitsFirst({ commits, provider }: PullRequestDetailView) {
   // GitHub already lists a PR's commits oldest first, even ones that share a timestamp.
   if (provider === "github") return commits.toReversed();
   // GitLab preserves UTC offsets, so compare instants.
-  return commits.toSorted(
-    (left, right) => Date.parse(right.committedDate) - Date.parse(left.committedDate),
-  );
+  return commits
+    .map((commit) => ({ commit, at: Date.parse(commit.committedDate) }))
+    .sort((a, b) => b.at - a.at)
+    .map(({ commit }) => commit);
 }
 
 // Session-only: switching threads unmounts the panel, and the Code tab comes back as it was left.
