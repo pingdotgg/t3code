@@ -232,6 +232,7 @@ export type ProjectionStoreV2Error = typeof ProjectionStoreV2Error.Type;
 
 export type ProjectionRecoveryKind =
   | "queued-runs"
+  | "edit-holds"
   | "runtime"
   | "restart-continuations"
   | "subagent-results"
@@ -6870,6 +6871,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         // The outer IN deduplicates candidates before ordering threads for recovery.
         const candidates = (() => {
           switch (kind) {
+            case "edit-holds":
+              return sql`
+                SELECT thread_id FROM orchestration_v2_projection_runs
+                WHERE status = 'queued' AND json_extract(payload_json, '$.editHeld') IS 1
+              `;
             case "queued-runs":
               return sql`
                 SELECT thread_id FROM (${recoveryRuns}) AS queued
@@ -11610,7 +11616,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       WHERE candidate.thread_id = ${threadId}
         AND NOT (
           candidate.status = 'queued'
-          AND json_extract(candidate.payload_json, '$.queueHeld') IS 1
+          AND (
+            json_extract(candidate.payload_json, '$.queueHeld') IS 1
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs held
+              WHERE held.thread_id = candidate.thread_id
+                AND held.status = 'queued'
+                AND json_extract(held.payload_json, '$.editHeld') IS 1
+            )
+          )
         )
         AND NOT (
           candidate.status = 'cancelled'

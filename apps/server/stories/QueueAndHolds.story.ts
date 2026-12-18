@@ -1,5 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import {
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  ProviderInstanceId,
+  ScheduledTaskId,
+} from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -309,4 +313,120 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["completed", "completed", "cancelled"]),
     );
   });
+
+  it.effect("a queued message held for editing waits for its save, then runs the edit", () => {
+    const story = Story.make({ name: "queue-edit-hold" });
+    const t1 = Thread.ref("edit-hold");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(
+        Thread.queue(t1, "original"),
+        Thread.queue(t1, "behind"),
+        Thread.holdQueued(t1, 0),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "queued", "queued"]),
+
+      // A message moved ahead of the one being edited no longer waits for it.
+      Story.when(Thread.reorderQueued(t1, 1, 0)),
+      Story.turnStarts(t1, "behind"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "queued", "completed"]),
+
+      Story.when(Thread.editQueued(t1, 0, { text: "edited" })),
+      Story.turnStarts(t1, "edited"),
+      Story.projection(t1, (p) => assert.isUndefined(p.runs[1]?.editHeld)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed", "completed"]),
+    );
+  });
+
+  it.effect("a second editor cannot take over a queued message held for editing", () => {
+    const story = Story.make({ name: "queue-edit-hold-second-editor" });
+    const t1 = Thread.ref("edit-hold-second-editor");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "original"), Thread.holdQueued(t1, 0)),
+      // Another device opening the same edit is refused, so it has no hold to release later.
+      Story.when(Thread.holdQueued(t1, 0)),
+      Story.rejected("OrchestratorDispatchError", /already being edited/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "queued"]),
+      Story.projection(t1, (p) => assert.isTrue(p.runs[1]?.editHeld)),
+    );
+  });
+
+  it.effect("Send now and a server start release a queued command held for editing", () => {
+    const story = Story.make({ name: "queue-edit-hold-release" });
+    const t1 = Thread.ref("edit-hold-release");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "/review"), Thread.holdQueued(t1, 0)),
+      // The command is already first, so Send now only has the hold left to release.
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.runs(t1, ["running", "queued"]),
+      Story.projection(t1, (p) => assert.isUndefined(p.runs[1]?.editHeld)),
+
+      // A hold whose editor went away with the server does not survive the next start.
+      Story.when(Thread.holdQueued(t1, 0)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "queued"]),
+      Story.reconcile("startup"),
+      Story.projection(t1, (p) => assert.isUndefined(p.runs[1]?.editHeld)),
+    );
+  });
+
+  it.effect.each(["cancel", "save as a command", "save too long, then fix"] as const)(
+    "delivers deferred steers held behind an edit in order once the edit ends (%s)",
+    (ending) => {
+      const story = Story.make({ name: `queue-edit-hold-steers-${ending}` });
+      const t1 = Thread.ref(`edit-hold-steers-${ending}`);
+      const steerJoins = (text: string) => [
+        Story.call(Provider.steerTurn, { threadId: t1, text }),
+        Story.succeed(Provider.steerTurn),
+      ];
+      return story(
+        Story.when(Thread.create(t1), Thread.send(t1, "first")),
+        // The turn has not started, so both steers wait for it, and both are held for editing.
+        Story.call(Provider.startTurn, { threadId: t1, text: "first" }),
+        Story.when(Thread.steer(t1, "held steer"), Thread.steer(t1, "later steer")),
+        Story.when(Thread.holdQueued(t1, 0), Thread.holdQueued(t1, 1)),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(t1)),
+
+        // Released first, the later steer still waits behind the one being edited.
+        Story.when(Thread.holdQueued(t1, 1, false)),
+        Story.runs(t1, ["running", "queued", "queued"]),
+
+        ...(ending === "cancel"
+          ? [
+              Story.when(Thread.holdQueued(t1, 0, false)),
+              ...steerJoins("held steer"),
+              ...steerJoins("later steer"),
+              Story.runs(t1, ["running", "cancelled", "cancelled"]),
+            ]
+          : ending === "save as a command"
+            ? [
+                // A command does not steer, so saving one drops its target; the steer behind it joins.
+                Story.when(Thread.editQueued(t1, 0, { text: "/review" })),
+                ...steerJoins("later steer"),
+                Story.runs(t1, ["running", "queued", "cancelled"]),
+                Story.projection(t1, (p) => assert.isUndefined(p.runs[1]?.steerWhenReadyRunId)),
+              ]
+            : [
+                // The turn refuses the long text, so the steer stays queued until an edit fixes it.
+                Story.when(
+                  Thread.editQueued(t1, 0, {
+                    text: "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1),
+                  }),
+                ),
+                ...steerJoins("later steer"),
+                Story.runs(t1, ["running", "queued", "cancelled"]),
+                Story.when(Thread.editQueued(t1, 0, { text: "fixed steer" })),
+                ...steerJoins("fixed steer"),
+                Story.runs(t1, ["running", "cancelled", "cancelled"]),
+              ]),
+      );
+    },
+  );
 });

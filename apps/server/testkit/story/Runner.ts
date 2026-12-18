@@ -433,7 +433,11 @@ const run = Effect.fn("Story.run")(function* (
         yield* recovery
           .reconcile(step.trigger)
           .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
-        if (step.trigger === "startup") yield* orchestrator.recoverDelegatedTasks;
+        // Matches server startup, which releases edit holds after delegated task recovery.
+        if (step.trigger === "startup")
+          yield* orchestrator.recoverDelegatedTasks.pipe(
+            Effect.andThen(orchestrator.releaseEditHolds),
+          );
         return yield* settle;
       }
     }

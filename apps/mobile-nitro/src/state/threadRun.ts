@@ -256,6 +256,13 @@ export function useQueuedRunEditSaving(ref: ThreadRef): boolean {
   return useAtomValue(savingAtomFamily(threadKey(ref)));
 }
 
+function setEditHold(ref: ThreadRef, runId: RunId, held: boolean) {
+  return runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedRunForEdit, {
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId, runId, held },
+  });
+}
+
 /** The draft the thread's composer holds now: its open queued edit's own, else the thread's. */
 export function composerDraftKey(ref: ThreadRef): string {
   const key = threadKey(ref);
@@ -317,16 +324,24 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 }
 
 /**
- * Opens a queued message in the composer, in a draft of its own; the edit ends by itself if the
- * run starts.
+ * Opens a queued message in the composer, in a draft of its own, once the server holds it, so the
+ * queue cannot send the original text while it is being edited; the edit ends by itself if the run
+ * starts. Resolves false when the server refused the hold.
  */
-export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
+export async function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit): Promise<boolean> {
   const key = threadKey(ref);
-  const previous = queuedRunEdits.get(key);
   // The queue's row for the open edit asks again; that edit keeps what was typed and attached.
-  if (previous?.runId === edit.runId) return;
+  if (queuedRunEdits.get(key)?.runId === edit.runId) return true;
+  const hold = await setEditHold(ref, edit.runId, true);
+  if (hold._tag !== "Success" || !hold.value) return false;
+  const previous = queuedRunEdits.get(key);
+  if (previous?.runId === edit.runId) return true;
   globalVoiceSession.cancel(key);
-  if (previous !== null) discardEditDraft(ref, previous.runId);
+  if (previous !== null) {
+    discardEditDraft(ref, previous.runId);
+    // Released after the new hold: releasing first could let the queue start the new message.
+    void setEditHold(ref, previous.runId, false);
+  }
   discardEditDraft(ref, edit.runId);
   setComposerDraftText(queuedEditDraftKey(key, edit.runId), edit.originalText);
   queuedRunEdits.begin(key, edit, {
@@ -340,6 +355,7 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     }),
     onRunLeftQueue: (_key, left) => exitQueuedRunEdit(ref, left),
   });
+  return true;
 }
 
 /** Cancels the edit: its draft goes, and the composer is back on the thread's own. */
@@ -348,6 +364,7 @@ export function endQueuedRunEdit(ref: ThreadRef) {
   if (edit === null) return;
   discardEditDraft(ref, edit.runId);
   queuedRunEdits.end(threadKey(ref));
+  void setEditHold(ref, edit.runId, false);
 }
 
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */

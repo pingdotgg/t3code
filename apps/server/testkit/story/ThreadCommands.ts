@@ -402,6 +402,29 @@ export const Thread = {
     }),
   }),
 
+  holdQueued: (
+    threadId: ThreadId,
+    indexOrRunId: number | RunId = 0,
+    held = true,
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `queued-run.edit-hold ${held ? "on" : "off"} (${String(indexOrRunId)})`,
+    threadId,
+    build: Effect.fn("Story.Thread.holdQueued")(function* (ctx, tid) {
+      const runId = yield* orFail(
+        queuedRunId(yield* projectionOf(ctx.orchestrator, tid), indexOrRunId),
+        `Thread.holdQueued: no queued run ${String(indexOrRunId)} on ${tid}`,
+      );
+      return {
+        type: "queued-run.edit-hold" as const,
+        commandId: ctx.nextCommandId("hold-queued"),
+        threadId: tid,
+        runId,
+        held,
+      };
+    }),
+  }),
+
   cancelQueued: (threadId: ThreadId, indexOrRunId: number | RunId = 0): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `queued-run.cancel (${String(indexOrRunId)})`,
