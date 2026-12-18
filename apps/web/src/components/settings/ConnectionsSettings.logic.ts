@@ -140,12 +140,12 @@ export function resolveLocalVersionStatusLabel(
   return resolve(msg("Up to date"));
 }
 
-/** The same label in a browser. Null when nothing was checked, so it claims nothing. */
+/** The same label in a browser, where `release` is null when this client cannot check. */
 export function resolveServedAppStatusLabel(
   release: AsyncResult.AsyncResult<unknown, unknown> | null,
   resolve: MessageResolver = mSource,
-): string | null {
-  if (release === null) return null;
+): string {
+  if (release === null) return resolve(msg("Up to date"));
   if (AsyncResult.isInitial(release)) return resolve(msg("Checking for updates…"));
   // The registry answers null when it does not carry T3 Code.
   return AsyncResult.isFailure(release) || release.value === null

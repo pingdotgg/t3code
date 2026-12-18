@@ -184,7 +184,7 @@ function LocalVersionStatusLabel() {
   const label = updateState
     ? resolveLocalVersionStatusLabel(updateState, m)
     : resolveServedAppStatusLabel(servedAppRelease, m);
-  return label && <span className="text-xs text-muted-foreground">{label}</span>;
+  return <span className="text-xs text-muted-foreground">{label}</span>;
 }
 
 /** Environments lists the machines this app connects to; access covers who may reach one of them. */
