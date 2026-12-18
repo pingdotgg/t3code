@@ -173,4 +173,10 @@ describe("T3 device instructions", () => {
     const prose = "Why does <t3_code_instructions> show up in chat?";
     assert.equal(stripT3PromptInstructions(prose), prose);
   });
+
+  it("drops a trailing runtime block from a replayed prompt sent without the envelope", () => {
+    const runtimeBlock = buildRuntimeInstructions({ harness: "acpRegistry", model: "default" });
+    assert.equal(stripT3PromptInstructions(`Run tests.\n${runtimeBlock}`), "Run tests.");
+    assert.equal(stripT3PromptInstructions(`Run tests.${runtimeBlock}`), "Run tests.");
+  });
 });
