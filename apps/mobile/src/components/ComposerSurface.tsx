@@ -5,6 +5,7 @@ import Animated, {
   FadeIn,
   type LayoutAnimationFunction,
   ReduceMotion,
+  useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
@@ -96,15 +97,27 @@ export function useCompactComposerEditor(
   const compactBottom = (compactRowHeight - minimum) / 2;
   const isRTL = I18nManager.isRTL;
   const expandedRowHeight = height + EXPANDED_EDITOR_BOTTOM;
-  const expansion = useDerivedValue(() => {
-    const target = isExpanded ? 1 : 0;
-    return animate && !stacked
-      ? withTiming(target, {
-          duration: COMPOSER_TRANSITION_DURATION_MS,
-          reduceMotion: ReduceMotion.System,
-        })
-      : target;
-  });
+  const target = isExpanded ? 1 : 0;
+  const expansion = useSharedValue(target);
+  const expansionTarget = useSharedValue(target);
+  // Only a new target moves the editor. A send blurs it mid-collapse, and stopping to snap there
+  // would drop the composer, and the feed resting on it, in one frame.
+  useAnimatedReaction(
+    () => target,
+    (next) => {
+      if (next === expansionTarget.get()) return;
+      expansionTarget.set(next);
+      expansion.set(
+        animate && !stacked
+          ? withTiming(next, {
+              duration: COMPOSER_TRANSITION_DURATION_MS,
+              reduceMotion: ReduceMotion.System,
+            })
+          : next,
+      );
+    },
+    [target, animate, stacked],
+  );
   const viewportHeight = useDerivedValue(() =>
     stacked && animate ? withTiming(height, STACKED_HEIGHT_TIMING) : height,
   );
@@ -150,15 +163,18 @@ export function useCompactComposerEditor(
       right: isExpanded ? EXPANDED_EDITOR_INSET : compactInsets.right,
     };
   });
-  const containerStyle = useAnimatedStyle(() => ({
-    height: stacked
+  // The editor row's height on the UI thread, which leads the row's layout while it animates.
+  const rowHeight = useDerivedValue(() =>
+    stacked
       ? viewportHeight.value + STACKED_ROW_HEIGHT
       : compactRowHeight + (expandedRowHeight - compactRowHeight) * expansion.value,
-  }));
+  );
+  const containerStyle = useAnimatedStyle(() => ({ height: rowHeight.value }));
   return {
     isExpanded,
     isResizing,
     growth,
+    rowHeight,
     containerStyle,
     // The expanded toolbar takes the row the text is leaving; reveal it once the text has lifted.
     // An entering animation hides it from its first frame, which a shared-value opacity cannot.

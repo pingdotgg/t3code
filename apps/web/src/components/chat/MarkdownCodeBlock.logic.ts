@@ -17,8 +17,8 @@ export function highlighterLanguageOf(language: string): string {
 }
 
 const FENCE_TITLE_ATTR_REGEX =
-  /(?:^|\s)(?:title|file(?:name)?)=(?:"([^"]+)"|'([^']+)'|([^\s"']\S*))/i;
-const FENCE_FILENAME_TOKEN_REGEX = /^[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
+  /(?:^|\s)(?:title|file(?:name)?)=(?:"(?!\s*")([^"]+)"|'(?!\s*')([^']+)'|([^\s"']\S*))/i;
+const FENCE_FILENAME_TOKEN_REGEX = /^(?:\.{1,2}\/)*[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
 
 export function extractFenceTitle(meta: string | undefined): string | null {
   if (!meta) return null;
@@ -46,6 +46,13 @@ export function extractPreCodeMeta(node: unknown): string | undefined {
   return typeof meta === "string" && meta.trim().length > 0 ? meta.trim() : undefined;
 }
 
+function lineBreakCount(text: string) {
+  const breaks = /\r\n?|\n/g;
+  let count = 0;
+  while (breaks.test(text)) count++;
+  return count;
+}
+
 export function isClosedCodeFence(node: Element | undefined, text: string, code: string): boolean {
   const start = node?.position?.start.offset;
   const end = node?.position?.end.offset;
@@ -70,7 +77,7 @@ export function isClosedCodeFence(node: Element | undefined, text: string, code:
     closing.length >= opening.length &&
     // Only a real closer is omitted from parsed code. A CRLF stream cut after
     // CR must not count as an extra source line.
-    source.replace(/\r$/, "").split(/\r\n|\r|\n/).length > code.split(/\r\n|\r|\n/).length
+    lineBreakCount(source.replace(/\r$/, "")) > lineBreakCount(code)
   );
 }
 
