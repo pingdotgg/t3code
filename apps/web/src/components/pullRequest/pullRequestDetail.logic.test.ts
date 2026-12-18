@@ -1284,7 +1284,7 @@ describe("pullRequestLinkSubject", () => {
     expect(cutOff).toMatchObject({ direction: "rtl" });
   });
 
-  it("keeps raw HTML breaks, images and blocks between words in a linked comment's excerpt", () => {
+  it("keeps raw HTML breaks, images, blocks and script numbers in a linked comment's excerpt", () => {
     const url = "https://github.com/acme/app/pull/7#issuecomment-5";
     const excerpt = (body: string) =>
       pullRequestLinkSubject(url, {
@@ -1313,5 +1313,15 @@ describe("pullRequestLinkSubject", () => {
       excerpt: "Logs Build failed",
     });
     expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
+    expect(
+      excerpt(
+        "Cache holds 10<sup>6</sup> entries, not 106; see note<sup>[2](#n2)</sup> and Q<sup>th</sup>.",
+      ),
+    ).toMatchObject({
+      excerpt: "Cache holds 10⁶ entries, not 106; see note2 and Qth.",
+    });
+    expect(excerpt("Timeout is 10<sup>-3</sup> s; store H<sub>2</sub>O.")).toMatchObject({
+      excerpt: "Timeout is 10⁻³ s; store H₂O.",
+    });
   });
 });
