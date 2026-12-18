@@ -35,7 +35,7 @@ import * as Scope from "effect/Scope";
 
 import { ServerConfig } from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { othersOf } from "../environmentControl/ForkMachines.ts";
+import { e2bMissingSnapshotFiles, othersOf } from "../environmentControl/ForkMachines.ts";
 import {
   hasRoomNow,
   makeSlots,
@@ -728,7 +728,11 @@ export const make = Effect.fn("WorktreeForks.make")(function* (
             cause,
             ...(isBusy(cause) ? { busy: true } : {}),
           }),
-      }),
+      }).pipe(
+        Effect.tapError(({ cause }) =>
+          e2bMissingSnapshotFiles(cause) ? lane.bases.invalidate(checkout, imageId) : Effect.void,
+        ),
+      ),
       (id, exit) => endSandbox(lane, job.id, id, exit),
     ).pipe(Effect.onError(() => Effect.sync(() => live.delete(job.id))));
     const state = yield* lane.cache
@@ -1696,7 +1700,8 @@ export const make = Effect.fn("WorktreeForks.make")(function* (
 
   /**
    * Ends a platform's sandboxes of this host that no running job or build owns, its bases no record
-   * holds and its unused uploads. Each platform prunes only against its own records.
+   * holds and its unused uploads, then refreshes its active repositories' bases. Each platform
+   * prunes only against its own records.
    */
   const sweepLane = Effect.fn("WorktreeForks.sweepLane")(
     function* (lane: Lane) {
@@ -1726,6 +1731,7 @@ export const make = Effect.fn("WorktreeForks.make")(function* (
           }),
         ),
       );
+      yield* lane.bases.refreshActive;
     },
     (effect, lane) =>
       effect.pipe(

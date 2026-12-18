@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
+import { SandboxError } from "e2b";
 
 import { ServerConfig } from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -132,6 +133,7 @@ const setup = (
     localFirst: options.localFirst ?? null,
     maxJobMs: 120 * 60_000,
     maxCopyBackBytes: 100 * 1024 * 1024,
+    baseRefreshMs: 10 * 60_000,
     repositories: new Map([[repository.repository, repository]]),
     bunShim: null,
   };
@@ -1644,6 +1646,46 @@ it.effect("a copy E2B refuses for want of room is retried instead of refused", (
     expect(e2bFake.running().size).toBe(0);
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
+
+it.effect(
+  "a copy E2B cannot place for its base's missing files drops that base and rebuilds it",
+  () => {
+    const { root, stateDir, e2bFake, layer, start } = setup({ e2b: true });
+    return Effect.gen(function* () {
+      e2bFake.failNext(
+        "create",
+        Object.assign(
+          new SandboxError("500: Failed to place sandbox: sandbox files for 'e2b-base' not found"),
+          { statusCode: 500 },
+        ),
+      );
+      const rebuild = e2bFake.hold("create");
+      const deleted = e2bFake.next("deleteImage");
+      const forks = yield* start;
+      const outcome = yield* forks.exec(request(root, { platform: "e2b" }), watcher().observer);
+
+      expect(outcome._tag).toBe("NotStarted");
+      const record = JSON.parse(
+        NodeFS.readFileSync(
+          NodePath.join(stateDir, "worktree-forks", "acme__widgets.e2b.json"),
+          "utf8",
+        ),
+      );
+      expect(record.bases).toEqual([]);
+      expect(yield* Effect.promise(() => deleted)).toEqual({
+        op: "deleteImage",
+        imageId: "e2b-base",
+      });
+      yield* Effect.promise(() => rebuild.reached);
+      expect(e2bFake.calls.at(-1)).toMatchObject({
+        op: "create",
+        imageId: "tpl",
+        tags: { job: "base-e2b-acme__widgets" },
+      });
+      rebuild.open();
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
 
 const localFirst = { cpuBelow: 30, ioBelow: 10, memoryBelow: 5, maxPerMinute: 2 };
 

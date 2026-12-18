@@ -2,7 +2,7 @@
 /**
  * The images a repository's copies boot from: its default branch with prepare commands already run,
  * so a copy only applies the worktree's own changes. This host builds the first one on demand from a
- * git bundle of its own fetch (a copy needs no git credential), refreshes at most hourly, keeps two.
+ * git bundle of its own fetch (a copy needs no git credential), keeps it close to origin, keeps two.
  *
  * @module worktreeForkBases
  */
@@ -26,6 +26,7 @@ import {
   type ForkRepository,
   type ForkSandboxes,
   platformImage,
+  SandboxesBusy,
   type WorktreeForksHost,
 } from "./worktreeForksConfig.ts";
 import { type Checkout, sandboxEnvironment } from "./worktreeForkShip.ts";
@@ -36,10 +37,10 @@ const DAY = 24 * HOUR;
 const IMAGE_TTL_MS = 14 * DAY;
 /** A copy never boots from an image that might expire while it starts. */
 const USABLE_MS = 13 * DAY;
-const CHECK_EVERY_MS = HOUR;
 /** Rebuilt at the same commit after this, so a repository whose origin is quiet keeps a base. */
 const RENEW_AFTER_MS = 7 * DAY;
-const FAILURE_BACKOFF_MS = HOUR;
+/** The sweep keeps current only the bases of repositories a copy used this recently. */
+const ACTIVE_WINDOW_MS = 3 * DAY;
 const KEEP = 2;
 const PREPARE_TIMEOUT_MS = 20 * 60_000;
 const SNAPSHOT_TIMEOUT_MS = 15 * 60_000;
@@ -63,45 +64,89 @@ const ForkBaseRecord = Schema.Struct({
   /** When origin was last compared with the newest base. */
   checkedAt: Schema.NullOr(Schema.Number),
   failure: Schema.NullOr(
-    Schema.Struct({ key: Schema.String, at: Schema.Number, message: Schema.String }),
+    Schema.Struct({
+      key: Schema.String,
+      at: Schema.Number,
+      message: Schema.String,
+      /** Builds for `key` that failed in a row. */
+      attempts: Schema.optional(Schema.Int),
+    }),
   ),
+  /** The repository's main checkout, which outlives the worktree a copy was asked from. */
+  sourceRoot: Schema.optional(Schema.String),
+  /** When a copy last asked for a base, as of the last write. */
+  lastUsedAt: Schema.optional(Schema.Number),
 });
 export type ForkBaseRecord = typeof ForkBaseRecord.Type;
 const decodeRecord = Schema.decodeUnknownSync(Schema.fromJsonString(ForkBaseRecord));
 const encodeRecord = Schema.encodeSync(Schema.fromJsonString(ForkBaseRecord));
 
+/** The bases built with the current key that are still usable, newest first. */
+const usableBases = (record: ForkBaseRecord | null, key: string, now: number) =>
+  record?.key === key ? record.bases.filter((base) => now - base.builtAt < USABLE_MS) : [];
+
 /** The image a copy boots from: the newest one built with the current key that is still usable. */
 export const pickBase = (record: ForkBaseRecord | null, key: string, now: number) =>
-  record?.key === key
-    ? (record.bases.find((base) => now - base.builtAt < USABLE_MS) ?? null)
-    : null;
+  usableBases(record, key, now)[0] ?? null;
 
 /** Whether to compare origin with the newest base again. */
-export const refreshDue = (record: ForkBaseRecord | null, key: string, now: number) =>
-  record?.key === key && (record.checkedAt === null || now - record.checkedAt >= CHECK_EVERY_MS);
+export const refreshDue = (
+  record: ForkBaseRecord | null,
+  key: string,
+  now: number,
+  intervalMs: number,
+) => record?.key === key && (record.checkedAt === null || now - record.checkedAt >= intervalMs);
 
 /** Whether a refresh builds a new image: origin moved past the newest base, or it is aging out. */
 export const rebuildDue = (newest: ForkBase, tip: string, now: number) =>
   newest.sha !== tip || now - newest.builtAt >= RENEW_AFTER_MS;
 
-/** Whether a failed build for `key` keeps another from starting yet. */
-export const backingOff = (record: ForkBaseRecord | null, key: string, now: number) =>
-  record?.failure?.key === key && now - record.failure.at < FAILURE_BACKOFF_MS;
+/**
+ * Whether a failed build for `key` keeps another from starting yet: for `intervalMs`, twice as
+ * long after each failure in a row, up to a day.
+ */
+export const backingOff = (
+  record: ForkBaseRecord | null,
+  key: string,
+  now: number,
+  intervalMs: number,
+) => {
+  const failure = record?.failure;
+  return (
+    failure?.key === key &&
+    now - failure.at < Math.min(DAY, intervalMs * 2 ** ((failure.attempts ?? 1) - 1))
+  );
+};
 
-/** The record once `built` exists, and the images it no longer keeps: past the newest two, and every older key's. */
+/**
+ * The record once `built` exists, and the images it no longer keeps: the bases its build failed on,
+ * past the newest two, and every older key's.
+ */
 export const afterBuild = (
   record: ForkBaseRecord | null,
   repository: string,
   key: string,
   built: ForkBase,
+  failedOn: ReadonlyArray<string>,
 ): { readonly record: ForkBaseRecord; readonly drop: ReadonlyArray<string> } => {
-  const bases = [built, ...(record?.key === key ? record.bases : [])].slice(0, KEEP);
+  const previous =
+    record?.key === key ? record.bases.filter((base) => !failedOn.includes(base.imageId)) : [];
+  const bases = [built, ...previous].slice(0, KEEP);
   const kept = new Set(bases.map((base) => base.imageId));
   return {
-    record: { repository, key, bases, checkedAt: built.builtAt, failure: null },
+    record: { ...record, repository, key, bases, checkedAt: built.builtAt, failure: null },
     drop: (record?.bases ?? []).map((base) => base.imageId).filter((id) => !kept.has(id)),
   };
 };
+
+/**
+ * The record without `imageId`, a base no copy can start from, and without the failure whose
+ * backoff would hold up its replacement. Null when the record does not hold it.
+ */
+export const withoutBase = (record: ForkBaseRecord | null, key: string, imageId: string) =>
+  record?.key === key && record.bases.some((base) => base.imageId === imageId)
+    ? { ...record, bases: record.bases.filter((base) => base.imageId !== imageId), failure: null }
+    : null;
 
 export class BaseUnavailable extends Schema.TaggedError<BaseUnavailable>()("BaseUnavailable", {
   reason: Schema.Literals(["building", "failed"]),
@@ -110,20 +155,20 @@ export class BaseUnavailable extends Schema.TaggedError<BaseUnavailable>()("Base
   override get message(): string {
     return this.reason === "building"
       ? "This repository's first copy is being built; this run stays here."
-      : "This repository's copy could not be built; the server log says why, and it is tried again within the hour.";
+      : "This repository's copy could not be built; the server log says why, and it is tried again later.";
   }
 }
 
 class BaseBuildFailed extends Schema.TaggedError<BaseBuildFailed>()("BaseBuildFailed", {
   step: Schema.Literals(["fetch", "pack", "create", "checkout", "prepare", "snapshot", "record"]),
   cause: Schema.Defect(),
-  /** A prepare failure on an image built from an older base, which the platform image may not share. */
-  layered: Schema.optional(Schema.Boolean),
 }) {
   override get message(): string {
     return `Building the repository's base failed at its ${this.step} step.`;
   }
 }
+
+const isBusy = Schema.is(SandboxesBusy);
 
 class BaseDeleteFailed extends Schema.TaggedError<BaseDeleteFailed>()("BaseDeleteFailed", {
   cause: Schema.Defect(),
@@ -183,6 +228,10 @@ export interface Bases {
     waitForFirst: boolean,
   ) => Effect.Effect<ForkBase, BaseUnavailable>;
   readonly hasBase: (checkout: Checkout) => Effect.Effect<boolean>;
+  /** Drops a base no copy can start from, so copies use the one before it, and rebuilds at once. */
+  readonly invalidate: (checkout: Checkout, imageId: string) => Effect.Effect<void>;
+  /** Starts a due refresh for each repository a copy used in the last three days. */
+  readonly refreshActive: Effect.Effect<void>;
   /** Waits for every build and refresh in flight now to end, however it ends. */
   readonly idle: Effect.Effect<void>;
   /** The images the records hold. Fails when a record cannot be read, so nothing is pruned on a guess. */
@@ -208,6 +257,8 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
   const serverEnvironment = portableEnvironment(yield* HostProcess.Environment);
   const scope = yield* Effect.scope;
   const builds = new Map<string, Deferred.Deferred<ForkBase, BaseUnavailable>>();
+  /** When a copy last asked for each repository's base, by owner/name. */
+  const usedAt = new Map<string, number>();
   const keyOf = (repository: ForkRepository) => baseKey(platform, repository);
   const recordPath = (repository: ForkRepository, kind: string | null = platform.kind) =>
     NodePath.join(
@@ -227,24 +278,36 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
     const record = decodeRecord(NodeFS.readFileSync(unsuffixed, "utf8"));
     return record.key === keyOf(repository) ? record : null;
   };
-  const readRecord = (repository: ForkRepository) =>
-    Effect.sync(() => {
-      try {
-        return loadRecord(repository);
-      } catch {
-        return null;
-      }
-    });
-  const writeRecord = (repository: ForkRepository, record: ForkBaseRecord) =>
+  const readRecordNow = (repository: ForkRepository) => {
+    try {
+      return loadRecord(repository);
+    } catch {
+      return null;
+    }
+  };
+  const readRecord = (repository: ForkRepository) => Effect.sync(() => readRecordNow(repository));
+  /** Reads and writes in one synchronous step, so no other fiber's write lands between and is lost. */
+  const updateRecord = <A extends { readonly record: ForkBaseRecord | null }>(
+    repository: ForkRepository,
+    change: (record: ForkBaseRecord | null) => A,
+  ) =>
     Effect.try({
       try: () => {
+        const next = change(readRecordNow(repository));
+        if (next.record === null) return next;
         const path = recordPath(repository);
         NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
-        NodeFS.writeFileSync(`${path}.tmp`, encodeRecord(record));
+        NodeFS.writeFileSync(`${path}.tmp`, encodeRecord(next.record));
         NodeFS.renameSync(`${path}.tmp`, path);
+        return next;
       },
       catch: (cause) => new BaseBuildFailed({ step: "record", cause }),
     });
+  /** Where and when this host last used the repository, which the sweep's refresh goes by. */
+  const withUsage = (record: ForkBaseRecord, sourceRoot: string): ForkBaseRecord => {
+    const lastUsedAt = usedAt.get(record.repository) ?? record.lastUsedAt;
+    return { ...record, sourceRoot, ...(lastUsedAt === undefined ? {} : { lastUsedAt }) };
+  };
 
   // Steps of one build, which has its own span.
   const onHost = Effect.fnUntraced(function* (
@@ -294,36 +357,43 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
       });
   });
 
-  /** A `fresh` build starts from the platform image, never from an older base. */
-  const build = Effect.fn("WorktreeForks.buildBase")(function* (
-    checkout: Checkout,
-    fresh: boolean,
-  ) {
-    const { repository, root } = checkout;
-    const record = yield* readRecord(repository);
-    const from = fresh ? null : pickBase(record, keyOf(repository), yield* Clock.currentTimeMillis);
-    const originHead = yield* runner
+  const deleteImage = (imageId: string) =>
+    Effect.tryPromise({
+      try: () => sandboxes.deleteImage(imageId),
+      catch: (cause) => new BaseDeleteFailed({ cause }),
+    }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("an old worktree fork base could not be deleted", { cause }),
+      ),
+    );
+
+  /**
+   * The repository's main checkout, which outlives a linked worktree, and holds the gitignored
+   * ship paths such as .env that usually live only there.
+   */
+  const mainCheckout = Effect.fnUntraced(function* (root: string) {
+    const commonDir = yield* runner
       .run({
         command: "git",
-        args: ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
         cwd: root,
       })
       .pipe(Effect.option);
-    const branch =
-      originHead._tag === "Some" && Number(originHead.value.code) === 0
-        ? originHead.value.stdout.trim().replace(/^origin\//, "")
-        : "main";
-    yield* onHost("fetch", root, "git", ["fetch", "-q", "origin", branch]);
-    const tip = (yield* onHost("fetch", root, "git", [
-      "rev-parse",
-      `refs/remotes/origin/${branch}`,
-    ])).trim();
-    const now = yield* Clock.currentTimeMillis;
-    if (!fresh && from !== null && record !== null && !rebuildDue(from, tip, now)) {
-      yield* writeRecord(repository, { ...record, checkedAt: now });
-      return from;
-    }
+    return commonDir._tag === "Some" &&
+      Number(commonDir.value.code) === 0 &&
+      NodePath.basename(commonDir.value.stdout.trim()) === ".git"
+      ? NodePath.dirname(commonDir.value.stdout.trim())
+      : root;
+  });
 
+  const buildImage = Effect.fnUntraced(function* (
+    checkout: Checkout,
+    from: ForkBase | null,
+    branch: string,
+    tip: string,
+    mainRoot: string,
+  ) {
+    const { repository, root } = checkout;
     const dir = NodePath.join(stateDir, "worktree-forks", "tmp", NodeCrypto.randomUUID());
     yield* Effect.acquireRelease(
       Effect.sync(() => NodeFS.mkdirSync(dir, { recursive: true })),
@@ -341,30 +411,15 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
       ]);
       parts.push("base.bundle");
     }
-    // Gitignored ship paths such as .env usually live only in the main checkout, and a refresh can
-    // be triggered from any linked worktree of the repository.
-    const commonDir = yield* runner
-      .run({
-        command: "git",
-        args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        cwd: root,
-      })
-      .pipe(Effect.option);
-    const mainRoot =
-      commonDir._tag === "Some" &&
-      Number(commonDir.value.code) === 0 &&
-      NodePath.basename(commonDir.value.stdout.trim()) === ".git"
-        ? NodePath.dirname(commonDir.value.stdout.trim())
-        : null;
     const packFrom = (from: string, paths: ReadonlyArray<string>) =>
       paths.length === 0 ? [] : ["-C", from, ...paths];
     const present = (from: string, path: string) => NodeFS.existsSync(NodePath.join(from, path));
     const shipped = repository.ship.filter((path) => present(root, path));
     const fromMain =
-      mainRoot === null || mainRoot === root
+      mainRoot === root
         ? []
         : repository.ship.filter((path) => !present(root, path) && present(mainRoot, path));
-    const members = [...packFrom(root, shipped), ...packFrom(mainRoot ?? root, fromMain)];
+    const members = [...packFrom(root, shipped), ...packFrom(mainRoot, fromMain)];
     yield* onHost("pack", root, "tar", [
       "-czf",
       NodePath.join(dir, "ship.tgz"),
@@ -403,12 +458,7 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
       yield* inSandbox("prepare", sandboxId, ["bash", "-lc", command], {
         env: prepareEnvironment,
         workdir: repository.workDir,
-      }).pipe(
-        Effect.mapError(
-          (error) =>
-            new BaseBuildFailed({ step: error.step, cause: error.cause, layered: from !== null }),
-        ),
-      );
+      });
     yield* inSandbox("snapshot", sandboxId, [
       "sh",
       "-c",
@@ -417,62 +467,103 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
       repository.workDir,
       ...repository.ship,
     ]);
-    const imageId = yield* Effect.tryPromise({
+    return yield* Effect.tryPromise({
       try: () => sandboxes.saveDisk(sandboxId, IMAGE_TTL_MS, SNAPSHOT_TIMEOUT_MS),
       catch: (cause) => new BaseBuildFailed({ step: "snapshot", cause }),
     });
+  });
+
+  const build = Effect.fn("WorktreeForks.buildBase")(function* (
+    checkout: Checkout,
+    sourceRoot: string,
+  ) {
+    const { repository, root } = checkout;
+    const key = keyOf(repository);
+    const originHead = yield* runner
+      .run({
+        command: "git",
+        args: ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        cwd: root,
+      })
+      .pipe(Effect.option);
+    const branch =
+      originHead._tag === "Some" && Number(originHead.value.code) === 0
+        ? originHead.value.stdout.trim().replace(/^origin\//, "")
+        : "main";
+    const fetchedAt = yield* Clock.currentTimeMillis;
+    yield* onHost("fetch", root, "git", ["fetch", "-q", "origin", branch]);
+    const tip = (yield* onHost("fetch", root, "git", [
+      "rev-parse",
+      `refs/remotes/origin/${branch}`,
+    ])).trim();
+    const now = yield* Clock.currentTimeMillis;
+    // Read after the fetch, so a base dropped while it ran is neither kept nor built on.
+    const { unchanged, candidates } = yield* updateRecord(repository, (latest) => {
+      const usable = usableBases(latest, key, now);
+      const newest = usable[0];
+      return latest !== null && newest !== undefined && !rebuildDue(newest, tip, now)
+        ? {
+            record: withUsage({ ...latest, checkedAt: fetchedAt, failure: null }, sourceRoot),
+            unchanged: newest,
+            candidates: usable,
+          }
+        : { record: null, unchanged: null, candidates: usable };
+    });
+    if (unchanged !== null) return unchanged;
+
+    /**
+     * Each kept base in turn, then the platform image: a base can carry a broken checkout or a
+     * stale toolchain. A platform out of room for one is out of room for the next.
+     */
+    const buildFrom = (
+      index: number,
+    ): Effect.Effect<
+      { readonly imageId: string; readonly failedOn: ReadonlyArray<string> },
+      BaseBuildFailed
+    > => {
+      const from = candidates[index] ?? null;
+      return buildImage(checkout, from, branch, tip, sourceRoot).pipe(
+        Effect.scoped,
+        Effect.map((imageId) => ({
+          imageId,
+          failedOn: candidates.slice(0, index).map((base) => base.imageId),
+        })),
+        Effect.catchIf(
+          (error) => from !== null && !(error.step === "create" && isBusy(error.cause)),
+          (error) =>
+            Effect.logInfo("worktree fork base build failed on an older base; trying the next", {
+              repository: repository.repository,
+              platform: platform.kind,
+              imageId: from?.imageId,
+              step: error.step,
+              cause: error.cause,
+            }).pipe(Effect.andThen(buildFrom(index + 1))),
+        ),
+      );
+    };
+    const { imageId, failedOn } = yield* buildFrom(0);
     const built = { imageId, sha: tip, builtAt: yield* Clock.currentTimeMillis };
-    const next = afterBuild(
-      yield* readRecord(repository),
-      repository.repository,
-      keyOf(repository),
-      built,
-    );
-    yield* writeRecord(repository, next.record);
+    const { drop } = yield* updateRecord(repository, (latest) => {
+      const next = afterBuild(latest, repository.repository, key, built, failedOn);
+      return { ...next, record: withUsage(next.record, sourceRoot) };
+    });
     yield* Effect.logInfo("worktree fork base built", {
       repository: repository.repository,
       platform: platform.kind,
       imageId,
       sha: tip,
     });
-    for (const dropped of next.drop)
-      yield* Effect.tryPromise({
-        try: () => sandboxes.deleteImage(dropped),
-        catch: (cause) => new BaseDeleteFailed({ cause }),
-      }).pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("an old worktree fork base could not be deleted", { cause }),
-        ),
-      );
+    for (const dropped of drop) yield* deleteImage(dropped);
     return built;
-  }, Effect.scoped);
+  });
 
-  /**
-   * Bases layer on each other, so one keeps the toolchain of the template it first came from. A
-   * prepare that fails on such a base is retried once from the platform image, which may have moved on.
-   */
-  const buildHealing = (checkout: Checkout) =>
-    build(checkout, false).pipe(
-      Effect.catchIf(
-        (error) => error.step === "prepare" && error.layered === true,
-        (error) =>
-          Effect.logInfo(
-            "worktree fork base prepare failed on its base; rebuilding from the platform image",
-            {
-              repository: checkout.repository.repository,
-              platform: platform.kind,
-              cause: error.cause,
-            },
-          ).pipe(Effect.andThen(build(checkout, true))),
-      ),
-    );
-
-  const settle = (checkout: Checkout) =>
-    buildHealing(checkout).pipe(
+  const settle = Effect.fnUntraced(function* (checkout: Checkout) {
+    const { repository } = checkout;
+    const key = keyOf(repository);
+    const sourceRoot = yield* mainCheckout(checkout.root);
+    return yield* build(checkout, sourceRoot).pipe(
       Effect.tapError((error) =>
         Effect.gen(function* () {
-          const { repository } = checkout;
-          const key = keyOf(repository);
           yield* Effect.logWarning("worktree fork base build failed", {
             repository: repository.repository,
             platform: platform.kind,
@@ -480,16 +571,25 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
             cause: error.cause,
           });
           const at = yield* Clock.currentTimeMillis;
-          const record = yield* readRecord(repository);
-          yield* writeRecord(repository, {
-            ...(record ?? { repository: repository.repository, key, bases: [] }),
-            checkedAt: at,
-            failure: { key, at, message: error.message },
+          yield* updateRecord(repository, (record) => {
+            const attempts =
+              (record?.failure?.key === key ? (record.failure.attempts ?? 1) : 0) + 1;
+            return {
+              record: withUsage(
+                {
+                  ...(record ?? { repository: repository.repository, key, bases: [] }),
+                  checkedAt: at,
+                  failure: { key, at, message: error.message, attempts },
+                },
+                sourceRoot,
+              ),
+            };
           }).pipe(Effect.ignore);
         }),
       ),
       Effect.mapError((cause) => new BaseUnavailable({ reason: "failed", cause })),
     );
+  });
 
   /** The build in flight for the checkout's repository, started now when there is none. */
   const buildOnce = Effect.fn("WorktreeForks.buildOnce")(function* (checkout: Checkout) {
@@ -512,10 +612,24 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
       const key = keyOf(checkout.repository);
       const record = yield* readRecord(checkout.repository);
       const now = yield* Clock.currentTimeMillis;
+      usedAt.set(checkout.repository.repository, now);
+      // The sweep goes by these after a restart; an hour stale is close enough for its three days.
+      if (
+        record?.key === key &&
+        (record.sourceRoot === undefined ||
+          record.lastUsedAt === undefined ||
+          now - record.lastUsedAt >= HOUR)
+      ) {
+        const sourceRoot = record.sourceRoot ?? (yield* mainCheckout(checkout.root));
+        yield* updateRecord(checkout.repository, (latest) => ({
+          record: latest?.key === key ? withUsage(latest, latest.sourceRoot ?? sourceRoot) : null,
+        })).pipe(Effect.ignore);
+      }
       const base = pickBase(record, key, now);
-      const blocked = backingOff(record, key, now);
+      const blocked = backingOff(record, key, now, host.baseRefreshMs);
       if (base !== null) {
-        if (refreshDue(record, key, now) && !blocked) yield* buildOnce(checkout);
+        if (refreshDue(record, key, now, host.baseRefreshMs) && !blocked)
+          yield* buildOnce(checkout);
         return base;
       }
       if (blocked) return yield* new BaseUnavailable({ reason: "failed" });
@@ -528,6 +642,50 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
   const hasBase: Bases["hasBase"] = Effect.fn("WorktreeForks.hasBase")(function* (checkout) {
     const record = yield* readRecord(checkout.repository);
     return pickBase(record, keyOf(checkout.repository), yield* Clock.currentTimeMillis) !== null;
+  });
+
+  const invalidate: Bases["invalidate"] = Effect.fn("WorktreeForks.invalidateBase")(
+    function* (checkout, imageId) {
+      const { repository } = checkout;
+      const { record } = yield* updateRecord(repository, (latest) => ({
+        record: withoutBase(latest, keyOf(repository), imageId),
+      }));
+      if (record === null) return;
+      yield* Effect.logWarning("dropped a worktree fork base no copy can start from", {
+        repository: repository.repository,
+        platform: platform.kind,
+        imageId,
+      });
+      yield* buildOnce(checkout);
+      // The copy that found it broken runs locally at once instead of waiting on the delete.
+      yield* deleteImage(imageId).pipe(Effect.forkIn(scope));
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("a broken worktree fork base could not be dropped", { cause }),
+        ),
+      ),
+  );
+
+  const refreshActive = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    for (const repository of host.repositories.values()) {
+      const key = keyOf(repository);
+      const record = yield* readRecord(repository);
+      const lastUsed = usedAt.get(repository.repository) ?? record?.lastUsedAt;
+      const root = record?.sourceRoot;
+      if (
+        root !== undefined &&
+        lastUsed !== undefined &&
+        now - lastUsed < ACTIVE_WINDOW_MS &&
+        NodeFS.existsSync(root) &&
+        pickBase(record, key, now) !== null &&
+        refreshDue(record, key, now, host.baseRefreshMs) &&
+        !backingOff(record, key, now, host.baseRefreshMs)
+      )
+        yield* buildOnce({ root, cwd: root, repository, head: "", branch: null });
+    }
   });
 
   const idle = Effect.suspend(() =>
@@ -546,5 +704,5 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
     catch: (cause) => new BaseDeleteFailed({ cause }),
   });
 
-  return { current, hasBase, idle, kept } satisfies Bases;
+  return { current, hasBase, invalidate, refreshActive, idle, kept } satisfies Bases;
 });

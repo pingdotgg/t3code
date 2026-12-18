@@ -197,6 +197,16 @@ if size > 0:
 const STDIN_CHUNK = 4 * 1024 * 1024;
 
 /**
+ * Room for a large upload at E2B's slowest observed rate, never past a fork base build's 3-hour
+ * lifetime: a cold base's git bundle can be gigabytes, where the measured rate is about 1.3 MB/s.
+ */
+export const uploadTimeoutMs = (sizeBytes: number) =>
+  Math.max(
+    PREPARE_COMMAND_TIMEOUT_MS,
+    Math.min(3 * 3_600_000, Math.ceil((sizeBytes / (256 * 1024)) * 1000)),
+  );
+
+/**
  * Streams a file to a sandbox upload URL at the pace the socket drains.
  * `files.write` goes through Node's fetch in the bundled server, which reads a
  * streamed body far ahead of the network: one 150 MB upload held about that
@@ -207,7 +217,7 @@ export async function uploadFile(url: string, path: string, size: number) {
   const request = (target.protocol === "http:" ? NodeHttp : NodeHttps).request(target, {
     method: "POST",
     headers: { "content-type": "application/octet-stream", "content-length": size },
-    signal: AbortSignal.timeout(PREPARE_COMMAND_TIMEOUT_MS),
+    signal: AbortSignal.timeout(uploadTimeoutMs(size)),
   });
   const sent = NodeStreamPromises.pipeline(NodeFS.createReadStream(path), request);
   // envd can answer (a 401, say) before it reads the body, and then the

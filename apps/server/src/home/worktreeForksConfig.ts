@@ -90,6 +90,8 @@ const WorktreeForksFile = Schema.Struct({
   ),
   maxJobMinutes: Schema.optional(Bounded(1440)),
   maxCopyBackMiB: Schema.optional(Bounded(4096)),
+  /** How often a repository's base is checked against origin. Default 10. */
+  baseRefreshMinutes: Schema.optional(Bounded(1440)),
   repositories: Schema.Array(
     Schema.Struct({
       repository: TrimmedNonEmptyString,
@@ -232,6 +234,8 @@ export interface WorktreeForksHost {
   readonly localFirst: LocalFirstSettings | null;
   readonly maxJobMs: number;
   readonly maxCopyBackBytes: number;
+  /** Also how long a failed base build first waits before the next. */
+  readonly baseRefreshMs: number;
   /** By canonical owner/name. */
   readonly repositories: ReadonlyMap<string, ForkRepository>;
   /** Null when the bun shim is turned off. */
@@ -448,6 +452,7 @@ const hostOf = (file: typeof WorktreeForksFile.Type): WorktreeForksHost => {
           },
     maxJobMs: (file.maxJobMinutes ?? 120) * 60_000,
     maxCopyBackBytes: (file.maxCopyBackMiB ?? 100) * 1024 * 1024,
+    baseRefreshMs: (file.baseRefreshMinutes ?? 10) * 60_000,
     repositories,
     bunShim:
       file.bunShim === false

@@ -55,6 +55,7 @@ it.effect("applies defaults and merges sizes over the built-in ones", () =>
       localFirst: null,
       maxJobMs: 120 * 60_000,
       maxCopyBackBytes: 100 * 1024 * 1024,
+      baseRefreshMs: 10 * 60_000,
       bunShim: { skipWhenSet: [], allowEnv: [], minTestFiles: 20 },
     });
     const gib = 1024;
@@ -204,6 +205,16 @@ it.effect(
       const zero = stateDirWith({ modal, repositories: [], bunShim: { minTestFiles: 0 } });
       expect((yield* readWorktreeForksConfig(zero).pipe(Effect.flip)).operation).toBe("decode");
     }),
+);
+
+it.effect("baseRefreshMinutes sets how often a base is checked against origin, within a day", () =>
+  Effect.gen(function* () {
+    const read = (baseRefreshMinutes: number) =>
+      readWorktreeForksConfig(stateDirWith({ modal, repositories: [], baseRefreshMinutes }));
+    expect((yield* read(30))!.baseRefreshMs).toBe(30 * 60_000);
+    for (const minutes of [0, 1441])
+      expect((yield* read(minutes).pipe(Effect.flip)).operation).toBe("decode");
+  }),
 );
 
 it.effect("a copy reserves its size's requests and may burst to its limits", () =>

@@ -12,6 +12,7 @@ import {
   guardMemoryCommand,
   protectEnvdCommand,
   uploadFile,
+  uploadTimeoutMs,
   warmSealHomePaths,
 } from "./E2bProvisionRuntime.ts";
 
@@ -101,6 +102,16 @@ describe("uploadFile", () => {
         response.writeHead(401).end("bad signature");
       }),
     ).rejects.toThrow("The runtime artifact upload failed (401): bad signature");
+  });
+});
+
+describe("uploadTimeoutMs", () => {
+  it("keeps 20 minutes for a small upload and gives a cold base bundle time at E2B's slow rate", () => {
+    const MiB = 1024 * 1024;
+    expect(uploadTimeoutMs(150 * MiB)).toBe(20 * 60_000);
+    // 2.4 GB measured at about 1.3 MB/s, so about half an hour.
+    expect(uploadTimeoutMs(2.4e9)).toBeGreaterThan((2.4e9 / 1.3e6) * 1000);
+    expect(uploadTimeoutMs(100e9)).toBe(3 * 3_600_000);
   });
 });
 

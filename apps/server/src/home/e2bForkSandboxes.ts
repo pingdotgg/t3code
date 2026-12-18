@@ -217,11 +217,18 @@ export const makeE2bForkSandboxes = (platform: E2bPlatform, hostTag: string): Fo
     },
     saveDisk: async (sandboxId, _ttlMs, timeoutMs = 300_000) => {
       const name = `${prefix}${NodeCrypto.randomUUID().slice(0, 12)}`;
+      const sandbox = await box(sandboxId);
       const convert = resizable !== null && fromFixed.has(sandboxId);
       if (convert)
-        await run(await box(sandboxId), ["sh", "-c", SBIN_PATH_SCRIPT], {
+        await run(sandbox, ["sh", "-c", SBIN_PATH_SCRIPT], {
           timeoutMs: STEP_TIMEOUT_MS,
         });
+      // A disk-only snapshot boots without the guest's page cache.
+      const { exitCode, stdout, stderr } = await run(sandbox, ["sync"], {
+        timeoutMs: STEP_TIMEOUT_MS,
+      });
+      if (exitCode !== 0)
+        throw new Error(`sync exited ${exitCode}: ${`${stdout}${stderr}`.slice(-2000)}`);
       // Marked before the call too: the sweep may list a snapshot E2B is still taking.
       fresh.set(name, Date.now());
       const snapshotId = await takeSnapshot(sandboxId, name, timeoutMs);

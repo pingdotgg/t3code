@@ -22,14 +22,16 @@ import {
   pickBase,
   rebuildDue,
   refreshDue,
+  withoutBase,
 } from "./worktreeForkBases.ts";
 import {
   baseKey,
   type E2bPlatform,
   type ForkRepository,
+  SandboxesBusy,
   type WorktreeForksHost,
 } from "./worktreeForksConfig.ts";
-import { isCommand, isStep, makeFakeSandboxes } from "./worktreeForksTestkit.ts";
+import { gate, isCommand, isStep, makeFakeSandboxes } from "./worktreeForksTestkit.ts";
 import type { Checkout } from "./worktreeForkShip.ts";
 
 const HOUR = 3_600_000;
@@ -113,6 +115,7 @@ const setup = () => {
     localFirst: null,
     maxJobMs: 120 * 60_000,
     maxCopyBackBytes: 100 * 1024 * 1024,
+    baseRefreshMs: 10 * 60_000,
     repositories: new Map([[repository.repository, repository]]),
     bunShim: null,
   };
@@ -144,7 +147,24 @@ const layer = () =>
 const creates = (fake: ReturnType<typeof makeFakeSandboxes>) =>
   fake.calls.filter((call) => call.op === "create");
 
-it("picks the newest usable base of the current key, and refreshes at most hourly", () => {
+/** `runner`, except that the next `git fetch` after `hold()` waits until that hold opens. */
+const holdingFetch = (runner: ProcessRunner.ProcessRunner["Service"]) => {
+  let next: ReturnType<typeof gate<void>> | null = null;
+  return {
+    runner: ProcessRunner.ProcessRunner.of({
+      run: (input) => {
+        const held = input.args[0] === "fetch" ? next : null;
+        if (held === null) return runner.run(input);
+        next = null;
+        held.reach();
+        return Effect.promise(() => held.value).pipe(Effect.andThen(runner.run(input)));
+      },
+    }),
+    hold: () => (next = gate<void>()),
+  };
+};
+
+it("picks the newest usable base of the current key, and refreshes at most once per interval", () => {
   const record: ForkBaseRecord = {
     repository: "acme/widgets",
     key: "k",
@@ -160,10 +180,10 @@ it("picks the newest usable base of the current key, and refreshes at most hourl
   expect(pickBase(record, "other", 13 * DAY)).toBeNull();
   expect(pickBase(null, "k", 0)).toBeNull();
 
-  expect(refreshDue(record, "k", 13 * DAY + HOUR - 1)).toBe(false);
-  expect(refreshDue(record, "k", 13 * DAY + HOUR)).toBe(true);
-  expect(refreshDue({ ...record, checkedAt: null }, "k", 0)).toBe(true);
-  expect(refreshDue(record, "other", 20 * DAY)).toBe(false);
+  expect(refreshDue(record, "k", 13 * DAY + HOUR - 1, HOUR)).toBe(false);
+  expect(refreshDue(record, "k", 13 * DAY + HOUR, HOUR)).toBe(true);
+  expect(refreshDue({ ...record, checkedAt: null }, "k", 0, HOUR)).toBe(true);
+  expect(refreshDue(record, "other", 20 * DAY, HOUR)).toBe(false);
 
   const newest = record.bases[0]!;
   expect(rebuildDue(newest, "b", 13 * DAY + HOUR)).toBe(false);
@@ -171,9 +191,20 @@ it("picks the newest usable base of the current key, and refreshes at most hourl
   expect(rebuildDue(newest, "b", 20 * DAY)).toBe(true);
 
   const failed = { ...record, failure: { key: "k", at: 0, message: "no" } };
-  expect(backingOff(failed, "k", HOUR - 1)).toBe(true);
-  expect(backingOff(failed, "k", HOUR)).toBe(false);
-  expect(backingOff(failed, "other", 0)).toBe(false);
+  expect(backingOff(failed, "k", HOUR - 1, HOUR)).toBe(true);
+  expect(backingOff(failed, "k", HOUR, HOUR)).toBe(false);
+  expect(backingOff(failed, "other", 0, HOUR)).toBe(false);
+  const minutes = 60_000;
+  for (const [attempts, wait] of [
+    [1, 10 * minutes],
+    [2, 20 * minutes],
+    [3, 40 * minutes],
+    [9, DAY],
+  ] as const) {
+    const failedInARow = { ...record, failure: { key: "k", at: 0, message: "no", attempts } };
+    expect(backingOff(failedInARow, "k", wait - 1, 10 * minutes)).toBe(true);
+    expect(backingOff(failedInARow, "k", wait, 10 * minutes)).toBe(false);
+  }
 });
 
 it("keeps the two newest bases of the current key and drops every other image", () => {
@@ -188,7 +219,7 @@ it("keeps the two newest bases of the current key and drops every other image", 
     failure: { key: "k", at: 2, message: "an earlier failure" },
   };
   const built = { imageId: "im-3", sha: "c", builtAt: 3 };
-  expect(afterBuild(record, "acme/widgets", "k", built)).toEqual({
+  expect(afterBuild(record, "acme/widgets", "k", built, [])).toEqual({
     record: {
       repository: "acme/widgets",
       key: "k",
@@ -198,10 +229,33 @@ it("keeps the two newest bases of the current key and drops every other image", 
     },
     drop: ["im-1"],
   });
-  expect(afterBuild(record, "acme/widgets", "new-key", built)).toEqual({
+  expect(afterBuild(record, "acme/widgets", "new-key", built, [])).toEqual({
     record: expect.objectContaining({ key: "new-key", bases: [built] }),
     drop: ["im-2", "im-1"],
   });
+});
+
+it("drops one base of the current key and its backoff, and has nothing to write for any other record", () => {
+  const record: ForkBaseRecord = {
+    repository: "acme/widgets",
+    key: "k",
+    bases: [
+      { imageId: "im-2", sha: "b", builtAt: 2 },
+      { imageId: "im-1", sha: "a", builtAt: 1 },
+    ],
+    checkedAt: 2,
+    failure: { key: "k", at: 2, message: "an earlier failure" },
+    sourceRoot: "/src/widgets",
+    lastUsedAt: 2,
+  };
+  expect(withoutBase(record, "k", "im-2")).toEqual({
+    ...record,
+    bases: [record.bases[1]],
+    failure: null,
+  });
+  expect(withoutBase(record, "k", "im-gone")).toBeNull();
+  expect(withoutBase(record, "other", "im-2")).toBeNull();
+  expect(withoutBase(null, "k", "im-2")).toBeNull();
 });
 
 it.effect(
@@ -338,7 +392,7 @@ it.effect("refreshes in the background once origin moves, on top of the previous
     const first = yield* bases.current(checkout, true);
 
     const moved = commit(upstream, "b.txt", "two\n");
-    yield* TestClock.adjust("1 hour");
+    yield* TestClock.adjust("10 minutes");
     expect(yield* bases.current(checkout, false)).toEqual(first);
     yield* bases.idle;
     const second = yield* bases.current(checkout, false);
@@ -375,43 +429,66 @@ it.effect("with origin unchanged it only checks again, until the base is a week 
   }).pipe(Effect.scoped, Effect.provide(layer())),
 );
 
-it.effect("a failed build is not tried again for an hour", () =>
-  Effect.gen(function* () {
-    const { host, checkout, fake } = setup();
-    fake.onExec(isCommand("make prepare"), { exitCode: 1, stdout: "prepare broke" });
-    const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
-    expect((yield* bases.current(checkout, true).pipe(Effect.flip)).reason).toBe("failed");
-    expect(fake.running().size).toBe(0);
-    expect((yield* bases.current(checkout, false).pipe(Effect.flip)).reason).toBe("failed");
-    expect(creates(fake)).toHaveLength(1);
-    yield* TestClock.adjust("1 hour");
-    expect((yield* bases.current(checkout, false).pipe(Effect.flip)).reason).toBe("building");
-    yield* bases.idle;
-    expect(creates(fake)).toHaveLength(2);
-  }).pipe(Effect.scoped, Effect.provide(layer())),
+it.effect(
+  "a failed build waits ten minutes, twice as long after each failure in a row, and a success resets the wait",
+  () =>
+    Effect.gen(function* () {
+      const { upstream, host, checkout, fake } = setup();
+      fake.onExec(isCommand("make prepare"), { exitCode: 1, stdout: "prepare broke" });
+      const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+      expect((yield* bases.current(checkout, true).pipe(Effect.flip)).reason).toBe("failed");
+      expect(fake.running().size).toBe(0);
+      expect((yield* bases.current(checkout, false).pipe(Effect.flip)).reason).toBe("failed");
+      expect(creates(fake)).toHaveLength(1);
+      yield* TestClock.adjust("10 minutes");
+      expect((yield* bases.current(checkout, false).pipe(Effect.flip)).reason).toBe("building");
+      yield* bases.idle;
+      expect(creates(fake)).toHaveLength(2);
+
+      yield* TestClock.adjust("10 minutes");
+      expect((yield* bases.current(checkout, false).pipe(Effect.flip)).reason).toBe("failed");
+      yield* TestClock.adjust("10 minutes");
+      fake.onExec(isCommand("make prepare"), { exitCode: 0 });
+      yield* bases.current(checkout, true);
+      expect(creates(fake)).toHaveLength(3);
+
+      commit(upstream, "b.txt", "two\n");
+      fake.onExec(isCommand("make prepare"), { exitCode: 1 });
+      yield* TestClock.adjust("10 minutes");
+      yield* bases.current(checkout, false);
+      yield* bases.idle;
+      // The refresh on the base, then from the platform image, each time.
+      expect(creates(fake)).toHaveLength(5);
+      yield* TestClock.adjust("10 minutes");
+      yield* bases.current(checkout, false);
+      yield* bases.idle;
+      expect(creates(fake)).toHaveLength(7);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
 );
 
-it.effect("a failed refresh keeps the previous base in use and is tried again an hour later", () =>
-  Effect.gen(function* () {
-    const { upstream, host, checkout, fake } = setup();
-    const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
-    const first = yield* bases.current(checkout, true);
+it.effect(
+  "a failed refresh keeps the previous base in use and is tried again ten minutes later",
+  () =>
+    Effect.gen(function* () {
+      const { upstream, host, checkout, fake } = setup();
+      const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+      const first = yield* bases.current(checkout, true);
 
-    commit(upstream, "b.txt", "two\n");
-    fake.onExec(isCommand("make prepare"), { exitCode: 1, stdout: "prepare broke" });
-    yield* TestClock.adjust("1 hour");
-    expect(yield* bases.current(checkout, false)).toEqual(first);
-    yield* bases.idle;
-    expect(yield* bases.current(checkout, false)).toEqual(first);
-    yield* bases.idle;
-    // The failed refresh on the old base, then its one retry from the platform image.
-    expect(creates(fake)).toHaveLength(3);
+      commit(upstream, "b.txt", "two\n");
+      fake.onExec(isCommand("make prepare"), { exitCode: 1, stdout: "prepare broke" });
+      yield* TestClock.adjust("1 hour");
+      expect(yield* bases.current(checkout, false)).toEqual(first);
+      yield* bases.idle;
+      expect(yield* bases.current(checkout, false)).toEqual(first);
+      yield* bases.idle;
+      // The failed refresh on the old base, then its one retry from the platform image.
+      expect(creates(fake)).toHaveLength(3);
 
-    yield* TestClock.adjust("1 hour");
-    expect(yield* bases.current(checkout, false)).toEqual(first);
-    yield* bases.idle;
-    expect(creates(fake)).toHaveLength(5);
-  }).pipe(Effect.scoped, Effect.provide(layer())),
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* bases.current(checkout, false)).toEqual(first);
+      yield* bases.idle;
+      expect(creates(fake)).toHaveLength(5);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
 );
 
 it.effect(
@@ -455,7 +532,7 @@ it.effect(
         NodeFS.readdirSync(records)
           .filter((name) => name.endsWith(".json"))
           .sort(),
-      ).toEqual(["acme__widgets.json", "acme__widgets.modal.json"]);
+      ).toEqual(["acme__widgets.e2b.json", "acme__widgets.json", "acme__widgets.modal.json"]);
     }).pipe(Effect.scoped, Effect.provide(layer())),
 );
 
@@ -495,17 +572,20 @@ const failPrepare = (fake: ReturnType<typeof makeFakeSandboxes>, count: number) 
   });
 };
 
-it.effect(
-  "a refresh whose prepare fails on its old base rebuilds once from the platform image, keeping the old base meanwhile",
-  () =>
+it.effect.each(["create", "checkout", "prepare"] as const)(
+  "a refresh that fails at %s on its old base rebuilds once from the platform image",
+  (step) =>
     Effect.gen(function* () {
-      const { upstream, host, checkout, fake } = setup();
+      const { upstream, host, checkout, fake, workDir } = setup();
       const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
       const first = yield* bases.current(checkout, true);
 
       const moved = commit(upstream, "b.txt", "two\n");
       const prerequisites = bundlePrerequisites(fake);
-      failPrepare(fake, 1);
+      if (step === "create")
+        fake.failNext("create", new Error("sandbox files for 'abc' not found"));
+      else if (step === "checkout") NodeFS.rmSync(workDir, { recursive: true });
+      else failPrepare(fake, 1);
       yield* TestClock.adjust("1 hour");
       expect(yield* bases.current(checkout, false)).toEqual(first);
       yield* bases.idle;
@@ -515,17 +595,37 @@ it.effect(
         first.imageId,
         "im-template",
       ]);
-      expect(prerequisites).toEqual([[first.sha], []]);
+      expect(prerequisites).toEqual(step === "create" ? [[]] : [[first.sha], []]);
       const rebuilt = yield* bases.current(checkout, false);
       expect(rebuilt.sha).toBe(moved);
       expect(rebuilt.imageId).not.toBe(first.imageId);
       const { stateDir } = yield* ServerConfig;
-      expect(readRecord(stateDir)).toMatchObject({
-        bases: [{ imageId: rebuilt.imageId }, { imageId: first.imageId }],
-        failure: null,
-      });
+      expect(readRecord(stateDir)).toMatchObject({ bases: [rebuilt], failure: null });
+      expect(fake.calls).toContainEqual({ op: "deleteImage", imageId: first.imageId });
       expect(fake.running().size).toBe(0);
     }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect("a failed fetch backs off without retrying from the platform image", () =>
+  Effect.gen(function* () {
+    const { host, checkout, fake } = setup();
+    const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+    const first = yield* bases.current(checkout, true);
+    const attempts = NodePath.join(checkout.root, "fetches");
+    git(checkout.root, "config", "remote.origin.uploadpack", `echo fetch >> '${attempts}'; false`);
+
+    yield* TestClock.adjust("1 hour");
+    yield* bases.current(checkout, false);
+    yield* bases.idle;
+
+    expect(yield* bases.current(checkout, false)).toEqual(first);
+    yield* bases.idle;
+    expect(NodeFS.readFileSync(attempts, "utf8")).toBe("fetch\n");
+    expect(creates(fake)).toHaveLength(1);
+    const { stateDir } = yield* ServerConfig;
+    const record = readRecord(stateDir);
+    expect(record.failure).toMatchObject({ key: record.key });
+  }).pipe(Effect.scoped, Effect.provide(layer())),
 );
 
 it.effect("a build that started from the platform image does not retry when prepare fails", () =>
@@ -571,5 +671,290 @@ it.effect(
       expect(yield* bases.current(checkout, false)).toEqual(first);
       yield* bases.idle;
       expect(creates(fake)).toHaveLength(3);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect(
+  "a refresh that fails on its newest base builds on the one before it, before the platform image",
+  () =>
+    Effect.gen(function* () {
+      const { upstream, host, checkout, fake } = setup();
+      const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+      const first = yield* bases.current(checkout, true);
+      commit(upstream, "b.txt", "two\n");
+      yield* TestClock.adjust("10 minutes");
+      yield* bases.current(checkout, false);
+      yield* bases.idle;
+      const second = yield* bases.current(checkout, false);
+
+      const moved = commit(upstream, "c.txt", "three\n");
+      const prerequisites = bundlePrerequisites(fake);
+      failPrepare(fake, 1);
+      yield* TestClock.adjust("10 minutes");
+      yield* bases.current(checkout, false);
+      yield* bases.idle;
+
+      expect(creates(fake).map((call) => call.imageId)).toEqual([
+        "im-template",
+        first.imageId,
+        second.imageId,
+        first.imageId,
+      ]);
+      expect(prerequisites).toEqual([[second.sha], [first.sha]]);
+      const third = yield* bases.current(checkout, false);
+      expect(third.sha).toBe(moved);
+      const { stateDir } = yield* ServerConfig;
+      expect(readRecord(stateDir).bases).toEqual([third, first]);
+      expect(fake.calls).toContainEqual({ op: "deleteImage", imageId: second.imageId });
+      expect(fake.running().size).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect(
+  "a refresh refused for want of room waits for the next one instead of building elsewhere",
+  () =>
+    Effect.gen(function* () {
+      const { upstream, host, checkout, fake } = setup();
+      const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+      const first = yield* bases.current(checkout, true);
+      commit(upstream, "b.txt", "two\n");
+      fake.failNext("create", new SandboxesBusy({ cause: new Error("429") }));
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* bases.current(checkout, false)).toEqual(first);
+      yield* bases.idle;
+
+      expect(creates(fake).map((call) => call.imageId)).toEqual(["im-template", first.imageId]);
+      const { stateDir } = yield* ServerConfig;
+      const record = readRecord(stateDir);
+      expect(record).toMatchObject({ bases: [first], failure: { key: record.key } });
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect(
+  "an active repository's base keeps up with origin without a copy asking, from the main checkout once the worktree that used it is gone",
+  () =>
+    Effect.gen(function* () {
+      const fixture = setup();
+      const { upstream, host, checkout, fake } = fixture;
+      const fetches = holdingFetch(yield* ProcessRunner.ProcessRunner);
+      const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set()).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, fetches.runner),
+      );
+      const linked = linkedWorktree(fixture);
+      const first = yield* bases.current(linked, true);
+      git(checkout.root, "worktree", "remove", "--force", linked.root);
+
+      yield* TestClock.adjust("10 minutes");
+      const fetch = fetches.hold();
+      yield* bases.refreshActive;
+      yield* Effect.promise(() => fetch.reached);
+      yield* TestClock.adjust("5 seconds");
+      fetch.open();
+      yield* bases.idle;
+      expect(creates(fake)).toHaveLength(1);
+      const { stateDir } = yield* ServerConfig;
+      expect(readRecord(stateDir)).toMatchObject({ checkedAt: 10 * 60_000, failure: null });
+
+      const moved = commit(upstream, "b.txt", "two\n");
+      yield* TestClock.adjust("595 seconds");
+      yield* bases.refreshActive;
+      yield* bases.idle;
+      expect(creates(fake).map((call) => call.imageId)).toEqual(["im-template", first.imageId]);
+      expect((yield* bases.current(checkout, false)).sha).toBe(moved);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect(
+  "a repository whose record predates the sweep is kept current by it once a copy uses it",
+  () =>
+    Effect.gen(function* () {
+      const { upstream, host, checkout, fake } = setup();
+      const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+      yield* bases.current(checkout, true);
+      const { stateDir } = yield* ServerConfig;
+      NodeFS.writeFileSync(
+        NodePath.join(stateDir, "worktree-forks", "acme__widgets.modal.json"),
+        JSON.stringify({ ...readRecord(stateDir), sourceRoot: undefined, lastUsedAt: undefined }),
+      );
+      yield* TestClock.adjust("5 minutes");
+      yield* bases.current(checkout, false);
+
+      const restarted = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+      const moved = commit(upstream, "b.txt", "two\n");
+      yield* TestClock.adjust("10 minutes");
+      yield* restarted.refreshActive;
+      yield* restarted.idle;
+      expect(creates(fake)).toHaveLength(2);
+      expect((yield* restarted.current(checkout, false)).sha).toBe(moved);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect("a copy's use just before a restart keeps a quiet repository active", () =>
+  Effect.gen(function* () {
+    const { upstream, host, checkout, fake } = setup();
+    const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+    yield* bases.current(checkout, true);
+    yield* TestClock.adjust(3 * DAY - 10 * 60_000);
+    yield* bases.refreshActive;
+    yield* bases.idle;
+    yield* TestClock.adjust("5 minutes");
+    yield* bases.current(checkout, false);
+
+    const restarted = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+    const moved = commit(upstream, "b.txt", "two\n");
+    yield* TestClock.adjust("10 minutes");
+    yield* restarted.refreshActive;
+    yield* restarted.idle;
+    expect(creates(fake)).toHaveLength(2);
+    expect((yield* restarted.current(checkout, false)).sha).toBe(moved);
+  }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect("a repository no copy used for three days is left alone, across a restart too", () =>
+  Effect.gen(function* () {
+    const { upstream, host, checkout, fake } = setup();
+    const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+    yield* bases.current(checkout, true);
+    yield* TestClock.adjust("2 days");
+    yield* bases.current(checkout, false);
+    yield* bases.idle;
+
+    const restarted = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+    commit(upstream, "b.txt", "two\n");
+    yield* TestClock.adjust("2 days");
+    yield* restarted.refreshActive;
+    yield* restarted.idle;
+    expect(creates(fake)).toHaveLength(2);
+
+    commit(upstream, "c.txt", "three\n");
+    yield* TestClock.adjust("3 days");
+    yield* restarted.refreshActive;
+    yield* restarted.idle;
+    expect(creates(fake)).toHaveLength(2);
+  }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect("a repository whose checkout is gone from this host is left alone", () =>
+  Effect.gen(function* () {
+    const { upstream, host, checkout, fake } = setup();
+    const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+    yield* bases.current(checkout, true);
+    commit(upstream, "b.txt", "two\n");
+    NodeFS.rmSync(checkout.root, { recursive: true });
+
+    yield* TestClock.adjust("10 minutes");
+    yield* bases.refreshActive;
+    yield* bases.idle;
+
+    expect(creates(fake)).toHaveLength(1);
+    const { stateDir } = yield* ServerConfig;
+    expect(readRecord(stateDir).failure).toBeNull();
+  }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect(
+  "a base whose snapshot is gone is dropped at once: copies use the one before it while it is rebuilt",
+  () =>
+    Effect.gen(function* () {
+      const { upstream, host, checkout, fake } = setup();
+      const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+      const first = yield* bases.current(checkout, true);
+      const moved = commit(upstream, "b.txt", "two\n");
+      yield* TestClock.adjust("10 minutes");
+      yield* bases.current(checkout, false);
+      yield* bases.idle;
+      const broken = yield* bases.current(checkout, false);
+      expect(broken.sha).toBe(moved);
+
+      const held = fake.hold("create");
+      const deleted = fake.next("deleteImage");
+      yield* bases.invalidate(checkout, broken.imageId);
+      expect(yield* bases.current(checkout, false)).toEqual(first);
+      expect(yield* Effect.promise(() => deleted)).toEqual({
+        op: "deleteImage",
+        imageId: broken.imageId,
+      });
+      yield* Effect.promise(() => held.reached);
+      held.open();
+      yield* bases.idle;
+
+      const rebuilt = yield* bases.current(checkout, false);
+      expect(rebuilt.sha).toBe(moved);
+      expect(creates(fake).map((call) => call.imageId)).toEqual([
+        "im-template",
+        first.imageId,
+        first.imageId,
+      ]);
+      yield* bases.invalidate(checkout, broken.imageId);
+      yield* bases.idle;
+      expect(creates(fake)).toHaveLength(3);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect(
+  "a base dropped while a refresh of a quiet origin fetches is rebuilt, not kept by that refresh",
+  () =>
+    Effect.gen(function* () {
+      const { upstream, host, checkout, fake } = setup();
+      const fetches = holdingFetch(yield* ProcessRunner.ProcessRunner);
+      const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set()).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, fetches.runner),
+      );
+      const first = yield* bases.current(checkout, true);
+      const moved = commit(upstream, "b.txt", "two\n");
+      yield* TestClock.adjust("10 minutes");
+      yield* bases.current(checkout, false);
+      yield* bases.idle;
+      const broken = yield* bases.current(checkout, false);
+
+      const fetch = fetches.hold();
+      yield* TestClock.adjust("10 minutes");
+      yield* bases.current(checkout, false);
+      yield* Effect.promise(() => fetch.reached);
+      yield* bases.invalidate(checkout, broken.imageId);
+      fetch.open();
+      yield* bases.idle;
+
+      const rebuilt = yield* bases.current(checkout, false);
+      expect(rebuilt.sha).toBe(moved);
+      expect(rebuilt.imageId).not.toBe(broken.imageId);
+      expect(creates(fake).map((call) => call.imageId)).toEqual([
+        "im-template",
+        first.imageId,
+        first.imageId,
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+);
+
+it.effect(
+  "dropping the last base rebuilds it from the platform image at once, though origin is quiet and a failure was backing off",
+  () =>
+    Effect.gen(function* () {
+      const { first, host, checkout, fake } = setup();
+      const { stateDir } = yield* ServerConfig;
+      const key = baseKey(host.platforms[0], checkout.repository);
+      NodeFS.mkdirSync(NodePath.join(stateDir, "worktree-forks"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(stateDir, "worktree-forks", "acme__widgets.modal.json"),
+        JSON.stringify({
+          repository: "acme/widgets",
+          key,
+          bases: [{ imageId: "im-gone", sha: first, builtAt: 0 }],
+          checkedAt: 0,
+          failure: { key, at: 0, message: "an earlier failure" },
+        }),
+      );
+      const bases = yield* makeBases(host, host.platforms[0], fake.port, "host-1", new Set());
+      expect((yield* bases.current(checkout, false)).imageId).toBe("im-gone");
+
+      yield* bases.invalidate(checkout, "im-gone");
+      expect((yield* bases.current(checkout, false).pipe(Effect.flip)).reason).toBe("building");
+      yield* bases.idle;
+
+      const rebuilt = yield* bases.current(checkout, false);
+      expect(rebuilt.sha).toBe(first);
+      expect(creates(fake).map((call) => call.imageId)).toEqual(["im-template"]);
+      expect(fake.calls).toContainEqual({ op: "deleteImage", imageId: "im-gone" });
+      expect(readRecord(stateDir)).toMatchObject({ bases: [rebuilt], failure: null });
     }).pipe(Effect.scoped, Effect.provide(layer())),
 );
