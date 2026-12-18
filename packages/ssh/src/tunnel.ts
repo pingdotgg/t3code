@@ -532,9 +532,21 @@ if ! t3_runtime_ready; then
       rm -f "$T3_LOCK_TMP"
       return 1
     fi
-    if ln "$T3_LOCK_TMP" "$1" 2>/dev/null; then
-      rm -f "$T3_LOCK_TMP"
-      return 0
+    if [ ! -d "$1" ]; then
+      if T3_LN_ERR="$(LC_ALL=C ln "$T3_LOCK_TMP" "$1" 2>&1)"; then
+        rm -f "$T3_LOCK_TMP"
+        return 0
+      fi
+      case "$T3_LN_ERR" in
+        *"Operation not supported"* | *"Not supported"* | *"Function not implemented"* | *"Operation not permitted"*)
+          if ! LC_ALL=C ln "$T3_LOCK_TMP" "$T3_LOCK_TMP.linkcheck" >/dev/null 2>&1; then
+            rm -f "$T3_LOCK_TMP.linkcheck" "$T3_LOCK_TMP"
+            printf 'Failed to create lock %s: %s\\n' "$1" "$T3_LN_ERR" >&2
+            return 2
+          fi
+          rm -f "$T3_LOCK_TMP.linkcheck"
+          ;;
+      esac
     fi
     rm -f "$T3_LOCK_TMP"
     return 1
@@ -554,17 +566,19 @@ if ! t3_runtime_ready; then
     t3_release_owned_locks
   }
   t3_discard_stale_lock() {
-    t3_claim_lock "$T3_BREAK_LOCK" || return 1
+    t3_claim_lock "$T3_BREAK_LOCK" || return $?
+    T3_DISCARD_RC=0
     if [ -d "$T3_LOCK" ]; then
       if [ -z "$1" ]; then
-        rm -rf "$T3_LOCK"
+        rm -rf "$T3_LOCK" || T3_DISCARD_RC=1
       fi
     elif [ -e "$T3_LOCK" ] && T3_CURRENT_OWNER="$(cat "$T3_LOCK" 2>/dev/null)" && [ "$T3_CURRENT_OWNER" = "$1" ]; then
-      rm -f "$T3_LOCK"
+      rm -f "$T3_LOCK" || T3_DISCARD_RC=1
     fi
     if [ "$(cat "$T3_BREAK_LOCK" 2>/dev/null || true)" = "$$" ]; then
       rm -f "$T3_BREAK_LOCK"
     fi
+    return "$T3_DISCARD_RC"
   }
   t3_pid_alive() {
     case "$1" in "" | 0* | *[!0-9]*) return 1 ;; esac
@@ -574,7 +588,11 @@ if ! t3_runtime_ready; then
   T3_BREAK_UNOWNED=0
   T3_LOCK_WAITED=0
   T3_LOCK_UNOWNED=0
-  while ! t3_claim_lock "$T3_LOCK"; do
+  while true; do
+    T3_CLAIM_RC=0
+    t3_claim_lock "$T3_LOCK" || T3_CLAIM_RC=$?
+    [ "$T3_CLAIM_RC" -eq 0 ] && break
+    [ "$T3_CLAIM_RC" -eq 2 ] && exit 1
     T3_LOCK_OWNER="$(cat "$T3_LOCK" 2>/dev/null || true)"
     if [ -n "$T3_LOCK_OWNER" ]; then
       T3_LOCK_UNOWNED=0
@@ -583,10 +601,15 @@ if ! t3_runtime_ready; then
     fi
     T3_BREAK_ABANDONED=0
     if { [ -n "$T3_LOCK_OWNER" ] && ! t3_pid_alive "$T3_LOCK_OWNER"; } || [ "$T3_LOCK_UNOWNED" -ge 5 ]; then
-      if t3_discard_stale_lock "$T3_LOCK_OWNER"; then
+      T3_DISCARD_RC=0
+      t3_discard_stale_lock "$T3_LOCK_OWNER" || T3_DISCARD_RC=$?
+      if [ "$T3_DISCARD_RC" -eq 0 ]; then
         T3_LOCK_UNOWNED=0
         T3_BREAK_UNOWNED=0
         continue
+      fi
+      if [ "$T3_DISCARD_RC" -eq 2 ]; then
+        exit 1
       fi
       if T3_BREAK_OWNER="$(cat "$T3_BREAK_LOCK" 2>/dev/null)"; then
         if [ -n "$T3_BREAK_OWNER" ]; then
@@ -777,9 +800,21 @@ claim_launch_lock() {
     rm -f "$LAUNCH_LOCK_TMP"
     return 1
   fi
-  if ln "$LAUNCH_LOCK_TMP" "$1" 2>/dev/null; then
-    rm -f "$LAUNCH_LOCK_TMP"
-    return 0
+  if [ ! -d "$1" ]; then
+    if LAUNCH_LN_ERR="$(LC_ALL=C ln "$LAUNCH_LOCK_TMP" "$1" 2>&1)"; then
+      rm -f "$LAUNCH_LOCK_TMP"
+      return 0
+    fi
+    case "$LAUNCH_LN_ERR" in
+      *"Operation not supported"* | *"Not supported"* | *"Function not implemented"* | *"Operation not permitted"*)
+        if ! LC_ALL=C ln "$LAUNCH_LOCK_TMP" "$LAUNCH_LOCK_TMP.linkcheck" >/dev/null 2>&1; then
+          rm -f "$LAUNCH_LOCK_TMP.linkcheck" "$LAUNCH_LOCK_TMP"
+          printf 'Failed to create lock %s: %s\\n' "$1" "$LAUNCH_LN_ERR" >&2
+          return 2
+        fi
+        rm -f "$LAUNCH_LOCK_TMP.linkcheck"
+        ;;
+    esac
   fi
   rm -f "$LAUNCH_LOCK_TMP"
   return 1
@@ -789,13 +824,15 @@ claim_launch_lock() {
 # launch removes another's recovery lock: only SIGKILL inside these lines
 # leaves one behind, and the wait below then fails naming it.
 discard_stale_launch_lock() {
-  claim_launch_lock "$LAUNCH_BREAK_LOCK" || return 1
+  claim_launch_lock "$LAUNCH_BREAK_LOCK" || return $?
+  DISCARD_LAUNCH_RC=0
   if [ -e "$LAUNCH_LOCK" ] && CURRENT_LAUNCH_OWNER="$(cat "$LAUNCH_LOCK" 2>/dev/null)" && [ "$CURRENT_LAUNCH_OWNER" = "$1" ]; then
-    rm -f "$LAUNCH_LOCK"
+    rm -f "$LAUNCH_LOCK" || DISCARD_LAUNCH_RC=1
   fi
   if [ "$(cat "$LAUNCH_BREAK_LOCK" 2>/dev/null || true)" = "$$" ]; then
     rm -f "$LAUNCH_BREAK_LOCK"
   fi
+  return "$DISCARD_LAUNCH_RC"
 }
 launch_pid_alive() {
   case "$1" in "" | 0* | *[!0-9]*) return 1 ;; esac
@@ -808,7 +845,11 @@ launch_pid_alive() {
 LAUNCH_BREAK_UNOWNED=0
 LAUNCH_LOCK_WAITED=0
 LAUNCH_LOCK_UNOWNED=0
-while ! claim_launch_lock "$LAUNCH_LOCK"; do
+while true; do
+  LAUNCH_CLAIM_RC=0
+  claim_launch_lock "$LAUNCH_LOCK" || LAUNCH_CLAIM_RC=$?
+  [ "$LAUNCH_CLAIM_RC" -eq 0 ] && break
+  [ "$LAUNCH_CLAIM_RC" -eq 2 ] && exit 1
   LAUNCH_LOCK_OWNER="$(cat "$LAUNCH_LOCK" 2>/dev/null || true)"
   if [ -n "$LAUNCH_LOCK_OWNER" ]; then
     LAUNCH_LOCK_UNOWNED=0
@@ -817,10 +858,15 @@ while ! claim_launch_lock "$LAUNCH_LOCK"; do
   fi
   LAUNCH_BREAK_ABANDONED=0
   if { [ -n "$LAUNCH_LOCK_OWNER" ] && ! launch_pid_alive "$LAUNCH_LOCK_OWNER"; } || [ "$LAUNCH_LOCK_UNOWNED" -ge 5 ]; then
-    if discard_stale_launch_lock "$LAUNCH_LOCK_OWNER"; then
+    DISCARD_LAUNCH_RC=0
+    discard_stale_launch_lock "$LAUNCH_LOCK_OWNER" || DISCARD_LAUNCH_RC=$?
+    if [ "$DISCARD_LAUNCH_RC" -eq 0 ]; then
       LAUNCH_LOCK_UNOWNED=0
       LAUNCH_BREAK_UNOWNED=0
       continue
+    fi
+    if [ "$DISCARD_LAUNCH_RC" -eq 2 ]; then
+      exit 1
     fi
     if LAUNCH_BREAK_OWNER="$(cat "$LAUNCH_BREAK_LOCK" 2>/dev/null)"; then
       if [ -n "$LAUNCH_BREAK_OWNER" ]; then
