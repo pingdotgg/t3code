@@ -42,7 +42,10 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
 });
 
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
-const PLAYBACK_URL_MIN_LIFE_MS = 5 * 60_000;
+// Asset URLs live an hour, and a player pins its URL for every later range request (seeks
+// included). Reuse only a link minted in the last five minutes, so a pinned one is barely
+// older than a link minted at Play.
+const PLAYBACK_URL_MIN_LIFE_MS = 55 * 60_000;
 
 export function isPlayableAssetUrlFresh(expiresAt: number): boolean {
   return expiresAt - Date.now() > PLAYBACK_URL_MIN_LIFE_MS;

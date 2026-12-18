@@ -109,9 +109,11 @@ it("shares a video mint, reuses it on the current route, and renews once if it e
   const atom = Atom.make(
     Effect.promise(async () => {
       const id = ++mints;
+      // Each mint lives an hour from when this test's clock starts it.
+      const expiresAt = [0, 300_000, 300_000, 1_800_000, 2_400_000][id - 1]! + 3_600_000;
       if (id === 1) await first.promise;
       if (id === 4) await renewal.promise;
-      return { relativeUrl: `/signed/${id}`, expiresAt: id * 600_000 };
+      return { relativeUrl: `/signed/${id}`, expiresAt };
     }),
   );
   state.assetQuery.mockReturnValue(atom);
@@ -125,6 +127,7 @@ it("shares a video mint, reuses it on the current route, and renews once if it e
     await prefetch;
     expect(await opening).toEqual({ url: "https://first.test/signed/1", fromCache: false });
     appAtomRegistry.set(connection, { _tag: "Some", value: { httpBaseUrl: "https://next.test" } });
+    // Reused only while minted under five minutes ago.
     now.mockReturnValue(299_999);
     await prefetchAssetUrl(environmentId, resource, signal);
     expect(await getPlayableAssetUrl(environmentId, resource)).toEqual({
@@ -141,6 +144,7 @@ it("shares a video mint, reuses it on the current route, and renews once if it e
       url: "https://next.test/signed/3",
       fromCache: false,
     });
+    // A 25-minute-old link is not pinned for playback.
     now.mockReturnValue(1_800_000);
     const prefetched = prefetchAssetUrl(environmentId, resource, signal);
     expect(mints).toBe(4);

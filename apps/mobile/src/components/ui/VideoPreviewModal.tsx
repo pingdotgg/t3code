@@ -93,7 +93,8 @@ function NativeVideoPreview(props: {
     const controller = new AbortController();
     let expectedAudioEpoch = getAudioSessionEpoch();
     let interrupted = false;
-    let playbackObserved = false;
+    // A pause while AVKit still loads is the user's too; a retry would autoplay over it.
+    let playbackChanged = false;
     let token: ReturnType<typeof acquireAudioSession> | null = null;
     const release = () => {
       if (token) void releaseAudioSession(token).catch(() => {});
@@ -115,8 +116,8 @@ function NativeVideoPreview(props: {
     };
     const subscription = NativeControls.addListener("videoPlaybackChange", (event) => {
       if (event.identifier !== identifier || controller.signal.aborted || interrupted) return;
+      playbackChanged = true;
       if (event.isPlaying) {
-        playbackObserved = true;
         if (!token) acquire();
       } else release();
     });
@@ -161,7 +162,7 @@ function NativeVideoPreview(props: {
           if (
             !ready ||
             !initial.fromCache ||
-            playbackObserved ||
+            playbackChanged ||
             controller.signal.aborted ||
             interrupted ||
             isPreviewUnavailable(error)

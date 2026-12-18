@@ -466,30 +466,16 @@ it("waits for native dismissal to finish before opening the next same-name previ
   expect(close).toHaveBeenCalledTimes(1);
 });
 
-it("retries a cached native preview when AVKit reports a pause before startup fails", async () => {
+it.each([
+  { events: [false], when: "while it loads" },
+  { events: [true, false], when: "after playback" },
+])("does not reopen a cached native preview paused $when", async ({ events }) => {
   using screen = setup("thread");
   const close = vi.fn();
   const dismissed = Promise.withResolvers<void>();
   mocks.present.mockReturnValueOnce(dismissed.promise);
   await screen.renderPreview("a/clip.mp4", close);
-  screen.videoPlaybackChange(false);
-  await act(async () => dismissed.reject(new Error("File replaced")));
-  expect(mocks.present.mock.calls.map(([url]) => url)).toEqual([
-    "https://media.example/a/clip.mp4",
-    "https://media.example/a/clip.mp4?fresh",
-  ]);
-  expect(mocks.alert).not.toHaveBeenCalled();
-  expect(close).toHaveBeenCalledTimes(1);
-});
-
-it("does not reopen a cached native preview after playback and a deliberate pause", async () => {
-  using screen = setup("thread");
-  const close = vi.fn();
-  const dismissed = Promise.withResolvers<void>();
-  mocks.present.mockReturnValueOnce(dismissed.promise);
-  await screen.renderPreview("a/clip.mp4", close);
-  screen.videoPlaybackChange(true);
-  screen.videoPlaybackChange(false);
+  for (const isPlaying of events) screen.videoPlaybackChange(isPlaying);
   await act(async () => dismissed.reject(new Error("Playback failed")));
   expect(mocks.present).toHaveBeenCalledTimes(1);
   expect(mocks.playable).toHaveBeenCalledTimes(1);
