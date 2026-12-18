@@ -883,6 +883,7 @@ export interface ProjectionStoreV2Shape {
   readonly listActiveThreads: (
     projectId?: ProjectId,
     liveCandidatesOnly?: boolean,
+    threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ProjectionStoreV2Error>;
   /** Older settled thread ids below a cursor, newest settle first, and per-project counts. */
   readonly listOlderSettledThreads: (
@@ -13281,12 +13282,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const listActiveThreads = Effect.fn("ProjectionStore.listActiveThreads")(function* (
       projectId?: ProjectId,
       liveCandidatesOnly?: boolean,
+      threadId?: ThreadId,
     ) {
       // After ANALYZE SQLite can scan the table and parse every payload for PR links.
       // The active shell index stores whether a thread has links.
-      const index = liveCandidatesOnly
-        ? sql`INDEXED BY orchestration_v2_projection_threads_active_shell_idx`
-        : sql``;
+      const index =
+        liveCandidatesOnly && threadId === undefined
+          ? sql`INDEXED BY orchestration_v2_projection_threads_active_shell_idx`
+          : sql``;
       const rows = yield* sql<{
         readonly thread_id: string;
         readonly project_id: string;
@@ -13324,6 +13327,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
           ${projectId === undefined ? sql`` : sql`AND t.project_id = ${projectId}`}
+          ${threadId === undefined ? sql`` : sql`AND t.thread_id = ${threadId}`}
           ${liveCandidatesOnly ? sql`AND (${mayBeLiveSql})` : sql``}
       `;
       return rows.map((row): ActiveThreadListEntry => ({
