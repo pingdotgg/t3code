@@ -133,7 +133,26 @@ function DialogViewport({ className, ...props }: DialogPrimitive.Viewport.Props)
   );
 }
 
-function DialogPopup({
+type DialogPopupProps = DialogPrimitive.Popup.Props & {
+  showCloseButton?: boolean;
+  closeButtonSize?: ButtonSize;
+  bottomStickOnMobile?: boolean;
+  variant?: "default" | "media";
+  mediaControlsPlacement?: "inside" | "outside";
+};
+
+function DialogPopup(props: DialogPopupProps) {
+  const controlledOpen = use(ControlledOpenContext);
+  const [everOpened, setEverOpened] = useState(controlledOpen !== false);
+  if (controlledOpen !== false && !everOpened) {
+    setEverOpened(true);
+  }
+  // Controlled dialogs that have never opened have no exit transition to preserve.
+  if (!everOpened) return null;
+  return <DialogPopupContent {...props} />;
+}
+
+function DialogPopupContent({
   className,
   children,
   showCloseButton = true,
@@ -142,13 +161,7 @@ function DialogPopup({
   variant = "default",
   mediaControlsPlacement = "outside",
   ...props
-}: DialogPrimitive.Popup.Props & {
-  showCloseButton?: boolean;
-  closeButtonSize?: ButtonSize;
-  bottomStickOnMobile?: boolean;
-  variant?: "default" | "media";
-  mediaControlsPlacement?: "inside" | "outside";
-}) {
+}: DialogPopupProps) {
   const gt = useGT();
   const opener = use(DialogOpenerContext);
   const { popupRef, initialFocus } = useDialogActionInitialFocus();

@@ -6,6 +6,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
+import { useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
 import { Atom } from "effect/reactivity";
@@ -129,6 +130,11 @@ export function DeviceSetupDialogHost(props: {
   readonly threadRef: ScopedThreadRef | null;
 }) {
   const open = useThreadOverlay(deviceSetupDialogAtom, props.threadKey) !== null;
+  const [everOpened, setEverOpened] = useState(open);
+  if (open && !everOpened) {
+    setEverOpened(true);
+  }
+  if (!everOpened) return null;
   const { threadRef } = props;
   return (
     <Dialog
@@ -157,6 +163,11 @@ export function BranchRestoreConfirmHost(props: {
   readonly onConfirm: () => void;
 }) {
   const open = useThreadOverlay(branchRestoreConfirmAtom, props.threadKey) !== null;
+  const [everOpened, setEverOpened] = useState(open);
+  if (open && !everOpened) {
+    setEverOpened(true);
+  }
+  if (!everOpened) return null;
   return (
     <AlertDialog
       open={open}
@@ -213,7 +224,7 @@ export function openRevertConfirm(threadKey: string, pending: PendingRevert): vo
   appAtomRegistry.set(revertConfirmAtom, { threadKey, value: pending });
 }
 
-export function RevertConfirmHost(props: {
+interface RevertConfirmHostProps {
   readonly threadKey: string;
   readonly environmentId: EnvironmentId;
   /** The thread's worktree, which may be a task folder. */
@@ -224,8 +235,22 @@ export function RevertConfirmHost(props: {
   > | null;
   readonly worktreePath: string | null;
   readonly onConfirm: (turnCount: number, messageId: MessageId, restoreFiles: boolean) => void;
-}) {
+}
+
+export function RevertConfirmHost(props: RevertConfirmHostProps) {
   const pending = useThreadOverlay(revertConfirmAtom, props.threadKey);
+  const [everOpened, setEverOpened] = useState(pending !== null);
+  if (pending !== null && !everOpened) {
+    setEverOpened(true);
+  }
+  if (!everOpened) return null;
+  return <RevertConfirmDialog {...props} pending={pending} />;
+}
+
+function RevertConfirmDialog(
+  props: RevertConfirmHostProps & { readonly pending: PendingRevert | null },
+) {
+  const { pending } = props;
   const checkpoint =
     pending === null ? undefined : findRevertCheckpoint(props.projection, pending.turnCount);
   // Only a missing snapshot depends on the task folder: its repositories may still restore.
