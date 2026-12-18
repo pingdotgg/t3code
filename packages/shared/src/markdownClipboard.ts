@@ -241,9 +241,16 @@ function serializeInsight(insight: Element, inTableCell: boolean): string {
   return `★ Insight ${"─".repeat(37)}\n${body ? `${body}\n` : ""}${"─".repeat(49)}\n\n`;
 }
 
+/** A summary's text, with 10<sup>6</sup> kept apart from 106 as copied prose keeps it. */
+function summaryText(node: Node | null): string | undefined {
+  if (node?.nodeType !== Node.ELEMENT_NODE) return node?.textContent ?? undefined;
+  const text = [...node.childNodes].map((child) => summaryText(child) ?? "").join("");
+  return elementScriptNumber(node as Element, text) ?? text;
+}
+
 function serializeDetails(details: Element): string {
   const summary =
-    details.querySelector(":scope > [data-markdown-details-summary]")?.textContent?.trim() ??
+    summaryText(details.querySelector(":scope > [data-markdown-details-summary]"))?.trim() ??
     "Details";
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
   const content = contentNode ? serializeChildren(contentNode).trim() : "";

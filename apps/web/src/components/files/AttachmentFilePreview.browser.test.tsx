@@ -3,6 +3,7 @@ import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { isMacPlatform } from "~/lib/utils";
 import "~/index.css";
 
 // Prepare the real worker before tests; Vite's worker transform adds a large inline source map.
@@ -853,6 +854,25 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
   expect(await first).toBe(text);
   expect(await copyContents.current!()).toBe(text);
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("copies offscreen CSV rows with Select All on a non-Latin layout", async () => {
+  const text = "name,count\n" + Array.from({ length: 500 }, (_, i) => `item,${i}`).join("\n");
+  await using screen = await render(<LargeTextViewer name="items.csv" text={text} delimiter="," />);
+  const table = await vi.waitFor(() => {
+    const node = screen.container.querySelector('[role="table"]');
+    expect(node).not.toBeNull();
+    return node!;
+  });
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const init = { bubbles: true, cancelable: true, code: "KeyA", ...mod };
+  // On AZERTY this physical key types Q and must not select the file.
+  expect(table.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "q" }))).toBe(true);
+  table.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "ф" }));
+  const clipboardData = new DataTransfer();
+  const copy = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData });
+  expect(table.dispatchEvent(copy)).toBe(false);
+  expect(clipboardData.getData("text/plain")).toBe(text);
 });
 
 it.each([

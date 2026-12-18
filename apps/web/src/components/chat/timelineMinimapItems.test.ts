@@ -114,6 +114,16 @@ describe("resolveTimelineMinimapPreview", () => {
     expect(preview?.assistantText).toBe("--force: Skips the check.");
   });
 
+  it("keeps raised and lowered numbers apart from the digits before them", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText: "Capacity is 10<sup>6</sup> rows of H<sub>2</sub>O, decay 10<sup>-3</sup>",
+    });
+    expect(preview?.assistantText).toBe("Capacity is 10⁶ rows of H₂O, decay 10⁻³");
+  });
+
   it("keeps paragraphs inside a definition's details apart", () => {
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",

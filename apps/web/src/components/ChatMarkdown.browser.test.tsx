@@ -1812,6 +1812,23 @@ describe("ChatMarkdown copy of a triple-clicked paragraph", () => {
   });
 });
 
+describe("ChatMarkdown copy of a details block", () => {
+  it("keeps raised and lowered numbers in its summary", async () => {
+    setup();
+    await using screen = await renderText(
+      "<details><summary>Rate 10<sup>6</sup> of H<sub>2</sub>O</summary>\n\nHidden body\n\n</details>",
+    );
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
+      "<summary>Rate 10⁶ of H₂O</summary>",
+    );
+  });
+});
+
 it("follows a link to a heading in a separate reply in the same pop-out", async () => {
   setup();
   const frame = document.body.appendChild(document.createElement("iframe"));

@@ -554,6 +554,12 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("see a.texi:6 for details")).toEqual([]);
   });
 
+  it("opens the ninja build file at its line", () => {
+    expect(
+      extractTerminalLinks("ninja: error: build.ninja:4: expected '=', got identifier"),
+    ).toEqual([{ kind: "path", text: "build.ninja:4", start: 14, end: 27 }]);
+  });
+
   it.each([
     [
       'README.md:3 error MD022/blanks-around-headings Headings should be surrounded by blank lines [Expected: 1; Actual: 0; Above] [Context: "## H"]',
