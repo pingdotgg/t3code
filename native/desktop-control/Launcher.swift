@@ -381,7 +381,10 @@ final class Launcher: NSObject, NSTextFieldDelegate {
   }
 
   func summon() {
-    if !composing { previousApp = NSWorkspace.shared.frontmostApplication }
+    if !composing {
+      previousApp = NSWorkspace.shared.frontmostApplication
+      reply(["event": "opened"])
+    }
     composing = true
     present(anchorAgain: !panel.isVisible)
     panel.makeKeyAndOrderFront(nil)

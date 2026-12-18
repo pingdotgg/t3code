@@ -38,10 +38,12 @@ later keeps its notice in the file that holds it.
   0–1000 per axis on whatever image it gets; an ultrawide shrunk to 1568 is too small to read, so
   above a 1.6× shrink it looks again at the half around its first guess. Its server and runbook:
   [07_desktop-control-click-finder.md](../operations/07_desktop-control-click-finder.md).
-- **Frames.** One JPEG per look serves both the agent and the click finder. While an agent works
-  and a click finder is set, the service takes a quiet frame of its display every second and has
-  the click finder read it ahead (`truhub_prefetch`), so a click usually finds its image cached
-  (about 0.4 s instead of 1.1 s). Quiet frames don't touch the pill; they stop 20 s after the
+- **Frames.** One JPEG per look serves both the agent and the click finder. From the moment the
+  pill opens (of the display the pointer is on), and while an agent works with a click finder set,
+  the service takes a quiet frame every second and has the click finder read it ahead
+  (`truhub_prefetch`). A look within 1.2 s of a frame, with nothing done since, reuses it, and a
+  click usually finds its image cached (about 0.4 s instead of 1.1 s). Quiet frames don't touch
+  the pill; they stop when it closes, or 20 s after the
   agent's last call.
 
 ## Traps

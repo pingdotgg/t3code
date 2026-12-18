@@ -12,6 +12,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
@@ -79,8 +80,10 @@ export type StopReason = typeof StopReason.Type;
 const HelperStop = Schema.Struct({ event: Schema.Literal("stop"), reason: StopReason });
 const HelperPrompt = Schema.Struct({ event: Schema.Literal("prompt"), text: Schema.String });
 const HelperClosed = Schema.Struct({ event: Schema.Literal("closed") });
-/** From the pill: a request the user typed or said, or the user closing it, which ends its session. */
+const HelperOpened = Schema.Struct({ event: Schema.Literal("opened") });
+/** From the pill: the user opening it, a request they typed or said, or closing it, which ends its session. */
 export type PillEvent =
+  | { readonly kind: "opened" }
   | { readonly kind: "prompt"; readonly text: string }
   | { readonly kind: "closed" };
 /** Why a batch ended early: a stop, or the user steering the agent with a new request. */
@@ -235,6 +238,10 @@ export class Turns extends Context.Service<
   }
 >()("t3/desktopControl/DesktopControl/Turns") {}
 
+// The agent sees only the text, so it says where the request came from and what to reach for.
+const fromPill = (text: string) =>
+  `[Said or typed in the TruHub pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act; your reply is shown under the pill, so keep it short and plain.]\n\n${text}`;
+
 const makeTurns = Effect.fn("Turns.make")(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const launches = yield* ThreadLaunchService.ThreadLaunchService;
@@ -246,6 +253,24 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
   const couldNot = (what: string) => () =>
     unavailable(`TruHub could not ${what} the request from the pill.`);
+  // Pill threads work in the background: snoozed, so they never notify. Each message wakes one.
+  const snooze = Effect.fn("Turns.snooze")(function* (threadId: ThreadId) {
+    yield* threads
+      .dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make(`desktop-pill:snooze:${yield* random.uuidV4()}`),
+        threadId,
+        snoozedUntil: INDEFINITE_SNOOZE_UNTIL,
+      })
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Desktop control could not snooze the pill's thread", {
+            threadId,
+            cause,
+          }),
+        ),
+      );
+  });
   return Turns.of({
     current: Effect.fn("Turns.current")(function* (threadId) {
       const shell = yield* shellOf(threadId);
@@ -263,13 +288,14 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           commandId: CommandId.make(`desktop-pill:${id}`),
           threadId,
           messageId: MessageId.make(`desktop-pill:${id}`),
-          text,
+          text: fromPill(text),
           attachments: [],
           mode: "auto",
           createdBy: "user",
           creationSource: "server",
         })
         .pipe(Effect.mapError(couldNot("send")));
+      yield* snooze(threadId);
     }),
     launch: Effect.fn("Turns.launch")(function* (text, like) {
       const { projectId } = yield* folders.ensureScratchProject.pipe(
@@ -302,13 +328,14 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId: MessageId.make(`desktop-pill:${id}`),
-            text,
+            text: fromPill(text),
             attachments: [],
           },
           createdBy: "user",
           creationSource: "server",
         })
         .pipe(Effect.mapError(couldNot("start a thread for")));
+      yield* snooze(launched.threadId);
       return launched.threadId;
     }),
     runs: orchestrator.streamDomainEvents.pipe(
@@ -397,7 +424,7 @@ const describedOf = (command: DesktopCommand) =>
 const FRAME_INTERVAL = Duration.seconds(1);
 /** A frame this new, with nothing done since, is the screen as it is. */
 const FRESH_FRAME_MS = 1200;
-/** Frames stop this long after the agent's last desktop call. */
+/** Frames run while the pill is open, and stop this long after the agent's last desktop call. */
 const STREAM_IDLE_MS = 20_000;
 /** Above this shrink, as on an ultrawide, a description is found again on a closer look. */
 const ZOOM_ABOVE_SHRINK = 1.6;
@@ -541,21 +568,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* Ref.set(owner, threadId);
     yield* show(true, "Thinking");
   });
-  yield* helper.prompts.pipe(
-    Stream.runForEach((event) =>
-      (event.kind === "closed"
-        ? Ref.set(session, undefined).pipe(Effect.andThen(Ref.set(answered, "")))
-        : onPrompt(event.text)
-      ).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Desktop control could not take the pill's request", {
-            reason: error.reason,
-          }).pipe(Effect.andThen(show(false, "Couldn't send"))),
-        ),
-      ),
-    ),
-    Effect.forkScoped,
-  );
 
   const admit = Effect.fn("DesktopControl.admit")(function* (caller: Caller) {
     const threadId = caller.threadId;
@@ -661,6 +673,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const lastCall = yield* Ref.make(0);
   const streamed = yield* Ref.make<HelperDisplay | undefined>(undefined);
   const streaming = yield* Ref.make(false);
+  const pillOpen = yield* Ref.make(false);
 
   const shoot = Effect.fn("DesktopControl.shoot")(function* (
     display: HelperDisplay,
@@ -701,7 +714,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       yield* Effect.sleep(FRAME_INTERVAL);
       const idle = (yield* Clock.currentTimeMillis) - (yield* Ref.get(lastCall));
       const display = yield* Ref.get(streamed);
-      if (idle > STREAM_IDLE_MS || display === undefined) return;
+      if ((idle > STREAM_IDLE_MS && !(yield* Ref.get(pillOpen))) || display === undefined) return;
       yield* shoot(display, true);
     }
   }).pipe(Effect.ignore, Effect.ensuring(Ref.set(streaming, false)));
@@ -712,6 +725,40 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (!(yield* finder.configured)) return;
     if (!(yield* Ref.getAndSet(streaming, true))) yield* Effect.forkIn(stream, layerScope);
   });
+
+  // An open pill means a request about the screen is coming: frames start now, of the display
+  // the pointer is on, so the agent's first look and the click finder's first read are ready.
+  const watchScreen = Effect.fn("DesktopControl.watchScreen")(function* () {
+    yield* Ref.set(pillOpen, true);
+    const info = yield* ready;
+    if (!info.screenRecording) return;
+    const index = displayOf(info.displays, info.pointer);
+    const display = info.displays[index === -1 ? 0 : index];
+    if (display === undefined) return;
+    yield* Ref.set(streamed, display);
+    yield* shoot(display, true);
+    if (!(yield* Ref.getAndSet(streaming, true))) yield* Effect.forkIn(stream, layerScope);
+  });
+  yield* helper.prompts.pipe(
+    Stream.runForEach((event) =>
+      (event.kind === "opened"
+        ? watchScreen().pipe(Effect.ignore)
+        : event.kind === "closed"
+          ? Ref.set(pillOpen, false).pipe(
+              Effect.andThen(Ref.set(session, undefined)),
+              Effect.andThen(Ref.set(answered, "")),
+            )
+          : onPrompt(event.text)
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Desktop control could not take the pill's request", {
+            reason: error.reason,
+          }).pipe(Effect.andThen(show(false, "Couldn't send"))),
+        ),
+      ),
+    ),
+    Effect.forkScoped,
+  );
 
   /** A description to global points: once on the frame, then zoomed in when it was shrunk a lot. */
   const locate = Effect.fn("DesktopControl.locate")(function* (
@@ -977,6 +1024,7 @@ const decodeReply = Schema.decodeUnknownEffect(Reply);
 const isHelperStop = Schema.is(HelperStop);
 const isHelperPrompt = Schema.is(HelperPrompt);
 const isHelperClosed = Schema.is(HelperClosed);
+const isHelperOpened = Schema.is(HelperOpened);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const HELPER_NAME = "t3-desktop-control";
@@ -1054,7 +1102,9 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
             ? PubSub.publish(prompts, { kind: "prompt", text: value.text })
             : isHelperClosed(value)
               ? PubSub.publish(prompts, { kind: "closed" })
-              : Queue.offer(replies, Option.some(value)),
+              : isHelperOpened(value)
+                ? PubSub.publish(prompts, { kind: "opened" })
+                : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
       Effect.ensuring(Queue.offer(replies, Option.none())),

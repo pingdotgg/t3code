@@ -310,6 +310,32 @@ describe("DesktopControl", () => {
       }),
   );
 
+  it.effect(
+    "an open pill streams frames of the pointer's display, so a look is ready at once",
+    () =>
+      Effect.gen(function* () {
+        const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+        const { captures, layer } = setup({ prompts });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          yield* Queue.offer(prompts, { kind: "opened" });
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("1 second");
+          expect(captures).toEqual([{ quiet: true }, { quiet: true }]);
+
+          // The pointer is on display 1; the newest frame is the look.
+          yield* desktop.observe({ display: 1 }, thread);
+          expect(captures).toHaveLength(2);
+
+          yield* Queue.offer(prompts, { kind: "closed" });
+          yield* TestClock.adjust("30 seconds");
+          const stopped = captures.length;
+          yield* TestClock.adjust("5 seconds");
+          expect(captures).toHaveLength(stopped);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
   it.effect("refuses while turned off in Settings, or off macOS", () => {
     const off = setup({ enabled: false });
     const linux = setup({ platform: "linux" });

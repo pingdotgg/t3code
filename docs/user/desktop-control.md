@@ -16,7 +16,7 @@ Then ask an agent in one of your threads to do something on your Mac, such as "o
 
 Hold Control and press Shift twice, anywhere on your Mac, to open TruHub's pill, then type what you want and press Return. You can also open it from the pointer button at the bottom of TruHub's sidebar, from the command palette ("Ask TruHub on this Mac"), or from TruHub's icon in the menu bar.
 
-- **One conversation while it's open:** your first request starts a new thread with your default model, and every request after it goes to that same thread. Close the pill (its × or Escape) to finish; the next time you open it starts a new thread.
+- **One conversation while it's open:** your first request starts a new thread with your default model, and every request after it goes to that same thread. Close the pill (its × or Escape) to finish; the next time you open it starts a new thread. Pill threads run in the background: they're snoozed, so they don't notify you when the agent finishes, and the answer shows under the pill instead.
 - **An agent is working:** your request goes to that agent straight away and stops what it was doing on screen, so you can steer it ("no, the blue one").
 - **Talk instead of typing:** press the microphone. Listening stays on until you press it again. What you say is sent once you stop talking; the pill waits longer when you trail off mid-sentence ("the question was for…"). Speech is turned into text on your Mac.
 - **Answers appear under the pill:** the agent's reply is typed out on screen as it arrives, so you don't need to open TruHub to read it. It stays until your next request or until you close the pill.

@@ -14,6 +14,8 @@
 // user stopped the agent: Escape twice, the pill's Stop button, or Control-Option-Escape. A running
 // batch ends at once; the server ends the agent's turn. {"event":"prompt","text":T} is a request the
 // user typed or said into the pill; a batch it lands in ends with "stopped":"steer".
+// {"event":"opened"} and {"event":"closed"} mean the user opened or closed the pill; frames of
+// the screen run in between.
 //
 // While a batch runs the helper borrows the real pointer, as OpenAI Skydive does: it hides the
 // cursor, moves the hidden pointer to each target, posts ordinary HID events, and at the end of the
