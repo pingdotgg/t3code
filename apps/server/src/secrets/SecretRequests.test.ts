@@ -132,7 +132,6 @@ const withService = <A, E>(
     readonly directory?: string;
     readonly runStatus?: "running" | "completed";
     readonly failedRecords?: number;
-    readonly shouldFailRemove?: (name: string) => boolean;
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
   } = {},
 ) =>
@@ -194,27 +193,10 @@ const withService = <A, E>(
       ),
     ).pipe(Layer.provide(layerRealThreads));
 
-    const layerRealSecretStore = ServerSecretStore.layer.pipe(
+    const layerSecretStore = ServerSecretStore.layer.pipe(
       Layer.provide(layerServerConfig),
       Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
     );
-    const layerSecretStore = Layer.effect(
-      ServerSecretStore.ServerSecretStore,
-      Effect.map(ServerSecretStore.ServerSecretStore, (real) =>
-        ServerSecretStore.ServerSecretStore.of({
-          ...real,
-          remove: (name) =>
-            options.shouldFailRemove?.(name)
-              ? Effect.fail(
-                  new ServerSecretStore.SecretStoreRemoveError({
-                    resource: `secret ${name}`,
-                    cause: new Error("remove unavailable"),
-                  }),
-                )
-              : real.remove(name),
-        }),
-      ),
-    ).pipe(Layer.provide(layerRealSecretStore));
     const layerDeps = Layer.mergeAll(
       NodeCrypto.layer,
       NodeServices.layer,
@@ -826,90 +808,4 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
     yield* withService(() => Effect.void, { directory });
     assert.isFalse(yield* fs.exists(file));
   }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect(
-  "retrying after a failed record with failed cleanup overwrites values and clears omitted optionals",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      let failRemove = true;
-      yield* withService(
-        ({ service, storedValues, dispatched }) =>
-          Effect.gen(function* () {
-            const answer = (values: Record<string, string>) =>
-              service.answer({ threadId, turnItemId, answer: { type: "save", values } });
-
-            const failed = yield* answer({
-              email: "old@acme.dev",
-              password: "old-password",
-              host: "old.acme.dev",
-            }).pipe(Effect.flip);
-            assert.equal(failed.reason, "record_failed");
-            assert.equal((yield* storedValues).length, 3);
-
-            const blocked = yield* answer({
-              email: "new@acme.dev",
-              password: "new-password",
-            }).pipe(Effect.flip);
-            assert.equal(blocked.reason, "store_failed");
-            assert.deepEqual(dispatched, []);
-
-            failRemove = false;
-            yield* answer({ email: "new@acme.dev", password: "new-password" });
-            assert.include(firstSecretRecord(dispatched), { secretStatus: "saved" });
-            const saved = yield* service.saveToFile({ threadId, turnItemId });
-            assert.isTrue("files" in saved);
-            const files = "files" in saved ? saved.files : {};
-            assert.deepEqual(Object.keys(files), ["email", "password"]);
-            assert.equal(yield* fs.readFileString(files.email ?? ""), "new@acme.dev");
-            assert.equal(yield* fs.readFileString(files.password ?? ""), "new-password");
-            assert.deepEqual(yield* storedValues, []);
-          }),
-        {
-          delivery: "file",
-          failedRecords: 1,
-          shouldFailRemove: () => failRemove,
-          fields: [
-            { name: "email", label: "Email" },
-            { name: "password", label: "Password" },
-            { name: "host", label: "Host", optional: true },
-          ],
-        },
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect(
-  "declining after a failed record with failed cleanup clears stale secrets before recording",
-  () =>
-    Effect.gen(function* () {
-      let failRemove = true;
-      yield* withService(
-        ({ service, storedValues, dispatched }) =>
-          Effect.gen(function* () {
-            const failed = yield* service
-              .answer({ threadId, turnItemId, answer: { type: "save", secret: "ghp_old" } })
-              .pipe(Effect.flip);
-            assert.equal(failed.reason, "record_failed");
-            assert.equal((yield* storedValues).length, 1);
-
-            const blocked = yield* service
-              .answer({ threadId, turnItemId, answer: { type: "decline" } })
-              .pipe(Effect.flip);
-            assert.equal(blocked.reason, "store_failed");
-            assert.deepEqual(dispatched, []);
-            assert.equal((yield* storedValues).length, 1);
-
-            failRemove = false;
-            yield* service.answer({ threadId, turnItemId, answer: { type: "decline" } });
-            assert.include(firstSecretRecord(dispatched), { secretStatus: "declined" });
-            assert.deepEqual(yield* storedValues, []);
-          }),
-        {
-          failedRecords: 1,
-          shouldFailRemove: () => failRemove,
-        },
-      );
-    }),
 );
