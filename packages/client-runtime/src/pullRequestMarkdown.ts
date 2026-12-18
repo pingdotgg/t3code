@@ -194,6 +194,39 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
   return false;
 }
 
+/**
+ * The parser reads on from each `<!` and `<?` to its closer, or to the end of its paragraph when
+ * nothing closes it, so a run of unclosed ones costs the square of its length. This is how many
+ * characters of that reading a body may need for a parse to settle a comment in it.
+ */
+const DECLARATION_SCAN_BUDGET = 32 * 1024;
+const DECLARATION_OPENER_PATTERN = /<(?:!--|!\[CDATA\[|[!?])/gu;
+const DECLARATION_CLOSERS: Record<string, string> = {
+  "<!--": "-->",
+  "<![CDATA[": "]]>",
+  "<?": "?>",
+  "<!": ">",
+};
+const BLANK_LINE_BREAK_PATTERN = /\n[ \t]*\r?\n/gu;
+
+/** Counts past a block that ends a paragraph early, which only overstates the reading. */
+function declarationScanFits(body: string): boolean {
+  let budget = DECLARATION_SCAN_BUDGET;
+  let paragraphEnd = 0;
+  for (const opener of body.matchAll(DECLARATION_OPENER_PATTERN)) {
+    if (opener.index >= paragraphEnd) {
+      BLANK_LINE_BREAK_PATTERN.lastIndex = opener.index;
+      paragraphEnd = BLANK_LINE_BREAK_PATTERN.exec(body)?.index ?? body.length;
+    }
+    // `<!-->` closes itself, so the closer is searched from just after `<!`.
+    const rest = body.slice(opener.index + 2, paragraphEnd);
+    const close = rest.indexOf(DECLARATION_CLOSERS[opener[0]]!);
+    budget -= close < 0 ? rest.length : close;
+    if (budget < 0) return false;
+  }
+  return true;
+}
+
 function standaloneMarkdownLink(trimmed: string): { label: string; url: string } | null {
   if (!trimmed.startsWith("[")) return null;
   // A label may nest balanced brackets; an escaped `\]` or one inside a code span never closes it.
@@ -433,6 +466,10 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   } | null = null;
   let openComment = false;
   let openPre = false;
+  // Whether the paragraph so far ends in a `<!--` that nothing closed yet: a comment only if the
+  // parse says so, as a code span, an escape or a block that ends the paragraph can undo it.
+  let commentOpener = false;
+  let commentParseBounded: boolean | undefined;
 
   // Blank lines around a run are dropped, but never leading spaces: four of them open an
   // indented code block, so trimming a run would silently turn code into prose.
@@ -453,11 +490,18 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
 
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
   let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
+  // A lookup of its own, so settling a comment never spends the parse budget of the checks above.
+  let commentLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
     if (markdown.length === 0) markdownStart = lineStart;
+    const afterCommentOpener = commentOpener;
+    const opener = line.lastIndexOf("<!--");
+    // `<!-->` closes itself, so the closer is searched from just after `<!`.
+    if (opener >= 0) commentOpener = !line.includes("-->", opener + 2);
+    else if (commentOpener) commentOpener = !line.includes("-->") && !BLANK_LINE_PATTERN.test(line);
     if (openPre) {
       openPre = !HTML_PRE_END_PATTERN.test(line);
       markdown.push(line);
@@ -499,7 +543,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       if (canBeProse || canBeIndentedCode || canBeNested) {
         const kind = (flowLine ??= markdownFlowLineLookup(body))(index + 1);
         if (
-          (canBeProse && (kind === "paragraph" || kind === "inline-code")) ||
+          (canBeProse && (kind === "paragraph" || kind === "inline-code" || kind === "comment")) ||
           (canBeIndentedCode && kind === "indented-code") ||
           kind === "code-end"
         ) {
@@ -577,6 +621,16 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       (bareAttachment !== null || isVideoTag) &&
       mayStartInCodeSpan(lines, index - markdown.length, index) &&
       (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-code"
+    ) {
+      markdown.push(line);
+      continue;
+    }
+    // Media in a comment that opened after prose on an earlier line is hidden with it.
+    if (
+      (bareAttachment !== null || isVideoTag) &&
+      afterCommentOpener &&
+      (commentParseBounded ??= declarationScanFits(body)) &&
+      (commentLine ??= markdownFlowLineLookup(body))(index + 1) === "comment"
     ) {
       markdown.push(line);
       continue;

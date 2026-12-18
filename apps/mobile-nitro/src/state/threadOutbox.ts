@@ -17,7 +17,6 @@ import {
   MessageId,
   ModelSelection,
   OrchestrationMessageContext,
-  PastedTextAttachmentSource,
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -32,7 +31,8 @@ import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
-import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
+import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
+import { uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -45,6 +45,7 @@ import {
   undeliveredThreadKeysAtom,
 } from "./threads.ts";
 import { gitEnvironment } from "./vcs.ts";
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
 /**
  * apps/mobile's thread outbox, for new threads only: a new thread is saved here first and sent
@@ -54,26 +55,13 @@ import { gitEnvironment } from "./vcs.ts";
  */
 const OUTBOX_FILE = "thread-outbox.json";
 
-const QueuedAttachment = Schema.Struct({
-  id: Schema.String,
-  kind: Schema.Literals(["image", "video", "file"]),
-  path: Schema.String,
-  name: Schema.String,
-  mimeType: Schema.String,
-  sizeBytes: Schema.Number,
-  width: Schema.Number,
-  height: Schema.Number,
-  thumbnailPath: Schema.String,
-  source: Schema.optional(PastedTextAttachmentSource),
-});
-
 const QueuedNewChat = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   messageId: MessageId,
   commandId: CommandId,
   text: Schema.String,
-  attachments: Schema.Array(QueuedAttachment),
+  attachments: Schema.Array(SavedDraftAttachment),
   title: Schema.String,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -530,3 +518,13 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
   discardAttachmentFiles(chat.attachments);
   return true;
 }
+
+// A removed environment's chats are never sent, even if that machine is paired again.
+clearWhenEnvironmentRemoved(async (environmentId) => {
+  // An outbox that could not be read is never written, so its file is not overwritten unread.
+  if (!(await startThreadOutbox())) return;
+  const removed = readOutbox().filter((chat) => chat.environmentId === environmentId);
+  for (const chat of removed) attempts.delete(chat.messageId);
+  await Promise.all(removed.map((chat) => replaceChat(chat.messageId, () => null)));
+  discardAttachmentFiles(removed.flatMap((chat) => chat.attachments));
+});

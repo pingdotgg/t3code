@@ -1569,18 +1569,24 @@ export const make = Effect.gen(function* () {
         done: number;
         failed: number;
       }>`
-        SELECT run_id, name, kind, status, started_at, done, failed FROM (
-          SELECT run_id, name, kind, status, started_at,
-            SUM(status = 'completed') OVER (PARTITION BY run_id) AS done,
-            SUM(status = 'failed') OVER (PARTITION BY run_id) AS failed,
-            -- With steps in parallel, one still running is the current one, not the last started.
-            ROW_NUMBER() OVER (
-              PARTITION BY run_id ORDER BY status = 'running' DESC, started_at DESC, rowid DESC
-            ) AS latest
+        WITH counts AS (
+          SELECT run_id, SUM(status = 'completed') AS done, SUM(status = 'failed') AS failed
           FROM workflow_steps
           WHERE run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
             AND kind != 'queue'
-        ) WHERE latest = 1
+          GROUP BY run_id
+        )
+        SELECT s.run_id, s.name, s.kind, s.status, s.started_at, counts.done, counts.failed
+        FROM counts CROSS JOIN workflow_steps s
+        WHERE s.rowid = COALESCE(
+          -- With steps in parallel, one still running is the current one, not the last started.
+          (SELECT rowid FROM workflow_steps
+            WHERE run_id = counts.run_id AND kind != 'queue' AND status = 'running'
+            ORDER BY started_at DESC, rowid DESC LIMIT 1),
+          (SELECT rowid FROM workflow_steps
+            WHERE run_id = counts.run_id AND kind != 'queue'
+            ORDER BY started_at DESC, rowid DESC LIMIT 1)
+        )
       `.pipe(Effect.orDie);
       return new Map(
         rows.map((row) => [
@@ -1769,6 +1775,19 @@ export const make = Effect.gen(function* () {
     runsWhere: Effect.fn("WorkflowStore.runsWhere")(function* (filter) {
       const prefix = filter.keyPrefix ?? null;
       const prefixEnd = prefix === null ? null : prefixUpperBound(prefix);
+      const open = (kind: string) =>
+        sql`w.signalled_at IS NULL AND w.request_json IS NOT NULL AND json_extract(w.request_json, '$.kind') = ${kind}`;
+      // With no filter that narrows the runs first, start from the open questions, which are
+      // few, rather than probe the waits of every run ever kept. With one, that filter reads less.
+      const openQuestionOf = (kind: string) =>
+        filter.workflow === undefined &&
+        filter.status === undefined &&
+        filter.subject === undefined &&
+        filter.keyPrefix === undefined &&
+        filter.before === undefined &&
+        filter.tag === undefined
+          ? sql`r.run_id IN (SELECT w.run_id FROM workflow_waits w WHERE ${open(kind)})`
+          : sql`EXISTS (SELECT 1 FROM workflow_waits w WHERE w.run_id = r.run_id AND ${open(kind)})`;
       // Only the filters given, so SQLite can use an index for them.
       const where = sql.and([
         ...(filter.workflow === undefined ? [] : [sql`workflow = ${filter.workflow}`]),
@@ -1787,15 +1806,7 @@ export const make = Effect.gen(function* () {
               sql`EXISTS (SELECT 1 FROM json_each(r.tags_json) WHERE json_each.value = ${filter.tag})`,
             ]),
         ...(filter.subject === undefined ? [] : [subjectMatch(filter.subject)]),
-        ...(filter.kind === undefined
-          ? []
-          : [
-              sql`EXISTS (
-                SELECT 1 FROM workflow_waits w
-                WHERE w.run_id = r.run_id AND w.signalled_at IS NULL AND w.request_json IS NOT NULL
-                  AND json_extract(w.request_json, '$.kind') = ${filter.kind}
-              )`,
-            ]),
+        ...(filter.kind === undefined ? [] : [openQuestionOf(filter.kind)]),
         ...(filter.before === undefined
           ? []
           : [
