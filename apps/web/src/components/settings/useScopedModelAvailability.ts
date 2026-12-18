@@ -18,13 +18,16 @@ import {
   matchingProviderInstance,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
-import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
+import {
+  useEnvironmentProvidersIgnoringCheckedAt,
+  useEnvironments,
+} from "../../state/environments";
 import { useSettingsScope } from "./SettingsScopeContext";
 import type { ScopedModelKey } from "./scopedSettings";
 
 export function useScopedModelMixed(key: ScopedModelKey): boolean {
   const { target, targets } = useSettingsScope();
-  const byEnvironment = useEnvironmentProviders();
+  const byEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   return (
     target !== null &&
     targets.some(
@@ -48,7 +51,7 @@ export function useScopedModelDisabledReason(
   const gt = useGT();
   const { target, targets } = useSettingsScope();
   const { environments } = useEnvironments();
-  const providersByEnvironment = useEnvironmentProviders();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const from = {
     settings,
     providers:

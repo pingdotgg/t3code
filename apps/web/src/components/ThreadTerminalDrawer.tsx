@@ -582,9 +582,10 @@ function TerminalSessionViewport({
     setFind((current) => ({ ...current, open: true, focusId: current.focusId + 1 }));
   const openFind = useEffectEvent(showFind);
   const metadataThreadRef = useContext(FileMetadataThreadContext);
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const hostname = serverConfig?.hostname;
-  const homeDirectory = serverConfig?.homeDirectory;
+  const configAtom = serverEnvironment.configValueAtom(environmentId);
+  const hostname = useAtomValue(configAtom, (config) => config?.hostname);
+  const homeDirectory = useAtomValue(configAtom, (config) => config?.homeDirectory);
+  const availableEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
   const readHostname = useEffectEvent(() => hostname);
   const readHomeDirectory = useEffectEvent(() => homeDirectory);
   const linkMetadataQueries = (hoveredLink ?? []).map((text) =>
@@ -639,7 +640,7 @@ function TerminalSessionViewport({
   });
   const openInPreferredEditor = useOpenInPreferredEditor(
     environmentId,
-    serverConfig?.availableEditors ?? [],
+    availableEditors ?? [],
     worktreePath ?? cwd,
   );
   const openTerminalPath = useEffectEvent((target: string) => openInPreferredEditor(target));
@@ -881,14 +882,6 @@ function TerminalSessionViewport({
           );
         }),
       );
-      if (
-        hasTerminalWriteAccess() &&
-        visibleRef.current &&
-        mount.contains(mount.ownerDocument.activeElement)
-      ) {
-        terminal.focus();
-      }
-
       const clearSelectionAction = () => {
         selectionActionRequestIdRef.current += 1;
       };
@@ -1321,6 +1314,15 @@ function TerminalSessionViewport({
       }, 30);
       setupCleanups.push(() => window.clearTimeout(fitTimer));
 
+      // Focusing can synchronously emit input through onData.
+      if (
+        hasTerminalWriteAccess() &&
+        visibleRef.current &&
+        mount.contains(mount.ownerDocument.activeElement)
+      ) {
+        terminal.focus();
+      }
+
       const cleanups = setupCleanups;
       setupCleanups = [];
       setupTerminal = null;
@@ -1406,12 +1408,16 @@ function TerminalSessionViewport({
     // Output since the last step can add or move matches, so search again from the current one.
     const current = find.matches[find.active];
     const matches = terminal.findMatches(find.query);
-    const at = current
-      ? matches.findIndex(
-          (match) =>
-            match.row > current.row || (match.row === current.row && match.index >= current.index),
-        )
-      : -1;
+    const at =
+      matches === find.matches
+        ? find.active
+        : current
+          ? matches.findIndex(
+              (match) =>
+                match.row > current.row ||
+                (match.row === current.row && match.index >= current.index),
+            )
+          : -1;
     const after = at === -1 ? matches.length : at;
     const exact =
       at !== -1 && matches[at]!.row === current?.row && matches[at]!.index === current.index;
@@ -1422,6 +1428,7 @@ function TerminalSessionViewport({
   };
   const closeFind = () => {
     const terminal = terminalRef.current;
+    terminal?.clearFindCache();
     // A selected match would turn the next Ctrl+C into a copy.
     if (find.active >= 0) terminal?.clearSelection();
     setFind((current) => ({ ...current, open: false, query: "", matches: [], active: -1 }));
@@ -1728,6 +1735,7 @@ function TerminalSidebarGroup({
               <button
                 type="button"
                 className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 self-stretch pr-2 text-left"
+                aria-pressed={isActive}
                 onClick={() => onActiveTerminalChange(terminalId)}
               >
                 <span className="truncate">{terminalLabel}</span>

@@ -1,7 +1,9 @@
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  type ChatAttachment,
   ContextHandoffId,
+  MessageId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -252,6 +254,44 @@ describe("handoff budget", () => {
       assert.include(selected.messages, instruction);
       assert.include(selected.messages, resume);
       assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    });
+
+    it("reserves the latest user slot for an instruction before a bare /compact", () => {
+      const instruction = user(2, "Keep the public API unchanged.\n" + "x".repeat(1_000));
+      const compact = user(203, "/compact");
+      const candidates = [
+        user(1, "Review the export"),
+        instruction,
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(400))),
+        compact,
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-203", budget });
+      assert.isAbove(selected.omittedItems, 0);
+      assert.include(selected.messages, instruction);
+      assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    });
+
+    it("classifies /compact before history drops its attachments", () => {
+      const compact = (attachments: ReadonlyArray<ChatAttachment>) =>
+        historicalMessage({
+          ...item("u203", 203),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("m203"),
+          inputIntent: "turn_start",
+          text: "/compact",
+          attachments,
+        })!;
+      const image: ChatAttachment = {
+        type: "image",
+        id: "image-1",
+        name: "screen.png",
+        mimeType: "image/png",
+        sizeBytes: 10,
+      };
+      assert.isTrue(compact([]).compactionCommand);
+      assert.isFalse(compact([image]).compactionCommand);
     });
 
     it("keeps the last file change when a later command and conversation fill the budget", () => {
@@ -528,6 +568,56 @@ describe("handoff delivery", () => {
         ]);
         assert.deepEqual(decodeHandoff(durable).delivery, durable.delivery);
       }),
+  );
+
+  const deliveredIds = (history: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
+    Effect.gen(function* () {
+      let delivered: ReadonlyArray<string> = [];
+      yield* deliverContextHandoffs({
+        handoffs: [{ ...handoff, history: { ...handoff.history!, messages: history } }],
+        providerThread,
+        budget: 49_142,
+        alreadyDeliveredItemIds: new Set(),
+        inject: (value) =>
+          Effect.sync(() => {
+            delivered = value.messages.map((item) => item.itemId);
+            return true;
+          }),
+        persist: () => Effect.void,
+      });
+      return delivered;
+    });
+  const correction = message(
+    "item:correction",
+    "user",
+    "Keep the public API unchanged.\n" + "x".repeat(1_000),
+  );
+  const assistants = (count: number, size: number) =>
+    Array.from({ length: count }, (_, i) => message(`item:a${i}`, "assistant", "x".repeat(size)));
+
+  it.effect("delivers the instruction before a bare /compact when delivery trims history", () =>
+    Effect.gen(function* () {
+      const delivered = yield* deliveredIds([
+        message("item:request", "user", "Review the export"),
+        correction,
+        ...assistants(200, 400),
+        { ...message("item:compact", "user", "/compact"), compactionCommand: true },
+      ]);
+      assert.include(delivered, correction.itemId);
+    }),
+  );
+
+  it.effect("keeps an unclassified stored /compact as an instruction at delivery", () =>
+    Effect.gen(function* () {
+      const compact = message("item:compact", "user", "/compact");
+      const delivered = yield* deliveredIds([
+        message("item:request", "user", "Review the export"),
+        correction,
+        compact,
+        ...assistants(100, 500),
+      ]);
+      assert.include(delivered, compact.itemId);
+    }),
   );
 
   it.effect("persists successful injection before turn start and skips it on retry", () =>

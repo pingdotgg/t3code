@@ -1,4 +1,5 @@
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -14,50 +15,45 @@ export function ThreadSearchRecents(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const horizontalPadding = Platform.OS === "ios" ? 30 : 20;
   return (
     <ScrollView layout={{ flex: 1 }}>
-      <ScrollViewContent layout={{ paddingTop: 12, paddingBottom: 24 }}>
-        <View
-          layout={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            paddingLeft: 20,
-            paddingRight: 8,
-            minHeight: 40,
-          }}
-        >
-          <Text fontSize={15} color={theme.secondary}>
-            {m(msg("Recent searches"))}
-          </Text>
-          <Pressable
-            onPress={props.onClear}
-            layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 8, paddingBottom: 8 }}
-          >
-            <Text fontSize={15} color={theme.secondary}>
-              {m(msg("Clear"))}
-            </Text>
-          </Pressable>
-        </View>
+      <ScrollViewContent layout={{ paddingTop: 8, paddingBottom: 24 }}>
         {props.searches.map((query) => (
           <Pressable key={query} onPress={() => props.onSelect(query)}>
             <View
               layout={{
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 16,
-                minHeight: 52,
-                paddingLeft: 20,
-                paddingRight: 20,
+                gap: 12,
+                minHeight: 38,
+                paddingLeft: horizontalPadding,
+                paddingRight: horizontalPadding,
               }}
             >
-              <Icon name="clock" size={20} color={theme.secondary} />
-              <Text fontSize={17} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
+              <Text fontSize={16} color={theme.secondary} numberOfLines={1} layout={{ flex: 1 }}>
                 {query}
               </Text>
+              {Platform.OS === "ios" ? (
+                <Icon name="arrow.up.left" size={14} color={theme.secondary} opacity={0.6} />
+              ) : null}
             </View>
           </Pressable>
         ))}
+        <View
+          layout={{
+            marginTop: 8,
+            paddingLeft: horizontalPadding,
+            paddingRight: horizontalPadding,
+            alignItems: "flex-start",
+          }}
+        >
+          <Pressable onPress={props.onClear} layout={{ paddingTop: 6, paddingBottom: 10 }}>
+            <Text fontSize={15} color={theme.secondary} style={{ opacity: 0.75 }}>
+              {m(msg("Clear search history"))}
+            </Text>
+          </Pressable>
+        </View>
       </ScrollViewContent>
     </ScrollView>
   );
