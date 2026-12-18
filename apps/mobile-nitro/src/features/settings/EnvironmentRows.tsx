@@ -9,6 +9,8 @@ import {
   hasSavedBearerRoute,
   hostFreezeNotice,
   orchestrationProtocolCompatibilityError,
+  relayLinkedAtLabel,
+  relayRemovalCopy,
   removalOptions,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -32,7 +34,12 @@ import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
-import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import {
+  currentFormattingLocale,
+  m as mNow,
+  type MessageResolver,
+  useMessages,
+} from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import {
   availableRelayEnvironmentsAtom,
@@ -132,21 +139,27 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
       await showFailure(mNow(msg("An error occurred.")), result);
     return false;
   };
+  const confirmRemoveHere = async () => {
+    const choice = await showAlert(
+      mNow(msg("Remove from this device?")),
+      mNow(
+        msg`Forget ${{ name }} and its cached threads on this device. Switch it off instead to keep it saved.`,
+      ),
+      [cancel, { title: mNow(msg("Remove")), style: "destructive" }],
+    );
+    return choice === 1 && (await removeHere());
+  };
   if (options.account && accountId !== undefined && linkedAt !== undefined) {
     const choice = await showAlert(
-      mNow(msg`Remove ${{ name }} from ${{ connect: "T3 Connect" }}?`),
-      mNow(
-        msg`This removes it from every device on your ${{ connect: "T3 Connect" }} account. Routes found or paired through ${{ connect: "T3 Connect" }} go with it. Other routes on this device stay.`,
-      ),
+      mNow(relayRemovalCopy.title(name)),
+      `${relayLinkedAtLabel(linkedAt, mNow, currentFormattingLocale())}\n\n${mNow(relayRemovalCopy.warning)}`,
       [
         cancel,
-        ...(options.device
-          ? [{ title: mNow(msg("Remove from this device")), style: "destructive" as const }]
-          : []),
+        ...(options.device ? [{ title: mNow(msg("Remove from this device")) }] : []),
         { title: mNow(msg`Remove from ${{ connect: "T3 Connect" }}`), style: "destructive" },
       ],
     );
-    if (options.device && choice === 1) return removeHere();
+    if (options.device && choice === 1) return confirmRemoveHere();
     if (choice !== (options.device ? 2 : 1)) return false;
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -174,22 +187,13 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
   }
   if (!options.device) {
     await showAlert(
-      mNow(msg`Can't remove ${{ name }} right now`),
-      mNow(
-        msg`Removing it needs your ${{ connect: "T3 Connect" }} account. Sign in or reconnect, then try again. Switch it off to stop using it here.`,
-      ),
+      mNow(relayRemovalCopy.unavailableTitle(name)),
+      mNow(relayRemovalCopy.unavailable),
       ok,
     );
     return false;
   }
-  const choice = await showAlert(
-    mNow(msg("Remove from this device?")),
-    mNow(
-      msg`Forget ${{ name }} and its cached threads on this device. Switch it off instead to keep it saved.`,
-    ),
-    [cancel, { title: mNow(msg("Remove")), style: "destructive" }],
-  );
-  return choice === 1 && (await removeHere());
+  return confirmRemoveHere();
 }
 
 /** apps/mobile's ConnectionDiagnosisDetails: the hops, what to try, the facts and copy. */

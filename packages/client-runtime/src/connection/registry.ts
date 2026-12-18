@@ -146,8 +146,8 @@ export class EnvironmentRegistry extends Context.Service<
       | PlatformEnvironmentRemovalError
     >;
     /**
-     * Removing an environment's last route removes the environment, the same as
-     * `remove`.
+     * Keeps an environment's last route: only a confirmation opened while another route existed
+     * asks for it, and removing the environment, its drafts and its cache is `remove`.
      */
     readonly removeRoute: (
       environmentId: EnvironmentId,
@@ -1215,8 +1215,6 @@ export const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     routeId: string,
   ) {
-    // One lock for the whole decision: a route registered between "this was
-    // the last route" and the removal must not be deleted with it.
     yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
@@ -1225,7 +1223,7 @@ export const make = Effect.gen(function* () {
         const route = routes.find((candidate) => connectionRouteId(candidate.target) === routeId);
         if (route === undefined) return;
         const remaining = routesAfterRemoving(routes, routeId);
-        if (remaining.length === 0) return yield* removeLocked(environmentId);
+        if (remaining.length === 0) return;
         const remembered = (yield* Ref.get(lastConnectedRoutes)).get(environmentId);
         if (
           remembered !== undefined &&

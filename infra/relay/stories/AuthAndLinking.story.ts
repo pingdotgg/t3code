@@ -168,17 +168,23 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
   );
 
   it.effect(
-    "binds removal and automatic refresh to the link the client saw, and a retry only finishes teardown",
+    "binds removal and automatic refresh to the link the client saw, and drops an online host's connector",
     () => {
       const owner = Story.User.ref("user_guarded");
       const box = Story.Host.ref("env-guarded");
+      const twin = Story.Host.ref("env-guarded-twin");
       let seen = "";
+      let failedTunnelId = "";
       const rememberLink = [
         Story.User.listEnvironments(owner),
         Story.response("client sees the link", (res) => {
-          seen = (
-            res.body as { readonly environments: ReadonlyArray<{ readonly linkedAt: string }> }
-          ).environments[0]!.linkedAt;
+          const { environments } = res.body as {
+            readonly environments: ReadonlyArray<{
+              readonly environmentId: string;
+              readonly linkedAt: string;
+            }>;
+          };
+          seen = environments.find((environment) => environment.environmentId === box.id)!.linkedAt;
         }),
       ];
       const linkRow = (state: Parameters<Parameters<typeof Story.expect>[1]>[0]) =>
@@ -208,33 +214,55 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
             Effect.map((row) => {
               expect(state.lastResponse?.status).not.toBe(200);
               expect(row.revokedAt).not.toBeNull();
+              failedTunnelId = state.getLinkedHost(box).tunnelId!;
             }),
           ),
         ),
 
-        // A retry for the same link only finishes the teardown.
-        Story.User.unlink(owner, box, { linkedAt: () => seen }),
-        Story.ok({ ok: true }),
-        Story.expect("tunnel deleted, inbox cleared once", (state) => {
-          expect(state.ctx.hookInbox.clearedEndpoints).toHaveLength(1);
-          const tunnelId = state.getLinkedHost(box).tunnelId!;
-          expect(state.ctx.cloudflare.tunnels.get(tunnelId)?.deletedAt).not.toBeNull();
-        }),
-
-        // Linking again makes a new link, which a removal of the old one leaves alone.
+        // Linking again finishes the old teardown and makes a new link, which a removal of the old
+        // one leaves alone.
         Story.advance("1 minute"),
         Story.User.link(owner, box),
         Story.User.unlink(owner, box, { linkedAt: () => seen }),
         Story.ok({ ok: false }),
-        Story.expect("new link and its tunnel stay", (state) =>
+        Story.expect("old tunnel gone, new link and its tunnel stay", (state) =>
           linkRow(state).pipe(
             Effect.map((row) => {
+              expect(state.ctx.cloudflare.tunnels.get(failedTunnelId)?.deletedAt).not.toBeNull();
               expect(row.revokedAt).toBeNull();
               const tunnelId = state.getLinkedHost(box).tunnelId!;
               expect(state.ctx.cloudflare.tunnels.get(tunnelId)?.deletedAt).toBeNull();
             }),
           ),
         ),
+
+        // Removing a host that is online drops its connector instead of failing on it. Another
+        // online host on the account keeps its link and tunnel.
+        Story.User.link(owner, twin),
+        ...rememberLink,
+        Story.Cloudflare.setConnections(box, 1),
+        Story.Cloudflare.setConnections(twin, 1),
+        Story.User.unlink(owner, box, { linkedAt: () => seen }),
+        Story.ok({ ok: true }),
+        Story.expect("online host removed with its tunnel, the other host stays", (state) =>
+          linkRow(state).pipe(
+            Effect.map((row) => {
+              expect(row.revokedAt).not.toBeNull();
+              const tunnels = state.ctx.cloudflare.tunnels;
+              expect(tunnels.get(state.getLinkedHost(box).tunnelId!)?.deletedAt).not.toBeNull();
+              const twinTunnel = tunnels.get(state.getLinkedHost(twin).tunnelId!)!;
+              expect(twinTunnel.deletedAt).toBeNull();
+              expect(twinTunnel.connections).toBe(1);
+            }),
+          ),
+        ),
+        Story.User.listEnvironments(owner),
+        Story.response("the other host is still listed", (res) => {
+          const { environments } = res.body as {
+            readonly environments: ReadonlyArray<{ readonly environmentId: string }>;
+          };
+          expect(environments.map((environment) => environment.environmentId)).toEqual([twin.id]);
+        }),
       );
     },
   );

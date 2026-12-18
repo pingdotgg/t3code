@@ -513,10 +513,7 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     readonly environmentId: string;
     readonly managedEndpointNamespace?: string | undefined;
     readonly forceDisconnect?: boolean;
-    /**
-     * The link the client saw. Any other link, or none, changes nothing. When that link is already
-     * revoked, this is a retry: it finishes the teardown without revoking again.
-     */
+    /** The link the client saw. Any other link, or none, changes nothing. */
     readonly linkedAt?: string | undefined;
   }) {
     const links = yield* EnvironmentLinks.EnvironmentLinks;
@@ -529,21 +526,8 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     const link = yield* links.getForUser({
       userId: input.userId,
       environmentId: input.environmentId,
-      includeRevoked: input.linkedAt !== undefined,
     });
     if (input.linkedAt !== undefined && link?.linkedAt !== input.linkedAt) return false;
-    const forceDisconnect = input.forceDisconnect === true;
-    if (link?.revokedAt !== undefined) {
-      // A retry: the revocation and the inbox clear already ran, so only the teardown is left. An
-      // allocation created after the revocation belongs to a relink whose link is not saved yet.
-      if (deprovisionTarget !== null && deprovisionTarget.createdAt > link.revokedAt) return false;
-      return yield* managedEndpointProvider.deprovision({
-        userId: input.userId,
-        environmentId: input.environmentId,
-        target: deprovisionTarget,
-        forceDisconnect,
-      });
-    }
     const unlinked =
       link === null
         ? false
@@ -575,13 +559,14 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
       );
     }
     // Deprovision after revocation commits; retry even if already revoked to finish failed Cloudflare cleanup.
+    const forceDisconnect = input.forceDisconnect === true;
     const deprovisioned = yield* managedEndpointProvider.deprovision({
       userId: input.userId,
       environmentId: input.environmentId,
       target: deprovisionTarget,
       forceDisconnect,
     });
-    // A guarded request leaves a lost claim to its retry, which checks for a relink first.
+    // A guarded request skips the fallback: the allocation it lost may be a relink's, not saved yet.
     if (!deprovisioned && input.linkedAt === undefined) {
       const key = { userId: input.userId, environmentId: input.environmentId };
       const retryTarget = yield* managedEndpointProvider.prepareDeprovision(key);
@@ -1217,6 +1202,8 @@ export const layerClientApi = HttpApiBuilder.group(
             environmentId: params.environmentId,
             managedEndpointNamespace: config.managedEndpointNamespace,
             linkedAt: query.linkedAt,
+            // A removal from the account drops an online host's connector, which would block it.
+            forceDisconnect: query.linkedAt !== undefined,
           }).pipe(
             Effect.catchTags({
               SqlError: () => relayInternalErrorResponse("internal_error"),

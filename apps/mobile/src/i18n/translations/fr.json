@@ -2355,12 +2355,12 @@
   "b7a9f45c51f95881": ["Connectez-vous à votre compte T3 pour configurer ", ["product"], "."],
   "ec88a8212d95fe67": "Ne plus afficher",
   "9c8c6811368395d5": ["Retirer ", ["name"], " de ", ["connect"], " ?"],
-  "86f0b1e63c274dbe": [
-    "Cela le retire de tous les appareils de votre compte ",
+  "c475a1a0fed1c818": [
+    "Vos appareils ne s’y connecteront plus via ",
     ["connect"],
-    ". Les routes trouvées ou appairées via ",
+    ", y compris les routes créées avec « Associer directement ». Les connexions ajoutées sans ",
     ["connect"],
-    " partent avec lui. Les autres routes de cet appareil sont conservées."
+    " sont conservées. Pour le rajouter, associez-le à nouveau depuis cette machine."
   ],
   "c58aa238eb28e2e4": "Retirer de cet appareil",
   "8fc22e8afc5e7338": ["Retirer de ", ["connect"]],
@@ -2368,8 +2368,8 @@
   "2b6d1073befa289f": "Cette liste n’était plus à jour",
   "3b03142d5804217a": [["name"], " a déjà été retiré ou lié à nouveau."],
   "e7eff32c7dfaf382": ["Impossible de retirer ", ["name"], " pour le moment"],
-  "fa871e428c2924c1": [
-    "Le retrait nécessite votre compte ",
+  "d8a9bc6222585f1c": [
+    "Impossible de vérifier votre liste ",
     ["connect"],
     ". Connectez-vous ou reconnectez-vous, puis réessayez. Désactivez-le pour ne plus l’utiliser ici."
   ],
@@ -3127,10 +3127,7 @@
   "94faa9bf76c95da8": ["Associé le ", ["date"]],
   "d72c13c30407b66f": "Tunnel géré",
   "e05efae41456075d": "Publication de l’activité uniquement",
-  "899d14ca4313cbfc": "Impossible de désinscrire le serveur.",
-  "c99e8d1021a90ea8": "Impossible de désinscrire le serveur",
   "6f56ff5d7cff7b06": [["message"], "\n\nID de trace : ", ["traceId"]],
-  "69ab232e17f6e4b2": "Désinscrire",
   "5bd53cc3c8ecec50": "Chargement des environnements",
   "4c233923f48b1abf": "Aucun serveur inscrit",
   "a82f6e5f21e1a8d8": [
@@ -3138,7 +3135,7 @@
     ["product"],
     "."
   ],
-  "531e92cd18322177": "Désinscription…",
+  "f0d321812ac7d718": "Suppression…",
   "ccea560ea29dcb76": "Serveurs inscrits",
   "42ab8bd084473b95": "Les connexions de cet appareil sont gérées dans les Paramètres.",
   "a7a73f7a39f6790a": "One line",
@@ -7526,7 +7523,7 @@
     ["reason"],
     ")."
   ],
-  "f1d9007e232392b0": "Le relais n’a aucune association active pour cet environnement. S’il a été désinscrit de T3 Connect, associez-le à nouveau sur cette machine.",
+  "7ad9e8a50364487b": "Le relais n’a aucune association active pour cet environnement. S’il a été retiré de T3 Connect, associez-le à nouveau sur cette machine.",
   "8589743dd6d95593": "Le tunnel T3 Connect de l’environnement est encore en cours de configuration.",
   "7ce2293d65777d54": "Cet environnement est associé uniquement pour publier l’activité des agents ; il ne peut donc pas accepter de connexions. Sur cet ordinateur, ouvrez Paramètres > Partage et accès et activez T3 Connect.",
   "0185144978496216": [
@@ -7631,7 +7628,7 @@
   "6901989f53524711": "Impossible d’obtenir le jeton de session T3 Connect.",
   "33a1468c910c1c59": "Délai dépassé pour l’obtention du jeton de session T3 Connect.",
   "8d8c6560ae7c6983": "Le jeton de session T3 Connect n’est pas disponible.",
-  "5dcd1920bf4390e5": "Connectez-vous à T3 Connect avant de désinscrire un environnement.",
+  "b0fcc4f570849096": "Connectez-vous à T3 Connect avant d’en retirer un environnement.",
   "90eecee7de5a621f": "Connectez-vous à T3 Connect avant d’associer T3 Chat.",
   "165d0f587b040a74": "Connectez-vous à T3 Connect avant de dissocier T3 Chat.",
   "4ab74e5b04bcbbdb": "Connectez-vous à T3 Connect avant de charger les données du relais.",

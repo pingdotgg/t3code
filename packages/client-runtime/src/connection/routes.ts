@@ -6,6 +6,7 @@ import {
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
 import {
@@ -616,6 +617,25 @@ export function removalOptions(
     account: isTrustedListing(discovery) && discovery.environments.has(entry.target.environmentId),
     device: !hasConnectOwnedRoute(entry),
   };
+}
+
+/** The copy for removing an environment from T3 Connect, the same on every surface. */
+export const relayRemovalCopy = {
+  title: (name: string) => msg`Remove ${{ name }} from ${{ connect: "T3 Connect" }}?`,
+  warning: msg`Your devices will stop connecting to it through ${{ connect: "T3 Connect" }}, including routes made with Pair directly. Connections added without ${{ connect: "T3 Connect" }} stay. To add it back, link it again from that machine.`,
+  unavailableTitle: (name: string) => msg`Can't remove ${{ name }} right now`,
+  unavailable: msg`We couldn't check your ${{ connect: "T3 Connect" }} list. Sign in or reconnect, then try again. Switch it off to stop using it here.`,
+};
+
+/** Date and time to the second, so two hosts of one name linked the same day can be told apart. */
+export function relayLinkedAtLabel(linkedAt: string, resolve: M, locale?: string): string {
+  return Option.match(DateTime.make(linkedAt), {
+    onNone: () => resolve(msg("Link date unavailable")),
+    onSome: (date) =>
+      resolve(
+        msg`Linked ${{ date: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(DateTime.toEpochMillis(date)) }}`,
+      ),
+  });
 }
 
 export function sshTargetKey(target: DesktopSshEnvironmentTarget): string {

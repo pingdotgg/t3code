@@ -526,7 +526,8 @@ export function SavedBackendListRow({
             </MenuItem>
           ) : null}
           <MenuSeparator />
-          {removal.account ? (
+          {/* Kept while the account's list reloads; a click then says why it has to wait. */}
+          {removal.account || !removal.device ? (
             <MenuItem variant="destructive" onClick={() => onRemove(environment, "account")}>
               {gt`Remove from T3 Connect…`}
             </MenuItem>
@@ -535,9 +536,7 @@ export function SavedBackendListRow({
             <MenuItem variant="destructive" onClick={() => onRemove(environment, "device")}>
               {isRemoving ? gt`Removing…` : gt`Remove from this device…`}
             </MenuItem>
-          ) : removal.account ? null : (
-            <MenuItem disabled>{gt`Remove needs your T3 Connect account`}</MenuItem>
-          )}
+          ) : null}
         </MenuPopup>
       </Menu>
       <RenameEnvironmentDialog

@@ -1,3 +1,8 @@
+import {
+  relayLinkedAtLabel,
+  relayRemovalCopy,
+  removalOptions,
+} from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -104,6 +109,8 @@ import {
   refreshManagedTunnelUsage,
 } from "~/cloud/managedRelayState";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import { relayFailureReason } from "~/cloud/relayFailureReason";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { relayEnvironmentDiscovery } from "~/state/relay";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
@@ -288,6 +295,7 @@ function ConnectionsSettingsContent({
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const desktopBridge = window.desktopBridge;
   const { environments } = useEnvironments();
   const primaryEnvironment = usePrimaryEnvironment();
@@ -807,11 +815,25 @@ function ConnectionsSettingsContent({
     const accountId = relayAccountId;
     const linkedAt = relayDiscovery.environments.get(environment.environmentId)?.environment
       .linkedAt;
-    if (accountId === undefined || linkedAt === undefined) return;
     const label = environment.label;
+    if (
+      !removalOptions(environment.entry, relayDiscovery).account ||
+      accountId === undefined ||
+      linkedAt === undefined
+    ) {
+      toastManager.add({
+        type: "warning",
+        title: m(relayRemovalCopy.unavailableTitle(label)),
+        description: m(relayRemovalCopy.unavailable),
+      });
+      return;
+    }
     const confirmed = await requestConfirmDialog(
-      gt`Remove ${{ environment: label }} from T3 Connect?
-This removes it from every device on your T3 Connect account. Routes found or paired through T3 Connect go with it. Other routes on this device stay.`,
+      [
+        m(relayRemovalCopy.title(label)),
+        relayLinkedAtLabel(linkedAt, m, locale),
+        m(relayRemovalCopy.warning),
+      ].join("\n"),
       { variant: "destructive" },
     );
     if (confirmed !== true) return;
@@ -842,9 +864,9 @@ This removes it from every device on your T3 Connect account. Routes found or pa
         type: "error",
         title: gt`Could not remove ${{ label }} from T3 Connect`,
         description:
-          error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
-            : gt`Check the list and try again if it is still there.`,
+          relayFailureReason(error, m) ??
+          thrownErrorMessage(error, m) ??
+          gt`Check the list and try again if it is still there.`,
       }),
     );
   };

@@ -23,8 +23,6 @@ export interface ManagedEndpointAllocation {
   readonly readyAt: string | null;
   readonly origin: RelayManagedEndpointOrigin | null;
   readonly updatedAt: string;
-  /** Kept when a row is reserved again; new only for a row reserved after the last was deleted. */
-  readonly createdAt: string;
   readonly generation: number;
   readonly tunnelReleasedAt: string | null;
 }
@@ -188,7 +186,6 @@ const allocationSelection = {
   readyAt: relayManagedEndpointAllocations.readyAt,
   origin: relayManagedEndpointAllocations.origin,
   updatedAt: relayManagedEndpointAllocations.updatedAt,
-  createdAt: relayManagedEndpointAllocations.createdAt,
   generation: relayManagedEndpointAllocations.generation,
   tunnelReleasedAt: relayManagedEndpointAllocations.tunnelReleasedAt,
 };

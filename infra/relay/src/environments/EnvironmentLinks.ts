@@ -139,15 +139,10 @@ export class EnvironmentLinks extends Context.Service<
       ReadonlyArray<RelayClientEnvironmentRecord>,
       EnvironmentLinkListPersistenceError
     >;
-    /** `includeRevoked` also returns the user's revoked link, with its `revokedAt`. */
     readonly getForUser: (input: {
       readonly userId: string;
       readonly environmentId: string;
-      readonly includeRevoked?: boolean;
-    }) => Effect.Effect<
-      (RelayLinkedEnvironmentRecord & { readonly revokedAt?: string }) | null,
-      EnvironmentLinkLookupPersistenceError
-    >;
+    }) => Effect.Effect<RelayLinkedEnvironmentRecord | null, EnvironmentLinkLookupPersistenceError>;
     /** Narrow by user or proven key: a public environment id alone does not authorize access to its links. */
     readonly findActiveManagedForEnvironment: (input: {
       readonly environmentId: string;
@@ -390,14 +385,13 @@ const make = Effect.gen(function* () {
           endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
           endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
           createdAt: relayEnvironmentLinks.createdAt,
-          revokedAt: relayEnvironmentLinks.revokedAt,
         })
         .from(relayEnvironmentLinks)
         .where(
           and(
             eq(relayEnvironmentLinks.userId, input.userId),
             eq(relayEnvironmentLinks.environmentId, input.environmentId),
-            input.includeRevoked === true ? undefined : isNull(relayEnvironmentLinks.revokedAt),
+            isNull(relayEnvironmentLinks.revokedAt),
           ),
         )
         .limit(1)
@@ -419,7 +413,6 @@ const make = Effect.gen(function* () {
                   },
                   environmentPublicKey: row.environmentPublicKey,
                   linkedAt: row.createdAt,
-                  ...(row.revokedAt === null ? {} : { revokedAt: row.revokedAt }),
                 }
               : null;
           }),

@@ -2350,12 +2350,12 @@
   "b7a9f45c51f95881": ["Entre na sua conta T3 para configurar o ", ["product"], "."],
   "ec88a8212d95fe67": "Não mostrar novamente",
   "9c8c6811368395d5": ["Remover ", ["name"], " do ", ["connect"], "?"],
-  "86f0b1e63c274dbe": [
-    "Isso o remove de todos os dispositivos da sua conta do ",
+  "c475a1a0fed1c818": [
+    "Seus dispositivos deixarão de se conectar a ele pelo ",
     ["connect"],
-    ". As rotas encontradas ou pareadas pelo ",
+    ", incluindo rotas criadas com \"Parear diretamente\". As conexões adicionadas sem o ",
     ["connect"],
-    " saem junto. As outras rotas neste dispositivo continuam."
+    " continuam. Para adicioná-lo de novo, vincule-o novamente naquela máquina."
   ],
   "c58aa238eb28e2e4": "Remover deste dispositivo",
   "8fc22e8afc5e7338": ["Remover do ", ["connect"]],
@@ -2363,8 +2363,8 @@
   "2b6d1073befa289f": "Esta lista estava desatualizada",
   "3b03142d5804217a": [["name"], " já foi removido ou vinculado novamente."],
   "e7eff32c7dfaf382": ["Não é possível remover ", ["name"], " agora"],
-  "fa871e428c2924c1": [
-    "Para remover, é preciso sua conta do ",
+  "d8a9bc6222585f1c": [
+    "Não foi possível verificar sua lista do ",
     ["connect"],
     ". Entre ou reconecte e tente de novo. Desative para parar de usá-lo aqui."
   ],
@@ -3107,10 +3107,7 @@
   "94faa9bf76c95da8": ["Vinculado em ", ["date"]],
   "d72c13c30407b66f": "Túnel gerenciado",
   "e05efae41456075d": "Só publicação de atividade",
-  "899d14ca4313cbfc": "Não foi possível cancelar o registro do servidor.",
-  "c99e8d1021a90ea8": "Não foi possível cancelar o registro do servidor",
   "6f56ff5d7cff7b06": [["message"], "\n\nID do trace: ", ["traceId"]],
-  "69ab232e17f6e4b2": "Cancelar registro",
   "5bd53cc3c8ecec50": "Carregando ambientes",
   "4c233923f48b1abf": "Nenhum servidor registrado",
   "a82f6e5f21e1a8d8": [
@@ -3118,7 +3115,7 @@
     ["product"],
     "."
   ],
-  "531e92cd18322177": "Cancelando o registro…",
+  "f0d321812ac7d718": "Removendo…",
   "ccea560ea29dcb76": "Servidores registrados",
   "42ab8bd084473b95": "As conexões deste dispositivo são gerenciadas em Configurações.",
   "a7a73f7a39f6790a": "One line",
@@ -7475,7 +7472,7 @@
   "c0f95819f7b40c4a": "O relay rejeitou a solicitação autenticada.",
   "d97bd3895f42af39": "O relay rejeitou uma prova de vínculo de ambiente expirada.",
   "ef1c3cc4ca798ef0": ["O relay rejeitou a prova de vínculo do ambiente (", ["reason"], ")."],
-  "f1d9007e232392b0": "O relay não tem vínculo ativo para este ambiente. Se ele foi removido do T3 Connect, vincule-o novamente naquela máquina.",
+  "7ad9e8a50364487b": "O relay não tem vínculo ativo para este ambiente. Se ele foi removido do T3 Connect, vincule-o novamente naquela máquina.",
   "8589743dd6d95593": "O túnel do T3 Connect do ambiente ainda está sendo configurado.",
   "7ce2293d65777d54": "Este ambiente está vinculado apenas para publicar a atividade dos agentes, então não aceita conexões. Naquele computador, abra Configurações > Compartilhamento e acesso e ative o T3 Connect.",
   "0185144978496216": ["O relay rejeitou a solicitação de conexão do ambiente (", ["reason"], ")."],
@@ -7572,7 +7569,7 @@
   "6901989f53524711": "Não foi possível obter o token de sessão do T3 Connect.",
   "33a1468c910c1c59": "Tempo esgotado ao obter o token de sessão do T3 Connect.",
   "8d8c6560ae7c6983": "O token de sessão do T3 Connect não está disponível.",
-  "5dcd1920bf4390e5": "Entre no T3 Connect antes de cancelar o registro de um ambiente.",
+  "b0fcc4f570849096": "Entre no T3 Connect antes de remover um ambiente dele.",
   "90eecee7de5a621f": "Entre no T3 Connect antes de vincular o T3 Chat.",
   "165d0f587b040a74": "Entre no T3 Connect antes de desvincular o T3 Chat.",
   "4ab74e5b04bcbbdb": "Entre no T3 Connect antes de carregar os dados do relay.",

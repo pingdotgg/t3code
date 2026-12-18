@@ -1,3 +1,4 @@
+import { relayLinkedAtLabel, relayRemovalCopy } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
@@ -28,15 +29,6 @@ import {
   useManagedRelayHostRequests,
 } from "./managedRelayState";
 
-function linkedAtLabel(value: string, locale: string, resolve: MessageResolver): string {
-  const linkedAt = new Date(value);
-  return Number.isNaN(linkedAt.getTime())
-    ? resolve(msg("Link date unavailable"))
-    : resolve(
-        msg`Linked ${{ date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(linkedAt) }}`,
-      );
-}
-
 function endpointLabel(
   environment: RelayClientEnvironmentRecord,
   resolve: MessageResolver,
@@ -48,18 +40,14 @@ function endpointLabel(
 
 function confirmDeregister(
   m: MessageResolver,
+  locale: string,
   environment: RelayClientEnvironmentRecord,
   onConfirm: () => void,
 ) {
-  // The same words as the Settings confirmation, so both surfaces say what goes.
-  const title = m(msg`Remove ${{ name: environment.label }} from ${{ connect: "T3 Connect" }}?`);
-  const message = m(
-    msg`This removes it from every device on your ${{ connect: "T3 Connect" }} account. Routes found or paired through ${{ connect: "T3 Connect" }} go with it. Other routes on this device stay.`,
-  );
   Dialog.confirm({
-    title,
-    message,
-    confirmText: m(msg("Deregister")),
+    title: m(relayRemovalCopy.title(environment.label)),
+    message: `${relayLinkedAtLabel(environment.linkedAt, m, locale)}\n\n${m(relayRemovalCopy.warning)}`,
+    confirmText: m(msg`Remove from ${{ connect: "T3 Connect" }}`),
     destructive: true,
     onConfirm,
   });
@@ -99,10 +87,12 @@ export function T3ConnectProfilePage() {
     });
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
+    if (isAtomCommandInterrupted(result)) return;
 
+    // A failed request may still have removed it, so both lists reload either way.
+    environmentsState.refresh();
+    void refreshRelayEnvironments();
     if (result._tag === "Success" && !result.value) {
-      environmentsState.refresh();
-      void refreshRelayEnvironments();
       Dialog.alert(
         gt`This list was out of date`,
         gt`${{ name: environment.label }} was already removed or linked again.`,
@@ -115,20 +105,13 @@ export function T3ConnectProfilePage() {
         linkedAtById.set(environment.environmentId, environment.linkedAt);
         return { accountId, linkedAtById };
       });
-      environmentsState.refresh();
-      void refreshRelayEnvironments();
       return;
     }
-    if (isAtomCommandInterrupted(result)) return;
-
-    // The relay may have removed it before failing.
-    environmentsState.refresh();
-    void refreshRelayEnvironments();
     const cause = squashAtomCommandFailure(result);
     const message =
       cause instanceof Error
         ? (errorDisplayMessage(cause, m) ?? cause.message)
-        : gt`Could not deregister the server.`;
+        : gt`An error occurred.`;
     const traceId = findErrorTraceId(cause);
     console.error("[t3-connect] Could not deregister environment", {
       environmentId: environment.environmentId,
@@ -137,7 +120,7 @@ export function T3ConnectProfilePage() {
       cause,
     });
     Dialog.alert(
-      gt`Could not deregister server`,
+      gt`Could not remove ${{ name: environment.label }} from ${{ connect: "T3 Connect" }}`,
       traceId
         ? gt`${{ message }}
 
@@ -169,7 +152,7 @@ Trace ID: ${{ traceId }}`
   const environmentMenuActions = [
     {
       id: "deregister",
-      title: gt`Deregister`,
+      title: gt`Remove from ${{ connect: "T3 Connect" }}`,
       image: "trash",
       attributes: { destructive: true },
     },
@@ -220,7 +203,7 @@ Trace ID: ${{ traceId }}`
           <ClerkRow
             key={environment.environmentId}
             title={environment.label}
-            subtitle={`${linkedAtLabel(environment.linkedAt, locale, m)} · ${endpointLabel(environment, m)}`}
+            subtitle={`${relayLinkedAtLabel(environment.linkedAt, m, locale)} · ${endpointLabel(environment, m)}`}
             accessory={
               deregisteringEnvironmentId === environment.environmentId ? (
                 <AppActivityIndicator
@@ -233,7 +216,12 @@ Trace ID: ${{ traceId }}`
                     actions={environmentMenuActions}
                     isAnchoredToRight
                     onPressAction={() =>
-                      confirmDeregister(m, environment, () => void handleDeregister(environment))
+                      confirmDeregister(
+                        m,
+                        locale,
+                        environment,
+                        () => void handleDeregister(environment),
+                      )
                     }
                   >
                     <Pressable
