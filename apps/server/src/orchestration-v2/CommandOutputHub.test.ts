@@ -155,7 +155,7 @@ const writeCommandItem = (
     return item;
   });
 
-const subscribeFrames = (threadId: ThreadId, mode?: "progress") =>
+const subscribeFrames = (threadId: ThreadId, mode?: "progress" | "background") =>
   Effect.gen(function* () {
     const hub = yield* CommandOutputHub.CommandOutputHub;
     const frames = yield* Queue.unbounded<OrchestrationV2CommandOutputFrame | "ended">();
@@ -230,7 +230,7 @@ layer("CommandOutputHub", (it) => {
   );
 
   it.effect(
-    "a backgrounded command's settled row keeps streaming progress without its output",
+    "a backgrounded command's settled row keeps streaming its live tail and text-free progress",
     () =>
       Effect.gen(function* () {
         const hub = yield* CommandOutputHub.CommandOutputHub;
@@ -238,6 +238,8 @@ layer("CommandOutputHub", (it) => {
         // Claude settles a backgrounded call's row as soon as it returns its task id.
         yield* writeCommandItem(threadId, { status: "completed", exitCode: 0 });
         yield* hub.finish({ threadId, itemId: ITEM_ID });
+        const output = yield* subscribeFrames(threadId, "background");
+        assert.isTrue((yield* takeFrame(output)).running);
         const frames = yield* subscribeFrames(threadId, "progress");
         assert.deepEqual(yield* takeFrame(frames), {
           kind: "progress",
@@ -258,6 +260,9 @@ layer("CommandOutputHub", (it) => {
         const confirmed = yield* takeFrame(frames);
         assert.equal(confirmed.text, "");
         assert.deepInclude(confirmed.progress, { current: 2, total: 30, recognizer: "generic" });
+        const live = yield* takeFrame(output);
+        assert.isTrue(live.running);
+        assert.include(live.text, "[1/30] step");
       }),
   );
 

@@ -360,7 +360,7 @@ export const make = Effect.gen(function* () {
           lastFrameAt = yield* Clock.currentTimeMillis;
           throttle = COMMAND_OUTPUT_FRAME_INTERVAL_MS;
           const tail = tails.get(key) ?? finished.get(key);
-          if (settled !== undefined) {
+          if (settled !== undefined && mode !== "background") {
             const output =
               settled.output === undefined && tail !== undefined
                 ? formatTerminalOutput(tail)
@@ -376,7 +376,13 @@ export const make = Effect.gen(function* () {
             subscriber.overflowed = false;
             subscriber.pendingAppend = "";
             if (tail === undefined) {
-              return { kind: "replace", ...persistedCommandOutput(snapshotOutput), running: true };
+              return {
+                kind: "replace",
+                ...persistedCommandOutput(
+                  settled === undefined ? snapshotOutput : commandItemOutput(settled),
+                ),
+                running: true,
+              };
             }
             // Include terminal state so clients interpret later appends identically.
             return {

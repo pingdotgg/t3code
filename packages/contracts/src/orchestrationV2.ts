@@ -4462,8 +4462,11 @@ export const ORCHESTRATION_V2_WS_METHODS = {
 export const OrchestrationV2SubscribeCommandOutputInput = Schema.Struct({
   threadId: ThreadId,
   itemId: TurnItemId,
-  /** `progress` streams only parsed progress, for collapsed rows that never show the output. */
-  mode: Schema.optional(Schema.Literals(["output", "progress"])),
+  /**
+   * `progress` streams only parsed progress, for collapsed rows that never show the output.
+   * `background` streams the live tail past the row's settlement, for work still in the roster.
+   */
+  mode: Schema.optional(Schema.Literals(["output", "progress", "background"])),
 });
 export type OrchestrationV2SubscribeCommandOutputInput =
   typeof OrchestrationV2SubscribeCommandOutputInput.Type;

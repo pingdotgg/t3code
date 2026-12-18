@@ -40,10 +40,16 @@ export function CommandOutputPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly itemId: TurnItemId;
+  /** Keeps streaming past the row's settlement, for work still in the background roster. */
+  readonly mode?: "background" | undefined;
   readonly resizable?: "compact" | "full";
   readonly source?: TurnItemSource["commandOutput"] | undefined;
 }) {
-  const input = { threadId: props.threadId, itemId: props.itemId };
+  const input = {
+    threadId: props.threadId,
+    itemId: props.itemId,
+    ...(props.mode ? { mode: props.mode } : {}),
+  };
   const { data, error } = useEnvironmentQuery<CommandOutputView, unknown>(
     props.source
       ? props.source(input)
