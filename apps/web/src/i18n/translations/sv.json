@@ -24389,7 +24389,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " tillåten person"], "other": [["count"], " tillåtna personer"] }
+      {
+        "one": [["count"], " tillåten person"],
+        "other": [["count"], " tillåtna personer"]
+      }
     ]
   ],
   "abb5036bc705eb5c": "Händelse mottagen via webhook",
@@ -24521,5 +24524,10 @@
   "df8a1f86c43a54a2": "Pipeline saknas",
   "2fbaf386b1d597c8": "Inga Linear-projekt hittades.",
   "86eed957246f2147": "Spegla länkade trådar",
-  "3b2d876ab0bc8151": "En tråd som du länkar till ett ärende i det här teamet visas också som en session i Linear."
+  "3b2d876ab0bc8151": "En tråd som du länkar till ett ärende i det här teamet visas också som en session i Linear.",
+  "d1c9c39c19f492cc": "Needs a full-access link",
+  "f5597a1137d32a3f": "Link expired",
+  "4155ae235c0f260c": "Could not save the machines.",
+  "fb011cfbc70f709e": "Machines that take Linear work",
+  "f5f19f8f99232c2d": "New chats go to the machine with the fewest active Linear sessions. Pipelines and chats already running stay where they are."
 }

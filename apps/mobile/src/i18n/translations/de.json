@@ -15145,7 +15145,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " erlaubte Person"], "other": [["count"], " erlaubte Personen"] }
+      {
+        "one": [["count"], " erlaubte Person"],
+        "other": [["count"], " erlaubte Personen"]
+      }
     ]
   ],
   "abb5036bc705eb5c": "Ereignis per Webhook empfangen",
@@ -15185,5 +15188,11 @@
   "c75072179cc91384": ["Gespiegelt nach ", ["identifier"]],
   "8257d584347b0e28": "Spiegeln in Linear fehlgeschlagen",
   "e72ec8d2f83c42ef": "Projekte werden geladen …",
-  "59ef708803b96dda": "Pipeline wählen"
+  "59ef708803b96dda": "Pipeline wählen",
+  "4155ae235c0f260c": "Die Rechner konnten nicht gespeichert werden.",
+  "2e03f4ff79484e93": "Rechner, die Linear-Aufgaben übernehmen",
+  "40fe736eccbb61b4": "Neue Chats gehen an den Rechner mit den wenigsten aktiven Linear-Sitzungen. Pipelines und laufende Chats bleiben, wo sie sind.",
+  "26ae99e654c28a70": "Dieser Rechner",
+  "d1c9c39c19f492cc": "Braucht eine Verbindung mit Vollzugriff",
+  "f5597a1137d32a3f": "Verbindung abgelaufen"
 }

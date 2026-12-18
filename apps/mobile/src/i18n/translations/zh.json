@@ -13930,7 +13930,15 @@
   "4b10b048759cd8be": "标签和 /j4 评论会启动工作。",
   "07becc1a32761f88": ["流水线 ", ["name"]],
   "4eb68668eeebbd95": "有访问权限的所有人",
-  "7ea7b6848c9920e7": [["count", "plural", { "other": ["允许的用户 ", ["count"], " 人"] }]],
+  "7ea7b6848c9920e7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["允许的用户 ", ["count"], " 人"]
+      }
+    ]
+  ],
   "abb5036bc705eb5c": "通过 webhook 收到事件",
   "2b55694364fab898": "通过轮询收到事件",
   "7e246e484c2ad0f7": "已收到事件",
@@ -13968,5 +13976,11 @@
   "c75072179cc91384": ["已镜像到 ", ["identifier"]],
   "8257d584347b0e28": "无法镜像到 Linear",
   "e72ec8d2f83c42ef": "正在加载项目…",
-  "59ef708803b96dda": "选择流水线"
+  "59ef708803b96dda": "选择流水线",
+  "4155ae235c0f260c": "Could not save the machines.",
+  "2e03f4ff79484e93": "Machines that take Linear work",
+  "40fe736eccbb61b4": "New chats go to the machine with the fewest active Linear sessions. Pipelines and chats already running stay where they are.",
+  "26ae99e654c28a70": "This machine",
+  "d1c9c39c19f492cc": "Needs a full-access link",
+  "f5597a1137d32a3f": "Link expired"
 }

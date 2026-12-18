@@ -14351,7 +14351,15 @@
   "4b10b048759cd8be": "ラベルと /j4 コメントで作業が始まります。",
   "07becc1a32761f88": ["パイプライン ", ["name"]],
   "4eb68668eeebbd95": "アクセス権のある全員",
-  "7ea7b6848c9920e7": [["count", "plural", { "other": ["許可されたユーザー ", ["count"], " 人"] }]],
+  "7ea7b6848c9920e7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["許可されたユーザー ", ["count"], " 人"]
+      }
+    ]
+  ],
   "abb5036bc705eb5c": "webhook 経由でイベントを受信",
   "2b55694364fab898": "ポーリングでイベントを受信",
   "7e246e484c2ad0f7": "イベントを受信",
@@ -14389,5 +14397,11 @@
   "c75072179cc91384": ["ミラー先: ", ["identifier"]],
   "8257d584347b0e28": "Linear にミラーできませんでした",
   "e72ec8d2f83c42ef": "プロジェクトを読み込み中…",
-  "59ef708803b96dda": "パイプラインを選択"
+  "59ef708803b96dda": "パイプラインを選択",
+  "4155ae235c0f260c": "Could not save the machines.",
+  "2e03f4ff79484e93": "Machines that take Linear work",
+  "40fe736eccbb61b4": "New chats go to the machine with the fewest active Linear sessions. Pipelines and chats already running stay where they are.",
+  "26ae99e654c28a70": "This machine",
+  "d1c9c39c19f492cc": "Needs a full-access link",
+  "f5597a1137d32a3f": "Link expired"
 }

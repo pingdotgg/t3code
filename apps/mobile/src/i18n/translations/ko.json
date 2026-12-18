@@ -14266,7 +14266,15 @@
   "4b10b048759cd8be": "라벨과 /j4 댓글이 작업을 시작합니다.",
   "07becc1a32761f88": ["파이프라인 ", ["name"]],
   "4eb68668eeebbd95": "액세스 권한이 있는 모든 사용자",
-  "7ea7b6848c9920e7": [["count", "plural", { "other": ["허용된 사용자 ", ["count"], "명"] }]],
+  "7ea7b6848c9920e7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["허용된 사용자 ", ["count"], "명"]
+      }
+    ]
+  ],
   "abb5036bc705eb5c": "웹후크로 이벤트 수신됨",
   "2b55694364fab898": "폴링으로 이벤트 수신됨",
   "7e246e484c2ad0f7": "이벤트 수신됨",
@@ -14304,5 +14312,11 @@
   "c75072179cc91384": ["미러링됨: ", ["identifier"]],
   "8257d584347b0e28": "Linear로 미러링하지 못했습니다",
   "e72ec8d2f83c42ef": "프로젝트 불러오는 중…",
-  "59ef708803b96dda": "파이프라인 선택"
+  "59ef708803b96dda": "파이프라인 선택",
+  "4155ae235c0f260c": "Could not save the machines.",
+  "2e03f4ff79484e93": "Machines that take Linear work",
+  "40fe736eccbb61b4": "New chats go to the machine with the fewest active Linear sessions. Pipelines and chats already running stay where they are.",
+  "26ae99e654c28a70": "This machine",
+  "d1c9c39c19f492cc": "Needs a full-access link",
+  "f5597a1137d32a3f": "Link expired"
 }
