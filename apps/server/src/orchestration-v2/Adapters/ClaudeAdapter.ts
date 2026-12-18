@@ -2720,26 +2720,26 @@ const editTarget = (toolInput: unknown) =>
  * canUseTool, also runs in bypassPermissions and for native subagents.
  */
 export const claudeAutoWorktreeEditGate =
-  (handoffAvailable: boolean, inCheckout: (filePath: string) => boolean): HookCallback =>
-  (hookInput) => {
+  (handoffAvailable: boolean, inCheckout: (filePath: string) => Promise<boolean>): HookCallback =>
+  async (hookInput) => {
     if (
       hookInput.hook_event_name !== "PreToolUse" ||
       !CLAUDE_FILE_EDIT_TOOLS.includes(hookInput.tool_name) ||
-      !inCheckout(editTarget(hookInput.tool_input) ?? ".")
+      !(await inCheckout(editTarget(hookInput.tool_input) ?? "."))
     ) {
-      return Promise.resolve({});
+      return {};
     }
     const reason = autoWorktreeEditRefusal({
       handoffAvailable,
       subagent: hookInput.agent_id !== undefined,
     });
-    return Promise.resolve({
+    return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: "deny",
         permissionDecisionReason: reason,
       },
-    });
+    };
   };
 
 export function makeClaudeQueryOptions(input: {
@@ -2776,7 +2776,7 @@ export function makeClaudeQueryOptions(input: {
    * Auto workspace mode: refuse file edits in the checkout until the thread moves to a worktree.
    * `inCheckout` takes an edit's path as the tool gave it.
    */
-  readonly autoWorktree?: { readonly inCheckout: (filePath: string) => boolean };
+  readonly autoWorktree?: { readonly inCheckout: (filePath: string) => Promise<boolean> };
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -15131,6 +15131,31 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return newest?.path;
         });
 
+        // Compared by filesystem identity, so a symlinked spelling of the checkout or of a path in
+        // it counts as the checkout. A new file resolves through its nearest existing folder.
+        const realPathOf = Effect.fnUntraced(function* (target: string) {
+          let existing = target;
+          const rest: Array<string> = [];
+          for (;;) {
+            const real = yield* fileSystem.realPath(existing).pipe(Effect.option);
+            if (Option.isSome(real)) return path.join(real.value, ...rest.toReversed());
+            const parent = path.dirname(existing);
+            if (parent === existing) return target;
+            rest.push(path.basename(existing));
+            existing = parent;
+          }
+        });
+        const editInCheckout = Effect.fnUntraced(function* (
+          checkout: string | null,
+          filePath: string,
+        ) {
+          if (checkout === null) return true;
+          const root = path.resolve(checkout);
+          const target = path.resolve(root, filePath);
+          if (isWithinRoot(path, target, root)) return true;
+          return isWithinRoot(path, yield* realPathOf(target), yield* realPathOf(root));
+        });
+
         // Auto-memory lives outside the workspace and is read by every later session, so the
         // notes removed turns wrote would outlive the rewind; undo the ones nobody changed since.
         const undoRemovedAutoMemoryWrites = Effect.fn("ClaudeAdapter.undoRemovedAutoMemoryWrites")(
@@ -15618,13 +15643,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(turnInput.runtimePolicy.autoWorktree === true
               ? {
                   autoWorktree: {
-                    inCheckout: (filePath: string) => {
-                      const checkout = turnInput.runtimePolicy.cwd;
-                      return (
-                        checkout === null ||
-                        isWithinRoot(path, path.resolve(checkout, filePath), path.resolve(checkout))
-                      );
-                    },
+                    inCheckout: (filePath: string) =>
+                      runPromise(editInCheckout(turnInput.runtimePolicy.cwd, filePath)),
                   },
                 }
               : {}),
