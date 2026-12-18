@@ -268,6 +268,8 @@ const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")
 const WSL_RUNTIME_READY_MARKER = ".t3code-wsl-runtime-ready";
 const WSL_RUNTIME_SELECTED_MARKER = ".t3code-wsl-runtime-selected";
 const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
+/** Under the runtime parent: a link to the runtime the backend last started, for the t3 command. */
+export const WSL_RUNTIME_CURRENT_LINK = "current";
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 
@@ -303,13 +305,19 @@ export const buildWslRuntimeInstallScript = (
     '    [ -n "$recorded_entry_digest" ] &&',
     '    [ "$recorded_entry_digest" = "$(runtime_server_entry_digest "$runtime_root")" ]',
     "}",
+    "select_runtime() {",
+    `  touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
+    // A failed link only leaves the t3 command on the runtime before; startup goes on.
+    `  ln -sfn ${shellQuote(safeRuntimeId)} "$runtime_parent/.current.tmp.$$" &&`,
+    `    mv -Tf "$runtime_parent/.current.tmp.$$" "$runtime_parent/${WSL_RUNTIME_CURRENT_LINK}" || true`,
+    "}",
     'mkdir -p "$runtime_parent"',
     `runtime_lock="$runtime_parent/.${safeRuntimeId}.install.lock"`,
     "trap 'exit 1' HUP INT TERM",
     'exec 9> "$runtime_lock"',
     "flock -x 9",
     "if runtime_is_ready; then",
-    `  touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
+    "  select_runtime",
     `  printf 'runtimeRoot:%s\\n' "$runtime_root"`,
     "  exit 0",
     "fi",
@@ -374,7 +382,7 @@ export const buildWslRuntimeInstallScript = (
     `  printf 'Could not promote WSL runtime cache at %s\\n' "$runtime_root" >&2`,
     "  exit 1",
     "fi",
-    `touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
+    "select_runtime",
     `printf 'runtimeRoot:%s\\n' "$runtime_root"`,
   ].join("\n");
 };

@@ -69,33 +69,53 @@ export function CliCommandSettingsRow() {
           },
         ),
       )
-    : !installed
-      ? resolve(msg("Run AgentVela's CLI as `agentvela` from any terminal."))
-      : state.onPath
+    : state.wslDistro !== undefined
+      ? !installed
         ? resolve(
-            msg("Installed at {path}. Open a new terminal to use it.", {
-              path: state.installedPath,
+            msg("Run AgentVela's CLI as `agentvela` from any terminal in WSL ({distro}).", {
+              distro: state.wslDistro,
             }),
           )
-        : state.pathSetup?.added
+        : state.onPath
           ? resolve(
+              msg("Installed in WSL ({distro}) at {path}. Open a new WSL terminal to use it.", {
+                distro: state.wslDistro,
+                path: state.installedPath,
+              }),
+            )
+          : resolve(
               msg(
-                "Installed at {path} and added to PATH in {file}. Open a new terminal to use it.",
-                { path: state.installedPath, file: state.pathSetup.file },
+                "Installed in WSL ({distro}) at {path}, which is not on your PATH yet. Add its folder to your PATH to run `agentvela`.",
+                { distro: state.wslDistro, path: state.installedPath },
               ),
             )
-          : state.pathSetup
+      : !installed
+        ? resolve(msg("Run AgentVela's CLI as `agentvela` from any terminal."))
+        : state.onPath
+          ? resolve(
+              msg("Installed at {path}. Open a new terminal to use it.", {
+                path: state.installedPath,
+              }),
+            )
+          : state.pathSetup?.added
             ? resolve(
-                msg("Installed at {path}, which is not on your PATH yet.", {
-                  path: state.installedPath,
-                }),
-              )
-            : resolve(
                 msg(
-                  "Installed at {path}, which is not on your PATH yet. Add its folder to your PATH to run `agentvela`.",
-                  { path: state.installedPath },
+                  "Installed at {path} and added to PATH in {file}. Open a new terminal to use it.",
+                  { path: state.installedPath, file: state.pathSetup.file },
                 ),
-              );
+              )
+            : state.pathSetup
+              ? resolve(
+                  msg("Installed at {path}, which is not on your PATH yet.", {
+                    path: state.installedPath,
+                  }),
+                )
+              : resolve(
+                  msg(
+                    "Installed at {path}, which is not on your PATH yet. Add its folder to your PATH to run `agentvela`.",
+                    { path: state.installedPath },
+                  ),
+                );
 
   return (
     <SettingsRow

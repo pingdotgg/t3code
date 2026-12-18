@@ -63,7 +63,7 @@ Desktop builds include the `agentvela` command-line tool. A new install sets it 
 
 ### Windows Subsystem for Linux
 
-Choose a WSL distro in **Settings → Sharing & access** to run agents and projects there. Install the provider CLIs inside that distro. AgentVela installs its own server runtime there automatically; the first launch after an app update can take longer.
+Choose a WSL distro in **Settings → Sharing & access** to run agents and projects there. Install the provider CLIs inside that distro. AgentVela installs its own server runtime there automatically; the first launch after an app update can take longer. With **WSL only** on, the `agentvela` command installs inside that distro, where it uses the same server and data as the app.
 
 ### Open a project from a terminal
 
