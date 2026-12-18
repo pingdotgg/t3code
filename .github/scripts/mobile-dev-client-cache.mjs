@@ -19,11 +19,11 @@ const TARGETS = [
 const EXPO_FINGERPRINT_SCRIPT =
   "const f = require('expo/fingerprint'); f.createFingerprintAsync(process.cwd(), { platforms: [process.argv[1]], silent: true, ignorePaths: ['android/**', 'ios/**'], sourceSkips: f.DEFAULT_SOURCE_SKIPS | f.SourceSkips.ExpoConfigExtraSection }).then(fp => console.log('T3_NATIVE_FINGERPRINT=' + fp.hash)).catch(e => { console.error(e); process.exitCode = 1; });";
 
-export function cacheKey(platform, variant, abi, fingerprint) {
+function cacheKey(platform, variant, abi, fingerprint) {
   return `${platform}/${variant}${abi ? `-${abi}` : ""}/${fingerprint}`;
 }
 
-export async function computeFingerprint(app, platform, repoRoot) {
+async function computeFingerprint(app, platform, repoRoot) {
   const env = {
     ...process.env,
     APP_VARIANT: "development",
@@ -64,19 +64,13 @@ export async function computeFingerprint(app, platform, repoRoot) {
 }
 
 // Header-only probe: cancels the response body immediately and fails open on any error.
-export async function probeNativeClientCache({
-  endpoint,
-  key,
-  readToken,
-  fetchImpl = fetch,
-  timeoutMs = 15_000,
-}) {
+async function probeNativeClientCache({ endpoint, key, readToken }) {
   const url = `${endpoint.replace(/\/$/, "")}/native-clients/${key}`;
   const basic = Buffer.from(`ci-reader:${readToken}`).toString("base64");
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), 15_000);
   try {
-    const response = await fetchImpl(url, {
+    const response = await fetch(url, {
       method: "GET",
       headers: { authorization: `Basic ${basic}` },
       signal: controller.signal,
@@ -109,13 +103,7 @@ export async function probeNativeClientCache({
   }
 }
 
-export async function planMissingDevClients({
-  endpoint,
-  readToken,
-  getFingerprint,
-  fetchImpl = fetch,
-  timeoutMs = 15_000,
-}) {
+async function planMissingDevClients({ endpoint, readToken, getFingerprint }) {
   if (!readToken) {
     return {
       androidApps: [...APPS],
@@ -138,8 +126,6 @@ export async function planMissingDevClients({
           endpoint,
           key,
           readToken,
-          fetchImpl,
-          timeoutMs,
         });
         return { ...target, fingerprint, ...probe };
       } catch (error) {
@@ -163,7 +149,7 @@ export async function planMissingDevClients({
   return { androidApps, iosApps, results };
 }
 
-export function formatSummaryMarkdown(plan) {
+function formatSummaryMarkdown(plan) {
   const lines = [
     "### Mobile Dev Client cache check",
     "",
@@ -216,8 +202,4 @@ async function main() {
   }
 }
 
-const isDirectRun =
-  process.argv[1] && NodePath.resolve(process.argv[1]) === NodeURL.fileURLToPath(import.meta.url);
-if (isDirectRun) {
-  await main();
-}
+await main();
