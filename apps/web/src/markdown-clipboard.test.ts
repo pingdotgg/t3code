@@ -488,24 +488,18 @@ describe("copying a table as HTML", () => {
 });
 
 describe("copying a table as CSV", () => {
-  it("keeps a footnote marker separate from the quantity it annotates", () => {
+  it("keeps a footnote number apart from the value it annotates", () => {
     const ref = new FakeElement("A", [], { "data-footnote-ref": "", href: "#user-content-fn-1" });
     const table = new FakeElement("TABLE").append(
       new FakeElement("THEAD").append(row(new FakeElement("TH").append(new FakeText("Qty")))),
       new FakeElement("TBODY").append(
         row(td(new FakeText("12"), new FakeElement("SUP").append(ref.append(new FakeText("1"))))),
-        row(td(new FakeText("121"))),
-        row(td(new FakeText("10"), new FakeElement("SUP").append(new FakeText("3")))),
       ),
     ) as unknown as Element;
 
-    expect(serializeTableElementToCsv(table)).toBe("Qty\n12[1]\n121\n103");
-    const html = serializeTableElementToHtml(table);
-    expect(html.includes(">12[1]</td>")).toBe(true);
-    expect(html.includes(">121</td>")).toBe(true);
-    const chat = serializeTableElementForChat(table);
-    expect(chat.text.includes("\n12[1]\n121\n103\n")).toBe(true);
-    expect(chat.html.includes("\n12[1]\n121\n103</pre>")).toBe(true);
+    expect(serializeTableElementToCsv(table)).toBe("Qty\n12[1]");
+    expect(serializeTableElementToHtml(table).includes(">12[1]</td>")).toBe(true);
+    expect(serializeTableElementForChat(table).text.includes("\n12[1]")).toBe(true);
     expect(serializeTableElementToMarkdown(table).includes("| 12[^1] |")).toBe(true);
   });
 

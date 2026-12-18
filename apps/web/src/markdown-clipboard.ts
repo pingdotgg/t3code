@@ -957,7 +957,7 @@ function preformattedCellText(text: string): string {
 }
 
 /** Collects a cell's text with block edges and breaks marked, and each formula as its TeX. */
-function collectHtmlCellText(node: Element, parts: string[], preformatted: boolean): void {
+function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean): void {
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) {
       const text = child.textContent ?? "";
@@ -971,12 +971,8 @@ function collectHtmlCellText(node: Element, parts: string[], preformatted: boole
       parts.push(checkboxMarker(element));
       continue;
     }
-    if (
-      node.tagName === "SUP" &&
-      element.tagName === "A" &&
-      element.hasAttribute("data-footnote-ref")
-    ) {
-      // A copied reference should not turn a numeric value into a different number.
+    if (element.hasAttribute("data-footnote-ref")) {
+      // Bracketed so a reference after a number ("12" + "1") does not copy as "121".
       parts.push("[");
       collectHtmlCellText(element, parts, preformatted);
       parts.push("]");
