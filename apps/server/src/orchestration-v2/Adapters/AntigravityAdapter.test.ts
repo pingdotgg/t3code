@@ -26,7 +26,6 @@ import {
   acpTransportError,
   defaultAcpInitializeResult,
   makeFakeAcpRuntime,
-  type FakeAcpRuntimeAttachment,
   type FakeAcpRuntimeController,
   type FakeAcpRuntimeOptions,
 } from "@t3tools/provider-acp/testing";
@@ -76,6 +75,7 @@ import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 import {
   type AntigravityAdapterOptions,
+  type AntigravityAdapterRuntimeInput,
   makeAntigravityAcpAdapterFlavor,
   makeAntigravityAdapter,
 } from "./AntigravityAdapter.ts";
@@ -378,7 +378,7 @@ interface OpenAgyOptions {
   readonly ensureThread?: boolean;
   readonly runtime?:
     | FakeAcpRuntimeOptions
-    | ((index: number, input: FakeAcpRuntimeAttachment) => FakeAcpRuntimeOptions);
+    | ((index: number, input: AntigravityAdapterRuntimeInput) => FakeAcpRuntimeOptions);
 }
 
 const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOptions = {}) {
@@ -833,9 +833,248 @@ describe("AntigravityAdapter profile MCP wait", () => {
         }
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  // regression: #57798 a steer sent while the first prompt waits on profile MCP overtook it
+  it.live("sends a steer after the prompt that was already waiting on profile MCP", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const random = yield* SecureRandom.SecureRandom;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.makeDirectory(path.join(profileDirectory, "config"));
+      yield* fileSystem.writeFileString(
+        path.join(profileDirectory, "config", "mcp_config.json"),
+        '{"mcpServers":{"slow":{"command":"x"}}}',
+      );
+      const checked = Promise.withResolvers<void>();
+      let serverReady = false;
+      const server = yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<NodeHttp.Server>((resolve) => {
+              const srv = NodeHttp.createServer((_request, response) => {
+                response.setHeader("Content-Type", "application/json");
+                response.end(
+                  encodeJson({
+                    states: [
+                      {
+                        spec: { serverName: "slow" },
+                        status: serverReady
+                          ? "MCP_SERVER_STATUS_READY"
+                          : "MCP_SERVER_STATUS_PENDING",
+                      },
+                    ],
+                  }),
+                );
+                checked.resolve();
+              });
+              srv.listen(0, "127.0.0.1", () => resolve(srv));
+            }),
+        ),
+        (srv) =>
+          Effect.sync(() => {
+            srv.close();
+            srv.closeAllConnections();
+          }),
+      );
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected an HTTP listener");
+
+      const sent: Array<string> = [];
+      const inner = {
+        prompt: (payload: { prompt: ReadonlyArray<{ text?: string }> }) =>
+          Effect.sync(() => sent.push(payload.prompt[0]?.text ?? "")).pipe(Effect.as(END_TURN)),
+        cancel: Effect.void,
+      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const flavor = makeAntigravityAcpAdapterFlavor({
+        instanceId: ProviderInstanceId.make("antigravity-mcp-order-test"),
+        random,
+        fileSystem,
+        path,
+        host: undefined as never,
+        selfInvocation: undefined as never,
+        makeRuntime: ({ profileMcpLogFile }) =>
+          Effect.gen(function* () {
+            yield* fileSystem.makeDirectory(path.dirname(profileMcpLogFile!), {
+              recursive: true,
+            });
+            yield* fileSystem.writeFileString(
+              profileMcpLogFile!,
+              `I1207 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${address.port} for HTTP\n`,
+            );
+            return inner;
+          }).pipe(Effect.orDie),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        profileDirectory,
+      });
+      const runtime = yield* flavor.makeRuntime({
+        cwd: profileDirectory,
+        mcpServers: [],
+      } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+
+      const first = yield* Effect.forkChild(
+        runtime.prompt({ prompt: [{ type: "text", text: "A: the original prompt" }] }),
+        { startImmediately: true },
+      );
+      yield* Effect.promise(() => checked.promise);
+      // The profile MCP server settles between the first prompt's polls, as the steer arrives.
+      serverReady = true;
+      const steer = yield* Effect.forkChild(
+        runtime.prompt({ prompt: [{ type: "text", text: "B: a steer about A" }] }),
+        { startImmediately: true },
+      );
+      yield* Fiber.join(first);
+      yield* Fiber.join(steer);
+
+      assert.deepEqual(sent, ["A: the original prompt", "B: a steer about A"]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  // regression: #57798 agy takes concurrent prompts in any order, so dispatch alone was too early
+  it.effect("holds a steer until agy works on the prompt before it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const random = yield* SecureRandom.SecureRandom;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      const log: Array<string> = [];
+      const firstArrived = yield* Deferred.make<void>();
+      const finishFirst = yield* Deferred.make<void>();
+      let emit: Parameters<
+        AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]
+      >[0] = () => Effect.void;
+      const inner = {
+        prompt: (
+          payload: { prompt: ReadonlyArray<{ text?: string }> },
+          options?: { dispatched?: Deferred.Deferred<void> },
+        ) =>
+          Effect.gen(function* () {
+            const text = payload.prompt[0]?.text ?? "";
+            if (text === "A") {
+              yield* Deferred.succeed(firstArrived, undefined);
+              // TestClock.adjust waits for everything this wake sets off, B included.
+              yield* Effect.sleep("1 second");
+            }
+            log.push(text);
+            if (options?.dispatched) yield* Deferred.succeed(options.dispatched, undefined);
+            if (text === "A") yield* Deferred.await(finishFirst);
+            return END_TURN;
+          }),
+        cancel: Effect.void,
+        handleSessionUpdate: (handler: typeof emit) => Effect.sync(() => void (emit = handler)),
+      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const flavor = makeAntigravityAcpAdapterFlavor({
+        instanceId: ProviderInstanceId.make("antigravity-steer-order-test"),
+        random,
+        fileSystem,
+        path,
+        host: undefined as never,
+        selfInvocation: undefined as never,
+        makeRuntime: () => Effect.succeed(inner),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        profileDirectory,
+      });
+      const runtime = yield* flavor.makeRuntime({
+        cwd: profileDirectory,
+        mcpServers: [],
+      } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+      yield* runtime.handleSessionUpdate(() => Effect.void);
+
+      const first = yield* Effect.forkChild(
+        runtime.prompt({ prompt: [{ type: "text", text: "A" }] }),
+        { startImmediately: true },
+      );
+      yield* Deferred.await(firstArrived);
+      const steer = yield* Effect.forkChild(
+        runtime.prompt({ prompt: [{ type: "text", text: "B" }] }),
+        { startImmediately: true },
+      );
+      yield* TestClock.adjust("1 second");
+      log.push("agy works on A");
+      yield* emit({
+        sessionId: SESSION_ID,
+        update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "..." } },
+      });
+      yield* Fiber.join(steer);
+      yield* Deferred.succeed(finishFirst, undefined);
+      yield* Fiber.join(first);
+
+      assert.deepEqual(log, ["A", "agy works on A", "B"]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+  it.effect("drops a steer still waiting for its turn when Stop comes", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const random = yield* SecureRandom.SecureRandom;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      const sent: Array<string> = [];
+      const firstSent = yield* Deferred.make<void>();
+      const stopFirst = yield* Deferred.make<void>();
+      const inner = {
+        prompt: (
+          payload: { prompt: ReadonlyArray<{ text?: string }> },
+          options?: { dispatched?: Deferred.Deferred<void> },
+        ) =>
+          Effect.gen(function* () {
+            const text = payload.prompt[0]?.text ?? "";
+            sent.push(text);
+            if (options?.dispatched) yield* Deferred.succeed(options.dispatched, undefined);
+            if (text !== "A") return END_TURN;
+            yield* Deferred.succeed(firstSent, undefined);
+            yield* Deferred.await(stopFirst);
+            return { stopReason: "cancelled" as const };
+          }),
+        cancel: Deferred.succeed(stopFirst, undefined),
+        handleSessionUpdate: () => Effect.void,
+      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const flavor = makeAntigravityAcpAdapterFlavor({
+        instanceId: ProviderInstanceId.make("antigravity-steer-stop-test"),
+        random,
+        fileSystem,
+        path,
+        host: undefined as never,
+        selfInvocation: undefined as never,
+        makeRuntime: () => Effect.succeed(inner),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        profileDirectory,
+      });
+      const runtime = yield* flavor.makeRuntime({
+        cwd: profileDirectory,
+        mcpServers: [],
+      } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+
+      const first = yield* Effect.forkChild(
+        runtime.prompt({ prompt: [{ type: "text", text: "A" }] }),
+        { startImmediately: true },
+      );
+      yield* Deferred.await(firstSent);
+      const steerDispatched = yield* Deferred.make<void>();
+      const steer = yield* Effect.forkChild(
+        runtime.prompt({ prompt: [{ type: "text", text: "B" }] }, { dispatched: steerDispatched }),
+        { startImmediately: true },
+      );
+      yield* runtime.cancel;
+
+      assert.deepEqual(yield* Fiber.join(steer), { stopReason: "cancelled" });
+      assert.isTrue(yield* Deferred.isDone(steerDispatched));
+      assert.deepEqual(yield* Fiber.join(first), { stopReason: "cancelled" });
+      assert.deepEqual(sent, ["A"]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });
 
 describe("AntigravityAdapter session open", () => {
+  it.effect("keeps an opened session open for 30 minutes of idle", () =>
+    Effect.gen(function* () {
+      const agy = yield* openAgyHarness();
+      assert.equal(agy.harness.session.idleTimeoutMs, 30 * 60_000);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each([
     {
       name: "browser sign-in",
@@ -1572,6 +1811,50 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  const abortAfter = (reason: string) =>
+    `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
+    "x".repeat(180000);
+  it.effect.each([
+    { name: "no space left on device", log: abortAfter("no space left on device"), full: true },
+    { name: "database or disk is full", log: abortAfter("database or disk is full"), full: true },
+    { name: "permission denied", log: abortAfter("permission denied"), full: false },
+    {
+      name: "a log cut off by the full disk",
+      log:
+        "E1218 21:12:33.076844  656 dbtrajectory.go:653] TRAJ_STORAGE_V1_DISK_FULL: failed to save step 2: database or disk is full\n" +
+        "E1218 21:12:33.079191  656 errorreport.go:271] write /private/sess",
+      full: true,
+    },
+  ])("classifies an agy exit after $name", ({ log, full }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const agy = yield* openAgyHarness({
+        profileDirectory,
+        runtime: (_, { profileMcpLogFile }) => ({
+          onPrompt: () =>
+            Effect.gen(function* () {
+              assert.isDefined(profileMcpLogFile);
+              yield* fs
+                .makeDirectory(path.dirname(profileMcpLogFile!), { recursive: true })
+                .pipe(Effect.orDie);
+              yield* fs.writeFileString(profileMcpLogFile!, log).pipe(Effect.orDie);
+              return yield* new EffectAcpErrors.AcpProcessExitedError({ code: 2 });
+            }),
+        }),
+      });
+      const turn = yield* agy.thread.startTurn("continue");
+      const { failure } = yield* turn.awaitTerminal();
+      assert.equal(failure?.code, full ? "provider_storage_full" : null, failure?.message);
+      assert.notInclude(failure!.message, "/private/sess");
+      if (full) {
+        assert.equal(failure?.retryable, false);
+        assert.include(failure!.message, "Check free space");
+      }
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps the run open while a command the agent waits for still runs", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
@@ -2212,6 +2495,43 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
       }).pipe(Effect.provide(layerSession)),
     );
+
+    // regression: #51206 agy left the steer's session/prompt open after its final reply
+    it.effect("completes a steered turn whose steer prompt stays open", () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-ag-open-steer-");
+        yield* profile.appendStep(14, 3, "prompt 1");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 500 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.11",
+            holdsFirstPrompt: true,
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            hasPendingReply: () => Effect.succeed(false),
+          },
+        );
+        const steerId = MessageId.make("message-antigravity-open-steer");
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId,
+        );
+        yield* turn.steer("Keep it brief", { messageId: steerId });
+        yield* profile.appendStep(14, 3, "Keep it brief");
+        yield* profile.appendStep(15, 3, "Brief answer.");
+        yield* agy.send(u.msg("Brief answer."));
+        yield* agy.send(AGY_USAGE);
+        const terminal = yield* turn.awaitTerminal().pipe(Effect.forkScoped);
+        yield* TestClock.adjust("10 seconds");
+        assert.equal((yield* Fiber.join(terminal)).status, "completed");
+        assert.deepEqual(steerEvents(agy.harness.events()), [
+          [steerId, "pending", false],
+          [steerId, "completed", false],
+        ]);
+      }).pipe(Effect.provide(layerSession)),
+    );
   });
 
   it.effect.each([
@@ -2484,6 +2804,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* TestClock.adjust("3 seconds");
         yield* turn1.awaitTerminal();
         assert.equal(agy.harness.subagents().at(-1)?.status, "idle");
+        const idleStartedAt = agy.harness.subagents().at(-1)?.startedAt;
 
         const afterTurn1 = agy.harness.events().length;
         const turn2 = yield* agy.thread.startTurn("round 2");
@@ -2508,6 +2829,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
         const reactivated = agy.harness.eventsOf("subagent.updated").at(-1)?.subagent;
         assert.deepEqual([reactivated?.status, reactivated?.runId], ["running", turn2.runId]);
+        assert.notDeepEqual(reactivated?.startedAt, idleStartedAt);
 
         yield* agy.harness.awaitEventOf(
           "turn_item.updated",
@@ -2879,6 +3201,46 @@ describe("AntigravityAdapter runtime restart", () => {
   );
 });
 
+// regression: #58400 agy ignores the cwd sent with session/resume
+describe("AntigravityAdapter workspace change", () => {
+  const NATIVE_SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
+  const openAfterMove = Effect.fn("openAfterMove")(function* (recordedCwd: "old" | "new") {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const profile = yield* makeAgyProfile("t3-agy-move-");
+    const checkout = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-checkout-" });
+    const worktree = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-worktree-" });
+    yield* fileSystem.writeFileString(
+      path.join(profile.dir, "antigravity-acp", "conversations", `${NATIVE_SESSION_ID}.meta`),
+      JSON.stringify({ cwd: recordedCwd === "old" ? checkout : worktree }),
+    );
+    const resumeSessionIds: Array<string | undefined> = [];
+    yield* openAgyHarness({
+      profileDirectory: profile.dir,
+      cwd: worktree,
+      initialNativeThreadId: NATIVE_SESSION_ID,
+      ensureThread: false,
+      runtime: (_index, input) => {
+        resumeSessionIds.push(input.resumeSessionId);
+        return {};
+      },
+    });
+    return resumeSessionIds;
+  });
+
+  it.effect("starts a fresh session when the native session belongs to another checkout", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* openAfterMove("old"), [NATIVE_SESSION_ID, undefined]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("resumes the native session recorded for the same checkout", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* openAfterMove("new"), [NATIVE_SESSION_ID]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapter session system prompt", () => {
   it.effect(
     "carries PR linking once per turn on 1.5.1, which does not advertise a system prompt append",
@@ -3013,6 +3375,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       Effect.gen(function* () {
         const profile = yield* makeAgyProfile("t3-agy-detach-");
         const turn2UsageSent = yield* Deferred.make<void>();
+        const turn3UsageSent = yield* Deferred.make<void>();
         const agy = yield* openRunningCommand(
           { WaitMsBeforeAsync: 10000 },
           {
@@ -3020,8 +3383,15 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
             agentVersion: "1.5.29",
             holdsFirstPrompt: true,
             skipInitialUsage: true,
-            onFollowUpPrompt: ({ send }) =>
+            onFollowUpPrompt: ({ attempt, send }) =>
               Effect.gen(function* () {
+                if (attempt === 2) {
+                  yield* send(u.msg("Next message answered."));
+                  yield* profile.writePlannerStep(2, { status: 3 });
+                  yield* send(AGY_USAGE);
+                  yield* Deferred.succeed(turn3UsageSent, undefined);
+                  return END_TURN;
+                }
                 yield* send(u.msg("Queued check-in answered."));
                 yield* profile.writePlannerStep(1, { status: 3 });
                 yield* send(AGY_USAGE);
@@ -3087,6 +3457,13 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           pendingTask,
         );
 
+        // regression: #57798 the next message must not wait for turn 2's still open RPC
+        const turn3 = yield* agy.thread.startTurn("turn 3");
+        yield* Deferred.await(turn3UsageSent);
+        assert.lengthOf(agy.prompts, 3);
+        yield* TestClock.adjust("10 seconds");
+        assert.equal((yield* turn3.awaitTerminal()).status, "completed");
+
         yield* agy.send(u.cmdDone(agy.command));
         const completedCmd = yield* agy.harness.awaitEventOf(
           "turn_item.updated",
@@ -3097,13 +3474,13 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         assert.equal(completedCmd.turnItem.id, origCmd!.id);
         assert.lengthOf(agy.offers, 1);
         yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
-        const turn3 = yield* agy.thread.startTurn("wake", agy.continuation);
+        const wake = yield* agy.thread.startTurn("wake", agy.continuation);
         yield* TestClock.adjust("8 seconds");
         yield* agy.send(u.msg("Background fetch succeeded."));
         yield* agy.send(AGY_USAGE);
         yield* TestClock.adjust("3 seconds");
-        assert.equal((yield* turn3.awaitTerminal()).status, "completed");
-        assert.include(agy.harness.assistantText(turn3), "Background fetch succeeded.");
+        assert.equal((yield* wake.awaitTerminal()).status, "completed");
+        assert.include(agy.harness.assistantText(wake), "Background fetch succeeded.");
         assert.deepEqual(
           agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
             .pendingBackgroundTasks,
@@ -3327,5 +3704,107 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       );
       assert.deepEqual(ops, [...expectedOps]);
     }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapter forwarded child tool calls", () => {
+  it.effect(
+    "drops forwarded child tool updates without splitting replies, overwriting plans, or corrupting read repair",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const sharedPath = path.join(process.cwd(), "package.json");
+        const childId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        const rootRead = {
+          toolCallId: "call_root_read",
+          kind: "read",
+          title: "Running client_view_file",
+          locations: [{ path: sharedPath }],
+        } as const;
+        const agy = yield* openAgyHarness({
+          runtime: {
+            onPrompt: Effect.fn("forwardedChild.onPrompt")(function* (_p, _o, ctrl) {
+              const emit = (update: EffectAcpSchema.SessionUpdate) =>
+                ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                );
+              const serveRead = () =>
+                ctrl.readTextFile({ sessionId: SESSION_ID, path: sharedPath }).pipe(Effect.orDie);
+
+              // Early child fs/read_text_file arrives before its tool_call announcement.
+              yield* serveRead();
+              yield* emit({
+                sessionUpdate: "tool_call",
+                toolCallId: `${childId}:call_early_read`,
+                kind: "read",
+                title: "Running client_view_file",
+                status: "in_progress",
+                locations: [{ path: sharedPath }],
+              });
+              yield* emit(u.tcu(`${childId}:call_early_read`, "completed"));
+
+              // Parent streams a reply while a background child runs tools, checklist updates, and reads.
+              yield* emit(u.msg("**every "));
+              yield* emit(u.tc(`${childId}:call_edit`, "Edit src/child.ts", "edit", "in_progress"));
+              yield* emit({
+                sessionUpdate: "tool_call_content_chunk",
+                toolCallId: `${childId}:call_edit`,
+                content: { type: "content", content: { type: "text", text: "child patch" } },
+              } as EffectAcpSchema.SessionUpdate);
+              yield* emit(u.tcu(`${childId}:call_edit`, "completed"));
+              yield* emit(
+                u.tc(`${childId}:call_steps`, "Run update_steps", "other", "in_progress", {
+                  steps: [{ title: "Child checklist item", status: "in_progress" }],
+                }),
+              );
+              yield* emit({
+                sessionUpdate: "tool_call",
+                toolCallId: `${childId}:call_read`,
+                kind: "read",
+                title: "Running client_view_file",
+                status: "in_progress",
+                locations: [{ path: sharedPath }],
+              });
+              yield* serveRead();
+              yield* emit(u.tcu(`${childId}:call_read`, "completed"));
+              yield* emit(u.msg("delegated worker**"));
+              yield* emit(AGY_USAGE);
+
+              // Root's own read of the same path must not consume the child's early read outcome.
+              yield* emit({ sessionUpdate: "tool_call", ...rootRead, status: "in_progress" });
+              yield* emit({ sessionUpdate: "tool_call_update", ...rootRead, status: "completed" });
+              return END_TURN;
+            }),
+          },
+        });
+
+        yield* agy.thread.turn("summarize the delegated work");
+        const events = agy.harness.events();
+
+        const completedReplies = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.status === "completed"
+            ? [event.turnItem.text]
+            : [],
+        );
+        assert.deepEqual(completedReplies, ["**every delegated worker**"]);
+
+        const leakedChildItems = events.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId?.startsWith(`${childId}:`) === true,
+        );
+        assert.deepEqual(leakedChildItems, []);
+        assert.deepEqual(agy.harness.eventsOf("plan.updated"), []);
+
+        const rootReadStatuses = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === rootRead.toolCallId
+            ? [event.turnItem.status]
+            : [],
+        );
+        assert.deepEqual(rootReadStatuses, ["running", "completed"]);
+      }).pipe(Effect.provide(layerSession)),
   );
 });

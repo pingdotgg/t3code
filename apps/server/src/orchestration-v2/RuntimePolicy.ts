@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -136,14 +137,17 @@ export const layerFromProjectStore: Layer.Layer<
   | ProviderInstanceRegistry.ProviderInstanceRegistry
   | ServerSettings.ServerSettingsService
   | WorkspaceFolders.WorkspaceFolders
+  | AgentSourceControlEnvironment.AgentSourceControlEnvironment
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const agentEnvironment = yield* AgentSourceControlEnvironment.AgentSourceControlEnvironment;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
-    const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const { managedPolicy } = serverSettings;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
@@ -199,9 +203,20 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        // A GitHub token set on the provider instance itself names who that agent is.
+        const instanceSetsToken = yield* serverSettings.getSettings.pipe(
+          Effect.map((settings) =>
+            (settings.providerInstances[input.modelSelection.instanceId]?.environment ?? []).some(
+              (variable) => variable.name === "GH_TOKEN" || variable.name === "GITHUB_TOKEN",
+            ),
+          ),
+          Effect.orElseSucceed(() => false),
+        );
+        const environment = instanceSetsToken ? {} : yield* agentEnvironment.forCheckout(cwd);
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          ...(Object.keys(environment).length === 0 ? {} : { environment }),
         });
       }),
     });

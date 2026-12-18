@@ -346,7 +346,7 @@ function WorkspaceColumns(
         const tab = workspace.some((route) => route.name === "Settings")
           ? "settings"
           : NAVIGATION_TAB_ORDER.find((candidate) => workspaceTabs?.isTabActive(candidate));
-        openWorkspaceTab(tab ?? "threads", { columns: true });
+        openWorkspaceTab(tab ?? "threads", { columns: true, keepPages: true });
       }}
       preferredDisplayMode={
         sidebarByOrientation

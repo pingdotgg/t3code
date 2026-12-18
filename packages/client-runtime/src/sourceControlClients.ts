@@ -24,6 +24,7 @@ export {
   UNKNOWN_SOURCE_CONTROL_CLIENT,
   type ChangeRequestLink,
   type ChangeRequestTerminology,
+  hostAccountsFor,
   type HostAccountChoice,
   type HostCredentialSettings,
   type ParsedChangeRequestUrl,

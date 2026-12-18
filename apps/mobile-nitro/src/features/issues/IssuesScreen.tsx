@@ -152,6 +152,7 @@ function IssueRow(props: Rows["issue"]) {
           scope: entry.scope,
           issueKey: entry.key,
           title: entry.displayKey,
+          url: entry.url,
         })
       }
     />

@@ -5,6 +5,7 @@ import {
   ProviderThreadId,
   ProviderSessionId,
   ProviderDriverKind,
+  ProviderInstanceId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
@@ -23,9 +24,11 @@ import {
   deriveResumableRunId,
   deriveThreadActivityRun,
   deriveThreadRuntime,
+  formatSelectedEffort,
   isBackgroundWorkStopPending,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
+  deriveThreadPendingBackgroundTasks,
 } from "./threadExecution.ts";
 
 const now = DateTime.makeUnsafe("2026-07-28T10:00:00.000Z");
@@ -389,6 +392,28 @@ describe("thread execution presentation", () => {
   });
 });
 
+describe("formatSelectedEffort", () => {
+  const selection = (id: string, value: string) => ({
+    instanceId: ProviderInstanceId.make("pi"),
+    model: "pi-model",
+    options: [{ id, value }],
+  });
+
+  it("shows the picker's label for an explicit effort and keeps unknown values", () => {
+    const descriptors = [
+      {
+        id: "effort",
+        label: "Effort",
+        type: "select" as const,
+        options: [{ id: "xhigh", label: "Extra High" }],
+      },
+    ];
+    expect(formatSelectedEffort(selection("effort", "xhigh"), descriptors)).toBe("Extra High");
+    expect(formatSelectedEffort(selection("effort", "legacy"), descriptors)).toBe("legacy");
+    expect(formatSelectedEffort(selection("thinking", "high"))).toBe("high");
+  });
+});
+
 describe("presentRunStop", () => {
   const signal = (type: "run_interrupt_request" | "run_interrupt_result", runId: RunId) => ({
     id: TurnItemId.make(`${type}:${runId}`),
@@ -456,5 +481,137 @@ describe("isBackgroundWorkStopPending", () => {
     expect(isBackgroundWorkStopPending(accepted, "env:thread", [{ taskId: "next" }], false)).toBe(
       false,
     );
+  });
+});
+
+describe("deriveThreadPendingBackgroundTasks", () => {
+  const providerInstanceId = v2Projection.thread.providerInstanceId;
+  const runOf = (ordinal: number, status: string) => ({
+    id: RunId.make(`run-${ordinal}`),
+    ordinal,
+    status,
+  });
+  const itemOf = (ordinal: number, type: string, nativeId: string, input: string) => ({
+    id: TurnItemId.make(`item-${nativeId}`),
+    type,
+    status: "running",
+    title: null,
+    runId: RunId.make(`run-${ordinal}`),
+    nativeItemRef: { nativeId },
+    input,
+  });
+  const projection = (overrides: object) =>
+    ({ ...v2Projection, ...overrides }) as unknown as typeof v2Projection;
+
+  it("uses the shell's full roster when older subagent rows are outside loaded history", () => {
+    const pendingBackgroundTasks = [
+      { taskId: "older-child-1", kind: "subagent" },
+      { taskId: "older-child-2", kind: "subagent" },
+      { taskId: "recent-child", kind: "subagent" },
+      { taskId: "shell-1", kind: "command", awaited: true },
+    ] as const;
+    const detail = projection({
+      runs: [runOf(3, "completed")],
+      turnItems: [itemOf(3, "subagent", "recent-child", "")],
+    });
+
+    expect(
+      deriveThreadPendingBackgroundTasks(detail, { pendingBackgroundTasks, runtime: null }),
+    ).toEqual(pendingBackgroundTasks);
+    expect(
+      deriveThreadPendingBackgroundTasks(detail, { pendingBackgroundTasks: [], runtime: null }),
+    ).toEqual([]);
+  });
+
+  it.each(["queued", "preparing", "running"] as const)(
+    "keeps an earlier run's background shell while a %s follow-up run has a foreground command",
+    (followUpStatus) => {
+      expect(
+        deriveThreadPendingBackgroundTasks(
+          projection({
+            runs: [runOf(1, "completed"), runOf(2, followUpStatus)],
+            turnItems: [
+              itemOf(1, "command_execution", "shell-1", "sleep 600"),
+              itemOf(2, "command_execution", "shell-2", "sleep 15"),
+            ],
+          }),
+          {
+            pendingBackgroundTasks: [],
+            runtime: {
+              status: followUpStatus,
+              activeRunId: followUpStatus === "queued" ? null : RunId.make("run-2"),
+              providerInstanceId,
+              providerName: null,
+              lastError: null,
+              updatedAt: DateTime.formatIso(now),
+            },
+          },
+        ),
+      ).toEqual([{ taskId: "shell-1", runId: "run-1", description: "sleep 600", kind: "command" }]);
+    },
+  );
+
+  it("does not list a live run's child from the provider roster as background", () => {
+    // The roster is not run-tied; Muse keys it by the child session id its rows carry.
+    expect(
+      deriveThreadPendingBackgroundTasks(
+        projection({
+          runs: [runOf(1, "completed"), runOf(2, "running")],
+          providerThreads: [
+            {
+              id: "provider-thread-1",
+              providerInstanceId,
+              pendingBackgroundTasks: [
+                { taskId: "child-session-1", kind: "subagent" },
+                { taskId: "child-session-2", kind: "subagent" },
+              ],
+            },
+          ],
+          turnItems: [
+            { ...itemOf(1, "subagent", "child-session-1", ""), prompt: "child 1" },
+            { ...itemOf(2, "subagent", "child-session-2", ""), prompt: "child 2" },
+          ],
+        }),
+      ),
+    ).toEqual([{ taskId: "child-session-1", kind: "subagent", providerInstanceId }]);
+  });
+
+  it("keeps an earlier run's roster-only monitor while a follow-up run executes", () => {
+    // Claude completes the Monitor launch row on success; only the roster tracks the task.
+    expect(
+      deriveThreadPendingBackgroundTasks(
+        projection({
+          runs: [runOf(1, "completed"), runOf(2, "running")],
+          providerThreads: [
+            {
+              id: "provider-thread-1",
+              providerInstanceId,
+              pendingBackgroundTasks: [{ taskId: "b1htjkjev", kind: "monitor" }],
+            },
+          ],
+          turnItems: [
+            { ...itemOf(1, "dynamic_tool", "toolu-monitor", ""), status: "completed" },
+            itemOf(2, "command_execution", "shell-2", "sleep 15"),
+          ],
+        }),
+      ),
+    ).toEqual([{ taskId: "b1htjkjev", kind: "monitor" }]);
+  });
+
+  it("keeps the provider roster while a follow-up run only waits in the queue", () => {
+    expect(
+      deriveThreadPendingBackgroundTasks(
+        projection({
+          runs: [runOf(1, "waiting"), runOf(2, "queued")],
+          providerThreads: [
+            {
+              id: "provider-thread-1",
+              providerInstanceId,
+              pendingBackgroundTasks: [{ taskId: "task-1", kind: "background_task" }],
+            },
+          ],
+        }),
+      ),
+    ).toEqual([{ taskId: "task-1", kind: "background_task" }]);
   });
 });

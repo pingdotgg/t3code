@@ -98,4 +98,11 @@ describe("issue picker picks", () => {
     expect(names("ux exp")).toEqual(["ux"]);
     expect(names("  ")).toEqual(["Priorité", "ux", "bug"]);
   });
+
+  it("keeps Greek labels visible when a search prefix ends in sigma", () => {
+    const names = (query: string) =>
+      matchingIssueLabels([label("Κόσμος"), label("ux")], query).map((entry) => entry.name);
+    expect(names("ΚΌΣ")).toEqual(["Κόσμος"]);
+    expect(names("κόσμοσ")).toEqual(["Κόσμος"]);
+  });
 });

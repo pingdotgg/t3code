@@ -18,6 +18,7 @@ import {
   resolveBrowserViewportLayout,
   type BrowserViewportResizeDirection,
 } from "./browserViewportLayout";
+import { isPressMove } from "~/lib/pressPointer";
 
 interface ViewportDrag extends PreviewViewportSize {
   readonly sourceKey: string;
@@ -188,7 +189,7 @@ export function useBrowserViewportResize(options: {
     keyboardViewportRef.current = null;
     dragCleanupRef.current?.();
     dragVersionRef.current += 1;
-    const pointerId = event.pointerId;
+    const { pointerId, pointerType } = event;
     const target = event.currentTarget;
     const startX = event.clientX;
     const startY = event.clientY;
@@ -208,7 +209,7 @@ export function useBrowserViewportResize(options: {
 
     const sourceChanged = () => !isCurrentSource(sourceViewportKey);
     const move = (moveEvent: PointerEvent) => {
-      if (moveEvent.pointerId !== pointerId) return;
+      if (!isPressMove({ pointerId, pointerType }, moveEvent)) return;
       if (sourceChanged()) {
         cleanup();
         dragVersionRef.current += 1;
