@@ -340,13 +340,14 @@ const readDatabase = Effect.fn("readDatabase")(function* (
         // Not a conversation store, e.g. agy's conversation_summaries.db index.
         if (!tables.has("gen_metadata") && !tables.has("steps")) return null;
         // Stream in rowid order regardless of indexes; idx normally aliases rowid, but sort for layouts where it does not.
-        const readMetadata = (
+        // Both table scans share the readDatabase span.
+        const readMetadata = Effect.fnUntraced(function* (
           table: "gen_metadata" | "steps",
           column: "data" | "metadata",
           batchRows: number,
           step: boolean,
-        ) =>
-          Effect.acquireUseRelease(
+        ) {
+          return yield* Effect.acquireUseRelease(
             decode(() => db.prepare(metadataScan(table, column)).iterate()),
             (rows) =>
               Effect.gen(function* () {
@@ -401,6 +402,7 @@ const readDatabase = Effect.fn("readDatabase")(function* (
                 } catch {}
               }),
           );
+        });
         const generations = tables.has("gen_metadata")
           ? yield* readMetadata("gen_metadata", "data", GENERATION_BATCH_ROWS, false)
           : [];

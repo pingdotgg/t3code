@@ -523,8 +523,8 @@ describe("readAntigravityUsage", () => {
             yield* createTables(db);
             // Reverse insertion order with two consecutive oversized blobs.
             for (const [position, idx] of Array.from(
-              { length: 150 },
-              (_, i) => 149 - i,
+              { length: 500 },
+              (_, i) => 499 - i,
             ).entries()) {
               yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
                 idx,
@@ -537,6 +537,11 @@ describe("readAntigravityUsage", () => {
                 idx >= 5 && idx <= 12 ? null : step(idx, idx === 15 || idx === 16),
               ]);
             }
+            // Null steps still count toward the row limit even though they consume no blob bytes.
+            yield* db.exec(`
+              WITH RECURSIVE padding(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM padding WHERE i < 1800)
+              INSERT INTO steps SELECT i+20, NULL FROM padding
+            `);
           }),
         );
         // Interrupt mid-scan at the first yield and verify the scan stops cleanly without blocking subsequent reads.
@@ -567,7 +572,7 @@ describe("readAntigravityUsage", () => {
         const steps = Array.from({ length: 20 }, (_, idx) => idx).filter(
           (idx) => idx < 5 || idx > 12,
         );
-        const generations = Array.from({ length: 150 }, (_, idx) => `g-${idx}`);
+        const generations = Array.from({ length: 500 }, (_, idx) => `g-${idx}`);
         assert.deepStrictEqual(
           records(result).map((record) => record.dedupeKey),
           [
@@ -576,9 +581,9 @@ describe("readAntigravityUsage", () => {
           ],
         );
         assert.strictEqual(records(result)[0]?.totals.uncachedInputTokens, 10);
-        // Bounded turns across batches and the four isolated oversized fetches, not one per row.
-        assert.isAtLeast(turns, 6);
-        assert.isBelow(turns, 20);
+        // Expect 24 yields. Removing either row cap loses seven, and yielding per row adds hundreds.
+        assert.isAtLeast(turns, 22);
+        assert.isBelow(turns, 32);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
