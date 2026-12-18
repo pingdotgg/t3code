@@ -773,7 +773,8 @@ class Terminal {
       if (this.row > 0) {
         this.moveTo(this.row - 1, this.col);
       } else {
-        // Reverse index scrolls the live rows down at the top edge without moving the cursor.
+        // At the top edge, reverse index scrolls the live rows down and keeps the cursor; the
+        // bottom row falls off when the window is full or it is blank, so the height holds.
         this.lines.unshift([]);
         if (this.lines.length > LIVE_LINES || this.lines.at(-1)?.length === 0) this.lines.pop();
       }

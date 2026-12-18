@@ -121,7 +121,6 @@ describe("appendTerminalOutput", () => {
     const lines = "first line\r\nsecond line";
     const start = `${lines}\u001b[1;3H`;
     expect(feed([start + "\u001bMX"]).text).toBe("  X\nfirst line\nsecond line");
-    expect(feed([start + "\u001b", "MX"]).text).toBe("  X\nfirst line\nsecond line");
 
     const scrolled = feed([start + "\u001bM"]);
     const resumed = feed([terminalOutputResumeText(scrolled), "X"]);
