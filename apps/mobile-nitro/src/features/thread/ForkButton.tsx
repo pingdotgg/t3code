@@ -107,7 +107,8 @@ function ForkButtonAction(props: {
   return (
     <Pressable
       onPress={() => {
-        void fork({ sourceThreadId: projectedItem.sourceThreadId, runId });
+        // The thread on screen: an inherited reply's own thread may since have been deleted.
+        void fork({ sourceThreadId: props.threadRef.threadId, runId });
       }}
       disabled={busy}
       layout={FORK_BUTTON_LAYOUT}

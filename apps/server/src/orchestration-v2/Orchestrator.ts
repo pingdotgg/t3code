@@ -7132,38 +7132,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: forkableSourceRunStatusError(sourceRun),
       });
     }
+    // While the run's own thread is live, fork it, as when that thread is the one asked for, so
+    // the fork's parent, history and merge-back target are all that thread.
+    const forkSource = runOwner.thread.deletedAt === null ? runOwner : sourceProjection;
+    if (forkSource !== sourceProjection) {
+      yield* refuseAboveDispatchModeLimit(command, forkSource.thread.id, forkSource.thread);
+    }
     const sourceProviderThread =
       sourceRun === null ? undefined : providerThreadForRun(runOwner, sourceRun);
     const now = command.createdAt ?? (yield* DateTime.now);
     const emitEvent = emit(events, command);
     const transferId = yield* mapDispatchError(command)(
       idAllocator.allocate.contextTransfer({
-        sourceThreadId: sourceProjection.thread.id,
+        sourceThreadId: forkSource.thread.id,
         targetThreadId: command.targetThreadId,
         type: "fork",
       }),
     );
     // A fork the user sees as its own thread stays with its source's group, and an ungrouped
     // source joins a new one with it. A side chat does not, nor does a fork of a thread listed
-    // under another, whose group may be stale. The source's lock is held here.
+    // under another, whose group may be stale. Only the requested source's lock is held here, so
+    // an ancestor forked in its place is not regrouped.
     const groupsFork =
       command.sideChat !== true &&
-      canShareGroup(sourceProjection.thread) &&
+      canShareGroup(forkSource.thread) &&
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled;
-    const sourceGroup = sourceProjection.thread.group ?? undefined;
+    const sourceGroup = forkSource.thread.group ?? undefined;
     const madeGroup =
-      groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
+      groupsFork && sourceGroup === undefined && forkSource === sourceProjection
+        ? newGroupFor(forkSource.thread)
+        : undefined;
     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
     const { targetThread, transfer } = yield* threadForkService
       .plan({
-        sourceProjection,
+        sourceProjection: forkSource,
         sourceRun,
         sourceProviderThread,
         sourceTokenUsage:
           sourceRun === null ? undefined : providerTurnForRun(runOwner, sourceRun)?.tokenUsage,
         canonicalSourcePoint:
           sourceRun === null
-            ? { threadId: sourceProjection.thread.id }
+            ? { threadId: forkSource.thread.id }
             : contextSourcePointForRun(runOwner, sourceRun),
         transferId,
         targetThreadId: command.targetThreadId,

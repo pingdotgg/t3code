@@ -570,6 +570,7 @@ function AssistantForkButton(props: {
   readonly iconColor: ColorValue;
   readonly buttonSize: number;
   readonly iconSize: number;
+  readonly threadId: ThreadId;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
   readonly sourceTitle: string;
 }) {
@@ -594,7 +595,8 @@ function AssistantForkButton(props: {
       accessibilityLabel={gt`Fork from this response`}
       disabled={busy}
       onPress={() => {
-        fork({ sourceThreadId: props.projectedItem.sourceThreadId, runId });
+        // The thread on screen: an inherited reply's own thread may since have been deleted.
+        fork({ sourceThreadId: props.threadId, runId });
       }}
       className="h-7 w-7 items-center justify-center disabled:opacity-40"
       style={
@@ -2217,6 +2219,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
               iconColor={iconSubtleColor}
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
+              threadId={props.threadId}
               projectedItem={message.projectedItem}
               sourceTitle={props.threadTitle}
             />

@@ -1190,6 +1190,79 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
     }),
   );
 
+  it.effect("forking an inherited response forks its live source, which it can merge back to", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("live-inherited-fork-project");
+      const sourceThreadId = ThreadId.make("live-inherited-fork-source");
+      const forkThreadId = ThreadId.make("live-inherited-fork-target");
+      const refork = ThreadId.make("live-inherited-fork-refork");
+      yield* projects.create({
+        commandId: CommandId.make("live-inherited-fork-project"),
+        projectId,
+        title: "Live inherited fork",
+        workspaceRoot: "/work/live-inherited-fork",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("live-inherited-fork-create"),
+        threadId: sourceThreadId,
+        projectId,
+        title: "Source",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const inherited = yield* writeHtmlRenderRun({
+        threadId: sourceThreadId,
+        key: "live-inherited-fork",
+        ordinal: 1,
+      });
+      const fork = (source: ThreadId, target: ThreadId) =>
+        orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make(`live-inherited-fork:${target}`),
+          sourceThreadId: source,
+          targetThreadId: target,
+          sourcePoint: { type: "run", runId: inherited.runId },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      yield* fork(sourceThreadId, forkThreadId);
+      yield* fork(forkThreadId, refork);
+
+      const { thread } = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(
+        refork,
+        [],
+      );
+      assert.equal(thread.lineage.parentThreadId, sourceThreadId);
+      assert.deepEqual(thread.forkedFrom, {
+        type: "run",
+        threadId: sourceThreadId,
+        runId: inherited.runId,
+      });
+      const own = yield* writeHtmlRenderRun({
+        threadId: refork,
+        key: "live-inherited-fork-own",
+        ordinal: 1,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.merge_back",
+        commandId: CommandId.make("live-inherited-fork-merge"),
+        sourceThreadId: refork,
+        targetThreadId: sourceThreadId,
+        sourcePoint: { type: "run", runId: own.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    }),
+  );
+
   it.effect("a live fork can still fork from a response it inherited from a deleted source", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
