@@ -1,6 +1,20 @@
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import { EnvironmentId, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
+import { FetchHttpClient } from "effect/http";
+import * as Socket from "effect/socket/Socket";
 
+import * as ConnectionLayer from "../src/connection/layer.ts";
+import * as EnvironmentRegistry from "../src/connection/registry.ts";
+import * as RelayEnvironmentDiscovery from "../src/relay/discovery.ts";
+import * as ManagedRelay from "../src/relay/managedRelay.ts";
+import * as RpcHttp from "../src/rpc/http.ts";
+import { makeFakePlatform } from "../testkit/FakePlatform.ts";
+import { makeFakeDpopSigner } from "../testkit/FakeRelay.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection, Onboarding } = Story;
@@ -450,5 +464,113 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
         }),
       );
     },
+  );
+
+  it.effect(
+    "does not re-adopt signed-out account relay environments when refresh and sign-out race ahead of adoption",
+    () =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("env-adopt-race-a");
+        const record: RelayClientEnvironmentRecord = {
+          environmentId,
+          label: "Account A Host",
+          endpoint: {
+            httpBaseUrl: "https://adopt-race-a.example.test",
+            wsBaseUrl: "wss://adopt-race-a.example.test",
+            providerKind: "cloudflare_tunnel",
+          },
+          linkedAt: "2026-06-06T00:00:00.000Z",
+        };
+        const platform = yield* makeFakePlatform({
+          initialCloudAccount: { accountId: "account-1" },
+        });
+        const dpopSigner = makeFakeDpopSigner("thumbprint-adopt-race");
+        const fetchFn = () => Promise.resolve(new Response("unused", { status: 404 }));
+        let listCalls = 0;
+        let onSecondList: Effect.Effect<void> = Effect.void;
+        const syncRelayClient = ManagedRelay.ManagedRelayClient.of({
+          relayUrl: "https://relay.example.test",
+          listEnvironments: Effect.fn("OnboardingStory.listEnvironments")(function* () {
+            listCalls += 1;
+            if (listCalls === 1) {
+              return [];
+            }
+            yield* onSecondList;
+            return [record];
+          }),
+          getEnvironmentStatus: () =>
+            Effect.succeed({
+              environmentId,
+              endpoint: record.endpoint,
+              status: "online",
+              checkedAt: "2026-06-06T00:00:00.000Z",
+            }),
+          listDevices: () => Effect.die("unused"),
+          createEnvironmentLinkChallenge: () => Effect.die("unused"),
+          linkEnvironment: () => Effect.die("unused"),
+          unlinkEnvironment: () => Effect.die("unused"),
+          getT3ChatLink: () => Effect.die("unused"),
+          createT3ChatLinkRequest: () => Effect.die("unused"),
+          unlinkT3Chat: () => Effect.die("unused"),
+          listHostRequests: () => Effect.die("unused"),
+          approveHostRequest: () => Effect.die("unused"),
+          rejectHostRequest: () => Effect.die("unused"),
+          connectEnvironment: () => Effect.die("unused"),
+          registerDevice: () => Effect.die("unused"),
+          unregisterDevice: () => Effect.die("unused"),
+          registerLiveActivity: () => Effect.die("unused"),
+          getAgentActivitySnapshot: () => Effect.die("unused"),
+          resetTokenCache: Effect.void,
+        } satisfies ManagedRelay.ManagedRelayClient["Service"]);
+
+        const layer = ConnectionLayer.layerWithOptions({}).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              platform.makeLayer(),
+              RpcHttp.layerRemoteHttpClient(fetchFn),
+              Layer.succeed(FetchHttpClient.Fetch, fetchFn),
+              Layer.succeed(Socket.WebSocketConstructor, () => {
+                throw new Error("unused");
+              }),
+              dpopSigner.layer,
+              Layer.succeed(ManagedRelay.ManagedRelayClient, syncRelayClient),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+          // Let adoptDiscoveredEnvironments pass the 10s platformApplied wait and subscribe.
+          yield* TestClock.adjust("10 seconds");
+          for (let i = 0; i < 6; i += 1) {
+            yield* Effect.yieldNow;
+          }
+          const listsBefore = listCalls;
+          // Sign out mid-refresh (before listEnvironments returns) and verify the discovered
+          // state keeps the pre-sign-out relayGeneration so adoption is rejected.
+          onSecondList = Effect.gen(function* () {
+            platform.signOutCloud();
+            yield* registry.removeRelayEnvironments();
+          }).pipe(Effect.orDie);
+          yield* discovery.refresh;
+          for (let i = 0; i < 20; i += 1) {
+            yield* Effect.yieldNow;
+          }
+          expect(listCalls).toBe(listsBefore + 1);
+          expect(yield* registry.relayGeneration).toBe(1);
+          expect((yield* SubscriptionRef.get(discovery.state)).relayGeneration).toBe(0);
+          expect((yield* SubscriptionRef.get(registry.entries)).has(environmentId)).toBe(false);
+
+          platform.signInCloud("account-2");
+          onSecondList = Effect.void;
+          yield* discovery.refresh;
+          for (let i = 0; i < 20; i += 1) {
+            yield* Effect.yieldNow;
+          }
+          expect((yield* SubscriptionRef.get(discovery.state)).relayGeneration).toBe(1);
+          expect((yield* SubscriptionRef.get(registry.entries)).has(environmentId)).toBe(true);
+        }).pipe(Effect.provide(layer), Effect.scoped);
+      }),
   );
 });
