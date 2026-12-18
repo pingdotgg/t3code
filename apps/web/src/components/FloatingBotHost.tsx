@@ -67,8 +67,13 @@ import { useThreadPopout } from "../threadPopoutStore";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { FloatingBotComposer } from "./floatingBot/FloatingBotComposer";
+import {
+  FloatingBotCloseButton,
+  FloatingBotDockBar,
+  FloatingBotMenu,
+  type FloatingBotDockDragHandlers,
+} from "./floatingBot/FloatingBotDock";
 import { FloatingBotFeed } from "./floatingBot/FloatingBotFeed";
-import { FloatingBotHeaderPill } from "./floatingBot/FloatingBotHeaderPill";
 import { FloatingBotPendingRequests } from "./floatingBot/FloatingBotPendingRequests";
 import type { FloatingBotOptimisticMessage } from "./floatingBot/floatingBotTimeline";
 import { Button } from "./ui/button";
@@ -93,7 +98,7 @@ const FLOATING_OPEN_POPUP_SELECTOR = [
   '[data-context-menu="true"]',
 ].join(",");
 
-const INTERACTIVE_HEADER_SELECTOR = "button, a, input, [role='menuitem'], [role='button']";
+const DOCK_CONTROL_SELECTOR = "button, a, input, textarea, [role='menuitem'], [role='button']";
 const IN_PAGE_PADDING = { x: 12, y: 6 } as const;
 const PANEL_PADDING = `${FLOATING_BOT_CONTENT_INSETS.top}px ${FLOATING_BOT_CONTENT_INSETS.right}px ${FLOATING_BOT_CONTENT_INSETS.bottom}px ${FLOATING_BOT_CONTENT_INSETS.left}px`;
 // Each handle is 8px thick: 6px outside the islands' box and 2px over its edge.
@@ -136,7 +141,7 @@ function createFloatingBotRouter(router: AppRouter): AppRouter {
 }
 
 function isGlassRole(value: string | null): value is FloatingBotMeasuredElement["role"] {
-  return value === "header" || value === "bubble" || value === "pending" || value === "composer";
+  return value === "bubble" || value === "pending" || value === "composer";
 }
 
 function isClientPointInsideFrame(
@@ -300,7 +305,7 @@ function FloatingBotInPageOverlay({ target }: { readonly target: BotTarget }) {
   );
 }
 
-interface HeaderPointerSession {
+interface DockPointerSession {
   readonly pointerId: number;
   readonly startX: number;
   readonly startY: number;
@@ -341,7 +346,7 @@ function FloatingBotAirFloatShell({
   const lastGlassFrameRef = useRef<FloatingBotGlassFrame | null>(null);
   const lastIgnoreMouseRef = useRef<boolean | null>(null);
   const feedFadeRef = useRef<FloatingBotFeedFade>(NO_FLOATING_BOT_FEED_FADE);
-  const pointerSessionRef = useRef<HeaderPointerSession | null>(null);
+  const pointerSessionRef = useRef<DockPointerSession | null>(null);
   const gestureRef = useRef<FloatingBotGesture | null>(null);
   const resizeStartSizeRef = useRef<ReturnType<typeof readFloatingBotContentSize>>(
     Promise.resolve(null),
@@ -769,10 +774,10 @@ function FloatingBotAirFloatShell({
     };
   }, [ownerWindow, popupContainer, desktopPanel, endGesture]);
 
-  const handleHeaderPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const handleDockPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     const targetEl = isElementOfAnyWindow(event.target) ? event.target : null;
-    if (targetEl?.closest(INTERACTIVE_HEADER_SELECTOR)) return;
+    if (targetEl?.closest(DOCK_CONTROL_SELECTOR)) return;
     event.preventDefault();
     if (desktopPanel && lastIgnoreMouseRef.current !== false) {
       lastIgnoreMouseRef.current = false;
@@ -787,7 +792,7 @@ function FloatingBotAirFloatShell({
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
-  const handleHeaderPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const handleDockPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const session = pointerSessionRef.current;
     if (session === null || session.pointerId !== event.pointerId || session.dragging) return;
     if (!desktopPanel) return;
@@ -798,7 +803,7 @@ function FloatingBotAirFloatShell({
     window.desktopBridge?.setFloatingBotGesture?.("move");
   };
 
-  const finishHeaderPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const finishDockPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
     const session = pointerSessionRef.current;
     if (session === null || session.pointerId !== event.pointerId) return;
     pointerSessionRef.current = null;
@@ -826,10 +831,18 @@ function FloatingBotAirFloatShell({
     endGesture();
   };
 
-  const handleHeaderDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+  const handleDockDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     const targetEl = isElementOfAnyWindow(event.target) ? event.target : null;
-    if (targetEl?.closest(INTERACTIVE_HEADER_SELECTOR)) return;
+    if (targetEl?.closest(DOCK_CONTROL_SELECTOR)) return;
     setFloatingBotExpanded(!useFloatingBotStore.getState().expanded);
+  };
+  const dockDragHandlers: FloatingBotDockDragHandlers = {
+    onPointerDown: handleDockPointerDown,
+    onPointerMove: handleDockPointerMove,
+    onPointerUp: finishDockPointer,
+    onPointerCancel: finishDockPointer,
+    onLostPointerCapture: finishDockPointer,
+    onDoubleClick: handleDockDoubleClick,
   };
 
   const openInMainApp = () => {
@@ -880,6 +893,26 @@ function FloatingBotAirFloatShell({
     });
   });
 
+  const menu = (
+    <FloatingBotMenu
+      threadRef={threadRef}
+      environmentId={target.environmentId}
+      status={status}
+      expanded={expanded}
+      onToggleExpanded={toggleExpanded}
+      onOpenMain={openInMainApp}
+    />
+  );
+  const closeButton = <FloatingBotCloseButton onClose={closeFloatingBot} />;
+  const dockBar = (
+    <FloatingBotDockBar
+      draggable={desktopPanel}
+      dragHandlers={dockDragHandlers}
+      menu={menu}
+      closeButton={closeButton}
+    />
+  );
+
   return (
     <div
       className={cn(
@@ -923,33 +956,22 @@ function FloatingBotAirFloatShell({
             ))}
           </div>
         ) : null}
-        <FloatingBotHeaderPill
-          threadRef={threadRef}
-          environmentId={target.environmentId}
-          status={status}
-          expanded={expanded}
-          draggable={desktopPanel}
-          onPointerDown={handleHeaderPointerDown}
-          onPointerMove={handleHeaderPointerMove}
-          onPointerUp={finishHeaderPointer}
-          onPointerCancel={finishHeaderPointer}
-          onLostPointerCapture={finishHeaderPointer}
-          onDoubleClick={handleHeaderDoubleClick}
-          onToggleExpanded={toggleExpanded}
-          onOpenMain={openInMainApp}
-          onClose={closeFloatingBot}
-        />
-
         {poppedOut ? (
-          <div
-            data-floating-glass-rect="bubble"
-            data-floating-glass-radius="16"
-            className="floating-bot-glass-island pointer-events-auto flex flex-1 items-center justify-center rounded-2xl p-3"
-          >
-            <PoppedOutThreadState threadRef={threadRef} />
-          </div>
+          <>
+            <div
+              data-floating-glass-rect="bubble"
+              data-floating-glass-radius="16"
+              className="floating-bot-glass-island pointer-events-auto flex flex-1 items-center justify-center rounded-2xl p-3"
+            >
+              <PoppedOutThreadState threadRef={threadRef} />
+            </div>
+            {dockBar}
+          </>
         ) : shell === null ? (
-          <FloatingBotBootstrapState target={target} threadRef={threadRef} />
+          <>
+            <FloatingBotBootstrapState target={target} threadRef={threadRef} />
+            {dockBar}
+          </>
         ) : (
           <>
             <FloatingBotFeed
@@ -988,6 +1010,10 @@ function FloatingBotAirFloatShell({
               threadRef={threadRef}
               status={status}
               textareaRef={textareaRef}
+              draggable={desktopPanel}
+              dragHandlers={dockDragHandlers}
+              menu={menu}
+              closeButton={closeButton}
               onOptimisticMessage={addOptimisticMessage}
               onRemoveOptimisticMessage={removeOptimisticMessage}
               onError={showHudError}

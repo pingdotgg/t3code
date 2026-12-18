@@ -66,7 +66,6 @@ describe("floatingBotSpring", () => {
   it("hands scrolling bubbles to the feed mask, cut only where it hides them, and keeps empty air click-through", () => {
     const frame = buildFloatingBotGlassFrame({
       elements: [
-        { role: "header", x: 12, y: 6, width: 380, height: 26, cornerRadius: 13 },
         // Scrolled far above the viewport — omitted
         { role: "bubble", x: 12, y: -200, width: 300, height: 30, cornerRadius: 16 },
         // Far taller than the feed: its glass stops 24px past the mask's outer stop
@@ -75,7 +74,7 @@ describe("floatingBotSpring", () => {
         { role: "bubble", x: 12, y: 20, width: 300, height: 32, cornerRadius: 16 },
         // Fully visible bubble
         { role: "bubble", x: 92, y: 180, width: 300, height: 40, cornerRadius: 16 },
-        // Detached bottom composer capsule
+        // The dock below the feed
         { role: "composer", x: 12, y: 288, width: 380, height: 48, cornerRadius: 20 },
       ],
       feedClip: {
@@ -89,7 +88,6 @@ describe("floatingBotSpring", () => {
 
     expect(frame.isDark).toBe(true);
     expect(frame.rects).toEqual([
-      { x: 12, y: 6, width: 380, height: 26, cornerRadius: 13, opacity: 1 },
       { x: 12, y: 288, width: 380, height: 48, cornerRadius: 20, opacity: 1 },
     ]);
     // Bubbles ordered newest-to-oldest so dense threads keep the bottom bubbles' glass
@@ -106,7 +104,7 @@ describe("floatingBotSpring", () => {
       fadeOutStart: 280,
       fadeOutEnd: 302,
     });
-    // Interactive envelope spans the visible bubble stack + composer, leaving header separate
+    // The interactive envelope spans the visible bubbles and the dock, not the air above them
     expect(frame.interactiveRect).toEqual({
       x: 12,
       y: 40,
@@ -114,10 +112,9 @@ describe("floatingBotSpring", () => {
       height: 296,
     });
 
-    // Dense stacks (>40 rects) always retain header, pending, composer, and newest bubbles
+    // Dense stacks (>40 rects) always retain the pending card, the dock, and the newest bubbles
     const denseFrame = buildFloatingBotGlassFrame({
       elements: [
-        { role: "header", x: 12, y: 6, width: 380, height: 26, cornerRadius: 13 },
         ...Array.from({ length: 45 }, (_, idx) => ({
           role: "bubble" as const,
           x: 12,
@@ -133,8 +130,8 @@ describe("floatingBotSpring", () => {
       openOpacity: 1,
       isDark: false,
     });
-    expect(denseFrame.rects.map((rect) => rect.y)).toEqual([6, 496, 524]);
-    expect(denseFrame.feedRects).toHaveLength(37);
+    expect(denseFrame.rects.map((rect) => rect.y)).toEqual([496, 524]);
+    expect(denseFrame.feedRects).toHaveLength(38);
     expect(denseFrame.feedRects[0]!.y).toBe(44 + 44 * 10);
 
     // A feed shorter than both fades together keeps its middle half opaque, and the CSS stops

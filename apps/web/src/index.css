@@ -2958,7 +2958,7 @@ html[data-floating-bot-window="true"] body {
 }
 
 @layer components {
-  /* Individual Air-Float Liquid Glass islands (header pill, bubbles, pending card, input capsule). */
+  /* Individual Air-Float Liquid Glass islands (bubbles, pending card, dock). */
   .floating-bot-glass-island {
     --floating-bot-rim-top: rgb(255 255 255 / 72%);
     --floating-bot-rim-bottom: rgb(0 0 0 / 10%);
