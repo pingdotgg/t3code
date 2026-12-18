@@ -211,13 +211,13 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     })(
       Story.Client.pair(box),
       Story.Client.awaitConnected(box),
-      Connection.setEndpoint(box, { socketOpenDelay: "100 millis" }),
+      Connection.setEndpoint(box, { socketOpenDelay: "1 second", httpDelay: "1200 millis" }),
       Story.Host.setProbeBehavior(box, { mode: "silent" }),
       Story.Network.wakeup("application-active-long"),
       Story.settle(),
-      Story.advance("10 millis"),
+      Story.advance("620 millis"),
       Connection.pushDiscovery(box, { availableEditors: ["zed"] }),
-      Story.advance("300 millis"),
+      Story.advance("500 millis"),
       Story.Client.expectConnected(box, { generation: 2 }),
     );
   });

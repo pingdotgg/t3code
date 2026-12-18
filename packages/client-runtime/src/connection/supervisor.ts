@@ -193,7 +193,7 @@ interface EstablishedLease {
 // A session connecting or connected beside the live one. Whoever takes the
 // fiber closes the scope.
 type Replacement = Fiber.Fiber<
-  EstablishedLease & { readonly scope: Scope.Closeable; readonly framesAtOpen: number | undefined },
+  EstablishedLease & { readonly scope: Scope.Closeable },
   TracedAttemptFailure
 >;
 
@@ -1037,7 +1037,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // Counted apart from the attempt that adopts the replacement, so that attempt
   // still gives a route that reached synchronizing its snapshot budget.
   const replacementSynchronizedRoutes = yield* Ref.make(0);
-  const connectReplacement = Effect.fnUntraced(function* (lease: ConnectedLease) {
+  const connectReplacement = Effect.fnUntraced(function* (
+    lease: ConnectedLease,
+    onSocketOpen: Effect.Effect<void>,
+  ) {
     const latest = yield* Ref.get(currentEntry);
     const routes = connectionRoutes(latest);
     const activeId = connectionRouteId(lease.prepared.target);
@@ -1050,7 +1053,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         : latest;
     const scope = yield* Scope.make();
     const cooledDownRouteIds = yield* activeCooldownIds;
-    let framesAtOpen: number | undefined;
     // Only read-ahead subscriptions see this socket until it wins the probe.
     const dial = driver.connect(
       preferred,
@@ -1073,16 +1075,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       {
         ...(cooledDownRouteIds === undefined ? {} : { cooledDownRouteIds }),
         replacing: lease.prepared,
-        onSocketOpen: lease.session.inboundFrames.pipe(
-          Effect.map((frames) => {
-            framesAtOpen = frames;
-          }),
-        ),
+        onSocketOpen,
       },
     );
     return yield* traceEstablishment(dial, 1, lease.generation + 1, Option.none()).pipe(
       Scope.provide(scope),
-      Effect.map((established) => ({ ...established, scope, framesAtOpen })),
+      Effect.map((established) => ({ ...established, scope })),
       Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
     );
   });
@@ -1387,9 +1385,21 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       });
       yield* armSilentSocketCheck(next);
       let replacementDue: Fiber.Fiber<void> | undefined;
+      // Frames queued during suspension can drain after the silence check starts.
+      // Only traffic after the new handshake can veto the replacement.
+      let framesAtOpen: number | undefined;
+      const receivedAfterOpen = lease.session.inboundFrames.pipe(
+        Effect.map((frames) => framesAtOpen !== undefined && frames > framesAtOpen),
+      );
       const startReplacement = Effect.gen(function* () {
         yield* Ref.set(replacementSynchronizedRoutes, 0);
-        replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
+        framesAtOpen = undefined;
+        const onOpen = lease.session.inboundFrames.pipe(
+          Effect.map((frames) => {
+            framesAtOpen = frames;
+          }),
+        );
+        replacement = yield* connectReplacement(lease, onOpen).pipe(Effect.forkIn(supervisorScope));
       });
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (replacement !== undefined || signal._tag !== "Wakeup") return;
@@ -1431,10 +1441,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           (replacement ? Fiber.await(replacement) : Effect.never).pipe(
             Effect.flatMap((exit) =>
               Exit.isSuccess(exit)
-                ? Effect.succeed({
-                    _tag: "ReplacementReady" as const,
-                    framesAtOpen: exit.value.framesAtOpen,
-                  })
+                ? Effect.succeed({ _tag: "ReplacementReady" as const })
                 : Effect.never,
             ),
           ),
@@ -1445,12 +1452,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
-          // Frames queued before suspension can drain after the wake. Traffic
-          // after the new handshake shows the old socket is still delivering.
-          if (
-            probeEvent.framesAtOpen !== undefined &&
-            (yield* lease.session.inboundFrames) !== probeEvent.framesAtOpen
-          ) {
+          if (yield* receivedAfterOpen) {
             yield* cancelLosingReplacement;
             continue;
           }
@@ -1464,8 +1466,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             yield* Fiber.interrupt(replacementDue);
             replacementDue = undefined;
           }
-          yield* cancelLosingReplacement;
-          // A frame shows the socket still works, so its probe gets the usual resume time.
+          if (replacement && (yield* receivedAfterOpen)) yield* cancelLosingReplacement;
+          // Give a slow probe the usual resume time while the dial continues.
           if (longResume) {
             const aliveDeadline =
               longResumeStartedAt + Duration.toNanosUnsafe(QUICK_CONNECTION_PROBE_TIMEOUT);
