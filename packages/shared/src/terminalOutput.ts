@@ -704,10 +704,10 @@ class Terminal {
         return;
       }
       case "P": {
-        // Delete characters: the rest of the line moves left over the deleted cells.
         const line = this.lines[this.row]!;
-        const tail = sliceLine(line, this.col + count, lineWidth(line));
-        this.lines[this.row] = [...sliceLine(line, 0, this.col), ...tail];
+        const runs = sliceLine(line, 0, this.col);
+        for (const run of sliceLine(line, this.col + count, lineWidth(line))) pushRun(runs, run);
+        this.lines[this.row] = runs;
         return;
       }
       case "K":
