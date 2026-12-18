@@ -700,6 +700,36 @@ it("keeps an attachment URL when the parent passes a fresh asset object for the 
   }
 });
 
+it.each([
+  ["main.bicepparam", "", "using './main.bicep'"],
+  ["config.unknown", "application/octet-stream", "enabled = true"],
+] as const)(
+  "shows the source of %s when the OS can't identify its type",
+  async (name, mimeType, text) => {
+    const file = new File([text], name, { type: mimeType });
+    await using screen = await render(
+      <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
+    );
+    await expect.element(screen.getByText(text, { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Copy contents" })).toBeVisible();
+  },
+);
+
+it.each([
+  ["NOTICE.doc", "application/octet-stream"],
+  ["report.xls", "application/vnd.ms-excel"],
+] as const)("keeps binary %s out of the text viewer", async (name, mimeType) => {
+  // Word and Excel both use the OLE compound file header.
+  const header = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]);
+  const file = new File([header], name, { type: mimeType });
+  await using screen = await render(
+    <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
+  );
+  await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Copy contents" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Try again" }).query()).toBeNull();
+});
+
 it.each(["draft", "thread"] as const)(
   "reads an unknown-size %s workspace file instead of treating it as empty",
   async (source) => {
@@ -826,19 +856,19 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });
 
-it.each([["two.csv", "text/csv", "name,count\nAda,1\nGrace,2\n", "2 rows · 2 columns ·"]] as const)(
-  "labels the counts of %s in the status line",
-  async (name, mimeType, text, label) => {
-    const file = new Blob([text], { type: mimeType });
-    await using screen = await render(
-      <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
-    );
-    const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
-    // A cold large-text worker can take longer than waitFor's default to boot on CI.
-    await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
-    expect(status()).toContain(label);
-  },
-);
+it.each([
+  ["two.csv", "text/csv"],
+  ["report.CSV", "application/vnd.ms-excel"],
+] as const)("labels the counts of %s in the status line", async (name, mimeType) => {
+  const file = new Blob(["name,count\nAda,1\nGrace,2\n"], { type: mimeType });
+  await using screen = await render(
+    <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
+  );
+  const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
+  // A cold large-text worker can take longer than waitFor's default to boot on CI.
+  await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
+  expect(status()).toContain("2 rows · 2 columns ·");
+});
 
 it.each(["archive"] as const)("reauthorizes and retries a failed %s attachment", async (kind) => {
   const bad = URL.createObjectURL(new Blob(["invalid"]));

@@ -2,6 +2,8 @@ import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
 import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   createLegacyTextEncodingDetector,
+  FILE_TEXT_SAMPLE_BYTES,
+  filePreviewEncoding,
   type LegacyTextEncoding,
 } from "@t3tools/shared/filePreview";
 import {
@@ -18,6 +20,7 @@ const chunks: { start: number; blob: Blob }[] = [];
 const offsets: Float64Array[] = [new Float64Array(65536)];
 let entries = 1;
 let size = 0;
+let downloaded = 0;
 let delimiter: "," | ";" | "\t" | null = null;
 let complete = false;
 let columns = 1;
@@ -37,7 +40,7 @@ function meta() {
     columns: Math.min(LARGE_TEXT_MAX_COLUMNS, columns),
     columnsTruncated: columns > LARGE_TEXT_MAX_COLUMNS,
     complete,
-    sizeBytes: size,
+    sizeBytes: downloaded,
   });
 }
 function at(index: number) {
@@ -90,6 +93,44 @@ async function page(index: number) {
         .map((line) => [line]);
   reply({ type: "page", index, rows });
 }
+
+// The row index scans single-byte delimiters. Transcode UTF-16 before CSV detection
+// and indexing, keeping the original byte count for transfer limits and completeness.
+async function* textChunks(
+  reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
+  limit: number,
+) {
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let length = 0;
+  while (length < FILE_TEXT_SAMPLE_BYTES) {
+    const next = await reader.read();
+    if (next.done) break;
+    parts.push(next.value);
+    length += next.value.length;
+  }
+  if (!parts.length) return;
+  const prefix =
+    parts.length === 1 ? parts[0]! : new Uint8Array(await new Blob(parts).arrayBuffer());
+  parts.length = 0;
+  const detected = filePreviewEncoding(prefix);
+  if (detected === "binary") throw new PreviewError({ code: "text-binary" });
+  const decoder = detected === "utf-8" ? null : new TextDecoder(detected, { fatal: true });
+  const encoder = new TextEncoder();
+  let chunk = prefix;
+  while (true) {
+    downloaded += chunk.length;
+    if (downloaded > limit) throw new PreviewError({ code: "document-too-large" });
+    if (decoder) {
+      const text = decoder.decode(chunk, { stream: true });
+      if (text) yield encoder.encode(text);
+    } else if (chunk.length) yield chunk;
+    const next = await reader.read();
+    if (next.done) break;
+    chunk = next.value;
+  }
+  decoder?.decode();
+}
+
 async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   delimiter = input.delimiter;
   const limit = input.allowLargeFile ? Infinity : LARGE_TEXT_MAX_BYTES;
@@ -116,6 +157,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     throw new PreviewError({ code: "document-too-large", sizeBytes: total });
   }
   const reader = response.body.getReader();
+  const stream = textChunks(reader, limit);
   let state = 0;
   let fieldStart = true;
   let cr = false;
@@ -150,7 +192,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       let length = 0;
       let detected: "," | ";" | undefined;
       while (length <= 1024 * 1024 && detected === undefined) {
-        const next = await reader.read();
+        const next = await stream.next();
         if (next.done) {
           detected = detector.push(decoder.decode()) ?? detector.finish(!input.truncated);
           break;
@@ -164,7 +206,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     }
     const separator = delimiter?.charCodeAt(0);
     while (true) {
-      const next = prefix ? { value: prefix, done: false as const } : await reader.read();
+      const next = prefix ? { value: prefix, done: false as const } : await stream.next();
       prefix = undefined;
       if (next.done) break;
       const value = next.value;
@@ -253,7 +295,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       }
     }
     await checkEncoding();
-    if (total !== undefined && size !== total)
+    if (total !== undefined && downloaded !== total)
       throw new PreviewError({ code: "text-download-incomplete" });
     if (size > at(entries - 1)) {
       if (size - at(entries - 1) > MAX_RECORD_BYTES)

@@ -87,6 +87,34 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
   }
 });
 
+it("indexes UTF-16 CSV rows across split code units and checks the original download size", async () => {
+  const bytes = new TextEncoder().encode("name,value\n" + "a,b\n".repeat(80));
+  const utf16 = new Uint8Array(2 + bytes.length * 2);
+  utf16.set([0xfe, 0xff]);
+  bytes.forEach((byte, i) => {
+    utf16[3 + i * 2] = byte;
+  });
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(utf16.subarray(0, 1));
+      controller.enqueue(utf16.subarray(1, 513));
+      controller.enqueue(utf16.subarray(513));
+      controller.close();
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    async () => new Response(body, { headers: { "Content-Length": String(utf16.length) } }),
+  );
+  try {
+    const page = await openWorker({ src: "/utf16.csv", delimiter: "," });
+    expect((await page(0))[0]).toEqual(["name", "value"]);
+    expect((await page(2)).at(-1)).toEqual(["a", "b"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("shows a CP949 CSV as Korean instead of GB18030 Chinese", async () => {
   // "배정번호,건조 1존 OP\n102410,75.6648\n" encoded as CP949.
   const cp949 = new Uint8Array([

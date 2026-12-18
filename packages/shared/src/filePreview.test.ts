@@ -156,6 +156,8 @@ describe("media path parsing", () => {
 
 describe("attachment preview classification", () => {
   it.each([
+    ["unrecognized.extension", "application/octet-stream", "text"],
+    ["no-extension", "application/x-custom", "text"],
     ["example.json", "application/octet-stream", "text"],
     ["app.example.com.har", "application/octet-stream", "text"],
     ["report.pdf", "application/pdf", "pdf"],
@@ -331,10 +333,8 @@ describe("attachment preview classification", () => {
     ["AUTHORS", "application/octet-stream", "text"],
     ["CONTRIBUTORS", "", "text"],
     ["CHANGELOG", "", "text"],
-    ["NOTICE.doc", "application/octet-stream", "unsupported"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
     ["report.CSV", "application/vnd.ms-excel", "text"],
-    ["report.xls", "application/vnd.ms-excel", "unsupported"],
     ["report.csv", "application/csv", "text"],
     ["image.bmp", "application/octet-stream", "image"],
     ["recording.mp3", "", "audio"],
@@ -343,7 +343,12 @@ describe("attachment preview classification", () => {
   ])("classifies %s (%s) as %s", (name, mimeType, expected) => {
     expect(filePreviewKind({ name, mimeType })).toBe(expected);
   });
+  it("recognizes UTF-16 before rejecting NUL bytes", () => {
+    expect(decodeFilePreviewText(new Uint8Array([0xff, 0xfe, 65, 0, 0x2d, 0x4e])).text).toBe("A中");
+    expect(decodeFilePreviewText(new Uint8Array([0, 65, 0, 66])).text).toBe("AB");
+  });
   it("rejects binary and invalid UTF-8 data", () => {
+    expect(() => decodeFilePreviewText(new Uint8Array([1, 2, 3, 4]))).toThrow("binary");
     expect(() => decodeFilePreviewText(new Uint8Array([65, 0, 66]))).toThrow("binary");
     expect(() => decodeFilePreviewText(new Uint8Array([255]))).toThrow("UTF-8");
   });
