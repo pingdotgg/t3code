@@ -1051,11 +1051,12 @@ export const INTENT_THEME: ThemeDefinition = {
       terminalScrollbarHover: "oklch(0.442 0.017 285.786)",
     },
   },
-  css: `:root {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  css: `/* Appearance writes --font-sans inline on <html>; !important keeps Intent's Inter. */
+:root {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif !important;
 }
 body {
-  font-family: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-sans);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 [data-chat-composer-main-surface],
