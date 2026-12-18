@@ -447,12 +447,27 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["README.rst:4: D001 Line too long", "README.rst:4"],
+    ["notes.txt:5: D005 No newline at end of file", "notes.txt:5"],
+  ])("opens the file of the doc8 error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
     ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
     ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
   ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: `${path}:3`, start, end: start + path.length },
+    ]);
+  });
+
+  it("opens the source file of a flawfinder hit at its line", () => {
+    expect(extractTerminalLinks("bad.c:2:  [5] (buffer) gets:")).toEqual([
+      { kind: "path", text: "bad.c:2", start: 0, end: 7 },
     ]);
   });
 
@@ -514,6 +529,7 @@ describe("extractTerminalLinks", () => {
       'guide.markdown:1 MD041/first-line-heading/first-line-h1 First line in a file should be a top-level heading [Context: "Text"]',
       "guide.markdown:1",
     ],
+    ["bad.md:3: MD001 Header levels should only increment by one level at a time", "bad.md:3"],
   ])("opens the Markdown file in markdownlint's %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)[0]).toEqual({
       kind: "path",
