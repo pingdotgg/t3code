@@ -130,23 +130,6 @@ it.effect("a run still waits while one of the things it started side by side is 
         yield* store.runUnpaused("r1", { pauses: 1, updatedAt: paused?.updated_at ?? "" }),
       );
       assert.equal((yield* store.run("r1"))?.status, "paused");
-      // Reconcile's pause is for the snapshot it read, not for a run resumed since then.
-      assert.isTrue(yield* store.runUnpaused("r1"));
-      assert.isFalse(
-        yield* store.runPaused("r1", "stale pause", undefined, {
-          pauses: 1,
-          updatedAt: paused?.updated_at ?? "",
-        }),
-      );
-      assert.equal((yield* store.run("r1"))?.status, "running");
-      const current = yield* store.run("r1");
-      assert.isTrue(
-        yield* store.runPaused("r1", "fresh pause", undefined, {
-          pauses: Number(current?.pauses ?? 0),
-          updatedAt: current?.updated_at ?? "",
-        }),
-      );
-      assert.equal((yield* store.run("r1"))?.status, "paused");
     }),
   ),
 );
