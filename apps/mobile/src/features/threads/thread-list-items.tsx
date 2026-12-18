@@ -36,9 +36,10 @@ import {
   hasAnyThreadDeliveryStatus,
   type EnvironmentId,
   type EnvironmentMachineKind,
-  type ThreadDeliveryStatusFlags,
+  type ThreadDeliveryStatusMatch,
   type ThreadGroup,
 } from "@t3tools/contracts";
+import { DeliveryStatusIconGlyph } from "./ThreadDeliveryStatusBar";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
@@ -2787,7 +2788,7 @@ export interface ThreadRowItemContent {
   readonly branch: string | null;
   readonly isWorktree?: boolean;
   readonly issues: ReadonlyArray<{ readonly displayKey: string }> | undefined;
-  readonly deliveryStatus?: ThreadDeliveryStatusFlags | null;
+  readonly deliveryStatus?: { readonly matches: ReadonlyArray<ThreadDeliveryStatusMatch> } | null;
   /** Makes the linked issue badge a button; the settings preview leaves it inert. */
   readonly issueAction?: { readonly label: string; readonly onPress: () => void } | null;
   readonly pr: ThreadPrPresentation | null;
@@ -2952,44 +2953,9 @@ export function threadRowItemNode(
       if (!hasAnyThreadDeliveryStatus(status)) return null;
       return (
         <View className="flex-row items-center gap-1">
-          {status.awaitingCommit ? (
-            <SymbolView
-              name="git.commit"
-              size={12}
-              tintColorClassName="accent-adaptive-amber-700-300"
-            />
-          ) : null}
-          {status.awaitingPush ? (
-            <SymbolView
-              name="arrow.up.circle"
-              size={12}
-              tintColorClassName="accent-adaptive-amber-700-300"
-            />
-          ) : null}
-          {status.inReview ? (
-            <SymbolView name="eye" size={12} tintColorClassName="accent-adaptive-sky-600-400" />
-          ) : null}
-          {status.awaitingMerge ? (
-            <SymbolView
-              name={PullRequestGlyph.merged}
-              size={12}
-              tintColorClassName="accent-adaptive-amber-700-300"
-            />
-          ) : null}
-          {status.merged ? (
-            <SymbolView
-              name={PullRequestGlyph.merged}
-              size={12}
-              tintColorClassName="accent-adaptive-violet-600-400"
-            />
-          ) : null}
-          {status.deployed ? (
-            <SymbolView
-              name="arrow.up.right.circle"
-              size={12}
-              tintColorClassName="accent-adaptive-emerald-600-400"
-            />
-          ) : null}
+          {status.matches.map((match) => (
+            <DeliveryStatusIconGlyph key={match.id} icon={match.icon} tone={match.tone} size={12} />
+          ))}
         </View>
       );
     }

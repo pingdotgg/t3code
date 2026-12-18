@@ -55,6 +55,11 @@ import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
+import {
+  DEFAULT_THREAD_DELIVERY_STATUS_RULES,
+  matchesFromThreadDeliveryStatusRuleIds,
+  ThreadDeliveryStatusMatch,
+} from "./threadDeliveryStatus.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
 import {
@@ -557,17 +562,91 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
-export const OrchestrationV2ThreadDeliveryStatus = Schema.Struct({
-  merged: Schema.Boolean,
-  deployed: Schema.Boolean,
-  inReview: Schema.Boolean,
-  awaitingCommit: Schema.Boolean,
-  awaitingPush: Schema.Boolean,
-  awaitingMerge: Schema.Boolean,
+const OrchestrationV2ThreadDeliveryStatusStruct = Schema.Struct({
+  matches: Schema.Array(ThreadDeliveryStatusMatch),
   messageId: MessageId,
   evaluatedAt: Schema.DateTimeUtc,
 });
+
+const PreRuleThreadDeliveryStatusStruct = Schema.Struct({
+  merged: Schema.Boolean,
+  deployed: Schema.Boolean,
+  inReview: Schema.optional(Schema.Boolean),
+  awaitingCommit: Schema.optional(Schema.Boolean),
+  awaitingPush: Schema.optional(Schema.Boolean),
+  awaitingMerge: Schema.optional(Schema.Boolean),
+  messageId: MessageId,
+  evaluatedAt: Schema.DateTimeUtc,
+});
+
+function decodeThreadDeliveryStatusPayload<TDate>(
+  value:
+    | {
+        readonly matches: ReadonlyArray<ThreadDeliveryStatusMatch>;
+        readonly messageId: MessageId;
+        readonly evaluatedAt: TDate;
+      }
+    | {
+        readonly merged: boolean;
+        readonly deployed: boolean;
+        readonly inReview?: boolean | undefined;
+        readonly awaitingCommit?: boolean | undefined;
+        readonly awaitingPush?: boolean | undefined;
+        readonly awaitingMerge?: boolean | undefined;
+        readonly messageId: MessageId;
+        readonly evaluatedAt: TDate;
+      },
+) {
+  if ("matches" in value) return value;
+  const matchedIds: Array<string> = [];
+  if (value.awaitingCommit) matchedIds.push("awaiting-commit");
+  if (value.awaitingPush) matchedIds.push("awaiting-push");
+  if (value.inReview) matchedIds.push("in-review");
+  if (value.awaitingMerge) matchedIds.push("awaiting-merge");
+  if (value.merged) matchedIds.push("merged");
+  if (value.deployed) matchedIds.push("deployed");
+  return {
+    matches: matchesFromThreadDeliveryStatusRuleIds(
+      matchedIds,
+      DEFAULT_THREAD_DELIVERY_STATUS_RULES,
+    ),
+    messageId: value.messageId,
+    evaluatedAt: value.evaluatedAt,
+  };
+}
+
+export const OrchestrationV2ThreadDeliveryStatus = Schema.Union([
+  OrchestrationV2ThreadDeliveryStatusStruct,
+  PreRuleThreadDeliveryStatusStruct,
+]).pipe(
+  Schema.decodeTo(
+    Schema.toType(OrchestrationV2ThreadDeliveryStatusStruct),
+    SchemaTransformation.transform({
+      decode: decodeThreadDeliveryStatusPayload,
+      encode: (value) => value,
+    }),
+  ),
+);
 export type OrchestrationV2ThreadDeliveryStatus = typeof OrchestrationV2ThreadDeliveryStatus.Type;
+
+const OrchestrationV2ThreadDeliveryStatusJson = Schema.Union([
+  OrchestrationV2ThreadDeliveryStatusStruct.mapFields((fields) => ({
+    ...fields,
+    evaluatedAt: Schema.DateTimeUtcFromString,
+  })),
+  PreRuleThreadDeliveryStatusStruct.mapFields((fields) => ({
+    ...fields,
+    evaluatedAt: Schema.DateTimeUtcFromString,
+  })),
+]).pipe(
+  Schema.decodeTo(
+    Schema.toType(OrchestrationV2ThreadDeliveryStatusStruct),
+    SchemaTransformation.transform({
+      decode: decodeThreadDeliveryStatusPayload,
+      encode: (value) => value,
+    }),
+  ),
+);
 
 export const WORKSPACE_MISSING_ERROR_CODE = "t3_workspace_missing";
 
@@ -3133,14 +3212,7 @@ export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((
       })),
     ),
   ),
-  deliveryStatus: Schema.optional(
-    Schema.NullOr(
-      OrchestrationV2ThreadDeliveryStatus.mapFields((fields) => ({
-        ...fields,
-        evaluatedAt: Schema.DateTimeUtcFromString,
-      })),
-    ),
-  ),
+  deliveryStatus: Schema.optional(Schema.NullOr(OrchestrationV2ThreadDeliveryStatusJson)),
   deletedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
 }));
 export type OrchestrationV2AppThreadJson = typeof OrchestrationV2AppThreadJson.Type;
@@ -3369,14 +3441,7 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
       })),
     ),
   ),
-  deliveryStatus: Schema.optional(
-    Schema.NullOr(
-      OrchestrationV2ThreadDeliveryStatus.mapFields((fields) => ({
-        ...fields,
-        evaluatedAt: Schema.DateTimeUtcFromString,
-      })),
-    ),
-  ),
+  deliveryStatus: Schema.optional(Schema.NullOr(OrchestrationV2ThreadDeliveryStatusJson)),
   deletedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
 }));
 export type OrchestrationV2ThreadShellJson = typeof OrchestrationV2ThreadShellJson.Type;
@@ -3858,12 +3923,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     messageId: MessageId,
-    merged: Schema.Boolean,
-    deployed: Schema.Boolean,
-    inReview: Schema.Boolean,
-    awaitingCommit: Schema.Boolean,
-    awaitingPush: Schema.Boolean,
-    awaitingMerge: Schema.Boolean,
+    matches: Schema.Array(ThreadDeliveryStatusMatch),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.runtime-mode.set"),

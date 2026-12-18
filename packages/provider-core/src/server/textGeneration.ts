@@ -121,23 +121,26 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface ThreadDeliveryStatusClassificationRule {
+  readonly id: string;
+  readonly label: string;
+  readonly condition: string;
+  readonly persistAcrossTurns: boolean;
+}
+
 export interface ThreadDeliveryStatusClassificationInput {
   cwd: string;
   assistantMessage: string;
   userMessage?: string | undefined;
-  previousStatus?: { readonly merged: boolean; readonly deployed: boolean } | undefined;
+  rules: ReadonlyArray<ThreadDeliveryStatusClassificationRule>;
+  previousMatchedRuleIds?: ReadonlyArray<string> | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
   responseTimeout?: `${number} ${Duration.Unit}` | undefined;
 }
 
 export interface ThreadDeliveryStatusClassificationResult {
-  merged: boolean;
-  deployed: boolean;
-  inReview: boolean;
-  awaitingCommit: boolean;
-  awaitingPush: boolean;
-  awaitingMerge: boolean;
+  matchedRuleIds: ReadonlyArray<string>;
 }
 
 export interface ProviderTextGeneration {

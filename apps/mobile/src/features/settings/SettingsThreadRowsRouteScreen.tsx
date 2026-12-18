@@ -30,7 +30,13 @@ import {
   previewThreads,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
-import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  DEFAULT_THREAD_DELIVERY_STATUS_RULES,
+  EnvironmentId,
+  matchesFromThreadDeliveryStatusRuleIds,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
@@ -98,12 +104,10 @@ function useSampleChipContent(): ThreadRowItemContent {
     isWorktree: true,
     issues: [{ displayKey: "#41" }, { displayKey: "#42" }],
     deliveryStatus: {
-      merged: true,
-      deployed: true,
-      inReview: false,
-      awaitingCommit: false,
-      awaitingPush: false,
-      awaitingMerge: false,
+      matches: matchesFromThreadDeliveryStatusRuleIds(
+        ["merged", "deployed"],
+        DEFAULT_THREAD_DELIVERY_STATUS_RULES,
+      ),
     },
     pr: presentThreadPr(
       {

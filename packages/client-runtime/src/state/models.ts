@@ -265,12 +265,7 @@ export interface EnvironmentThreadShell {
   readonly opens?: import("@t3tools/contracts").OrchestrationV2ThreadOpens | null;
   readonly titleRegeneration?: { readonly requestId: string; readonly startedAt: string } | null;
   readonly deliveryStatus?: {
-    readonly merged: boolean;
-    readonly deployed: boolean;
-    readonly inReview: boolean;
-    readonly awaitingCommit: boolean;
-    readonly awaitingPush: boolean;
-    readonly awaitingMerge: boolean;
+    readonly matches: ReadonlyArray<import("@t3tools/contracts").ThreadDeliveryStatusMatch>;
     readonly messageId: import("@t3tools/contracts").MessageId;
     readonly evaluatedAt: string;
   } | null;
@@ -465,12 +460,7 @@ export function presentThreadShell(
       thread.deliveryStatus == null
         ? null
         : {
-            merged: thread.deliveryStatus.merged,
-            deployed: thread.deliveryStatus.deployed,
-            inReview: thread.deliveryStatus.inReview,
-            awaitingCommit: thread.deliveryStatus.awaitingCommit,
-            awaitingPush: thread.deliveryStatus.awaitingPush,
-            awaitingMerge: thread.deliveryStatus.awaitingMerge,
+            matches: thread.deliveryStatus.matches,
             messageId: thread.deliveryStatus.messageId,
             evaluatedAt: iso(thread.deliveryStatus.evaluatedAt),
           },
