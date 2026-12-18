@@ -13,6 +13,7 @@ import { DismissedPromptSuggestions, DismissedProviderStatuses } from "./compose
 import { MountPromptEditor } from "./composer/promptEditor/PromptEditor.ts";
 import { MeasurePermissionsFit } from "./composer/permissionsFit.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
+import { DraftPendingKeys } from "./composer/pendingKeys.ts";
 import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
 import { HeldSendFailures } from "./composer/heldSends.ts";
 import { PendingFileDrops } from "./composer/pendingFileDrops.ts";
@@ -49,6 +50,7 @@ const restingScene = () => {
   for (const pending of s.current.pending) s.keepPending(pending.command);
   return s
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(PendingFileDrops, [])
@@ -111,6 +113,7 @@ it("the open stash gives focus back to its opener once Escape closes it", () => 
     if (pending.command.name !== "t3/ComposerLoadState") s.keepPending(pending.command);
   }
   s.shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {})

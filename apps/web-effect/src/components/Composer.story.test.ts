@@ -41,6 +41,7 @@ import {
 import { DismissedProviderStatuses, type ComposerProps } from "./composer/composerState.ts";
 import { Toast } from "../ui/index.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
+import { DraftPendingKeys } from "./composer/pendingKeys.ts";
 import { reviewCommentContextId } from "./panel/reviewCommentContext.ts";
 import { explainPullRequestHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
@@ -101,6 +102,7 @@ it.effect("dismissing a provider notice writes the session's dismissals, not mod
   Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {})
@@ -119,6 +121,7 @@ it.effect("dismissing a provider notice writes the session's dismissals, not mod
     // The dismissals live in the shared Atom, so a new composer has no copy of its own to drift.
     const next = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -130,6 +133,7 @@ it.effect("a provider Welcome can set up opens Welcome for it on its computer (#
   Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {})
@@ -155,6 +159,7 @@ it.effect("a parent's ask edits the draft once and is acknowledged by its seq", 
   Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -171,6 +176,7 @@ it.effect("Edit from here puts a message's terminal excerpt back under its chip,
   Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -218,6 +224,7 @@ it.effect("a stash naming an unlinked machine's thread stays put, as apps/web", 
     };
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {})
@@ -246,6 +253,7 @@ it.effect("a template's Use template adds its prompt once at the draft's end, as
   Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -275,6 +283,7 @@ it.effect("a pull request panel's ask joins the draft after what is typed, as ap
   Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -305,6 +314,7 @@ it.effect("a rewound file's chip shows its upload, not an unavailable context", 
   Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -354,6 +364,7 @@ it.effect(
       const other = EnvironmentId.make("environment-other");
       const s = Story.start(ComposerNoDeps, props)
         .shared(DraftReviewComments, [])
+        .shared(DraftPendingKeys, [])
         .shared(CodexFeedbackSubmissions, [])
         .shared(HeldSendFailures, [])
         .shared(DraftUploads, {});
@@ -455,6 +466,7 @@ it.effect(
       };
       const s = Story.start(ComposerNoDeps, props)
         .shared(DraftReviewComments, [])
+        .shared(DraftPendingKeys, [])
         .shared(CodexFeedbackSubmissions, [])
         .shared(HeldSendFailures, [])
         .shared(DraftUploads, {});
@@ -493,6 +505,7 @@ it.effect("a reloaded draft's image goes up again on the new machine from its ke
     const dataUrl = "data:image/png;base64,iVBORw==";
     const s = Story.start(ComposerNoDeps, { ...props, environmentId: other })
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -529,6 +542,7 @@ it.effect(
     Effect.sync(() => {
       const s = Story.start(ComposerNoDeps, props)
         .shared(DraftReviewComments, [])
+        .shared(DraftPendingKeys, [])
         .shared(CodexFeedbackSubmissions, [])
         .shared(HeldSendFailures, [])
         .shared(DraftUploads, {});
@@ -553,6 +567,7 @@ it.effect("an image keeps its uploaded bytes when its own read is late, or it is
   Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -611,6 +626,7 @@ it.effect("a draft saved while a file was uploading reloads with that file to at
   Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -630,6 +646,7 @@ it.effect("a draft saved while a file was uploading reloads with that file to at
     // The page reloads before the upload lands: the draft has the chip but not the bytes.
     const next = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -657,6 +674,7 @@ it.effect(
     Effect.sync(() => {
       const s = Story.start(ComposerNoDeps, props)
         .shared(DraftReviewComments, [])
+        .shared(DraftPendingKeys, [])
         .shared(CodexFeedbackSubmissions, [])
         .shared(HeldSendFailures, [])
         .shared(DraftUploads, {});
@@ -683,6 +701,7 @@ it.effect(
       // The page reloads before the upload lands: the image comes back from its saved bytes.
       const next = Story.start(ComposerNoDeps, props)
         .shared(DraftReviewComments, [])
+        .shared(DraftPendingKeys, [])
         .shared(CodexFeedbackSubmissions, [])
         .shared(HeldSendFailures, [])
         .shared(DraftUploads, {});
@@ -714,6 +733,7 @@ it.effect(
 it("a drawing saved over a draft image takes its chip and uploads again", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -765,6 +785,7 @@ describe("Composer attachment slots", () => {
     }));
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {})
@@ -796,6 +817,7 @@ describe("Composer send", () => {
   const started = () => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -896,6 +918,7 @@ it("a recalled prompt brings back the threads it linked", () => {
     promptHistoryMentions: [[linked], []],
   })
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -920,6 +943,7 @@ it("one ArrowUp loads at most one earlier page of prompt history", () => {
     promptHistoryEarlier: "page-1",
   })
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -941,6 +965,7 @@ it("a recalled message ending in a file chip gets the space that keeps it a chip
     promptHistory: ["Check @README.md"],
   })
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -954,6 +979,7 @@ it.effect("a desktop capture keeps its window details once its upload lands", ()
   Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -1031,6 +1057,7 @@ const pendingQuestion: PendingQuestion = {
 const startAsked = () => {
   const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion })
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
   for (const pending of s.current.pending) s.keepPending(pending.command);
@@ -1049,6 +1076,7 @@ describe("Composer question", () => {
 
     const back = Story.start(ComposerNoDeps, { ...props, pendingQuestion })
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
     for (const pending of back.current.pending) back.keepPending(pending.command);
@@ -1377,6 +1405,7 @@ describe("Composer question", () => {
     for (const uploadedFirst of [true, false]) {
       const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion })
         .shared(DraftReviewComments, [])
+        .shared(DraftPendingKeys, [])
         .shared(HeldSendFailures, [])
         .shared(DraftUploads, {})
         .given((model) => ({
@@ -1490,6 +1519,7 @@ describe("Composer question", () => {
   it("a question that arrives while the user types waits until typing pauses", () => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -1559,6 +1589,7 @@ describe("Composer question", () => {
 it("a model picked in a thread's composer becomes the sticky model new drafts start on", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -1583,6 +1614,7 @@ describe("Composer linked prompt", () => {
   const start = () => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -1753,6 +1785,7 @@ describe("Composer linked prompt", () => {
 it("the queue's Cancel ends a queued-message edit and brings the draft back", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -1783,6 +1816,7 @@ it("the queue's Cancel ends a queued-message edit and brings the draft back", ()
 it("a draft's send while images upload is held until they land, and an edit cancels it", () => {
   const s = Story.start(ComposerNoDeps, { ...props, sendsDirectly: false })
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -1802,6 +1836,7 @@ describe("Composer attachments", () => {
   const started = (overrides: Partial<ComposerProps> = {}) => {
     const s = Story.start(ComposerNoDeps, { ...props, ...overrides })
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -1940,6 +1975,7 @@ describe("Composer attachments", () => {
     const noFiles = { ...MEMORY_COMPOSER_CATALOG, fileAttachmentMaxBytes: null };
     const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion, runtimeMode: "full-access" })
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
     settle(s);
@@ -2139,6 +2175,7 @@ it("a fallback model notice's Use action switches back to the default model", ()
     },
   })
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -2154,6 +2191,7 @@ it("a fallback model notice's Use action switches back to the default model", ()
 it("reopening voice setup shows the model download still running, as apps/web (#51764)", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -2197,6 +2235,7 @@ it("reopening voice setup shows the model download still running, as apps/web (#
 it("on this computer a missing model downloads beside the mic, without the dialog, as apps/web", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -2246,6 +2285,7 @@ it("on this computer a missing model downloads beside the mic, without the dialo
 it("a dictation that heard nothing shows a quiet note that clears itself, as apps/web", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -2272,6 +2312,7 @@ it("a dictation that heard nothing shows a quiet note that clears itself, as app
 it("a dictation that heard nothing offers Record again, and a failure after Cancel shows nothing", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -2314,6 +2355,7 @@ it("a dictation that heard nothing offers Record again, and a failure after Canc
 it("dictating in a quote's comment editor fills the comment, not the prompt", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -2357,6 +2399,7 @@ it("dictating in a quote's comment editor fills the comment, not the prompt", ()
 it("a fresh quote's comment opens at the quoted text, and at its chip once that text unloads", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -2392,6 +2435,7 @@ it("a fresh quote's comment opens at the quoted text, and at its chip once that 
 it("Right arrow in the model search picks the highlighted model and stays in the picker", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -2413,6 +2457,7 @@ describe("Composer Codex /feedback", () => {
   const started = (feedback: ReadonlyArray<CodexFeedbackSubmission> = []) => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, feedback);
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("notices");
@@ -2542,6 +2587,7 @@ describe("pasting copied context", () => {
   const pasted = (options: { readonly holdsImage?: boolean } = {}) => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {})
@@ -2621,6 +2667,7 @@ describe("pasting copied context", () => {
     const draftChip = "file_pasted";
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {})
@@ -2678,6 +2725,7 @@ describe("pasting copied context", () => {
       });
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {})
@@ -2889,6 +2937,7 @@ describe("pasting copied context into a question's answer", () => {
   it("a question image set aside while preparing cancels the held send (#51677)", () => {
     const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion, sendsDirectly: false })
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});
@@ -2960,6 +3009,7 @@ describe("Composer standalone command", () => {
   const started = (overrides: Partial<ComposerProps> = {}) => {
     const s = Story.start(ComposerNoDeps, { ...props, ...overrides })
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, []);
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("notices");
@@ -3102,6 +3152,7 @@ describe("Composer standalone command", () => {
 it("a file added after another landed goes after its chip, not inside it", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -3141,6 +3192,7 @@ it("a file added after another landed goes after its chip, not inside it", () =>
 it("deleting the last stashed prompt closes the drawer, as apps/web", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
@@ -3178,6 +3230,7 @@ describe("Composer machine mentions", () => {
   const started = () => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, []);
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("notices");
@@ -3230,6 +3283,7 @@ it.effect(
     Effect.sync(() => {
       const s = Story.start(ComposerNoDeps, props)
         .shared(DraftReviewComments, [])
+        .shared(DraftPendingKeys, [])
         .shared(CodexFeedbackSubmissions, [])
         .shared(HeldSendFailures, [])
         .shared(DraftUploads, {});
@@ -3263,6 +3317,7 @@ it.effect(
     Effect.sync(() => {
       const s = Story.start(ComposerNoDeps, props)
         .shared(DraftReviewComments, [])
+        .shared(DraftPendingKeys, [])
         .shared(CodexFeedbackSubmissions, [])
         .shared(HeldSendFailures, [])
         .shared(DraftUploads, {});
@@ -3320,6 +3375,7 @@ describe("Composer raw audio", () => {
   const start = (choice: boolean | null) => {
     const s = Story.start(ComposerNoDeps, audioProps)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});

@@ -15,6 +15,7 @@ import { CodexFeedbackSubmissions } from "./codexFeedback.ts";
 import { readDraftContext, writeDraftContext } from "./draftContext.ts";
 import { HeldSendFailures } from "./heldSends.ts";
 import { DraftReviewComments } from "./reviewComments.ts";
+import { DraftPendingKeys } from "./pendingKeys.ts";
 
 const props = {
   threadId: ThreadId.make("thread-1"),
@@ -34,6 +35,7 @@ const key = `${memoryEnvironmentId}\u0000thread-1`;
 const start = () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});

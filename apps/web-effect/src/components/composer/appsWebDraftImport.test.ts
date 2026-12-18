@@ -18,6 +18,7 @@ import { listDraftSessions } from "../sidebar/draftSessions.ts";
 import { CodexFeedbackSubmissions } from "./codexFeedback.ts";
 import { HeldSendFailures } from "./heldSends.ts";
 import { DraftReviewComments } from "./reviewComments.ts";
+import { DraftPendingKeys } from "./pendingKeys.ts";
 import { draftPickOf } from "./draftPicks.ts";
 import { runtimeModePickOf } from "./runtimeModePicks.ts";
 import { StickyModel } from "./stickyModel.ts";
@@ -48,6 +49,7 @@ const withStorage = (entries: Record<string, string>) =>
 const startComposer = () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
+    .shared(DraftPendingKeys, [])
     .shared(CodexFeedbackSubmissions, [])
     .shared(HeldSendFailures, [])
     .shared(DraftUploads, {});
