@@ -146,6 +146,41 @@ describe("link round trips", () => {
     expect(promptLinkAppPath(deepLink)).toBe(path);
   });
 
+  it("opens an extension page from an app-scheme link (trucode://x/work/...)", () => {
+    expect(promptLinkAppPath("trucode://x/work/tickets/views/view-1")).toBe(
+      "/x/work/tickets/views/view-1",
+    );
+    expect(promptLinkAppPath("trucode-dev://x/work/tickets/4821")).toBe("/x/work/tickets/4821");
+    expect(promptLinkAppPath("trucode://x/work/assets/AST-0194?tab=files")).toBe(
+      "/x/work/assets/AST-0194?tab=files",
+    );
+    // Encoded ids stay encoded, as the app's router expects.
+    expect(promptLinkAppPath("trucode://x/work/tickets/views/a%3Ab")).toBe(
+      "/x/work/tickets/views/a%3Ab",
+    );
+    expect(promptLinkAppPath("trucode://x/work")).toBe("/x/work");
+  });
+
+  it("refuses extension links that could leave the extension or are malformed", () => {
+    for (const link of [
+      "trucode://x",
+      "trucode://x/",
+      "trucode://x/../settings",
+      "trucode://x/work/../../settings",
+      "trucode://x/work/%2e%2e/settings",
+      "trucode://x/work//tickets",
+      "trucode://x/Work/tickets",
+      "trucode://x/-work/tickets",
+      "trucode://x/work/tickets%2F..%2Fsettings",
+      "trucode://x/work/a\\b",
+      "trucode://x/work/tickets#frag",
+      "https://app.t3.codes/x/work/tickets/1",
+      "https://evil.example/x/work/tickets/1",
+    ]) {
+      expect(promptLinkAppPath(link), link).toBeNull();
+    }
+  });
+
   it("maps app scheme and hosted links to in-app paths, and nothing else", () => {
     expect(promptLinkAppPath("trucode://new?prompt=hi")).toBe("/new?prompt=hi");
     expect(promptLinkAppPath("trucode-dev://threads/env-1/thread-1")).toBe("/env-1/thread-1");
