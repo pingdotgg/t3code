@@ -1370,7 +1370,8 @@ export function stripSavedOsc(text: string): string {
     interrupted = undefined;
     start.lastIndex = terminator.index + terminator[0].length;
     if (!osc) continue;
-    result += text.slice(cursor, from);
+    // The title cancels an unfinished CSI. Its next character must not complete that command.
+    result += text.slice(cursor, from).replace(/(?:\u001b\0*\[|\u009b)[\0 -?]*$/u, "");
     cursor = start.lastIndex;
   }
   return result + text.slice(cursor);
