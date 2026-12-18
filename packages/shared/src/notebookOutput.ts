@@ -1,14 +1,11 @@
 import {
+  stripSavedOsc,
   terminalOutputCollapseRedraws,
   terminalOutputPlainText,
   terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
-// Window-title (OSC) controls, ended by BEL or ST, or canceled by CAN or SUB.
-const NOTEBOOK_OSC_PATTERN =
-  /(?:\u001b\]|\u009d)[^\u0007\u0018\u001a\u001b\u009c\u009d]*(?:[\u0007\u0018\u001a\u009c]|\u001b\\)/gu;
-export const notebookPlainText = (text: string) =>
-  terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
+export const notebookPlainText = (text: string) => terminalOutputPlainText(stripSavedOsc(text));
 
 const LINE_EDIT =
   /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGKXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78]|\u0008/u;
@@ -17,7 +14,7 @@ export function notebookStreamText(
   text: string,
   stripControls: (text: string) => string = terminalOutputPlainText,
 ): string {
-  text = text.replaceAll(NOTEBOOK_OSC_PATTERN, "");
+  text = stripSavedOsc(text);
   if (!LINE_EDIT.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
 
   // Replay horizontal edits, including cursor restores within a line. Keep each line

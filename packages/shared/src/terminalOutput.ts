@@ -1345,6 +1345,37 @@ const SAVED_STRING_END = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
 const SAVED_OSC_END = /\u001b(?:\0*\\)?|\u009c|[\u0007\u0018\u001a]/gu;
 const SAVED_TAB_WIDTH = 8;
 
+function savedStringTerminator(text: string, start: number, osc: boolean) {
+  const end = osc ? SAVED_OSC_END : SAVED_STRING_END;
+  end.lastIndex = start;
+  return end.exec(text);
+}
+
+export function stripSavedOsc(text: string): string {
+  const start = /\u001b\0*[\]PX^_]|[\u0090\u0098\u009d-\u009f]/gu;
+  let result = "";
+  let cursor = 0;
+  let interrupted: { from: number; at: number } | undefined;
+  for (let match = start.exec(text); match; match = start.exec(text)) {
+    const osc = match[0].endsWith("]") || match[0] === "\u009d";
+    const terminator = savedStringTerminator(text, start.lastIndex, osc);
+    if (!terminator) break;
+    const from: number = interrupted?.at === match.index ? interrupted.from : match.index;
+    // If an OSC interrupts a string, removing it must not leave the first string open.
+    if (terminator[0] === ESC) {
+      interrupted = { from, at: terminator.index };
+      start.lastIndex = terminator.index;
+      continue;
+    }
+    interrupted = undefined;
+    start.lastIndex = terminator.index + terminator[0].length;
+    if (!osc) continue;
+    result += text.slice(cursor, from);
+    cursor = start.lastIndex;
+  }
+  return result + text.slice(cursor);
+}
+
 /** Replays saved horizontal edits in original columns, without a terminal scrollback limit.
  * Undefined when erases would revisit too many columns, so hostile input stays linear. */
 export function terminalOutputReplayLineEdits(line: string): string | undefined {
@@ -1565,12 +1596,11 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         point === 0x9f ||
         (esc && STRING_SEQUENCE_INTRODUCERS.has(introducer))
       ) {
-        const end = osc ? SAVED_OSC_END : SAVED_STRING_END;
-        end.lastIndex = esc ? introducerIndex + 1 : index + 1;
-        const terminator = end.exec(line);
+        const terminator = savedStringTerminator(line, esc ? introducerIndex + 1 : index + 1, osc);
         // A bare ESC interrupts the string and begins the next command.
-        index =
-          terminator?.[0] === ESC ? terminator.index : terminator ? end.lastIndex : line.length;
+        index = terminator
+          ? terminator.index + (terminator[0] === ESC ? 0 : terminator[0].length)
+          : line.length;
       } else if (esc) {
         if (replayEdits && introducer === "7") savedCol = col;
         else if (replayEdits && introducer === "8") restoreColumn();
