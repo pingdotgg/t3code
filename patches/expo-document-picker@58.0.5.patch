@@ -1,0 +1,23 @@
+diff --git a/android/src/main/java/expo/modules/documentpicker/DocumentPickerModule.kt b/android/src/main/java/expo/modules/documentpicker/DocumentPickerModule.kt
+index 6ee5e2ddbbb46e501f90b8f376e464b5d74b705c..d66b6c7c6907c078b2c8f6a4a6f73b8c9bc6ccd4 100644
+--- a/android/src/main/java/expo/modules/documentpicker/DocumentPickerModule.kt
++++ b/android/src/main/java/expo/modules/documentpicker/DocumentPickerModule.kt
+@@ -10,6 +10,7 @@ import expo.modules.core.utilities.FileUtilities
+ import expo.modules.kotlin.Promise
+ import expo.modules.kotlin.exception.Exceptions
+ import expo.modules.kotlin.exception.toCodedException
++import expo.modules.kotlin.functions.Queues
+ import expo.modules.kotlin.modules.Module
+ import expo.modules.kotlin.modules.ModuleDefinition
+ import org.apache.commons.io.FilenameUtils
+@@ -50,7 +51,9 @@ class DocumentPickerModule : Module() {
+         }
+       }
+       appContext.throwingActivity.startActivityForResult(intent, OPEN_DOCUMENT_CODE)
+-    }
++      // Starting an Activity walks the window's views, which races the UI thread when run from the
++      // modules queue (a view removed mid-walk throws a NullPointerException).
++    }.runOnQueue(Queues.MAIN)
+ 
+     OnActivityResult { _, (requestCode, resultCode, intent) ->
+       if (requestCode != OPEN_DOCUMENT_CODE || pendingPromise == null) {
