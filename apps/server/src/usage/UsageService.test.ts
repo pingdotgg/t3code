@@ -3964,91 +3964,91 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect(
-    "keeps persisted scan and Antigravity caches through failed reloads after eviction",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
-        const { transcript, home, settings } = yield* setup;
-        const prefix = "usage-service-reload-failure-test";
-        const stateDir = NodePath.join(home, prefix, "userdata");
-        const conversations = NodePath.join(
-          stateDir,
-          "providers",
-          "antigravity",
-          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
-          "antigravity-acp",
-          "conversations",
-        );
-        const paths = Array.from({ length: 16 }, (_, i) =>
-          NodePath.join(NodePath.dirname(transcript), `session-${i}.jsonl`),
-        );
-        yield* Effect.promise(async () => {
-          for (const [i, file] of paths.entries()) {
-            await NodeFSP.writeFile(file, claudeLine(i, 1));
-          }
-          await writeAntigravityStep(conversations);
+  it.effect("keeps answering and keeps saved caches through failed reloads after eviction", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+      const { transcript, home, settings } = yield* setup;
+      const prefix = "usage-service-reload-failure-test";
+      const stateDir = NodePath.join(home, prefix, "userdata");
+      const conversations = NodePath.join(
+        stateDir,
+        "providers",
+        "antigravity",
+        "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+        "antigravity-acp",
+        "conversations",
+      );
+      const paths = Array.from({ length: 16 }, (_, i) =>
+        NodePath.join(NodePath.dirname(transcript), `session-${i}.jsonl`),
+      );
+      yield* Effect.promise(async () => {
+        for (const [i, file] of paths.entries()) {
+          await NodeFSP.writeFile(file, claudeLine(i, 1));
+        }
+        await writeAntigravityStep(conversations);
+      });
+
+      let failFileName: string | undefined;
+      let antigravityCacheReads = 0;
+
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 23);
+        yield* service.awaitPersisted;
+
+        // Grow one transcript so the current snapshot writes a `.changes` delta file.
+        yield* Effect.promise(() => NodeFSP.appendFile(paths[0]!, claudeLine(20, 2)));
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 25);
+        yield* service.awaitPersisted;
+
+        // Delete transcripts and evict both in-memory caches after idle timeout.
+        yield* Effect.forEach(paths, (file) => Effect.promise(() => NodeFSP.unlink(file)));
+        yield* TestClock.adjust(Duration.minutes(6));
+
+        // Unreadable scan cache files leave other readers answering and are never saved over.
+        for (const target of [SCAN_CACHE_FILE_NAME, `${SCAN_CACHE_FILE_NAME}.changes`]) {
+          failFileName = target;
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 7);
+          yield* service.awaitPersisted;
+        }
+
+        // An unreadable Antigravity cache is scanned around, and the saved history is back.
+        yield* TestClock.adjust(Duration.minutes(6));
+        failFileName = "usage-antigravity-cache-v1.json";
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 25);
+        yield* service.awaitPersisted;
+
+        failFileName = undefined;
+        const antigravityReadsBefore = antigravityCacheReads;
+        const retried = yield* service.readSummary({
+          ...WINDOW,
+          sinceDay: UsageDay.make("2026-07-30"),
         });
-
-        let failFileName: string | undefined;
-
-        yield* Effect.gen(function* () {
-          const service = yield* UsageService.make;
-          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 23);
-          yield* service.awaitPersisted;
-
-          // Grow one transcript so the current snapshot writes a `.changes` delta file.
-          yield* Effect.promise(() => NodeFSP.appendFile(paths[0]!, claudeLine(20, 2)));
-          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 25);
-          yield* service.awaitPersisted;
-
-          // Delete transcripts and evict both in-memory caches after idle timeout.
-          yield* Effect.forEach(paths, (file) => Effect.promise(() => NodeFSP.unlink(file)));
-          yield* TestClock.adjust(Duration.minutes(6));
-
-          // Unreadable scan cache files fail the read without saving over persisted history.
-          for (const target of [SCAN_CACHE_FILE_NAME, `${SCAN_CACHE_FILE_NAME}.changes`]) {
-            failFileName = target;
-            const failed = yield* Effect.exit(service.readSummary(WINDOW));
-            assert.strictEqual(Exit.isFailure(failed), true);
-            yield* service.awaitPersisted;
-          }
-
-          // An unreadable Antigravity cache fails only its own source.
-          failFileName = "usage-antigravity-cache-v1.json";
-          const antigravityFailed = yield* service.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(antigravityFailed), 18);
-          assert.strictEqual(
-            antigravityFailed.sources.find(
-              (source) => source.fingerprint.provider === "antigravity",
-            )?.status,
-            "failed",
-          );
-          yield* service.awaitPersisted;
-
-          failFileName = undefined;
-          const recovered = yield* service.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(recovered), 25);
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(
-            layerService({
-              prefix,
-              home,
-              settings: withDefaultInstances(settings, "antigravity"),
-              wrapFileSystem: (fs) => ({
-                ...fs,
-                readFileString: (filePath, encoding) => {
-                  if (failFileName !== undefined && NodePath.basename(filePath) === failFileName) {
-                    return fs.readFileString(stateDir, encoding);
-                  }
-                  return fs.readFileString(filePath, encoding);
-                },
-              }),
+        assert.strictEqual(totalOutputTokens(retried), 25);
+        assert.strictEqual(antigravityCacheReads, antigravityReadsBefore + 1);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix,
+            home,
+            settings: withDefaultInstances(settings, "antigravity"),
+            wrapFileSystem: (fs) => ({
+              ...fs,
+              readFileString: (filePath, encoding) => {
+                if (NodePath.basename(filePath) === "usage-antigravity-cache-v1.json") {
+                  antigravityCacheReads += 1;
+                }
+                if (failFileName !== undefined && NodePath.basename(filePath) === failFileName) {
+                  return fs.readFileString(stateDir, encoding);
+                }
+                return fs.readFileString(filePath, encoding);
+              },
             }),
-          ),
-        );
-      }),
+          }),
+        ),
+      );
+    }),
   );
 
   it.effect(

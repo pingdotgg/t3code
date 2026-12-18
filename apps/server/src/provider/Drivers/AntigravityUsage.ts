@@ -279,13 +279,13 @@ const make = Effect.gen(function* () {
       ),
       Effect.orElseSucceed(() => true),
     );
+    // Scan without the cache so the unreadable file is neither saved over nor kept from a retry.
     if (loadFailed) {
-      return dirs.map((dir): ProviderUsageScan => ({
-        dir,
-        files: [],
-        status: "failed",
-        message: "Antigravity usage cache could not be read.",
-      }));
+      const result = yield* readAntigravityUsage(dirs, windowStartMs).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+      return buildScanned(dirs, result, false);
     }
 
     if (fromMemory && (cache.resolved?.rootsKey === rootsKey || cache.databases.size > 0)) {

@@ -1060,7 +1060,8 @@ export const make = Effect.gen(function* () {
         }
       }
     }
-    for (const [path, entry] of decoded) setFileCache(path, entry);
+    // Entries scanned while the file was unreadable are newer than the saved ones.
+    for (const [path, entry] of decoded) if (!fileCache.has(path)) setFileCache(path, entry);
     if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
     scanCacheLoaded = true;
     const sources = decodeCachedSources(document);
@@ -1275,7 +1276,8 @@ export const make = Effect.gen(function* () {
 
   // Clear dirty before encoding to retain concurrent changes; restore it on failure for retry.
   const persistCaches = Effect.gen(function* () {
-    if (cacheDirty) {
+    // An unloaded cache that could not be read stays dirty, so it is saved only after a reload.
+    if (cacheDirty && scanCacheLoaded) {
       cacheDirty = false;
       const snapshotFileCacheVersion = fileCacheVersion;
       yield* Effect.gen(function* () {
@@ -1996,7 +1998,11 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    yield* ensureScanCacheLoaded;
+    // Readers that do not use the transcript cache still answer; the next read retries the load.
+    yield* ensureScanCacheLoaded.pipe(
+      Effect.tapCause((cause) => Effect.logWarning("Usage scan cache could not be read", cause)),
+      Effect.ignore,
+    );
     const maxStaleMs = provisional ? undefined : input.maxStaleMs;
     if (maxStaleMs !== undefined && maxStaleMs > 0) {
       yield* loadSavedRates;
