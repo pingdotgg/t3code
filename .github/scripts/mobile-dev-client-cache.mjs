@@ -235,10 +235,7 @@ async function main() {
   console.log(`ios_apps=${iosJson}`);
 
   if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `android_apps=${androidJson}\nios_apps=${iosJson}\n`,
-    );
+    appendFileSync(process.env.GITHUB_OUTPUT, `android_apps=${androidJson}\nios_apps=${iosJson}\n`);
   }
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, formatSummaryMarkdown(plan));

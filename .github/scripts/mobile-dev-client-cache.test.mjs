@@ -67,7 +67,10 @@ test("planMissingDevClients returns empty matrices when all 4 targets hit cache 
   assert.deepEqual(plan.androidApps, []);
   assert.deepEqual(plan.iosApps, []);
   assert.equal(seenUrls.length, 4);
-  assert.ok(responses.every((res) => res.cancelled), "every 200 response body must be cancelled");
+  assert.ok(
+    responses.every((res) => res.cancelled),
+    "every 200 response body must be cancelled",
+  );
   assert.match(formatSummaryMarkdown(plan), /Skip build/);
 });
 
