@@ -152,9 +152,10 @@ export function buildProof(base: SideResult, head: SideResult, link: (path: stri
   const labels = [...new Set([...base.captures, ...head.captures].map(captureLabel))];
   const cell = (side: string, result: SideResult, label: string) => {
     const capture = result.captures.find((path) => captureLabel(path) === label);
-    return capture === undefined
-      ? ""
-      : `![${side} ${short(result.sha)}: ${label}](${link(capture)})`;
+    if (capture === undefined) return "";
+    const destination = link(capture);
+    const markdownUrl = /[()\s]/u.test(destination) ? `<${destination}>` : destination;
+    return `![${side} ${short(result.sha)}: ${label}](${markdownUrl})`;
   };
   const outcome = (result: SideResult) =>
     result.status === "passed"
