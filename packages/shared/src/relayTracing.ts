@@ -120,6 +120,7 @@ const REQUEST_ADDRESS_ATTRIBUTES = new Set([
 const MAX_SKEW_MS = 5 * 60_000;
 const MAX_SKEW_NS = BigInt(MAX_SKEW_MS) * 1_000_000n;
 
+/** The default clock uses device time. {@link layer} supplies a clock calibrated from upload responses. */
 export function nonInterferingTracer(
   delegate: Tracer.Tracer,
   time = relayClock(Clock.Clock.defaultValue()),
