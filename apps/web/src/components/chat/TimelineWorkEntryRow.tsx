@@ -86,6 +86,7 @@ import {
 import {
   workToneIcon,
   workEntryRawCommand,
+  workEntryStartsExpanded,
   buildToolCallExpandedBody,
   workEntryIconName,
   sliceThoughtPreviewSource,
@@ -430,9 +431,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? notificationChildThreadId(workEntry.projectedItem.item.source)
       : undefined;
   const groupView = use(WorkGroupViewCtx);
-  const expandedEntries =
-    groupView?.state.expandedEntries ?? ctx.workGroupViewState.expandedEntries;
-  const [expanded, setExpanded] = useState(() => expandedEntries.has(workEntry.id));
+  const { entryExpansion } = ctx.workGroupViewState;
+  const [userExpanded, setUserExpanded] = useState(() => entryExpansion.get(workEntry.id));
+  const expanded = userExpanded ?? workEntryStartsExpanded(workEntry, ctx.toolCallDetailsExpanded);
   const syncLayout = useSyncLayout();
   const labelRef = useRef<HTMLSpanElement>(null);
   const [labelCutOff, setLabelCutOff] = useState(false);
@@ -440,10 +441,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     const next = !expanded;
     if (groupView) groupView.onToggleEntry();
     else if (groupAnchorKey !== undefined) ctx.onToggleWorkEntry(groupAnchorKey);
-    if (next) expandedEntries.add(workEntry.id);
-    else expandedEntries.delete(workEntry.id);
+    entryExpansion.set(workEntry.id, next);
     if (!next && workEntry.projectedItem?.item.type === "file_change") setLabelCutOff(false);
-    setExpanded(next);
+    setUserExpanded(next);
     syncLayout();
   };
   const isReasoning = workEntry.itemType === "reasoning";

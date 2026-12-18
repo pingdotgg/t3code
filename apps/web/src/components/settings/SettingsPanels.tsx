@@ -602,6 +602,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
       ? [gt`Tool calls in chat`]
       : []),
+    ...(settings.toolCallDetailsExpanded !== DEFAULT_UNIFIED_SETTINGS.toolCallDetailsExpanded
+      ? [gt`Tool call details`]
+      : []),
     ...(settings.openThreadsAtLastUserMessage !==
     DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage
       ? [gt`Open threads at your last message`]
@@ -739,6 +742,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
+      toolCallDetailsExpanded: DEFAULT_UNIFIED_SETTINGS.toolCallDetailsExpanded,
       openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
@@ -1556,6 +1560,7 @@ export function ChatSettingsPanel() {
 
       <SettingsSection id="activity" title={gt`Activity`}>
         <ToolCallVisibilityRow />
+        <ToolCallDetailsRow />
       </SettingsSection>
 
       <SettingsSection id="screen-reader" title={gt`Screen reader`}>
@@ -1615,6 +1620,62 @@ function ToolCallVisibilityRow() {
             ))}
           </SelectPopup>
         </Select>
+      }
+    />
+  );
+}
+
+const TOOL_CALL_DETAILS_LABELS = {
+  collapsed: msg({ context: "tool call details start closed" })`Collapsed`,
+  expanded: msg({ context: "tool call details start open" })`Expanded`,
+} as const;
+
+function ToolCallDetailsRow() {
+  const messages = useMessages();
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const selected = settings.toolCallDetailsExpanded ? "expanded" : "collapsed";
+  return (
+    <SettingsRow
+      {...setting("tool-call-details")}
+      description={gt`Start tool calls and thoughts in chat open or closed. A row you open or close keeps that until you reload.`}
+      resetAction={
+        settings.toolCallDetailsExpanded !== DEFAULT_UNIFIED_SETTINGS.toolCallDetailsExpanded ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset tool call details to default`}
+            onClick={() =>
+              updateSettings({
+                toolCallDetailsExpanded: DEFAULT_UNIFIED_SETTINGS.toolCallDetailsExpanded,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <div className="w-full sm:w-40">
+          <Select
+            value={selected}
+            onValueChange={(value) => {
+              if (value === "expanded" || value === "collapsed") {
+                updateSettings({ toolCallDetailsExpanded: value === "expanded" });
+              }
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={gt`Tool call details`}>
+              <SelectValue>{messages(TOOL_CALL_DETAILS_LABELS[selected])}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem hideIndicator value="collapsed">
+                {messages(TOOL_CALL_DETAILS_LABELS.collapsed)}
+              </SelectItem>
+              <SelectItem hideIndicator value="expanded">
+                {messages(TOOL_CALL_DETAILS_LABELS.expanded)}
+              </SelectItem>
+            </SelectPopup>
+          </Select>
+        </div>
       }
     />
   );
