@@ -191,5 +191,30 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(
       resolveUsageLimitsAfterProbe({ published: afterNoOpClear, probed })?.credits,
     ).toBeUndefined();
+
+    // A window change paired with an explicit credit clear (or equal balance) also records its timestamp.
+    const afterWindowAndClear = applyUsageLimitsUpdate({
+      previous: { checkedAt: "2026-09-03T12:00:00.000Z", windows: [session, weekly] },
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [{ ...session, usedPercent: 55 }], credits: null },
+    });
+    expect(
+      resolveUsageLimitsAfterProbe({ published: afterWindowAndClear, probed })?.credits,
+    ).toBeUndefined();
+
+    const sameBalancePublished = {
+      checkedAt: "2026-09-03T12:00:00.000Z",
+      windows: [session, weekly],
+      credits: { hasCredits: true, unlimited: false, balance: "50" },
+    };
+    const afterEqualBalance = applyUsageLimitsUpdate({
+      previous: sameBalancePublished,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [], credits: { hasCredits: true, unlimited: false, balance: "50" } },
+    });
+    expect(afterEqualBalance).toBe(sameBalancePublished);
+    expect(resolveUsageLimitsAfterProbe({ published: afterEqualBalance, probed })?.credits).toEqual(
+      { hasCredits: true, unlimited: false, balance: "50" },
+    );
   });
 });

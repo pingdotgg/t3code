@@ -143,9 +143,9 @@ export function applyUsageLimitsUpdate(input: {
     changed = true;
   }
   if (!changed && previous !== undefined) {
-    // Still record an explicit credit clear without reallocating so an older in-flight probe cannot restore stale credits.
-    if (update.credits === null) {
-      creditUpdates.set(previous.windows, { checkedAt: input.checkedAt, credits: undefined });
+    // Still record explicit credit observations without reallocating so an older in-flight probe cannot restore stale credits.
+    if (update.credits !== undefined) {
+      creditUpdates.set(previous.windows, { checkedAt: input.checkedAt, credits: nextCredits });
     }
     return previous;
   }
@@ -154,9 +154,10 @@ export function applyUsageLimitsUpdate(input: {
   const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
-  const trackedCreditUpdate = creditsChanged
-    ? { checkedAt: input.checkedAt, credits: nextCredits }
-    : previous && creditUpdates.get(previous.windows);
+  const trackedCreditUpdate =
+    update.credits !== undefined
+      ? { checkedAt: input.checkedAt, credits: nextCredits }
+      : previous && creditUpdates.get(previous.windows);
   if (trackedCreditUpdate) {
     creditUpdates.set(limits.windows, trackedCreditUpdate);
   }
