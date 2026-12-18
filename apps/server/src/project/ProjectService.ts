@@ -281,9 +281,9 @@ export const make = Effect.gen(function* () {
           : discoverFolders(row.workspaceRoot).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
-              folderScans.withPermits(1),
             ),
       ),
+      folderScans.withPermits(1),
       Effect.ensuring(Effect.sync(() => scanningRoots.delete(row.workspaceRoot))),
     );
     if (sameProjectFolders(mergeProjectFolders(discovered, row.trackedFolders), row.trackedFolders))
