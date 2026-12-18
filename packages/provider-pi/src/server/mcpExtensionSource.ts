@@ -177,6 +177,26 @@ function isInside(root: string, target: string): boolean {
     target !== root;
 }
 
+// A path through an alias of the checkout, such as a symlink to it, is still in the checkout.
+async function isCheckoutPath(cwd: string, target: string): Promise<boolean> {
+  if (target === cwd || isInside(cwd, target)) return true;
+  // A file that does not exist yet resolves through its nearest existing folder.
+  const realPathOf = async (path: string): Promise<string> => {
+    const rest: string[] = [];
+    for (let current = path; ;) {
+      const real = await NodeFSP.realpath(current).catch(() => undefined);
+      if (real !== undefined) return NodePath.join(real, ...rest.reverse());
+      const parent = NodePath.dirname(current);
+      if (parent === current) return path;
+      rest.push(NodePath.basename(current));
+      current = parent;
+    }
+  };
+  const root = await realPathOf(cwd);
+  const real = await realPathOf(target);
+  return real === root || isInside(root, real);
+}
+
 // Pi's built-in edit/write normalize these forms before resolving against cwd.
 // Leave Windows shell aliases, device paths, and ambiguous names for confirmation.
 function resolveEditPath(input: string, cwd: string): string | undefined {
@@ -686,7 +706,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (env(AUTO_WORKTREE_ENV) === "1" && FILE_CHANGE_TOOLS.has(toolName)) {
       const target = typeof input === "object" && input !== null && "path" in input &&
         typeof input.path === "string" ? resolveEditPath(input.path, ctx.cwd) : undefined;
-      if (target === undefined || target === ctx.cwd || isInside(ctx.cwd, target)) {
+      if (target === undefined || await isCheckoutPath(ctx.cwd, target)) {
         const handoff = env(URL_ENV) !== undefined && env(TOKEN_ENV) !== undefined;
         return { block: true, reason: handoff ? AUTO_WORKTREE_REFUSAL : AUTO_WORKTREE_REFUSAL_WITHOUT_HANDOFF };
       }

@@ -660,14 +660,31 @@ describe("Pi tool discovery permissions", () => {
       event: { toolName: string; input: unknown },
       ctx: { cwd: string },
     ) => Promise<{ block: true; reason: string } | undefined>;
-    const ctx = { cwd: "/work/app" };
-    for (const path of ["/work/app/src/a.ts", "src/a.ts"]) {
-      const refused = await hook({ toolName: "edit", input: { path } }, ctx);
-      assert.equal(refused?.block, true);
-      assert.include(refused?.reason, "t3_worktree_handoff");
+    const base = await NodeFSP.realpath(
+      await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-pi-auto-")),
+    );
+    try {
+      const checkout = NodePath.join(base, "app");
+      await NodeFSP.mkdir(checkout);
+      // Another spelling of the checkout must not get around the gate. The type matters on Windows only.
+      const alias = NodePath.join(base, "alias");
+      await NodeFSP.symlink(checkout, alias, "junction");
+      const ctx = { cwd: checkout };
+      for (const path of [
+        NodePath.join(checkout, "src", "a.ts"),
+        "src/a.ts",
+        NodePath.join(alias, "src", "a.ts"),
+      ]) {
+        const refused = await hook({ toolName: "edit", input: { path } }, ctx);
+        assert.equal(refused?.block, true);
+        assert.include(refused?.reason, "t3_worktree_handoff");
+      }
+      const outside = NodePath.join(base, "notes.md");
+      assert.isUndefined(await hook({ toolName: "write", input: { path: outside } }, ctx));
+      assert.isUndefined(await hook({ toolName: "bash", input: { command: "ls" } }, ctx));
+    } finally {
+      await NodeFSP.rm(base, { recursive: true, force: true });
     }
-    assert.isUndefined(await hook({ toolName: "write", input: { path: "/tmp/notes.md" } }, ctx));
-    assert.isUndefined(await hook({ toolName: "bash", input: { command: "ls" } }, ctx));
   });
 
   it("gives long inputs that differ past the shown text different confirmation details", async () => {
