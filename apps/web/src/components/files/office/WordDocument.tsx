@@ -1,9 +1,10 @@
 /* oxlint-disable react/no-array-index-key -- Text spans retain their order within an immutable page. */
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
 import { useMessages, msg, plural, part } from "gt-react";
-import { useEffectEvent, Fragment, useEffect, useRef, useState } from "react";
+import { useEffectEvent, Fragment, useContext, useEffect, useRef, useState } from "react";
 
 import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSurfaceChrome";
+import { PreviewPositionKey } from "../previewPosition";
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { rasterize } from "./vector-pictures";
 import { createWorkerClient } from "./worker-rpc";
@@ -94,6 +95,7 @@ export default function WordDocument(props: {
   const readMessages = useEffectEvent(() => m);
   const { onError, bytes, onDetails } = props;
   const [opened, setOpened] = useState<Opened>();
+  const positionKey = useContext(PreviewPositionKey);
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
   const view = useRef<HTMLDivElement>(null);
   // The latest followed bookmark; one followed before layout reaches its page is retried once layout finishes,
@@ -220,6 +222,7 @@ export default function WordDocument(props: {
         paint={opened.paint}
         kind="page"
         scrollRef={scroll}
+        positionKey={positionKey}
         onError={onError}
         overlay={(index) => (
           <WordTextLayer

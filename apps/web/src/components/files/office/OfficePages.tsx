@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { createPositionMemory } from "../previewPosition";
 
 export type PageSize = {
   readonly width: number;
@@ -23,6 +24,9 @@ export type PaintPage = (
   signal: AbortSignal,
 ) => Promise<void>;
 
+/** The page at the top of the view and how far into it, in page units, by `PreviewPositionKey`. */
+const savedPositions = createPositionMemory<{ index: number; y: number }>();
+
 export function OfficePages(props: {
   pages: readonly PageSize[];
   paint: PaintPage;
@@ -32,6 +36,8 @@ export function OfficePages(props: {
   scrollRef?: RefObject<((index: number, y?: number) => void) | null>;
   onPageChange?: (index: number) => void;
   onError: (error: unknown) => void;
+  /** Remembers where the reader is, so the document reopens there. */
+  positionKey?: string | null;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const rows = useRef(new Map<number, HTMLDivElement>());
@@ -72,8 +78,10 @@ export function OfficePages(props: {
     if ((pendingScroll.current?.index ?? 0) >= props.pages.length)
       pendingScroll.current = undefined;
   }, [props.pages]);
+  const restoring = useRef(savedPositions.get(props.positionKey ?? null));
   const cancelPendingScroll = () => {
     pendingScroll.current = undefined;
+    restoring.current = undefined;
   };
   const scrollToRow = (row: HTMLDivElement, page: PageSize, y: number) => {
     const root = scroller.current;
@@ -83,6 +91,33 @@ export function OfficePages(props: {
       top: row.offsetTop + y * Math.min(1, Math.max(0, width - 48) / page.width) - 24,
     });
     if (root.scrollTop !== before) programmaticScrollTop.current = root.scrollTop;
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scroll a reopened document back to its saved page once that page is laid out, mounted and sized; a no-op once restored.
+  useLayoutEffect(() => {
+    const saved = restoring.current;
+    const row = saved && rows.current.get(saved.index);
+    const page = saved && props.pages[saved.index];
+    if (!saved || !row || !page || width === 0) return;
+    restoring.current = undefined;
+    scrollToRow(row, page, saved.y);
+  });
+  const savePosition = (root: HTMLDivElement) => {
+    if (props.positionKey == null || restoring.current) return;
+    let low = 0;
+    let high = Math.min(mounted, props.pages.length) - 1;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if ((rows.current.get(mid)?.offsetTop ?? Infinity) <= root.scrollTop + 24) low = mid;
+      else high = mid - 1;
+    }
+    const row = rows.current.get(low);
+    const page = props.pages[low];
+    if (!row || !page || row.offsetWidth === 0) return;
+    const scale = row.offsetWidth / page.width;
+    savedPositions.set(props.positionKey, {
+      index: low,
+      y: (root.scrollTop + 24 - row.offsetTop) / scale,
+    });
   };
   useImperativeHandle(
     props.scrollRef,
@@ -109,6 +144,7 @@ export function OfficePages(props: {
       onScroll={() => {
         const root = scroller.current;
         if (!root) return;
+        savePosition(root);
         const programmaticTop = programmaticScrollTop.current;
         if (programmaticTop !== undefined) {
           programmaticScrollTop.current = undefined;
