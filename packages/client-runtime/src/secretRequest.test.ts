@@ -16,7 +16,7 @@ import {
   secretRequestLink,
   secretRequestPrivacyNote,
   secretRequestReasonParts,
-  secretRequestSources,
+  configuredSecretSources,
 } from "./secretRequest.ts";
 
 describe("secretRequestDisplay", () => {
@@ -225,7 +225,7 @@ describe("secretRequestFailureMessage", () => {
   });
 });
 
-describe("secretRequestSources", () => {
+describe("configuredSecretSources", () => {
   const onePassword = SecretProviderId.make("1password");
   const providers = {
     [onePassword]: {
@@ -240,16 +240,15 @@ describe("secretRequestSources", () => {
     },
   };
 
-  it("offers configured providers only when the server accepts reference answers", () => {
-    expect(secretRequestSources({ secretRequestReferences: true }, providers)).toMatchObject([
+  it("offers configured providers supported by this build", () => {
+    expect(configuredSecretSources(providers)).toMatchObject([
       { id: onePassword, label: "1Password" },
     ]);
-    expect(secretRequestSources({}, providers)).toEqual([]);
-    expect(secretRequestSources({ secretRequestReferences: true }, {})).toEqual([]);
+    expect(configuredSecretSources({})).toEqual([]);
   });
 
   it("answers with a reference only in the provider's syntax", () => {
-    const [source] = secretRequestSources({ secretRequestReferences: true }, providers);
+    const [source] = configuredSecretSources(providers);
     if (source === undefined) throw new Error("expected a source");
     const item = {
       id: TurnItemId.make("item-1"),
