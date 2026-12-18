@@ -39,4 +39,19 @@ describe("scratchEnvironmentId", () => {
     expect(actions(local, "/local/scratch").scratchEnvironmentId(remote)).toBe(local);
     expect(actions(local, "/local/scratch").scratchEnvironmentId(null)).toBe(local);
   });
+
+  it("falls back to a connected environment when the draft's environment is offline", () => {
+    const environments = [
+      { ...scratchEnvironment(local, "/local/scratch"), connection: { phase: "reconnecting" } },
+      scratchEnvironment(remote, "/remote/scratch"),
+      scratchEnvironment(other, "/other/scratch"),
+    ] as never[];
+    const scratch = createScratchProjectActions({
+      environments: () => environments,
+      primaryEnvironmentId: () => null,
+      registry: AtomRegistry.make(),
+      handleNewThread: async () => null,
+    });
+    expect([remote, other]).toContain(scratch.scratchEnvironmentId(local));
+  });
 });
