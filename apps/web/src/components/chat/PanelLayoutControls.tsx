@@ -62,13 +62,14 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   const threadPanelToggle = (
     <Toggle
       className="relative shrink-0 [-webkit-app-region:no-drag]"
+      pressFeedback
       pressed={threadPanelOpen}
       onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
       aria-label={gt`Toggle thread details panel`}
       variant="ghost"
       size="sm"
     >
-      <PanelIcon panel="details" />
+      <PanelIcon panel="details" open={threadPanelOpen} />
     </Toggle>
   );
   const threadPanelControl = (
@@ -109,6 +110,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
         >
           <Toggle
             className="shrink-0 [-webkit-app-region:no-drag]"
+            pressFeedback
             pressed={terminalOpen}
             onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
             onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
@@ -118,7 +120,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             size="sm"
             disabled={!terminalAvailable}
           >
-            <PanelIcon panel="bottom" />
+            <PanelIcon panel="bottom" open={terminalOpen} />
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
@@ -136,6 +138,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
         >
           <Toggle
             className="shrink-0 [-webkit-app-region:no-drag]"
+            pressFeedback
             pressed={rightPanelOpen}
             onPointerDown={() => {
               // The press moves focus onto this button, so read where it was first.
@@ -158,7 +161,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             size="sm"
             disabled={!rightPanelAvailable}
           >
-            <PanelIcon panel="right" />
+            <PanelIcon panel="right" open={rightPanelOpen} />
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
@@ -187,6 +190,7 @@ export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl
       render={
         <Toggle
           className="shrink-0 [-webkit-app-region:no-drag]"
+          pressFeedback
           pressed={maximized}
           onPressedChange={onToggle}
           aria-label={label}

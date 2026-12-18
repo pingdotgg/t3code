@@ -467,7 +467,7 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
       variant="ghost"
       {...props}
     >
-      <PanelIcon panel={isOpen ? "left" : "collapsed"} />
+      <PanelIcon panel="left" open={isOpen} />
       <span className="sr-only">
         <T>Toggle Sidebar</T>
       </span>

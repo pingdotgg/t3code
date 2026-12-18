@@ -1,12 +1,14 @@
 const dividers = {
-  left: "M9 4.5v15",
-  collapsed: "M7 7.5v9",
-  right: "M15 4.5v15",
-  bottom: "M3.25 14.5h17.5",
-  details: "M7.5 8.5h9M7.5 12h9M7.5 15.5h5.5",
+  left: { closed: "M7 7.5v9", open: "M9 4.5v15" },
+  right: { closed: "M17 7.5v9", open: "M15 4.5v15" },
+  bottom: { closed: "M6.75 16.5h10.5", open: "M3.25 14.5h17.5" },
+  details: {
+    closed: "M9 9h6M9 12h6M9 15h3.5",
+    open: "M7.5 8.5h9M7.5 12h9M7.5 15.5h5.5",
+  },
 };
 
-export function PanelIcon({ panel }: { panel: keyof typeof dividers }) {
+export function PanelIcon({ panel, open }: { panel: keyof typeof dividers; open: boolean }) {
   return (
     <svg
       aria-hidden="true"
@@ -18,7 +20,10 @@ export function PanelIcon({ panel }: { panel: keyof typeof dividers }) {
       strokeLinecap="round"
     >
       <rect x="3" y="4.25" width="18" height="15.5" rx="3.75" />
-      <path d={dividers[panel]} />
+      <path
+        className="transition-[d] ease-out [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) motion-reduce:transition-none"
+        d={open ? dividers[panel].open : dividers[panel].closed}
+      />
     </svg>
   );
 }
