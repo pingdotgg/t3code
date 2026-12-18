@@ -53,21 +53,7 @@ export function useMcpSignInDialog(
   // A second thread may report the same failure while the browser is open.
   const [active, setActive] = useState<typeof options>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the desktop loopback listener if the dialog unmounts mid-sign-in
-  useEffect(
-    () => () => {
-      // A start() still in flight must not open a listener after unmount.
-      attempt.current += 1;
-      finishing.current = false;
-      const url = listeningUrl.current;
-      if (url === null) return;
-      listeningUrl.current = null;
-      void window.desktopBridge?.cancelMcpAuthCallback?.(url).catch(() => undefined);
-    },
-    [],
-  );
-
-  const stopListening = () => {
+  const cancelListener = () => {
     const url = listeningUrl.current;
     if (url === null) return;
     listeningUrl.current = null;
@@ -75,10 +61,24 @@ export function useMcpSignInDialog(
     void window.desktopBridge?.cancelMcpAuthCallback?.(url).catch(() => undefined);
   };
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the desktop loopback listener if the dialog unmounts mid-sign-in
+  useEffect(
+    () => () => {
+      // A start() still in flight must not open a listener after unmount.
+      attempt.current += 1;
+      finishing.current = false;
+      const url = listeningUrl.current;
+      listeningUrl.current = null;
+      if (url !== null)
+        void window.desktopBridge?.cancelMcpAuthCallback?.(url).catch(() => undefined);
+    },
+    [],
+  );
+
   const close = () => {
     attempt.current += 1;
     finishing.current = false;
-    stopListening();
+    cancelListener();
     setSignIn(null);
     setActive(null);
   };
@@ -95,28 +95,47 @@ export function useMcpSignInDialog(
     if (finishing.current) return;
     finishing.current = true;
     const completion = ++attempt.current;
-    stopListening();
+    cancelListener();
     setSignIn({ phase: "finishing", url });
-    let result: McpSignInStep<unknown>;
     try {
-      result = await flow.complete(receivedCallbackUrl);
-    } catch (error) {
+      const result = await flow.complete(receivedCallbackUrl);
+      if (completion !== attempt.current) return;
+      if (result.ok) done(flow.server);
+      else setSignIn({ phase: "failed", url: automatic ? null : url, message: result.message });
+    } finally {
       if (completion === attempt.current) finishing.current = false;
-      throw error;
     }
-    if (completion !== attempt.current) return;
-    finishing.current = false;
-    if (!result.ok) {
-      setSignIn({ phase: "failed", url: automatic ? null : url, message: result.message });
-    } else {
-      done(flow.server);
+  };
+  const listenForCallback = async (
+    flow: NonNullable<typeof options>,
+    authorizationUrl: string,
+    current: number,
+  ) => {
+    const receive = window.desktopBridge?.receiveMcpAuthCallback;
+    if (!receive || !parseMcpLoopbackAuthorizationRequest(authorizationUrl)) return;
+    listeningUrl.current = authorizationUrl;
+    setListening(true);
+    try {
+      const outcome = await receive(authorizationUrl);
+      if (current === attempt.current && listeningUrl.current === authorizationUrl) {
+        listeningUrl.current = null;
+        setListening(false);
+        if (outcome.status === "received") {
+          void completeAttempt(flow, authorizationUrl, outcome.callbackUrl, true);
+        }
+      }
+    } catch {
+      if (current === attempt.current && listeningUrl.current === authorizationUrl) {
+        listeningUrl.current = null;
+        setListening(false);
+      }
     }
   };
   const begin = async () => {
     const flow = active ?? options;
     if (!flow) return;
     finishing.current = false;
-    stopListening();
+    cancelListener();
     const current = ++attempt.current;
     setActive(flow);
     setSignIn({ phase: "starting" });
@@ -128,39 +147,14 @@ export function useMcpSignInDialog(
     } else if (result.value === null) {
       done(flow.server);
     } else {
-      const authorizationUrl = result.value;
-      setSignIn({ phase: "ready", url: authorizationUrl });
-      const receive = window.desktopBridge?.receiveMcpAuthCallback;
-      if (receive && parseMcpLoopbackAuthorizationRequest(authorizationUrl) !== undefined) {
-        listeningUrl.current = authorizationUrl;
-        setListening(true);
-        void receive(authorizationUrl)
-          .then((outcome) => {
-            if (current !== attempt.current || listeningUrl.current !== authorizationUrl) return;
-            listeningUrl.current = null;
-            setListening(false);
-            if (outcome.status === "received") {
-              void completeAttempt(flow, authorizationUrl, outcome.callbackUrl, true);
-            }
-          })
-          .catch(() => {
-            if (current !== attempt.current || listeningUrl.current !== authorizationUrl) return;
-            listeningUrl.current = null;
-            setListening(false);
-          });
-      }
+      setSignIn({ phase: "ready", url: result.value });
+      void listenForCallback(flow, result.value, current);
     }
   };
   const finish = async (url: string) => {
-    if (
-      !active ||
-      finishing.current ||
-      signIn?.phase === "finishing" ||
-      callbackUrl.trim().length === 0
-    ) {
-      return;
-    }
-    await completeAttempt(active, url, callbackUrl.trim(), false);
+    const trimmed = callbackUrl.trim();
+    if (!active || finishing.current || signIn?.phase === "finishing" || !trimmed) return;
+    await completeAttempt(active, url, trimmed, false);
   };
   const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;
 

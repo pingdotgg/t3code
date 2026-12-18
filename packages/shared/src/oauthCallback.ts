@@ -1,12 +1,17 @@
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+type LoopbackHost = "127.0.0.1" | "localhost" | "[::1]";
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set<LoopbackHost>([
+  "127.0.0.1",
+  "localhost",
+  "[::1]",
+]);
+const isLoopbackHost = (host: string): host is LoopbackHost => LOOPBACK_HOSTS.has(host);
 const MAX_OAUTH_URL_LENGTH = 16_384;
 const MAX_OAUTH_STATE_LENGTH = 2_048;
 
 export interface McpLoopbackAuthorizationRequest {
-  readonly authorizationUrl: string;
   readonly redirectUri: string;
   readonly host: string;
-  readonly hostname: "127.0.0.1" | "localhost" | "[::1]";
+  readonly hostname: LoopbackHost;
   readonly port: number;
   readonly state: string;
 }
@@ -18,11 +23,11 @@ export interface McpLoopbackAuthorizationRequest {
 export function parseMcpLoopbackAuthorizationRequest(
   value: string,
 ): McpLoopbackAuthorizationRequest | undefined {
-  if (value.length > MAX_OAUTH_URL_LENGTH || !URL.canParse(value)) return undefined;
-  const url = new URL(value);
+  if (value.length > MAX_OAUTH_URL_LENGTH) return undefined;
+  const url = URL.parse(value);
   if (
-    (url.protocol !== "https:" &&
-      !(url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname))) ||
+    !url ||
+    (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackHost(url.hostname))) ||
     url.username ||
     url.password
   ) {
@@ -32,24 +37,22 @@ export function parseMcpLoopbackAuthorizationRequest(
     const values = url.searchParams.getAll(key);
     return values.length === 1 && values[0] ? values[0] : undefined;
   };
-  if (single("response_type") !== "code") return undefined;
   const state = single("state");
   const redirectUri = single("redirect_uri");
   if (
-    state === undefined ||
+    single("response_type") !== "code" ||
+    !state ||
     state.length > MAX_OAUTH_STATE_LENGTH ||
-    redirectUri === undefined ||
-    redirectUri.length > MAX_OAUTH_URL_LENGTH ||
-    !URL.canParse(redirectUri)
+    !redirectUri ||
+    redirectUri.length > MAX_OAUTH_URL_LENGTH
   ) {
     return undefined;
   }
-  const redirect = new URL(redirectUri);
+  const redirect = URL.parse(redirectUri);
   if (
+    !redirect ||
     redirect.protocol !== "http:" ||
-    (redirect.hostname !== "127.0.0.1" &&
-      redirect.hostname !== "localhost" &&
-      redirect.hostname !== "[::1]") ||
+    !isLoopbackHost(redirect.hostname) ||
     redirect.username ||
     redirect.password ||
     redirect.search ||
@@ -61,7 +64,6 @@ export function parseMcpLoopbackAuthorizationRequest(
   const port = Number(redirect.port);
   if (port < 1024 || port > 65_535) return undefined;
   return {
-    authorizationUrl: url.toString(),
     redirectUri: redirect.toString(),
     host: redirect.host,
     hostname: redirect.hostname,
