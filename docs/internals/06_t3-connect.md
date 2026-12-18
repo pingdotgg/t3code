@@ -39,8 +39,10 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   keys they cannot verify, not the later manifest that drops their keys. Publish a successor well
   before signing with it; an environment that sees no traffic in between learns of it from the
   first token with the new `kid`. Discovery is rate limited because unknown `kid`s arrive on public
-  routes, bounded in size, and times out inside the relay's webhook and mint budgets. When it
-  fails, a webhook gets a retryable 503 so the relay redelivers it with its delivery id intact.
+  routes, bounded in size, and times out inside the relay's webhook and mint budgets. A token
+  naming a key discovery has not produced is "not yet", never "forged": webhooks get a retryable
+  503 so the relay redelivers with the delivery id intact, and health and mint requests get a 500
+  instead of a 401.
 - **A stolen mint key forges tokens until environments retire it.** Its holder can sign tokens and
   manifests, but environments fetch manifests only from the relay URL. Publishing a manifest that
   drops the stolen key, signed by it, and switching signing to the successor retires it on each

@@ -9,6 +9,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CloudMintKeys from "../cloud/CloudMintKeys.ts";
@@ -32,6 +35,7 @@ export type RelayDelivery =
   | { readonly _tag: "Unavailable" };
 
 const direct = { _tag: "Direct" } as const;
+const isMintKeyMissing = Schema.is(EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError);
 
 export class RelayDeliveryProof extends Context.Service<
   RelayDeliveryProof,
@@ -82,7 +86,10 @@ const make = Effect.gen(function* () {
       }
       return { _tag: "Relay", deliveryId, receivedAt } as const;
     },
-    Effect.orElseSucceed((): RelayDelivery => direct),
+    // Unlinked hosts take the webhook directly; any other failure means "cannot tell yet".
+    Effect.catch((error): Effect.Effect<RelayDelivery> =>
+      Effect.succeed(isMintKeyMissing(error) ? direct : { _tag: "Unavailable" }),
+    ),
   );
   return RelayDeliveryProof.of({ verify });
 });

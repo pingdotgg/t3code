@@ -443,6 +443,8 @@ export const layerMetadataApi = HttpApiBuilder.group(
       .handle(
         "cloudMintKeys",
         Effect.fn("relay.api.cloudMintKeys")(function* () {
+          // A cached list could hide a successor or a retirement past a signing cutover.
+          yield* appendRelayCredentialResponseHeaders;
           return { manifests: yield* cloudMint.manifests };
         }),
       )

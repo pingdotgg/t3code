@@ -215,14 +215,18 @@ const ED25519_KEY_ALGORITHMS: ReadonlySet<string> = new Set(["EdDSA", "Ed25519"]
 export const importRelayMintKey = Effect.fn("relayJwt.importMintKey")(function* (
   key: RelayMintKey,
 ): Effect.fn.Return<Option.Option<Jwk.PublicKey>, RelayJwtError, Digest.Digest> {
-  if (!ED25519_KEY_ALGORITHMS.has(key.alg)) return Option.none();
   const fail = (cause: unknown) =>
     new RelayJwtError({ operation: "verify", typ: RELAY_KEY_MANIFEST_TYP, cause });
-  const jwk = yield* decodePublicJwk(key.jwk).pipe(Effect.mapError(fail));
+  // Checked for every algorithm, so a key this build cannot use still cannot contradict its listing.
+  const { kid: jwkKid, alg: jwkAlg, ...material } = key.jwk;
+  if (jwkKid !== undefined && jwkKid !== key.kid) return yield* fail("jwk kid disagrees");
+  if (jwkAlg !== undefined && jwkAlg !== key.alg) return yield* fail("jwk alg disagrees");
+  if (!ED25519_KEY_ALGORITHMS.has(key.alg)) return Option.none();
+  // The JWK's own `alg` is dropped: Ed25519 listings may name `Ed25519`, but tokens use `EdDSA`.
+  const jwk = yield* decodePublicJwk(material).pipe(Effect.mapError(fail));
   const imported = yield* Jwk.importPublic(jwk, "EdDSA").pipe(Effect.mapError(fail));
   const kid = yield* Jwk.thumbprint(imported).pipe(Effect.mapError(fail));
   if (kid !== key.kid) return yield* fail("kid is not the key's thumbprint");
-  if (jwk.kid !== undefined && jwk.kid !== key.kid) return yield* fail("jwk kid disagrees");
   return Option.some(imported);
 });
 

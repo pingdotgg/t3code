@@ -73,6 +73,7 @@ interface KeySet {
 }
 
 interface RefreshState {
+  readonly epoch: number;
   readonly root: string | undefined;
   readonly generation: number;
   readonly nextAttemptAt: number;
@@ -81,7 +82,12 @@ interface RefreshState {
   readonly inFlight: boolean;
 }
 
-const initialRefreshState = (root: string | undefined, generation: number): RefreshState => ({
+const initialRefreshState = (
+  epoch: number,
+  root: string | undefined,
+  generation: number,
+): RefreshState => ({
+  epoch,
   root,
   generation,
   nextAttemptAt: 0,
@@ -90,7 +96,10 @@ const initialRefreshState = (root: string | undefined, generation: number): Refr
   inFlight: false,
 });
 
-/** `Unavailable`: the token names a key this environment cannot check right now; retry later. */
+/**
+ * `Unavailable`: the token names a key this environment does not know, or its key store cannot be
+ * read, so the answer is "not yet" rather than "forged"; the caller should retry later.
+ */
 export type RelayProof<A> =
   | { readonly _tag: "Verified"; readonly claims: A }
   | { readonly _tag: "Rejected" }
@@ -125,6 +134,11 @@ export class CloudMintKeys extends Context.Service<
         readonly maxTokenAge?: Duration.Input;
       },
     ) => Effect.Effect<RelayProof<A>, EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError>;
+    /**
+     * Runs a write of the pinned key or the followed manifest. Discovery that started before it
+     * never persists afterwards, so a relink cannot be undone by an in-flight refresh.
+     */
+    readonly replaceLink: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }
 >()("t3/cloud/CloudMintKeys") {}
 
@@ -137,8 +151,11 @@ const make = Effect.gen(function* () {
   const signature = yield* Signature.Signature;
   const digest = yield* Digest.Digest;
   const scope = yield* Effect.scope;
-  const refreshState = yield* Ref.make(initialRefreshState(undefined, 0));
+  const refreshState = yield* Ref.make(initialRefreshState(0, undefined, 0));
   const refreshLock = yield* Semaphore.make(1);
+  // Link writes and manifest persistence; the epoch counts link writes started in this process.
+  const linkLock = yield* Semaphore.make(1);
+  const linkEpoch = yield* Ref.make(0);
   // Parsed keys by their listing; a handful of entries, rebuilt only when the key set changes.
   const imported = new Map<string, Option.Option<Jwk.PublicKey>>();
   const pinnedKeys = new Map<string, RelayMintKey>();
@@ -155,10 +172,13 @@ const make = Effect.gen(function* () {
     return key;
   });
 
+  interface Snapshot {
+    readonly pinned: string;
+    readonly stored: Option.Option<string>;
+    readonly set: KeySet;
+  }
   // The resolved set for the last secrets read, so steady-state verification parses nothing.
-  let resolved:
-    | { readonly pinned: string; readonly stored: Option.Option<string>; readonly set: KeySet }
-    | undefined;
+  let resolved: Snapshot | undefined;
 
   const resolveKeys = Effect.fn("CloudMintKeys.resolveKeys")(function* (
     pinnedPem: string,
@@ -174,7 +194,7 @@ const make = Effect.gen(function* () {
     return { root: pinnedPem, generation: 0, keys: Option.toArray(key) } satisfies KeySet;
   });
 
-  const currentKeys = Effect.gen(function* () {
+  const readSnapshot = Effect.gen(function* () {
     // Manifest first, then pin: linking writes the new pin before clearing the manifest, and
     // unlinking removes the pin first, so this order never pairs an old pin with no manifest.
     const storedText = yield* readSecret(CLOUD_MINT_KEY_MANIFEST);
@@ -187,12 +207,13 @@ const make = Effect.gen(function* () {
       resolved.pinned === pinned.value &&
       Option.getOrUndefined(resolved.stored) === Option.getOrUndefined(storedText)
     ) {
-      return resolved.set;
+      return resolved;
     }
     const set = yield* resolveKeys(pinned.value, storedText);
-    resolved = { pinned: pinned.value, stored: storedText, set };
-    return set;
+    resolved = { pinned: pinned.value, stored: storedText, set } satisfies Snapshot;
+    return resolved;
   });
+  const currentKeys = Effect.map(readSnapshot, (snapshot) => snapshot.set);
 
   // Usable keys by `kid`; keys of algorithms this build does not implement are skipped.
   const usableBySet = new WeakMap<KeySet, ReadonlyMap<string, Jwk.PublicKey>>();
@@ -255,16 +276,34 @@ const make = Effect.gen(function* () {
     return decoded.manifests.filter((entry): entry is string => typeof entry === "string");
   });
 
-  const persist = Effect.fn("CloudMintKeys.persist")(function* (start: KeySet, reached: KeySet) {
-    if (reached.generation <= start.generation) return;
-    // Never move backwards, and never attach this chain to a key pinned by a relink meanwhile.
-    const current = yield* currentKeys;
-    if (current.root !== reached.root || current.generation >= reached.generation) return;
-    yield* secrets.set(
-      CLOUD_MINT_KEY_MANIFEST,
-      textEncoder.encode(yield* encodeStoredManifest(reached)),
+  // Writes only over the exact state discovery started from: a link write in this process bumps
+  // the epoch, and one from another process changes the stored pin or manifest.
+  const persist = Effect.fn("CloudMintKeys.persist")(function* (
+    epoch: number,
+    start: Snapshot,
+    reached: KeySet,
+  ) {
+    if (reached.generation <= start.set.generation) return;
+    yield* linkLock.withPermits(1)(
+      Effect.gen(function* () {
+        if ((yield* Ref.get(linkEpoch)) !== epoch) return;
+        const current = yield* readSnapshot;
+        if (
+          current.pinned !== start.pinned ||
+          Option.getOrUndefined(current.stored) !== Option.getOrUndefined(start.stored)
+        ) {
+          return;
+        }
+        yield* secrets.set(
+          CLOUD_MINT_KEY_MANIFEST,
+          textEncoder.encode(yield* encodeStoredManifest(reached)),
+        );
+      }),
     );
   });
+
+  const replaceLink: CloudMintKeys["Service"]["replaceLink"] = (effect) =>
+    linkLock.withPermits(1)(effect.pipe(Effect.ensuring(Ref.update(linkEpoch, (n) => n + 1))));
 
   // A manifest whose implemented-algorithm keys do not import would leave nothing to verify with.
   const allSupportedKeysValid = Effect.fn("CloudMintKeys.allSupportedKeysValid")(function* (
@@ -285,12 +324,16 @@ const make = Effect.gen(function* () {
     refreshLock.withPermits(1)(
       Effect.gen(function* () {
         const now = (yield* DateTime.now).epochMilliseconds;
-        const start = yield* currentKeys;
+        const epoch = yield* Ref.get(linkEpoch);
+        const snapshot = yield* readSnapshot;
+        const start = snapshot.set;
         // A relink, even to the same key, starts discovery afresh.
         const state = yield* Ref.updateAndGet(refreshState, (current) =>
-          current.root === start.root && current.generation <= start.generation
+          current.epoch === epoch &&
+          current.root === start.root &&
+          current.generation <= start.generation
             ? { ...current, generation: start.generation }
-            : initialRefreshState(start.root, start.generation),
+            : initialRefreshState(epoch, start.root, start.generation),
         );
         if (now < state.nextAttemptAt) return;
         const relayUrl = yield* readSecret(RELAY_URL_SECRET);
@@ -320,7 +363,7 @@ const make = Effect.gen(function* () {
         const persisted =
           outcome._tag === "Failure"
             ? outcome
-            : yield* persist(start, outcome.success).pipe(Effect.result);
+            : yield* persist(epoch, snapshot, outcome.success).pipe(Effect.result);
         if (persisted._tag === "Failure") {
           yield* Effect.logWarning("Cloud mint key discovery failed", persisted.failure);
           // Back off from when the attempt ended, or a slow failure would retry at once.
@@ -349,6 +392,7 @@ const make = Effect.gen(function* () {
     const now = (yield* DateTime.now).epochMilliseconds;
     const start = yield* Ref.modify(refreshState, (current) =>
       current.inFlight ||
+      now < current.nextAttemptAt ||
       (current.lastSuccessAt !== undefined && now - current.lastSuccessAt <= PROACTIVE_REFRESH_MS)
         ? [false, current]
         : [true, { ...current, inFlight: true }],
@@ -392,11 +436,9 @@ const make = Effect.gen(function* () {
         found = yield* lookup;
       }
       if (found.storeFailed) return unavailable;
-      if (Option.isNone(found.key)) {
-        // Unknown while discovery is failing means "cannot tell yet", not "forged".
-        const { failures } = yield* Ref.get(refreshState);
-        return kid.value !== undefined && failures > 0 ? unavailable : rejected;
-      }
+      // A named key that discovery has not produced (failing, throttled, or not yet published) is
+      // "cannot tell yet", so callers hold relay work rather than drop it as forged.
+      if (Option.isNone(found.key)) return kid.value === undefined ? rejected : unavailable;
       const claims = yield* verifyRelayJwt(schema, { ...input, publicKey: found.key.value }).pipe(
         Effect.provideService(Signature.Signature, signature),
         Effect.option,
@@ -407,7 +449,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return CloudMintKeys.of({ verify });
+  return CloudMintKeys.of({ verify, replaceLink });
 });
 
 export const layer = Layer.effect(CloudMintKeys, make);

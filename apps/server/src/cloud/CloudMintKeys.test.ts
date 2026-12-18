@@ -10,11 +10,13 @@ import {
   signRelayKeyManifest,
 } from "@t3tools/shared/relayJwt";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as Fiber from "effect/Fiber";
+import { HttpClient, HttpClientResponse, UrlParams } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -49,7 +51,14 @@ const crypto = Layer.mergeAll(Signature.layerWebCrypto, Digest.layerWebCrypto).p
 
 const makeHost = () => {
   const stored = new Map<string, Uint8Array>();
-  const relay = { status: 200, manifests: [] as Array<string>, fetches: 0 };
+  const relay = {
+    status: 200,
+    manifests: [] as Array<string>,
+    fetches: 0,
+    after: undefined as string | undefined,
+    // When set, a fetch waits for it, so a test can act while discovery is in flight.
+    gate: undefined as Deferred.Deferred<void> | undefined,
+  };
   const store = { failManifestReads: false, failManifestWrites: false };
   const secrets = ServerSecretStore.ServerSecretStore.of({
     get: (name) =>
@@ -69,9 +78,11 @@ const makeHost = () => {
     remove: (name) => Effect.sync(() => void stored.delete(name)),
   });
   const http = HttpClient.make((request) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
       relay.fetches += 1;
       expect(request.url).toBe(`${ISSUER}${RELAY_CLOUD_MINT_KEYS_PATH}`);
+      relay.after = Option.getOrUndefined(UrlParams.getFirst(request.urlParams, "after"));
+      if (relay.gate !== undefined) yield* Deferred.await(relay.gate);
       return HttpClientResponse.fromWeb(
         request,
         Response.json({ manifests: relay.manifests }, { status: relay.status }),
@@ -92,10 +103,10 @@ const makeHost = () => {
     ]);
   const corruptManifest = () =>
     secrets.set(CLOUD_MINT_KEY_MANIFEST, new TextEncoder().encode("not a manifest"));
-  return { relay, store, layer, pin, corruptManifest, stored };
+  return { relay, store, layer, pin, corruptManifest, stored, secrets };
 };
 
-const accepts = (privateKey: string, kid: string | undefined) =>
+const proof = (privateKey: string, kid: string | undefined) =>
   Effect.gen(function* () {
     const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
     const token = yield* signRelayJwt({
@@ -111,8 +122,10 @@ const accepts = (privateKey: string, kid: string | undefined) =>
       issuer: ISSUER,
       audience: AUDIENCE,
     });
-    return verified._tag === "Verified";
+    return verified._tag;
   });
+const accepts = (privateKey: string, kid: string | undefined) =>
+  Effect.map(proof(privateKey, kid), (tag) => tag === "Verified");
 
 const manifest = (
   signer: { readonly privateKey: string },
@@ -157,9 +170,10 @@ describe("CloudMintKeys", () => {
         yield* TestClock.adjust("1 minute");
         expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
         expect(host.relay.fetches).toBe(2);
-        // A and the pinned key's id-less tokens are retired along with its authority.
-        expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
-        expect(yield* accepts(a.privateKey, undefined)).toBe(false);
+        // A and the pinned key's id-less tokens are retired along with its authority. A named key
+        // the host does not know is "not yet" rather than forged, so relay work is held.
+        expect(yield* proof(a.privateKey, keyA.kid)).toBe("Unavailable");
+        expect(yield* proof(a.privateKey, undefined)).toBe("Rejected");
       }).pipe(Effect.provide(host.layer()));
 
       // After a restart the followed generation still holds: B verifies from storage and A stays
@@ -217,6 +231,7 @@ describe("CloudMintKeys", () => {
           // That verification refreshes in the background, without waiting for an unknown kid.
           yield* settle(() => host.stored.get(CLOUD_MINT_KEY_MANIFEST) !== followed);
           expect(host.relay.fetches).toBe(fetchesBefore + 1);
+          expect(host.relay.after).toBe("1");
           expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
         }).pipe(Effect.provide(host.layer()));
       }).pipe(Effect.provide(crypto));
@@ -265,6 +280,45 @@ describe("CloudMintKeys", () => {
       yield* TestClock.adjust("4 seconds");
       expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
       expect(host.relay.fetches).toBe(5);
+    }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
+  });
+
+  it.effect("a relink during discovery is never undone by it", () => {
+    const host = makeHost();
+    const a = keyPair();
+    const b = keyPair();
+    const c = keyPair();
+    return Effect.gen(function* () {
+      const keyA = yield* a.listed;
+      const listedB = yield* b.listed;
+      const keyC = yield* c.listed;
+      // B is listed under the fully specified algorithm name, in the listing and the JWK.
+      const keyB = { ...listedB, alg: "Ed25519", jwk: { ...listedB.jwk, alg: "Ed25519" } };
+      const keys = yield* CloudMintKeys.CloudMintKeys;
+      yield* host.pin(a.publicKey);
+      host.relay.manifests = [yield* manifest(a, keyA.kid, 1, [keyA, keyB])];
+      expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+
+      // Generation 2 trusts C; while that fetch is in flight, the same key A is linked again.
+      yield* TestClock.adjust("1 minute");
+      host.relay.manifests = [
+        ...host.relay.manifests,
+        yield* manifest(b, keyB.kid, 2, [keyB, keyC]),
+      ];
+      const gate = yield* Deferred.make<void>();
+      host.relay.gate = gate;
+      const fetchesBefore = host.relay.fetches;
+      const pending = yield* Effect.forkChild(proof(c.privateKey, keyC.kid));
+      yield* settle(() => host.relay.fetches === fetchesBefore + 1);
+      yield* keys.replaceLink(
+        host.pin(a.publicKey).pipe(Effect.andThen(host.secrets.remove(CLOUD_MINT_KEY_MANIFEST))),
+      );
+      host.relay.gate = undefined;
+      yield* Deferred.succeed(gate, undefined);
+      expect(yield* Fiber.join(pending)).not.toBe("Verified");
+
+      expect(host.stored.has(CLOUD_MINT_KEY_MANIFEST)).toBe(false);
+      expect(yield* accepts(a.privateKey, keyA.kid)).toBe(true);
     }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
   });
 });
