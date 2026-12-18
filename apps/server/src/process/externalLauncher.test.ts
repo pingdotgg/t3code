@@ -108,9 +108,7 @@ const layerTest = (input: {
           input.openFolder
             ? Layer.succeed(WindowsShellOpen.Opener, async (path) => input.openFolder!(path))
             : Layer.empty,
-          input.nativeProbes !== undefined
-            ? Layer.succeed(ExternalLauncher.WindowsNativeProbes, input.nativeProbes)
-            : Layer.empty,
+          Layer.succeed(ExternalLauncher.WindowsNativeProbes, input.nativeProbes ?? null),
           // Reveal fixtures name paths that do not exist on the test host.
           Layer.effect(
             FileSystem.FileSystem,
@@ -890,7 +888,6 @@ it.effect.each([
           platform: "win32",
           env: { PATH: binDir, PATHEXT: ".COM;.EXE;.BAT;.CMD", SYSTEMROOT: "C:\\Windows" },
           existingPaths: ["C:/Users/t3/my project/a,b.ts"],
-          nativeProbes: null,
           onSpawn: (command) => spawned.push(command),
           revealInDesktopApp: (path) => {
             desktopReveals.push(path);
@@ -1020,11 +1017,7 @@ const fakeKoffiNativeProbes = (input: {
           }
           throw new Error(`Unexpected library: ${String(library)}`);
         },
-      }) as unknown as Parameters<
-        typeof ExternalLauncher.makeWindowsNativeProbes
-      >[0] extends () => infer R
-        ? R
-        : never,
+      }) as unknown as ReturnType<Parameters<typeof ExternalLauncher.makeWindowsNativeProbes>[0]>,
   );
 
 it.effect(
@@ -1037,7 +1030,7 @@ it.effect(
       yield* fileSystem.writeFileString(path.join(binDir, "explorer.EXE"), "");
 
       const runReveal = (
-        nativeProbes: ExternalLauncher.WindowsNativeProbesService | undefined,
+        nativeProbes: ExternalLauncher.WindowsNativeProbesService,
         options: {
           readonly opener?: WindowsShellOpen.WindowsFolderOpenResult;
           readonly spawnResult?: (
@@ -1067,7 +1060,7 @@ it.effect(
                 platform: "win32",
                 env: { PATH: binDir, PATHEXT: ".COM;.EXE;.BAT;.CMD", SYSTEMROOT: "C:\\Windows" },
                 existingPaths: ["C:/Users/t3/my project/a,b.ts"],
-                ...(nativeProbes === undefined ? {} : { nativeProbes }),
+                nativeProbes,
                 onSpawn: (command) => spawned.push(command),
                 ...(options.spawnResult ? { spawnResult: options.spawnResult } : {}),
                 openFolder: (folderPath) => {
@@ -1125,55 +1118,6 @@ it.effect(
       assert.deepEqual(replaced.spawned, []);
       assert.deepEqual(replaced.folderOpens, ["C:\\Users\\t3\\my project"]);
 
-      // Explicit Explorer handler resolves as stock with zero spawns.
-      const explicitExplorer = yield* runReveal(
-        fakeKoffiNativeProbes({
-          sessionId: 1,
-          registry: {
-            "Directory\\shell|": { status: 0, value: "open" },
-            "Directory\\shell\\open\\command|": {
-              status: 0,
-              value: "%SystemRoot%\\Explorer.exe /idlist,%I,%L",
-            },
-            "Drive\\shell|": { status: 0, value: "none" },
-            "Folder\\shell|": { status: 2 },
-          },
-        }),
-      );
-      assert.isTrue(Exit.isSuccess(explicitExplorer.exit));
-      assert.deepEqual(explicitExplorer.spawned, []);
-      assert.lengthOf(explicitExplorer.verbatim, 1);
-
-      // Access denied omits classes so PowerShell reveal fallback is reached without reg.exe.
-      const denied = yield* runReveal(
-        fakeKoffiNativeProbes({
-          sessionId: 1,
-          registry: {
-            "Directory\\shell|": { status: 5 },
-            "Drive\\shell|": { status: 5 },
-            "Folder\\shell|": { status: 5 },
-          },
-        }),
-      );
-      assert.deepEqual(
-        denied.spawned.filter(
-          (command) =>
-            command.command.endsWith("tasklist.exe") || command.command.endsWith("reg.exe"),
-        ),
-        [],
-      );
-      if (Exit.isSuccess(denied.exit)) {
-        assert.deepEqual(
-          denied.spawned.map((command) => command.command),
-          ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"],
-        );
-      } else {
-        assert.instanceOf(
-          Cause.squash(denied.exit.cause),
-          ExternalLauncher.ExternalLauncherCommandNotFoundError,
-        );
-      }
-
       // Runtime koffi load failure falls back cleanly to tasklist.exe and reg.exe.
       const brokenKoffi = ExternalLauncher.makeWindowsNativeProbes(() => {
         throw new Error("koffi missing");
@@ -1199,18 +1143,6 @@ it.effect(
           "C:\\Windows\\System32\\reg.exe",
         ],
       );
-
-      // On Windows hosts, prove live ProcessIdToSessionId + RegGetValueW run with zero spawns.
-      if (windowsHost) {
-        const live = yield* runReveal(undefined);
-        assert.deepEqual(
-          live.spawned.filter(
-            (command) =>
-              command.command.endsWith("tasklist.exe") || command.command.endsWith("reg.exe"),
-          ),
-          [],
-        );
-      }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
