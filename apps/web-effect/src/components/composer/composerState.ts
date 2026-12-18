@@ -735,7 +735,8 @@ export const ComposerModel = Schema.Struct({
   limitRecovery: Schema.NullOr(LimitRecoveryNotice),
   /** Recovery deadlines (ISO) that have passed, so the banner reads "Reset" / "Resume now". */
   passedRecoveryDeadlines: Schema.Array(Schema.String),
-  recoveryPending: Schema.Boolean,
+  /** The recovery action awaiting the server, so only its button reads Saving. */
+  recoveryPending: Schema.NullOr(Schema.Literals(["resume", "snooze"])),
   providerStatus: Schema.NullOr(ProviderStatusNotice),
   providerRefreshing: Schema.Boolean,
   projectClone: Schema.NullOr(ProjectCloneNotice),

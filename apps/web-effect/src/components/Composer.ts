@@ -8324,7 +8324,7 @@ export const ComposerNoDeps = ComposerDef.make({
       disconnectOfferedFor: null,
       limitRecovery: null,
       passedRecoveryDeadlines: [],
-      recoveryPending: false,
+      recoveryPending: null,
       providerStatus: null,
       providerRefreshing: false,
       projectClone: null,
@@ -10568,7 +10568,7 @@ export const ComposerNoDeps = ComposerDef.make({
           }),
         );
       }
-      return $.evolve({ recoveryPending: true }).run(
+      return $.evolve({ recoveryPending: action }).run(
         UpdateLimitRecovery.make({
           threadId,
           action,
@@ -10580,10 +10580,10 @@ export const ComposerNoDeps = ComposerDef.make({
         }),
       );
     },
-    CompletedRecoveryAction: ($) => $.evolve({ recoveryPending: false }),
+    CompletedRecoveryAction: ($) => $.evolve({ recoveryPending: null }),
     FailedRecoveryAction: ($, { action, message }) => {
       const m = messagesFor($.reads.i18n.locale);
-      return $.evolve({ recoveryPending: false }).send(
+      return $.evolve({ recoveryPending: null }).send(
         Toast.Owner,
         Toast.add({
           id: "composer-limit-recovery",

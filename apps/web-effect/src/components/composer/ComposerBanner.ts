@@ -494,7 +494,8 @@ const limitRecoveryItem = (
           ? m(msg`Reset ${{ time }}`)
           : m(msg`Resets ${{ time }}`)
       : m(msg("Reset time unavailable; retry manually"));
-  const pending = model.recoveryPending;
+  const pendingAction = model.recoveryPending;
+  const pending = pendingAction !== null;
   const actions = view.canSchedule
     ? [
         InlineButton(h, {
@@ -502,7 +503,7 @@ const limitRecoveryItem = (
           disabled: pending,
           onPress: ComposerMessage.PressedRecoveryAction({ action: "resume" }),
         }).children(
-          pending
+          pendingAction === "resume"
             ? m(msg("Saving..."))
             : view.scheduled
               ? m(msg("Cancel auto-resume"))
@@ -515,7 +516,7 @@ const limitRecoveryItem = (
           disabled: pending || (!view.snoozed && view.resetPassed),
           onPress: ComposerMessage.PressedRecoveryAction({ action: "snooze" }),
         }).children(
-          pending
+          pendingAction === "snooze"
             ? m(msg("Saving..."))
             : view.snoozed
               ? m(msg("Wake now"))
