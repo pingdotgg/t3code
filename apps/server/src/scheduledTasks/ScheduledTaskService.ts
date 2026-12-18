@@ -2117,39 +2117,6 @@ export const layer = Layer.effect(
           : input.schedule.type === "once"
             ? { type: "once", runAt: iso(DateTime.makeUnsafe(input.schedule.runAt)) }
             : input.schedule;
-      let webhook;
-      if (input.schedule.type === "webhook") {
-        const existing = existingTask === null ? null : yield* findWebhookCredentials(id);
-        const token = existing?.token ?? (yield* newWebhookToken);
-        const signature = input.schedule.type === "webhook" ? input.schedule.signature : null;
-        // A secretRef is a value the user entered for an agent; this
-        // save consumes it, so it cannot be used again. A replay of a
-        // save that already used it keeps the secret that save stored.
-        const replay = input.commandId !== undefined && existing?.secret != null;
-        const fromRef =
-          signature?.secretRef === undefined
-            ? undefined
-            : yield* secretRequests
-                .consume({ ref: signature.secretRef, projectId: input.projectId })
-                .pipe(
-                  Effect.catch((error) =>
-                    replay ? Effect.void : Effect.fail(taskError(error.message, { taskId: id })),
-                  ),
-                );
-        // A ref, when given, is the only source: a plain secret sent
-        // alongside it must not replace what a replayed save stored.
-        const provided = signature?.secretRef === undefined ? signature?.secret : fromRef;
-        const secret = signature == null ? null : (provided ?? existing?.secret ?? null);
-        const secretChanged = signature == null || provided !== undefined || existing === null;
-        if (signature != null && secret === null) {
-          return yield* taskError("A webhook signature check needs a signing secret.", {
-            taskId: id,
-          });
-        }
-        webhook = { token, secret, secretChanged };
-      } else {
-        webhook = { token: null, secret: null, secretChanged: true };
-      }
       const workspaceStrategy = yield* resolveWorkspaceStrategy(
         input.projectId,
         input.workspaceStrategy,
@@ -2157,7 +2124,7 @@ export const layer = Layer.effect(
       const origin = yield* readWebhookOrigin;
       const saved = yield* sql
         .withTransaction(
-          saveTaskInTx({ id, input, existingTask, schedule, workspaceStrategy, webhook, origin }),
+          saveTaskInTx({ id, input, existingTask, schedule, workspaceStrategy, origin }),
         )
         .pipe(
           Effect.mapError((cause) =>
@@ -2188,7 +2155,6 @@ export const layer = Layer.effect(
       existingTask,
       schedule,
       workspaceStrategy,
-      webhook,
       origin,
     }: {
       readonly id: ScheduledTaskId;
@@ -2196,7 +2162,6 @@ export const layer = Layer.effect(
       readonly existingTask: ScheduledTask | null;
       readonly schedule: ScheduledTask["schedule"];
       readonly workspaceStrategy: ScheduledTask["workspaceStrategy"];
-      readonly webhook: Parameters<typeof saveTask>[5];
       readonly origin: Parameters<typeof decodeRow>[1];
     }) {
       const now = yield* localNow;
@@ -2221,14 +2186,17 @@ export const layer = Layer.effect(
         effectiveThreadMode === "new_thread" || effectiveMovedOffThread
           ? null
           : effectiveKeptThreadId;
-      if (effectiveEnabled && !input.enabled) {
-        if (schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
-          return yield* taskError(webhookPolicyBlock, { taskId: id });
-        }
-        if (effectiveThreadId === null) {
-          const txModeDenial = managedRuntimeModeDenial(managedPolicy.summary, input.runtimeMode);
-          if (txModeDenial !== undefined) return yield* taskError(txModeDenial, { taskId: id });
-        }
+      if (
+        effectiveEnabled &&
+        !input.enabled &&
+        schedule.type === "webhook" &&
+        webhookPolicyBlock !== undefined
+      ) {
+        return yield* taskError(webhookPolicyBlock, { taskId: id });
+      }
+      if (effectiveEnabled && effectiveThreadId === null) {
+        const txModeDenial = managedRuntimeModeDenial(managedPolicy.summary, input.runtimeMode);
+        if (txModeDenial !== undefined) return yield* taskError(txModeDenial, { taskId: id });
       }
       const scheduleUnchanged =
         currentTask !== null &&
@@ -2236,6 +2204,37 @@ export const layer = Layer.effect(
         isSameSchedule(currentTask.schedule, schedule);
       if (!scheduleUnchanged)
         yield* requireFutureOnce({ enabled: effectiveEnabled, schedule }, now, id);
+      // Resolve and consume webhook signing refs only after transactional policy checks pass.
+      let webhook;
+      if (input.schedule.type === "webhook") {
+        const existing = currentTask === null ? null : yield* findWebhookCredentials(id);
+        const token = existing?.token ?? (yield* newWebhookToken);
+        const signature = input.schedule.signature;
+        const replay = input.commandId !== undefined && existing?.secret != null;
+        const fromRef =
+          signature?.secretRef === undefined
+            ? undefined
+            : yield* secretRequests
+                .consume({ ref: signature.secretRef, projectId: input.projectId })
+                .pipe(
+                  Effect.catch((error) =>
+                    replay ? Effect.void : Effect.fail(taskError(error.message, { taskId: id })),
+                  ),
+                );
+        // A ref, when given, is the only source: a plain secret sent
+        // alongside it must not replace what a replayed save stored.
+        const provided = signature?.secretRef === undefined ? signature?.secret : fromRef;
+        const secret = signature == null ? null : (provided ?? existing?.secret ?? null);
+        const secretChanged = signature == null || provided !== undefined || existing === null;
+        if (signature != null && secret === null) {
+          return yield* taskError("A webhook signature check needs a signing secret.", {
+            taskId: id,
+          });
+        }
+        webhook = { token, secret, secretChanged };
+      } else {
+        webhook = { token: null, secret: null, secretChanged: true };
+      }
       const gateScript =
         input.gateScript === undefined ? currentTask?.gateScript : input.gateScript;
       const task: ScheduledTask = {
@@ -2274,7 +2273,7 @@ export const layer = Layer.effect(
         input.sendMode,
         scheduleUnchanged ? currentTask.schedule : null,
         effectiveThreadId === null && input.unbindThread === true
-          ? (existingTask?.threadId ?? null)
+          ? (currentTask?.threadId ?? null)
           : null,
         webhook,
       );
@@ -2337,6 +2336,8 @@ export const layer = Layer.effect(
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
     )(function* (input) {
+      const existing = yield* findTask(input.id);
+      if (existing !== null && existing.enabled === input.enabled) return { task: existing };
       const origin = yield* readWebhookOrigin;
       const result = yield* sql
         .withTransaction(setEnabledInTx(input, origin))
