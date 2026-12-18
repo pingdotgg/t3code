@@ -952,7 +952,7 @@ export function sortProjectsByActivity(
   threads: ReadonlyArray<SidebarThread>,
   sortOrder: SidebarProjectSortOrder,
 ): SidebarProject[] {
-  if (sortOrder === "manual") return [...projects];
+  if (projects.length < 2 || sortOrder === "manual") return [...projects];
   const latest = new Map<string, number>();
   for (const thread of threads) {
     const ms = getThreadSortTimestamp(withSortFields(thread), sortOrder);
