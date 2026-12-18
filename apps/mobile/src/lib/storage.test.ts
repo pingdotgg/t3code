@@ -123,8 +123,15 @@ describe("mobile connection storage", () => {
 
   it("falls back to secure storage when SQLite cannot save preferences", async () => {
     await expect(loadPreferences()).resolves.toEqual({});
+    const original = { draftHandoffEnabled: false, baseFontSize: 17 };
+    mocks.setPreferencesJson(JSON.stringify(original), 10);
     mocks.setDatabaseFailures(true, true);
     await expect(loadPreferences()).resolves.toEqual({ draftHandoffEnabled: false });
+    await expect(savePreferencesPatch({ baseFontSize: 19 })).rejects.toThrow();
+    expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
+
+    mocks.setDatabaseFailures(false, true);
+    await expect(loadPreferences()).resolves.toEqual(original);
     const saved = { baseFontSize: 19, draftHandoffEnabled: false };
     await expect(savePreferencesPatch({ baseFontSize: 19 })).resolves.toEqual(saved);
     const fallback = JSON.parse(mocks.getStoredValue("t3code.preferences.fallback") ?? "") as {

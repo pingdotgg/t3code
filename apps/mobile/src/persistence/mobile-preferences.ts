@@ -688,7 +688,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       );
   });
 
-  const loadUnlocked = Effect.gen(function* () {
+  const loadUnlocked = Effect.fnUntraced(function* (access: "read" | "update") {
     const databaseResult = yield* Effect.result(database.loadPreferencesJson);
     const databaseAvailable = databaseResult._tag === "Success";
     const storedJson = databaseAvailable
@@ -767,12 +767,16 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
+    // A partial patch saved as a newer fallback would replace the unreadable record on recovery.
+    if (access === "update" && parsed === null && databaseResult._tag === "Failure") {
+      return yield* databaseResult.failure;
+    }
     const preferences = parsed === null ? {} : sanitizePreferences(parsed);
     return unreadable ? { ...preferences, draftHandoffEnabled: false } : preferences;
   });
 
   const load = lock
-    .withPermits(1)(loadUnlocked)
+    .withPermits(1)(loadUnlocked("read"))
     .pipe(Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })));
 
   const update = Effect.fn("MobilePreferencesStore.update")(
@@ -780,7 +784,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       lock
         .withPermits(1)(
           Effect.gen(function* () {
-            const current = yield* loadUnlocked;
+            const current = yield* loadUnlocked("update");
             const patch = yield* Effect.try({
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),

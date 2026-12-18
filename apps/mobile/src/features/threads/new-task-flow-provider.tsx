@@ -1023,7 +1023,11 @@ export function NewTaskFlowProvider(
     !selectedProjectDraft.context?.records.length &&
     !workspaceSelection.pullRequestReference &&
     !selectedWorktreePath &&
-    connectedEnvironments.some((e) => e.environmentId === selectedProject.environmentId)
+    connectedEnvironments.some(
+      (environment) =>
+        environment.environmentId === selectedProject.environmentId &&
+        environment.connectionState === "connected",
+    )
       ? {
           environmentId: selectedProject.environmentId,
           input: {
