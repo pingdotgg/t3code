@@ -27,6 +27,14 @@ describe("extractTerminalLinks", () => {
         (link) => link.text,
       ),
     ).toEqual(["/tmp/queue:old/source dir/index.js:14:6"]);
+    expect(
+      extractTerminalLinks("    at /tmp/a.js:1:2 see https://example.com/y:3:4").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["/tmp/a.js:1:2", "https://example.com/y:3:4"]);
+    expect(
+      extractTerminalLinks("    at f (/a/b.js:1:2) (/c/d.js:3:4)").map((link) => link.text),
+    ).toEqual(["/a/b.js:1:2", "/c/d.js:3:4"]);
   });
 
   it.each([String.raw`src\index.ts:12`, String.raw`C:\Users\Jane\project\index.ts:12`])(
