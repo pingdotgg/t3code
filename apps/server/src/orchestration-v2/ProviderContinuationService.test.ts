@@ -2,16 +2,19 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2Notification,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -715,5 +718,33 @@ it.effect(
         withMessageReferences(crossThread, { prefersMessageReferences: true }, false).text,
         "Read the message with t3_thread_read",
       );
+
+      const steerTurnItem = {
+        id: TurnItemId.make("turn-item:message:peer-steer"),
+        threadId: ThreadId.make("thread:parent"),
+        runId: parentRunId,
+        nodeId: null,
+        attemptId: null,
+        providerThreadId,
+        providerTurnId: null,
+        ordinal: 2,
+        type: "user_message" as const,
+        status: "pending" as const,
+        messageId: MessageId.make("message:peer-steer"),
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+        senderThreadId: ThreadId.make("thread:sender"),
+        text: "Long steered update: " + "y".repeat(500),
+        attachments: [],
+        inputIntent: "steer" as const,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const referencedSteer = withMessageReferences(
+        steerTurnItem,
+        { prefersMessageReferences: true },
+        false,
+      );
+      assert.include(referencedSteer.text, '"itemId":"turn-item:message:peer-steer"');
     }),
 );
