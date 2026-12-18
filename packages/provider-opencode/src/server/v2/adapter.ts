@@ -333,7 +333,7 @@ type TurnTerminal =
 type Rule = Permission.Rule;
 type RulesPolicy = Pick<
   ProviderAdapter.ProviderAdapterRuntimePolicy,
-  "runtimeMode" | "interactionMode" | "workspace"
+  "runtimeMode" | "interactionMode" | "workspace" | "autoWorktree"
 >;
 type NativeForm = EventOf<"form.created">["data"]["form"];
 
@@ -445,6 +445,8 @@ const sessionRules = (
   ...grants,
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
+  // An Auto thread edits only after it moves to its own worktree; its instructions say how.
+  ...(policy.autoWorktree === true ? [rule("edit", "deny")] : []),
   ...paths,
   ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
   // Skills the user switched off follow every allow, including saved grants.

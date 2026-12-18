@@ -735,7 +735,12 @@ export function openCodePermissionRules(
     pattern: name,
     action: "deny" as const,
   }));
-  return [...openCodeRuntimePermissionRules(runtimePolicy), ...skillRules];
+  // An Auto thread edits only after it moves to its own worktree; its instructions say how.
+  const autoWorktreeRules =
+    runtimePolicy.autoWorktree === true
+      ? [{ permission: "edit", pattern: "*", action: "deny" as const }]
+      : [];
+  return [...openCodeRuntimePermissionRules(runtimePolicy), ...autoWorktreeRules, ...skillRules];
 }
 
 function openCodeRuntimePermissionRules(
