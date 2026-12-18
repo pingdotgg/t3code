@@ -16,25 +16,21 @@ function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLi
 }
 
 describe("extractTerminalLinks", () => {
-  it("preserves complete Node frame locations in colon-named project folders", () => {
-    expect(
-      extractTerminalLinks("    at load (/tmp/queue:old/source dir/index.js:14:6)").map(
-        (link) => link.text,
-      ),
-    ).toEqual(["/tmp/queue:old/source dir/index.js:14:6"]);
-    expect(
-      extractTerminalLinks("    at /tmp/queue:old/source dir/index.js:14:6").map(
-        (link) => link.text,
-      ),
-    ).toEqual(["/tmp/queue:old/source dir/index.js:14:6"]);
-    expect(
-      extractTerminalLinks("    at /tmp/a.js:1:2 see https://example.com/y:3:4").map(
-        (link) => link.text,
-      ),
-    ).toEqual(["/tmp/a.js:1:2", "https://example.com/y:3:4"]);
-    expect(
-      extractTerminalLinks("    at f (/a/b.js:1:2) (/c/d.js:3:4)").map((link) => link.text),
-    ).toEqual(["/a/b.js:1:2", "/c/d.js:3:4"]);
+  it.each([
+    [
+      "    at load (/tmp/queue:old/source dir/index.js:14:6)",
+      ["/tmp/queue:old/source dir/index.js:14:6"],
+    ],
+    ["    at /tmp/queue:old/source dir/index.js:14:6", ["/tmp/queue:old/source dir/index.js:14:6"]],
+    ["    at load (/tmp/a:1:2/src dir/index.js:3:4)", ["/tmp/a:1:2/src dir/index.js:3:4"]],
+    [
+      "    at /tmp/a.js:1:2 see https://example.com/y:3:4",
+      ["/tmp/a.js:1:2", "https://example.com/y:3:4"],
+    ],
+    ["    at f (/a/b.js:1:2) (/c/d.js:3:4)", ["/a/b.js:1:2", "/c/d.js:3:4"]],
+    ["    at /tmp/a.js:1 see /tmp/b.js:3:4", ["/tmp/a.js:1", "/tmp/b.js:3:4"]],
+  ])("reads the Node frame %s as its own locations", (line, expected) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(expected);
   });
 
   it.each([String.raw`src\index.ts:12`, String.raw`C:\Users\Jane\project\index.ts:12`])(

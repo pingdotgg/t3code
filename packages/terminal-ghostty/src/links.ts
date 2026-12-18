@@ -46,8 +46,9 @@ const URL_PATTERN = new RegExp(String.raw`https?://${LINK_CHAR}+`, "giu");
 // The default PowerShell prompt delimits its unquoted path with `PS ` and `>`.
 const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*)>/u;
 // Node prints unquoted locations as `at fn (path:line:col)` or `at path:line:col`. Only the
-// complete frame tells us that spaces and apostrophes belong to the path.
-const NODE_LOCATION = String.raw`(?:\/(?!\/)|[A-Za-z]:[\\/]|file:\/\/\/(?:[A-Za-z]:)?)(?:(?!:\d+:\d+(?!\d)|:\/\/)[^\r\n])+:\d+:\d+`;
+// complete frame tells us that spaces, apostrophes and colons belong to the path; a `:line`
+// before a space or `)`, or a URL, starts another link.
+const NODE_LOCATION = String.raw`(?:\/(?!\/)|[A-Za-z]:[\\/]|file:\/\/\/(?:[A-Za-z]:)?)(?:(?!:\d+(?::\d+)?[\s)]|:\/\/)[^\r\n])+:\d+:\d+`;
 const NODE_FRAME_PATTERN = new RegExp(
   String.raw`^\s*at (?:[^(]+ \((${NODE_LOCATION})\)|(?:async )?(${NODE_LOCATION}))$`,
   "du",
