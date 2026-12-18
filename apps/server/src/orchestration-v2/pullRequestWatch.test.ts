@@ -137,6 +137,21 @@ describe("evaluatePullRequestWatch", () => {
       ).changes.map((change) => change.kind),
       "needs-rebase",
     );
+    const pushedChecking = evaluatePullRequestWatch(
+      first.next,
+      { ...blocked, headSha: "bbbbbbbbbb", rebaseRequired: undefined },
+      noRemarks,
+    );
+    assert.deepEqual(pushedChecking.changes, []);
+    assert.isUndefined(pushedChecking.next.rebaseRequired);
+    assert.include(
+      evaluatePullRequestWatch(
+        pushedChecking.next,
+        { ...blocked, headSha: "bbbbbbbbbb", rebaseRequired: true },
+        noRemarks,
+      ).changes.map((change) => change.kind),
+      "needs-rebase",
+    );
   });
 
   it.each([false])("baselines already-passed checks (required: %s)", (required) => {
