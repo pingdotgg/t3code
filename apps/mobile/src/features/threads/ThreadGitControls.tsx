@@ -22,6 +22,7 @@ import {
   type GitActionRequestInput,
   requiresDefaultBranchConfirmation,
   requiresForcePushConfirmation,
+  forcePushConfirmationMessage,
   resolveQuickAction,
 } from "@t3tools/client-runtime/state/vcs";
 import {
@@ -297,12 +298,12 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
       const status = gitStatus;
       if (!status || !requiresForcePushConfirmation(status)) return;
       Dialog.alert(
-        "Force push with lease?",
-        `${status.refName} is ${status.aheadCount} ahead and ${status.behindCount} behind its upstream. This rewrites the upstream branch, but stops if it changed since this environment last fetched it.`,
+        gt`Force push with lease?`,
+        forcePushConfirmationMessage(status, stackQuery.data, messages),
         [
-          { text: "Cancel", style: "cancel" },
+          { text: gt`Cancel`, style: "cancel" },
           {
-            text: "Force Push with Lease",
+            text: gt`Force push with lease`,
             style: "destructive",
             onPress: () => {
               void onRunAction({ action: "push", forceWithLease: true });

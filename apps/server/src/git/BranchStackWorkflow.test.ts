@@ -635,6 +635,11 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
         expect(yield* f.remoteHead("fork", "c")).toBe(oldC);
         expect(yield* f.git(["rev-parse", "c"])).not.toBe(oldC);
         expect(yield* f.git(["show", "c:review.txt"])).toBe("middle update");
+        expect((yield* f.stacks.inspect(f.cwd)).layers.map((layer) => layer.upstream)).toEqual([
+          { aheadCount: 0, behindCount: 0 },
+          { aheadCount: 0, behindCount: 0 },
+          { aheadCount: 2, behindCount: 1 },
+        ]);
         yield* f.git(["checkout", "c"]);
         yield* f.stacks.update(f.cwd, { publishThrough: "c" });
         expect(yield* f.remoteHead("fork", "c")).toBe(yield* f.git(["rev-parse", "c"]));

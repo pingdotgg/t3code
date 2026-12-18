@@ -3855,6 +3855,15 @@
   "4e2c7d3a46bfc1a4": "Nie udało się autoryzować żądania środowiska.",
   "a38602a0ece3f34d": "Środowisko odrzuciło odnowioną autoryzację sesji.",
   "83297c79d5753217": "To środowisko nie jest połączone.",
+  "92f54342e3fe30bd": [
+    ["branch"],
+    ": ",
+    ["aheadCount"],
+    " lokalnych, ",
+    ["behindCount"],
+    " upstream"
+  ],
+  "50c06833a23aaba7": "Wymuszony push przepisuje zdalną historię tych gałęzi. Zabezpieczenie lease uniemożliwia push, jeśli zdalna gałąź zmieniła się od ostatniego pobrania przez to środowisko.",
   "e97081b544864b59": "Commit",
   "e7b903477a595cf7": "Push",
   "f6a09d428343a9b9": ["Wyświetl ", ["shortLabel"]],
@@ -8075,6 +8084,7 @@
   "b8d3d9ed62bb71cf": "Zostaw puste, aby wygenerować automatycznie",
   "b0a2d5197a3da0e6": "Commit on current branch",
   "6f973de755415124": "Create feature branch & commit",
+  "f99c4ebfe1ec1793": "Historie lokalne i upstream są rozbieżne, więc zwykły push nie może zaktualizować tych gałęzi.",
   "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "Wykonać działanie na domyślnej gałęzi?",
   "b6cde2883deb054f": "Push on current branch",
@@ -8119,6 +8129,7 @@
   "df6dad594cd78417": "Wykluczone",
   "983426d3b3735ae3": "Komunikat commita (opcjonalnie)",
   "519ec66932ac6e85": "Commit",
+  "9a47eb394984f1cf": "Wymusić push z lease?",
   "2d786f6466f42ba1": "Przerwij",
   "cfb1a85746fe42a4": "Dodawanie gwiazdki…",
   "567b7f461cf778d0": "Dzięki za gwiazdkę!",
@@ -12329,6 +12340,20 @@
   "0064c9cb5e658322": "pominięte",
   "b45e82f739d3d83f": "Konfiguracja worktree",
   "8747248ce40d33be": "Gałąź",
+  "2bc0600fee04734f": "Ostrzeżenie: gałąź domyślna",
+  "6b4b30d1663ca29e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " lokalnych,",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " zdalnych"
+  ],
   "6769d95831ddd2d2": "Baza",
   "8a26eab2f53bfc4e": "Ścieżka",
   "dc60a55261658ce6": "Konfiguracja",
@@ -25464,19 +25489,8 @@
   "57ae4168857067bb": "Historia lokalna i zdalna rozeszły się, więc zwykły push nie może zaktualizować tej gałęzi.",
   "a6b40f48f64dffbf": "Ta operacja zapisuje oczekujące zmiany w commicie i przepisuje historię gałęzi zdalnej.",
   "d621a31904ee23f8": "Ta operacja przepisuje historię gałęzi zdalnej.",
-  "18ab2adf94320c5e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " lokalnych,",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " zdalnych"
-  ],
+  "0a95d6bdb72d3ba4": "Commit i wymuszony push z lease",
+  "59f69aa8e21840be": "Wymuś push z lease",
   "550ec76451c8c4da": "Wymuszony push przepisuje zdalną historię stosu do tej gałęzi włącznie. Publikacja zostanie przerwana, jeśli gałąź zdalna ponownie się zmieni.",
   "32196d6d3f48b672": "Zabezpieczenie lease blokuje push, jeśli gałąź zmieniła się od ostatniego pobrania w tym środowisku."
 }

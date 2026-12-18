@@ -1209,8 +1209,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         if (Result.isFailure(rejected)) {
           expect(rejected.failure.message).toContain("changed since the last stack sync");
           expect(rejected.failure._tag).toBe("GitManagerError");
-          if (rejected.failure._tag === "GitManagerError")
+          if (rejected.failure._tag === "GitManagerError") {
             expect(rejected.failure.reason).toBe("force-push-required");
+            expect(rejected.failure.detail).toContain("stack/first, stack/second");
+            expect(rejected.failure.detail).not.toContain("stack/feature");
+          }
         }
         expect((yield* manager.stackStatus({ cwd, localOnly: true })).operation).toBeNull();
         for (const branch of branches.slice(0, 2))

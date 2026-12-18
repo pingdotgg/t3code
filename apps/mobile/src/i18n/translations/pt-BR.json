@@ -7655,6 +7655,15 @@
   "4e2c7d3a46bfc1a4": "Não foi possível autorizar a solicitação ao ambiente.",
   "a38602a0ece3f34d": "O ambiente rejeitou a autorização da sessão renovada.",
   "83297c79d5753217": "Este ambiente não está conectado.",
+  "92f54342e3fe30bd": [
+    ["branch"],
+    ": ",
+    ["aheadCount"],
+    " locais, ",
+    ["behindCount"],
+    " no upstream"
+  ],
+  "50c06833a23aaba7": "O push forçado reescreve o histórico remoto destas branches. A proteção lease impede o push se uma branch remota mudou desde a última busca feita por este ambiente.",
   "e97081b544864b59": "Fazer commit",
   "e7b903477a595cf7": "Fazer push",
   "f6a09d428343a9b9": ["Ver ", ["shortLabel"]],
@@ -13569,6 +13578,7 @@
       }
     ]
   ],
+  "0a95d6bdb72d3ba4": "Commit e push forçado com lease",
   "988be3865ba45edf": "Cancel split",
   "8a703b8a93e89acc": "Commit",
   "054bbd9ebfbd513d": "Commit dialog…",

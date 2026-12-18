@@ -3192,6 +3192,15 @@
   "4e2c7d3a46bfc1a4": "Não foi possível autorizar a solicitação ao ambiente.",
   "a38602a0ece3f34d": "O ambiente rejeitou a autorização da sessão renovada.",
   "83297c79d5753217": "Este ambiente não está conectado.",
+  "92f54342e3fe30bd": [
+    ["branch"],
+    ": ",
+    ["aheadCount"],
+    " locais, ",
+    ["behindCount"],
+    " no upstream"
+  ],
+  "50c06833a23aaba7": "O push forçado reescreve o histórico remoto destas branches. A proteção lease impede o push se uma branch remota mudou desde a última busca feita por este ambiente.",
   "e97081b544864b59": "Fazer commit",
   "e7b903477a595cf7": "Fazer push",
   "f6a09d428343a9b9": ["Ver ", ["shortLabel"]],
@@ -7324,6 +7333,7 @@
   "b8d3d9ed62bb71cf": "Deixe vazio para gerar automaticamente",
   "b0a2d5197a3da0e6": "Commit on current branch",
   "6f973de755415124": "Create feature branch & commit",
+  "f99c4ebfe1ec1793": "Os históricos locais e do upstream divergiram, então um push normal não pode atualizar estas branches.",
   "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "Executar a ação no branch padrão?",
   "b6cde2883deb054f": "Push on current branch",
@@ -7368,6 +7378,7 @@
   "df6dad594cd78417": "Excluído",
   "983426d3b3735ae3": "Mensagem do commit (opcional)",
   "519ec66932ac6e85": "Commit",
+  "9a47eb394984f1cf": "Forçar push com lease?",
   "2d786f6466f42ba1": "Abortar",
   "cfb1a85746fe42a4": "Dando estrela…",
   "567b7f461cf778d0": "Obrigado pela estrela!",
@@ -11337,6 +11348,20 @@
   "0064c9cb5e658322": "pulada",
   "b45e82f739d3d83f": "Configuração do worktree",
   "8747248ce40d33be": "Branch",
+  "2bc0600fee04734f": "Aviso: branch padrão",
+  "6b4b30d1663ca29e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " locais,",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " remotos"
+  ],
   "6769d95831ddd2d2": "Base",
   "8a26eab2f53bfc4e": "Caminho",
   "dc60a55261658ce6": "Configuração",
@@ -23780,19 +23805,8 @@
   "57ae4168857067bb": "Os históricos local e remoto divergiram, então um push normal não pode atualizar esta branch.",
   "a6b40f48f64dffbf": "Isso cria um commit com as alterações pendentes e reescreve a branch remota.",
   "d621a31904ee23f8": "Isso reescreve a branch remota.",
-  "18ab2adf94320c5e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " locais,",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " remotos"
-  ],
+  "0a95d6bdb72d3ba4": "Commit e push forçado com lease",
+  "59f69aa8e21840be": "Forçar push com lease",
   "550ec76451c8c4da": "O push forçado reescreve o histórico remoto da pilha até esta branch, inclusive. A publicação para se uma branch remota mudar novamente.",
   "32196d6d3f48b672": "A proteção lease impede o push se a branch mudou desde a última busca neste ambiente."
 }

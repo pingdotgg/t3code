@@ -1,3 +1,4 @@
+import { getForcePushBranches } from "@t3tools/client-runtime/state/vcs";
 import { InfoIcon } from "lucide-react";
 import { useNowSecond } from "../hooks/useNowSecond";
 import {
@@ -1397,9 +1398,16 @@ function CheckoutGitActionsControl({
     quickAction.disabled &&
     !changesTotals.insertions &&
     !changesTotals.deletions;
-  const canForcePushWithLease =
+  const forcePushBranches = getForcePushBranches(
+    forcePushAction?.statusOverride ?? gitStatusForActions,
+    stackQuery.data,
+  );
+  const forcePushesStack =
     forcePushAction?.stackConflict !== undefined ||
-    requiresForcePushConfirmation(gitStatusForActions);
+    (stackQuery.data?.layers.findIndex((layer) => layer.branch === gitStatusForActions?.refName) ??
+      -1) > 0;
+  const canForcePushWithLease =
+    forcePushAction?.stackConflict !== undefined || forcePushBranches.length > 0;
   const pendingDefaultBranchActionCopy = pendingDefaultBranchAction
     ? resolveDefaultBranchActionDialogCopy(
         {
@@ -2606,44 +2614,58 @@ function CheckoutGitActionsControl({
       >
         <DialogPopup className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>Force push with lease?</DialogTitle>
+            <DialogTitle>
+              <T>Force push with lease?</T>
+            </DialogTitle>
             <DialogDescription>
               {forcePushAction?.stackConflict ??
-                gt`The local and upstream histories have diverged, so a regular push cannot update this branch.`}
+                (forcePushBranches.length > 1
+                  ? gt`The local and upstream histories have diverged, so a regular push cannot update these branches.`
+                  : gt`The local and upstream histories have diverged, so a regular push cannot update this branch.`)}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
-            <div className="rounded-xl bg-zinc-25 p-3 text-sm ring-1 ring-black/5 dark:bg-white/[0.035] dark:ring-white/5">
-              <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1">
-                <span className="text-muted-foreground">Branch</span>
-                <span className="truncate font-medium">
-                  {gitStatusForActions?.refName ?? "(detached HEAD)"}
-                </span>
-                {isDefaultRef ? (
-                  <>
-                    <span />
-                    <span className="text-warning">Warning: default refName</span>
-                  </>
-                ) : null}
-                {forcePushAction?.stackConflict === undefined ? (
-                  <>
-                    <span className="text-muted-foreground">
-                      <T>Commits</T>
-                    </span>
-                    <span>
-                      <T>
-                        <Var>{gitStatusForActions?.aheadCount ?? 0}</Var> local,{" "}
-                        <Var>{gitStatusForActions?.behindCount ?? 0}</Var> upstream
-                      </T>
-                    </span>
-                  </>
-                ) : null}
-              </div>
+            <div className="divide-y divide-border rounded-xl bg-zinc-25 px-3 text-sm ring-1 ring-black/5 dark:bg-white/[0.035] dark:ring-white/5">
+              {(forcePushBranches.length > 0
+                ? forcePushBranches
+                : [{ branch: gitStatusForActions?.refName ?? "(detached HEAD)" }]
+              ).map((branch) => (
+                <dl
+                  key={branch.branch}
+                  className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 py-3"
+                >
+                  <dt className="text-muted-foreground">
+                    <T>Branch</T>
+                  </dt>
+                  <dd className="break-all font-medium">{branch.branch}</dd>
+                  {isDefaultRef && branch.branch === gitStatusForActions?.refName ? (
+                    <>
+                      <dt />
+                      <dd className="text-warning">
+                        <T>Warning: default branch</T>
+                      </dd>
+                    </>
+                  ) : null}
+                  {"aheadCount" in branch ? (
+                    <>
+                      <dt className="text-muted-foreground">
+                        <T>Commits</T>
+                      </dt>
+                      <dd>
+                        <T>
+                          <Var>{branch.aheadCount}</Var> local, <Var>{branch.behindCount}</Var>{" "}
+                          upstream
+                        </T>
+                      </dd>
+                    </>
+                  ) : null}
+                </dl>
+              ))}
             </div>
             <div className="flex gap-2 rounded-lg border border-warning/25 bg-warning/8 p-3 text-sm">
               <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
               <p>
-                {forcePushAction?.stackConflict !== undefined ? (
+                {forcePushesStack ? (
                   <T>
                     Force pushing rewrites remote history for the stack through this branch.
                     Publication stops if a remote branch changes again.
@@ -2664,7 +2686,7 @@ function CheckoutGitActionsControl({
           </DialogPanel>
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setForcePushAction(null)}>
-              Cancel
+              <T>Cancel</T>
             </Button>
             <Button
               variant="destructive"
@@ -2681,8 +2703,8 @@ function CheckoutGitActionsControl({
               }}
             >
               {forcePushAction?.action === "commit_push"
-                ? "Commit & force push with lease"
-                : "Force push with lease"}
+                ? gt`Commit & force push with lease`
+                : gt`Force push with lease`}
             </Button>
           </DialogFooter>
         </DialogPopup>

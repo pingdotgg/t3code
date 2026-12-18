@@ -40,6 +40,9 @@ export const GitStackStatusResult = Schema.Struct({
       headSha: Schema.NullOr(Schema.String),
       needsRestack: Schema.Boolean,
       behindCount: Schema.optional(NonNegativeInt),
+      upstream: Schema.optional(
+        Schema.Struct({ aheadCount: NonNegativeInt, behindCount: NonNegativeInt }),
+      ),
       hasChanges: Schema.Boolean,
       current: Schema.Boolean,
       worktreePath: Schema.NullOr(Schema.String),

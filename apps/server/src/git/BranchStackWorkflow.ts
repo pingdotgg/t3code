@@ -675,6 +675,23 @@ export const make = Effect.gen(function* () {
           candidate?.branches.filter(Boolean) ??
           []);
       const needsAdoption = !active || branches.length !== active.layers.length;
+      const remote = active?.remote ?? settings.remote;
+      const remoteRefs = new Map(
+        (branches.length === 0
+          ? ""
+          : yield* text(cwd, [
+              "for-each-ref",
+              "--format=%(refname) %(objectname)",
+              ...branches.map((name) => `refs/remotes/${remote}/${name}`),
+            ])
+        )
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => {
+            const [ref, sha] = line.split(" ");
+            return [ref!, sha!] as const;
+          }),
+      );
       const owners = yield* worktrees(cwd);
       const layers: GitStackStatusResult["layers"][number][] = [];
       for (const [index, name] of branches.entries()) {
@@ -699,6 +716,22 @@ export const make = Effect.gen(function* () {
           true,
         );
         const headSha = localHead.exitCode === 0 ? localHead.stdout.trim() : null;
+        const remoteSha = remoteRefs.get(`refs/remotes/${remote}/${name}`);
+        let upstream: { aheadCount: number; behindCount: number } | undefined;
+        if (headSha !== null && remoteSha) {
+          const counts =
+            headSha === remoteSha
+              ? [0, 0]
+              : (yield* text(cwd, [
+                  "rev-list",
+                  "--left-right",
+                  "--count",
+                  `${headSha}...${remoteSha}`,
+                ]))
+                  .split(/\s+/)
+                  .map(Number);
+          upstream = { aheadCount: counts[0]!, behindCount: counts[1]! };
+        }
         const parentSha = target.stdout.trim();
         const behindCount =
           headSha !== null && target.exitCode === 0
@@ -733,6 +766,7 @@ export const make = Effect.gen(function* () {
           current: name === branch,
           needsRestack,
           behindCount,
+          ...(upstream ? { upstream } : {}),
           worktreePath: owners.get(name) ?? null,
           hasChanges:
             !!active && owners.has(name)
@@ -1361,6 +1395,7 @@ export const make = Effect.gen(function* () {
             publishLayers.map((layer) => layer.branch),
           )
         : {};
+      const conflictingBranches: string[] = [];
       for (const layer of publishLayers) {
         const remoteHead = remote[layer.branch];
         const localHead = yield* head(cwd, layer.branch);
@@ -1387,13 +1422,16 @@ export const make = Effect.gen(function* () {
           remoteHead !== localHead &&
           !(remoteHead && (yield* isAncestor(cwd, localHead, remoteHead)))
         ) {
-          return yield* new GitManagerError({
-            operation: "stack",
-            cwd,
-            reason: "force-push-required",
-            detail: `Remote branch ${layer.branch} changed since the last stack sync. Confirm a force push with lease to overwrite remote history for this stack.`,
-          });
+          conflictingBranches.push(layer.branch);
         }
+      }
+      if (conflictingBranches.length > 0) {
+        return yield* new GitManagerError({
+          operation: "stack",
+          cwd,
+          reason: "force-push-required",
+          detail: `Remote ${conflictingBranches.length === 1 ? "branch" : "branches"} ${conflictingBranches.join(", ")} changed since the last stack sync. Confirm a force push with lease to overwrite remote history for this stack.`,
+        });
       }
 
       if (!options.includeLatestBase && first > 0) {

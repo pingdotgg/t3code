@@ -3227,6 +3227,8 @@
   "4e2c7d3a46bfc1a4": "Impossible d’autoriser la requête vers l’environnement.",
   "a38602a0ece3f34d": "L’environnement a rejeté l’autorisation de session renouvelée.",
   "83297c79d5753217": "Cet environnement n’est pas connecté.",
+  "92f54342e3fe30bd": [["branch"], ": ", ["aheadCount"], " locaux, ", ["behindCount"], " en amont"],
+  "50c06833a23aaba7": "Le push forcé réécrit l’historique distant de ces branches. La protection lease empêche le push si une branche distante a changé depuis sa dernière récupération par cet environnement.",
   "e97081b544864b59": "Commiter",
   "e7b903477a595cf7": "Pousser",
   "f6a09d428343a9b9": ["Voir ", ["shortLabel"]],
@@ -7371,6 +7373,7 @@
   "b8d3d9ed62bb71cf": "Laissez vide pour générer automatiquement",
   "b0a2d5197a3da0e6": "Commit on current branch",
   "6f973de755415124": "Create feature branch & commit",
+  "f99c4ebfe1ec1793": "Les historiques locaux et en amont ont divergé. Un push normal ne peut donc pas mettre à jour ces branches.",
   "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "Lancer l’action sur la branche par défaut ?",
   "b6cde2883deb054f": "Push on current branch",
@@ -7415,6 +7418,7 @@
   "df6dad594cd78417": "Exclus",
   "983426d3b3735ae3": "Message de commit (facultatif)",
   "519ec66932ac6e85": "Commit",
+  "9a47eb394984f1cf": "Push forcé avec lease ?",
   "2d786f6466f42ba1": "Abandonner",
   "cfb1a85746fe42a4": "Ajout de l’étoile…",
   "567b7f461cf778d0": "Merci pour l’étoile !",
@@ -11374,6 +11378,20 @@
   "0064c9cb5e658322": "ignorée",
   "b45e82f739d3d83f": "Configuration du worktree",
   "8747248ce40d33be": "Branche",
+  "2bc0600fee04734f": "Attention : branche par défaut",
+  "6b4b30d1663ca29e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " locaux,",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " distants"
+  ],
   "6769d95831ddd2d2": "Base",
   "8a26eab2f53bfc4e": "Chemin",
   "dc60a55261658ce6": "Configuration",
@@ -23879,19 +23897,8 @@
   "57ae4168857067bb": "Les historiques local et distant ont divergé ; un push normal ne peut donc pas mettre à jour cette branche.",
   "a6b40f48f64dffbf": "Cette action crée un commit des modifications en attente et réécrit la branche distante.",
   "d621a31904ee23f8": "Cette action réécrit la branche distante.",
-  "18ab2adf94320c5e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " locaux,",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " distants"
-  ],
+  "0a95d6bdb72d3ba4": "Commit et push forcé avec lease",
+  "59f69aa8e21840be": "Push forcé avec lease",
   "550ec76451c8c4da": "Le push forcé réécrit l’historique distant de la pile jusqu’à cette branche incluse. La publication s’arrête si une branche distante change à nouveau.",
   "32196d6d3f48b672": "La protection lease empêche le push si la branche a changé depuis sa dernière récupération dans cet environnement."
 }

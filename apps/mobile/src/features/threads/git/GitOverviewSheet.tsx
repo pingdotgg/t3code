@@ -13,6 +13,7 @@ import {
   getGitActionDisabledReason,
   requiresDefaultBranchConfirmation,
   requiresForcePushConfirmation,
+  forcePushConfirmationMessage,
 } from "@t3tools/client-runtime/state/vcs";
 import type { ThreadRepositorySection } from "@t3tools/client-runtime/state/thread-repositories";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -355,14 +356,14 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       const status = gitStatus.data;
       if (item.featureBranch !== true && status && requiresForcePushConfirmation(status)) {
         Dialog.alert(
-          "Force push with lease?",
-          `${status.refName} is ${status.aheadCount} ahead and ${status.behindCount} behind its upstream. This rewrites the upstream branch, but stops if it changed since this environment last fetched it.`,
+          gt`Force push with lease?`,
+          forcePushConfirmationMessage(status, stackQuery.data, m),
           [
-            { text: "Cancel", style: "cancel" },
+            { text: gt`Cancel`, style: "cancel" },
             {
               text: status.hasWorkingTreeChanges
-                ? "Commit & Force Push with Lease"
-                : "Force Push with Lease",
+                ? gt`Commit & force push with lease`
+                : gt`Force push with lease`,
               style: "destructive",
               onPress: () => {
                 if (!isInspector) {

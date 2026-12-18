@@ -5,7 +5,14 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { getGitActionDisabledReason, resolveDefaultBranchActionDialogCopy, buildMenuItems, requiresForcePushConfirmation, resolveQuickAction } from "./gitActions.ts";
+import {
+  getForcePushBranches,
+  getGitActionDisabledReason,
+  resolveDefaultBranchActionDialogCopy,
+  buildMenuItems,
+  requiresForcePushConfirmation,
+  resolveQuickAction,
+} from "./gitActions.ts";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   return {
@@ -23,8 +30,21 @@ function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   };
 }
 
-const gitLab = { sourceControlProvider: { kind: SourceControlProviderKind.make("gitlab"), name: "GitLab", baseUrl: "https://gitlab.com" } };
-const openPr = { number: 1, title: "Change", url: "https://github.com/acme/app/pull/1", baseRef: "main", headRef: "feature/test", state: "open" as const };
+const gitLab = {
+  sourceControlProvider: {
+    kind: SourceControlProviderKind.make("gitlab"),
+    name: "GitLab",
+    baseUrl: "https://gitlab.com",
+  },
+};
+const openPr = {
+  number: 1,
+  title: "Change",
+  url: "https://github.com/acme/app/pull/1",
+  baseRef: "main",
+  headRef: "feature/test",
+  state: "open" as const,
+};
 
 describe("git action copy", () => {
   it.each([false, true])(
@@ -333,4 +353,43 @@ describe("diverged git actions", () => {
       expect(requiresForcePushConfirmation(behindOnly)).toBe(false);
     },
   );
+});
+
+it("lists rewritten stack branches only through the branch being published", () => {
+  const names = ["first", "unchanged", "unpublished", "ahead", "behind", "current", "upper"];
+  const upstreams = [
+    { aheadCount: 4, behindCount: 3 },
+    { aheadCount: 0, behindCount: 0 },
+    undefined,
+    { aheadCount: 1, behindCount: 0 },
+    { aheadCount: 0, behindCount: 1 },
+    { aheadCount: 7, behindCount: 6 },
+    { aheadCount: 8, behindCount: 7 },
+  ];
+  const stack: GitStackStatusResult = {
+    managed: true,
+    base: "main",
+    baseIsDefault: true,
+    remote: "origin",
+    operation: null,
+    layers: names.map((branch, index) => ({
+      branch,
+      parent: names[index - 1] ?? "main",
+      headSha: branch,
+      needsRestack: false,
+      hasChanges: false,
+      current: branch === "current",
+      worktreePath: null,
+      pullRequest: null,
+      ...(upstreams[index] ? { upstream: upstreams[index] } : {}),
+    })),
+  };
+  const current = status({ refName: "current", aheadCount: 7, behindCount: 6 });
+  expect(getForcePushBranches(current, stack)).toEqual([
+    { branch: "first", aheadCount: 4, behindCount: 3 },
+    { branch: "current", aheadCount: 7, behindCount: 6 },
+  ]);
+  expect(getForcePushBranches(current, null)).toEqual([
+    { branch: "current", aheadCount: 7, behindCount: 6 },
+  ]);
 });

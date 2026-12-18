@@ -8,6 +8,53 @@ import { type ChangeRequestTerminology, sourceControlClients } from "../sourceCo
 import { mSource, msg, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+export function getForcePushBranches(
+  gitStatus: VcsStatusResult | null,
+  stack: GitStackStatusResult | null | undefined,
+) {
+  const current = stack?.layers.findIndex((layer) => layer.branch === gitStatus?.refName) ?? -1;
+  const branches = (stack?.layers.slice(0, current + 1) ?? []).flatMap((layer) => {
+    const upstream =
+      layer.upstream ??
+      (layer.branch === gitStatus?.refName && gitStatus.hasUpstream ? gitStatus : undefined);
+    return layer.headSha !== null && upstream && upstream.aheadCount > 0 && upstream.behindCount > 0
+      ? [
+          {
+            branch: layer.branch,
+            aheadCount: upstream.aheadCount,
+            behindCount: upstream.behindCount,
+          },
+        ]
+      : [];
+  });
+  if (current < 0 && gitStatus?.refName && requiresForcePushConfirmation(gitStatus)) {
+    branches.push({
+      branch: gitStatus.refName,
+      aheadCount: gitStatus.aheadCount,
+      behindCount: gitStatus.behindCount,
+    });
+  }
+  return branches;
+}
+
+export function forcePushConfirmationMessage(
+  gitStatus: VcsStatusResult | null,
+  stack: GitStackStatusResult | null | undefined,
+  m: M = mSource,
+): string {
+  const branches = getForcePushBranches(gitStatus, stack);
+  return [
+    ...branches.map(({ branch, aheadCount, behindCount }) =>
+      m(msg`${{ branch }}: ${{ aheadCount }} local, ${{ behindCount }} upstream`),
+    ),
+    m(
+      msg(
+        "Force pushing rewrites remote history for these branches. The lease prevents the push if a remote branch changed since this environment last fetched it.",
+      ),
+    ),
+  ].join("\n\n");
+}
+
 export function getStackBranchSwitchDisabledReason({
   layer,
   hasWorkingTreeChanges,

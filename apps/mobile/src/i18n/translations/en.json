@@ -7528,6 +7528,8 @@
   "4e2c7d3a46bfc1a4": "Could not authorize the environment request.",
   "a38602a0ece3f34d": "The environment rejected the renewed session authorization.",
   "83297c79d5753217": "This environment is not connected.",
+  "92f54342e3fe30bd": [["branch"], ": ", ["aheadCount"], " local, ", ["behindCount"], " upstream"],
+  "50c06833a23aaba7": "Force pushing rewrites remote history for these branches. The lease prevents the push if a remote branch changed since this environment last fetched it.",
   "e97081b544864b59": "Commit",
   "e7b903477a595cf7": "Push",
   "f6a09d428343a9b9": ["View ", ["shortLabel"]],
@@ -13356,6 +13358,7 @@
       }
     ]
   ],
+  "0a95d6bdb72d3ba4": "Commit & force push with lease",
   "988be3865ba45edf": "Cancel split",
   "8a703b8a93e89acc": "Commit",
   "054bbd9ebfbd513d": "Commit dialog…",

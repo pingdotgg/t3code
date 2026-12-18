@@ -3129,6 +3129,8 @@
   "4e2c7d3a46bfc1a4": "Could not authorize the environment request.",
   "a38602a0ece3f34d": "The environment rejected the renewed session authorization.",
   "83297c79d5753217": "This environment is not connected.",
+  "92f54342e3fe30bd": [["branch"], ": ", ["aheadCount"], " local, ", ["behindCount"], " upstream"],
+  "50c06833a23aaba7": "Force pushing rewrites remote history for these branches. The lease prevents the push if a remote branch changed since this environment last fetched it.",
   "e97081b544864b59": "Commit",
   "e7b903477a595cf7": "Push",
   "f6a09d428343a9b9": ["View ", ["shortLabel"]],
@@ -7190,6 +7192,7 @@
   "b8d3d9ed62bb71cf": "Leave empty to auto-generate",
   "b0a2d5197a3da0e6": "Commit on current branch",
   "6f973de755415124": "Create feature branch & commit",
+  "f99c4ebfe1ec1793": "The local and upstream histories have diverged, so a regular push cannot update these branches.",
   "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "Run action on default branch?",
   "b6cde2883deb054f": "Push on current branch",
@@ -7234,6 +7237,7 @@
   "df6dad594cd78417": "Excluded",
   "983426d3b3735ae3": "Commit message (optional)",
   "519ec66932ac6e85": "Commit",
+  "9a47eb394984f1cf": "Force push with lease?",
   "2d786f6466f42ba1": "Abort",
   "cfb1a85746fe42a4": "Starring…",
   "567b7f461cf778d0": "Thanks for the star!",
@@ -11136,6 +11140,20 @@
   "0064c9cb5e658322": "skipped",
   "b45e82f739d3d83f": "Worktree setup",
   "8747248ce40d33be": "Branch",
+  "2bc0600fee04734f": "Warning: default branch",
+  "6b4b30d1663ca29e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " local, ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "upstream"
+  ],
   "6769d95831ddd2d2": "Base",
   "8a26eab2f53bfc4e": "Path",
   "dc60a55261658ce6": "Setup",
@@ -23469,19 +23487,8 @@
   "57ae4168857067bb": "The local and upstream histories have diverged, so a regular push cannot update this branch.",
   "a6b40f48f64dffbf": "This commits pending changes and rewrites the upstream branch.",
   "d621a31904ee23f8": "This rewrites the upstream branch.",
-  "18ab2adf94320c5e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " local,",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " upstream"
-  ],
+  "0a95d6bdb72d3ba4": "Commit & force push with lease",
+  "59f69aa8e21840be": "Force push with lease",
   "550ec76451c8c4da": "Force pushing rewrites remote history for the stack through this branch. Publication stops if a remote branch changes again.",
   "32196d6d3f48b672": "The lease prevents the push if it changed since this environment last fetched it."
 }

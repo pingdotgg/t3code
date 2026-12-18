@@ -3198,6 +3198,15 @@
   "4e2c7d3a46bfc1a4": "No se pudo autorizar la solicitud al entorno.",
   "a38602a0ece3f34d": "El entorno rechazó la autorización de sesión renovada.",
   "83297c79d5753217": "Este entorno no está conectado.",
+  "92f54342e3fe30bd": [
+    ["branch"],
+    ": ",
+    ["aheadCount"],
+    " locales, ",
+    ["behindCount"],
+    " en upstream"
+  ],
+  "50c06833a23aaba7": "El push forzado reescribe el historial remoto de estas ramas. La protección lease impide el push si alguna rama remota ha cambiado desde la última vez que este entorno la obtuvo.",
   "e97081b544864b59": "Hacer commit",
   "e7b903477a595cf7": "Hacer push",
   "f6a09d428343a9b9": ["Ver ", ["shortLabel"]],
@@ -7324,6 +7333,7 @@
   "b8d3d9ed62bb71cf": "Déjalo vacío para generarlo automáticamente",
   "b0a2d5197a3da0e6": "Commit on current branch",
   "6f973de755415124": "Create feature branch & commit",
+  "f99c4ebfe1ec1793": "Los historiales locales y de upstream han divergido, por lo que un push normal no puede actualizar estas ramas.",
   "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "¿Ejecutar la acción en la rama predeterminada?",
   "b6cde2883deb054f": "Push on current branch",
@@ -7368,6 +7378,7 @@
   "df6dad594cd78417": "Excluido",
   "983426d3b3735ae3": "Mensaje del commit (opcional)",
   "519ec66932ac6e85": "Commit",
+  "9a47eb394984f1cf": "¿Push forzado con lease?",
   "2d786f6466f42ba1": "Abortar",
   "cfb1a85746fe42a4": "Dando estrella…",
   "567b7f461cf778d0": "¡Gracias por la estrella!",
@@ -11297,6 +11308,20 @@
   "0064c9cb5e658322": "omitido",
   "b45e82f739d3d83f": "Configuración del worktree",
   "8747248ce40d33be": "Rama",
+  "2bc0600fee04734f": "Advertencia: rama predeterminada",
+  "6b4b30d1663ca29e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " locales,",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " remotos"
+  ],
   "6769d95831ddd2d2": "Base",
   "8a26eab2f53bfc4e": "Ruta",
   "dc60a55261658ce6": "Configuración",
@@ -23771,19 +23796,8 @@
   "57ae4168857067bb": "Los historiales local y remoto han divergido, por lo que un push normal no puede actualizar esta rama.",
   "a6b40f48f64dffbf": "Esto confirma los cambios pendientes y reescribe la rama remota.",
   "d621a31904ee23f8": "Esto reescribe la rama remota.",
-  "18ab2adf94320c5e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " locales,",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " remotos"
-  ],
+  "0a95d6bdb72d3ba4": "Commit y push forzado con lease",
+  "59f69aa8e21840be": "Push forzado con lease",
   "550ec76451c8c4da": "El push forzado reescribe el historial remoto de la pila hasta esta rama incluida. La publicación se detiene si una rama remota vuelve a cambiar.",
   "32196d6d3f48b672": "La protección lease impide el push si la rama cambió desde la última descarga en este entorno."
 }

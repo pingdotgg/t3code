@@ -7714,6 +7714,8 @@
   "4e2c7d3a46bfc1a4": "Impossible d’autoriser la requête vers l’environnement.",
   "a38602a0ece3f34d": "L’environnement a rejeté l’autorisation de session renouvelée.",
   "83297c79d5753217": "Cet environnement n’est pas connecté.",
+  "92f54342e3fe30bd": [["branch"], ": ", ["aheadCount"], " locaux, ", ["behindCount"], " en amont"],
+  "50c06833a23aaba7": "Le push forcé réécrit l’historique distant de ces branches. La protection lease empêche le push si une branche distante a changé depuis sa dernière récupération par cet environnement.",
   "e97081b544864b59": "Commiter",
   "e7b903477a595cf7": "Pousser",
   "f6a09d428343a9b9": ["Voir ", ["shortLabel"]],
@@ -13622,6 +13624,7 @@
       }
     ]
   ],
+  "0a95d6bdb72d3ba4": "Commit et push forcé avec lease",
   "988be3865ba45edf": "Cancel split",
   "8a703b8a93e89acc": "Commit",
   "054bbd9ebfbd513d": "Commit dialog…",

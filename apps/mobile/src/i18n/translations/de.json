@@ -7685,6 +7685,8 @@
   "4e2c7d3a46bfc1a4": "Die Anfrage an die Umgebung konnte nicht autorisiert werden.",
   "a38602a0ece3f34d": "Die Umgebung hat die erneuerte Sitzungsautorisierung abgelehnt.",
   "83297c79d5753217": "Diese Umgebung ist nicht verbunden.",
+  "92f54342e3fe30bd": [["branch"], ": ", ["aheadCount"], " lokal, ", ["behindCount"], " upstream"],
+  "50c06833a23aaba7": "Force-Push überschreibt den Remote-Verlauf dieser Branches. Die Lease verhindert den Push, wenn sich ein Remote-Branch seit dem letzten Abruf durch diese Umgebung geändert hat.",
   "e97081b544864b59": "Committen",
   "e7b903477a595cf7": "Pushen",
   "f6a09d428343a9b9": [["shortLabel"], " anzeigen"],
@@ -13618,6 +13620,7 @@
       }
     ]
   ],
+  "0a95d6bdb72d3ba4": "Commit & Force-Push mit Lease",
   "988be3865ba45edf": "Cancel split",
   "8a703b8a93e89acc": "Commit",
   "054bbd9ebfbd513d": "Commit dialog…",

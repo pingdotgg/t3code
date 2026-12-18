@@ -7608,6 +7608,15 @@
   "4e2c7d3a46bfc1a4": "Kunde inte auktorisera miljöbegäran.",
   "a38602a0ece3f34d": "Miljön avvisade den förnyade sessionsauktoriseringen.",
   "83297c79d5753217": "Den här miljön är inte ansluten.",
+  "92f54342e3fe30bd": [
+    ["branch"],
+    ": ",
+    ["aheadCount"],
+    " lokala, ",
+    ["behindCount"],
+    " uppströms"
+  ],
+  "50c06833a23aaba7": "Tvingad push skriver om fjärrhistoriken för dessa grenar. Lease-skyddet förhindrar push om en fjärrgren har ändrats sedan den här miljön senast hämtade den.",
   "e97081b544864b59": "Committa",
   "e7b903477a595cf7": "Pusha",
   "f6a09d428343a9b9": ["Visa ", ["shortLabel"]],
@@ -13454,6 +13463,7 @@
       }
     ]
   ],
+  "0a95d6bdb72d3ba4": "Commit och tvingad push med lease",
   "988be3865ba45edf": "Cancel split",
   "8a703b8a93e89acc": "Commit",
   "054bbd9ebfbd513d": "Commit dialog…",

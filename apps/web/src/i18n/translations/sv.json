@@ -3181,6 +3181,15 @@
   "4e2c7d3a46bfc1a4": "Kunde inte auktorisera miljöbegäran.",
   "a38602a0ece3f34d": "Miljön avvisade den förnyade sessionsauktoriseringen.",
   "83297c79d5753217": "Den här miljön är inte ansluten.",
+  "92f54342e3fe30bd": [
+    ["branch"],
+    ": ",
+    ["aheadCount"],
+    " lokala, ",
+    ["behindCount"],
+    " uppströms"
+  ],
+  "50c06833a23aaba7": "Tvingad push skriver om fjärrhistoriken för dessa grenar. Lease-skyddet förhindrar push om en fjärrgren har ändrats sedan den här miljön senast hämtade den.",
   "e97081b544864b59": "Committa",
   "e7b903477a595cf7": "Pusha",
   "f6a09d428343a9b9": ["Visa ", ["shortLabel"]],
@@ -7263,6 +7272,7 @@
   "b8d3d9ed62bb71cf": "Lämna tomt för att generera automatiskt",
   "b0a2d5197a3da0e6": "Commit on current branch",
   "6f973de755415124": "Create feature branch & commit",
+  "f99c4ebfe1ec1793": "Den lokala historiken och uppströmshistoriken har gått isär, så en vanlig push kan inte uppdatera dessa grenar.",
   "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "Köra åtgärden på standardgrenen?",
   "b6cde2883deb054f": "Push on current branch",
@@ -7307,6 +7317,7 @@
   "df6dad594cd78417": "Exkluderade",
   "983426d3b3735ae3": "Commit-meddelande (valfritt)",
   "519ec66932ac6e85": "Commit",
+  "9a47eb394984f1cf": "Tvinga push med lease?",
   "2d786f6466f42ba1": "Avbryt",
   "cfb1a85746fe42a4": "Stjärnmärker…",
   "567b7f461cf778d0": "Tack för stjärnan!",
@@ -11262,6 +11273,20 @@
   "0064c9cb5e658322": "överhoppad",
   "b45e82f739d3d83f": "Konfiguration av worktree",
   "8747248ce40d33be": "Gren",
+  "2bc0600fee04734f": "Varning: standardgren",
+  "6b4b30d1663ca29e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " lokala,",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " uppströms"
+  ],
   "6769d95831ddd2d2": "Bas",
   "8a26eab2f53bfc4e": "Sökväg",
   "dc60a55261658ce6": "Konfiguration",
@@ -23608,19 +23633,8 @@
   "57ae4168857067bb": "Den lokala historiken och uppströmshistoriken har gått isär, så en vanlig push kan inte uppdatera grenen.",
   "a6b40f48f64dffbf": "Detta skapar en commit med väntande ändringar och skriver om uppströmsgrenen.",
   "d621a31904ee23f8": "Detta skriver om uppströmsgrenen.",
-  "18ab2adf94320c5e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " lokala,",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " uppströms"
-  ],
+  "0a95d6bdb72d3ba4": "Commit och tvingad push med lease",
+  "59f69aa8e21840be": "Tvinga push med lease",
   "550ec76451c8c4da": "En tvingad push skriver om stackens fjärrhistorik till och med den här grenen. Publiceringen avbryts om en fjärrgren ändras igen.",
   "32196d6d3f48b672": "Lease-skyddet stoppar pushen om grenen har ändrats sedan den senast hämtades i den här miljön."
 }

@@ -3239,6 +3239,8 @@
   "4e2c7d3a46bfc1a4": "Die Anfrage an die Umgebung konnte nicht autorisiert werden.",
   "a38602a0ece3f34d": "Die Umgebung hat die erneuerte Sitzungsautorisierung abgelehnt.",
   "83297c79d5753217": "Diese Umgebung ist nicht verbunden.",
+  "92f54342e3fe30bd": [["branch"], ": ", ["aheadCount"], " lokal, ", ["behindCount"], " upstream"],
+  "50c06833a23aaba7": "Force-Push überschreibt den Remote-Verlauf dieser Branches. Die Lease verhindert den Push, wenn sich ein Remote-Branch seit dem letzten Abruf durch diese Umgebung geändert hat.",
   "e97081b544864b59": "Committen",
   "e7b903477a595cf7": "Pushen",
   "f6a09d428343a9b9": [["shortLabel"], " anzeigen"],
@@ -7397,6 +7399,7 @@
   "b8d3d9ed62bb71cf": "Leer lassen für automatische Erzeugung",
   "b0a2d5197a3da0e6": "Commit on current branch",
   "6f973de755415124": "Create feature branch & commit",
+  "f99c4ebfe1ec1793": "Die lokalen und die Upstream-Verläufe sind auseinandergegangen. Ein normaler Push kann diese Branches daher nicht aktualisieren.",
   "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "Aktion auf dem Standard-Branch ausführen?",
   "b6cde2883deb054f": "Push on current branch",
@@ -7442,6 +7445,7 @@
   "df6dad594cd78417": "Ausgeschlossen",
   "983426d3b3735ae3": "Commit-Nachricht (optional)",
   "519ec66932ac6e85": "Commit",
+  "9a47eb394984f1cf": "Force-Push mit Lease?",
   "2d786f6466f42ba1": "Abbrechen",
   "cfb1a85746fe42a4": "Stern wird vergeben…",
   "567b7f461cf778d0": "Danke für den Stern!",
@@ -11433,6 +11437,20 @@
   "0064c9cb5e658322": "übersprungen",
   "b45e82f739d3d83f": "Worktree-Einrichtung",
   "8747248ce40d33be": "Branch",
+  "2bc0600fee04734f": "Warnung: Standardbranch",
+  "6b4b30d1663ca29e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " lokal,",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " im Upstream"
+  ],
   "6769d95831ddd2d2": "Basis",
   "8a26eab2f53bfc4e": "Pfad",
   "dc60a55261658ce6": "Setup",
@@ -23839,19 +23857,8 @@
   "57ae4168857067bb": "Lokale und Upstream-Historie sind auseinandergelaufen. Ein normaler Push kann diesen Branch daher nicht aktualisieren.",
   "a6b40f48f64dffbf": "Ausstehende Änderungen werden committet und der Upstream-Branch wird neu geschrieben.",
   "d621a31904ee23f8": "Der Upstream-Branch wird neu geschrieben.",
-  "18ab2adf94320c5e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " lokal,",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " im Upstream"
-  ],
+  "0a95d6bdb72d3ba4": "Commit & Force-Push mit Lease",
+  "59f69aa8e21840be": "Force-Push mit Lease",
   "550ec76451c8c4da": "Ein Force-Push schreibt die Remote-Historie des Stacks bis einschließlich dieses Branches neu. Die Veröffentlichung stoppt, wenn sich ein Remote-Branch erneut ändert.",
   "32196d6d3f48b672": "Die Lease verhindert den Push, wenn sich der Branch seit dem letzten Abruf durch diese Umgebung geändert hat."
 }
