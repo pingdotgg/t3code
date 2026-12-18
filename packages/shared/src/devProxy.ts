@@ -26,47 +26,9 @@ export function frontendFingerprint(publicKeyDigest: string) {
 // Vite derives HMR from import.meta.url (t3code://app on desktop) and otherwise
 // falls back to the dev machine's loopback address, which may be a different host.
 export function desktopViteClient(code: string, target: URL) {
-  const client = code
+  return code
     .replaceAll("import.meta.url", JSON.stringify(target.origin + target.pathname))
     .replace(/const directSocketHost = .*?;/, "const directSocketHost = socketHost;");
-
-  // Desktop watches the signed instance for restarts. Vite's independent HMR
-  // socket should resume live edits after a network drop without reloading too.
-  const connect = "transport.connect(createHMRHandler(handleMessage))";
-  const socket = "let wsTransport = createWebSocketModuleRunnerTransport(";
-  const open = "async connect(handlers) {";
-  const reload = /await waitForSuccessfulPing\(url\.href\);\s*location\.reload\(\);/;
-  if (
-    !client.includes(connect) ||
-    !client.includes(socket) ||
-    !client.includes(open) ||
-    !client.includes("let willUnload = false;") ||
-    !client.includes("let pingIntervalId;") ||
-    !client.includes("onDisconnection();") ||
-    !reload.test(client)
-  )
-    return client;
-  // Retry inside a single transport.connect. Vite caches a rejected connect
-  // promise, and its direct-socket fallback can swallow a failed handshake.
-  // Only a successful signed probe lets us reuse the old socket token.
-  const retry = `
-    if (!firstConnect) {
-      while (!willUnload) {
-        try {
-          const probe = await fetch(${JSON.stringify(target.pathname)});
-          await probe.body?.cancel();
-          if (probe.ok && !willUnload) return await wsTransport.connect(handlers);
-        } catch {}
-        await new Promise(resolve => setTimeout(resolve, 1000));
-      }
-      return;
-    }
-    firstConnect = false;`;
-  return client
-    .replace(socket, `let firstConnect = true; ${socket}`)
-    .replace(open, open + retry)
-    .replace("onDisconnection();", "clearInterval(pingIntervalId); onDisconnection();")
-    .replace(reload, `await ${connect};`);
 }
 
 export function frontendProof(
