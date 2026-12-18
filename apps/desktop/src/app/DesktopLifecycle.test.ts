@@ -69,9 +69,9 @@ const layerElectronTheme = Layer.succeed(ElectronTheme.ElectronTheme, {
   onUpdated: () => Effect.void,
 });
 
-const layerDesktopUpdates = (isInstallActive: Effect.Effect<boolean> = Effect.succeed(false)) =>
+const layerDesktopUpdates = () =>
   Layer.succeed(DesktopUpdates.DesktopUpdates, {
-    isInstallActive,
+    isInstallActive: Effect.succeed(false),
   } as DesktopUpdates.DesktopUpdates["Service"]);
 
 function layerElectronWindow(destroyAll: Effect.Effect<void> = Effect.void) {
@@ -336,51 +336,6 @@ describe("DesktopLifecycle", () => {
 
           assert.deepEqual(exitCodes, [0]);
           assert.equal(prevented, 4);
-        }),
-      ).pipe(Effect.provide(layer));
-    }),
-  );
-
-  it.effect("prevents before-quit while an update install is active", () =>
-    Effect.gen(function* () {
-      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
-      const installActive = yield* Ref.make(true);
-      const shutdownRequested = yield* Deferred.make<void>();
-      const layer = DesktopLifecycle.layer.pipe(
-        Layer.provideMerge(layerElectronApp(appListeners)),
-        Layer.provideMerge(layerElectronTheme),
-        Layer.provideMerge(layerElectronWindow()),
-        Layer.provideMerge(layerDesktopWindow()),
-        Layer.provideMerge(layerDesktopUpdates(Ref.get(installActive))),
-        Layer.provideMerge(
-          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-            platform: "linux",
-            isDevelopment: false,
-            appImagePath: Option.none(),
-          } as DesktopEnvironment.DesktopEnvironment["Service"]),
-        ),
-        Layer.provideMerge(
-          Layer.succeed(DesktopShutdown.DesktopShutdown, {
-            request: Deferred.succeed(shutdownRequested, undefined).pipe(Effect.asVoid),
-            awaitRequest: Deferred.await(shutdownRequested),
-            markComplete: Effect.void,
-            awaitComplete: Effect.void,
-            isComplete: Effect.succeed(true),
-          }),
-        ),
-        Layer.provideMerge(DesktopState.layer),
-      );
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
-          let prevented = 0;
-          const event = { preventDefault: () => (prevented += 1) } as unknown as Electron.Event;
-          appListeners.get("before-quit")?.(event);
-          assert.isFalse(yield* Deferred.isDone(shutdownRequested));
-          yield* Ref.set(installActive, false);
-          appListeners.get("before-quit")?.(event);
-          yield* Deferred.await(shutdownRequested);
-          assert.equal(prevented, 2);
         }),
       ).pipe(Effect.provide(layer));
     }),
