@@ -492,7 +492,7 @@ export interface AcpAdapterV2Flavor {
   readonly rewriteUserText?: (
     text: string,
     turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
-    advertisedCommands: ReadonlySet<string> | undefined,
+    commandHints: ReadonlyMap<string, string | undefined> | undefined,
   ) => Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner>;
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
@@ -3137,8 +3137,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           }
         });
-        const advertisedCommandNames = yield* SubscriptionRef.make(
-          new Map<string, ReadonlySet<string>>(),
+        const advertisedCommandHints = yield* SubscriptionRef.make(
+          new Map<string, ReadonlyMap<string, string | undefined>>(),
         );
         const compactsContext =
           flavor.supportsCompaction === true ||
@@ -3154,6 +3154,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         );
         const advanceRuntimeCallbackGeneration = allocateRuntimeCallbackGeneration.pipe(
           Effect.tap((generation) => Ref.set(runtimeCallbackGeneration, generation)),
+          Effect.tap(() => SubscriptionRef.set(advertisedCommandHints, new Map())),
         );
         const runtimeCallbackPermit = yield* Semaphore.make(1);
         const runtimeTransitionPermit = yield* Semaphore.make(1);
@@ -9077,11 +9078,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (notification.update.sessionUpdate === "available_commands_update") {
                 const sessionId = rawNotification.sessionId;
                 const advertisedCommands = notification.update.availableCommands;
-                yield* SubscriptionRef.update(advertisedCommandNames, (current) => {
+                yield* SubscriptionRef.update(advertisedCommandHints, (current) => {
                   const updated = new Map(current);
                   updated.set(
                     sessionId,
-                    new Set(advertisedCommands.map((command) => command.name.trim().toLowerCase())),
+                    new Map(
+                      advertisedCommands.map((command) => [
+                        command.name.trim().toLowerCase(),
+                        command.input?.hint,
+                      ]),
+                    ),
                   );
                   return updated;
                 });
@@ -9986,6 +9992,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   runtimeMcpBridge = replacementMcpBridge;
                   openAgentRequests = replacementAgentRequests;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
+                  yield* SubscriptionRef.set(advertisedCommandHints, new Map());
                   prepareTerminalEnvironment(
                     yield* readMcpContext(threadId),
                     replacementExit.value.started.sessionId,
@@ -11316,7 +11323,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   .rewriteUserText(
                     turnInput.message.text,
                     turnInput,
-                    (yield* SubscriptionRef.get(advertisedCommandNames)).get(sessionId),
+                    (yield* SubscriptionRef.get(advertisedCommandHints)).get(sessionId),
                   )
                   .pipe(
                     Effect.provideService(
@@ -11902,14 +11909,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const compactionSetup = yield* Ref.get(activeSessionSetup);
             const sessionCommandNames =
               flavor.compactViaAdvertisedCommand === true && isCompactionMessage(turnInput.message)
-                ? yield* SubscriptionRef.changes(advertisedCommandNames).pipe(
+                ? yield* SubscriptionRef.changes(advertisedCommandHints).pipe(
                     Stream.map((names) => names.get(requestedSessionId)),
                     Stream.filter((names) => names !== undefined),
                     Stream.runHead,
                     Effect.timeoutOption(ACP_LOADED_COMMANDS_WAIT),
                     Effect.map(Option.flatten),
                   )
-                : Option.none<ReadonlySet<string>>();
+                : Option.none<ReadonlyMap<string, string | undefined>>();
             if (
               isCompactionMessage(turnInput.message) &&
               ((flavor.compactViaAdvertisedCommand === true &&
@@ -13031,7 +13038,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       .rewriteUserText(
                         turnInput.message.text,
                         context.input,
-                        (yield* SubscriptionRef.get(advertisedCommandNames)).get(
+                        (yield* SubscriptionRef.get(advertisedCommandHints)).get(
                           context.nativeThreadId,
                         ),
                       )

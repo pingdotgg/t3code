@@ -65,7 +65,11 @@ describe("Copilot skills", () => {
         "no skill",
       );
 
-      const skills = yield* discoverCopilotSkills(workspace, { HOME: home }, new Set(["shared"]));
+      const skills = yield* discoverCopilotSkills(
+        workspace,
+        { HOME: home },
+        new Map([["shared", "instructions for the skill"]]),
+      );
       const byName = new Map(skills.map((skill) => [skill.name, skill]));
       expect(byName.get("personal")).toMatchObject({
         path: path.join(home, ".agents", "skills", "personal", "SKILL.md"),
@@ -117,16 +121,24 @@ describe("Copilot skills", () => {
       yield* fileSystem.makeDirectory(directory, { recursive: true });
       yield* fileSystem.writeFileString(path.join(directory, "SKILL.md"), "# Check docs\n");
 
-      const rewrite = (cwd: string, commands: ReadonlySet<string> | undefined) =>
+      const rewrite = (
+        cwd: string,
+        commands: ReadonlyMap<string, string | undefined> | undefined,
+      ) =>
         discoverCopilotSkills(cwd, {}, commands).pipe(
           Effect.map((skills) =>
             rewriteCopilotSkillMentions("$check-docs $unknown", new Set(skills.map((s) => s.name))),
           ),
         );
-      const advertised = new Set(["check-docs"]);
+      const advertised = new Map([["check-docs", "instructions for the skill"]]);
       expect(yield* rewrite(workspace, advertised)).toBe("/check-docs $unknown");
       expect(yield* rewrite(other, advertised)).toBe("$check-docs $unknown");
-      expect(yield* rewrite(workspace, new Set(["other"]))).toBe("$check-docs $unknown");
+      expect(yield* rewrite(workspace, new Map([["other", "instructions for the skill"]]))).toBe(
+        "$check-docs $unknown",
+      );
+      expect(yield* rewrite(workspace, new Map([["check-docs", "additional instructions"]]))).toBe(
+        "$check-docs $unknown",
+      );
       expect(yield* rewrite(workspace, undefined)).toBe("$check-docs $unknown");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

@@ -378,12 +378,12 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           registerExtensions: copilotRouting.registerExtensions,
           normalizeSessionUpdate: copilotRouting.normalizeSessionUpdate,
           extractSubagentUpdate: extractCopilotSubagentUpdate,
-          rewriteUserText: (text, turnInput, advertisedCommands) => {
+          rewriteUserText: (text, turnInput, commandHints) => {
             if (!hasCopilotSkillMention(text)) return Effect.succeed(text);
             return discoverCopilotSkills(
               turnInput.runtimePolicy.cwd,
               options.environment,
-              advertisedCommands,
+              commandHints,
             ).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
