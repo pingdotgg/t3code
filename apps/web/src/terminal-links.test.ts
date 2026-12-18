@@ -30,6 +30,10 @@ describe("extractTerminalLinks", () => {
     ["    at f (/a/b.js:1:2) (/c/d.js:3:4)", ["/a/b.js:1:2", "/c/d.js:3:4"]],
     ["    at /tmp/a.js:1 see /tmp/b.js:3:4", ["/tmp/a.js:1", "/tmp/b.js:3:4"]],
     ["    at /tmp/a.js:1:2, /tmp/b.js:3:4", ["/tmp/a.js:1:2", "/tmp/b.js:3:4"]],
+    ["    at /tmp/a.js:1: see /tmp/b.js:3:4", ["/tmp/a.js:1", "/tmp/b.js:3:4"]],
+    ["    at /tmp/a.js:1:2: see /tmp/b.js:3:4", ["/tmp/a.js:1:2", "/tmp/b.js:3:4"]],
+    ["    at /tmp/a.js:1:2; /tmp/b.js:3:4", ["/tmp/a.js:1:2", "/tmp/b.js:3:4"]],
+    ["    at /tmp/a.js:1. see /tmp/b.js:3:4", ["/tmp/a.js:1", "/tmp/b.js:3:4"]],
   ])("reads the Node frame %s as its own locations", (line, expected) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(expected);
   });
