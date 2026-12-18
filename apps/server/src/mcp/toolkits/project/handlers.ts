@@ -125,23 +125,26 @@ const projectWorktreePath = Effect.fn("mcp.assertProjectWorktree")(function* (
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
   const real = (path: string) => fileSystem.realPath(path).pipe(Effect.orElseSucceed(() => null));
-  const registered = yield* git
-    .listWorktreePaths(project.workspaceRoot)
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-  // A project folder that is not a repository has no worktrees of its own, only task folders.
+  const worktreesOf = (repository: string) =>
+    git.listWorktreePaths(repository).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  // A project folder that is not a repository has no worktrees of its own, only task folders:
+  // their project path, and the tracked repositories' worktrees as Git still lists them.
   const taskFolder = yield* TaskFolderStore.TaskFolderStore.pipe(
     Effect.flatMap((store) => store.findContaining(worktreePath)),
     Effect.orElseSucceed(() => null),
   );
-  const taskFolderCheckouts =
-    taskFolder?.projectId === project.id
-      ? [
-          taskFolder.projectPath,
-          ...taskFolder.repositories.map((repository) => repository.worktreePath),
-        ]
-      : [];
+  const ownTaskFolder = taskFolder?.projectId === project.id ? taskFolder : null;
+  const candidates = [
+    ...(yield* worktreesOf(project.workspaceRoot)),
+    ...(ownTaskFolder === null || ownTaskFolder.projectIsWorktree
+      ? []
+      : [ownTaskFolder.projectPath]),
+    ...(yield* Effect.forEach(ownTaskFolder?.repositories ?? [], (repository) =>
+      worktreesOf(repository.repositoryPath),
+    )).flat(),
+  ];
   const requested = yield* real(worktreePath);
-  for (const candidate of [...registered, ...taskFolderCheckouts]) {
+  for (const candidate of candidates) {
     if (requested !== null && (yield* real(candidate)) === requested) return candidate;
   }
   return yield* new OrchestratorMcpFailure({

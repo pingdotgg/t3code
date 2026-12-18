@@ -839,6 +839,13 @@ it.effect("a launch binds a task folder of a project whose folder is not a repos
       { type: "existing_worktree", worktreePath: taskFolder.projectPath },
       { type: "existing_worktree", worktreePath: repositoryWorktree },
     ]);
+
+    // The task folder's record alone does not vouch for a checkout Git no longer lists.
+    yield* fileSystem.remove(repositoryWorktree, { recursive: true });
+    yield* fileSystem.makeDirectory(repositoryWorktree);
+    expect((yield* launchInto(repositoryWorktree)).at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+    });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
