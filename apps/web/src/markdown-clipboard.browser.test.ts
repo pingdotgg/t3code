@@ -1,13 +1,15 @@
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
-import { markdownTree } from "./markdown/wordsHast";
 import {
   chatMarkdownClipboardPayload,
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
+  serializeTableElementForChat,
   serializeTableElementToCsv,
+  serializeTableElementToHtml,
   serializeTableElementToMarkdown,
 } from "./markdown-clipboard";
+import { markdownTree, wordsHast } from "./markdown/wordsHast";
 
 describe("restoring pasted Markdown links", () => {
   it.each([
@@ -122,6 +124,27 @@ describe("copying rendered Markdown tables", () => {
     expect(serializeTableElementToMarkdown(table)).toBe(
       "| Item | Cost |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n| Total | 3 |",
     );
+  });
+});
+
+describe("copying tables with raised and lowered numbers", () => {
+  it("keeps 10<sup>9</sup> and H<sub>2</sub>O apart from plain digits in every table copy", () => {
+    const root = document.createElement("div");
+    const markdown = "| Value | Formula |\n| --- | --- |\n| 10<sup>9</sup> | H<sub>2</sub>O |";
+    root.innerHTML = toHtml(
+      wordsHast(markdown, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: {},
+      }),
+    );
+    const table = root.querySelector("table")!;
+    expect(serializeTableElementToMarkdown(table)).toContain("| 10⁹ | H₂O |");
+    expect(serializeTableElementToCsv(table)).toBe("Value,Formula\n10⁹,H₂O");
+    expect(serializeTableElementForChat(table).text).toContain("10⁹    H₂O");
+    expect(serializeTableElementToHtml(table)).toContain(">10⁹</td>");
   });
 });
 
