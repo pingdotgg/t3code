@@ -2931,6 +2931,20 @@ html[data-floating-bot-window="true"] body {
   overflow: hidden;
 }
 
+/* Tables, headings and code follow the floating bot's 12px type, not the chat's scale.
+   Unlayered like the chat's own rules, which would beat these inside a layer. */
+.chat-markdown.floating-bot-md {
+  --font-size-code: 0.6875rem;
+}
+
+.chat-markdown.floating-bot-md table {
+  font-size: 0.75rem;
+}
+
+.chat-markdown.floating-bot-md :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 0.8125rem;
+}
+
 @layer components {
   /* Individual Air-Float Liquid Glass islands (header pill, bubbles, pending card, input capsule). */
   .floating-bot-glass-island {
@@ -3135,10 +3149,10 @@ html[data-floating-bot-window="true"] body {
    */
   .floating-bot-feed {
     --floating-bot-feed-overscan: 6px;
-    margin: calc(var(--floating-bot-feed-overscan) * -1) -12px;
-    padding: var(--floating-bot-feed-overscan) 12px;
+    margin: calc(var(--floating-bot-feed-overscan) * -1) -16px;
+    padding: var(--floating-bot-feed-overscan) 16px;
     /* The scrollbar takes its width from the right overscan, never from the bubbles' column. */
-    padding-right: max(0px, calc(12px - var(--floating-bot-feed-scrollbar, 0px)));
+    padding-right: max(0px, calc(16px - var(--floating-bot-feed-scrollbar, 0px)));
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
     --floating-bot-feed-mask: linear-gradient(
@@ -3159,45 +3173,5 @@ html[data-floating-bot-window="true"] body {
 
   .floating-bot-feed:hover {
     scrollbar-color: var(--app-scrollbar-thumb) transparent;
-  }
-
-  /* Compact 12px HUD typography scale for decoupled floating bot Markdown bubbles. */
-  .floating-bot-md {
-    font-size: 0.75rem;
-    line-height: 1.44;
-  }
-
-  .floating-bot-md p,
-  .floating-bot-md ul,
-  .floating-bot-md ol,
-  .floating-bot-md blockquote,
-  .floating-bot-md pre {
-    margin-block: 0.25rem;
-  }
-
-  .floating-bot-md > :first-child {
-    margin-top: 0;
-  }
-
-  .floating-bot-md > :last-child {
-    margin-bottom: 0;
-  }
-
-  .floating-bot-md h1,
-  .floating-bot-md h2,
-  .floating-bot-md h3,
-  .floating-bot-md h4 {
-    font-size: 0.8125rem;
-    line-height: 1.35;
-    margin-block: 0.35rem 0.2rem;
-  }
-
-  .floating-bot-md code {
-    font-size: 0.6875rem;
-  }
-
-  .floating-bot-md pre {
-    font-size: 0.6875rem;
-    line-height: 1.4;
   }
 }

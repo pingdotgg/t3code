@@ -2069,7 +2069,15 @@ export const make = Effect.gen(function* () {
     syncAppearance: Effect.gen(function* () {
       shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
       yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>
-        syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
+        // The floating bot panel is transparent; the theme's background color would fill it.
+        window === floatingBotWindow
+          ? Effect.void
+          : syncWindowAppearance(
+              window,
+              titleBarOverlay,
+              shouldUseDarkColors,
+              environment.platform,
+            ),
       );
       // Chromium makes a pop-out's window, so ElectronWindow does not know it has an overlay.
       for (const popout of threadPopouts.values()) {

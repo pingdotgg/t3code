@@ -470,7 +470,7 @@ export function FloatingBotFeed({
       >
         <div
           ref={contentRef}
-          className="pointer-events-auto mt-auto flex shrink-0 flex-col gap-1.5 pt-2 pb-1"
+          className="pointer-events-auto mt-auto flex shrink-0 flex-col gap-1.5 pt-2"
         >
           <div ref={topSentinelRef} className="h-px w-full shrink-0" aria-hidden />
 

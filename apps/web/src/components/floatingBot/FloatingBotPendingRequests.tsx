@@ -294,7 +294,7 @@ function FloatingBotUserInputCard({
                 }}
               >
                 {selected ? <CheckIcon aria-hidden /> : null}
-                {option.label}
+                <span className="text-2xs">{option.label}</span>
               </Button>
             );
           })}
@@ -321,16 +321,16 @@ function FloatingBotUserInputCard({
             <div className="flex-1" />
           )}
           <Button size="xs" variant="ghost" type="button" disabled={disabled} onClick={onDismiss}>
-            {gt`Dismiss`}
+            <span className="text-2xs">{gt`Dismiss`}</span>
           </Button>
           <Button size="xs" type="submit" disabled={disabled || !canSubmitCurrent}>
-            {isLast ? gt`Send` : gt`Next`}
+            <span className="text-2xs">{isLast ? gt`Send` : gt`Next`}</span>
           </Button>
         </form>
       ) : (
         <div className="flex justify-end">
           <Button size="xs" variant="ghost" type="button" disabled={disabled} onClick={onDismiss}>
-            {gt`Dismiss`}
+            <span className="text-2xs">{gt`Dismiss`}</span>
           </Button>
         </div>
       )}
