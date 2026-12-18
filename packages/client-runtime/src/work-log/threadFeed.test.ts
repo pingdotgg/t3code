@@ -149,6 +149,19 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
   expect(messageFoldRunId(entries, item.id, presented)).toBe(runId);
 });
 
+it("finds text an agent sent with send_to_user by its item id", () => {
+  const item: OrchestrationV2TurnItem = {
+    ...base("sent-draft", "2026-08-29T00:00:00.000Z", 1),
+    type: "dynamic_tool",
+    toolName: "mcp__t3-code__send_to_user",
+    input: {},
+    output: { sentMessage: "Draft plan" },
+  };
+  const feed = buildThreadFeed([projected(item, 0)]);
+  expect(feed).toMatchObject([{ type: "sent-message", itemId: item.id, text: "Draft plan" }]);
+  expect(feed.some((entry) => threadFeedEntryMatchesSource(entry, item.id))).toBe(true);
+});
+
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {
   const startedAt = "2026-06-20T00:00:01.000Z";
   const prompt = projected({ ...userMessage(), text: "/compact", idleCompaction: "onReturn" }, 0);
@@ -1711,6 +1724,49 @@ describe("buildThreadFeed", () => {
       activities: [{ live: true, groupStandIn: { label: "Running vp" } }],
     });
     expect(presented.some((entry) => entry.type === "thinking")).toBe(false);
+  });
+
+  it("counts follow-ups queued to one linked-environment thread as one active agent", () => {
+    const followUp = (
+      id: string,
+      ordinal: number,
+      status: "running" | "pending",
+    ): OrchestrationV2TurnItem => ({
+      ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
+      status,
+      completedAt: null,
+      type: "subagent",
+      subagentId: NodeId.make(id),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("antigravity"),
+      providerInstanceId: ProviderInstanceId.make("antigravity"),
+      childThreadId: null,
+      remoteChild: {
+        environmentId: EnvironmentId.make("linked"),
+        threadId: ThreadId.make("remote-thread"),
+        label: "Linked",
+      },
+      prompt: id,
+      result: null,
+    });
+    const startedAt = "2026-06-20T00:00:01.000Z";
+    const presented = deriveThreadFeedPresentation(
+      buildThreadFeed([
+        projected(userMessage(), 0),
+        projected(followUp("follow-up-1", 2, "running"), 1),
+        projected(followUp("follow-up-2", 3, "pending"), 2),
+      ]),
+      { runId, status: "running" as const, startedAt, completedAt: null },
+      new Set(),
+      new Set(),
+      startedAt,
+      false,
+      undefined,
+      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+    );
+    expect(presented.find((entry) => entry.type === "run-fold")).toMatchObject({
+      agents: { active: 1 },
+    });
   });
 
   // regression: #40551 a finished status after the children is the parent parking, not new work
