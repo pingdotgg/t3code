@@ -18,7 +18,9 @@ import { MiddleTruncate } from "./ui/middle-truncate";
 
 type ChipProject = NonNullable<ReturnType<typeof useProject>>;
 
-const EMPTY_PROVIDERS_ATOM = Atom.make(EMPTY_SERVER_PROVIDERS);
+const EMPTY_PROVIDERS_ATOM = Atom.make(EMPTY_SERVER_PROVIDERS).pipe(
+  Atom.withLabel("web-thread-chip-hover-card-empty-providers"),
+);
 
 export function ThreadChipHoverCard(props: {
   threadRef: ScopedThreadRef;
@@ -29,6 +31,9 @@ export function ThreadChipHoverCard(props: {
 }) {
   const gt = useGT();
   const shell = useQuietThreadShell(props.threadRef);
+  const supportsMultiplePullRequests = useSupportsMultiplePullRequests(
+    shell?.environmentId ?? null,
+  );
   const instanceId = shell
     ? (shell.runtime?.providerInstanceId ?? shell.modelSelection.instanceId)
     : null;
@@ -38,9 +43,6 @@ export function ThreadChipHoverCard(props: {
       : EMPTY_PROVIDERS_ATOM,
     (providers) =>
       instanceId ? (providers.find((entry) => entry.instanceId === instanceId) ?? null) : null,
-  );
-  const supportsMultiplePullRequests = useSupportsMultiplePullRequests(
-    shell?.environmentId ?? null,
   );
   const model = shell
     ? provider?.models.find((entry) => entry.slug === shell.modelSelection.model)
