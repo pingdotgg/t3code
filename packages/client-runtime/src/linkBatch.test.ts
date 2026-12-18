@@ -150,6 +150,14 @@ describe("linkBackOffer", () => {
     ).toEqual({ kind: "offered" });
   });
 
+  it("is not offered as ready when every known address is plain http on the LAN", () => {
+    // The linking server refuses these before sending credentials, so linking back with them
+    // can only fail: the user has to be asked for an address that qualifies.
+    expect(
+      offer({ source: { urls: ["http://192.168.1.10:3773/", "http://10.0.0.5:3773/"] } }),
+    ).not.toEqual({ kind: "offered" });
+  });
+
   it("says nothing where the user would not expect it", () => {
     for (const hidden of [
       offer({ target: null }),
