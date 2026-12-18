@@ -162,6 +162,9 @@ fragment PullRequestCoreFields on PullRequest {
     }
   }
   labels(first: 100) {
+    pageInfo {
+      hasNextPage
+    }
     nodes {
       name
       color
@@ -579,6 +582,9 @@ query LabelCandidates($owner: String!, $name: String!, $number: Int!) {
     }
     pullRequest(number: $number) {
       labels(first: 100) {
+        pageInfo {
+          hasNextPage
+        }
         nodes {
           name
         }

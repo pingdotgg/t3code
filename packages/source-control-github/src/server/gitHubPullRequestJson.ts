@@ -1172,14 +1172,37 @@ export function toRepositoryMergeCapabilities(
   };
 }
 
-export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullRequestCore | null {
+/** Unlike list previews, detail and picker reads must establish which labels are absent. */
+function appliedLabels(
+  connection: {
+    readonly nodes: ReadonlyArray<LabelFields | null> | null;
+    readonly pageInfo: { readonly hasNextPage: boolean };
+  } | null,
+): Result.Result<ReadonlyArray<LabelFields>, Error> {
+  if (
+    connection?.nodes == null ||
+    connection.pageInfo.hasNextPage ||
+    !connection.nodes.every(
+      (label): label is LabelFields => label !== null && trimmed(label.name) !== null,
+    )
+  ) {
+    return Result.fail(new Error("GitHub returned incomplete pull request labels."));
+  }
+  return Result.succeed(connection.nodes);
+}
+
+export function toPullRequestCore(
+  result: PullRequestCore.Result,
+): Result.Result<GitHubPullRequestCore | null, Error> {
   const repository = result.repository;
   const pr = repository?.pullRequest;
-  if (repository == null || pr == null) return null;
+  if (repository == null || pr == null) return Result.succeed(null);
+  const labels = appliedLabels(pr.labels);
+  if (Result.isFailure(labels)) return Result.fail(labels.failure);
   const rollup = nodesOf(pr.commits)[0]?.commit.statusCheckRollup;
   const contexts = rollup?.contexts;
   const removal = nodesOf(pr.mergeQueueRemovals).at(-1);
-  return {
+  return Result.succeed({
     ...(removal === undefined || !("id" in removal)
       ? {}
       : {
@@ -1212,7 +1235,7 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
                 },
               ],
       ),
-      labels: nodesOf(pr.labels),
+      labels: labels.success,
       statusCheckRollup:
         rollup != null && contexts === undefined
           ? [
@@ -1256,7 +1279,7 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
             viewerCanUpdate: pr.viewerCanUpdateBranch,
           },
     checksTruncated: contexts?.pageInfo.hasNextPage === true,
-  };
+  });
 }
 
 export interface GitHubWorkflowRunPage {
@@ -1805,12 +1828,12 @@ export function buildReviewerRequest(
 /** Keep applied labels removable even when absent from the repository page. */
 export function toLabelCandidates(
   result: LabelCandidates.Result,
-): PullRequestLabelCandidateList | null {
+): Result.Result<PullRequestLabelCandidateList | null, Error> {
   const repository = result.repository;
-  if (repository == null) return null;
-  const applied = new Set(
-    nodesOf(repository.pullRequest?.labels).flatMap((label) => trimmed(label.name) ?? []),
-  );
+  if (repository?.pullRequest == null) return Result.succeed(null);
+  const labels = appliedLabels(repository.pullRequest.labels);
+  if (Result.isFailure(labels)) return Result.fail(labels.failure);
+  const applied = new Set(labels.success.flatMap((label) => trimmed(label.name) ?? []));
   const candidates = new Map<string, PullRequestLabelCandidate>();
   for (const node of nodesOf(repository.labels)) {
     const name = trimmed(node.name);
@@ -1823,13 +1846,13 @@ export function toLabelCandidates(
     });
   }
   const missing = [...applied].filter((name) => !candidates.has(name));
-  return {
+  return Result.succeed({
     candidates: [
       ...missing.map((name) => ({ name, color: null, description: null, isApplied: true })),
       ...candidates.values(),
     ],
     truncated: repository.labels?.pageInfo.hasNextPage === true,
-  };
+  });
 }
 
 export function toRepositoryLabels(

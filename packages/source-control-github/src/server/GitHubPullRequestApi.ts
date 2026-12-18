@@ -1418,6 +1418,15 @@ export const make = Effect.gen(function* () {
           )
         : Effect.succeed(value);
 
+  const foundResult =
+    (input: { readonly cwd: string; readonly host: string; readonly operation: string }) =>
+    <A>(
+      result: Result.Result<A | null, Error>,
+    ): Effect.Effect<A, GitHubPullRequestReadError | GitHubRequestPolicy.GitHubApiNotFoundError> =>
+      Result.isFailure(result)
+        ? Effect.fail(readError(input.cwd, input.operation, result.failure))
+        : found(input)(result.success);
+
   /**
    * The pages of a cursor connection, read one after another until GitHub has no more,
    * `maxPages` have been read, or `until` is satisfied. `truncated` says pages remained when
@@ -1922,7 +1931,7 @@ export const make = Effect.gen(function* () {
         100,
         (requestedReviewers) => readCore(detailedChecks, requestedReviewers),
       );
-      let core = yield* found(target)(toPullRequestCore(result));
+      let core = yield* foundResult(target)(toPullRequestCore(result));
       if (core.checksTruncated) {
         const all = yield* readAllCheckContexts(input, toPullRequestCheckContextsPage(result)!);
         core = {
@@ -2987,7 +2996,7 @@ export const make = Effect.gen(function* () {
         .pipe(
           graphql({ ...input, operation, allowReserve: true }),
           Effect.map(toLabelCandidates),
-          Effect.flatMap(found({ ...input, operation })),
+          Effect.flatMap(foundResult({ ...input, operation })),
         );
     }),
 

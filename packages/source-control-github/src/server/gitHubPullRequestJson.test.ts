@@ -87,7 +87,9 @@ const decodePullRequestActivityJson = through(
   PullRequestActivity.result,
   toPullRequestActivityPage,
 );
-const decodePullRequestCoreJson = through(PullRequestCore.result, toPullRequestCore);
+const decodePullRequestCoreJson = through(PullRequestCore.result, (result) =>
+  expectSuccess(toPullRequestCore(result)),
+);
 type Json = Record<string, any>;
 const LAST_PAGE = { hasNextPage: false, endCursor: null };
 const nodesIn = (connection: Json | null | undefined): ReadonlyArray<Json> =>
@@ -394,7 +396,7 @@ describe("pull request detail decoding", () => {
             viewerCanUpdateBranch: false,
             baseRef: null,
             reviewRequests: { nodes: [] },
-            labels: { nodes: [] },
+            labels: { nodes: [], pageInfo: { hasNextPage: false } },
             commits: {
               nodes: [
                 {
