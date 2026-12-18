@@ -1466,11 +1466,15 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         if (intermediates || !/^[\d;]*$/u.test(params)) continue;
         const [first, second] = params.split(";", 2).map(Number);
         const distance = first || 1;
-        if (
-          (command === "K" && (first === 0 || first === 1 || first === 2)) ||
-          (command === "J" && first === 0 && second === undefined)
-        ) {
+        if (command === "K" && (first === 0 || first === 1 || first === 2)) {
           if (!erase(first)) return undefined;
+        } else if (command === "J" && first === 0 && second === undefined && col < length) {
+          const marks = prefixes.get(col);
+          if (marks && col > 0 && columns[col] !== 1) {
+            const previous = col - (columns[col - 1] === 1 ? 2 : 1);
+            suffixes.set(previous, (suffixes.get(previous) ?? "") + marks);
+          }
+          if (!erase(0)) return undefined;
         } else if (command === "b") {
           const width = columns[col - 1] === 1 ? 2 : 1;
           const at = col - width;
