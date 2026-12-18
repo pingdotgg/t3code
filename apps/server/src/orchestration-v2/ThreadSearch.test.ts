@@ -28,6 +28,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { rebuildMessageSearch } from "./messageSearchIndex.ts";
 import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -200,7 +201,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         for (const beforeRowid of [undefined, 500]) {
           const plan = yield* sql<{
             readonly detail: string;
-          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
+          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, useCjkIndex: false, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
           assert.isFalse(
             plan.some((row) => row.detail.includes("TEMP B-TREE")),
             plan.map((row) => row.detail).join("\n"),
@@ -233,7 +234,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const sql = yield* SqlClient.SqlClient;
       const plan = yield* sql<{
         readonly detail: string;
-      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', useCjkIndex: false, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
       assert.isTrue(
         plan.some((row) =>
           row.detail.includes("orchestration_v2_projection_threads_project_settled_idx"),
@@ -248,7 +249,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const sql = yield* SqlClient.SqlClient;
       const plan = yield* sql<{
         readonly detail: string;
-      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', useCjkIndex: false, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
       assert.isTrue(
         plan.some((row) =>
           row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
@@ -1015,6 +1016,100 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
         ["Clean up auth tokens"],
       );
     }),
+  );
+
+  it.effect(
+    "indexes 2-char CJK and mixed queries without bloating non-CJK rows and rebuilds cleanly",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const sql = yield* SqlClient.SqlClient;
+        const project = ProjectId.make("project:cjk-index");
+        yield* createProject(project);
+        const zh = ThreadId.make("thread:cjk-zh");
+        const ja = ThreadId.make("thread:cjk-ja");
+        const ko = ThreadId.make("thread:cjk-ko");
+        const latin = ThreadId.make("thread:cjk-latin");
+
+        yield* Effect.forEach(
+          [
+            thread(zh, project, { title: "Release checklist" }),
+            message(zh, "cjk-zh-1", "user", "把服务部署到生产环境 deploy pipeline"),
+            thread(ja, project, { title: "Search tuning" }),
+            message(ja, "cjk-ja-1", "assistant", "検索機能とカーソル位置を確認"),
+            thread(ko, project, { title: "Korean notes" }),
+            message(ko, "cjk-ko-1", "user", "검색 기능을 빠르게 개선"),
+            thread(latin, project, { title: "ASCII only" }),
+            message(latin, "cjk-latin-1", "user", "plain english message with zero cjk"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+
+        // Non-CJK messages keep cjk_bigrams NULL (zero storage bloat).
+        const latinRows = yield* sql<{ readonly cjk_bigrams: string | null }>`
+          SELECT cjk_bigrams FROM orchestration_v2_projection_messages WHERE message_id = 'cjk-latin-1'
+        `;
+        assert.equal(latinRows[0]?.cjk_bigrams, null);
+
+        // Pure 2-char CJK queries (Han, Kana, Hangul) and mixed 3-char + 2-char queries match.
+        assert.deepEqual(
+          (yield* search.search({ query: "部署" })).matches.map((hit) => hit.threadId),
+          [zh],
+        );
+        assert.deepEqual(
+          (yield* search.search({ query: "検索" })).matches.map((hit) => hit.threadId),
+          [ja],
+        );
+        assert.deepEqual(
+          (yield* search.search({ query: "カー" })).matches.map((hit) => hit.threadId),
+          [ja],
+        );
+        assert.deepEqual(
+          (yield* search.search({ query: "검색" })).matches.map((hit) => hit.threadId),
+          [ko],
+        );
+        assert.deepEqual(
+          (yield* search.search({ query: "deploy 部署" })).matches.map((hit) => hit.threadId),
+          [zh],
+        );
+
+        // Confirm EXPLAIN QUERY PLAN uses the sparse CJK FTS5 table instead of scanning messages.
+        const plan = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN
+          ${ThreadSearch.messageHitsQuery(sql, {
+            match: '"部署"',
+            useCjkIndex: true,
+            substrings: "[]",
+            shortSpellings: "[]",
+            hitLimit: 2000,
+            projectIds: null,
+            excludedThreadIds: "[]",
+          })}
+        `;
+        assert.isTrue(
+          plan.some((row) => row.detail.includes("orchestration_v2_message_cjk_search")),
+        );
+
+        // Archiving excludes the thread from CJK search; unarchiving and rebuildMessageSearch restore it.
+        yield* projections.apply(
+          thread(zh, project, { title: "Release checklist", archivedAt: at(2) }),
+        );
+        assert.deepEqual((yield* search.search({ query: "部署" })).matches, []);
+
+        yield* projections.apply(thread(zh, project, { title: "Release checklist" }));
+        assert.deepEqual(
+          (yield* search.search({ query: "部署" })).matches.map((hit) => hit.threadId),
+          [zh],
+        );
+
+        yield* rebuildMessageSearch(sql);
+        assert.deepEqual(
+          (yield* search.search({ query: "部署" })).matches.map((hit) => hit.threadId),
+          [zh],
+        );
+      }),
   );
 });
 

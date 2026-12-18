@@ -41,6 +41,7 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
   indexedMessageCondition,
+  isCjkBigramToken,
   nonPlaceholderMessageCondition,
   plainSearchText,
   searchableThreadCondition,
@@ -85,6 +86,8 @@ const TokenList = Schema.fromJsonString(Schema.Array(Schema.String));
 const SearchRequest = Schema.Struct({
   /** The FTS5 query, or null to scan messages instead. */
   match: Schema.NullOr(Schema.String),
+  /** True when `match` targets `orchestration_v2_message_cjk_search` instead of the trigram index. */
+  useCjkIndex: Schema.Boolean,
   /** Tokens every hit must contain, as typed or as their GLOB folding case and Latin accents. */
   substrings: Schema.fromJsonString(
     Schema.Array(
@@ -205,25 +208,38 @@ function accentInsensitiveGlob(token: string): string {
 function buildMessageSearch(
   query: string,
   hasIndex: boolean,
+  hasCjkIndex: boolean,
 ): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
-  // Two-character CJK words are too short for trigrams.
-  const indexed = hasIndex && long.every((token) => Array.from(token).length >= 3);
+  const trigramTokens = long.filter((token) => Array.from(token).length >= 3);
+  const cjkBigramTokens = long.filter(
+    (token) => Array.from(token).length === 2 && isCjkBigramToken(token),
+  );
+  const useTrigramIndex = hasIndex && trigramTokens.length > 0;
+  const useCjkIndex = !useTrigramIndex && hasCjkIndex && cjkBigramTokens.length > 0;
+  const indexed = useTrigramIndex || useCjkIndex;
   const narrowing = short.filter(isLatinSubstringToken);
-  const phrases = long.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
-  // An exact query's words sit together, so the index reads only hits that hold them that
+  const indexTokens = useTrigramIndex ? trigramTokens : cjkBigramTokens;
+  const phrases = indexTokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
+  // An exact query's words sit together, so the trigram index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
-    exact && long.length > 1
+    useTrigramIndex && exact && trigramTokens.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
+  const unindexedLong = useTrigramIndex
+    ? long.filter((token) => Array.from(token).length < 3)
+    : useCjkIndex
+      ? long.filter((token) => !isCjkBigramToken(token))
+      : long;
   return {
     match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
+    useCjkIndex,
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
     hitLimit: exact && words.length > 1 ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_HIT_LIMIT,
-    substrings: (indexed ? narrowing : [...long, ...narrowing]).map((token) => ({
+    substrings: [...unindexedLong, ...narrowing].map((token) => ({
       token,
       accentInsensitive: accentInsensitiveGlob(token),
       needsGlob: Array.from(token).some(
@@ -413,6 +429,7 @@ export const messageHitsQuery = (
   sql: SqlClient.SqlClient,
   {
     match,
+    useCjkIndex,
     substrings,
     shortSpellings,
     hitLimit,
@@ -448,28 +465,51 @@ export const messageHitsQuery = (
               SELECT coalesce(max(rowid), 0) FROM orchestration_v2_projection_messages
             ) - ${MESSAGE_SCAN_LIMIT}
         `
-        : sql`,
-          fts_hits AS (
-            SELECT orchestration_v2_message_search.rowid AS rowid
-            FROM orchestration_v2_message_search
-            WHERE orchestration_v2_message_search MATCH ${match}
-            ORDER BY orchestration_v2_message_search.rowid DESC
-            LIMIT ${MESSAGE_CANDIDATE_LIMIT}
-          )
-          SELECT
-            messages.message_id AS "messageId",
-            messages.thread_id AS "threadId",
-            eligible.project_id AS "projectId",
-            messages.role AS source,
-            COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
-            messages.search_text IS NOT NULL AS "hasSearchText",
-            messages.created_at AS "messageCreatedAt"
-          FROM fts_hits
-          CROSS JOIN orchestration_v2_projection_messages AS messages
-            ON messages.rowid = fts_hits.rowid
-          INNER JOIN eligible ON eligible.thread_id = messages.thread_id
-          WHERE ${nonPlaceholderMessageCondition(sql)}
-        `
+        : useCjkIndex
+          ? sql`,
+            fts_hits AS (
+              SELECT orchestration_v2_message_cjk_search.rowid AS rowid
+              FROM orchestration_v2_message_cjk_search
+              WHERE orchestration_v2_message_cjk_search MATCH ${match}
+              ORDER BY orchestration_v2_message_cjk_search.rowid DESC
+              LIMIT ${MESSAGE_CANDIDATE_LIMIT}
+            )
+            SELECT
+              messages.message_id AS "messageId",
+              messages.thread_id AS "threadId",
+              eligible.project_id AS "projectId",
+              messages.role AS source,
+              COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
+              messages.search_text IS NOT NULL AS "hasSearchText",
+              messages.created_at AS "messageCreatedAt"
+            FROM fts_hits
+            CROSS JOIN orchestration_v2_projection_messages AS messages
+              ON messages.rowid = fts_hits.rowid
+            INNER JOIN eligible ON eligible.thread_id = messages.thread_id
+            WHERE ${nonPlaceholderMessageCondition(sql)}
+          `
+          : sql`,
+            fts_hits AS (
+              SELECT orchestration_v2_message_search.rowid AS rowid
+              FROM orchestration_v2_message_search
+              WHERE orchestration_v2_message_search MATCH ${match}
+              ORDER BY orchestration_v2_message_search.rowid DESC
+              LIMIT ${MESSAGE_CANDIDATE_LIMIT}
+            )
+            SELECT
+              messages.message_id AS "messageId",
+              messages.thread_id AS "threadId",
+              eligible.project_id AS "projectId",
+              messages.role AS source,
+              COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
+              messages.search_text IS NOT NULL AS "hasSearchText",
+              messages.created_at AS "messageCreatedAt"
+            FROM fts_hits
+            CROSS JOIN orchestration_v2_projection_messages AS messages
+              ON messages.rowid = fts_hits.rowid
+            INNER JOIN eligible ON eligible.thread_id = messages.thread_id
+            WHERE ${nonPlaceholderMessageCondition(sql)}
+          `
     }
       -- Answers to an agent's question show inside its question card, where
       -- neither find nor a jump can reach them.
@@ -739,10 +779,17 @@ export const make = Effect.gen(function* () {
     const limit = input.limit ?? 50;
     const rows = yield* read(
       Effect.gen(function* () {
-        const index = yield* sql`
-          SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
+        const indexes = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master
+          WHERE name IN ('orchestration_v2_message_search', 'orchestration_v2_message_cjk_search')
         `;
-        const messageSearch = buildMessageSearch(input.query, index.length > 0);
+        const hasTrigramIndex = indexes.some(
+          (row) => row.name === "orchestration_v2_message_search",
+        );
+        const hasCjkIndex = indexes.some(
+          (row) => row.name === "orchestration_v2_message_cjk_search",
+        );
+        const messageSearch = buildMessageSearch(input.query, hasTrigramIndex, hasCjkIndex);
         if (messageSearch === null) return [];
         return yield* searchRows({
           ...messageSearch,
