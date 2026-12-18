@@ -1039,6 +1039,12 @@ it.layer(layerTest)("CodexDriver", (it) => {
       yield* run("custom-model", "priority");
       yield* run("custom-model", "ultrafast");
       yield* run("renamed-model", "fast");
+      yield* run("renamed-model", "ultrafast").pipe(
+        Effect.updateService(ChildProcessSpawner.ChildProcessSpawner, (spawner) => ({
+          ...spawner,
+          string: () => Effect.succeed("unknown command: models"),
+        })),
+      );
     }).pipe(
       Effect.provideService(
         ChildProcessSpawner.ChildProcessSpawner,

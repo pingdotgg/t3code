@@ -159,6 +159,57 @@ describe("GitHubGraphQlAuth", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("isolates reads after a mutation and charges each shared query once", () => {
+    const spans: Array<Tracer.NativeSpan> = [];
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        spans.push(span);
+        return span;
+      },
+    });
+    let count = 0;
+    const { layer } = harness(() => {
+      count++;
+      if (count === 2) return json({ data: { addReaction: { reaction: { content: "HEART" } } } });
+      const repository = count === 1 ? null : { pullRequest: stats };
+      return Effect.delay(
+        Effect.sync(() => json({ data: { repository, rateLimit: { cost: 17 } } })),
+        "1 second",
+      );
+    });
+    return Effect.gen(function* () {
+      const client = yield* GraphQLClient.make(
+        PullRequestBatchesGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
+      );
+      const writer = yield* GraphQLClient.make(
+        PullRequestMutationsGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
+      );
+      const read = client
+        .PullRequestStats({ owner: "acme", name: "web", number: 7 })
+        .pipe(GitHubGraphQlClient.call({ host: "github.com", operation: "stats" }));
+      const before = yield* Effect.forkChild(read);
+      yield* TestClock.adjust(0);
+      yield* writer
+        .AddReaction({ subjectId: "issue", content: "HEART" })
+        .pipe(GitHubGraphQlClient.call({ host: "github.com", operation: "react" }));
+      const after = yield* Effect.all([read, read], { concurrency: "unbounded" }).pipe(
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(before)).toEqual({ repository: null });
+      const updated = { repository: { pullRequest: stats } };
+      expect(yield* Fiber.join(after)).toEqual([updated, updated]);
+      expect(count).toBe(3);
+      expect(spans.flatMap((span) => span.attributes.get("github.graphql.cost") ?? [])).toEqual([
+        17, 17,
+      ]);
+    }).pipe(
+      Effect.provide(GitHubGraphQlClient.layer.pipe(Layer.provideMerge(layer))),
+      Effect.withTracer(tracer),
+    );
+  });
+
   it.effect("sends identical concurrent mutations independently", () => {
     const { layer, requests } = harness(() =>
       Effect.delay(

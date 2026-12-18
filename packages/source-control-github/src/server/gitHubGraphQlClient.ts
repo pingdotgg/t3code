@@ -182,9 +182,10 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
               host,
               operation: target.operation,
               resource: "graphql",
+              isWrite: request.kind === "mutation",
               allowReserve: target.allowReserve ?? (yield* SourceControlRateLimit.Interactive),
             },
-            (headers, held, fingerprint) => {
+            (headers, held, fingerprint, writeVersion) => {
               const send = () =>
                 next({ ...request, query, headers: Headers.setAll(request.headers, headers) });
               const sent =
@@ -194,6 +195,11 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                         times: 1,
                         while: isTransientQueryTransportError,
                         schedule: Schedule.spaced(TRANSIENT_QUERY_RETRY_DELAY),
+                      }),
+                      Effect.tap(({ data }) => {
+                        if (!hasQueryCost(data)) return Effect.void;
+                        cost += data.rateLimit.cost;
+                        return Effect.annotateCurrentSpan("github.graphql.cost", cost);
                       }),
                     )
                   : send();
@@ -208,6 +214,7 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                           JSON.stringify([
                             host,
                             fingerprint,
+                            writeVersion,
                             scope,
                             target.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
                             query,
@@ -221,11 +228,6 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                     )
                   : sent;
               return answerEffect.pipe(
-                Effect.tap(({ data }) => {
-                  if (request.kind !== "query" || !hasQueryCost(data)) return Effect.void;
-                  cost += data.rateLimit.cost;
-                  return Effect.annotateCurrentSpan("github.graphql.cost", cost);
-                }),
                 Effect.map((answer) => {
                   const status = answer.status;
                   const responseHeaders = answer.headers ?? Headers.empty;

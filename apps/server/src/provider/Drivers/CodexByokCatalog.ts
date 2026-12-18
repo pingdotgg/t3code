@@ -118,14 +118,24 @@ export const makeCodexByokCatalog = Effect.fn("CodexByokCatalog.make")(function*
     const generated = new Set(
       customModels.filter(({ slug }) => !models.has(slug)).map(({ slug }) => slug),
     );
-    const { models: bundled } = yield* spawner
+    const catalog = yield* spawner
       .string(
         ChildProcess.make(executable || "codex", ["debug", "models", "--bundled"], {
           env: environment,
           extendEnv: false,
         }),
       )
-      .pipe(Effect.timeout("5 seconds"), Effect.flatMap(decodeCatalog));
+      .pipe(
+        Effect.timeout("5 seconds"),
+        Effect.flatMap(decodeCatalog),
+        Effect.catch((error) => {
+          const existing = new Set(previous.models.map(({ slug }) => slug));
+          if (!existing.size || !customModels.every(({ slug }) => existing.has(slug)))
+            return Effect.fail(error);
+          return Effect.undefined;
+        }),
+      );
+    const bundled = catalog?.models ?? previous.models;
     const fallbackInstructions = bundled.find(
       (model) => model.supported_in_api === true && typeof model.base_instructions === "string",
     )?.base_instructions;
@@ -148,8 +158,7 @@ export const makeCodexByokCatalog = Effect.fn("CodexByokCatalog.make")(function*
     const contents = yield* encodeCatalog({
       ...previous,
       models: [...models.values()],
-      t3GeneratedModels: [...generated],
-      t3UsesBundledModels: true,
+      ...(catalog && { t3GeneratedModels: [...generated], t3UsesBundledModels: true }),
     });
     if (text !== contents) {
       yield* writeFileStringAtomically({ filePath, contents });

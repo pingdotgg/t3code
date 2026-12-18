@@ -244,6 +244,7 @@ export type GitHubAnswer<A> = {
 );
 
 export interface GitHubRequest {
+  readonly isWrite?: boolean;
   readonly host: string;
   readonly operation: string;
   /** The quota the request spends: `core` for REST, `graphql` for GraphQL. */
@@ -267,6 +268,7 @@ export class GitHubRequestPolicy extends Context.Service<
         headers: Readonly<Record<string, string>>,
         held: GitHubCredentialOrigin,
         fingerprint: string,
+        writeVersion: number,
       ) => Effect.Effect<GitHubAnswer<A>, E, R>,
     ) => Effect.Effect<A, E | GitHubApiError, R>;
     /**
@@ -405,12 +407,14 @@ export const make = Effect.gen(function* () {
     );
 
   // The REST/GraphQL transport span owns request and quota metadata.
+  let writeVersion = 0;
   const request: GitHubRequestPolicy["Service"]["request"] = Effect.fnUntraced(function* <A, E, R>(
     input: GitHubRequest,
     send: (
       headers: Readonly<Record<string, string>>,
       held: GitHubCredentialOrigin,
       fingerprint: string,
+      writeVersion: number,
     ) => Effect.Effect<GitHubAnswer<A>, E, R>,
   ) {
     const host = GitHubCredentials.normalizeGitHubHost(input.host);
@@ -497,7 +501,15 @@ export const make = Effect.gen(function* () {
               { ...REQUEST_HEADERS, authorization: `Bearer ${Redacted.value(held.token)}` },
               originOf(held),
               held.fingerprint,
+              writeVersion,
             ).pipe(
+              Effect.ensuring(
+                input.isWrite
+                  ? Effect.sync(() => {
+                      writeVersion++;
+                    })
+                  : Effect.void,
+              ),
               Effect.timeoutOrElse({
                 duration: input.timeout ?? DEFAULT_TIMEOUT,
                 orElse: () =>
