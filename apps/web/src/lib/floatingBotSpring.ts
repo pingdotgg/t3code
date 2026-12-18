@@ -34,7 +34,12 @@ export function floatingBotTargetContentSize(
  * softens the shadows of the nearest bubbles rather than cutting them at the edge.
  */
 const FLOATING_BOT_FEED_FADE = { top: 28, bottom: 16, bleedTop: 14, bleedBottom: 22 } as const;
-const FLOATING_BOT_FEED_CULL_MARGIN = 48;
+/**
+ * How far a bubble's glass reaches past the mask's outer stops, where the mask hides it. More than
+ * a corner radius, so the cut and its corners never show. Left uncut, a tall bubble's glass ran up
+ * under the header and off the window, and turned dark when the panel sat under the menu bar.
+ */
+const FLOATING_BOT_FEED_GLASS_OVERHANG = 24;
 
 export interface FloatingBotFeedFade {
   readonly top: number;
@@ -208,25 +213,23 @@ export function buildFloatingBotGlassFrame(input: {
     if (opacity <= 0.005) continue;
 
     const inFeed = el.role === "bubble" && feedClip !== null && feedMask !== null;
-    let visibleTop = el.y;
-    let visibleBottom = el.y + el.height;
+    let glassTop = el.y;
+    let glassBottom = el.y + el.height;
+    let visibleTop = glassTop;
+    let visibleBottom = glassBottom;
     if (inFeed) {
-      // A bubble this far outside the fade has no visible glass or shadow left.
-      if (
-        visibleBottom <= feedMask.fadeInStart - FLOATING_BOT_FEED_CULL_MARGIN ||
-        visibleTop >= feedMask.fadeOutEnd + FLOATING_BOT_FEED_CULL_MARGIN
-      ) {
-        continue;
-      }
+      glassTop = Math.max(glassTop, feedMask.fadeInStart - FLOATING_BOT_FEED_GLASS_OVERHANG);
+      glassBottom = Math.min(glassBottom, feedMask.fadeOutEnd + FLOATING_BOT_FEED_GLASS_OVERHANG);
+      if (glassBottom - glassTop <= 0.5) continue;
       visibleTop = Math.max(visibleTop, feedClip.top);
       visibleBottom = Math.min(visibleBottom, feedClip.bottom);
     }
 
     (inFeed ? feedRects : rects).push({
       x: el.x,
-      y: el.y,
+      y: glassTop,
       width: el.width,
-      height: el.height,
+      height: glassBottom - glassTop,
       cornerRadius: el.cornerRadius,
       opacity,
     });
