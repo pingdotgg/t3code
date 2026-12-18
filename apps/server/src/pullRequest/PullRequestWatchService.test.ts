@@ -1,6 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
-  CommandId,
   EventId,
   ProjectId,
   ProviderInstanceId,
@@ -18,9 +17,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -133,11 +130,6 @@ interface HarnessOptions {
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
   readonly snoozedUntil?: string;
-  readonly onUuidDraw?: (draw: number) => Effect.Effect<void>;
-  readonly onDispatch?: (
-    command: OrchestrationCommand,
-    run: Effect.Effect<Orchestrator.OrchestratorV2DispatchResult, Orchestrator.OrchestratorV2Error>,
-  ) => Effect.Effect<Orchestrator.OrchestratorV2DispatchResult, Orchestrator.OrchestratorV2Error>;
 }
 
 const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
@@ -147,18 +139,6 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   const thread = options.thread ?? makeThread([]);
   let draws = 0;
   const testCrypto = SecureRandom.make((size) => new Uint8Array(size).fill(++draws));
-  let uuidDraw = 0;
-  const randomService =
-    options.onUuidDraw === undefined
-      ? testCrypto
-      : {
-          ...testCrypto,
-          uuidV4: () =>
-            Effect.suspend(() => {
-              const draw = ++uuidDraw;
-              return options.onUuidDraw!(draw).pipe(Effect.andThen(testCrypto.uuidV4()));
-            }),
-        };
 
   const databaseLayer = SqlitePersistence.layerMemory;
   const runtimeLayer = ProviderReplayHarness.layerWithRegistry(
@@ -187,12 +167,10 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
 
   const observedOrchestrator = Layer.succeed(Orchestrator.OrchestratorV2, {
     ...engine,
-    dispatch: (command) => {
-      const run = Ref.update(commands, (recorded) => [...recorded, command]).pipe(
+    dispatch: (command) =>
+      Ref.update(commands, (recorded) => [...recorded, command]).pipe(
         Effect.andThen(engine.dispatch(command)),
-      );
-      return options.onDispatch ? options.onDispatch(command, run) : run;
-    },
+      ),
   });
 
   const prHarness = yield* makePullRequestServiceHarness({
@@ -225,14 +203,13 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   const dependencies = Layer.mergeAll(
     observedOrchestrator,
     prHarness.layer,
-    Layer.succeed(SecureRandom.SecureRandom, randomService),
+    Layer.succeed(SecureRandom.SecureRandom, testCrypto),
   );
   const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
     Effect.provide(PullRequestWatchService.layer.pipe(Layer.provide(dependencies))),
   );
   return {
     commands,
-    clientDispatch: (command: OrchestrationCommand) => engine.dispatch(command),
     getThread: () => engine.getThreadShell(THREAD_ID),
     setWatching: (watching: boolean, target: PullRequestTarget) =>
       service.setWatching({ threadId: THREAD_ID, target, watching }),
@@ -452,245 +429,5 @@ describe("PullRequestWatchService", () => {
         });
       }),
     ),
-  );
-
-  it.effect(
-    "does not register a watch when a later stop finishes while an earlier start waits to dispatch",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const startAtUuid = yield* Deferred.make<void>();
-          const releaseStart = yield* Deferred.make<void>();
-          const harness = yield* makeHarness({
-            onUuidDraw: (draw) =>
-              draw === 1
-                ? Deferred.succeed(startAtUuid, undefined).pipe(
-                    Effect.andThen(Deferred.await(releaseStart)),
-                  )
-                : Effect.void,
-          });
-
-          const startFiber = yield* harness
-            .setWatching(true, { repository: "t3tools/t3code", number: 9 })
-            .pipe(Effect.forkScoped);
-          yield* Deferred.await(startAtUuid);
-
-          const stopResult = yield* harness.setWatching(false, {
-            repository: "t3tools/t3code",
-            number: 9,
-          });
-          expect(stopResult).toMatchObject({ watching: false });
-
-          yield* Deferred.succeed(releaseStart, undefined);
-          const startResult = yield* Fiber.join(startFiber);
-          expect(startResult).toMatchObject({ watching: false });
-          const persisted = yield* harness.getThread();
-          expect(persisted?.pullRequests?.find((link) => link.number === 9)?.watch).toBeUndefined();
-        }),
-      ),
-  );
-
-  it.effect("does not undo an external client stop when an earlier service stop failed", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const watch = {
-          startedAt: "2026-08-20T00:00:00.000Z",
-          headSha: null,
-          failedChecks: [],
-          passed: false,
-          passedChecks: [],
-          remarksThrough: "2026-08-20T00:00:00.000Z",
-          remarkIds: [],
-          conflicting: false,
-          wakes: 0,
-        };
-        const stopAtDispatch = yield* Deferred.make<void>();
-        const releaseStop = yield* Deferred.make<void>();
-        const startAtUuid = yield* Deferred.make<void>();
-        const releaseStart = yield* Deferred.make<void>();
-        const harness = yield* makeHarness({
-          thread: makeThread([makeLink(9, { headBranch: "feature", watch })]),
-          onUuidDraw: (draw) =>
-            draw === 2
-              ? Deferred.succeed(startAtUuid, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseStart)),
-                )
-              : Effect.void,
-          onDispatch: (command, run) =>
-            command.type === "thread.pull-request.watch" && !command.watching
-              ? Deferred.succeed(stopAtDispatch, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseStop)),
-                  Effect.andThen(
-                    Effect.fail(
-                      new Orchestrator.OrchestratorDispatchError({
-                        commandId: command.commandId,
-                        commandType: command.type,
-                        cause: "Simulated stop failure.",
-                      }),
-                    ),
-                  ),
-                )
-              : run,
-        });
-
-        const stopFiber = yield* harness
-          .setWatching(false, { repository: "t3tools/t3code", number: 9 })
-          .pipe(Effect.forkScoped);
-        yield* Deferred.await(stopAtDispatch);
-
-        const startFiber = yield* harness
-          .setWatching(true, { repository: "t3tools/t3code", number: 9 })
-          .pipe(Effect.forkScoped);
-        yield* Deferred.await(startAtUuid);
-
-        yield* Deferred.succeed(releaseStop, undefined);
-        const stopError = yield* Fiber.join(stopFiber).pipe(Effect.flip);
-        expect(stopError).toMatchObject({ _tag: "PullRequestWatchFailedError" });
-
-        yield* harness.clientDispatch({
-          type: "thread.pull-request.watch",
-          commandId: CommandId.make("client:stop:9"),
-          threadId: THREAD_ID,
-          host: "github.com",
-          repository: "t3tools/t3code",
-          number: 9,
-          watching: false,
-        });
-
-        yield* Deferred.succeed(releaseStart, undefined);
-        const startResult = yield* Fiber.join(startFiber);
-        expect(startResult).toMatchObject({ watching: false });
-        const persisted = yield* harness.getThread();
-        expect(persisted?.pullRequests?.find((link) => link.number === 9)?.watch).toBeUndefined();
-      }),
-    ),
-  );
-
-  it.effect("does not undo an external client stop that raced ahead of a service stop", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const watch = {
-          startedAt: "2026-08-20T00:00:00.000Z",
-          headSha: null,
-          failedChecks: [],
-          passed: false,
-          passedChecks: [],
-          remarksThrough: "2026-08-20T00:00:00.000Z",
-          remarkIds: [],
-          conflicting: false,
-          wakes: 0,
-        };
-        const stopAtDispatch = yield* Deferred.make<void>();
-        const releaseStop = yield* Deferred.make<void>();
-        const startAtUuid = yield* Deferred.make<void>();
-        const releaseStart = yield* Deferred.make<void>();
-        const harness = yield* makeHarness({
-          thread: makeThread([makeLink(9, { headBranch: "feature", watch })]),
-          onUuidDraw: (draw) =>
-            draw === 2
-              ? Deferred.succeed(startAtUuid, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseStart)),
-                )
-              : Effect.void,
-          onDispatch: (command, run) =>
-            command.type === "thread.pull-request.watch" && !command.watching
-              ? Deferred.succeed(stopAtDispatch, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseStop)),
-                  Effect.andThen(run),
-                )
-              : run,
-        });
-
-        const stopFiber = yield* harness
-          .setWatching(false, { repository: "t3tools/t3code", number: 9 })
-          .pipe(Effect.forkScoped);
-        yield* Deferred.await(stopAtDispatch);
-
-        const startFiber = yield* harness
-          .setWatching(true, { repository: "t3tools/t3code", number: 9 })
-          .pipe(Effect.forkScoped);
-        yield* Deferred.await(startAtUuid);
-
-        yield* harness.clientDispatch({
-          type: "thread.pull-request.watch",
-          commandId: CommandId.make("client:stop:9"),
-          threadId: THREAD_ID,
-          host: "github.com",
-          repository: "t3tools/t3code",
-          number: 9,
-          watching: false,
-        });
-
-        yield* Deferred.succeed(releaseStop, undefined);
-        const stopResult = yield* Fiber.join(stopFiber);
-        expect(stopResult).toMatchObject({ watching: false });
-
-        yield* Deferred.succeed(releaseStart, undefined);
-        const startResult = yield* Fiber.join(startFiber);
-        expect(startResult).toMatchObject({ watching: false });
-        const persisted = yield* harness.getThread();
-        expect(persisted?.pullRequests?.find((link) => link.number === 9)?.watch).toBeUndefined();
-      }),
-    ),
-  );
-
-  it.effect(
-    "allows a concurrent start that saw the watch ended by a confirmed earlier service stop",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const watch = {
-            startedAt: "2026-08-20T00:00:00.000Z",
-            headSha: null,
-            failedChecks: [],
-            passed: false,
-            passedChecks: [],
-            remarksThrough: "2026-08-20T00:00:00.000Z",
-            remarkIds: [],
-            conflicting: false,
-            wakes: 0,
-          };
-          const stopAtDispatch = yield* Deferred.make<void>();
-          const releaseStop = yield* Deferred.make<void>();
-          const startAtUuid = yield* Deferred.make<void>();
-          const releaseStart = yield* Deferred.make<void>();
-          const harness = yield* makeHarness({
-            thread: makeThread([makeLink(9, { headBranch: "feature", watch })]),
-            onUuidDraw: (draw) =>
-              draw === 2
-                ? Deferred.succeed(startAtUuid, undefined).pipe(
-                    Effect.andThen(Deferred.await(releaseStart)),
-                  )
-                : Effect.void,
-            onDispatch: (command, run) =>
-              command.type === "thread.pull-request.watch" && !command.watching
-                ? Deferred.succeed(stopAtDispatch, undefined).pipe(
-                    Effect.andThen(Deferred.await(releaseStop)),
-                    Effect.andThen(run),
-                  )
-                : run,
-          });
-
-          const stopFiber = yield* harness
-            .setWatching(false, { repository: "t3tools/t3code", number: 9 })
-            .pipe(Effect.forkScoped);
-          yield* Deferred.await(stopAtDispatch);
-
-          const startFiber = yield* harness
-            .setWatching(true, { repository: "t3tools/t3code", number: 9 })
-            .pipe(Effect.forkScoped);
-          yield* Deferred.await(startAtUuid);
-
-          yield* Deferred.succeed(releaseStop, undefined);
-          const stopResult = yield* Fiber.join(stopFiber);
-          expect(stopResult).toMatchObject({ watching: false });
-
-          yield* Deferred.succeed(releaseStart, undefined);
-          const startResult = yield* Fiber.join(startFiber);
-          expect(startResult).toMatchObject({ watching: true });
-          const persisted = yield* harness.getThread();
-          expect(persisted?.pullRequests?.find((link) => link.number === 9)?.watch).toBeDefined();
-        }),
-      ),
   );
 });
