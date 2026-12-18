@@ -175,7 +175,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const [hasOpened, setHasOpened] = useState(false);
   if (docked && isMenuOpen && !hasOpened) setHasOpened(true);
   const keepMounted = docked && hasOpened;
-  const [completedCloses, setCompletedCloses] = useState(0);
+  const [contentsVersion, setContentsVersion] = useState(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the owning document still while the picker is open; a kept-mounted popup outlives its opens, so the popup element's lifetime no longer says when
   useLayoutEffect(() => {
     if (isMenuOpen) return lockBackgroundScroll(view);
@@ -196,6 +196,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     (activeEntry?.driverKind === "opencode" || activeEntry?.driverKind === "antigravity"
       ? undefined
       : selectedInstanceOptions[0]);
+  const selection = `${activeInstanceId}:${selectedModel?.slug ?? props.model}`;
+  const [seen, setSeen] = useState({ selection, open: isMenuOpen });
+  if (seen.selection !== selection || seen.open !== isMenuOpen) {
+    setSeen({ selection, open: isMenuOpen });
+    // The list highlights its selected model only when it mounts, so a hidden copy made for
+    // another selection is replaced. A pick in the open picker keeps the contents it was made in.
+    if (keepMounted && seen.selection !== selection && !(seen.open && isMenuOpen)) {
+      setContentsVersion((version) => version + 1);
+    }
+  }
   const triggerTitle = selectedModel
     ? getTriggerDisplayModelName(selectedModel, activeEntry?.driverKind)
     : props.model === ANTIGRAVITY_DEFAULT_MODEL
@@ -390,7 +400,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         setIsMenuOpen(open);
       }}
       onOpenChangeComplete={(open) => {
-        if (!open && keepMounted) setCompletedCloses((count) => count + 1);
+        if (!open && keepMounted) setContentsVersion((version) => version + 1);
         const target = takeOpenTarget(triggerRef.current);
         if (open && docked && target) openTarget(target);
       }}
@@ -517,7 +527,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         {keepMounted && isMenuOpen ? <OpenPopupRegistration /> : null}
         {props.effortColumn ? (
           // Only a docked popup stays mounted, so only its contents are replaced.
-          <DockedPickerContext key={completedCloses} value={{ modelLabel: triggerTitle }}>
+          <DockedPickerContext key={contentsVersion} value={{ modelLabel: triggerTitle }}>
             <div className="flex max-h-(--available-height) flex-col">
               {/* One fixed height, so a model with more options never resizes the popup. Short
                   windows shrink it and keep the footer. */}

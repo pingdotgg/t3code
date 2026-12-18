@@ -86,6 +86,10 @@ function DockedPicker() {
   const [secondProvider, setSecondProvider] = useState(false);
   return (
     <>
+      <output aria-label="Docked model">{model}</output>
+      <button type="button" onClick={() => setModel("target")}>
+        Switch to target
+      </button>
       <button type="button" onClick={() => setSecondProvider(true)}>
         Enable second provider
       </button>
@@ -144,6 +148,29 @@ it("mounts a docked picker's next open while closed, in its opening state", asyn
   await expect.element(page.getByRole("option", { name: /Target model/ })).toBeVisible();
   await expect.poll(highlighted).toContain("Original model");
   expect(isModelPickerOpen()).toBe(true);
+});
+
+it("opens on the thread's model after it changed while the docked picker was closed", async () => {
+  await using screen = await render(<DockedPicker />);
+  const trigger = screen.getByRole("button", { name: "Choose model" });
+  const search = page.getByPlaceholder("Search models...");
+  const highlighted = () => document.querySelector("[data-highlighted]")?.textContent ?? null;
+
+  await trigger.click();
+  await expect.element(search).toHaveFocus();
+  await expect.poll(highlighted).toContain("Original model");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeVisible();
+  await expect.element(search).toHaveValue("");
+
+  await screen.getByRole("button", { name: "Switch to target" }).click();
+  await trigger.click();
+  await expect.element(search).toHaveFocus();
+  await expect.poll(highlighted).toContain("Target model");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(screen.getByRole("status", { name: "Docked model" }))
+    .toHaveTextContent("target");
 });
 
 it("places the provider marker on reopen after the providers changed while closed", async () => {
