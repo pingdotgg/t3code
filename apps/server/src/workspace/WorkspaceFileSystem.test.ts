@@ -99,6 +99,38 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
+    it.effect("classifies extensionless shell scripts with LF or CRLF shebangs", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const fixtures = [
+          ["/bin/dash", true],
+          ["/bin/ash", true],
+          ["/usr/bin/ksh93", true],
+          ["/bin/bash", true],
+          ["/usr/bin/env dash", true],
+          ["/usr/bin/run-dash", false],
+        ] as const;
+        const paths: string[] = [];
+        const expected = [];
+        for (const [interpreter, shell] of fixtures) {
+          for (const newline of ["\n", "\r\n"]) {
+            const name = `script-${paths.length}`;
+            const contents = `#!${interpreter}${newline}exit 0${newline}`;
+            yield* writeTextFile(cwd, name, contents);
+            paths.push(path.join(cwd, name));
+            expected.push({
+              kind: "file",
+              byteLength: contents.length,
+              ...(shell ? { mimeType: "text/x-shellscript" } : {}),
+            });
+          }
+        }
+        expect((yield* service.getMetadata({ paths })).entries).toEqual(expected);
+      }),
+    );
+
     // A file chip for `file://attacker.test/s/a.ts` in an agent's message sent
     // the Windows user's NTLM credentials to attacker.test as it rendered.
     it.effect("never stats a network path", () =>
