@@ -41,6 +41,8 @@ const OFFICE_MATH_NAMESPACES = new Set([
   "http://purl.oclc.org/ooxml/officeDocument/math",
 ]);
 const OFFICE_MATH_ELEMENTS = new Set([
+  "acc",
+  "accPr",
   "phant",
   "phantPr",
   "show",
@@ -108,11 +110,15 @@ const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compat
 const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
 const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
+const MATHML_TRUE = /^true$/i;
 const MATHML_EXPRESSIONS = new Set([
   "mfrac",
   "msup",
   "msub",
   "msubsup",
+  "munder",
+  "mover",
+  "munderover",
   "msqrt",
   "mroot",
   "mphantom",
@@ -217,6 +223,9 @@ interface XmlNode {
   mathmlTablePart?: "mtable" | "mtr" | "mtd";
   quotedMathmlCell?: boolean;
   epubBlock?: boolean;
+  epubSvg?: boolean;
+  epubSvgText?: boolean;
+  epubSvgLabelBreak?: boolean;
   epubScript?: "superscript" | "subscript" | undefined;
   odfInlineParagraphs?: boolean;
   odfFloating?: boolean;
@@ -495,6 +504,29 @@ function isPrimeScript(node: XmlNode) {
   );
 }
 
+function formatOfficeMathAccent(node: XmlNode) {
+  const parts = children(node).filter((part) => part.officeMath === "element");
+  const properties = parts.find((part) => part.name === "accPr");
+  const base = parts.find((part) => part.name === "e");
+  if (!base || properties?.hasText || !hasVisibleText(base)) return;
+  if (node.children.some((part) => part !== properties && part !== base)) return;
+
+  // An omitted chr supplies a circumflex. An explicit empty chr omits the accent.
+  const mark =
+    children(properties).find((part) => part.name === "chr" && part.officeMathChar !== undefined)
+      ?.officeMathChar ?? "\u0302";
+  if (!mark) return;
+
+  // A combining mark after x+y would apply to y alone. Show its scope explicitly instead.
+  const [value, more] = text(base).take(2).toArray();
+  const combining = /^\p{M}$/u.test(mark);
+  node.mathExpression = true;
+  node.children =
+    combining && typeof value === "string" && more === undefined && /^\P{M}\p{M}*$/u.test(value)
+      ? [base, mark]
+      : [`accent[${combining ? "◌" : ""}${mark}](`, base, ")"];
+}
+
 function formatOfficeMathPhantom(node: XmlNode) {
   const parts = children(node).filter((child) => child.officeMath === "element");
   const base = parts.find((part) => part.name === "e");
@@ -602,6 +634,35 @@ function formatMathmlTable(node: XmlNode, ancestors: readonly XmlNode[]) {
   node.children = nested ? ["(", ...parts, ")"] : parts;
 }
 
+function mathmlToken(operand: XmlNode) {
+  let token = operand;
+  while (token.name === "mrow") {
+    const [only, other] = children(token);
+    if (!only || other || token.children.some((part) => typeof part === "string" && part.trim()))
+      return;
+    token = only;
+  }
+  return token;
+}
+
+function mathmlLimitOperator(base: XmlNode) {
+  const token = mathmlToken(base);
+  const [value] = token?.children ?? [];
+  if (!token || token.children.length !== 1 || typeof value !== "string") return;
+  const symbol = value.trim();
+  // MathML Core operator dictionary groups H and J, plus named limits used by Pandoc.
+  if (
+    token.name === "mo" &&
+    (MATHML_TRUE.test(token.attrs.largeop ?? "") || /^[∏-∑∫-∳⋀-⋃⨀-⨞⫼⫿]$/u.test(symbol))
+  )
+    return symbol;
+  if (
+    (token.name === "mi" || token.name === "mo") &&
+    /^(?:lim|limsup|liminf|min|max|inf|sup)$/u.test(symbol)
+  )
+    return symbol;
+}
+
 function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
   if (node.name === "mphantom") {
     // Phantom content occupies space. Keep a boundary so the digits on either side don't merge.
@@ -621,14 +682,24 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
   }
 
   const [left, right, upper] = operands;
-  if (
-    !left ||
-    !right ||
-    operands.length !== (node.name === "msubsup" ? 3 : 2) ||
-    !hasVisibleText(left)
-  )
-    return;
-  // In msubsup either script can be a phantom that only reserves space for its sibling.
+  const paired = node.name === "msubsup" || node.name === "munderover";
+  if (!left || !right || operands.length !== (paired ? 3 : 2) || !hasVisibleText(left)) return;
+  let limitOperator: string | undefined;
+  // Display limits use the same notation as inline scripts. Leave accents like vector arrows alone.
+  if (node.name === "munder" || node.name === "mover" || node.name === "munderover") {
+    limitOperator = mathmlLimitOperator(left);
+    if (
+      !limitOperator ||
+      MATHML_TRUE.test(node.attrs.accent ?? "") ||
+      MATHML_TRUE.test(node.attrs.accentunder ?? "") ||
+      operands.slice(1).some((script) => {
+        const token = mathmlToken(script);
+        return token?.name === "mo" && MATHML_TRUE.test(token.attrs.accent ?? "");
+      })
+    )
+      return;
+  }
+  // Either script can be a phantom that only reserves space for its sibling.
   const showRight = hasVisibleText(right);
   const showUpper = upper && hasVisibleText(upper);
   if (!showRight && !showUpper) return;
@@ -639,7 +710,8 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
   }
 
   const fraction = node.name === "mfrac";
-  if (node.name === "msup" && isPrimeScript(right)) return;
+  const superscript = node.name === "msup" || node.name === "mover";
+  if (superscript && isPrimeScript(right)) return;
   node.mathExpression = true;
   if (fraction && /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
     node.children = [left, ", ", right];
@@ -654,8 +726,8 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
         token && ["mi", "mn", "mtext"].includes(token.name) ? token : undefined,
       );
     };
-    const operator = fraction ? "/" : node.name === "msup" ? "^" : "_";
-    node.children = group(left);
+    const operator = fraction ? "/" : superscript ? "^" : "_";
+    node.children = limitOperator ? [limitOperator] : group(left);
     if (showRight) node.children.push(operator, ...group(right));
     if (showUpper) node.children.push(...(isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]));
   }
@@ -852,10 +924,14 @@ function xml(
       attrs: Object.fromEntries(
         Object.entries(tag.attributes).flatMap(([key, value]) => {
           const local = key.split(":").at(-1)!;
-          // A foreign attribute must not shadow an XHTML table span, a PowerPoint start number,
-          // or a namespace declaration.
+          // Foreign attributes must not shadow table spans, MathML flags, slide numbers or namespaces.
           return (extension === ".epub" &&
-            (local === "colspan" || local === "rowspan" || local === "xmlns")) ||
+            (local === "colspan" ||
+              local === "rowspan" ||
+              local === "xmlns" ||
+              local === "accent" ||
+              local === "accentunder" ||
+              local === "largeop")) ||
             (extension === ".pptx" && local === "firstSlideNum") ||
             ((odf || xlsx || office) && local === "xmlns") ||
             (xlsx && name === "col")
@@ -995,6 +1071,8 @@ function xml(
       if (node.name === "semantics") node.mathmlFirstChildSeen = false;
       else node.mathmlTablePart = node.name;
     }
+    if (extension === ".epub" && node.name === "svg" && namespaceOf(tag.name, stack) === SVG_NS)
+      node.epubSvg = true;
     if (
       extension === ".epub" &&
       ["nav", "main", "details", "summary", "center"].includes(node.name) &&
@@ -1374,6 +1452,25 @@ function xml(
       const reading = children(node).find((child) => child.name === "ruby-text");
       if (base?.hasText && reading?.hasText) node.children = [base, "(", reading, ")"];
     }
+    if (
+      extension === ".epub" &&
+      node.name === "text" &&
+      namespaceOf(tag.name, [...stack, node]) === SVG_NS
+    )
+      node.epubSvgText = true;
+    if (
+      node.epubSvg &&
+      !stack.some((ancestor) => ancestor.epubSvg) &&
+      (stack.length === 1 || stack.some((ancestor) => ancestor.name === "figure"))
+    ) {
+      // Walk the illustration once so nested SVGs share its label order.
+      let hasPrevious = false;
+      for (const label of all(node, "text", [...HIDDEN, "defs"])) {
+        if (!label.epubSvgText || !label.hasText) continue;
+        if (hasPrevious) label.epubSvgLabelBreak = true;
+        hasPrevious = true;
+      }
+    }
     if (extension === ".epub" && node.name === "ruby" && stack[1]?.name === "html")
       separateRubyReadings(node);
     if (
@@ -1388,6 +1485,7 @@ function xml(
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
         const characterProperty = node.name === "chr" || node.name.endsWith("Chr");
         if (node.name === "nary") formatOfficeMathNary(node);
+        else if (node.name === "acc") formatOfficeMathAccent(node);
         else if (node.name === "phant") formatOfficeMathPhantom(node);
         else if (node.name === "d") formatOfficeMathDelimiter(node);
         else if (node.name === "f") formatOfficeMathFraction(node);
@@ -1633,6 +1731,7 @@ function omitWordFieldCodes(story: XmlNode) {
 }
 function* text(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN.has(node.name)) return;
+  if (node.epubSvgLabelBreak) yield THEMATIC_BREAK;
   if (node.mathExpression) yield MATH_EXPRESSION_BOUNDARY;
   if (node.imageDescription !== undefined) {
     yield { imageDescription: node.imageDescription };
@@ -1855,7 +1954,7 @@ function hasVisibleText(node: XmlNode): boolean {
 
 function* paragraphs(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN.has(node.name)) return;
-  if (node.imageDescription !== undefined || node.mathExpression) {
+  if (node.imageDescription !== undefined || node.mathExpression || node.epubSvgLabelBreak) {
     yield* text(node);
     return;
   }
