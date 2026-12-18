@@ -1,4 +1,5 @@
 import { AuthMcpClientAccess } from "@t3tools/contracts";
+import { T, useMessages } from "gt-react";
 import { useId } from "react";
 
 import { accessConfig } from "../auth/ConnectAgentSurface";
@@ -9,17 +10,21 @@ export function LinkAccessPicker({
   value,
   onChange,
   disabled = false,
+  forWriting = false,
 }: {
   readonly value: AuthMcpClientAccess;
   readonly onChange: (access: AuthMcpClientAccess) => void;
   readonly disabled?: boolean;
+  /** The link is being made to send work over it, which read-only cannot take. */
+  readonly forWriting?: boolean;
 }) {
   const labelId = useId();
+  const m = useMessages();
   const selected = accessConfig[value];
   return (
     <div className="space-y-1.5">
       <span id={labelId} className="block text-xs font-medium">
-        What agents here may do there
+        <T>What agents here may do there</T>
       </span>
       <Select
         value={value}
@@ -32,31 +37,38 @@ export function LinkAccessPicker({
           <SelectValue>
             <span className="flex items-center gap-2">
               <selected.icon aria-hidden className="size-4" />
-              {selected.label}
+              {m(selected.label)}
             </span>
           </SelectValue>
         </SelectTrigger>
         <SelectPopup alignItemWithTrigger={false}>
-          {AuthMcpClientAccess.literals.map((option) => {
-            const { label, description, icon: Icon } = accessConfig[option];
-            return (
-              <SelectItem key={option} value={option} hideIndicator>
-                <span className="grid min-w-0 gap-0.5 py-0.5">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                    <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                    {label}
+          {AuthMcpClientAccess.literals
+            .filter((option) => !forWriting || option !== "read-only")
+            .map((option) => {
+              const { label, description, icon: Icon } = accessConfig[option];
+              return (
+                <SelectItem key={option} value={option} hideIndicator>
+                  <span className="grid min-w-0 gap-0.5 py-0.5">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                      {m(label)}
+                    </span>
+                    <span className="text-xs leading-4 text-muted-foreground">
+                      {m(description)}
+                    </span>
                   </span>
-                  <span className="text-xs leading-4 text-muted-foreground">{description}</span>
-                </span>
-              </SelectItem>
-            );
-          })}
+                </SelectItem>
+              );
+            })}
         </SelectPopup>
       </Select>
       <p className="text-xs text-muted-foreground">
-        {selected.description} An agent never gets more access there than its own mode here. Below
-        full access, it can change only threads this link started, not that machine's own threads,
-        projects or settings.
+        {m(selected.description)}{" "}
+        <T>
+          An agent never gets more access there than its own mode here. Below full access, it can
+          change only threads this link started, not that machine's own threads, projects or
+          settings.
+        </T>
       </p>
     </div>
   );

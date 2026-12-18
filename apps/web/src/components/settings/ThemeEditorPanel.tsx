@@ -1,3 +1,5 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   MousePointer2Icon,
   PaintbrushIcon,
@@ -36,6 +38,7 @@ import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { getThemeRoleLabel, ThemeColorField } from "./ThemeColorPicker";
 import { ThemeCssEditor } from "./ThemeCssEditor";
 import {
@@ -48,12 +51,14 @@ import {
   showThemeInspectorHover,
   type ThemeElementInspection,
 } from "./themeInspector";
+import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 const THEME_EDITOR_SIMPLE_ROLES: ReadonlyArray<ThemeColorRole> = ["canvas", "accent"];
 
 type ThemeEditorColorFamily = Readonly<{
   id: string;
-  label: string;
+  label: string | Msg;
   role: ThemeColorRole;
   roles: ReadonlyArray<ThemeColorRole>;
 }>;
@@ -65,36 +70,36 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
 }> = [
   {
     id: "foundation",
-    title: "Foundation",
+    title: msg("Foundation"),
     families: [
       {
         id: "background",
-        label: "Background",
+        label: msg("Background"),
         role: "canvas",
         roles: ["canvas", "chrome", "toolbar"],
       },
-      { id: "surface", label: "Surface", role: "surface", roles: ["surface"] },
+      { id: "surface", label: msg("Surface"), role: "surface", roles: ["surface"] },
       {
         id: "raised-surface",
-        label: "Raised surface",
+        label: msg("Raised surface"),
         role: "surfaceRaised",
         roles: ["surfaceRaised"],
       },
       {
         id: "overlay",
-        label: "Overlay",
+        label: msg("Overlay"),
         role: "surfaceOverlay",
         roles: ["surfaceOverlay"],
       },
       {
         id: "text",
-        label: "Text",
+        label: msg("Text"),
         role: "text",
         roles: ["text", "toolbarForeground", "toolbarControlForeground"],
       },
       {
         id: "muted-text",
-        label: "Muted text",
+        label: msg("Muted text"),
         role: "mutedForeground",
         roles: [
           "textMuted",
@@ -107,32 +112,37 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
       },
       {
         id: "border",
-        label: "Border",
+        label: msg("Border"),
         role: "border",
         roles: ["border", "toolbarBorder", "sidebarBorder"],
       },
-      { id: "input", label: "Input", role: "input", roles: ["input"] },
+      {
+        id: "input",
+        label: msg({ context: "theme color for text fields" })`Input`,
+        role: "input",
+        roles: ["input"],
+      },
     ],
   },
   {
     id: "brand-content",
-    title: "Brand & content",
+    title: msg("Brand & content"),
     families: [
       {
         id: "subtle-surface",
-        label: "Subtle surface",
+        label: msg("Subtle surface"),
         role: "secondary",
         roles: ["secondary", "secondaryForeground", "muted", "toolbarControl"],
       },
       {
         id: "highlight-surface",
-        label: "Highlight surface",
+        label: msg("Highlight surface"),
         role: "accentSurface",
         roles: ["accentSurface", "accentSurfaceForeground", "toolbarControlHover"],
       },
       {
         id: "accent",
-        label: "Accent",
+        label: msg("Accent"),
         role: "accent",
         roles: [
           "accent",
@@ -146,19 +156,19 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
       },
       {
         id: "action",
-        label: "Action",
+        label: msg("Action"),
         role: "messageAction",
         roles: ["messageAction", "messageActionForeground", "messageActionHover"],
       },
       {
         id: "message-surface",
-        label: "Message surface",
+        label: msg("Message surface"),
         role: "messageSurface",
         roles: ["messageSurface", "messageForeground"],
       },
       {
         id: "code-surface",
-        label: "Code surface",
+        label: msg("Code surface"),
         role: "codeBackground",
         roles: ["codeBackground", "codeForeground"],
       },
@@ -166,17 +176,17 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
   },
   {
     id: "search",
-    title: "Search",
+    title: msg("Search"),
     families: [
       {
         id: "search-matches",
-        label: "Search matches",
+        label: msg("Search matches"),
         role: "searchMatchBackground",
         roles: ["searchMatchBackground", "searchMatchForeground"],
       },
       {
         id: "current-match",
-        label: "Current match",
+        label: msg("Current match"),
         role: "searchMatchActiveBackground",
         roles: ["searchMatchActiveBackground", "searchMatchActiveForeground"],
       },
@@ -184,29 +194,29 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
   },
   {
     id: "context",
-    title: "Context",
+    title: msg("Context"),
     families: [
       {
         id: "sidebar-background",
-        label: "Sidebar background",
+        label: msg("Sidebar background"),
         role: "sidebar",
         roles: ["sidebar", "sidebarForeground"],
       },
       {
         id: "sidebar-controls",
-        label: "Sidebar controls",
+        label: msg("Sidebar controls"),
         role: "sidebarControlSurface",
         roles: ["sidebarControlSurface"],
       },
       {
         id: "sidebar-selection",
-        label: "Sidebar selection",
+        label: msg("Sidebar selection"),
         role: "sidebarRowSelected",
         roles: ["sidebarRowHover", "sidebarRowActive", "sidebarRowSelected"],
       },
       {
         id: "terminal-background",
-        label: "Terminal background",
+        label: msg("Terminal background"),
         role: "terminalBackground",
         roles: [
           "terminalBackground",
@@ -220,17 +230,17 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
   },
   {
     id: "status",
-    title: "Status",
+    title: msg("Status"),
     families: [
       {
         id: "error",
-        label: "Error",
+        label: msg("Error"),
         role: "error",
         roles: ["error", "errorForeground", "errorSurface"],
       },
       {
         id: "warning",
-        label: "Warning",
+        label: msg("Warning"),
         role: "warning",
         roles: ["warning", "warningForeground", "warningSurface"],
       },
@@ -249,6 +259,11 @@ function getThemeEditorColorFamily(role: ThemeColorRole): ThemeEditorColorFamily
   return THEME_EDITOR_COLOR_FAMILY_BY_ROLE.get(role) ?? null;
 }
 
+function themeEditorRoleLabel(role: ThemeColorRole, resolve: MessageResolver = mSource): string {
+  const family = getThemeEditorColorFamily(role);
+  return family ? resolve(family.label) : getThemeRoleLabel(role, resolve);
+}
+
 type ThemeEditorColors = ThemeColors;
 type ThemeEditorColorsByAppearance = Record<ThemeAppearance, ThemeEditorColors>;
 
@@ -265,6 +280,10 @@ function getThemeEditorColorsByAppearance(): ThemeEditorColorsByAppearance {
 
 function isThemeEditorColor(value: string): boolean {
   return isThemeColor(value.trim());
+}
+
+function hasValidSimpleEditorColors(colors: ThemeEditorColors): boolean {
+  return isThemeEditorColor(colors.canvas) && isThemeEditorColor(colors.accent);
 }
 
 function getManagedEditorColors(
@@ -339,7 +358,10 @@ export function ThemeEditorPanel({
   seedName?: string | undefined;
   restoreTheme: () => void;
 }) {
+  const messages = useMessages();
+  const gt = useGT();
   const isEditing = editingTheme !== null;
+  const sourceTheme = editingTheme ?? seedTheme ?? null;
   const [name, setName] = useState("");
   const [activeAppearance, setActiveAppearance] = useState<ThemeAppearance>(initialAppearance);
   const [isAdvanced, setIsAdvanced] = useState(false);
@@ -382,7 +404,6 @@ export function ThemeEditorPanel({
   if (seededOpen !== open) {
     setSeededOpen(open);
     if (open) {
-      const sourceTheme = editingTheme ?? seedTheme ?? null;
       const nextColors = getThemeEditorColorsByAppearance();
       const nextAppearance = sourceTheme
         ? getThemeColorsForMode(sourceTheme, initialAppearance)
@@ -414,14 +435,15 @@ export function ThemeEditorPanel({
   }
 
   const nameTargetId = themeIdFromName(name);
-  const normalizedName = name.trim().toLowerCase();
+  const normalizedName = name.trim().normalize("NFC").toLowerCase();
   const mergeTarget =
     normalizedName === ""
       ? null
       : (getCustomThemes().find(
           (theme) =>
             theme.id !== editingTheme?.id &&
-            (theme.id === nameTargetId || theme.label.trim().toLowerCase() === normalizedName),
+            (theme.id === nameTargetId ||
+              theme.label.trim().normalize("NFC").toLowerCase() === normalizedName),
         ) ?? null);
   const takenAppearances = mergeTarget ? getThemeModes(mergeTarget) : [];
   // A merge keeps the target's CSS when this draft has none.
@@ -430,10 +452,14 @@ export function ThemeEditorPanel({
 
   const appearanceLockReason = (appearance: ThemeAppearance): string | null => {
     if (editableAppearances && !editableAppearances.includes(appearance)) {
-      return `“${editingTheme?.label}” has no ${appearance} palette. Create a theme with the same name to add one.`;
+      return appearance === "light"
+        ? gt`“${{ label: editingTheme?.label }}” has no light palette. Create a theme with the same name to add one.`
+        : gt`“${{ label: editingTheme?.label }}” has no dark palette. Create a theme with the same name to add one.`;
     }
     if (!isEditing && takenAppearances.includes(appearance)) {
-      return `“${mergeTarget?.label}” already has a ${appearance} palette.`;
+      return appearance === "light"
+        ? gt`“${{ label: mergeTarget?.label }}” already has a light palette.`
+        : gt`“${{ label: mergeTarget?.label }}” already has a dark palette.`;
     }
     return null;
   };
@@ -452,11 +478,20 @@ export function ThemeEditorPanel({
     }
   }
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the edited colors to the document as a live theme preview while the editor is open
+  const previewSyntax =
+    sourceTheme && getThemeColorsForMode(sourceTheme, activeAppearance)
+      ? sourceTheme.syntax
+      : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the draft theme to the document while the editor is open
   useEffect(() => {
     if (!open) return;
-    applyThemeColorPreview(colorsByAppearance[activeAppearance], activeAppearance, cssForSave);
-  }, [activeAppearance, colorsByAppearance, cssForSave, open]);
+    applyThemeColorPreview(
+      colorsByAppearance[activeAppearance],
+      activeAppearance,
+      previewSyntax,
+      cssForSave,
+    );
+  }, [activeAppearance, colorsByAppearance, cssForSave, open, previewSyntax]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the document theme when the editor closes or unmounts
   useEffect(() => {
@@ -470,7 +505,9 @@ export function ThemeEditorPanel({
     setColorsByAppearance((current) => {
       const nextColors = { ...current[activeAppearance], [role]: value };
       const shouldManageColors =
-        !isAdvanced && THEME_EDITOR_SIMPLE_ROLES.includes(role) && isThemeEditorColor(value);
+        !isAdvanced &&
+        THEME_EDITOR_SIMPLE_ROLES.includes(role) &&
+        hasValidSimpleEditorColors(nextColors);
 
       return {
         ...current,
@@ -635,10 +672,7 @@ export function ThemeEditorPanel({
     };
     const showInspection = (inspection: ThemeElementInspection) => {
       hoverInspection = inspection;
-      showThemeInspectorHover(
-        inspection,
-        getThemeEditorColorFamily(inspection.role)?.label ?? getThemeRoleLabel(inspection.role),
-      );
+      showThemeInspectorHover(inspection, themeEditorRoleLabel(inspection.role, messages));
     };
     const handlePointerOver = (event: PointerEvent) => {
       const target = event.target;
@@ -679,6 +713,9 @@ export function ThemeEditorPanel({
           : inspectThemeRoleAtElement(target);
       if (!inspection) return;
       clearHover();
+      // preventDefault keeps focus put; blur so a focused color field commits its draft before
+      // selectThemeRole can switch modes and unmount it.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       selectThemeRole(inspection.role, true);
       shouldDisarmAfterClick = true;
     };
@@ -691,7 +728,7 @@ export function ThemeEditorPanel({
       shouldDisarmAfterClick = false;
     };
     const cancelInspection = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
       // Esc leaves inspection only; Settings must not see it and close too.
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -705,8 +742,7 @@ export function ThemeEditorPanel({
         if (hoverInspection) {
           showThemeInspectorHover(
             hoverInspection,
-            getThemeEditorColorFamily(hoverInspection.role)?.label ??
-              getThemeRoleLabel(hoverInspection.role),
+            themeEditorRoleLabel(hoverInspection.role, messages),
           );
         }
       });
@@ -732,7 +768,7 @@ export function ThemeEditorPanel({
       if (hoverFrame !== null) cancelAnimationFrame(hoverFrame);
       clearThemeInspectorHover();
     };
-  }, [clearInspectorSelection, isInspecting, open, selectThemeRole]);
+  }, [clearInspectorSelection, isInspecting, open, selectThemeRole, messages]);
 
   const handleAdvancedChange = (checked: boolean) => {
     setIsAdvanced(checked);
@@ -763,13 +799,13 @@ export function ThemeEditorPanel({
 
   const handleSubmit = () => {
     if (!name.trim()) {
-      setError("Name your theme first.");
+      setError(gt`Name your theme first.`);
       return;
     }
 
     if (mergeTarget?.css && css.trim() && mergeTarget.css !== css) {
       setError(
-        `“${mergeTarget.label}” has different custom CSS. Use the same CSS or pick another name.`,
+        gt`“${{ label: mergeTarget.label }}” has different custom CSS. Use the same CSS or pick another name.`,
       );
       return;
     }
@@ -777,15 +813,20 @@ export function ThemeEditorPanel({
     try {
       const colorsForSave = !isAdvanced
         ? {
-            light: simpleColorsDirtyByAppearance.light
-              ? getManagedEditorColors("light", colorsByAppearance.light)
-              : colorsByAppearance.light,
-            dark: simpleColorsDirtyByAppearance.dark
-              ? getManagedEditorColors("dark", colorsByAppearance.dark)
-              : colorsByAppearance.dark,
+            light:
+              simpleColorsDirtyByAppearance.light &&
+              hasValidSimpleEditorColors(colorsByAppearance.light)
+                ? getManagedEditorColors("light", colorsByAppearance.light)
+                : colorsByAppearance.light,
+            dark:
+              simpleColorsDirtyByAppearance.dark &&
+              hasValidSimpleEditorColors(colorsByAppearance.dark)
+                ? getManagedEditorColors("dark", colorsByAppearance.dark)
+                : colorsByAppearance.dark,
           }
         : colorsByAppearance;
 
+      const seedSyntax = { [activeAppearance]: previewSyntax?.[activeAppearance] };
       let savedTheme: ThemeDefinition;
       let mergedAppearance: ThemeAppearance | null = null;
       let retiredTheme: ThemeDefinition | null = null;
@@ -793,24 +834,37 @@ export function ThemeEditorPanel({
         const editedModes = getThemeModes(editingTheme);
         const collision = editedModes.find((mode) => takenAppearances.includes(mode));
         if (collision) {
-          setError(`“${mergeTarget.label}” already has a ${collision} palette. Pick another name.`);
+          setError(
+            collision === "light"
+              ? gt`“${{ label: mergeTarget.label }}” already has a light palette. Pick another name.`
+              : gt`“${{ label: mergeTarget.label }}” already has a dark palette. Pick another name.`,
+          );
           return;
         }
         mergedAppearance = editedModes[0] ?? null;
         savedTheme = updateCustomTheme({
-          ...parseThemeFile({
-            version: THEME_FILE_VERSION,
-            id: mergeTarget.id,
-            name: mergeTarget.label,
-            appearance: mergeTarget.appearance,
-            colors: mergeTarget.colors,
-            variants: {
-              ...mergeTarget.variants,
-              ...Object.fromEntries(editedModes.map((mode) => [mode, colorsForSave[mode]])),
+          ...parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              id: mergeTarget.id,
+              name: mergeTarget.label,
+              appearance: mergeTarget.appearance,
+              colors: mergeTarget.colors,
+              variants: {
+                ...mergeTarget.variants,
+                ...Object.fromEntries(editedModes.map((mode) => [mode, colorsForSave[mode]])),
+              },
+              ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: {
+                ...mergeTarget.syntax,
+                ...Object.fromEntries(
+                  editedModes.map((mode) => [mode, editingTheme.syntax?.[mode]]),
+                ),
+              },
             },
-            ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
-            ...(cssForSave ? { css: cssForSave } : {}),
-          }),
+            messages,
+          ),
           ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
         });
         retiredTheme = editingTheme;
@@ -819,54 +873,66 @@ export function ThemeEditorPanel({
         const baseAppearance = editingTheme.appearance;
         const variantAppearance = baseAppearance === "light" ? "dark" : "light";
         savedTheme = updateCustomTheme({
-          ...parseThemeFile({
-            version: THEME_FILE_VERSION,
-            id: editingTheme.id,
-            name,
-            appearance: baseAppearance,
-            colors: colorsForSave[baseAppearance],
-            ...(getThemeModes(editingTheme).length > 1
-              ? { variants: { [variantAppearance]: colorsForSave[variantAppearance] } }
-              : {}),
-            ...(isAdvanced ? {} : { managed: true }),
-            ...(cssForSave ? { css: cssForSave } : {}),
-          }),
+          ...parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              id: editingTheme.id,
+              name,
+              appearance: baseAppearance,
+              colors: colorsForSave[baseAppearance],
+              ...(getThemeModes(editingTheme).length > 1
+                ? { variants: { [variantAppearance]: colorsForSave[variantAppearance] } }
+                : {}),
+              ...(isAdvanced ? {} : { managed: true }),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: editingTheme.syntax,
+            },
+            messages,
+          ),
           ...(editingTheme.collection ? { collection: editingTheme.collection } : {}),
         });
       } else if (mergeTarget) {
         if (takenAppearances.includes(activeAppearance)) {
           setError(
-            `“${mergeTarget.label}” already has light and dark palettes. Pick another name.`,
+            gt`“${{ label: mergeTarget.label }}” already has light and dark palettes. Pick another name.`,
           );
           return;
         }
         mergedAppearance = activeAppearance;
         savedTheme = updateCustomTheme({
-          ...parseThemeFile({
-            version: THEME_FILE_VERSION,
-            id: mergeTarget.id,
-            name: mergeTarget.label,
-            appearance: mergeTarget.appearance,
-            colors: mergeTarget.colors,
-            variants: {
-              ...mergeTarget.variants,
-              [activeAppearance]: colorsForSave[activeAppearance],
+          ...parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              id: mergeTarget.id,
+              name: mergeTarget.label,
+              appearance: mergeTarget.appearance,
+              colors: mergeTarget.colors,
+              variants: {
+                ...mergeTarget.variants,
+                [activeAppearance]: colorsForSave[activeAppearance],
+              },
+              ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: { ...mergeTarget.syntax, ...seedSyntax },
             },
-            ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
-            ...(cssForSave ? { css: cssForSave } : {}),
-          }),
+            messages,
+          ),
           ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
         });
       } else {
         savedTheme = installCustomTheme(
-          parseThemeFile({
-            version: THEME_FILE_VERSION,
-            name,
-            appearance: activeAppearance,
-            colors: colorsForSave[activeAppearance],
-            ...(isAdvanced ? {} : { managed: true }),
-            ...(cssForSave ? { css: cssForSave } : {}),
-          }),
+          parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              name,
+              appearance: activeAppearance,
+              colors: colorsForSave[activeAppearance],
+              ...(isAdvanced ? {} : { managed: true }),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: seedSyntax,
+            },
+            messages,
+          ),
         );
       }
       if (
@@ -885,32 +951,35 @@ export function ThemeEditorPanel({
             if (retiredTheme) installCustomTheme(retiredTheme);
           } catch {}
         }
-        setError("Theme saved, but it could not be made active. Try again.");
+        setError(gt`Theme saved, but it could not be made active. Try again.`);
         return;
       }
       onOpenChange(false);
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? cause.message
+          ? (errorDisplayMessage(cause, messages) ?? cause.message)
           : isEditing
-            ? "Could not save the theme."
-            : "Could not create the theme.",
+            ? gt`Could not save the theme.`
+            : gt`Could not create the theme.`,
       );
     }
   };
 
   const renderNameField = () => (
     <label className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-center gap-3">
-      <span className="text-sm font-medium">Theme name</span>
+      <span className="text-sm font-medium">
+        <T>Theme name</T>
+      </span>
       <Input
         autoFocus
         size="sm"
+        dir="auto"
         onChange={(event) => {
           setName(event.currentTarget.value);
           setError(null);
         }}
-        placeholder={isEditing ? "Theme name" : "e.g. Aurora"}
+        placeholder={isEditing ? gt`Theme name` : gt`e.g. Rosewood`}
         value={name}
       />
     </label>
@@ -921,23 +990,20 @@ export function ThemeEditorPanel({
     // Use aria-disabled so locked modes remain hoverable for explanatory tooltips.
     const button = (
       <Toggle aria-disabled={lockReason !== null} value={appearance}>
-        {appearance === "light" ? "Light" : "Dark"}
+        {appearance === "light" ? gt`Light` : gt`Dark`}
       </Toggle>
     );
     if (lockReason === null) return button;
-    return (
-      <Tooltip>
-        <TooltipTrigger render={button} />
-        <TooltipPopup>{lockReason}</TooltipPopup>
-      </Tooltip>
-    );
+    return <SharedTooltipTrigger render={button} label={lockReason} />;
   };
 
   const renderAppearanceButtons = () => (
     <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-center gap-3">
-      <span className="text-sm font-medium">Appearance</span>
+      <span className="text-sm font-medium">
+        <T>Appearance</T>
+      </span>
       <ToggleGroup
-        aria-label="Theme appearance"
+        aria-label={gt`Theme appearance`}
         variant="segmented"
         value={[activeAppearance]}
         onValueChange={(next) => {
@@ -959,26 +1025,40 @@ export function ThemeEditorPanel({
   const renderColorsHeader = () => (
     <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-start gap-3">
       <div>
-        <h3 className="text-sm font-medium">Colors</h3>
+        <h3 className="text-sm font-medium">
+          <T>Colors</T>
+        </h3>
         {isAdvanced ? null : (
-          <p className="text-xs text-muted-foreground">Two colors, rest derived</p>
+          <p className="text-xs text-muted-foreground">
+            <T>Two colors, rest derived</T>
+          </p>
         )}
       </div>
       <div className="flex min-w-0 items-start gap-3">
         {isAdvanced ? (
           <Input
-            aria-label="Filter colors"
+            aria-label={gt`Filter colors`}
             className="min-w-0 flex-1"
             onChange={(event) => setRoleQuery(event.currentTarget.value)}
-            placeholder="Filter colors"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || !roleQuery) return;
+              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setRoleQuery("");
+            }}
+            placeholder={gt`Filter colors`}
             size="sm"
             value={roleQuery}
           />
         ) : null}
         <label className="ml-auto flex shrink-0 cursor-pointer items-center gap-2 pt-0.5 text-sm font-medium">
-          <span>Advanced</span>
+          <span>
+            <T>Advanced</T>
+          </span>
           <Switch
-            aria-label="Use advanced theme colors"
+            aria-label={gt`Use advanced theme colors`}
             checked={isAdvanced}
             onCheckedChange={(checked) => handleAdvancedChange(Boolean(checked))}
           />
@@ -995,7 +1075,7 @@ export function ThemeEditorPanel({
       {families.map((family) => (
         <ThemeColorField
           key={family.id}
-          label={family.label}
+          label={messages(family.label)}
           onChange={updateColor}
           onEditCancel={cancelColorEdit}
           onEditStart={startColorEdit}
@@ -1010,27 +1090,33 @@ export function ThemeEditorPanel({
   );
 
   const renderColorFields = () => {
-    const query = roleQuery.trim().toLowerCase();
+    const query = foldSearchText(roleQuery.trim());
     const groups = THEME_EDITOR_ROLE_GROUPS.map((group) => ({
       ...group,
       families: group.families.filter(
         (family) =>
           !query ||
-          [family.label, ...family.roles.map((role) => getThemeRoleLabel(role))]
-            .join(" ")
-            .toLowerCase()
-            .includes(query),
+          foldSearchText(
+            [
+              messages(family.label),
+              ...family.roles.map((role) => getThemeRoleLabel(role, messages)),
+            ].join(" "),
+          ).includes(query),
       ),
     })).filter((group) => group.families.length > 0);
     return isAdvanced ? (
       <div className="space-y-5">
         {groups.map((group) => (
           <section className="space-y-2" key={group.id}>
-            <h4 className="text-sm font-medium text-foreground">{group.title}</h4>
+            <h4 className="text-sm font-medium text-foreground">{messages(group.title)}</h4>
             {renderRoleFields(group.families, "grid gap-1")}
           </section>
         ))}
-        {groups.length === 0 ? <p className="text-xs text-muted-foreground">No matches.</p> : null}
+        {groups.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            <T>No matches.</T>
+          </p>
+        ) : null}
       </div>
     ) : (
       <div className="grid gap-1">
@@ -1043,7 +1129,7 @@ export function ThemeEditorPanel({
             onSelect={selectThemeRole}
             onToggleSelected={toggleThemeRole}
             role={role}
-            label={role === "canvas" ? "Background" : "Accent"}
+            label={role === "canvas" ? gt`Background` : gt`Accent`}
             selected={selectedRole === role}
             value={colorsByAppearance[activeAppearance][role]}
           />
@@ -1133,7 +1219,7 @@ export function ThemeEditorPanel({
 
   return (
     <div
-      aria-label={isEditing ? "Edit theme" : "Create theme"}
+      aria-label={isEditing ? gt`Edit theme` : gt`Create theme`}
       className={cn(
         "dialog-glass fixed z-[110] flex max-h-[min(42rem,calc(100dvh-6rem))] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border text-popover-foreground",
         position === null && "bottom-4 right-4",
@@ -1144,7 +1230,9 @@ export function ThemeEditorPanel({
         // Popups opened from the editor are portaled outside it and handle their own Esc.
         if (event.key !== "Escape" || event.defaultPrevented) return;
         if (!event.currentTarget.contains(event.target as Node)) return;
+        // Base UI's document listener can dismiss on a bare IME Escape (keyCode 229).
         event.stopPropagation();
+        if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
         onOpenChange(false);
       }}
       ref={panelRef}
@@ -1166,15 +1254,25 @@ export function ThemeEditorPanel({
       >
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
           <h2 className="shrink-0 truncate text-sm font-medium">
-            {isEditing ? "Edit theme" : "Create theme"}
+            {isEditing ? gt`Edit theme` : gt`Create theme`}
           </h2>
           {isMinimized ? null : (
             <p className="truncate text-xs text-muted-foreground">
               {isInspecting
-                ? "Select an element · Esc to cancel"
+                ? gt`Select an element · Esc to cancel`
                 : selectedRole
-                  ? `${isAdvanced ? (getThemeEditorColorFamily(selectedRole)?.label ?? getThemeRoleLabel(selectedRole)) : getThemeRoleLabel(selectedRole)} · ${usageCount ?? 0} ${usageCount === 1 ? "use" : "uses"}`
-                  : "Select a color below"}
+                  ? gt`${{
+                      label: isAdvanced
+                        ? themeEditorRoleLabel(selectedRole, messages)
+                        : getThemeRoleLabel(selectedRole, messages),
+                    }} · ${plural(
+                      { count: usageCount ?? 0 },
+                      {
+                        one: part`${{ count: usageCount ?? 0 }} use`,
+                        other: part`${{ count: usageCount ?? 0 }} uses`,
+                      },
+                    )}`
+                  : gt`Select a color below`}
             </p>
           )}
         </div>
@@ -1182,7 +1280,9 @@ export function ThemeEditorPanel({
           <TooltipTrigger
             render={
               <Button
-                aria-label={isInspecting ? "Cancel inspecting app colors" : "Inspect app colors"}
+                aria-label={
+                  isInspecting ? gt`Cancel inspecting app colors` : gt`Inspect app colors`
+                }
                 aria-pressed={isInspecting}
                 size="xs"
                 variant={isInspecting ? "secondary" : "ghost"}
@@ -1195,16 +1295,16 @@ export function ThemeEditorPanel({
                 }}
               >
                 <MousePointer2Icon />
-                {isInspecting ? "Cancel" : "Inspect"}
+                {isInspecting ? gt`Cancel` : gt`Inspect`}
               </Button>
             }
           />
           <TooltipPopup data-theme-editor-panel="">
-            {isInspecting ? "Cancel and clear the selection" : "Pick a color from the app"}
+            {isInspecting ? gt`Cancel and clear the selection` : gt`Pick a color from the app`}
           </TooltipPopup>
         </Tooltip>
         <Button
-          aria-label={isMinimized ? "Expand the theme editor" : "Minimize the theme editor"}
+          aria-label={isMinimized ? gt`Expand the theme editor` : gt`Minimize the theme editor`}
           size="icon-xs"
           variant="ghost"
           onClick={() => setIsMinimized(!isMinimized)}
@@ -1212,7 +1312,7 @@ export function ThemeEditorPanel({
           {isMinimized ? <ChevronUpIcon /> : <ChevronDownIcon />}
         </Button>
         <Button
-          aria-label="Close the theme editor"
+          aria-label={gt`Close the theme editor`}
           size="icon-xs"
           variant="ghost"
           onClick={() => onOpenChange(false)}
@@ -1243,13 +1343,15 @@ export function ThemeEditorPanel({
                 onClick={() => setCssOpen(!cssOpen)}
               >
                 {cssOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
-                Custom CSS
+                <T>Custom CSS</T>
               </Button>
               {cssOpen ? (
                 <>
                   <p className="text-xs text-muted-foreground">
-                    Saved with this theme and included when you export it. Web and desktop only.
-                    Rules that load remote files are ignored.
+                    <T>
+                      Saved with this theme and included when you export it. Web and desktop only.
+                      Rules that load remote files are ignored.
+                    </T>
                   </p>
                   <ThemeCssEditor value={css} onChange={setCss} />
                 </>
@@ -1258,24 +1360,24 @@ export function ThemeEditorPanel({
           </div>
           <div className="flex items-center justify-end gap-2 border-t border-border/70 px-3 py-2">
             <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>
-              Cancel
+              <T>Cancel</T>
             </Button>
             <Button disabled={!name.trim()} size="sm" onClick={handleSubmit}>
               {isEditing ? (
                 mergeTarget ? (
-                  `Merge into “${mergeTarget.label}”`
+                  gt`Merge into “${{ label: mergeTarget.label }}”`
                 ) : (
-                  "Save changes"
+                  gt`Save changes`
                 )
               ) : mergeTarget ? (
                 <>
                   <PlusIcon />
-                  {`Add ${activeAppearance} palette`}
+                  {activeAppearance === "light" ? gt`Add light palette` : gt`Add dark palette`}
                 </>
               ) : (
                 <>
                   <PaintbrushIcon />
-                  Create theme
+                  <T>Create theme</T>
                 </>
               )}
             </Button>

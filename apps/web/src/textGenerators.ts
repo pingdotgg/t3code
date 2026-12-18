@@ -1,6 +1,6 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type ModelSelection,
@@ -15,7 +15,7 @@ import {
   type TextGeneratorModel,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
+import { getMessages, mSource, msg, useMessages } from "gt-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import {
@@ -23,6 +23,7 @@ import {
   type ProviderInstanceEntry,
   providerInstanceEntriesFor,
 } from "./providerInstances";
+import type { MessageResolver } from "./i18n/messages";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { formatEnvironmentQueryError } from "./state/query";
 import { serverEnvironment } from "./state/server";
@@ -49,15 +50,23 @@ export const TEXT_GENERATOR_PRESETS: ReadonlyArray<TextGeneratorPreset> = [
     kind: "anthropic",
     baseUrl: "https://api.anthropic.com/v1",
   },
-  { id: "custom", label: "Custom (OpenAI-compatible)", kind: "openaiCompatible", baseUrl: "" },
+  {
+    id: "custom",
+    label: msg("Custom (OpenAI-compatible)"),
+    kind: "openaiCompatible",
+    baseUrl: "",
+  },
 ];
 
-export function textGeneratorDisplayName(config: TextGeneratorConfig): string {
+export function textGeneratorDisplayName(
+  config: TextGeneratorConfig,
+  resolve: MessageResolver = mSource,
+): string {
   if (config.label) return config.label;
   const preset = TEXT_GENERATOR_PRESETS.find(
     (candidate) => candidate.baseUrl === config.baseUrl && candidate.kind === config.kind,
   );
-  if (preset) return preset.label;
+  if (preset) return resolve(preset.label);
   try {
     return new URL(config.baseUrl).host;
   } catch {
@@ -125,20 +134,9 @@ const textGeneratorModelsAtom = Atom.family((key: string) => {
   return Atom.make((get) => {
     // Read again after a refresh; the server's cache already holds the new list by then.
     get(refreshCountAtom(`${environmentId}:${id}`));
-    return Effect.promise(() =>
-      runAtomCommand(
-        get.registry,
-        serverEnvironment.listTextGeneratorModels,
-        { environmentId, input: { id } },
-        { reportFailure: false },
-      ),
-    ).pipe(
-      Effect.flatMap((result) =>
-        result._tag === "Success"
-          ? Effect.succeed(result.value.models)
-          : Effect.fail(formatEnvironmentQueryError(result.cause)),
-      ),
-    );
+    return serverEnvironment.listTextGeneratorModels
+      .run(get.registry, { environmentId, input: { id } })
+      .pipe(Effect.map((result) => result.models));
   }).pipe(Atom.setIdleTTL(5 * 60_000), Atom.withLabel(`text-generator-models:${key}`));
 });
 
@@ -174,7 +172,7 @@ export async function refreshTextGeneratorModels(
   rereadTextGeneratorModels(environmentId, id);
   return result._tag === "Success"
     ? { count: result.value.models.length }
-    : { error: formatEnvironmentQueryError(result.cause) };
+    : { error: formatEnvironmentQueryError(result.cause, await getMessages()) };
 }
 
 /** Lists the models unsaved settings reach, to check them before saving. */
@@ -191,7 +189,7 @@ export async function checkTextGeneratorConfig(
   );
   return result._tag === "Success"
     ? { models: result.value.models }
-    : { error: formatEnvironmentQueryError(result.cause) };
+    : { error: formatEnvironmentQueryError(result.cause, await getMessages()) };
 }
 
 /**
@@ -209,7 +207,9 @@ export async function testTextGeneratorModel(
     { environmentId, input: { id, test: true, model } },
     { reportFailure: false },
   );
-  return result._tag === "Success" ? null : formatEnvironmentQueryError(result.cause);
+  return result._tag === "Success"
+    ? null
+    : formatEnvironmentQueryError(result.cause, await getMessages());
 }
 
 /** A saved text generator's model list, shared with the pickers. */
@@ -217,7 +217,7 @@ export function useTextGeneratorModels(
   environmentId: EnvironmentId,
   id: ProviderInstanceId,
   config: TextGeneratorConfig,
-): AsyncResult.AsyncResult<ReadonlyArray<TextGeneratorModel>, string> {
+): AsyncResult.AsyncResult<ReadonlyArray<TextGeneratorModel>, unknown> {
   return useAtomValue(
     textGeneratorModelsAtom(
       JSON.stringify([
@@ -239,8 +239,9 @@ function toProviderModel(model: TextGeneratorModel): ServerProviderModel {
 function textGeneratorSnapshot(
   id: ProviderInstanceId,
   config: TextGeneratorConfig,
-  result: AsyncResult.AsyncResult<ReadonlyArray<TextGeneratorModel>, string>,
+  result: AsyncResult.AsyncResult<ReadonlyArray<TextGeneratorModel>, unknown>,
   selectedModels: ReadonlyArray<string>,
+  resolve: MessageResolver,
 ): ServerProvider {
   const discovered = AsyncResult.isSuccess(result) ? result.value.map(toProviderModel) : [];
   const missing = [...new Set(selectedModels)]
@@ -251,11 +252,12 @@ function textGeneratorSnapshot(
       isCustom: false,
       capabilities: null,
     }));
-  const failure = Option.getOrUndefined(AsyncResult.error(result));
+  const failure =
+    result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, resolve) : undefined;
   return {
     instanceId: id,
     driver: textGeneratorBrand(config),
-    displayName: textGeneratorDisplayName(config),
+    displayName: textGeneratorDisplayName(config, resolve),
     supportsTextGeneration: true,
     enabled: config.enabled,
     installed: true,
@@ -289,6 +291,7 @@ export function useTextGenerationTargets(input: {
   readonly entries: ReadonlyArray<ProviderInstanceEntry>;
 } {
   const { environmentId, settings } = input;
+  const resolve = useMessages();
   const generators =
     environmentId === null
       ? []
@@ -320,6 +323,7 @@ export function useTextGenerationTargets(input: {
       input.selections.flatMap((selection) =>
         selection?.instanceId === id && selection.model ? [selection.model] : [],
       ),
+      resolve,
     ),
   );
   const providers = input.providers.filter(

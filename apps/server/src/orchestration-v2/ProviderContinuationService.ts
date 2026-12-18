@@ -15,16 +15,9 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
+import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
-
-function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
-  const taskList = taskIds.join(", ");
-  return taskIds.length === 1
-    ? `Delegated task ${taskList} reached a terminal state. Use task_status with taskId ${taskList} to read the result.`
-    : `Delegated tasks ${taskList} reached terminal states. Use task_status with each taskId to read the results.`;
-}
 
 function currentDelegatedCompletionDelivery(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "providerTurns">,
@@ -293,8 +286,12 @@ export const layer = Layer.effectDiscard(
       },
     );
 
-    yield* requests.take.pipe(
-      Effect.flatMap((request) =>
+    const takeNext =
+      requests.takeTracked ??
+      Effect.map(requests.take, (request) => ({ request, release: () => {} }));
+
+    yield* takeNext.pipe(
+      Effect.flatMap(({ request, release }) =>
         dispatchContinuation(request).pipe(
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
@@ -340,7 +337,10 @@ export const layer = Layer.effectDiscard(
             }),
           ),
           // A dispatch can wait on its parent's lock, so only its own thread's later requests queue behind it.
-          (handled) => continuations.run(request.threadId, handled),
+          (handled) =>
+            continuations
+              .run(request.threadId, handled)
+              .pipe(Effect.ensuring(Effect.sync(release))),
         ),
       ),
       Effect.forever,

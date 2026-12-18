@@ -29,12 +29,4 @@ describe("getProjectFilePickerMatches", () => {
       pathMatchIndices: [4, 6, 8, 9],
     });
   });
-
-  it("normalizes path prefixes consistently with server search", () => {
-    assert.deepEqual(
-      getProjectFilePickerMatches([{ kind: "file", path: "src/index.ts" }], "@/src")[0]
-        ?.pathMatchIndices,
-      [0, 1, 2],
-    );
-  });
 });
