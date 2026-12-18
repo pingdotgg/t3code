@@ -104,7 +104,8 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
   return segments.join("/");
 }
 
-const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*(?:"([^"]+)"|'([^']+)')/g;
+const IMPORT_SPECIFIER =
+  /(?:\bfrom|\bimport|\brequire\s*\()\s*(?:\/\*(?:[^*]|\*(?!\/))*\*\/\s*)*(?:\(\s*)?(?:"([^"]+)"|'([^']+)')/g;
 
 function importedPaths(
   path: string,
