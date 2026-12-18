@@ -388,7 +388,6 @@ export function makeThreadPullRequests(
       }
       if (linkState !== "merged") allMerged = false;
     }
-    // Closed and merged links don't decide between open and draft.
     const state: ThreadPullRequestBadge["state"] = hasReady
       ? "open"
       : hasDraft
