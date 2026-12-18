@@ -384,6 +384,7 @@ export class ServerSettingsService extends Context.Service<
     readonly updateProjectSettingsOverrides: (
       projectId: ProjectId,
       update: (current: ProjectSettingsOverrides | undefined) => ProjectSettingsOverrides,
+      patch?: ProjectSettingsOverrides,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly withSettingsSnapshot: <A, E, R>(
@@ -1785,9 +1786,11 @@ const make = Effect.gen(function* () {
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),
       ),
-    updateProjectSettingsOverrides: (projectId, update) =>
-      updateAndPersistSettings({}, (current) =>
-        Effect.succeed(applyProjectSettingsOverridesUpdate(current, projectId, update)),
+    updateProjectSettingsOverrides: (projectId, update, patch) =>
+      updateAndPersistSettings(
+        patch === undefined ? {} : { projectSettingsOverrides: { [projectId]: patch } },
+        (current) =>
+          Effect.succeed(applyProjectSettingsOverridesUpdate(current, projectId, update)),
       ),
     withSettingsSnapshot,
     get streamChanges() {

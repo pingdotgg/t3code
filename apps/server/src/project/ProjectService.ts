@@ -608,35 +608,41 @@ export const make = Effect.gen(function* () {
     input.defaultThreadEnvMode === undefined &&
     input.autoPull === undefined
       ? Effect.void
-      : serverSettings
-          .updateProjectSettingsOverrides(projectId, (current) => {
-            const entry = {
-              ...current,
-              ...(input.scripts === undefined ? {} : { defaultProjectScripts: input.scripts }),
-              ...(input.defaultModelSelection == null
-                ? {}
-                : { defaultModelSelection: input.defaultModelSelection }),
-              ...(input.defaultThreadEnvMode == null
-                ? {}
-                : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-              ...(input.autoPull === undefined ? {} : { defaultAutoPull: input.autoPull }),
-            };
-            // A cleared project default inherits the machine's setting again.
-            if (input.defaultModelSelection === null) delete entry.defaultModelSelection;
-            if (input.defaultThreadEnvMode === null) delete entry.defaultThreadEnvMode;
-            return entry;
-          })
-          .pipe(
-            Effect.asVoid,
-            Effect.mapError(
-              (cause) =>
-                new ProjectOperationError({
-                  operation: "dispatch-project-command",
-                  projectId,
-                  cause,
-                }),
-            ),
-          );
+      : (() => {
+          const patch = {
+            ...(input.scripts === undefined ? {} : { defaultProjectScripts: input.scripts }),
+            ...(input.defaultModelSelection == null
+              ? {}
+              : { defaultModelSelection: input.defaultModelSelection }),
+            ...(input.defaultThreadEnvMode == null
+              ? {}
+              : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
+            ...(input.autoPull === undefined ? {} : { defaultAutoPull: input.autoPull }),
+          };
+          return serverSettings
+            .updateProjectSettingsOverrides(
+              projectId,
+              (current) => {
+                const entry = { ...current, ...patch };
+                // A cleared project default inherits the machine's setting again.
+                if (input.defaultModelSelection === null) delete entry.defaultModelSelection;
+                if (input.defaultThreadEnvMode === null) delete entry.defaultThreadEnvMode;
+                return entry;
+              },
+              patch,
+            )
+            .pipe(
+              Effect.asVoid,
+              Effect.mapError(
+                (cause) =>
+                  new ProjectOperationError({
+                    operation: "dispatch-project-command",
+                    projectId,
+                    cause,
+                  }),
+              ),
+            );
+        })();
 
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {

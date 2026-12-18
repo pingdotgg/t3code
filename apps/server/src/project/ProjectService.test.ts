@@ -235,7 +235,7 @@ it.effect("a retry finishes saving project actions after a settings write failur
     const service = yield* ProjectService.make.pipe(
       Effect.provideService(ServerSettings.ServerSettingsService, {
         ...settings,
-        updateProjectSettingsOverrides: (id, update) =>
+        updateProjectSettingsOverrides: (id, update, patch) =>
           Effect.suspend(() => {
             if (failWrite) {
               failWrite = false;
@@ -247,7 +247,7 @@ it.effect("a retry finishes saving project actions after a settings write failur
                 }),
               );
             }
-            return settings.updateProjectSettingsOverrides(id, update);
+            return settings.updateProjectSettingsOverrides(id, update, patch);
           }),
       }),
     );
@@ -295,8 +295,8 @@ it.effect("preserves a concurrent MCP override when saving project settings", ()
       Effect.provideService(ServerSettings.ServerSettingsService, {
         ...settings,
         getSettings: settings.getSettings.pipe(Effect.tap(() => addMcp)),
-        updateProjectSettingsOverrides: (id, update) =>
-          addMcp.pipe(Effect.andThen(settings.updateProjectSettingsOverrides(id, update))),
+        updateProjectSettingsOverrides: (id, update, patch) =>
+          addMcp.pipe(Effect.andThen(settings.updateProjectSettingsOverrides(id, update, patch))),
       }),
     );
     const cmd = (suffix: string) => CommandId.make(`command:mcp-race:${suffix}`);
@@ -1007,7 +1007,7 @@ it.effect(
       const service = yield* ProjectService.make.pipe(
         Effect.provideService(ServerSettings.ServerSettingsService, {
           ...settings,
-          updateProjectSettingsOverrides: (id, update) =>
+          updateProjectSettingsOverrides: (id, update, patch) =>
             Effect.gen(function* () {
               if (serviceRef !== null) {
                 observedDuringBeforeCommit.push(yield* serviceRef.topologyRevision);
@@ -1020,7 +1020,7 @@ it.effect(
                   cause: new Error("Temporary settings write failure"),
                 });
               }
-              return yield* settings.updateProjectSettingsOverrides(id, update);
+              return yield* settings.updateProjectSettingsOverrides(id, update, patch);
             }),
         }),
         Effect.provideService(EventSink.EventSinkV2, {
