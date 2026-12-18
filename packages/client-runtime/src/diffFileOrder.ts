@@ -109,6 +109,8 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
 }
 
 const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*(?:"([^"]+)"|'([^']+)')/g;
+const QUOTED_LINE_START = /^\s*["']/;
+const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 
 function importedPaths(
   path: string,
@@ -141,26 +143,25 @@ function importedPaths(
       if (target !== undefined && target !== path) imported.add(target);
     }
   };
+  // A path on the line after `import`, `from` or `} from` belongs to it, unless a new hunk starts
+  // there and the previous line is unrelated code.
+  const scanSide = (
+    file: OrderableDiffFile,
+    lines: ReadonlyArray<string>,
+    hunkStart: "additionLineIndex" | "deletionLineIndex",
+  ) => {
+    lines.forEach((line, index) => {
+      const continuesImport =
+        index > 0 &&
+        QUOTED_LINE_START.test(line) &&
+        DANGLING_IMPORT.test(lines[index - 1]!) &&
+        !file.hunks?.some((hunk) => hunk[hunkStart] === index);
+      scan(continuesImport ? `import ${line}` : line);
+    });
+  };
   for (const file of files) {
-    const scanSide = (
-      lines: ReadonlyArray<string>,
-      start: "additionLineIndex" | "deletionLineIndex",
-    ) => {
-      lines.forEach((line, index) => {
-        if (
-          index > 0 &&
-          /^\s*["']/.test(line) &&
-          /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/.test(lines[index - 1]!) &&
-          !file.hunks?.some((hunk) => hunk[start] === index)
-        ) {
-          scan("import " + line);
-        } else {
-          scan(line);
-        }
-      });
-    };
-    scanSide(file.additionLines, "additionLineIndex");
-    scanSide(file.deletionLines, "deletionLineIndex");
+    scanSide(file, file.additionLines, "additionLineIndex");
+    scanSide(file, file.deletionLines, "deletionLineIndex");
   }
   return imported;
 }
