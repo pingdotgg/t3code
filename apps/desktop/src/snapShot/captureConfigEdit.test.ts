@@ -121,6 +121,11 @@ describe("Hyprland capture config edits", () => {
   ] as const)("does not steal an existing %s shortcut", (format, source) => {
     expect(() => editCaptureConfig(source, format, app, "install")).toThrow("already used");
   });
+  it("recognizes a described binding as this app's capture binding", () => {
+    const source = `bindd = CTRL SHIFT, 2, Capture window, global, ${app}:capture-window\n`;
+    expect(editCaptureConfig(source, "hyprland", app, "install").after).toBe(source);
+    expect(editCaptureConfig(source, "hyprland", app, "remove").after).toBe("");
+  });
   it.each([
     "return {}",
     "local M = {}\n  return M",
