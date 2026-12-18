@@ -180,6 +180,21 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   useLayoutEffect(() => {
     if (isMenuOpen) return lockBackgroundScroll(popupRef.current ?? triggerRef.current);
   }, [isMenuOpen]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a kept-mounted popup keeps its scroll offsets, so each open starts at the top like a fresh mount
+  useLayoutEffect(() => {
+    const popup = popupRef.current;
+    if (!isMenuOpen || !keepMounted || !popup) return;
+    // The popup is still hidden in this commit, and a hidden element ignores scrollTop.
+    const view = popup.ownerDocument.defaultView ?? window;
+    const frame = view.requestAnimationFrame(() => {
+      const focused = popup.ownerDocument.activeElement;
+      for (const element of popup.querySelectorAll("*")) {
+        // A shortcut that focused a row keeps it in view.
+        if (element.scrollTop > 0 && !element.contains(focused)) element.scrollTop = 0;
+      }
+    });
+    return () => view.cancelAnimationFrame(frame);
+  }, [isMenuOpen, keepMounted]);
 
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;

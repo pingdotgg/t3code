@@ -400,17 +400,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   useLayoutEffect(() => {
     if (props.open) return registerModelPickerContent(view.document);
   }, [props.open, view]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a kept-mounted docked picker keeps its DOM scroll, so each open starts at the top like a fresh mount
-  useLayoutEffect(() => {
-    if (!props.open) return;
-    void modelListRef.current?.scrollToOffset({ offset: 0, animated: false });
-    // The popup is still hidden in this commit and a hidden element ignores scrollTop.
-    const frame = view.requestAnimationFrame(() => {
-      const rail = pickerContentRef.current?.querySelector("[data-model-picker-sidebar-scroll]");
-      if (rail) rail.scrollTop = 0;
-    });
-    return () => view.cancelAnimationFrame(frame);
-  }, [props.open, view]);
   const highlightedModelKeyRef = useRef<string | null>(null);
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
   const activeEntry = props.instanceEntries.find(
