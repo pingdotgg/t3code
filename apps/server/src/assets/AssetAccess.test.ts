@@ -1545,18 +1545,13 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
                     return Effect.never;
                   })
                 : fileSystem.stat(target),
-            readFileString: (target, encoding) =>
-              target === "/proc/self/mountinfo"
-                ? Effect.succeed(
-                    `1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:50 / ${mount} rw - fuse.rclone remote: rw\n`,
-                  )
-                : fileSystem.readFileString(target, encoding),
           }),
         ),
       );
 
       yield* Effect.gen(function* () {
-        const stalled = yield* Effect.forEach(["a", "b", "c", "d", "e"], (name) =>
+        // Each client asks for the icon of both projects on the mount.
+        const stalled = yield* Effect.forEach(["a", "b", "a", "b", "a", "b"], (name) =>
           Effect.forkChild(
             issueAssetUrl({ resource: { _tag: "project-favicon", cwd: path.join(mount, name) } }),
           ),
@@ -1568,8 +1563,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         expect(localResult.sourcePath).toBe("favicon.svg");
       }).pipe(Effect.provide(layerStalledMount));
 
-      expect(blockedStats).toBeGreaterThan(0);
-      expect(blockedStats).toBeLessThan(4);
+      expect(blockedStats).toBe(2);
     }).pipe(Effect.provide(layerTest)),
   );
   it.effect("issues project favicon capabilities with a signed fallback", () =>

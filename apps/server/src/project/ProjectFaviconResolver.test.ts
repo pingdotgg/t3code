@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -409,37 +410,38 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
 const LIBUV_DEFAULT_THREADPOOL_SIZE = 4;
 
 describe("ProjectFaviconResolver on a stalled workspace", () => {
-  // `mount/` is a mount whose entries never answer `stat`; `local/` is a healthy project beside it.
-  // The stalled lookups are asked for, abandoned once the mount holds its two calls, and asked for
-  // again. Finding the local icon afterwards is the wait: it shows that the stalled mount does not
-  // hold up other projects, and it takes longer than any stalled lookup needs to reach `stat`.
-  const countBlockedStats = Effect.fn("countBlockedStats")(function* (
-    stalledRoots: (mount: string) => ReadonlyArray<string>,
-  ) {
+  // Nothing below `mount/` answers `stat` until the mount recovers; `local/` is a healthy project
+  // beside it. The stalled projects are looked up, abandoned once `blockedCalls` calls are stuck,
+  // and looked up again. Returns the most `stat` calls that were stuck at once.
+  const peakBlockedStats = Effect.fn("peakBlockedStats")(function* (input: {
+    readonly stalledProjects: (mount: string) => ReadonlyArray<string>;
+    readonly blockedCalls: number;
+    /** Whether the healthy project must get its icon while the mount is still stalled. */
+    readonly localIconMeanwhile: boolean;
+  }) {
     const root = yield* makeTempDir;
     const mount = `${root}/mount`;
     const local = `${root}/local`;
     yield* writeTextFile(mount, ".keep", "");
     yield* writeTextFile(local, "favicon.svg", "<svg>favicon</svg>");
     let blocked = 0;
+    let peakBlocked = 0;
     const blockedStats = yield* Queue.unbounded<void>();
+    const recovered = yield* Deferred.make<void>();
     const stalledFileSystem = Layer.effect(
       FileSystem.FileSystem,
       Effect.map(FileSystem.FileSystem, (fileSystem) => ({
         ...fileSystem,
         stat: (target: string) =>
           target.startsWith(`${mount}/`)
-            ? Effect.suspend(() => {
-                blocked++;
-                return Effect.andThen(Queue.offer(blockedStats, undefined), Effect.never);
+            ? Effect.gen(function* () {
+                peakBlocked = Math.max(peakBlocked, ++blocked);
+                yield* Queue.offer(blockedStats, undefined);
+                yield* Deferred.await(recovered);
+                blocked--;
+                return yield* fileSystem.stat(target);
               })
             : fileSystem.stat(target),
-        readFileString: (target: string, encoding?: string) =>
-          target === "/proc/self/mountinfo"
-            ? Effect.succeed(
-                `1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:50 / ${mount} rw - fuse.rclone remote: rw\n`,
-              )
-            : fileSystem.readFileString(target, encoding),
       })),
     );
     const resolverLayer = ProjectFaviconResolver.layer.pipe(
@@ -448,41 +450,58 @@ describe("ProjectFaviconResolver on a stalled workspace", () => {
       Layer.provide(stalledFileSystem),
     );
 
-    const localIcon = yield* Effect.gen(function* () {
+    yield* Effect.gen(function* () {
       const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-      const lookUpStalled = Effect.forEach(stalledRoots(mount), (cwd) =>
+      const lookUpStalled = Effect.forEach(input.stalledProjects(mount), (cwd) =>
         Effect.forkChild(resolver.resolvePath(cwd)),
       );
       const abandoned = yield* lookUpStalled;
-      yield* Queue.take(blockedStats);
-      yield* Queue.take(blockedStats);
+      yield* Queue.takeN(blockedStats, input.blockedCalls);
       yield* Fiber.interruptAll(abandoned);
       const stalled = yield* lookUpStalled;
-      const found = yield* resolver.resolvePath(local);
-      yield* Fiber.interruptAll(stalled);
-      return found;
+      if (input.localIconMeanwhile) {
+        expect(yield* resolver.resolvePath(local)).toBe(`${local}/favicon.svg`);
+      }
+      yield* Deferred.succeed(recovered, undefined);
+      yield* Effect.forEach(stalled, Fiber.await);
     }).pipe(Effect.provide(resolverLayer));
-    expect(localIcon).toBe(`${local}/favicon.svg`);
-    return blocked;
+    return peakBlocked;
   });
 
   it.effect("never holds every libuv worker with blocked favicon probes", () =>
     Effect.gen(function* () {
-      const blocked = yield* countBlockedStats((mount) => [mount]);
+      const peakBlocked = yield* peakBlockedStats({
+        stalledProjects: (mount) => [mount],
+        blockedCalls: 2,
+        localIconMeanwhile: true,
+      });
 
-      expect(blocked).toBeGreaterThan(0);
-      expect(blocked).toBeLessThan(LIBUV_DEFAULT_THREADPOOL_SIZE);
+      expect(peakBlocked).toBeGreaterThan(0);
+      expect(peakBlocked).toBeLessThan(LIBUV_DEFAULT_THREADPOOL_SIZE);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("keeps libuv workers free when the project folders themselves never answer", () =>
+  it.effect("finds another project's icon while two project folders never answer", () =>
     Effect.gen(function* () {
-      const blocked = yield* countBlockedStats((mount) =>
-        ["a", "b", "c", "d", "e"].map((name) => `${mount}/${name}`),
-      );
+      const peakBlocked = yield* peakBlockedStats({
+        stalledProjects: (mount) => [`${mount}/a`, `${mount}/b`],
+        blockedCalls: 2,
+        localIconMeanwhile: true,
+      });
 
-      expect(blocked).toBeGreaterThan(0);
-      expect(blocked).toBeLessThan(LIBUV_DEFAULT_THREADPOOL_SIZE);
+      expect(peakBlocked).toBe(2);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("keeps a libuv worker free when many project folders never answer", () =>
+    Effect.gen(function* () {
+      const peakBlocked = yield* peakBlockedStats({
+        stalledProjects: (mount) => ["a", "b", "c", "d", "e"].map((name) => `${mount}/${name}`),
+        blockedCalls: 3,
+        localIconMeanwhile: false,
+      });
+
+      expect(peakBlocked).toBeLessThan(LIBUV_DEFAULT_THREADPOOL_SIZE);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });

@@ -797,6 +797,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         .boundFileWork(
           input.resource.cwd,
           workspacePaths.normalizeWorkspaceRoot(input.resource.cwd),
+          { rootCheck: true },
         )
         .pipe(
           Effect.mapError(
@@ -839,7 +840,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       const canonicalFaviconPath = sourceFaviconPath
         ? yield* faviconResolver
             .boundFileWork(
-              isExternalOverride ? sourceFaviconPath : workspaceRoot,
+              workspaceRoot,
               isExternalOverride
                 ? resolveCanonicalFile(sourceFaviconPath)
                 : resolveCanonicalWorkspaceFile({ workspaceRoot, relativePath: sourceFaviconPath }),
@@ -891,7 +892,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       if (sourceFaviconPath && canonicalFaviconPath) {
         const digest = yield* Digest.Digest;
         const faviconBytes = yield* faviconResolver
-          .boundFileWork(canonicalFaviconPath, fileSystem.readFile(canonicalFaviconPath))
+          .boundFileWork(workspaceRoot, fileSystem.readFile(canonicalFaviconPath))
           .pipe(
             Effect.mapError(
               (cause) =>
