@@ -3871,6 +3871,59 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const useFixedThreadHeader = productSurface("sidebarLayout") === "upstream";
+  const threadHeaderGroup = (
+    <SidebarGroup
+      className={cn(
+        "z-[1]",
+        !useFixedThreadHeader && sectionHeadersInList && "-mb-(--sidebar-content-inset)",
+      )}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (
+          next &&
+          (event.currentTarget.contains(next) || next === clearSearchHistoryRef.current)
+        ) {
+          return;
+        }
+        setSearchFocused(false);
+        if (showRecentSearches) setSearchHighlightKey(null);
+      }}
+    >
+      <SidebarThreadHeader
+        hasProjects={projectGroups.length > 0}
+        projectScope={
+          <SidebarProjectScopeMenu
+            scopeGroups={scopeGroups}
+            scopedProjectGroups={scopedProjectGroups}
+            projectScopeKeys={projectScopeKeys}
+            showProjectEnvironments={showProjectEnvironments}
+            primaryEnvironmentId={primaryEnvironmentId}
+            environmentMachineById={environmentMachineById}
+            keybindings={keybindings}
+            onSetProjectScopeKeys={setProjectScopeKeys}
+            onToggleProjectScopeKey={toggleProjectScopeKey}
+            onOpenProjectSettings={openProjectSettings}
+            onOpenAddProject={openAddProjectCommandPalette}
+          />
+        }
+        onNewThread={handleNewThreadClick}
+        newThreadDisabled={projects.length === 0}
+        newThreadShortcutLabel={newThreadShortcutLabel}
+        newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
+        showNewThreadInProjectHint={false}
+        searchInputRef={threadSearchInputRef}
+        searchQuery={threadSearchQuery}
+        onSearchQueryChange={changeThreadSearch}
+        onSearchFocus={() => setSearchFocused(true)}
+        onSearchKeyDown={handleThreadSearchKeyDown}
+        isSearching={isSearchingThreads}
+        searchResultCount={searchResultKeys.length}
+        activeSearchResultIndex={activeSearchResultIndex}
+        onClearSearch={clearThreadSearch}
+      />
+    </SidebarGroup>
+  );
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
@@ -3886,56 +3939,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ? "min-h-[calc(100%+1.5rem)]"
               : "min-h-[calc(100%+3rem)]"),
         )}
-        fixedHeader={
-          <SidebarGroup
-            className="z-[1]"
-            onBlur={(event) => {
-              const next = event.relatedTarget;
-              if (
-                next &&
-                (event.currentTarget.contains(next) || next === clearSearchHistoryRef.current)
-              ) {
-                return;
-              }
-              setSearchFocused(false);
-              if (showRecentSearches) setSearchHighlightKey(null);
-            }}
-          >
-            <SidebarThreadHeader
-              hasProjects={projectGroups.length > 0}
-              projectScope={
-                <SidebarProjectScopeMenu
-                  scopeGroups={scopeGroups}
-                  scopedProjectGroups={scopedProjectGroups}
-                  projectScopeKeys={projectScopeKeys}
-                  showProjectEnvironments={showProjectEnvironments}
-                  primaryEnvironmentId={primaryEnvironmentId}
-                  environmentMachineById={environmentMachineById}
-                  keybindings={keybindings}
-                  onSetProjectScopeKeys={setProjectScopeKeys}
-                  onToggleProjectScopeKey={toggleProjectScopeKey}
-                  onOpenProjectSettings={openProjectSettings}
-                  onOpenAddProject={openAddProjectCommandPalette}
-                />
-              }
-              onNewThread={handleNewThreadClick}
-              newThreadDisabled={projects.length === 0}
-              newThreadShortcutLabel={newThreadShortcutLabel}
-              newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
-              showNewThreadInProjectHint={false}
-              searchInputRef={threadSearchInputRef}
-              searchQuery={threadSearchQuery}
-              onSearchQueryChange={changeThreadSearch}
-              onSearchFocus={() => setSearchFocused(true)}
-              onSearchKeyDown={handleThreadSearchKeyDown}
-              isSearching={isSearchingThreads}
-              searchResultCount={searchResultKeys.length}
-              activeSearchResultIndex={activeSearchResultIndex}
-              onClearSearch={clearThreadSearch}
-            />
-          </SidebarGroup>
-        }
+        fixedHeader={useFixedThreadHeader ? threadHeaderGroup : undefined}
       >
+        {useFixedThreadHeader ? null : threadHeaderGroup}
         {/* The list's Threads or Pinned header brings its own top gap. */}
         <SidebarGroup
           className={cn("z-[1]", sectionHeadersInList && "-mb-(--sidebar-content-inset)")}

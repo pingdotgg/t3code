@@ -75,7 +75,11 @@ vi.mock("@tanstack/react-router", () => ({
     options.select({ pathname: "/tasks" }),
   useNavigate: () => () => undefined,
   useParams: (options: { select: (params: object) => unknown }) => options.select({}),
-  useRouter: () => ({ navigate: () => undefined, subscribe: () => () => undefined }),
+  useRouter: () => ({
+    navigate: () => undefined,
+    subscribe: () => () => undefined,
+    state: { matches: [{ pathname: "/tasks" }] },
+  }),
   useRouterState: (options: {
     select: (state: { matches: ReadonlyArray<{ pathname: string }> }) => unknown;
   }) => options.select({ matches: [{ pathname: "/tasks" }] }),
