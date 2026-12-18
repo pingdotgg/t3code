@@ -41,8 +41,10 @@ export function usePreviewPanelInlineSize(
     const row = container ?? (enabled ? host.parentElement : null) ?? null;
     // The panel's own window: a thread pop-out has its own width.
     const view = host.ownerDocument.defaultView ?? window;
-    let lastRowWidth: number | undefined;
-    const updateMaxWidth = (rowWidth?: number) => {
+    // Only the derived cap is stored: the row resizes every frame of a sidebar
+    // drag, but an unchanged cap skips re-rendering the owner.
+    let rowWidth: number | undefined;
+    const updateMaxWidth = () => {
       setMaxWidth(getPreviewPanelMaxWidth(view.innerWidth, rowWidth));
     };
     let frame = 0;
@@ -50,22 +52,22 @@ export function usePreviewPanelInlineSize(
       if (frame !== 0) return;
       frame = view.requestAnimationFrame(() => {
         frame = 0;
-        updateMaxWidth(lastRowWidth);
+        updateMaxWidth();
       });
     };
     view.addEventListener("resize", onResize);
+    // The first observation is flushed before paint, so the width is clamped without an
+    // over-wide flash and without forcing layout from the ref callback (a row clientWidth read).
     let stopObserving: (() => void) | undefined;
-    if (row && typeof ResizeObserver !== "undefined") {
-      // observeResize flushes the initial ResizeObserver box before paint,
-      // avoiding a synchronous clientWidth forced layout in the ref callback.
+    if (row) {
       stopObserving = observeResize(row, (entries) => {
         const entry = entries.at(-1);
         if (!entry) return;
-        lastRowWidth = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
-        updateMaxWidth(lastRowWidth);
+        rowWidth = entry.contentRect.width;
+        updateMaxWidth();
       });
     } else {
-      updateMaxWidth(row?.clientWidth);
+      updateMaxWidth();
     }
     return () => {
       view.removeEventListener("resize", onResize);

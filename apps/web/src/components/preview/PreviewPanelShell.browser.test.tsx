@@ -124,7 +124,6 @@ describe("PreviewPanelShell resize", () => {
       });
       expect(clientWidthSpy).not.toHaveBeenCalled();
 
-      // Resizing the row updates the cap dynamically.
       await screen.rerender(panel(760));
       await vi.waitFor(() => {
         expect(host.getBoundingClientRect().width).toBe(400);
