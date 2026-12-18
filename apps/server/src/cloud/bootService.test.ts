@@ -833,6 +833,22 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
       expect(commands).toEqual([]);
       expect((yield* other.status).otherBaseDir).toBe(baseDir);
+      // regression: #34060 a shared $HOME shares the unit with the machine whose server runs it.
+      yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(baseDir, "userdata", "server-runtime.json"),
+        JSON.stringify({
+          version: 1,
+          pid: 1,
+          hostname: "machine-a",
+          port: 3773,
+          origin: "http://127.0.0.1:3773",
+          startedAt: "2026-06-20T00:00:00.000Z",
+        }),
+      );
+      const shared = yield* other.install().pipe(Effect.flip);
+      expect(shared.message).toContain("whose server runs on machine-a");
+      expect(shared.message).not.toContain("uninstall");
 
       const quoted = yield* makeService(undefined, "1.2.3", path.join(otherHome, 'T3 "Data"'));
       commands.length = 0;

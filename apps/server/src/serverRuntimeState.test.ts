@@ -192,6 +192,27 @@ describe("server ownership", () => {
     }).pipe(Effect.provide(layerOwnership)),
   );
 
+  it.effect("names the other machine whose server owns a shared state directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-shared-" });
+      const statePath = path.join(root, "server-runtime.json");
+      const state = yield* makeState.pipe(Effect.provideService(HostProcess.Hostname, "machine-a"));
+      const owner = yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
+        Effect.provideService(HostProcess.Hostname, "machine-a"),
+      );
+      yield* owner.publish(state);
+      const refused = yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
+        Effect.provideService(HostProcess.Hostname, "machine-b"),
+        Effect.flip,
+      );
+      assert.equal(refused._tag, "ServerAlreadyRunningError");
+      assert.include(refused.message, "server on machine-a");
+      assert.notInclude(refused.message, "Stop that server");
+    }).pipe(Effect.scoped, Effect.provide(layerOwnership)),
+  );
+
   it.effect("reports a server running on the other state directory of a base directory", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

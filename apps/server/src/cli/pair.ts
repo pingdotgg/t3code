@@ -39,7 +39,9 @@ import {
   type PersistedServerRuntimeState,
   isProcessAlive,
   readPersistedServerRuntimeState,
+  recordedOnOtherMachine,
 } from "../serverRuntimeState.ts";
+import { isServerOwnershipHeld } from "../serverOwnership.ts";
 import {
   buildPairingUrl,
   isLoopbackHost,
@@ -79,6 +81,15 @@ export class NoRunningServerError extends Schema.TaggedError<NoRunningServerErro
         : []),
       `Start one with \`${this.serveCommand}\`, or connect this machine with T3 Connect: \`${this.connectCommand}\`.`,
     ].join("\n");
+  }
+}
+
+export class ServerOnOtherMachineError extends Schema.TaggedError<ServerOnOtherMachineError>()(
+  "ServerOnOtherMachineError",
+  { hostname: Schema.String, baseDir: Schema.String, pairCommand: Schema.String },
+) {
+  override get message(): string {
+    return `A T3 Code server on ${this.hostname} owns ${this.baseDir}, so this machine cannot pair with it. Run \`${this.pairCommand}\` on ${this.hostname}, or use a separate T3 home on this machine.`;
   }
 }
 
@@ -293,6 +304,7 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   }
 
   const checkedStatePaths: Array<string> = [];
+  let ownedElsewhere: { readonly hostname: string; readonly baseDir: string } | undefined;
   for (const baseDir of new Set(bases)) {
     for (const variant of ["userdata", "dev"] as const) {
       const derivedPaths = yield* ServerConfig.deriveServerPaths(
@@ -304,6 +316,12 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
       checkedStatePaths.push(statePath);
       const state = yield* readPersistedServerRuntimeState(statePath);
       if (Option.isNone(state)) {
+        continue;
+      }
+      // Its PID and loopback origin mean nothing here; only the shared lock shows it still runs.
+      const hostname = yield* recordedOnOtherMachine(state.value);
+      if (hostname !== undefined) {
+        if (isServerOwnershipHeld(statePath)) ownedElsewhere ??= { hostname, baseDir };
         continue;
       }
       // A dead server's port may be reused; do not mint tokens in its old database for another server.
@@ -321,6 +339,13 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
         descriptor: probed.descriptor,
       } satisfies DiscoveredPairTarget;
     }
+  }
+  if (ownedElsewhere !== undefined) {
+    return yield* new ServerOnOtherMachineError({
+      ...ownedElsewhere,
+      pairCommand: (yield* resolveHostCliCommand("pair", ["--base-dir", ownedElsewhere.baseDir]))
+        .command,
+    });
   }
   const baseDirArgs = hasExplicitBaseDir ? ["--base-dir", explicitBaseDir] : [];
   return yield* new NoRunningServerError({

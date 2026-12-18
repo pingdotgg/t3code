@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import packageJson from "../package.json" with { type: "json" };
@@ -18,6 +19,8 @@ export const RuntimeConnectTunnel = Schema.Struct({
 export const PersistedServerRuntimeState = Schema.Struct({
   version: Schema.Literal(1),
   pid: Schema.Int,
+  // A shared $HOME (NFS) shows this record to several machines; `pid` means something only on this one.
+  hostname: Schema.optional(Schema.String),
   ownerId: Schema.optional(Schema.String),
   host: Schema.optional(Schema.String),
   privateNetworkOnly: Schema.optional(Schema.Boolean),
@@ -77,9 +80,10 @@ export const makePersistedServerRuntimeState = (input: {
   readonly serviceManaged?: boolean;
   readonly managedPolicy?: PersistedServerRuntimeState["managedPolicy"];
 }): Effect.Effect<PersistedServerRuntimeState> =>
-  Effect.map(DateTime.now, (now) => ({
+  Effect.zipWith(DateTime.now, HostProcess.Hostname, (now, hostname) => ({
     version: 1,
     pid: process.pid,
+    hostname,
     ...(input.config.host ? { host: input.config.host } : {}),
     ...(input.config.privateNetworkOnly ? { privateNetworkOnly: true } : {}),
     port: input.port,
@@ -146,6 +150,12 @@ export const isProcessAlive = (pid: number): boolean => {
   }
 };
 
+/** The machine that wrote the record, when it is not this one. Older records name no machine. */
+export const recordedOnOtherMachine = (state: PersistedServerRuntimeState) =>
+  Effect.map(HostProcess.Hostname, (hostname) =>
+    state.hostname !== undefined && state.hostname !== hostname ? state.hostname : undefined,
+  );
+
 export const readPersistedServerRuntimeState = Effect.fn(
   "serverRuntimeState.readPersistedServerRuntimeState",
 )(
@@ -209,6 +219,12 @@ export const readLiveServerRuntimeState = Effect.fn(
   "serverRuntimeState.readLiveServerRuntimeState",
 )((path: string) =>
   readPersistedServerRuntimeState(path).pipe(
-    Effect.map(Option.filter((state) => isProcessAlive(state.pid))),
+    Effect.flatMap((state) =>
+      Option.isSome(state) && isProcessAlive(state.value.pid)
+        ? Effect.map(recordedOnOtherMachine(state.value), (other) =>
+            other === undefined ? state : Option.none(),
+          )
+        : Effect.succeed(Option.none<PersistedServerRuntimeState>()),
+    ),
   ),
 );

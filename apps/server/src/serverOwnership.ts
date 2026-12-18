@@ -38,18 +38,23 @@ import {
   isProcessAlive,
   persistServerRuntimeState,
   readPersistedServerRuntimeState,
+  recordedOnOtherMachine,
   type PersistedServerRuntimeState,
 } from "./serverRuntimeState.ts";
 
 export class ServerAlreadyRunningError extends Schema.TaggedError<ServerAlreadyRunningError>()(
   "ServerAlreadyRunningError",
-  { stateDir: Schema.String },
+  { stateDir: Schema.String, hostname: Schema.optional(Schema.String) },
 ) {
   // Distinct exit codes let supervisors stop restarting an already-owned server.
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
 
   override get message(): string {
-    return `A T3 Code server already owns ${this.stateDir}. Stop that server, or use a separate T3 home and pair with it, then retry. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.`;
+    const advice =
+      this.hostname === undefined
+        ? `A T3 Code server already owns ${this.stateDir}. Stop that server, or use a separate T3 home and pair with it, then retry.`
+        : `A T3 Code server on ${this.hostname} already owns ${this.stateDir}. Pair with it on ${this.hostname}, or use a separate T3 home on this machine, then retry.`;
+    return `${advice} No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.`;
   }
 }
 
@@ -255,6 +260,26 @@ const openOwnershipLock = (stateDir: string) =>
         : new ServerOwnershipError({ stateDir, cause }),
   });
 
+// The lock spans every machine sharing this home; only the holder's record says which one it is on.
+const nameHolderMachine = (statePath: string) => (error: ServerAlreadyRunningError) =>
+  readPersistedServerRuntimeState(statePath).pipe(
+    Effect.flatMap((state) =>
+      Option.isSome(state) ? recordedOnOtherMachine(state.value) : Effect.undefined,
+    ),
+    Effect.flatMap((hostname) =>
+      Effect.fail(
+        hostname === undefined
+          ? error
+          : new ServerAlreadyRunningError({ stateDir: error.stateDir, hostname }),
+      ),
+    ),
+  );
+
+const openOwnershipLockFor = (statePath: string) =>
+  openOwnershipLock(NodePath.dirname(statePath)).pipe(
+    Effect.catchTags({ ServerAlreadyRunningError: nameHolderMachine(statePath) }),
+  );
+
 /** Whether a running server holds the ownership lock. Read-only, so it never creates the lock file. */
 export const isServerOwnershipHeld = (statePath: string): boolean => {
   let db: NodeSqlite.DatabaseSync | undefined;
@@ -286,7 +311,7 @@ export const isOtherServerOnBaseDir = (baseDir: string, stateDir: string): boole
 export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(function* (
   statePath: string,
 ) {
-  yield* Effect.acquireRelease(openOwnershipLock(NodePath.dirname(statePath)), ({ db }) =>
+  yield* Effect.acquireRelease(openOwnershipLockFor(statePath), ({ db }) =>
     Effect.sync(() => db.close()),
   );
 });
@@ -304,7 +329,7 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
   // A slow service-manager probe under the lock can make the launcher's own trial exit 78.
   const service = yield* bootServiceForStateDir(stateDir);
   yield* checkBootService(service);
-  const lock = yield* Effect.acquireRelease(openOwnershipLock(stateDir), ({ db }) =>
+  const lock = yield* Effect.acquireRelease(openOwnershipLockFor(statePath), ({ db }) =>
     readPersistedServerRuntimeState(statePath).pipe(
       Effect.flatMap((state) =>
         Option.isSome(state) && state.value.ownerId === ownerId

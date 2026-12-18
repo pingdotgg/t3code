@@ -130,7 +130,7 @@ export const reconcileService = Effect.fn("cli.service.reconcile")(function* (op
   const status = yield* service.status;
   // Before the downgrade check, which reads this home's state, not the service's.
   if (status.otherBaseDir !== undefined) {
-    return yield* new BootService.BootServiceOtherBaseDirError({
+    return yield* yield* BootService.otherBaseDirError({
       installedBaseDir: status.otherBaseDir,
       baseDir,
     });
