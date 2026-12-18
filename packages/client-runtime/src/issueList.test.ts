@@ -154,6 +154,24 @@ describe("holdIssuePages", () => {
     expect(held.nextCursors).toEqual(cursors);
   });
 
+  it("keeps a machine's loaded pages when another machine joins the list", () => {
+    const cursors = { "github.com acme/api": "page-2" };
+    const first = answer({ entries: [entry({ key: "3" })], nextCursors: cursors });
+    const keys = new Map([[environmentId, "open"]]);
+    const page = holdIssuePages([[environmentId, first]], new Map(), keys).get(environmentId)!;
+    const continued = continueIssuePage(page, answer({ entries: [entry({ key: "2" })] }), cursors);
+    const peer = "env-2" as EnvironmentId;
+    const held = holdIssuePages(
+      [
+        [environmentId, first],
+        [peer, answer({})],
+      ],
+      new Map([[environmentId, continued]]),
+      new Map([...keys, [peer, "open"]]),
+    ).get(environmentId)!;
+    expect(held.entries.map((issue) => issue.key)).toEqual(["3", "2"]);
+  });
+
   it("reads the loaded pages again, dropping a continuation ticket closed out of an open list", async () => {
     const cursors = { "github.com acme/api": "page-2" };
     const firstPage = [entry({ key: "4" }), entry({ key: "3" })];

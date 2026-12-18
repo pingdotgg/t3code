@@ -2,7 +2,7 @@
 // Measures thread switching, right-panel cost and client memory/CPU in the real web app: a
 // production build served by a seeded server, driven by headless Chromium like a person. See
 // docs/internals/16_performance-regressions.md.
-// @effect-diagnostics nodeBuiltinImport:off - NodeHttpServer takes a node:http server, and SourceMap has no Effect counterpart.
+// oxlint-disable effecttsgo/node-builtin-import -- NodeHttpServer takes a node:http server, and SourceMap has no Effect counterpart.
 import * as NodeHttp from "node:http";
 import * as NodeModule from "node:module";
 
@@ -317,7 +317,9 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
   yield* fs.exists(path.join(baseDir, "userdata/server-runtime.json")).pipe(
     Effect.filterOrFail((recorded) => recorded),
     Effect.retry({ schedule: Schedule.spaced(Duration.millis(100)), times: 3_000 }),
-    Effect.mapError(() => new MetricsError({ message: "server never recorded its runtime state" })),
+    Effect.mapError(
+      (cause) => new MetricsError({ message: "server never recorded its runtime state", cause }),
+    ),
   );
 
   const cli = (args: ReadonlyArray<string>, allowExit: ReadonlyArray<number> = [0]) =>

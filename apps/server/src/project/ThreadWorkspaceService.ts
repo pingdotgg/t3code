@@ -323,35 +323,34 @@ const make = Effect.gen(function* () {
         }
         return { projectId, cwd: repaired.workspaceRoot };
       }
-      const worktreePath = yield* Effect.gen(function* () {
-        if (directoryTarget?.type === "directory") {
-          return yield* fileSystem
-            .realPath(directoryTarget.path)
-            .pipe(
-              Effect.mapError(
-                fail(`The destination directory is unavailable: ${directoryTarget.path}`),
-              ),
-            );
-        }
-        if (!isScratch) return null;
+      let worktreePath: string | null = null;
+      if (directoryTarget?.type === "directory") {
+        worktreePath = yield* fileSystem
+          .realPath(directoryTarget.path)
+          .pipe(
+            Effect.mapError(
+              fail(`The destination directory is unavailable: ${directoryTarget.path}`),
+            ),
+          );
+      } else if (isScratch) {
         if (thread.projectId === projectId && thread.worktreePath !== null) {
-          const worktreePath = thread.worktreePath;
-          const exists = yield* fileSystem.stat(worktreePath).pipe(
+          const existingPath = thread.worktreePath;
+          const exists = yield* fileSystem.stat(existingPath).pipe(
             Effect.map((stat) => stat.type === "Directory"),
             Effect.catch((error) =>
               error.reason._tag === "NotFound"
                 ? Effect.succeed(false)
                 : Effect.fail(
                     new ThreadWorkspaceError({
-                      reason: `Could not check the thread's folder: ${worktreePath}`,
+                      reason: `Could not check the thread's folder: ${existingPath}`,
                       cause: error,
                     }),
                   ),
             ),
           );
-          if (exists) return worktreePath;
+          if (exists) worktreePath = existingPath;
         }
-        return yield* managedFolders
+        worktreePath ??= yield* managedFolders
           .folderForThread({ threadId, projectId, text: thread.title })
           .pipe(
             Effect.map(Option.getOrNull),
@@ -361,7 +360,7 @@ const make = Effect.gen(function* () {
             ),
             Effect.mapError(fail("Could not create a No project folder.")),
           );
-      });
+      }
       const commandId = CommandId.make(`thread-workspace-move:${yield* randomId}`);
       yield* Effect.uninterruptible(
         Effect.gen(function* () {
