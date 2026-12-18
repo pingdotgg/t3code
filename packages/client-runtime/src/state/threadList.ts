@@ -16,7 +16,7 @@ import {
   type ThreadSearchShell,
 } from "./threadSearch.ts";
 import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
-import { effectiveSnoozed } from "./threadSettled.ts";
+import { effectiveSnoozed, listsAsSettled } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
   sortActiveThreadsByOrderKey,
@@ -113,22 +113,6 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
       !movedCopies.has(
         threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
       ),
-  );
-}
-
-/**
- * Whether lists show a thread as settled. A moved thread's copy that nobody settled, un-settled
- * or pinned counts: the conversation continues on another machine, and the copy cannot tell
- * whether it was settled there once that machine is out of reach.
- */
-export function listsAsSettled(
-  thread: Pick<EnvironmentThreadShell, "handoff" | "pinnedAt" | "settledOverride">,
-): boolean {
-  return (
-    thread.settledOverride === "settled" ||
-    (thread.settledOverride == null &&
-      thread.pinnedAt == null &&
-      thread.handoff?.state === "departed")
   );
 }
 

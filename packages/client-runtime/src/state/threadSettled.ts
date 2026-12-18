@@ -539,3 +539,30 @@ export function hasUnseenRunFailure(
   if (Number.isNaN(failedAtMs) || Number.isNaN(lastVisitedAtMs)) return true;
   return failedAtMs > lastVisitedAtMs;
 }
+
+/**
+ * Whether lists show a thread as settled. A moved thread's copy that nobody settled, un-settled
+ * or pinned counts: the conversation continues on another machine, and the copy cannot tell
+ * whether it was settled there once that machine is out of reach.
+ */
+export function listsAsSettled(
+  thread: Pick<EnvironmentThreadShell, "pinnedAt" | "settledOverride"> & {
+    readonly handoff?: EnvironmentThreadShell["handoff"];
+  },
+): boolean {
+  return (
+    thread.settledOverride === "settled" ||
+    (thread.settledOverride == null &&
+      thread.pinnedAt == null &&
+      thread.handoff?.state === "departed")
+  );
+}
+
+/** Whether a drop into Active has to un-settle the thread: it would list as settled once unpinned. */
+export function activeDropUnsettles(
+  thread: Pick<EnvironmentThreadShell, "settledOverride"> & {
+    readonly handoff?: EnvironmentThreadShell["handoff"];
+  },
+): boolean {
+  return listsAsSettled({ ...thread, pinnedAt: null });
+}

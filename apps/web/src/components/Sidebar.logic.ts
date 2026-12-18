@@ -33,6 +33,7 @@ import {
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import type { AsyncResult } from "effect/reactivity";
 import {
+  activeDropUnsettles,
   effectiveSnoozed,
   hasUnseenRunFailure,
   type ThreadSnoozeShell,
@@ -771,7 +772,7 @@ export function applySidebarThreadDrop<
     | "settledAt"
     | "settledOverride"
     | "unsettledAt"
-  >,
+  > & { readonly handoff?: SidebarThreadSummary["handoff"] },
 >(thread: T, section: "pinned" | "active" | "settled", now: string, orderKey?: string): T {
   const wasSettled = thread.settledOverride === "settled";
   const awake = { ...thread, snoozedAt: null, snoozedUntil: null };
@@ -786,9 +787,10 @@ export function applySidebarThreadDrop<
       unsettledAt: thread.activeOrderKey == null ? thread.unsettledAt : null,
     };
   }
-  const resumed = wasSettled
-    ? { ...awake, settledOverride: "active" as const, settledAt: null, unsettledAt: now }
-    : awake;
+  const resumed =
+    wasSettled || (section === "active" && activeDropUnsettles(thread))
+      ? { ...awake, settledOverride: "active" as const, settledAt: null, unsettledAt: now }
+      : awake;
   return {
     ...resumed,
     pinnedAt: section === "pinned" ? (thread.pinnedAt ?? now) : null,

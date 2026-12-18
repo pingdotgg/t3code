@@ -1116,6 +1116,30 @@ describe("resolveScopedNewThreadProjectRef", () => {
 });
 
 describe("applySidebarThreadDrop", () => {
+  it("un-settles a pinned moved copy dropped into Active", () => {
+    const copy = {
+      pinnedAt: "2026-06-01T09:00:00.000Z",
+      pinOrderKey: "a0",
+      activeOrderKey: null,
+      snoozedAt: null,
+      snoozedUntil: null,
+      settledAt: null,
+      settledOverride: null,
+      unsettledAt: null,
+      handoff: {
+        state: "departed" as const,
+        handoffId: "handoff-1",
+        environmentId: EnvironmentId.make("env-unreachable"),
+        label: "There",
+        threadId: ThreadId.make("continues"),
+      },
+    };
+    expect(applySidebarThreadDrop(copy, "active", "2026-06-06T09:00:00.000Z")).toMatchObject({
+      pinnedAt: null,
+      settledOverride: "active",
+    });
+  });
+
   it("settling a group origin dragged below another group keeps the group below it", () => {
     const groupA = { id: "a", name: "A" };
     const groupB = { id: "b", name: "B" };

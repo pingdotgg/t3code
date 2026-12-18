@@ -1096,6 +1096,25 @@ describe("cross-section thread drops", () => {
       unsnooze: false,
     });
   });
+  it("un-settles a pinned moved copy dropped into Active, which would otherwise list as settled", () => {
+    const copy = makeThread({
+      id: ThreadId.make("moved"),
+      title: "moved",
+      pinnedAt: NOW,
+      settledOverride: null,
+      handoff: {
+        state: "departed",
+        handoffId: "handoff-1",
+        environmentId: EnvironmentId.make("env-unreachable"),
+        label: "There",
+        threadId: ThreadId.make("continues"),
+      },
+    });
+    expect(threadDropLifecycle(copy, "active", NOW)).toMatchObject({ unpin: true, unsettle: true });
+    expect(
+      threadDropLifecycle({ ...copy, settledOverride: "active" }, "active", NOW).unsettle,
+    ).toBe(false);
+  });
 });
 
 it("excludes subagents from navigation, search and ordering while retaining user forks", () => {
