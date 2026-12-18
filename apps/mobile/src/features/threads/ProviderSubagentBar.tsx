@@ -3,7 +3,7 @@ import {
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { isOrchestrationV2WorkActive, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -26,9 +26,13 @@ export function ProviderSubagentBar(props: {
   const gt = useGT();
   const messages = useMessages();
   const [inspecting, setInspecting] = useState(false);
-  const live = props.status !== null && isOrchestrationV2WorkActive(props.status.status);
+  const { status } = props;
+  const live = status !== null && isOrchestrationV2WorkActive(status.status);
   const nowMs = useVisibleSecondClock(live);
-  const statusLabel = formatProviderSubagentStatus(props.status, nowMs, messages);
+  const visibleStatus = formatProviderSubagentStatus(status, nowMs, messages);
+  const statusLabel = live
+    ? formatProviderSubagentStatus({ ...status, startedAt: null }, 0, messages)
+    : visibleStatus;
   const modelDescription =
     props.effortLabel === null ? props.modelLabel : `${props.modelLabel}, ${props.effortLabel}`;
 
@@ -64,9 +68,7 @@ export function ProviderSubagentBar(props: {
           className="font-sans text-xs text-foreground-secondary"
           style={{ fontVariant: ["tabular-nums"] }}
         >
-          <T>
-            <Var>{statusLabel}</Var> · Runs on its own
-          </T>
+          {visibleStatus}
         </Text>
       </View>
       {props.inspect ? (

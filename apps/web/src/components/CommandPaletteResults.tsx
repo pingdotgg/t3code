@@ -4,7 +4,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChevronRightIcon } from "lucide-react";
-import { type RefObject, useState } from "react";
+import { Fragment, memo, type RefObject, useState } from "react";
 import { T } from "gt-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -200,23 +200,38 @@ function ThreadRowContext({
 }) {
   if (!item.threadSearch || !(item.threadContentMatch || item.matchHint)) return null;
   // A "Project: …" hint already names the project.
-  const context = [item.threadSearch.projectTitle, item.threadSearch.environmentLabel]
-    .filter((part) => part && part !== item.matchHint?.text)
-    .join(" · ");
-  return context ? (
+  const parts = [
+    { key: "project", label: item.threadSearch.projectTitle },
+    { key: "environment", label: item.threadSearch.environmentLabel },
+  ].flatMap(({ key, label }) => (label && label !== item.matchHint?.text ? [{ key, label }] : []));
+  return parts.length > 0 ? (
     <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
-      {context}
+      {parts.map(({ key, label }, index) => (
+        <Fragment key={key}>
+          {index > 0 ? " · " : null}
+          <bdi dir={textDirection(label)}>{label}</bdi>
+        </Fragment>
+      ))}
     </span>
   ) : null;
 }
 
 function CommandPaletteResultContent({
   item,
+  descriptionBelow,
 }: {
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
+  descriptionBelow?: boolean;
 }) {
   const { title } = item;
-  const description = item.threadContentMatch ? (
+  const inlineDescription =
+    item.description &&
+    !item.threadContentMatch &&
+    !item.matchHint &&
+    !(descriptionBelow ?? item.descriptionBelow)
+      ? item.description
+      : null;
+  const description = inlineDescription ? null : item.threadContentMatch ? (
     <ThreadSearchMatchExcerpt match={item.threadContentMatch} />
   ) : item.description ? (
     item.matchHint ? (
@@ -239,6 +254,11 @@ function CommandPaletteResultContent({
           >
             {title}
           </span>
+          {inlineDescription ? (
+            <span className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
+              {inlineDescription}
+            </span>
+          ) : null}
           {description ? <ThreadRowContext item={item} /> : null}
         </>
       }
@@ -252,13 +272,14 @@ function DisabledCommandPaletteResultRow(props: {
 }) {
   return (
     <div className="flex min-h-8 select-none items-center gap-2 rounded-sm px-2 py-1.5 text-base opacity-64 sm:min-h-7 sm:text-sm">
-      <CommandPaletteResultContent item={props.item} />
+      {/* A disabled row's description says why; keep all of it. */}
+      <CommandPaletteResultContent item={props.item} descriptionBelow />
       {props.item.titleTrailingContent}
     </div>
   );
 }
 
-function CommandPaletteResultRow(props: {
+const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
   index?: number;
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
   isActive: boolean;
@@ -266,7 +287,11 @@ function CommandPaletteResultRow(props: {
   onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
 }) {
   const shortcutLabel = props.item.shortcutCommand
-    ? shortcutLabelForCommand(props.keybindings, props.item.shortcutCommand)
+    ? shortcutLabelForCommand(
+        props.keybindings,
+        props.item.shortcutCommand,
+        props.item.shortcutContext && { context: props.item.shortcutContext },
+      )
     : null;
 
   return (
@@ -302,6 +327,7 @@ function CommandPaletteResultRow(props: {
           pinned={props.item.pin.pinned}
           onToggle={props.item.pin.toggle}
           shortcutLabel={shortcutLabelForCommand(props.keybindings, "thread.pin")}
+          active={props.isActive}
         />
       ) : null}
       {props.item.timestamp ? (
@@ -315,4 +341,4 @@ function CommandPaletteResultRow(props: {
       ) : null}
     </CommandItem>
   );
-}
+});

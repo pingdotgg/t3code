@@ -58,9 +58,7 @@ vi.mock(import("../../cloud/publicConfig"), async (original) => ({
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironments: (() => ({
-    environments: [{ environmentId: "primary", label: "primary" }],
-  })) as never,
+  useEnvironmentIdentities: (() => [{ environmentId: "primary", label: "primary" }]) as never,
   usePrimaryEnvironmentId: (() => "primary") as never,
 }));
 vi.mock(import("../../localApi"), async (original) => ({
@@ -81,6 +79,7 @@ vi.mock(import("../../state/server"), async (original) => {
   type Target = { input: { instanceId: string } };
   return {
     ...actual,
+    environmentProvidersIgnoringCheckedAtAtom: (() => state.providers) as never,
     serverEnvironment: {
       ...actual.serverEnvironment,
       providersValueAtom: (() => state.providers) as never,
@@ -124,6 +123,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       : vi.fn().mockResolvedValue(AsyncResult.success(undefined))) as never,
 }));
 
+import { createLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { WelcomePage } from "./WelcomePage";
 
@@ -411,14 +411,16 @@ it("signs in to Claude Code with a pasted code, opening claude.ai only when aske
   expect(state.openExternal).toHaveBeenCalledOnce();
 });
 
-it("moves on to the code once the link the shell could not open is copied, and not before", async () => {
+it("offers a copyable sign-in link when the browser blocks the pop-up", async () => {
   setup([agent("claudeAgent", "Claude Code", signedOut), agent("codex", "Codex")]);
   signInsStartWith({ claudeAgent: claudeBrowser(true) });
-  state.openExternal.mockRejectedValue(new Error("No browser."));
+  state.openExternal.mockImplementation(createLocalApi().shell.openExternal);
   await using _screen = await mountWelcome();
+  using _blockedPopup = vi.spyOn(window, "open").mockReturnValue(null);
   using writeText = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValueOnce(new Error("Denied."));
+  using _execCommand = vi.spyOn(document, "execCommand").mockReturnValue(false);
   using copyFailed = vi.spyOn(console, "error").mockImplementation(() => {});
 
   await click("Set up Claude Code");

@@ -1,4 +1,6 @@
 import {
+  GitCommandFailureReason,
+  GitManagerFailureReason,
   McpCapabilityUnavailableError,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -148,11 +150,68 @@ const FORGE_FAILURE_CODES = {
   invalid: "PullRequestForgeInvalid",
 } as const satisfies Record<SourceControlFailureReason, string>;
 
+/** Why a call failed on this machine, not at the host: from this toolkit, GitManager, or Git. */
+export const PullRequestLocalFailure = Schema.Union([
+  Schema.Literals([
+    "project-unreadable",
+    "several-repositories",
+    "unknown-host",
+    "push-hooks-declined",
+    "push-hooks-unconfirmed",
+    "push-hooks-changing",
+    "push-hooks-unapproved",
+    "git-failed",
+  ]),
+  GitManagerFailureReason,
+  GitCommandFailureReason,
+]);
+export type PullRequestLocalFailure = typeof PullRequestLocalFailure.Type;
+
+/** The codes analytics reports for a call that failed on this machine rather than at the host. */
+const LOCAL_FAILURE_CODES = {
+  "project-unreadable": "PullRequestProjectUnreadable",
+  "several-repositories": "PullRequestSeveralRepositories",
+  "unknown-host": "PullRequestUnknownHost",
+  "push-hooks-declined": "PullRequestPushHooksDeclined",
+  "push-hooks-unconfirmed": "PullRequestPushHooksUnconfirmed",
+  "push-hooks-changing": "PullRequestPushHooksChanging",
+  "push-hooks-unapproved": "PullRequestPushHooksUnapproved",
+  "git-failed": "PullRequestGitFailed",
+  "branch-missing": "PullRequestBranchMissing",
+  "branch-not-checked-out": "PullRequestBranchNotCheckedOut",
+  "worktree-stale": "PullRequestWorktreeStale",
+  "head-moved": "PullRequestHeadMoved",
+  "detached-head": "PullRequestDetachedHead",
+  "head-is-base": "PullRequestHeadIsBase",
+  "not-pushed": "PullRequestNotPushed",
+  "unpushed-commits": "PullRequestUnpushedCommits",
+  "push-failed": "PullRequestPushFailed",
+  "upstream-not-recorded": "PullRequestUpstreamNotRecorded",
+  "push-hooks-unreadable": "PullRequestPushHooksUnreadable",
+  "private-unsupported": "PullRequestPrivateUnsupported",
+  "body-not-written": "PullRequestBodyNotWritten",
+  authentication_failed: "PullRequestGitAuthenticationFailed",
+  branch_already_exists: "PullRequestGitBranchAlreadyExists",
+  branch_checked_out_in_worktree: "PullRequestGitBranchCheckedOutInWorktree",
+  config_locked: "PullRequestGitConfigLocked",
+  host_key_unverified: "PullRequestGitHostKeyUnverified",
+  not_a_repository: "PullRequestGitNotARepository",
+  path_already_exists: "PullRequestGitPathAlreadyExists",
+  push_hook_failed: "PullRequestGitPushHookFailed",
+  push_rejected_by_remote: "PullRequestGitPushRejectedByRemote",
+  push_rejected_non_fast_forward: "PullRequestGitPushRejectedNonFastForward",
+  ref_name_conflict: "PullRequestGitRefNameConflict",
+  ref_not_found: "PullRequestGitRefNotFound",
+  remote_unreachable: "PullRequestGitRemoteUnreachable",
+  tag_would_be_clobbered: "PullRequestGitTagWouldBeClobbered",
+} as const satisfies Record<PullRequestLocalFailure, string>;
+
 export class PullRequestForgeError extends Schema.TaggedError<PullRequestForgeError>()(
   "PullRequestForgeError",
   {
     detail: Schema.optional(Schema.String),
     reason: Schema.optional(SourceControlFailureReason),
+    local: Schema.optional(PullRequestLocalFailure),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -161,7 +220,8 @@ export class PullRequestForgeError extends Schema.TaggedError<PullRequestForgeEr
   }
 
   get [ToolFailures.FailureCode](): string {
-    return this.reason === undefined ? this._tag : FORGE_FAILURE_CODES[this.reason];
+    if (this.reason !== undefined) return FORGE_FAILURE_CODES[this.reason];
+    return this.local === undefined ? this._tag : LOCAL_FAILURE_CODES[this.local];
   }
 }
 
@@ -283,12 +343,20 @@ export const WatchPullRequestResult = Schema.Struct({
     }),
   ),
   checksState: Schema.optional(PullRequestChecksState),
+  snoozedUntil: Schema.optional(
+    Schema.String.annotate({
+      description: "The thread stays snoozed until this time, so it is not back in the inbox yet.",
+    }),
+  ),
   next: Schema.optional(Schema.String),
 });
 export type WatchPullRequestResult = typeof WatchPullRequestResult.Type;
 
 export const alreadyEndedWatchNext = (state: "merged" | "closed") =>
   `This PR is already ${state}, so there is nothing to watch. Report that and end your turn.`;
+
+export const snoozedUnwatchNext = (snoozedUntil: string) =>
+  `This thread stays snoozed until ${snoozedUntil}, so it is not back in the user's inbox. If you hand the work back, say the thread is snoozed rather than in their inbox.`;
 
 export const CHECKS_ALREADY_PASSED_WATCH_NEXT =
   "Checks already pass on this head, so no wake will come for them. Act on that now; the watch still wakes you on later changes.";
@@ -482,7 +550,7 @@ export type ReadPullRequestGuideResult = typeof ReadPullRequestGuideResult.Type;
 
 const WritePullRequestGuidesTool = Tool.make("write_pull_request_guides", {
   description:
-    "Write review guides for up to 20 PRs (the tour in the PR Guide tab). Returns once runs start. Each run takes minutes in a temporary checkout. A run for the same head is joined. Read with `read_pull_request_guide`. Fails while guides are off.",
+    "Start PR Guide tours for up to 20 PRs. Joins runs for the same head. Runs take minutes in temp checkouts. Use `read_pull_request_guide`. Fails if guides are off.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     pullRequests: Schema.Array(GuideTarget).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
@@ -498,8 +566,7 @@ const WritePullRequestGuidesTool = Tool.make("write_pull_request_guides", {
   .annotate(Tool.OpenWorld, true);
 
 const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
-  description:
-    "Read a PR's stored review guide and run state. `guide` is null when none exists. Never starts a run.",
+  description: "Read the stored PR guide (null if absent) and run state. Never starts a run.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...GuideTarget.fields,
@@ -516,7 +583,7 @@ const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
 
 export const ThreadPullRequestInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
-  number: Schema.optional(PositiveInt.annotate({ description: "Default: the branch's PR." })),
+  number: Schema.optional(PositiveInt.annotate({ description: "Default: branch PR." })),
   repository: Schema.optional(TrimmedNonEmptyString),
 });
 export type ThreadPullRequestInput = typeof ThreadPullRequestInput.Type;
@@ -527,13 +594,17 @@ export const PullRequestReadSection = Schema.Literals([
   "threads",
   "comments",
   "diff",
+  "artifacts",
 ]);
 export type PullRequestReadSection = typeof PullRequestReadSection.Type;
+
+export const PullRequestArtifactSelector = Schema.Union([PositiveInt, TrimmedNonEmptyString]);
 
 const ReadComment = Schema.Struct({
   author: Schema.NullOr(Schema.String),
   body: Schema.String,
   createdAt: Schema.String,
+  editedAt: Schema.optional(Schema.String),
 });
 
 export const ReadPullRequestResult = Schema.Struct({
@@ -565,6 +636,22 @@ export const ReadPullRequestResult = Schema.Struct({
   }),
   body: Schema.optional(Schema.String),
   checkRuns: Schema.optional(Schema.Array(PullRequestCheck)),
+  artifacts: Schema.optional(
+    Schema.Struct({
+      items: Schema.Array(
+        Schema.Struct({
+          number: PositiveInt,
+          name: Schema.String,
+          type: Schema.String,
+          commitSha: Schema.NullOr(Schema.String),
+          updatedAt: Schema.String,
+          body: Schema.optional(Schema.String),
+          truncated: Schema.optional(Schema.Literal(true)),
+        }),
+      ),
+      nextCursor: Schema.NullOr(Schema.String),
+    }),
+  ),
   conversation: Schema.optional(
     Schema.Struct({
       reviewThreads: Schema.optional(
@@ -632,6 +719,14 @@ export const CreatePullRequestResult = Schema.Struct({
   created: Schema.Boolean.annotate({
     description: "False when the branch already had an open PR.",
   }),
+  stack: Schema.optional(
+    Schema.Struct({
+      number: Schema.Int,
+      url: Schema.String,
+      /** Bottom to top. */
+      numbers: Schema.Array(Schema.Int),
+    }),
+  ),
   note: Schema.optional(Schema.String),
   next: Schema.optional(Schema.String),
 });
@@ -655,15 +750,20 @@ export const MergePullRequestResult = Schema.Struct({
 export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 
 const ReadPullRequestTool = Tool.make("pull_request_read", {
-  description: "Read a PR's state and check counts. `include` adds detail.",
+  description: "PR state and check counts.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     include: Schema.optional(
       Schema.Array(PullRequestReadSection).annotate({
-        description: "threads: unresolved review threads.",
+        description: "threads: unresolved. artifacts: GitHub metadata.",
       }),
     ),
     includeResolved: Schema.optional(Schema.Boolean),
+    artifact: Schema.optional(
+      PullRequestArtifactSelector.annotate({
+        description: "Body by number or first exact name. Follow artifacts.nextCursor.",
+      }),
+    ),
     cursor: Schema.optional(TrimmedNonEmptyString),
   }),
   success: ReadPullRequestResult,
@@ -718,6 +818,9 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
         "Visible to writers only; the branch never reaches origin. Fails on a host without private PRs.",
     }),
     labels: Schema.optional(UpdateNames),
+    stack: Schema.optional(Schema.Boolean).annotate({
+      description: "false: don't join the base PR's stack.",
+    }),
   }),
   success: CreatePullRequestResult,
   failure: PullRequestToolError,

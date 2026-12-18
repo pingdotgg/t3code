@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import { readAloudTapAtShown } from "@t3tools/shared/read-aloud";
 import {
   createReadAloudController,
   createReadAloudWarmup,
@@ -354,6 +355,7 @@ it("highlights the spoken word by its markdown range, across chunks, while highl
       words: (listener) => {
         emit[index] = listener;
         return () => {
+          // oxlint-disable-next-line typescript/no-array-delete -- unsubscribing must leave a hole at this index so later chunks keep theirs and the final filter(Boolean) counts live listeners
           delete emit[index];
         };
       },
@@ -491,6 +493,75 @@ it("seeks to a picked word in the audio when its time is known, else reads from 
   expect(speeds).toEqual([1.25]);
   controller.stop();
   expect(controller.setSpeed(1.5)).toBeNull();
+
+  // A tap in unspaced Chinese or Japanese reads from the tapped word's sentence, not the paragraph.
+  seekable = false;
+  for (const [cjk, tapped, sentence] of [
+    ["测试通过了。现在可以合并。", "合并", "现在可以合并。"],
+    ["「成功！」次に進みます。", "進み", "次に進みます。"],
+    ["「『成功！』」次に進みます。", "進み", "次に進みます。"],
+    ['"成功！""次に進みます。"', "進み", '"次に進みます。"'],
+  ] as const) {
+    void controller.start(cjk, cjk, settings);
+    await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+    const from = readAloudTapAtShown(cjk, cjk, cjk.indexOf(tapped))?.from;
+    void controller.seek(cjk, from ?? -1);
+    await vi.waitFor(() => expect(texts.at(-1)).toBe(sentence));
+    controller.stop();
+  }
+});
+
+it("reads a speed change made while speech is prepared from where that speech starts", async () => {
+  const calls: Array<{ text: string; speed: number; from: number | undefined }> = [];
+  const prepared: Array<ReturnType<typeof deferred<SpeechPlayback>>> = [];
+  const controller = createReadAloudController((text, settings, _signal, from) => {
+    calls.push({ text, speed: settings.speed, from });
+    const ready = deferred<SpeechPlayback>();
+    prepared.push(ready);
+    return ready.promise;
+  });
+  let emit: ((word: SpokenWord | null) => void) | undefined;
+  const play = (index: number) => {
+    const finished = deferred<void>();
+    prepared[index]!.resolve({
+      play: async () => {},
+      pause: () => {},
+      stop: () => finished.resolve(),
+      finished: finished.promise,
+      words: (listener) => {
+        emit = listener;
+        return () => {};
+      },
+    });
+  };
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "local" as const };
+  const runs: Array<Promise<void> | null> = [];
+  const first = "The first reply reads on for a good while before it stops.";
+  runs.push(controller.start("1", first, settings));
+  play(0);
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  emit?.({ start: first.indexOf("before"), end: first.indexOf("before") + 6 });
+  controller.stop();
+
+  // A shorter reply than where the last one stopped still restarts at the new speed.
+  const second = "Short one.\n\nSecond part.";
+  runs.push(controller.start("2", second, settings));
+  expect(controller.getSnapshot().status).toBe("loading");
+  runs.push(controller.setSpeed(1.25));
+  await vi.waitFor(() => expect(calls).toHaveLength(3));
+  expect(calls[2]).toEqual({ text: "Short one.\nSecond part.", speed: 1.25, from: undefined });
+
+  // A jump keeps its place when the speed changes before its speech is ready.
+  play(2);
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  runs.push(controller.jump("2", second.indexOf("Second")));
+  await vi.waitFor(() => expect(calls).toHaveLength(4));
+  runs.push(controller.setSpeed(1.5));
+  await vi.waitFor(() => expect(calls).toHaveLength(5));
+  expect(calls[4]).toEqual({ text: "Second part.", speed: 1.5, from: undefined });
+  controller.stop();
+  prepared.forEach((_, index) => play(index));
+  await Promise.all(runs);
 });
 
 it("follows the environment's word timings on the audio clock and estimates them when there are none", async () => {
@@ -533,6 +604,22 @@ it("follows the environment's word timings on the audio clock and estimates them
     expect(heard.at(-1)).toEqual({ start: 4, end: 7 });
     expect(provider.secondsAt(5)).toBe(1);
     provider.stop();
+
+    // One timing spans unspaced Chinese sentences; seeking into the second reads again instead.
+    const cjk = "测试通过了。现在可以合并。";
+    const unspaced = createTimedWords({
+      text: cjk,
+      load: async () => ({
+        words: [{ start: 0, end: cjk.length, startSeconds: 0, endSeconds: 3 }],
+        done: true,
+      }),
+      clock,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(unspaced.secondsAt(0)).toBe(0);
+    const tapped = readAloudTapAtShown(cjk, cjk, cjk.indexOf("合并"))?.from ?? -1;
+    expect(unspaced.secondsAt(tapped)).toBeUndefined();
+    unspaced.stop();
 
     seconds = 2.5;
     const estimated = createTimedWords({

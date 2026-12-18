@@ -1,11 +1,12 @@
 /* oxlint-disable t3code/no-global-process-runtime -- Runs in the packaged engine before an Effect runtime exists. */
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- drives Node's compile cache with node:module, v8 and zlib before an Effect runtime exists
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeModule from "node:module";
 import * as NodeV8 from "node:v8";
 import * as NodeZlib from "node:zlib";
 import * as NodeURL from "node:url";
+import { enableRuntimeCompileCache } from "./compile-cache.ts";
 
 export const runtimeIdentity = () =>
   [
@@ -127,12 +128,8 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
         } catch {}
       });
     }
-    const result = NodeModule.enableCompileCache({
-      directory,
-      portable: true,
-    });
-    const active = NodeModule.getCompileCacheDir();
-    if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED || !active) return false;
+    const active = enableRuntimeCompileCache(cacheRoot, directory);
+    if (!active) return false;
     const seeded = seedPreparedCache(prepared, active, runtimeIdentity());
     if (seeded) Reflect.set(globalThis, Symbol.for("t3code.preparedServerCache"), true);
     return true;
