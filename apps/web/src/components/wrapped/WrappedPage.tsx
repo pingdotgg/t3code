@@ -112,6 +112,11 @@ function GraphicWrappedShell({
   );
 }
 
+function formatPullDuration(ms: number): string {
+  if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
 /* The three states differ only in opacity, so a screen reader gets the state in words. */
 function DeviceName({
   env,
@@ -126,6 +131,7 @@ function DeviceName({
   const isLoading = env.isConnected && (env.isPending || (!isDone && !env.hasError));
   const name = env.label;
   const routeLabel = env.activeRoute ? connectionRouteLabelText(env.activeRoute, messages) : null;
+  const pullTime = env.summary !== null ? formatPullDuration(env.summary.timingsMs.totalMs) : null;
   const status = isDone
     ? gt`${{ name }}: ready`
     : isLoading
@@ -146,6 +152,12 @@ function DeviceName({
       <span aria-hidden="true">
         {name}
         {routeLabel ? <span className="text-[#F4EFE6]/45"> · {routeLabel}</span> : null}
+        {pullTime ? (
+          <span className="font-mono text-[0.82em] text-[#818CF8]/85 tabular-nums">
+            {" "}
+            · {pullTime}
+          </span>
+        ) : null}
       </span>
       <span className="sr-only">{status}</span>
     </div>

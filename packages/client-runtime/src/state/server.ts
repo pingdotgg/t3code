@@ -40,6 +40,7 @@ import {
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
@@ -1992,12 +1993,21 @@ export function createServerEnvironmentAtoms<R, E>(
         emit: (value: WrappedSummary) => Effect.Effect<void>,
         _previous: Option.Option<WrappedSummary>,
       ) {
+        const startedAtMs = yield* Clock.currentTimeMillis;
+        const withElapsed = (summary: WrappedSummary, nowMs: number): WrappedSummary => ({
+          ...summary,
+          timingsMs: {
+            ...summary.timingsMs,
+            totalMs: Math.max(1, nowMs - startedAtMs),
+          },
+        });
         const maxStaleMs = input.maxStaleMs ?? 10 * 60_000;
         if (input.includeUsage === false) {
-          return yield* request(WS_METHODS.serverGetWrappedSummary, {
+          const res = yield* request(WS_METHODS.serverGetWrappedSummary, {
             ...input,
             maxStaleMs,
           });
+          return withElapsed(res, yield* Clock.currentTimeMillis);
         }
         // Provisional-first lookup across every connected environment (local + remote + T3 Connect)
         // so /wrapped opens near-instantly using cached usage while refreshing in the background
@@ -2012,10 +2022,11 @@ export function createServerEnvironmentAtoms<R, E>(
           }),
         );
         if (Exit.isSuccess(first)) {
-          if (first.value.usage.status !== "provisional") {
-            return first.value;
+          const firstTimed = withElapsed(first.value, yield* Clock.currentTimeMillis);
+          if (firstTimed.usage.status !== "provisional") {
+            return firstTimed;
           }
-          yield* emit(first.value);
+          yield* emit(firstTimed);
           const refreshed = yield* Effect.exit(
             request(WS_METHODS.serverGetWrappedSummary, {
               ...input,
@@ -2024,7 +2035,9 @@ export function createServerEnvironmentAtoms<R, E>(
               maxStaleMs: 0,
             }),
           );
-          return Exit.isSuccess(refreshed) ? refreshed.value : first.value;
+          return Exit.isSuccess(refreshed)
+            ? withElapsed(refreshed.value, yield* Clock.currentTimeMillis)
+            : firstTimed;
         }
         const wrappedCause = first.cause;
         if (!isUnknownRequestTag(wrappedCause)) {
@@ -2037,7 +2050,7 @@ export function createServerEnvironmentAtoms<R, E>(
           resolution: "day" as const,
           maxStaleMs,
         };
-        const provisionalUsage = yield* request(WS_METHODS.serverGetUsageSummary, {
+        const provisionalRaw = yield* request(WS_METHODS.serverGetUsageSummary, {
           ...fallbackBase,
           provisional: true,
           awaitRefresh: false,
@@ -2045,11 +2058,12 @@ export function createServerEnvironmentAtoms<R, E>(
           Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
           Effect.catchTags({ UsageReadError: () => Effect.failCause(wrappedCause) }),
         );
+        const provisionalUsage = withElapsed(provisionalRaw, yield* Clock.currentTimeMillis);
         if (provisionalUsage.usage.status !== "provisional") {
           return provisionalUsage;
         }
         yield* emit(provisionalUsage);
-        return yield* request(WS_METHODS.serverGetUsageSummary, {
+        const refreshedFallback = yield* request(WS_METHODS.serverGetUsageSummary, {
           ...fallbackBase,
           provisional: false,
           awaitRefresh: true,
@@ -2058,6 +2072,7 @@ export function createServerEnvironmentAtoms<R, E>(
           Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
           Effect.orElseSucceed(() => provisionalUsage),
         );
+        return withElapsed(refreshedFallback, yield* Clock.currentTimeMillis);
       }),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
