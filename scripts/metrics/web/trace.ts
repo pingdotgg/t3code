@@ -192,7 +192,9 @@ export function cpuProfile(events: ReadonlyArray<TraceEvent>, thread: Thread): P
     if (event.pid !== thread.pid || event.id === undefined) continue;
     if (event.name !== "Profile" && event.name !== "ProfileChunk") continue;
     const id = String(event.id);
-    byId.set(id, [...(byId.get(id) ?? []), event]);
+    const entries = byId.get(id);
+    if (entries) entries.push(event);
+    else byId.set(id, [event]);
   }
   // A page can have worker profiles too; only one started on the main thread is its.
   const chunks = [...byId.values()].find((entries) =>
