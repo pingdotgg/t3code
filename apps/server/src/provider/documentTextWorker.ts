@@ -213,8 +213,6 @@ interface XmlNode {
   imageDescription?: string;
   pptxHidden?: boolean;
   pptxScript?: "superscript" | "subscript" | undefined;
-  pptxScriptSign?: XmlNode;
-  pptxScriptDigits?: boolean;
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
@@ -1365,23 +1363,10 @@ function xml(
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
         const value = node.children.join("");
-        // A formatting change can split the shifted sign and digits into adjacent runs, as in Fe³⁺.
-        const previous = stack.at(-2)?.children.at(-2);
-        const shifted =
-          typeof previous === "string" || previous?.pptxScript !== parent.pptxScript
-            ? undefined
-            : previous;
-        if (/^[+−-]$/u.test(value)) {
-          if (shifted?.pptxScriptDigits) node.children = [scriptNumber(value, parent.pptxScript)];
-          else parent.pptxScriptSign = node;
-        } else if (/^[+−-]?\d+[+−-]?$/u.test(value)) {
-          // Preserve the printed digits without guessing whether this is a power or a note.
+        // Preserve the printed digits without guessing whether this is a power or a note.
+        // A formatting change can split a shifted sign into its own run, as in Fe³⁺.
+        if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(value))
           node.children = [scriptNumber(value, parent.pptxScript)];
-          parent.pptxScriptDigits = /\d$/u.test(value);
-          const sign = shifted?.pptxScriptSign;
-          if (sign && /^\d/u.test(value))
-            sign.children = [scriptNumber(sign.children.join(""), parent.pptxScript)];
-        }
       }
     }
     if (extension === ".pptx" && node.name === "cNvPr") {
