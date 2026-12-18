@@ -244,6 +244,13 @@ export type SidebarListItem =
       readonly group: string;
       readonly collapsed?: true;
     }
+  | {
+      /** Zero-height drop slot below an expanded group's last member. */
+      readonly kind: "group-end";
+      readonly key: string;
+      readonly section: SidebarSection;
+      readonly group: string;
+    }
   | { readonly kind: "marker"; readonly marker: SidebarListMarker };
 
 export function sidebarListItemId(item: SidebarListItem): string {
@@ -281,12 +288,16 @@ type SidebarDropTarget = {
   readonly heir?: string;
   /** The members that list above the dropped thread in the group it ends in, in order. */
   readonly above?: readonly string[];
+  /** The thread joins, leaves, or switches groups on this drop. */
+  readonly regrouped?: true;
   /** The row keeps its place and its group, so the drop changes nothing. */
   readonly stays?: true;
 };
 
 const inGroup = (item: SidebarListItem | undefined, group: string) =>
   item?.kind === "thread" && item.group === group;
+const isGroupEnd = (item: SidebarListItem | undefined, group: string) =>
+  item?.kind === "group-end" && item.group === group;
 const hiddenIn = (item: SidebarListItem | undefined, group: string) =>
   item?.kind === "thread" && item.group === group && item.hidden === true;
 
@@ -305,9 +316,12 @@ export function resolveSidebarDropTarget(
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
   const active = items[activeIndex];
   const over = items[overIndex];
-  if (!active || !over || active.kind === "marker") return null;
+  if (!active || !over || active.kind === "marker" || active.kind === "group-end") return null;
   let end = activeIndex + 1;
-  if (active.kind === "group") while (inGroup(items[end], active.group)) end += 1;
+  if (active.kind === "group") {
+    while (inGroup(items[end], active.group)) end += 1;
+    if (isGroupEnd(items[end], active.group)) end += 1;
+  }
   const block = items.slice(activeIndex, end);
   const rest = [...items.slice(0, activeIndex), ...items.slice(end)];
   const down = overIndex > activeIndex;
@@ -315,8 +329,8 @@ export function resolveSidebarDropTarget(
   const prior = rest[at - 1];
   if (active.kind === "group") {
     const host = prior?.kind === "marker" ? undefined : prior?.group;
-    if (host !== undefined && inGroup(rest[at], host)) {
-      if (down) while (inGroup(rest[at], host)) at += 1;
+    if (host !== undefined && (inGroup(rest[at], host) || isGroupEnd(rest[at], host))) {
+      if (down) while (inGroup(rest[at], host) || isGroupEnd(rest[at], host)) at += 1;
       else {
         while (inGroup(rest[at - 1], host)) at -= 1;
         at -= 1;
@@ -350,6 +364,7 @@ export function resolveSidebarDropTarget(
         break;
       continue;
     }
+    if (item.kind === "group-end") continue;
     (currentSection === "pinned" ? pinnedRows : activeRows).push(item.key);
     if (item.kind === "thread")
       (currentSection === "pinned" ? pinnedOrder : activeOrder).push(item.key);
@@ -365,7 +380,9 @@ export function resolveSidebarDropTarget(
         ? before.group
         : before?.kind === "thread" &&
             before.group !== undefined &&
-            (inGroup(after, before.group) || before.group === own)
+            (inGroup(after, before.group) ||
+              isGroupEnd(after, before.group) ||
+              before.group === own)
           ? before.group
           : null;
   const loose = (item: SidebarListItem | undefined) =>
@@ -373,9 +390,11 @@ export function resolveSidebarDropTarget(
   const below = moved
     .slice(at + block.length)
     .find((item, index, rest) =>
-      item.kind === "marker"
-        ? !item.marker.endsWith("-placeholder")
-        : item.kind === "thread" || inGroup(rest[index + 1], item.group),
+      item.kind === "group-end"
+        ? false
+        : item.kind === "marker"
+          ? !item.marker.endsWith("-placeholder")
+          : item.kind === "thread" || inGroup(rest[index + 1], item.group),
     );
   // Active lists groups before ungrouped threads, so a row cannot land on the other side of that line.
   const crosses =
@@ -387,6 +406,7 @@ export function resolveSidebarDropTarget(
   const lead = (index: number, step: 1 | -1): string | null => {
     const item = moved[index];
     if (!item) return null;
+    if (item.kind === "group-end") return lead(index + step, step);
     if (item.kind === "marker") {
       // The Pinned label and the placeholders sit inside a section, before its rows. A drop on
       // one still has the section's first row as its bound; without it the keys sort last.
@@ -419,6 +439,7 @@ export function resolveSidebarDropTarget(
   return {
     ...(heir === undefined ? {} : { heir }),
     ...(joins ? { above: moved.slice(top, at).map(sidebarListItemId) } : {}),
+    ...(active.kind === "thread" && group !== own ? { regrouped: true as const } : {}),
     ...(at === activeIndex && group === own ? { stays: true as const } : {}),
     section,
     pinnedOrder,
@@ -579,7 +600,7 @@ export function planSidebarThreadDrop(input: {
   readonly supportsSettlement?: boolean;
   readonly target: Pick<
     SidebarDropTarget,
-    "section" | "pinnedOrder" | "activeOrder" | "bounds" | "heir" | "above" | "stays"
+    "section" | "pinnedOrder" | "activeOrder" | "bounds" | "heir" | "above" | "regrouped" | "stays"
   >;
   readonly pinnedOrder: readonly string[];
   readonly pinnedKeysById: ReadonlyMap<string, string | null | undefined>;
@@ -714,6 +735,7 @@ export function planSidebarThreadDrop(input: {
       if (
         activeSection === "active" &&
         target.heir === undefined &&
+        !target.regrouped &&
         order.length === activeOrder.length &&
         order.every((key, index) => key === activeOrder[index])
       ) {
@@ -737,6 +759,7 @@ export function planSidebarThreadDrop(input: {
       if (
         activeSection === "pinned" &&
         target.heir === undefined &&
+        !target.regrouped &&
         order.length === pinnedOrder.length &&
         order.every((key, index) => key === pinnedOrder[index])
       ) {

@@ -40,13 +40,15 @@ function layout(
       item.kind === "marker" &&
       (item.marker === "pinned-header" || item.marker === "pinned-divider");
     const height =
-      item.kind === "group" || (item.kind === "thread" && item.group !== undefined)
-        ? 36 * scale
-        : item.kind === "thread"
-          ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
-          : boundary
-            ? 24 * scale
-            : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
+      item.kind === "group-end"
+        ? 0
+        : item.kind === "group" || (item.kind === "thread" && item.group !== undefined)
+          ? 36 * scale
+          : item.kind === "thread"
+            ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
+            : boundary
+              ? 24 * scale
+              : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
     const rect = { top, height, bottom: top + height, left: 0, right: 260, width: 260 };
     top += height + (boundary || height === 0 ? 0 : 1);
     return rect;
@@ -122,6 +124,7 @@ describe("sidebar collision detection", () => {
         section: "active",
         group: "G",
       })),
+      { kind: "group-end", key: "group-end:active:G", section: "active", group: "G" },
       thread("c", "active"),
       settledHeader,
     ];
@@ -445,6 +448,7 @@ describe("sidebar drag projection", () => {
       { kind: "group", key: "heading", section: "active", group: "G" },
       { kind: "thread", key: "g1", section: "active", group: "G" },
       { kind: "thread", key: "g2", section: "active", group: "G" },
+      { kind: "group-end", key: "group-end:active:G", section: "active", group: "G" },
       settledHeader,
       marker("settled-placeholder"),
     ];
@@ -452,6 +456,9 @@ describe("sidebar drag projection", () => {
     // The card drops between the members: the heading and the first member close its gap.
     const joined = preview(input, "a", "g1");
     expect(["heading", "g1", "g2"].map((id) => joined.get(id)?.y)).toEqual([-83, -83, 0]);
+    // The card drops as the last member: the whole group closes its gap above it.
+    const joinedLast = preview(input, "a", "g2");
+    expect(["heading", "g1", "g2"].map((id) => joinedLast.get(id)?.y)).toEqual([-83, -83, -83]);
     // The heading drags both members above the card.
     const lifted = preview(input, "heading", "a");
     expect(["a", "g1", "g2"].map((id) => lifted.get(id)?.y)).toEqual([111, -83, -83]);

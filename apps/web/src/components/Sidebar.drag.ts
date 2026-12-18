@@ -22,7 +22,7 @@ function offsetBy(y: number) {
   }
   return offset;
 }
-type Row = Exclude<SidebarListItem, { kind: "marker" }>;
+type Row = Exclude<SidebarListItem, { kind: "marker" | "group-end" }>;
 type Layout = Parameters<SortingStrategy>[0];
 const isShelfHeader = (item: SidebarListItem | undefined) =>
   item?.kind === "marker" &&
@@ -54,6 +54,8 @@ function groupDragOver(
     height = Math.max(height, (rects.get(item.key)?.bottom ?? home.bottom) - home.top);
     item = items[++end];
   }
+  const tail = items[end];
+  if (tail?.kind === "group-end" && tail.group === heading.group) end += 1;
   const up = collisionRect.top < home.top;
   const edge = collisionRect.top + (up ? 0 : height);
   // The rows whose middle the edge crossed, nearest first.
@@ -61,6 +63,7 @@ function groupDragOver(
   for (let index = up ? start - 1 : end; index >= 0 && index < items.length; index += up ? -1 : 1) {
     const item = items[index]!;
     if (endsSection(item)) break;
+    if (item.kind === "group-end") continue;
     const id = sidebarListItemId(item);
     const rect = rects.get(id);
     if (!rect) continue;
@@ -121,7 +124,8 @@ export function createSidebarCollisionDetection(
   return (args) => {
     const { active, pointerCoordinates: pointer, droppableRects: rects, collisionRect } = args;
     const source = items?.find(
-      (item): item is Row => item.kind !== "marker" && item.key === active.id,
+      (item): item is Row =>
+        item.kind !== "marker" && item.kind !== "group-end" && item.key === active.id,
     );
     const boundary = args.droppableContainers
       .find((container) => container.id === dividerId)
@@ -197,7 +201,8 @@ export function createSidebarSortingStrategy(input: {
   function project({ rects, activeIndex, overIndex }: Layout) {
     const active = items[activeIndex];
     const over = items[overIndex] ?? active;
-    if (!active || active.kind === "marker" || !over || !rects[0]) return [];
+    if (!active || active.kind === "marker" || active.kind === "group-end" || !over || !rects[0])
+      return [];
     const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over));
     if (!target) return [];
     // A heading drags its members with it.
@@ -219,6 +224,7 @@ export function createSidebarSortingStrategy(input: {
     let slimHeight = input.slimHeight;
     let headerScale: number | undefined;
     for (const [index, item] of items.entries()) {
+      if (item.kind === "group-end") continue;
       if (item.kind === "marker") {
         if (isShelfHeader(item)) {
           const height = rects[index]?.height;
@@ -349,7 +355,7 @@ export function createSidebarSortingStrategy(input: {
             lastRect.bottom - rects[0].top - heights.reduce((sum, height) => sum + height + 1, -1),
           )
         : 0;
-    const result = items.map(() => hidden);
+    const result = items.map((item) => (item.kind === "group-end" ? stationary : hidden));
     let top = rects[0].top;
     for (const [projectedIndex, item] of projected.entries()) {
       if (isShelfHeader(item)) {
