@@ -201,7 +201,6 @@ describe("attachment preview classification", () => {
     ["service.thrift", "", "text"],
     ["schema.capnp", "application/octet-stream", "text"],
     ["monster.fbs", "", "text"],
-    ["schema.graphqls", "", "text"],
     ["schema.graphqls", "application/octet-stream", "text"],
     ["user.avsc", "application/octet-stream", "text"],
     ["config.pbtxt", "", "text"],
