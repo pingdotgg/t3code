@@ -191,6 +191,17 @@ export function withLaunchingThreads(
 }
 
 let writes: Promise<void> = Promise.resolve();
+let enqueueChain: Promise<void> = Promise.resolve();
+const removalEpochs = new Map<EnvironmentId, number>();
+
+function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+  const result = enqueueChain.then(fn, fn);
+  enqueueChain = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
 
 /** A chat's thread key; passing the chat itself would key by its project. */
 const chatThreadKey = (chat: Pick<QueuedNewChat, "environmentId" | "threadId">) =>
@@ -491,23 +502,36 @@ export function startThreadOutbox(): Promise<boolean> {
 /**
  * Saves the chat and resolves once it is on disk, as apps/mobile's outbox does: the outbox sends
  * it from there, so the caller never waits on the server. `queued` when its environment is not
- * ready, so it lists as Unsent rather than starting now. Null when the saved outbox could not be
- * read: nothing was queued, so the caller keeps the draft.
+ * ready, so it lists as Unsent rather than starting now. Null when the outbox could not be read or
+ * saved, or its environment was removed: nothing was queued, so the caller keeps the draft.
  */
 export async function enqueueNewChat(
   chat: QueuedNewChat,
 ): Promise<{ readonly queued: boolean } | null> {
+  const startEpoch = removalEpochs.get(chat.environmentId) ?? 0;
   if (!(await startThreadOutbox())) return null;
   const queued = !readEnvironmentReady(chat.environmentId);
-  while (true) {
-    const before = readOutbox();
-    const next = [...before, chat];
-    await writeOutbox(next);
-    if (readOutbox() === before) {
-      publishOutbox(next);
-      return { queued };
+  return runSerialized(async () => {
+    while (true) {
+      if ((removalEpochs.get(chat.environmentId) ?? 0) !== startEpoch) return null;
+      const before = readOutbox();
+      const next = [...before, chat];
+      try {
+        await writeOutbox(next);
+      } catch {
+        return null;
+      }
+      const latest = readOutbox();
+      if ((removalEpochs.get(chat.environmentId) ?? 0) !== startEpoch) {
+        await writeOutbox(latest).catch(() => undefined);
+        return null;
+      }
+      if (latest === before) {
+        publishOutbox(next);
+        return { queued };
+      }
     }
-  }
+  });
 }
 
 /** Sends a refused chat again. */
@@ -543,10 +567,13 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
 
 // A removed environment's chats are never sent, even if that machine is paired again.
 clearWhenEnvironmentRemoved(async (environmentId) => {
+  removalEpochs.set(environmentId, (removalEpochs.get(environmentId) ?? 0) + 1);
   // An outbox that could not be read is never written, so its file is not overwritten unread.
   if (!(await startThreadOutbox())) return;
-  const removed = readOutbox().filter((chat) => chat.environmentId === environmentId);
-  for (const chat of removed) attempts.delete(chat.messageId);
-  await Promise.all(removed.map((chat) => replaceChat(chat.messageId, () => null)));
-  discardAttachmentFiles(removed.flatMap((chat) => chat.attachments));
+  await runSerialized(async () => {
+    const removed = readOutbox().filter((chat) => chat.environmentId === environmentId);
+    for (const chat of removed) attempts.delete(chat.messageId);
+    await Promise.all(removed.map((chat) => replaceChat(chat.messageId, () => null)));
+    discardAttachmentFiles(removed.flatMap((chat) => chat.attachments));
+  });
 });
