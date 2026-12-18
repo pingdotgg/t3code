@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -411,31 +412,39 @@ const STALLED_ROOT = "/t3code-stalled-network-folder";
 // Like STALLED_ROOT, but its missing t3.json answers at once, so lookups reach the icon probes.
 const PROBES_STALLED_ROOT = "/t3code-stalled-probes-folder";
 let stalledCalls = 0;
+// A folder on slow storage that does answer: calls under it wait until `answer` opens.
+let slowFolder: { readonly root: string; readonly answer: Deferred.Deferred<void> } | undefined;
 
 const StallingFileSystem = Layer.effect(
   FileSystem.FileSystem,
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    const directoryInfo = yield* fileSystem.stat(process.cwd()).pipe(Effect.orDie);
+    const localInfo = yield* fileSystem.stat(process.cwd()).pipe(Effect.orDie);
+    const mountInfo = { ...localInfo, dev: 2n ** 62n };
     const isStalled = (target: string) =>
       target.startsWith(`${STALLED_ROOT}/`) || target.startsWith(`${PROBES_STALLED_ROOT}/`);
     // Counts calls that reach the folder, each of which would hold a pool thread for good.
     const hang = Effect.sync(() => stalledCalls++).pipe(Effect.andThen(Effect.never));
+    const slow = <A, E, R>(target: string, effect: Effect.Effect<A, E, R>) =>
+      slowFolder !== undefined && target.startsWith(slowFolder.root)
+        ? Deferred.await(slowFolder.answer).pipe(Effect.andThen(effect))
+        : effect;
     return {
       ...fileSystem,
       stat: (target) =>
         target === STALLED_ROOT || target === PROBES_STALLED_ROOT
-          ? Effect.succeed(directoryInfo)
+          ? Effect.succeed(mountInfo)
           : isStalled(target)
             ? hang
-            : fileSystem.stat(target),
+            : slow(target, fileSystem.stat(target)),
       readFileString: (target, encoding) =>
         target === `${PROBES_STALLED_ROOT}/t3.json`
           ? fileSystem.readFileString(`${process.cwd()}/missing-t3code-folder/t3.json`, encoding)
           : isStalled(target)
             ? hang
-            : fileSystem.readFileString(target, encoding),
-      open: (target, options) => (isStalled(target) ? hang : fileSystem.open(target, options)),
+            : slow(target, fileSystem.readFileString(target, encoding)),
+      open: (target, options) =>
+        isStalled(target) ? hang : slow(target, fileSystem.open(target, options)),
     } satisfies FileSystem.FileSystem;
   }),
 );
@@ -472,14 +481,14 @@ it.layer(layerStalled)("ProjectFaviconResolver on a folder that stops answering"
       const first = yield* resolver.resolvePath(STALLED_ROOT, "icon.png").pipe(Effect.forkChild);
       yield* Effect.yieldNow;
       yield* TestClock.adjust(Duration.minutes(5));
-      expect(yield* Fiber.join(first)).toBeNull();
+      expect((yield* Effect.flip(Fiber.join(first))).operation).toBe("deadline");
       const callsAfterFirst = stalledCalls;
       expect(callsAfterFirst).toBeGreaterThan(callsBefore);
 
       const second = yield* resolver.resolvePath(STALLED_ROOT, "icon.png").pipe(Effect.forkChild);
       yield* Effect.yieldNow;
       yield* TestClock.adjust(Duration.minutes(5));
-      expect(yield* Fiber.join(second)).toBeNull();
+      expect((yield* Effect.flip(Fiber.join(second))).operation).toBe("deadline");
       expect(stalledCalls).toBe(callsAfterFirst);
     }),
   );
@@ -498,12 +507,49 @@ it.layer(layerStalled)("ProjectFaviconResolver probing a folder that stops answe
       yield* TestClock.adjust(Duration.minutes(5));
 
       for (const lookup of lookups) {
-        expect(yield* Fiber.join(lookup)).toBeNull();
+        expect((yield* Effect.flip(Fiber.join(lookup))).operation).toBe("deadline");
       }
       // Node's pool has 4 threads; every call that reached the folder is still hung.
       const hungCalls = stalledCalls - callsBefore;
       expect(hungCalls).toBeGreaterThan(0);
       expect(hungCalls).toBeLessThanOrEqual(2);
+    }),
+  );
+
+  it.effect(
+    "still resolves projects on other disks while the stalled mount holds its permits",
+    () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "favicon.svg", "<svg />");
+
+        yield* resolver.resolvePath(PROBES_STALLED_ROOT, "c.png").pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+
+        expect(yield* resolver.resolvePath(cwd)).toBe(`${cwd}/favicon.svg`);
+      }),
+  );
+});
+
+it.layer(layerStalled)("ProjectFaviconResolver on slow storage that answers", (it) => {
+  it.effect("returns the icon on a later call once a lookup past its deadline finishes", () =>
+    Effect.gen(function* () {
+      const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+      const cwd = yield* makeTempDir;
+      yield* writeTextFile(cwd, "index.html", '<link rel="icon" href="/brand.svg">');
+      yield* writeTextFile(cwd, "public/brand.svg", "<svg />");
+      const answer = yield* Deferred.make<void>();
+      slowFolder = { root: cwd, answer };
+      yield* Effect.addFinalizer(() => Effect.sync(() => (slowFolder = undefined)));
+
+      const first = yield* resolver.resolvePath(cwd).pipe(Effect.flip, Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.seconds(15));
+      expect((yield* Fiber.join(first)).operation).toBe("deadline");
+
+      yield* Deferred.succeed(answer, undefined);
+      expect(yield* resolver.resolvePath(cwd)).toBe(`${cwd}/public/brand.svg`);
     }),
   );
 });

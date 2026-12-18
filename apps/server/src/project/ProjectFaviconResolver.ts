@@ -25,9 +25,11 @@ const ICON_SOURCE_SCAN_BYTES = 128 * 1024;
 const FAVICON_POSITIVE_CACHE_TTL = Duration.minutes(10);
 const FAVICON_NEGATIVE_CACHE_TTL = Duration.minutes(1);
 const FAVICON_LOOKUP_DEADLINE = Duration.seconds(15);
-// Node has 4 libuv pool threads shared by every file and DNS call; favicon lookups may hold at most
-// this many, even when every call they make hangs on a stalled mount.
-const FAVICON_FILE_CALL_LIMIT = 2;
+// Node has 4 libuv pool threads shared by every file and DNS call; favicon probes on one device
+// (mount) may hold at most this many, even when every call hangs on a stalled mount.
+const FAVICON_FILE_CALLS_PER_DEVICE = 2;
+
+type FileCall = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
 function faviconCacheKey(cwd: string, faviconPath?: string): string {
   return `${faviconPath ?? ""}\0${cwd}`;
@@ -173,6 +175,7 @@ export class ProjectFaviconResolutionError extends Schema.TaggedError<ProjectFav
       "resolve-path",
       "stat-candidate",
       "read-source",
+      "deadline",
     ]),
     workspaceRoot: Schema.String,
     relativePath: Schema.optional(Schema.String),
@@ -438,9 +441,17 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const projectFileLoader = yield* T3ProjectFileLoader.T3ProjectFileLoader;
-  // Lookups past their deadline are never interrupted, so a hung call keeps its permit until it returns.
-  const fileCallPermits = yield* Semaphore.make(FAVICON_FILE_CALL_LIMIT);
-  const fileCall = fileCallPermits.withPermits(1);
+  // Lookups past their deadline are never interrupted, so a hung call keeps its permit until it
+  // returns. Permits are per device so a dead mount cannot hold up lookups on other disks.
+  const devicePermits = new Map<bigint, FileCall>();
+  const fileCallsOn = (device: bigint): FileCall => {
+    let fileCall = devicePermits.get(device);
+    if (fileCall === undefined) {
+      fileCall = Semaphore.makeUnsafe(FAVICON_FILE_CALLS_PER_DEVICE).withPermits(1);
+      devicePermits.set(device, fileCall);
+    }
+    return fileCall;
+  };
 
   const resolveIconHref = (href: string, sourceFile: string): ReadonlyArray<string> => {
     // `data:`, `https:` and `//host` icons name no project file, and a long data URL fails `stat`.
@@ -464,6 +475,7 @@ const make = Effect.gen(function* () {
   const findExistingFile = Effect.fn("ProjectFaviconResolver.findExistingFile", {
     attributes: routineSpan,
   })(function* (
+    fileCall: FileCall,
     projectCwd: string,
     relativeCandidates: ReadonlyArray<string>,
     candidateScope: "workspace" | "filesystem",
@@ -510,6 +522,7 @@ const make = Effect.gen(function* () {
   });
 
   const findIconFromSource = Effect.fn("ProjectFaviconResolver.findIconFromSource")(function* (
+    fileCall: FileCall,
     projectCwd: string,
     sourceFile: string,
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
@@ -569,7 +582,7 @@ const make = Effect.gen(function* () {
       extractIconHrefs(new TextDecoder().decode(source.value.value), sourceFile.endsWith(".html")),
     );
     const candidates = hrefs.flatMap((href) => resolveIconHref(href, sourceFile));
-    return yield* findExistingFile(projectCwd, candidates, "workspace");
+    return yield* findExistingFile(fileCall, projectCwd, candidates, "workspace");
   });
 
   // Probe concurrently but join in list order so lower-ranked probes cannot delay a hit.
@@ -593,7 +606,7 @@ const make = Effect.gen(function* () {
     cwd: string,
     faviconPath?: string,
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
-    const projectCwd = yield* fileCall(workspacePaths.normalizeWorkspaceRoot(cwd)).pipe(
+    const projectCwd = yield* workspacePaths.normalizeWorkspaceRoot(cwd).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({
@@ -603,8 +616,19 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    const rootInfo = yield* fileSystem.stat(projectCwd).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectFaviconResolutionError({
+            operation: "normalize-workspace",
+            workspaceRoot: cwd,
+            cause,
+          }),
+      ),
+    );
+    const fileCall = fileCallsOn(rootInfo.dev);
     if (faviconPath !== undefined) {
-      const existing = yield* findExistingFile(projectCwd, [faviconPath], "filesystem");
+      const existing = yield* findExistingFile(fileCall, projectCwd, [faviconPath], "filesystem");
       if (existing) {
         return existing;
       }
@@ -613,6 +637,7 @@ const make = Effect.gen(function* () {
     const projectFile = yield* fileCall(projectFileLoader.load(projectCwd));
     if (Option.isSome(projectFile) && projectFile.value.iconPath !== undefined) {
       const existing = yield* findExistingFile(
+        fileCall,
         projectCwd,
         [projectFile.value.iconPath],
         "workspace",
@@ -623,20 +648,20 @@ const make = Effect.gen(function* () {
     }
 
     const wellKnown = yield* firstInOrder(FAVICON_CANDIDATES, (candidate) =>
-      findExistingFile(projectCwd, [candidate], "workspace"),
+      findExistingFile(fileCall, projectCwd, [candidate], "workspace"),
     );
     if (wellKnown) {
       return wellKnown;
     }
 
     const sourceDeclared = yield* firstInOrder(ICON_SOURCE_FILES, (sourceFile) =>
-      findIconFromSource(projectCwd, sourceFile),
+      findIconFromSource(fileCall, projectCwd, sourceFile),
     );
     if (sourceDeclared) {
       return sourceDeclared;
     }
 
-    return yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
+    return yield* findExistingFile(fileCall, projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
   });
 
   const faviconCache = yield* Cache.makeWith<string, string | null, ProjectFaviconResolutionError>(
@@ -663,7 +688,7 @@ const make = Effect.gen(function* () {
       return null;
     }
 
-    const stats = yield* optionOnMissing(fileCall(fileSystem.stat(cached))).pipe(
+    const stats = yield* optionOnMissing(fileSystem.stat(cached)).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({
@@ -683,8 +708,8 @@ const make = Effect.gen(function* () {
   });
 
   // A file call on a stalled network mount holds a libuv pool thread until the mount answers, and
-  // interrupting it does not free the thread. So a lookup past its deadline answers "no icon" but
-  // keeps running, and later calls join it instead of queueing more calls behind the same mount.
+  // interrupting it does not free the thread. So a lookup past its deadline fails but keeps
+  // running, and later calls join it (or read its cached result) instead of queueing more calls.
   const diskLookups = new Map<string, Fiber.Fiber<string | null, ProjectFaviconResolutionError>>();
 
   const resolvePath: ProjectFaviconResolver["Service"]["resolvePath"] = Effect.fn(
@@ -700,8 +725,19 @@ const make = Effect.gen(function* () {
       });
       lookup = started;
     }
-    const result = yield* Fiber.join(lookup).pipe(Effect.timeoutOption(FAVICON_LOOKUP_DEADLINE));
-    return Option.getOrNull(result);
+    return yield* Fiber.join(lookup).pipe(
+      Effect.timeoutOrElse({
+        duration: FAVICON_LOOKUP_DEADLINE,
+        orElse: () =>
+          Effect.fail(
+            new ProjectFaviconResolutionError({
+              operation: "deadline",
+              workspaceRoot: cwd,
+              cause: `No answer within ${Duration.format(FAVICON_LOOKUP_DEADLINE)}`,
+            }),
+          ),
+      }),
+    );
   });
 
   const invalidate: ProjectFaviconResolver["Service"]["invalidate"] = (cwd) =>
