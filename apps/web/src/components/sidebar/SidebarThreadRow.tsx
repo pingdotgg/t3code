@@ -1788,9 +1788,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       .flatMap((line) => withoutFolderItems(props.layout[line]))
       .concat(outlineEnd),
   );
-  // The joined line has no title to take the free space, so without a spacer its end would sit left.
+  // In the row layout an end sits right after a spacer, or after a title stretching on a line
+  // without one. The joined line has no title, and may have lost its spacers, so it adds one back.
+  const endSitsRight = outlineEnd.some((token) => {
+    const line =
+      (["top", "middle", "bottom"] as const)
+        .map((name) => props.layout[name])
+        .find((tokens) => tokens.includes(token)) ?? [];
+    const before = line.slice(0, line.indexOf(token));
+    return (
+      before.some((item) => item.id === "spacer") ||
+      (before.some((item) => item.id === "title") && !line.some((item) => item.id === "spacer"))
+    );
+  });
   const underTitleLine =
-    outlineEnd.length > 0 && !joinedLine.some((token) => token.id === "spacer")
+    endSitsRight && !joinedLine.some((token) => token.id === "spacer")
       ? [
           ...joinedLine.slice(0, -outlineEnd.length),
           { id: "spacer", form: null, key: "outline-end-spacer" } satisfies SidebarRowToken,
