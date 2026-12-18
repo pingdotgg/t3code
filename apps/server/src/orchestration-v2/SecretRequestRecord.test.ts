@@ -500,3 +500,61 @@ it.effect(
       yield* orchestrator.awaitActiveSteerDelivery(interrupted.threadId);
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "a pending voice card waits on the user until Stop closes it, and a decided card stays decided",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const seeded = yield* seedRunningTurn("voice-consent-record");
+      const turnItemId = TurnItemId.make("turn-item:voice-consent:record");
+      const record = (
+        commandId: string,
+        voiceStatus: "pending" | "allowed",
+        runId: RunId = seeded.runId,
+      ) =>
+        orchestrator.dispatch({
+          type: "voice_consent_request.record",
+          commandId: CommandId.make(commandId),
+          threadId: seeded.threadId,
+          runId,
+          nodeId: seeded.rootNodeId,
+          turnItemId,
+          voiceStatus,
+        });
+      const readCard = projections
+        .getThreadRecords(seeded.threadId, ["turnItems"], {
+          turnItemTypes: ["voice_consent_request"],
+          messageRoles: [],
+        })
+        .pipe(
+          Effect.map((records) => {
+            const item = records.turnItems.find((candidate) => candidate.id === turnItemId);
+            return item?.type === "voice_consent_request" ? item.voiceStatus : undefined;
+          }),
+        );
+
+      yield* record("voice:open", "pending");
+      assert.isNotNull(
+        (yield* orchestrator.getThreadShell(seeded.threadId))?.pendingRuntimeRequest,
+      );
+      const wrongRun = yield* Effect.flip(
+        record("voice:wrong-run", "allowed", RunId.make("run:other")),
+      );
+      assert.match(String((wrongRun as { cause?: unknown }).cause ?? ""), /voice request of run/);
+
+      yield* orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make("voice:interrupt"),
+        threadId: seeded.threadId,
+        runId: seeded.runId,
+        reason: "user_stop",
+      });
+      assert.equal(yield* readCard, "cancelled");
+      assert.isNull((yield* orchestrator.getThreadShell(seeded.threadId))?.pendingRuntimeRequest);
+      // An answer arriving after Stop cannot reopen or relabel the card.
+      yield* record("voice:late-allow", "allowed");
+      assert.equal(yield* readCard, "cancelled");
+    }).pipe(Effect.provide(layerTest)),
+);

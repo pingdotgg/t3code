@@ -32,6 +32,8 @@ const withVoice = <A, E>(
   body: (input: {
     readonly voice: VoiceUpdates.VoiceUpdates["Service"];
     readonly cards: Map<string, Card>;
+    /** The thread's one run; a test ends it by changing its status. */
+    readonly run: { status: string };
     /** Each consent card as it is first shown, so a test answers it once it exists. */
     readonly shown: Queue.Queue<Card>;
     readonly device: (
@@ -51,6 +53,7 @@ const withVoice = <A, E>(
   Effect.scoped(
     Effect.gen(function* () {
       const cards = new Map<string, Card>();
+      const run = { status: options.runStatus ?? "running" };
       const shown = yield* Queue.unbounded<Card>();
       const layerDependencies = Layer.mergeAll(
         NodeCrypto.layer,
@@ -65,7 +68,7 @@ const withVoice = <A, E>(
                 {
                   id: "run-1",
                   ordinal: 1,
-                  status: options.runStatus ?? "running",
+                  status: run.status,
                   rootNodeId: "node-root",
                   providerInstanceId,
                 },
@@ -121,7 +124,7 @@ const withVoice = <A, E>(
           const next = Queue.take(lines);
           return { next, received };
         });
-      return yield* body({ voice, cards, shown, device });
+      return yield* body({ voice, cards, run, shown, device });
     }).pipe(
       Effect.provide(
         Layer.effectDiscard(ensureVoiceUpdatesSchema).pipe(
@@ -133,6 +136,8 @@ const withVoice = <A, E>(
 
 const speak = (voice: VoiceUpdates.VoiceUpdates["Service"], message = "Come back, please.") =>
   voice.speak({ threadId, providerInstanceId: providerInstanceId as never, message });
+
+const poll = TestClock.adjust(Duration.millis(VoiceUpdates.VOICE_CONSENT_POLL_INTERVAL_MS));
 
 const failure = <A, E>(effect: Effect.Effect<A, E>) => Effect.flip(effect);
 
@@ -233,7 +238,16 @@ it.effect("a most recent device that has gone is named, and no other device is t
       yield* voice.setThreadState(threadId, "on");
       const laptop = yield* device("a", "Chrome (web)");
       yield* TestClock.adjust(Duration.millis(10));
-      yield* voice.reportActive("b", { deviceLabel: "iPhone 15 (iOS app)", clientKind: "ios" });
+      // The phone hears one line, then its connection closes.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const phone = yield* device("b", "iPhone 15 (iOS app)");
+          const spoken = yield* Effect.forkChild(speak(voice));
+          const event = onlySpeak(yield* phone.next);
+          yield* voice.ack("b", { requestId: event.requestId, result: { type: "playing" } });
+          yield* Fiber.join(spoken);
+        }),
+      );
       const error = yield* failure(speak(voice));
       assert.strictEqual(error.reason, "device_disconnected");
       assert.include(error.message, "iPhone 15 (iOS app)");
@@ -251,7 +265,7 @@ it.effect("the first call asks, and an allow turns the chat on and speaks", () =
       assert.strictEqual(card.voiceStatus, "pending");
       yield* voice.answerConsent({ threadId, turnItemId: card.id as never, answer: "allow" });
       assert.strictEqual(yield* voice.getThreadState(threadId), "on");
-      yield* TestClock.adjust(Duration.millis(500));
+      yield* poll;
       const event = onlySpeak(yield* phone.next);
       yield* voice.ack("b", { requestId: event.requestId, result: { type: "playing" } });
       assert.deepStrictEqual(yield* Fiber.join(spoken), { spokenOn: "Chrome (web)" });
@@ -260,14 +274,18 @@ it.effect("the first call asks, and an allow turns the chat on and speaks", () =
   ),
 );
 
-it.effect("not now turns the chat off for later calls too", () =>
+it.effect("not now turns the chat off for later calls too, and cannot be answered again", () =>
   withVoice(({ voice, cards, shown, device }) =>
     Effect.gen(function* () {
       yield* device("b", "Chrome (web)");
       const spoken = yield* Effect.forkChild(failure(speak(voice)));
       const card = yield* Queue.take(shown);
       yield* voice.answerConsent({ threadId, turnItemId: card.id as never, answer: "decline" });
-      yield* TestClock.adjust(Duration.millis(500));
+      const again = yield* Effect.flip(
+        voice.answerConsent({ threadId, turnItemId: card.id as never, answer: "allow" }),
+      );
+      assert.strictEqual(again.reason, "already_answered");
+      yield* poll;
       assert.strictEqual((yield* Fiber.join(spoken)).reason, "voice_off");
       assert.strictEqual(yield* voice.getThreadState(threadId), "off");
       assert.strictEqual((yield* failure(speak(voice))).reason, "voice_off");
@@ -290,18 +308,38 @@ it.effect("an unanswered card times out and closes", () =>
   ),
 );
 
-it.effect("an answered card cannot be answered again", () =>
-  withVoice(({ voice, shown }) =>
+it.effect("turning voice on while the card waits answers it, and the line is spoken", () =>
+  withVoice(({ voice, cards, shown, device }) =>
     Effect.gen(function* () {
-      const spoken = yield* Effect.forkChild(failure(speak(voice)));
+      const phone = yield* device("b", "Chrome (web)");
+      const spoken = yield* Effect.forkChild(speak(voice));
       const card = yield* Queue.take(shown);
-      yield* voice.answerConsent({ threadId, turnItemId: card.id as never, answer: "decline" });
-      const again = yield* Effect.flip(
-        voice.answerConsent({ threadId, turnItemId: card.id as never, answer: "allow" }),
-      );
-      assert.strictEqual(again.reason, "already_answered");
-      yield* TestClock.adjust(Duration.millis(500));
-      yield* Fiber.join(spoken);
+      yield* voice.setThreadState(threadId, "on");
+      yield* poll;
+      const event = onlySpeak(yield* phone.next);
+      yield* voice.ack("b", { requestId: event.requestId, result: { type: "playing" } });
+      assert.deepStrictEqual(yield* Fiber.join(spoken), { spokenOn: "Chrome (web)" });
+      assert.strictEqual(cards.get(card.id)?.voiceStatus, "allowed");
+    }),
+  ),
+);
+
+it.effect("a card whose call ends without an answer closes as cancelled", () =>
+  withVoice(({ voice, cards, run, shown }) =>
+    Effect.gen(function* () {
+      // The tool call is cancelled (MCP cancel or Stop).
+      const cancelled = yield* Effect.forkChild(speak(voice));
+      const first = yield* Queue.take(shown);
+      yield* Fiber.interrupt(cancelled);
+      assert.strictEqual(cards.get(first.id)?.voiceStatus, "cancelled");
+      // The run ends while the card waits.
+      const spoken = yield* Effect.forkChild(failure(speak(voice)));
+      const second = yield* Queue.take(shown);
+      run.status = "completed";
+      yield* poll;
+      assert.strictEqual((yield* Fiber.join(spoken)).reason, "no_answer");
+      assert.strictEqual(cards.get(second.id)?.voiceStatus, "cancelled");
+      assert.strictEqual(yield* voice.getThreadState(threadId), "unset");
     }),
   ),
 );

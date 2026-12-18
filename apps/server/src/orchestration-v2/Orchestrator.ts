@@ -7296,14 +7296,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }) {
       const pending = yield* projectionStore
         .getThreadRecords(input.command.threadId, ["turnItems"], {
-          turnItemTypes: ["secret_request"],
+          turnItemTypes: ["secret_request", "voice_consent_request"],
           turnItemRunId: input.run.id,
           turnItemStatuses: ["waiting"],
         })
         .pipe(mapDispatchError(input.command));
       const emitEvent = emit(input.events, input.command);
       for (const item of pending.turnItems) {
-        if (item.type !== "secret_request" || item.secretStatus !== "pending") continue;
+        const card =
+          item.type === "secret_request" && item.secretStatus === "pending"
+            ? { ...item, secretStatus: "cancelled" as const }
+            : item.type === "voice_consent_request" && item.voiceStatus === "pending"
+              ? { ...item, voiceStatus: "cancelled" as const }
+              : undefined;
+        if (card === undefined) continue;
         yield* emitEvent({
           type: "turn-item.updated",
           threadId: input.command.threadId,
@@ -7312,9 +7318,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: input.run.providerInstanceId,
           occurredAt: input.now,
           payload: {
-            ...item,
+            ...card,
             status: "cancelled",
-            secretStatus: "cancelled",
             completedAt: input.now,
             updatedAt: input.now,
           },
@@ -12702,11 +12707,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     ) {
       const projection = yield* projectionStore
-        .getThreadRecords(
-          command.threadId,
-          ["runs", "nodes", "turnItems", "attempts", "providerTurns"],
-          { turnItemTypes: ["voice_consent_request"], messageRoles: [] },
-        )
+        .getRunCardRecords(command.threadId, command.runId, command.nodeId, "voice_consent_request")
         .pipe(
           Effect.mapError(
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
@@ -12728,10 +12729,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           `Turn item ${command.turnItemId} is not a voice request of run ${command.runId}.`,
         );
       }
-      // A decided card stays decided, so a late close cannot reopen or relabel it.
-      if (existing !== undefined && existing.voiceStatus !== "pending") return;
-      if (existing !== undefined && command.voiceStatus === "pending") return;
       if (run === undefined) return yield* fail(`Run ${command.runId} does not exist.`);
+      // A decided card stays decided, so a late close cannot reopen or relabel it. It is still
+      // emitted unchanged: a command that produces no events fails.
+      const unchanged =
+        existing !== undefined &&
+        (existing.voiceStatus !== "pending" || command.voiceStatus === "pending");
       // Only a new card must sit on the run's current root; a steer can replace it before the answer.
       if (existing === undefined && run.rootNodeId !== command.nodeId) {
         return yield* fail(`Node ${command.nodeId} is not the root of run ${command.runId}.`);
@@ -12749,31 +12752,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: {
-          id: command.turnItemId,
-          threadId: command.threadId,
-          runId: command.runId,
-          nodeId,
-          providerThreadId: existing?.providerThreadId ?? run.providerThreadId,
-          providerTurnId:
-            existing === undefined
-              ? (providerTurnForRun(projection, run)?.id ?? null)
-              : existing.providerTurnId,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: existing?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
-          status: pending
-            ? "waiting"
-            : command.voiceStatus === "allowed"
-              ? "completed"
-              : "cancelled",
-          title: "Voice updates",
-          startedAt: existing?.startedAt ?? now,
-          completedAt: pending ? null : now,
-          updatedAt: now,
-          type: "voice_consent_request",
-          voiceStatus: command.voiceStatus,
-        },
+        payload: unchanged
+          ? existing
+          : {
+              id: command.turnItemId,
+              threadId: command.threadId,
+              runId: command.runId,
+              nodeId,
+              providerThreadId: existing?.providerThreadId ?? run.providerThreadId,
+              providerTurnId:
+                existing === undefined
+                  ? (providerTurnForRun(projection, run)?.id ?? null)
+                  : existing.providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: existing?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
+              status: pending
+                ? "waiting"
+                : command.voiceStatus === "allowed"
+                  ? "completed"
+                  : "cancelled",
+              title: "Voice updates",
+              startedAt: existing?.startedAt ?? now,
+              completedAt: pending ? null : now,
+              updatedAt: now,
+              type: "voice_consent_request",
+              voiceStatus: command.voiceStatus,
+            },
       });
     },
   );

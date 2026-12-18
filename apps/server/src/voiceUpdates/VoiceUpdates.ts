@@ -10,7 +10,6 @@ import {
   TurnItemId,
   type VoiceAckInput,
   type VoiceAnswerConsentInput,
-  type VoiceCannotPlayReason,
   type VoiceEvent,
   type VoiceReportActiveInput,
   type VoiceThreadState,
@@ -29,15 +28,20 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import {
+  type SpeakFailure,
+  VOICE_TEXT_NOTE,
+  speakFailureText,
+} from "@t3tools/shared/voiceUpdatesText";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
 export const VOICE_CONSENT_TIMEOUT_MS = 10 * 60 * 1_000;
 export const VOICE_ACK_TIMEOUT_MS = 5_000;
-const VOICE_CONSENT_POLL_INTERVAL_MS = 500;
-const TEXT_NOTE = "The message is shown as text in the thread.";
+export const VOICE_CONSENT_POLL_INTERVAL_MS = 500;
 
 const VOICE_SPEAK_FAILURE_REASONS = [
   "not_active",
@@ -57,21 +61,14 @@ export class VoiceSpeakError extends Schema.TaggedError<VoiceSpeakError>()("Voic
   message: Schema.String,
 }) {}
 
-const notSpoken = (reason: (typeof VOICE_SPEAK_FAILURE_REASONS)[number], message: string) =>
-  new VoiceSpeakError({ reason, message: `${message} ${TEXT_NOTE}` });
+// Clients parse these texts back to show their own copy, so they come from the shared module.
+const notSpoken = (failure: SpeakFailure) =>
+  new VoiceSpeakError({ reason: failure.kind, message: speakFailureText(failure) });
 
-const voiceOff = () =>
-  notSpoken("voice_off", "Voice is off in this chat. Don't ask again; carry on in text.");
+const notReached = (reason: "not_active" | "storage", message: string) =>
+  new VoiceSpeakError({ reason, message: `${message} ${VOICE_TEXT_NOTE}` });
 
-const CANNOT_PLAY_DETAIL: Record<VoiceCannotPlayReason, (label: string) => string> = {
-  app_in_background: (label) =>
-    `your most recent device is the ${label}, which is in the background.`,
-  voice_off_on_device: (label) =>
-    `your most recent device, ${label}, has voice updates turned off.`,
-  autoplay_blocked: (label) =>
-    `your most recent device, ${label}, blocked audio until you interact with the page.`,
-  playback_failed: (label) => `your most recent device, ${label}, could not play the audio.`,
-};
+const voiceOff = () => notSpoken({ kind: "voice_off" });
 
 export interface SpeakInput {
   readonly threadId: ThreadId;
@@ -95,7 +92,9 @@ type CardAnswer = "allowed" | "declined" | "cancelled" | "timed_out";
 export class VoiceUpdates extends Context.Service<
   VoiceUpdates,
   {
-    readonly getThreadState: (threadId: ThreadId) => Effect.Effect<VoiceThreadState>;
+    readonly getThreadState: (
+      threadId: ThreadId,
+    ) => Effect.Effect<VoiceThreadState, VoiceUpdatesError>;
     readonly setThreadState: (
       threadId: ThreadId,
       state: "on" | "off",
@@ -120,6 +119,8 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const random = yield* SecureRandom.SecureRandom;
+  // Reading a card's answer and writing it run one at a time, so a card and the chat's state agree.
+  const answering = yield* Semaphore.make(1);
 
   const connections = new Map<string, Connection>();
   const waitingForAck = new Map<
@@ -156,7 +157,7 @@ const make = Effect.gen(function* () {
   const getThreadState = Effect.fn("VoiceUpdates.getThreadState")(function* (threadId: ThreadId) {
     const rows = yield* sql<{ readonly state: string }>`
       SELECT state FROM thread_voice_updates WHERE thread_id = ${threadId}`.pipe(
-      Effect.orElseSucceed(() => []),
+      Effect.mapError((cause) => new VoiceUpdatesError({ reason: "load_failed", cause })),
     );
     const state = rows[0]?.state;
     return state === "on" || state === "off" ? state : ("unset" as const);
@@ -178,7 +179,7 @@ const make = Effect.gen(function* () {
 
   const loadCards = (threadId: ThreadId) =>
     threads
-      .getThreadRecords(threadId, ["runs", "turnItems"], {
+      .getThreadRecords(threadId, ["turnItems"], {
         turnItemTypes: ["voice_consent_request"],
         messageRoles: [],
       })
@@ -226,7 +227,7 @@ const make = Effect.gen(function* () {
       },
       allow ? "allowed" : "declined",
     ).pipe(Effect.mapError((cause) => new VoiceUpdatesError({ reason: "store_failed", cause })));
-  });
+  }, answering.withPermits(1));
 
   const reportActive = Effect.fn("VoiceUpdates.reportActive")(function* (
     connectionId: string,
@@ -290,40 +291,66 @@ const make = Effect.gen(function* () {
   }) {
     const turnItemId = TurnItemId.make(`turn-item:voice-consent:${yield* random.uuidV4()}`);
     const card = { ...input, turnItemId };
-    const close = (status: Exclude<CardAnswer, "allowed" | "declined">) =>
+    const storage = () => notReached("storage", "Could not ask for voice consent.");
+    // A decided card stays decided in the orchestrator, so closing one the user answered is a no-op.
+    const close = (status: CardAnswer) =>
       record(card, status).pipe(
+        Effect.as(status),
         Effect.catch((error) =>
-          Effect.logWarning("Could not close a voice consent card", { error: String(error) }),
+          Effect.logWarning("Could not close a voice consent card", { error: String(error) }).pipe(
+            Effect.as(status),
+          ),
         ),
       );
-    const storage = () => notSpoken("storage", "Could not ask for voice consent.");
-    const answered = yield* Effect.acquireUseRelease(
+    // Run while holding `answering`, so an answer is either fully in or not yet started.
+    const check = Effect.gen(function* () {
+      const projection = yield* threads
+        .getThreadRecords(input.threadId, ["runs", "turnItems"], {
+          runIds: [input.runId],
+          turnItemRunId: input.runId,
+          turnItemTypes: ["voice_consent_request"],
+          messageRoles: [],
+        })
+        .pipe(Effect.mapError(storage));
+      const item = projection.turnItems.find((candidate) => candidate.id === turnItemId);
+      if (item?.type === "voice_consent_request" && item.voiceStatus !== "pending") {
+        return item.voiceStatus;
+      }
+      // The chat's toggle, or another card, answered for the whole chat.
+      const state = yield* getThreadState(input.threadId).pipe(Effect.mapError(storage));
+      if (state !== "unset") return yield* close(state === "on" ? "allowed" : "declined");
+      const run = projection.runs.find((candidate) => candidate.id === input.runId);
+      // The run ended, or a steer replaced its root: nobody can answer into this call.
+      if (
+        run === undefined ||
+        ThreadManagementService.isTerminalRunStatus(run.status) ||
+        run.rootNodeId !== input.nodeId
+      ) {
+        return yield* close("cancelled");
+      }
+      return undefined;
+    });
+    return yield* Effect.acquireUseRelease(
       record(card, "pending").pipe(Effect.mapError(storage)),
       () =>
         Effect.gen(function* () {
-          while (true) {
-            const projection = yield* loadCards(input.threadId).pipe(Effect.mapError(storage));
-            const item = projection.turnItems.find((candidate) => candidate.id === turnItemId);
-            const run = projection.runs.find((candidate) => candidate.id === input.runId);
-            if (item?.type === "voice_consent_request" && item.voiceStatus !== "pending") {
-              return item.voiceStatus;
+          const answered = yield* Effect.gen(function* () {
+            while (true) {
+              const answer = yield* check.pipe(answering.withPermits(1));
+              if (answer !== undefined) return answer;
+              yield* Effect.sleep(Duration.millis(VOICE_CONSENT_POLL_INTERVAL_MS));
             }
-            // The run ended, or a steer replaced its root: nobody can answer into this call.
-            if (
-              run === undefined ||
-              ThreadManagementService.isTerminalRunStatus(run.status) ||
-              run.rootNodeId !== input.nodeId
-            ) {
-              yield* close("cancelled");
-              return "cancelled" as const;
-            }
-            yield* Effect.sleep(Duration.millis(VOICE_CONSENT_POLL_INTERVAL_MS));
-          }
-        }).pipe(Effect.timeoutOption(Duration.millis(VOICE_CONSENT_TIMEOUT_MS))),
+          }).pipe(Effect.timeoutOption(Duration.millis(VOICE_CONSENT_TIMEOUT_MS)));
+          if (Option.isSome(answered)) return answered.value;
+          // An answer can land right at the deadline.
+          return yield* Effect.gen(function* () {
+            return (yield* check) ?? (yield* close("timed_out"));
+          }).pipe(answering.withPermits(1));
+        }),
+      // Interrupted (a cancelled tool call) or failed: the call is gone, so the card is too.
       (_, exit) =>
-        Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : close("timed_out"),
+        Exit.isSuccess(exit) ? Effect.void : close("cancelled").pipe(answering.withPermits(1)),
     );
-    return Option.isSome(answered) ? answered.value : ("timed_out" as const);
   });
 
   const speak = Effect.fn("VoiceUpdates.speak")(function* (input: SpeakInput) {
@@ -331,26 +358,25 @@ const make = Effect.gen(function* () {
       .getThreadRecords(input.threadId, ["runs"], {
         runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
       })
-      .pipe(Effect.mapError(() => notSpoken("storage", "Could not read this thread.")));
+      .pipe(Effect.mapError(() => notReached("storage", "Could not read this thread.")));
     const run = ThreadManagementService.latestActiveRun(projection);
     if (
       run === undefined ||
       run.rootNodeId === null ||
       run.providerInstanceId !== input.providerInstanceId
     ) {
-      return yield* notSpoken(
+      return yield* notReached(
         "not_active",
         "Speaking requires an active run owned by this MCP provider session.",
       );
     }
     if (isDelegatedAppThread(projection.thread)) {
-      return yield* new VoiceSpeakError({
-        reason: "child_thread",
-        message:
-          "No one is listening in this thread: it is driven by another agent. Tell your parent agent instead.",
-      });
+      return yield* notSpoken({ kind: "child_thread" });
     }
-    let state = yield* getThreadState(input.threadId);
+    const readState = getThreadState(input.threadId).pipe(
+      Effect.mapError(() => notReached("storage", "Could not read this chat's voice setting.")),
+    );
+    let state = yield* readState;
     if (state === "off") return yield* voiceOff();
     if (state === "unset") {
       const answer = yield* askConsent({
@@ -359,33 +385,25 @@ const make = Effect.gen(function* () {
         nodeId: run.rootNodeId,
       });
       if (answer === "declined") return yield* voiceOff();
-      if (answer !== "allowed") {
-        return yield* notSpoken("no_answer", "No answer to the voice request. Carry on in text.");
-      }
-      state = yield* getThreadState(input.threadId);
+      if (answer !== "allowed") return yield* notSpoken({ kind: "no_answer" });
+      state = yield* readState;
       // Turned off again between the answer and now.
       if (state !== "on") return yield* voiceOff();
     }
 
     const target = mostRecent();
-    if (target === undefined) {
-      return yield* notSpoken("no_device", "Not spoken: no device has been active recently.");
-    }
+    if (target === undefined) return yield* notSpoken({ kind: "no_device" });
     const [connectionId, connection] = target;
-    const label = connection.deviceLabel ?? "";
-    if (connection.queue === null) {
-      return yield* notSpoken(
-        "device_disconnected",
-        `Not spoken: your most recent device, ${label}, is no longer connected.`,
-      );
-    }
+    const device = connection.deviceLabel ?? "";
+    const queue = connection.queue;
+    if (queue === null) return yield* notSpoken({ kind: "device_disconnected", device });
     const requestId = yield* random.uuidV4();
     const result = yield* Effect.acquireUseRelease(
       Deferred.make<VoiceAckInput["result"]>().pipe(
         Effect.tap((ack) => Effect.sync(() => waitingForAck.set(requestId, { connectionId, ack }))),
       ),
       (ack) =>
-        Queue.offer(connection.queue!, {
+        Queue.offer(queue, {
           type: "speak",
           requestId,
           threadId: input.threadId,
@@ -396,16 +414,11 @@ const make = Effect.gen(function* () {
         ),
       () => Effect.sync(() => waitingForAck.delete(requestId)),
     );
-    if (Option.isNone(result)) {
-      return yield* notSpoken("no_response", `Not spoken: ${label} did not respond.`);
-    }
+    if (Option.isNone(result)) return yield* notSpoken({ kind: "no_response", device });
     if (result.value.type === "cannot_play") {
-      return yield* notSpoken(
-        "cannot_play",
-        `Not spoken: ${CANNOT_PLAY_DETAIL[result.value.reason](label)}`,
-      );
+      return yield* notSpoken({ kind: "cannot_play", reason: result.value.reason, device });
     }
-    return { spokenOn: label };
+    return { spokenOn: device };
   });
 
   return VoiceUpdates.of({
