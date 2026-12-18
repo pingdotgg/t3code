@@ -106,6 +106,7 @@ describe("Antigravity usage limits", () => {
         const usage = yield* probeWith({
           script: [
             `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
+            `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ] || exit 7`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
             writeLoginLog,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
@@ -169,23 +170,19 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("reads the CLI's own sign-in from the user's home without a profile token", () =>
+    it.effect("requires sign-in without probing the user's home when no profile token exists", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({
           signedIn: false,
-          script: [
-            `[ "$HOME" = ${USER_HOME} ] || { echo 'Error: Please sign in to view account usage.' >&2; exit 1; }`,
-            `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
-            writeLoginLog,
-            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
-          ].join("\n"),
+          script: "exit 9",
         });
         const limits = yield* usage.probe;
-        expect(limits.unavailable).toBeUndefined();
-        expect(limits.windows).toHaveLength(3);
-        expect(yield* usage.accountEmail).toBe("person@x.com");
-        yield* usage.clear;
+        expect(limits.windows).toEqual([]);
+        expect(limits.unavailable).toMatchObject({
+          reason: "unsupported",
+          message: expect.stringContaining("Sign in"),
+        });
         expect(yield* usage.accountEmail).toBeUndefined();
       }).pipe(Effect.scoped),
     );
