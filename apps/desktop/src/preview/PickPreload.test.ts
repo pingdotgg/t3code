@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   CANCEL_PICK_CHANNEL,
+  CAPTURE_ANNOTATION_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   START_PICK_CHANNEL,
 } from "./GuestProtocol.ts";
@@ -131,6 +132,25 @@ it("switches tools by physical key on a non-Latin layout, but not for punctuatio
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "в", code: "KeyD" }));
 
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("draw");
+});
+
+it("asks for the screenshot before the element lookup, with the editor hidden", async () => {
+  let sentBeforeLookup: unknown[] = [];
+  let editorShownAtLookup: boolean | undefined;
+  pageElementContext.mockImplementationOnce(async () => {
+    sentBeforeLookup = ipcSend.calls.map(([channel]) => channel);
+    editorShownAtLookup = Array.from(document.querySelectorAll("*")).some(
+      (host) => host.shadowRoot?.querySelector("textarea")?.checkVisibility() === true,
+    );
+    return null;
+  });
+  const card = document.body.appendChild(document.createElement("div"));
+  await pickAndAttach(card);
+
+  expect(sentBeforeLookup).toContain(CAPTURE_ANNOTATION_CHANNEL);
+  expect(sentBeforeLookup).not.toContain(ELEMENT_PICKED_CHANNEL);
+  expect(editorShownAtLookup).toBe(false);
+  card.remove();
 });
 
 it("keeps only the well-typed fields of what the page reports about an element", async () => {

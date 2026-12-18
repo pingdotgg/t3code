@@ -34,7 +34,11 @@ import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
-import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
+import {
+  CAPTURE_ANNOTATION_CHANNEL,
+  ELEMENT_PICKED_CHANNEL,
+  START_PICK_CHANNEL,
+} from "./GuestProtocol.ts";
 
 describe("previewWindowOpenAction", () => {
   const details = (overrides: {
@@ -2270,6 +2274,62 @@ describe("PreviewManager", () => {
           "attach",
         );
         expect((yield* Fiber.join(pick))?.annotation.comment).toBe("Check this section");
+      }),
+    ),
+  );
+
+  effectIt.effect("attaches the page as captured at submit, not when the annotation arrives", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = new NodeEvents.EventEmitter();
+        const ipc = new NodeEvents.EventEmitter();
+        const started = yield* Deferred.make<void>();
+        let captures = 0;
+        const capturePage = vi.fn(async () => {
+          const dataUrl = `data:image/png;base64,${captures++ === 0 ? "submit" : "late"}`;
+          return { ...makeStillImage(), toDataURL: () => dataUrl };
+        });
+        fromId.mockReturnValue(
+          Object.assign(makeTestPreviewWebContents(capturePage), {
+            on: guest.on.bind(guest),
+            once: guest.once.bind(guest),
+            off: guest.off.bind(guest),
+            ipc,
+            isFocused: () => true,
+            send: (channel: string) => {
+              if (channel === START_PICK_CHANNEL) Deferred.doneUnsafe(started, Effect.void);
+            },
+          }),
+        );
+        yield* manager.createTab("tab_1");
+        yield* manager.registerWebview("tab_1", 42);
+        const pick = yield* manager.pickElement("tab_1").pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+
+        ipc.emit(CAPTURE_ANNOTATION_CHANNEL, {});
+        expect(capturePage).toHaveBeenCalledOnce();
+        ipc.emit(
+          ELEMENT_PICKED_CHANNEL,
+          {},
+          {
+            id: "annotation_1",
+            pageUrl: "https://example.com",
+            pageTitle: "Example",
+            comment: "Check this menu",
+            elements: [],
+            regions: [{ id: "region_1", rect: { x: 10, y: 10, width: 60, height: 40 } }],
+            strokes: [],
+            styleChanges: [],
+            screenshot: null,
+            createdAt: "2026-12-18T00:00:00.000Z",
+          } satisfies PreviewAnnotationPayload,
+          null,
+          "attach",
+        );
+
+        const result = yield* Fiber.join(pick);
+        expect(result?.annotation.screenshot?.dataUrl).toBe("data:image/png;base64,submit");
+        expect(capturePage).toHaveBeenCalledOnce();
       }),
     ),
   );

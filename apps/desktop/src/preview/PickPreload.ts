@@ -40,6 +40,7 @@ import {
   ANNOTATION_VOICE_EVENT_CHANNEL,
   ANNOTATION_VOICE_STATE_CHANNEL,
   CANCEL_PICK_CHANNEL,
+  CAPTURE_ANNOTATION_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   HUMAN_INPUT_CHANNEL,
   POINTER_DOWN_HOST_CHANNEL,
@@ -1038,7 +1039,7 @@ function startAnnotation(
       pendingVoiceSubmission = null;
       sendVoice("cancel");
     }
-    editor.style.display = hasTargets ? "flex" : "none";
+    editor.style.display = hasTargets && !pendingCapture ? "flex" : "none";
     submit.disabled = !hasTargets || voicePhase === "preparing" || pendingCapture;
     submit.style.opacity = hasTargets ? "1" : "0.45";
     adjust.disabled = !hasTargets;
@@ -1907,28 +1908,38 @@ function startAnnotation(
     if (pendingCapture || (selected.size === 0 && regions.length === 0 && strokes.length === 0))
       return;
     pendingCapture = true;
-    submit.disabled = true;
-    submit.textContent = "Capturing…";
-    // Snapshot the submitted comment before context lookup lets the user edit it.
+    // Context lookup is async; what goes out is what was submitted, measured where it was captured.
     const submittedComment = comment.value.trim();
     const submittedRegions = [...regions];
     const submittedStrokes = [...strokes];
     const submittedStyleChanges = Array.from(styleChanges.values(), (change) => ({ ...change }));
+    const submittedElements = Array.from(selected.values(), (target) => ({
+      target,
+      rect: target.element.isConnected
+        ? rectFromDomRect(target.element.getBoundingClientRect())
+        : target.rect,
+    }));
+    const screenshotRect = unionRects([
+      ...submittedElements.map((element) => element.rect),
+      ...submittedRegions.map((region) => region.rect),
+      ...submittedStrokes.map((stroke) => stroke.bounds),
+    ]);
+    // Main crops a viewport capture, whose pixels are CSS px × this.
+    const devicePixelRatio = window.devicePixelRatio;
+    editor.style.display = "none";
+    toolbar.style.display = "none";
+    clearHoverOutline();
+    // Context lookup can take seconds, and the page keeps painting: main captures now, crops later.
+    ipcRenderer.send(CAPTURE_ANNOTATION_CHANNEL);
     void Promise.all(
-      Array.from(selected.values()).map(async (target) => {
+      submittedElements.map(async ({ target, rect }) => {
         const element = await captureElement(target.element);
         for (const change of submittedStyleChanges) {
           if (change.targetId === target.id && element.selector !== null) {
             change.selector = element.selector;
           }
         }
-        return {
-          id: target.id,
-          element,
-          rect: target.element.isConnected
-            ? rectFromDomRect(target.element.getBoundingClientRect())
-            : target.rect,
-        };
+        return { id: target.id, element, rect };
       }),
     )
       .then((elements) => {
@@ -1946,21 +1957,12 @@ function startAnnotation(
           screenshot: null,
           createdAt: new Date().toISOString(),
         };
-        editor.style.display = "none";
-        toolbar.style.display = "none";
-        clearHoverOutline();
-        const screenshotRect = unionRects([
-          ...elements.map((target) => target.rect),
-          ...submittedRegions.map((region) => region.rect),
-          ...submittedStrokes.map((stroke) => stroke.bounds),
-        ]);
         ipcRenderer.send(
           ELEMENT_PICKED_CHANNEL,
           annotation,
           screenshotRect,
           submission === "send" && !sendEnabled ? "attach" : submission,
-          // Main crops a viewport capture, whose pixels are CSS px × this.
-          window.devicePixelRatio,
+          devicePixelRatio,
         );
       })
       .catch(() => {

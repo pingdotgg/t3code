@@ -84,6 +84,7 @@ import {
   ANNOTATION_VOICE_STATE_CHANNEL,
   ANNOTATION_THEME_CHANNEL,
   CANCEL_PICK_CHANNEL,
+  CAPTURE_ANNOTATION_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   HUMAN_INPUT_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
@@ -2479,6 +2480,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         const cleanup = Effect.fn("PreviewManager.cleanupPickElement")(function* () {
           yield* attempt({ operation: "pickElement.cleanup", tabId, webContentsId: wc.id }, () => {
             wc.ipc.removeListener(ELEMENT_PICKED_CHANNEL, onMessage);
+            wc.ipc.removeListener(CAPTURE_ANNOTATION_CHANNEL, onCaptureRequest);
             wc.ipc.removeListener(ANNOTATION_VOICE_EVENT_CHANNEL, onVoiceEvent);
             wc.off("destroyed", onDestroyed);
             wc.off("did-start-navigation", onNavigated);
@@ -2533,6 +2535,16 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }
           resume(Effect.succeed(null));
         });
+        const captureAnnotationPage = capturePageWithRetry(
+          { operation: "captureAnnotationScreenshot", tabId, webContentsId: wc.id },
+          tabId,
+          wc,
+        );
+        // The guest asks at submit, before its element lookup, so later paints stay out of the image.
+        let submitCapture: typeof captureAnnotationPage | undefined;
+        const onCaptureRequest = (): void => {
+          if (!settled) submitCapture ??= Fiber.join(runFork(captureAnnotationPage));
+        };
         const onMessage = (_event: Electron.IpcMainEvent, ...args: unknown[]): void => {
           const payload = args[0];
           if (!isPreviewAnnotationPayload(payload)) {
@@ -2549,11 +2561,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             ...payload.strokes.map((target) => target.bounds),
           ];
           runFork(
-            capturePageWithRetry(
-              { operation: "captureAnnotationScreenshot", tabId, webContentsId: wc.id },
-              tabId,
-              wc,
-            ).pipe(
+            (submitCapture ?? captureAnnotationPage).pipe(
               Effect.map((image) =>
                 cropAnnotationScreenshot(
                   flattenOntoWhite(image),
@@ -2630,6 +2638,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           if (settled) return;
           yield* attempt({ operation: "pickElement.register", tabId, webContentsId: wc.id }, () => {
             wc.ipc.on(ELEMENT_PICKED_CHANNEL, onMessage);
+            wc.ipc.on(CAPTURE_ANNOTATION_CHANNEL, onCaptureRequest);
             if (voice) wc.ipc.on(ANNOTATION_VOICE_EVENT_CHANNEL, onVoiceEvent);
             wc.once("destroyed", onDestroyed);
             wc.on("did-start-navigation", onNavigated);
