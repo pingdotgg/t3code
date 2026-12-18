@@ -78,6 +78,24 @@ export const ContextMenuItemSchema: Schema.Codec<ContextMenuItemSchemaType> = Sc
 export const ContextMenuSource = Schema.Literals(["mouse", "keyboard"]);
 export type ContextMenuSource = typeof ContextMenuSource.Type;
 
+export const FloatingBotNativeGlassKind = Schema.Literals([
+  "liquid",
+  "vibrancy",
+  "acrylic",
+  "none",
+]);
+export type FloatingBotNativeGlassKind = typeof FloatingBotNativeGlassKind.Type;
+
+export interface FloatingBotGlassFrame {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly cornerRadius: number;
+  readonly opacity: number;
+  readonly isDark: boolean;
+}
+
 export type DesktopUpdateStatus =
   | "disabled"
   | "idle"
@@ -1158,6 +1176,16 @@ export interface DesktopBridge {
    */
   allowThreadPopout: (name: string) => Promise<void>;
   revealThreadPopout: (name: string) => Promise<void>;
+  /** Admits the pre-warmed floating bot panel window drawn by this page via a React portal. */
+  allowFloatingBot?: (name: string) => Promise<void>;
+  showFloatingBot?: () => Promise<FloatingBotNativeGlassKind>;
+  hideFloatingBot?: () => Promise<void>;
+  setFloatingBotFrame?: (frame: FloatingBotGlassFrame) => void;
+  setFloatingBotIgnoreMouseEvents?: (ignore: boolean) => void;
+  moveFloatingBotBy?: (deltaX: number, deltaY: number) => void;
+  setFloatingBotShortcut?: (accelerator: string | null) => Promise<boolean>;
+  onFloatingBotToggle?: (listener: () => void) => () => void;
+  onFloatingBotBlur?: (listener: () => void) => () => void;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so

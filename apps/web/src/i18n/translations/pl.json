@@ -11946,6 +11946,7 @@
   "de15a761c845d969": "Poprzednie dopasowanie",
   "0a64b8e3c2f85eed": "Następne dopasowanie",
   "a5c773ea160bd33a": "Zamknij wyszukiwanie",
+  "c127faa5c8961600": "Pływający bot",
   "4a4f474fd09e90fd": ["Przenoszenie na ", ["machine"]],
   "735861fe5a3126ac": ["Ciąg dalszy na ", ["machine"]],
   "54636ba8f7b5d514": "Ten wątek został tu przeniesiony przez ograniczone powiązanie",
@@ -25653,6 +25654,7 @@
   "f04c4d1ccf64a7ea": "Nie udało się uruchomić bota",
   "ac9a3a5bd81cec7d": "Ten komputer nie ma modelu, który mógłby go uruchomić. Skonfiguruj dostawcę w Ustawieniach.",
   "8d7f717587d4fea0": "Otwórz bota",
+  "2597cecadb560d01": "Przełącz pływającego bota",
   "37754749d1cd7e94": "Bot: Przełącz",
   "e1a3bba97825de41": "Bot nie może używać tego folderu. Wpisz pełną ścieżkę poza folderem Brak projektu.",
   "b183aca91a8e39de": "Folder, w którym pracuje bot, na dowolnym dysku. Zostaw puste, aby użyć katalogu domowego T3.",
@@ -25662,6 +25664,12 @@
   "39e168c4c0b8e593": ["Zamknij bota (", ["shortcut"], ")"],
   "03bc8a7318d5c286": "Zarządzaj środowiskami",
   "8e0d3ef2d381d5f3": "Folder bota",
+  "92d0116ab65daf49": "Otwórz pływającego bota",
   "5b5f682b62b57c11": "Przywróć domyślny folder bota",
-  "0cbf3fb2f9d45aad": "Bot"
+  "0cbf3fb2f9d45aad": "Bot",
+  "7ff9a4be9317c341": "Rozwiń rozmowę",
+  "389f18ef58024376": "Odepnij pływającego bota",
+  "7601c05ae2edca6d": "Przypnij pływającego bota",
+  "3a9ec588a975d8c6": "Otwórz w głównym oknie",
+  "b441b8b74dd52b7f": "Zwiń do kompaktowej kapsuły"
 }

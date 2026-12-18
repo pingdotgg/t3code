@@ -10883,6 +10883,7 @@
   "de15a761c845d969": "Föregående träff",
   "0a64b8e3c2f85eed": "Nästa träff",
   "a5c773ea160bd33a": "Stäng sökningen",
+  "c127faa5c8961600": "Flytande bot",
   "4a4f474fd09e90fd": ["Flyttas till ", ["machine"]],
   "735861fe5a3126ac": ["Fortsätter på ", ["machine"]],
   "54636ba8f7b5d514": "Den här tråden flyttades hit via en begränsad länk",
@@ -23797,6 +23798,7 @@
   "f04c4d1ccf64a7ea": "Det gick inte att starta boten",
   "ac9a3a5bd81cec7d": "Den här datorn har ingen modell som kan köra den. Konfigurera en leverantör i Inställningar.",
   "8d7f717587d4fea0": "Öppna boten",
+  "2597cecadb560d01": "Växla flytande bot",
   "37754749d1cd7e94": "Bot: visa eller dölj",
   "e1a3bba97825de41": "Boten kan inte använda den här mappen. Ange en fullständig sökväg utanför mappen Inget projekt.",
   "b183aca91a8e39de": "Mapp där boten arbetar, på valfri enhet. Lämna tomt för att använda T3-hemmappen.",
@@ -23806,6 +23808,12 @@
   "39e168c4c0b8e593": ["Stäng boten (", ["shortcut"], ")"],
   "03bc8a7318d5c286": "Hantera miljöer",
   "8e0d3ef2d381d5f3": "Botens mapp",
+  "92d0116ab65daf49": "Öppna flytande bot",
   "5b5f682b62b57c11": "Återställ botens standardmapp",
-  "0cbf3fb2f9d45aad": "Bot"
+  "0cbf3fb2f9d45aad": "Bot",
+  "7ff9a4be9317c341": "Expandera konversation",
+  "389f18ef58024376": "Lossa flytande bot",
+  "7601c05ae2edca6d": "Fäst flytande bot",
+  "3a9ec588a975d8c6": "Öppna i huvudfönstret",
+  "b441b8b74dd52b7f": "Fäll ihop till kompakt kapsel"
 }

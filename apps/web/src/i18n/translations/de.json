@@ -11049,6 +11049,7 @@
   "de15a761c845d969": "Vorheriger Treffer",
   "0a64b8e3c2f85eed": "Nächster Treffer",
   "a5c773ea160bd33a": "Suche schließen",
+  "c127faa5c8961600": "Schwebender Bot",
   "4a4f474fd09e90fd": ["Wird nach ", ["machine"], " verschoben"],
   "735861fe5a3126ac": ["Wird auf ", ["machine"], " fortgesetzt"],
   "54636ba8f7b5d514": "Dieser Thread wurde über eine eingeschränkte Verknüpfung hierher verschoben",
@@ -24023,6 +24024,7 @@
   "f04c4d1ccf64a7ea": "Der Bot konnte nicht gestartet werden",
   "ac9a3a5bd81cec7d": "Auf diesem Rechner gibt es kein Modell dafür. Richte in den Einstellungen einen Anbieter ein.",
   "8d7f717587d4fea0": "Bot öffnen",
+  "2597cecadb560d01": "Schwebenden Bot umschalten",
   "37754749d1cd7e94": "Bot: Umschalten",
   "e1a3bba97825de41": "Der Bot kann diesen Ordner nicht verwenden. Gib einen vollständigen Pfad außerhalb des Ordners „Kein Projekt“ ein.",
   "b183aca91a8e39de": "Ordner, in dem der Bot arbeitet, auf einem beliebigen Laufwerk. Leer lassen, um den T3-Home-Ordner zu verwenden.",
@@ -24032,6 +24034,12 @@
   "39e168c4c0b8e593": ["Bot schließen (", ["shortcut"], ")"],
   "03bc8a7318d5c286": "Umgebungen verwalten",
   "8e0d3ef2d381d5f3": "Bot-Ordner",
+  "92d0116ab65daf49": "Schwebenden Bot öffnen",
   "5b5f682b62b57c11": "Bot-Ordner auf Standard zurücksetzen",
-  "0cbf3fb2f9d45aad": "Bot"
+  "0cbf3fb2f9d45aad": "Bot",
+  "7ff9a4be9317c341": "Unterhaltung erweitern",
+  "389f18ef58024376": "Schwebenden Bot lösen",
+  "7601c05ae2edca6d": "Schwebenden Bot anheften",
+  "3a9ec588a975d8c6": "Im Hauptfenster öffnen",
+  "b441b8b74dd52b7f": "Zu kompakter Kapsel minimieren"
 }

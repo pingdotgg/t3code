@@ -8,6 +8,7 @@ import {
   DesktopThemeSchema,
   EDITORS,
   EditorId,
+  FloatingBotNativeGlassKind,
   PickedThemeFileSchema,
   PickFolderOptionsSchema,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
@@ -646,6 +647,42 @@ export const revealThreadPopout = DesktopIpc.makeIpcMethod({
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.window.revealThreadPopout")(function* (name) {
     yield* (yield* DesktopWindow.DesktopWindow).revealThreadPopout(name);
+  }),
+});
+
+export const allowFloatingBot = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.ALLOW_FLOATING_BOT_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.allowFloatingBot")(function* (name) {
+    yield* (yield* DesktopWindow.DesktopWindow).allowFloatingBot(name);
+  }),
+});
+
+export const showFloatingBot = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SHOW_FLOATING_BOT_CHANNEL,
+  payload: Schema.Void,
+  result: FloatingBotNativeGlassKind,
+  handler: Effect.fn("desktop.ipc.window.showFloatingBot")(function* () {
+    return yield* (yield* DesktopWindow.DesktopWindow).showFloatingBot;
+  }),
+});
+
+export const hideFloatingBot = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.HIDE_FLOATING_BOT_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.hideFloatingBot")(function* () {
+    yield* (yield* DesktopWindow.DesktopWindow).hideFloatingBot;
+  }),
+});
+
+export const setFloatingBotShortcut = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SET_FLOATING_BOT_SHORTCUT_CHANNEL,
+  payload: Schema.NullOr(Schema.String),
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.setFloatingBotShortcut")(function* (accelerator) {
+    return yield* (yield* DesktopWindow.DesktopWindow).setFloatingBotShortcut(accelerator);
   }),
 });
 

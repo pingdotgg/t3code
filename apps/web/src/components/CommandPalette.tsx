@@ -131,6 +131,7 @@ import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { closeBotPane, openBotPane } from "../botPane";
+import { toggleFloatingBot } from "../floatingBotStore";
 import { botTargetAtom } from "../state/bot";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
@@ -1651,6 +1652,16 @@ function OpenCommandPaletteDialog(props: {
       shortcutCommand: "bot.toggle",
       run: async () => {
         openBotPane(router);
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:toggle-floating-bot",
+      searchTerms: ["bot", "floating", "glass", "popup", "overlay", "assistant"],
+      title: gt`Toggle floating bot`,
+      icon: <AppWindowIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await toggleFloatingBot();
       },
     });
   }

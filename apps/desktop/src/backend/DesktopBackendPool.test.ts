@@ -235,6 +235,10 @@ function layerPool(
           allowThreadPopout: () => Effect.void,
           revealThreadPopout: () => Effect.void,
           threadPopout: () => Effect.succeedNone,
+          allowFloatingBot: () => Effect.void,
+          showFloatingBot: Effect.succeed("none"),
+          hideFloatingBot: Effect.void,
+          setFloatingBotShortcut: () => Effect.succeed(true),
           runMainContentsCommand:
             options.onMainContentsCommand ?? (() => Effect.die("unexpected main contents command")),
           syncAppearance: Effect.void,
