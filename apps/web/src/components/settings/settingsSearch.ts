@@ -592,6 +592,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
   {
+    id: "broadcast-mode",
+    title: msg("Broadcast mode"),
+    to: "/settings/labs",
+    searchTerms: [msg("streaming screen sharing privacy secrets")],
+  },
+  {
     id: "thread-popout-windows",
     title: msg("Thread pop-out windows"),
     to: "/settings/labs",
