@@ -785,6 +785,10 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
       while (token?.name === "mrow" && token.children.length === 1) token = children(token)[0];
       // In (x+1)^2 the base can be just the closing parenthesis.
       if (!fraction && token?.name === "mo") return [operand];
+      // Pandoc follows a function name with an invisible U+2061, as in \sin^2 x.
+      const [name, apply, other] = children(operand);
+      if (operand.name === "mrow" && name?.name === "mi" && apply?.name === "mo" && !other)
+        if (apply.children.join("").trim() === "\u2061") token = name;
       return groupMathOperand(
         operand,
         token && ["mi", "mn", "mtext"].includes(token.name) ? token : undefined,
@@ -1888,6 +1892,16 @@ function normalizeNumberFormatId(value: string | undefined): string | undefined 
 
 function* xstringText(node: XmlNode): Generator<string, void> {
   if (HIDDEN.has(node.name)) return;
+  const script = node.name === "r" && childNamed(childNamed(node, "rPr"), "vertAlign")?.attrs.val;
+  if (script === "superscript" || script === "subscript") {
+    // Like Word runs, a raised or lowered run keeps its position only when it is a number.
+    const value = [...children(node)].flatMap((child) => [...xstringText(child)]).join("");
+    const number = value.trim();
+    yield /^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number)
+      ? value.replace(number, scriptNumber(number, script))
+      : value;
+    return;
+  }
   if (node.name !== "t" && node.name !== "v") {
     for (const child of children(node)) yield* xstringText(child);
     return;
