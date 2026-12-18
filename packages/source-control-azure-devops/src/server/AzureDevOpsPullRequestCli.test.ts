@@ -600,6 +600,8 @@ mediaLayer("AzureDevOpsMediaFetch", (it) => {
       expect(response?.headers["content-length"]).toBe("4");
       expect(new Uint8Array(yield* response!.arrayBuffer)).toEqual(png);
       const [input] = mockedExecute.mock.calls[0]!;
+      // Use the CLI deadline, which allows for slow Windows process startup.
+      expect(input.timeoutMs).toBeUndefined();
       expect(input.args).toEqual([
         "devops",
         "invoke",

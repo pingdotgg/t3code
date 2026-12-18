@@ -29,6 +29,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -64,10 +65,15 @@ export const compactStepOutput = (output: string, maxLines = 40): string => {
   while (first < raw.length && raw[first]!.trim() === "") first += 1;
   const lines = raw.slice(first);
   if (lines.length <= maxLines) return lines.join("\n");
-  const stripped = lines.map((line) => line.replace(ANSI_ESCAPE, ""));
-  let firstDiag = stripped.findIndex((line) => PRIMARY_DIAGNOSTIC_LINE.test(line));
-  if (firstDiag < 0) {
-    firstDiag = stripped.findIndex((line) => FALLBACK_DIAGNOSTIC_LINE.test(line));
+  let firstDiag = -1;
+  for (let index = 0; index < lines.length; index++) {
+    const rawLine = lines[index]!;
+    const line = rawLine.includes("\u001b[") ? rawLine.replace(ANSI_ESCAPE, "") : rawLine;
+    if (PRIMARY_DIAGNOSTIC_LINE.test(line)) {
+      firstDiag = index;
+      break;
+    }
+    if (firstDiag < 0 && FALLBACK_DIAGNOSTIC_LINE.test(line)) firstDiag = index;
   }
   if (firstDiag >= 0) {
     const start = Math.min(Math.max(0, firstDiag - 2), Math.max(0, lines.length - maxLines));
@@ -189,6 +195,11 @@ export const git = Effect.fn("checkChanged.git")(function* (
 export const gitLines = (cwd: string, args: ReadonlyArray<string>) =>
   git(cwd, args).pipe(Effect.map((stdout) => stdout.toString().split("\n").filter(Boolean)));
 
+const gitPaths = (cwd: string, command: "diff" | "ls-files", args: ReadonlyArray<string>) =>
+  git(cwd, [command, "-z", ...args]).pipe(
+    Effect.map((stdout) => stdout.toString().split("\0").filter(Boolean)),
+  );
+
 // Ignored files that checks read: generated sources, declarations, and env files.
 const generatedInput = /(^|\/)\.(generated|astro)\//;
 const declarationInput = /\.d\.ts$/;
@@ -230,10 +241,7 @@ export const changedInputCategories = (
 export const ignoredCheckInputs = Effect.fn("checkChanged.ignoredCheckInputs")(function* (
   root: string,
 ) {
-  const list = (args: ReadonlyArray<string>) =>
-    git(root, ["ls-files", "-z", ...args]).pipe(
-      Effect.map((stdout) => stdout.toString().split("\0").filter(Boolean)),
-    );
+  const list = (args: ReadonlyArray<string>) => gitPaths(root, "ls-files", args);
   const ignored = ["--others", "--ignored", "--exclude-standard"];
   // `--directory` hides a directory where the index has a file; `-k` lists those.
   const [listed, replaced] = yield* Effect.all(
@@ -281,6 +289,8 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
     if (!base) continue;
     const ahead = Number((yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString());
     if (!closest || ahead < closest.ahead) closest = { ref, base, ahead };
+    // A zero distance is optimal; later ties never replace the first candidate.
+    if (ahead === 0) break;
   }
   if (!closest) {
     const tried = candidates.map(({ ref }) => ref).join(", ") || "a remote main";
@@ -295,9 +305,11 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/;
 // CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
-const NODE_TEST = /^\.github[/\\]scripts[/\\]/;
-export const splitTests = (tests: Iterable<string>) => {
-  const all = [...new Set([...tests].map((file) => file.replaceAll("\\", "/")))];
+const NODE_TEST = /^\.github\/scripts\//;
+export const splitTests = (tests: Iterable<string>, platform: NodeJS.Platform) => {
+  const paths =
+    platform === "win32" ? Array.from(tests, (file) => file.replaceAll("\\", "/")) : tests;
+  const all = [...new Set(paths)];
   return {
     vitestTests: all.filter((file) => !NODE_TEST.test(file)),
     nodeTests: all.filter((file) => NODE_TEST.test(file)),
@@ -355,12 +367,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     () => 900,
   );
 
-  const lines = (...args: Array<string>) => gitLines(root, args);
-
   const { ref, base } = yield* comparisonBase(root, input.ref);
   // --no-renames lists a rename as its old and new path, as CI does.
-  const changedFiles = lines("diff", "--name-only", "--no-renames", base, "--");
-  const untrackedFiles = lines("ls-files", "--others", "--exclude-standard");
+  const changedFiles = gitPaths(root, "diff", ["--name-only", "--no-renames", base, "--"]);
+  const untrackedFiles = gitPaths(root, "ls-files", ["--others", "--exclude-standard"]);
   const listChangedFiles = Effect.gen(function* () {
     return [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
   });
@@ -386,24 +396,29 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       // Untracked nested repositories are listed as directories.
       const info = yield* Effect.option(fs.stat(inRoot(file)));
       if (Option.isSome(info) && info.value.type === "File") {
-        hash.update(yield* fs.readFile(inRoot(file)));
+        const bytes = yield* fs.readFile(inRoot(file));
+        hash.update(`${bytes.length}\0`).update(bytes);
       }
     }
     return hash.digest("hex");
   });
   const inputSnapshot = Effect.gen(function* () {
-    const diffBytes = yield* git(root, [
-      "diff",
-      "--binary",
-      "--no-renames",
-      "--no-ext-diff",
-      "--no-textconv",
-      base,
-      "--",
-    ]);
-    // Raw bytes of changed files too: .gitattributes normalizes line endings in
-    // the diff, but the formatter reads the file as it is on disk.
-    const tracked = yield* hashFiles(yield* changedFiles, diffBytes);
+    const flags = ["--no-renames", "--no-ext-diff", "--no-textconv", base, "--"];
+    const raw = yield* git(root, ["diff", "--raw", "-z", "--no-abbrev", ...flags]);
+    // `-z` output is "<meta>\0<path>\0" per file, so splitting leaves one trailing "".
+    const records = raw.toString().split("\0");
+    const trailing = records.pop();
+    const paths = records.filter((_, i) => i % 2);
+    const regular =
+      /^:(?:100644|100755|000000) (?:100644|100755|000000) [a-f0-9]+ [a-f0-9]+ [AMD]$/;
+    // Links, submodules, unmerged records and non-UTF8 paths still need the full patch.
+    const needsPatch =
+      trailing !== "" ||
+      records.length % 2 !== 0 ||
+      records.some((value, i) => (i % 2 ? value.includes("\uFFFD") : !regular.test(value)));
+    const tracked = needsPatch
+      ? yield* hashFiles(yield* changedFiles, yield* git(root, ["diff", "--binary", ...flags]))
+      : yield* hashFiles(paths, raw);
     const ignored = yield* ignoredCheckInputs(root);
     const byCategory = {
       untracked: [...(yield* untrackedFiles)],
@@ -503,19 +518,22 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => TEST.test(file)));
+  const listings = new Map<string, ReadonlyArray<string>>();
   for (const file of code) {
     const dir = path.dirname(file);
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
-    for (const entry of yield* fs.readDirectory(inRoot(dir))) {
+    const entries = listings.get(dir) ?? (yield* fs.readDirectory(inRoot(dir)));
+    listings.set(dir, entries);
+    for (const entry of entries) {
       if (entry.startsWith(prefix) && TEST.test(entry)) {
-        tests.add(path.join(dir, entry).replaceAll("\\", "/"));
+        tests.add(path.join(dir, entry));
       }
     }
   }
   for (const test of docReaderTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
-  const { vitestTests, nodeTests } = splitTests(tests);
+  const { vitestTests, nodeTests } = splitTests(tests, platform);
 
   // React Compiler coverage compiles every client source file, so run only the
   // changed files' cases, in one extra step: a -t filter in the main test step
@@ -587,7 +605,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       for (const pkg of packages) yield* copy(`${pkg.dir}/package.json`);
       const modulesDir = "apps/mobile/modules";
       if (yield* fs.exists(inRoot(modulesDir))) {
-        for (const entry of yield* fs.readDirectory(inRoot(modulesDir))) {
+        for (const entry of directoryCandidateNames(
+          yield* fs.readDirectoryEntries(inRoot(modulesDir)),
+        )) {
           const manifest = `${modulesDir}/${entry}/package.json`;
           if (yield* fs.exists(inRoot(manifest))) yield* copy(manifest);
         }
@@ -657,6 +677,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
+    ...(affected.includes("@t3tools/shared") || files.includes("scripts/generate-html-render.ts")
+      ? [command("HTML preview assets", ["run", "html-render:generate", "--check"])]
+      : []),
     ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]

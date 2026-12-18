@@ -1,11 +1,10 @@
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { ThreadPreviewState } from "../../previewStateStore";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import {
@@ -35,7 +34,7 @@ import {
   withPullRequestUrlHost,
 } from "../../rightPanelStore";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
-import { setActivePreviewTab } from "../../previewStateStore";
+import { readThreadPreviewState, setActivePreviewTab } from "../../previewStateStore";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
@@ -59,7 +58,6 @@ interface RightPanelActionsInput {
   readonly activeThreadRef: ScopedThreadRef | null;
   readonly activeProject: EnvironmentProject | null;
   readonly activeRightPanelSurface: RightPanelSurface | null;
-  readonly activePreviewState: ThreadPreviewState;
   readonly serverSettings: ServerSettings | null;
   readonly pullRequestPanelTarget: ReturnType<typeof threadPullRequestPanelTarget> | null;
   readonly threadPanelPresentation: ThreadPanelPresentation;
@@ -97,11 +95,11 @@ export function needsDeviceSetup(
  * requests, device, and terminal tabs.
  */
 export function useRightPanelActions(input: RightPanelActionsInput) {
+  const m = useMessages();
   const {
     activeThreadRef,
     activeProject,
     activeRightPanelSurface,
-    activePreviewState,
     serverSettings,
     pullRequestPanelTarget,
     threadPanelPresentation,
@@ -163,8 +161,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     });
   };
   const duplicateBrowserSurface = (surface: RightPanelSurface) => {
-    if (surface.kind !== "preview" || !surface.resourceId) return;
-    const snapshot = activePreviewState.sessions[surface.resourceId];
+    if (!activeThreadRef || surface.kind !== "preview" || !surface.resourceId) return;
+    const snapshot = readThreadPreviewState(activeThreadRef).sessions[surface.resourceId];
     if (snapshot) createBrowserSurface(undefined, snapshot);
   };
   const duplicateBrowserSurfaceStable = useStableCallback(duplicateBrowserSurface);
@@ -220,7 +218,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       if (source) {
         floatPanelSurfaceOnClose(activeThreadRef, source, {
           autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
-          previewState: activePreviewState,
+          previewState: readThreadPreviewState(activeThreadRef),
           deviceState:
             source.kind === "device" ? readLoadedDeviceState(activeThreadRef.environmentId) : null,
         });
@@ -242,7 +240,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       activeThreadRef,
     );
     const tabId = panelBrowserTabId(
-      activePreviewState,
+      readThreadPreviewState(activeThreadRef),
       panelSurface?.kind === "preview" ? panelSurface.resourceId : null,
     );
     if (tabId) {
@@ -329,9 +327,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const moveRightPanelSurfacesStable = useStableCallback(moveRightPanelSurfaces);
   const copyRightPanelFilePath = (relativePath: string) => {
+    const cwd = gitCwd ?? activeProjectCwd;
     const clipboardPath = formatFilePathForClipboard(
-      relativePath,
-      resolvePathLinkTarget(relativePath, gitCwd ?? activeProjectCwd ?? ""),
+      cwd ? resolveWorkspaceFilePath(relativePath, cwd) : relativePath,
     );
     void writeTextToClipboard(clipboardPath).then(undefined, (error) => {
       toastManager.add(

@@ -10,7 +10,6 @@ import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 
 const REST_API_VERSION = "7.1";
 const MEDIA_MAX_BYTES = 32 * 1024 * 1024;
-const MEDIA_TIMEOUT_MS = 60_000;
 // Every read starts its own `az` interpreter, so a description full of images must not start
 // one per image at once.
 const MAX_CONCURRENT_READS = 2;
@@ -52,7 +51,6 @@ export const make = Effect.gen(function* () {
     yield* azure.execute({
       // The organization is named explicitly, so no checkout has to say where `az` runs.
       cwd,
-      timeoutMs: MEDIA_TIMEOUT_MS,
       args: [
         "devops",
         "invoke",
@@ -78,6 +76,7 @@ export const make = Effect.gen(function* () {
         "--only-show-errors",
       ],
     });
+    // az has already written the file; bound the bytes loaded into the response.
     const size = Number((yield* fileSystem.stat(file)).size);
     if (size > MEDIA_MAX_BYTES) return null;
     const bytes = yield* fileSystem.readFile(file);
