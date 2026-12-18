@@ -185,6 +185,23 @@ export const ProviderEvents = {
       }),
     ),
 
+  /** Running snapshots of one turn whose usage climbs from `from`, against a known compaction point. */
+  usageTicks: (threadId: ThreadId, from: number, count: number, autoCompactThreshold: number) =>
+    builder(threadId, `${count} usage ticks from ${from}`, (turn) =>
+      Effect.succeed({
+        events: Array.from({ length: count }, (_, tick) => {
+          const event = providerTurn(turn, "running", null, from + tick);
+          return {
+            ...event,
+            providerTurn: {
+              ...event.providerTurn,
+              tokenUsage: { ...event.providerTurn.tokenUsage!, autoCompactThreshold },
+            },
+          };
+        }),
+      }),
+    ),
+
   assistantMessage: (threadId: ThreadId, text: string) =>
     builder(
       threadId,

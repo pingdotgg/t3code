@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- index swaps hold Git's lock and review copies need ctime, unavailable in Effect FileSystem
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import * as NodeBuffer from "node:buffer";
 import * as NodeFS from "node:fs";
 
 import * as Cache from "effect/Cache";
@@ -469,6 +470,8 @@ function parsePorcelainPath(record: string): string | null {
 
 export function parseStatusPorcelain(stdout: string, includeDivergence = true) {
   let refName: string | null = null;
+  // Set when Git printed `(detached)` or `(unknown)`, which a branch can also be named.
+  let headMarker: string | null = null;
   let upstreamRef: string | null = null;
   // Git omits branch.ab when the upstream ref is gone, e.g. deleted after its PR merged,
   // and also for an unborn HEAD, which can still track a fetched upstream.
@@ -494,8 +497,8 @@ export function parseStatusPorcelain(stdout: string, includeDivergence = true) {
     }
     if (line.startsWith("# branch.head ")) {
       const value = trimAsciiWhitespace(line.slice("# branch.head ".length));
-      // `(unknown)` is printed while HEAD names no resolvable branch, e.g. mid-`git clone`.
-      refName = value === "(detached)" || value === "(unknown)" ? null : value;
+      if (value === "(detached)" || value === "(unknown)") headMarker = value;
+      else refName = value;
       continue;
     }
     if (line.startsWith("# branch.upstream ")) {
@@ -529,6 +532,7 @@ export function parseStatusPorcelain(stdout: string, includeDivergence = true) {
   }
   return {
     refName,
+    headMarker,
     upstreamRef,
     upstreamRefExists,
     isUnbornHead,
@@ -585,6 +589,14 @@ function filterBranchesForListQuery(
     return refs;
   }
 
+  // An ASCII name and query are unchanged by NFD and have no final sigma.
+  const ascii = /^[\x00-\x7f]+$/;
+  if (ascii.test(query)) {
+    const folded = query.toLowerCase();
+    return refs.filter(({ name }) =>
+      ascii.test(name) ? name.toLowerCase().includes(folded) : refSearchMatches(name, query),
+    );
+  }
   return refs.filter((refName) => refSearchMatches(refName.name, query));
 }
 
@@ -1421,6 +1433,17 @@ const decodeStrictUtf8 = (bytes: Uint8Array, truncated: boolean): string => {
   }
 };
 
+const isUtf8Line = (line: Uint8Array, truncated: boolean): boolean => {
+  if (!truncated) return NodeBuffer.isUtf8(line);
+  // A cut inside the final code point is valid for a truncated preview.
+  try {
+    decodeStrictUtf8(line, true);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const decodeUtf8OrLegacy = (
   bytes: Uint8Array,
   truncated: boolean,
@@ -1475,6 +1498,10 @@ const decodeGitText = (bytes: Uint8Array, truncated = false): string => {
     for (const [groupIndex, lines] of groups.entries()) {
       const isTruncated = (index: number) =>
         truncated && groupIndex === groups.length - 1 && index === lines.length - 1;
+      if (lines.length === 1 && isUtf8Line(lines[0]!, isTruncated(0))) {
+        text += decodeStrictUtf8(lines[0]!, isTruncated(0));
+        continue;
+      }
       // The old and new file versions in a diff section may use different encodings.
       const isDiff = startsWithDiffFileHeader(lines[0]!);
       const sideOf = (line: Uint8Array) =>
@@ -1485,9 +1512,7 @@ const decodeGitText = (bytes: Uint8Array, truncated = false): string => {
         new: createLegacyTextEncodingDetector(),
       };
       for (const [index, line] of lines.entries()) {
-        try {
-          decodeStrictUtf8(line, isTruncated(index));
-        } catch {
+        if (!isUtf8Line(line, isTruncated(index))) {
           const side = sideOf(line);
           if (side !== "new") detectors.old.push(line);
           if (side !== "old") detectors.new.push(line);
@@ -5108,8 +5133,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     const parsed = parseStatusPorcelain(statusStdout, includeDivergence);
     let { aheadCount, behindCount, upstreamRef } = parsed;
+    // Only a symbolic HEAD naming the same branch tells a marker-named branch from a real marker.
+    const refName =
+      parsed.headMarker === null
+        ? parsed.refName
+        : (yield* readCurrentBranch("GitVcsDriver.statusDetails.markerBranch", cwd).pipe(
+              Effect.orElseSucceed(() => null),
+            )) === parsed.headMarker
+          ? parsed.headMarker
+          : null;
     const {
-      refName,
       upstreamRefExists,
       isUnbornHead,
       headOid,
