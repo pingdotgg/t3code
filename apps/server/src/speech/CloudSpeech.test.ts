@@ -504,9 +504,11 @@ it.effect("streams audio to Gemini Transcribe Live 1 in SMART and VERBATIM modes
       readonly headers: Readonly<Record<string, string>>;
       readonly sent: Array<Record<string, unknown>>;
     }> = [];
+    let dropOnFinish = false;
     const makeFakeSocket = (url: string, headers: Readonly<Record<string, string>>) => {
       const target = new EventTarget();
       const sent: Array<Record<string, unknown>> = [];
+      let setupMode = "SMART";
       opened.push({ url, headers, sent });
       const socket = {
         readyState: WebSocket.CONNECTING as number,
@@ -517,6 +519,8 @@ it.effect("streams audio to Gemini Transcribe Live 1 in SMART and VERBATIM modes
           const msg = JSON.parse(raw) as Record<string, unknown>;
           sent.push(msg);
           if ("setup" in msg) {
+            const setup = msg.setup as { inputAudioTranscription?: { mode?: string } };
+            setupMode = setup.inputAudioTranscription?.mode ?? "SMART";
             queueMicrotask(() => {
               target.dispatchEvent(
                 new MessageEvent("message", { data: JSON.stringify({ setupComplete: {} }) }),
@@ -539,21 +543,31 @@ it.effect("streams audio to Gemini Transcribe Live 1 in SMART and VERBATIM modes
           } else if (
             typeof msg.realtimeInput === "object" &&
             msg.realtimeInput !== null &&
-            ("activityEnd" in msg.realtimeInput || "audioStreamEnd" in msg.realtimeInput)
+            "activityEnd" in msg.realtimeInput
           ) {
             queueMicrotask(() => {
+              if (dropOnFinish) {
+                socket.readyState = WebSocket.CLOSED;
+                target.dispatchEvent(new CloseEvent("close", { code: 1011, reason: "dropped" }));
+                return;
+              }
               target.dispatchEvent(
                 new MessageEvent("message", {
                   data: JSON.stringify({
                     serverContent: {
                       inputTranscription: {
                         text:
-                          "activityEnd" in (msg.realtimeInput as object)
+                          setupMode === "SMART"
                             ? "Hello from Gemini Live."
                             : "Um hello from Gemini Live.",
                       },
                     },
                   }),
+                }),
+              );
+              target.dispatchEvent(
+                new MessageEvent("message", {
+                  data: JSON.stringify({ serverContent: { generationComplete: true } }),
                 }),
               );
             });
@@ -624,7 +638,7 @@ it.effect("streams audio to Gemini Transcribe Live 1 in SMART and VERBATIM modes
     expect(opened[0]?.sent[1]).toEqual({ realtimeInput: { activityStart: {} } });
     expect(opened[0]?.sent.at(-1)).toEqual({ realtimeInput: { activityEnd: {} } });
 
-    // VERBATIM mode (filler removal off) uses automatic VAD + audioStreamEnd.
+    // VERBATIM mode also uses manual VAD activityStart/activityEnd so pauses never truncate speech.
     const verbatimText = yield* Effect.scoped(
       Effect.gen(function* () {
         const stream = yield* service.startStream(
@@ -642,7 +656,32 @@ it.effect("streams audio to Gemini Transcribe Live 1 in SMART and VERBATIM modes
     ).pipe(Effect.provideService(CloudSpeech.CloudSpeechLiveSocket, makeFakeSocket));
 
     expect(verbatimText).toBe("Um hello from Gemini Live.");
-    expect(opened[1]?.sent.at(-1)).toEqual({ realtimeInput: { audioStreamEnd: true } });
+    expect(opened[1]?.sent[1]).toEqual({ realtimeInput: { activityStart: {} } });
+    expect(opened[1]?.sent.at(-1)).toEqual({ realtimeInput: { activityEnd: {} } });
+
+    // Dropping the socket before finalization completes fails instead of returning truncated text.
+    dropOnFinish = true;
+    const dropped = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const stream = yield* service.startStream(
+          "gemini",
+          {
+            ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            speechLanguage: "auto",
+            speechRemoveFillerWords: true,
+          },
+          { audioEncoding: "pcm16", partialText: true },
+        );
+        yield* stream.feed(pcm16);
+        return yield* Effect.flip(stream.finish);
+      }),
+    ).pipe(Effect.provideService(CloudSpeech.CloudSpeechLiveSocket, makeFakeSocket));
+
+    expect(dropped).toMatchObject({
+      _tag: "CloudSpeechError",
+      provider: "gemini",
+      reason: "unavailable",
+    });
   }),
 );
 

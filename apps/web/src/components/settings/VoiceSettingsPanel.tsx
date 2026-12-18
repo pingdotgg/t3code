@@ -1535,7 +1535,11 @@ export function VoiceSettingsPanel() {
             : "voice-transcription-destination",
         "speech-models": prepared ? undefined : "voice-transcription-destination",
         "speech-hardware": prepared && model ? undefined : "voice-transcription-destination",
-        "speech-streaming": prepared && model ? undefined : "voice-transcription-destination",
+        "speech-streaming":
+          (prepared && model) ||
+          (destination.cloudProvider && cloudSpeechSupportsStreaming(destination.cloudProvider))
+            ? undefined
+            : "voice-transcription-destination",
         "transcription-test": !prepared
           ? "voice-transcription-destination"
           : !model || model.state === "missing-model"

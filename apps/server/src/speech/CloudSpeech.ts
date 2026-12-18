@@ -1085,6 +1085,12 @@ export const layer = Layer.effect(
         let response = yield* execute(buildRequest()).pipe(Effect.mapError(unavailable));
         if (vertex && vertexAuth?.fromCache && response.status === 401) {
           const refreshed = yield* fetchVertexAccessToken(true);
+          const currentAfterRefresh = (yield* credentials)[provider];
+          if (!currentAfterRefresh || !sameCredential(source, currentAfterRefresh))
+            return yield* new CloudSpeechError({
+              provider,
+              reason: currentAfterRefresh ? "key-changed" : "missing-key",
+            });
           response = yield* execute(buildRequest(refreshed.token)).pipe(
             Effect.mapError(unavailable),
           );
@@ -1204,6 +1210,7 @@ export const layer = Layer.effect(
         let fedAudio = false;
         let finishing = false;
         let isReady = false;
+        let finalizedReceived = false;
 
         const socket = createSocket(url, headers);
         const closeSocket = () => {
@@ -1218,6 +1225,7 @@ export const layer = Layer.effect(
             // Socket may already be closed.
           }
         };
+        yield* Effect.addFinalizer(() => Effect.sync(closeSocket));
 
         const failAll = (reason: CloudSpeechError["reason"], cause?: unknown) => {
           const error = new CloudSpeechError({ provider: "gemini", reason, cause });
@@ -1234,23 +1242,21 @@ export const layer = Layer.effect(
           } = { mode };
           if (language !== "auto") audioTranscriptionConfig.languageCodes = [language];
           if (vocabulary.length > 0) audioTranscriptionConfig.customVocabulary = vocabulary;
-          socket.send(
-            JSON.stringify({
-              setup: {
-                model: modelResource,
-                generationConfig: { responseModalities: ["TEXT"] },
-                ...(mode === "SMART"
-                  ? { realtimeInputConfig: { automaticActivityDetection: { disabled: true } } }
-                  : {}),
-                inputAudioTranscription: audioTranscriptionConfig,
-              },
-            }),
-          );
+          // Push-to-talk dictation owns turn boundaries via activityStart/activityEnd in both modes.
+          sendLiveJson(socket, {
+            setup: {
+              model: modelResource,
+              generationConfig: { responseModalities: ["TEXT"] },
+              realtimeInputConfig: { automaticActivityDetection: { disabled: true } },
+              inputAudioTranscription: audioTranscriptionConfig,
+            },
+          });
         });
 
         const handleMessageText = (rawText: string) => {
           let parsed: {
             readonly setupComplete?: unknown;
+            readonly voiceActivity?: { readonly type?: string };
             readonly serverContent?: {
               readonly interimInputTranscription?: { readonly text?: string };
               readonly inputTranscription?: { readonly text?: string };
@@ -1265,28 +1271,32 @@ export const layer = Layer.effect(
           }
           if (parsed.setupComplete !== undefined && !isReady) {
             isReady = true;
-            if (mode === "SMART") {
-              socket.send(JSON.stringify({ realtimeInput: { activityStart: {} } }));
-            }
+            sendLiveJson(socket, { realtimeInput: { activityStart: {} } });
             Deferred.doneUnsafe(ready, Exit.succeed(undefined));
             return;
           }
           const sc = parsed.serverContent;
-          if (!sc) return;
-          if (sc.interimInputTranscription?.text !== undefined) {
-            tentative = sc.interimInputTranscription.text.trim();
-          }
-          if (sc.inputTranscription !== undefined) {
-            const segment = (sc.inputTranscription.text ?? "").trim();
-            if (mode === "SMART") {
-              committed = segment;
-            } else if (segment) {
-              committed = committed ? `${committed} ${segment}` : segment;
+          if (sc) {
+            if (sc.interimInputTranscription?.text !== undefined) {
+              tentative = sc.interimInputTranscription.text.trim();
             }
-            tentative = "";
-            if (finishing) Deferred.doneUnsafe(finalized, Exit.succeed(undefined));
+            if (sc.inputTranscription !== undefined) {
+              const segment = (sc.inputTranscription.text ?? "").trim();
+              if (mode === "SMART") {
+                committed = segment;
+              } else if (segment) {
+                committed = committed ? `${committed} ${segment}` : segment;
+              }
+              tentative = "";
+            }
           }
-          if (finishing && (sc.turnComplete || sc.generationComplete)) {
+          if (
+            finishing &&
+            (sc?.turnComplete ||
+              sc?.generationComplete ||
+              parsed.voiceActivity?.type === "ACTIVITY_END")
+          ) {
+            finalizedReceived = true;
             Deferred.doneUnsafe(finalized, Exit.succeed(undefined));
           }
         };
@@ -1317,7 +1327,11 @@ export const layer = Layer.effect(
             return;
           }
           if (finishing) {
-            Deferred.doneUnsafe(finalized, Exit.succeed(undefined));
+            if (finalizedReceived) {
+              Deferred.doneUnsafe(finalized, Exit.succeed(undefined));
+            } else {
+              failAll("unavailable", new Error(reasonText));
+            }
           } else if (event.code !== 1000) {
             failAll("unavailable", new Error(reasonText));
           }
@@ -1399,21 +1413,30 @@ export const layer = Layer.effect(
                 return "";
               }
               if (socketError) return yield* socketError;
-              finishing = true;
-              if (socket.readyState === WebSocket.OPEN) {
-                sendLiveJson(socket, {
-                  realtimeInput: mode === "SMART" ? { activityEnd: {} } : { audioStreamEnd: true },
+              if (socket.readyState !== WebSocket.OPEN) {
+                return yield* new CloudSpeechError({
+                  provider: "gemini",
+                  reason: "unavailable",
+                  cause: new Error("Gemini Live WebSocket closed before finishing."),
                 });
               }
-              const waitDuration =
-                mode === "VERBATIM" && committed && !tentative ? "2 seconds" : "15 seconds";
-              yield* Deferred.await(finalized).pipe(Effect.timeoutOption(waitDuration));
+              finishing = true;
+              sendLiveJson(socket, { realtimeInput: { activityEnd: {} } });
+              yield* Deferred.await(finalized).pipe(
+                Effect.timeoutOrElse({
+                  duration: "15 seconds",
+                  orElse: () =>
+                    Effect.fail(
+                      new CloudSpeechError({
+                        provider: "gemini",
+                        reason: "unavailable",
+                        cause: new Error("Timed out waiting for Gemini Live final transcript."),
+                      }),
+                    ),
+                }),
+              );
               closeSocket();
-              const raw =
-                mode === "SMART"
-                  ? committed || tentative
-                  : [committed, tentative].filter(Boolean).join(" ");
-              const corrected = applySpeechAliases(raw, options.speechCustomWords);
+              const corrected = applySpeechAliases(committed, options.speechCustomWords);
               return (
                 options.speechRemoveFillerWords && mode === "VERBATIM"
                   ? removeSpeechFillerWords(corrected, language, options.speechCorrectionWord)
@@ -1431,7 +1454,6 @@ export const layer = Layer.effect(
       if ("failed" in opened) {
         return yield* Effect.failCause(opened.failed.cause);
       }
-      yield* Effect.addFinalizer(() => Effect.sync(opened.closeSocket));
       return opened.stream;
     });
     return CloudSpeech.of({
