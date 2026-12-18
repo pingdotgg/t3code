@@ -32,7 +32,7 @@ class ServerCompileCacheError extends Schema.TaggedError<ServerCompileCacheError
   { cause: Schema.Defect() },
 ) {
   override get message() {
-    return `Preparing the server compile cache failed: ${String(this.cause)}`;
+    return "Preparing the server compile cache failed";
   }
 }
 
