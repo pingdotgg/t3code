@@ -747,10 +747,10 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed11db347e1 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8d6b731cd14c7f7dcb9b1e2dc07344b782ae8942 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-@@ -1,9 +1,88 @@
+@@ -1,9 +1,111 @@
  internal import Dispatch
  internal import NitroModules
 +internal import QuartzCore
@@ -787,11 +787,34 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
 +    forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
 +    withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
 +  ) -> UICollectionViewLayoutInvalidationContext {
++    let sizeBefore = collectionViewContentSize
 +    let context = super.invalidationContext(
 +      forPreferredLayoutAttributes: preferredAttributes,
 +      withOriginalAttributes: originalAttributes
 +    )
-+    guard let cv = collectionView as? NativeListCollectionView, !cv.isHorizontal else {
++    guard let cv = collectionView as? NativeListCollectionView else {
++      return context
++    }
++    let flowContext = context as? UICollectionViewFlowLayoutInvalidationContext
++    if !context.invalidateEverything && !context.invalidateDataSourceCounts
++      && flowContext?.invalidateFlowLayoutDelegateMetrics != true
++    {
++      let sizeAfter = collectionViewContentSize
++      let delta = cv.isHorizontal
++        ? sizeAfter.width - sizeBefore.width
++        : sizeAfter.height - sizeBefore.height
++      if delta.isFinite && delta != 0 {
++        // Flow layout updates collectionViewContentSize inside super, but can leave
++        // contentSizeAdjustment at zero or stale from an earlier pass, stranding
++        // UICollectionView.contentSize below the viewport so the list cannot scroll.
++        // Only override when collectionViewContentSize changed, preserving super's
++        // adjustment if a UIKit version defers the size update.
++        context.contentSizeAdjustment = cv.isHorizontal
++          ? CGSize(width: delta, height: 0)
++          : CGSize(width: 0, height: delta)
++      }
++    }
++    guard !cv.isHorizontal else {
 +      return context
 +    }
 +    let deltaH = preferredAttributes.size.height - originalAttributes.size.height
@@ -841,7 +864,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
    private var diffableDataSource: UICollectionViewDiffableDataSource<Int, String>!
    private var anchorId: String?
    private var anchorAlignment: CGFloat = 0
-@@ -11,6 +90,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -11,6 +113,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // UIKit can request outgoing identifiers until an animated snapshot finishes.
    private var itemsById: [String: ListItemDescriptor] = [:]
    private var indices: [String: Int] = [:]
@@ -849,7 +872,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
    private var renderableIds: Set<String> = []
    private var registeredTypes: Set<String> = []
    private var nextCellId = 0.0
-@@ -19,23 +99,37 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -19,23 +122,37 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    private var applyGeneration = 0
    private weak var bindingCell: NativeListCell?
    private var hasScheduledLayoutInvalidation = false
@@ -890,7 +913,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
    required init?(coder: NSCoder) {
      fatalError("init(coder:) has not been implemented")
    }
-@@ -71,14 +165,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -71,14 +188,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // A cell can resize after its snapshot has finished applying. If it precedes the anchor,
    // the anchor's frame can move without another snapshot. Read the frame after UIKit lays out
    // the cells so the anchor stays aligned through those later size changes.
@@ -907,7 +930,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
      if isHorizontal {
        extent = contentSize.width - bounds.width
        let viewport = bounds.width - insets.left - insets.right
-@@ -89,14 +183,17 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -89,14 +206,17 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
          desired = attributes.frame.minX - insets.left - shift
        }
      } else {
@@ -931,7 +954,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
      let previous = isHorizontal ? contentOffset.x : contentOffset.y
      let difference = abs(offset - previous)
      guard difference >= 1 / traitCollection.displayScale else { return }
-@@ -140,6 +237,12 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -140,6 +260,12 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    }
  
    func apply(_ update: NativeListUpdate, crossAxisChanged: Bool) {
@@ -944,7 +967,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -179,17 +282,290 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -179,17 +305,290 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = nil
        onApplied = nil
        renderableIds.removeAll()
@@ -1235,7 +1258,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
    func updateContentLayout(crossAxisChanged: Bool) {
      if crossAxisChanged {
        for visibleCell in visibleCells {
-@@ -205,19 +581,56 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,19 +604,56 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1293,7 +1316,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
      }
    }
  
-@@ -227,9 +640,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +663,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1307,7 +1330,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..03153c7cfd86e72970248619f8dafed1
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +684,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +707,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
