@@ -124,6 +124,10 @@ const WSL_FORWARDED_ENV_NAMES = [
 ] as const;
 
 const WSL_SERVER_SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+// wsl.exe --exec reads no profile, so provider settings exported there (Claude's Foundry,
+// Bedrock or Vertex variables) would never reach the server. Start it in the same login shell
+// the runtime probe reads, falling back to plain sh in a distro without bash.
+const WSL_LOGIN_SHELL_EXEC = `command -v bash >/dev/null 2>&1 && exec bash -lc 'exec env "$@"' bash "$@"; exec env "$@"`;
 
 const nodeBinDirOf = (nodePath: string): string => {
   const lastSlash = nodePath.lastIndexOf("/");
@@ -767,7 +771,12 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       "--cd",
       "~",
       "--exec",
-      "env",
+      "sh",
+      "-c",
+      WSL_LOGIN_SHELL_EXEC,
+      "sh",
+      // The profile may export a relative T3CODE_HOME the probe rejected; keep ~/.t3 then.
+      ...(preflight.t3Home === null ? ["-u", "T3CODE_HOME"] : []),
       `PATH=${launchPath}`,
       ...(preflight.t3Home === null ? [] : [`T3CODE_HOME=${preflight.t3Home}`]),
       ...command,
