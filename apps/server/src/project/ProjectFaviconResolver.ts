@@ -23,6 +23,7 @@ const FAVICON_CACHE_CAPACITY = 512;
 const ICON_SOURCE_SCAN_BYTES = 128 * 1024;
 const FAVICON_POSITIVE_CACHE_TTL = Duration.minutes(10);
 const FAVICON_NEGATIVE_CACHE_TTL = Duration.minutes(1);
+const FAVICON_LOOKUP_DEADLINE = Duration.seconds(15);
 
 function faviconCacheKey(cwd: string, faviconPath?: string): string {
   return `${faviconPath ?? ""}\0${cwd}`;
@@ -646,10 +647,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const resolvePath: ProjectFaviconResolver["Service"]["resolvePath"] = Effect.fn(
-    "ProjectFaviconResolver.resolvePath",
-  )(function* (cwd, faviconPath) {
-    const key = faviconCacheKey(cwd, faviconPath);
+  const resolvePathFromDisk = Effect.fnUntraced(function* (cwd: string, key: string) {
     const cached = yield* Cache.get(faviconCache, key);
     if (cached === null) {
       return null;
@@ -674,8 +672,35 @@ const make = Effect.gen(function* () {
     return yield* Cache.get(faviconCache, key);
   });
 
+  // A file call on a stalled network mount holds a libuv pool thread until the mount answers, and
+  // interrupting it does not free the thread. So a lookup past its deadline answers "no icon" but
+  // keeps running, and later calls join it instead of queueing more calls behind the same mount.
+  const diskLookups = new Map<string, Fiber.Fiber<string | null, ProjectFaviconResolutionError>>();
+
+  const resolvePath: ProjectFaviconResolver["Service"]["resolvePath"] = Effect.fn(
+    "ProjectFaviconResolver.resolvePath",
+  )(function* (cwd, faviconPath) {
+    const key = faviconCacheKey(cwd, faviconPath);
+    let lookup = diskLookups.get(key);
+    if (lookup === undefined) {
+      const started = yield* Effect.forkDetach(resolvePathFromDisk(cwd, key));
+      diskLookups.set(key, started);
+      started.addObserver(() => {
+        if (diskLookups.get(key) === started) diskLookups.delete(key);
+      });
+      lookup = started;
+    }
+    const result = yield* Fiber.join(lookup).pipe(Effect.timeoutOption(FAVICON_LOOKUP_DEADLINE));
+    return Option.getOrNull(result);
+  });
+
   const invalidate: ProjectFaviconResolver["Service"]["invalidate"] = (cwd) =>
-    Cache.keys(faviconCache).pipe(
+    Effect.sync(() => {
+      for (const key of diskLookups.keys()) {
+        if (parseFaviconCacheKey(key).cwd === cwd) diskLookups.delete(key);
+      }
+    }).pipe(
+      Effect.andThen(Cache.keys(faviconCache)),
       Effect.flatMap((keys) =>
         Effect.forEach(
           Array.from(keys).filter((key) => parseFaviconCacheKey(key).cwd === cwd),

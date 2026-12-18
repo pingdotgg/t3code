@@ -3,6 +3,7 @@ import { it, describe, expect } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -407,13 +408,18 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
 // A network mount whose remote stopped answering: the folder itself is there, but every call
 // for a path inside it never returns.
 const STALLED_ROOT = "/t3code-stalled-network-folder";
+let stalledCalls = 0;
 
 const StallingFileSystem = Layer.effect(
   FileSystem.FileSystem,
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const directoryInfo = yield* fileSystem.stat(process.cwd()).pipe(Effect.orDie);
-    const isStalled = (target: string) => target.startsWith(`${STALLED_ROOT}/`);
+    const isStalled = (target: string) => {
+      const stalled = target.startsWith(`${STALLED_ROOT}/`);
+      if (stalled) stalledCalls++;
+      return stalled;
+    };
     return {
       ...fileSystem,
       stat: (target) =>
@@ -451,6 +457,26 @@ it.layer(layerStalled)("ProjectFaviconResolver on a folder that stops answering"
       yield* TestClock.adjust(Duration.minutes(5));
 
       expect(fiber.pollUnsafe()).toBeDefined();
+    }),
+  );
+
+  it.effect("waits on the stuck lookup again instead of queueing more file calls", () =>
+    Effect.gen(function* () {
+      const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+      const callsBefore = stalledCalls;
+
+      const first = yield* resolver.resolvePath(STALLED_ROOT, "icon.png").pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.minutes(5));
+      expect(yield* Fiber.join(first)).toBeNull();
+      const callsAfterFirst = stalledCalls;
+      expect(callsAfterFirst).toBeGreaterThan(callsBefore);
+
+      const second = yield* resolver.resolvePath(STALLED_ROOT, "icon.png").pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.minutes(5));
+      expect(yield* Fiber.join(second)).toBeNull();
+      expect(stalledCalls).toBe(callsAfterFirst);
     }),
   );
 });
