@@ -218,6 +218,17 @@ function commentPreviewText(node: Nodes): string {
   )
     return "";
   const text = node.children.map(commentPreviewText).join("");
+  // Keep a raised or lowered number apart from its neighbours, as the copy text does: 10<sup>6</sup> is not 106.
+  if (node.type === "element" && (node.tagName === "sup" || node.tagName === "sub")) {
+    const [digits, plus, minus] =
+      node.tagName === "sup" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
+    // Like copied text, a linked footnote or other markup inside stays as it is.
+    if (node.children.every((child) => child.type === "text") && /^[+−-]?\d+$/u.test(text))
+      return text
+        .replace("+", plus)
+        .replace(/[−-]/u, minus)
+        .replace(/\d/gu, (digit) => digits[Number(digit)]!);
+  }
   return node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 
