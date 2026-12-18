@@ -3555,6 +3555,7 @@
   "4dd0ee6dfdf759be": "Cambiar de modelo",
   "7622fc5f36567f48": "Hacer una pregunta aparte en un chat lateral nuevo",
   "fc03ea4f0b8998b7": "Igual que /side",
+  "18617c48ad63b6fb": "Bifurcar desde la última respuesta",
   "1569c234ac53787a": "Iniciar una sesión nueva",
   "a1959ad320a84f28": "Comandos",
   "3625049ca3119da9": "Skills",
@@ -7652,6 +7653,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' supera el límite de adjuntos de ", ["size"], "."],
+  "b4761d662bed1fc9": "No se puede bifurcar desde la última respuesta.",
   "7a852a806bf97a90": "No se pudo llegar a ese entorno a través de T3 Connect con esta cuenta.",
   "2cab5cc58b8bf952": "No se han comprobado las versiones de las herramientas del dispositivo.",
   "faf9a54c3da0cfa0": "Centro de dispositivos",
