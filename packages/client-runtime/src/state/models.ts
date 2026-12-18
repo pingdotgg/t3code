@@ -21,7 +21,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { mFallback, msg, type Msg } from "gt-i18n";
+import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
@@ -137,19 +137,25 @@ export function threadRuntimeIsActive(runtime: ThreadStructureRuntime | null | u
   return runtime !== null && runtime !== undefined && threadRunStatusIsActive(runtime.status);
 }
 
+/** Whether the thread is at work, so its row shows its environment's connection. */
+export function threadFollowsConnection(
+  thread: Pick<EnvironmentThreadShell, "runtime"> & {
+    readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
+  },
+): boolean {
+  return (
+    threadRuntimeIsActive(thread.runtime) ||
+    (thread.runtime?.status === "idle" &&
+      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []))
+  );
+}
+
 export function resolveThreadConnectionStatus(
   thread: Pick<EnvironmentThreadShell, "connectionPhase" | "runtime"> & {
     readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   },
 ): "connecting" | "reconnecting" | "offline" | null {
-  if (
-    !threadRuntimeIsActive(thread.runtime) &&
-    !(
-      thread.runtime?.status === "idle" &&
-      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
-    )
-  )
-    return null;
+  if (!threadFollowsConnection(thread)) return null;
   switch (thread.connectionPhase) {
     case "connecting":
       return "connecting";
@@ -186,6 +192,7 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 
 export interface EnvironmentThreadShell {
   readonly environmentId: EnvironmentId;
+  /** Set only while `threadFollowsConnection`, so a phase change leaves idle rows as they are. */
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
   /** A task it delegated to a linked environment is at work while it has no state of its own. */
   readonly remoteWorking?: boolean | undefined;
@@ -242,6 +249,7 @@ export interface EnvironmentThreadShell {
   readonly pinOrderKey: string | null;
   readonly activeOrderKey: string | null;
   readonly activeOrderAt?: string | null;
+  readonly group?: OrchestrationV2ThreadShell["group"];
   readonly pullRequests: ReadonlyArray<import("@t3tools/contracts").ThreadPullRequestLink>;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly branchPullRequest?: ThreadLinkedPullRequest | null;
@@ -291,7 +299,8 @@ export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeS
   const parkAtIdle =
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
     thread.status !== "failed";
-  if (thread.latestRunId === null && !parkAtIdle) {
+  // A provider-native subagent's work has no run; the server reports it as activity alone.
+  if (thread.latestRunId === null && !parkAtIdle && thread.activityRunStatus == null) {
     return null;
   }
   const status = parkAtIdle ? "idle" : (thread.activityRunStatus ?? thread.status);
@@ -430,6 +439,7 @@ export function presentThreadShell(
     ...(thread.activeOrderAt === undefined
       ? {}
       : { activeOrderAt: nullableIso(thread.activeOrderAt) }),
+    ...(thread.group ? { group: thread.group } : {}),
     ...(thread.lastVisitedAt === undefined
       ? {}
       : { lastVisitedAt: nullableIso(thread.lastVisitedAt) }),
@@ -493,7 +503,7 @@ export function workingDurationShownMs(elapsedMs: number): number {
   return (seconds < 60 ? seconds : seconds - (seconds % 60)) * 1000;
 }
 
-export function formatWorkingDurationLabel(elapsedMs: number, resolve: M = mFallback): string {
+export function formatWorkingDurationLabel(elapsedMs: number, resolve: M = mSource): string {
   const seconds = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 1000)) : 0;
   if (seconds < 60) return resolve(msg`${{ count: seconds }}s`);
   const minutes = Math.floor(seconds / 60);

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- lstat proves no managed component is a link.
+// oxlint-disable effecttsgo/node-builtin-import -- lstat proves no managed component is a link.
 import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -1867,15 +1867,19 @@ const getUsage = (usage: CreateResponse200["usage"]): Response.Usage => {
 
   const inputTokens = usage.prompt_tokens
   const outputTokens = usage.completion_tokens
-  const cachedTokens = getUsageDetailNumber(usage.prompt_tokens_details, "cached_tokens") ?? 0
+  const promptDetails = usage.prompt_tokens_details
+  const cachedTokens = getUsageDetailNumber(promptDetails, "cached_tokens") ?? 0
+  const cacheWriteTokens = getUsageDetailNumber(promptDetails, "cache_write_tokens") ??
+    getUsageDetailNumber(promptDetails, "cache_creation_tokens") ??
+    getUsageDetailNumber(promptDetails, "cached_creation_tokens")
   const reasoningTokens = getUsageDetailNumber(usage.completion_tokens_details, "reasoning_tokens") ?? 0
 
   return {
     inputTokens: {
-      uncached: inputTokens - cachedTokens,
+      uncached: inputTokens - cachedTokens - (cacheWriteTokens ?? 0),
       total: inputTokens,
       cacheRead: cachedTokens,
-      cacheWrite: undefined
+      cacheWrite: cacheWriteTokens
     },
     outputTokens: {
       total: outputTokens,

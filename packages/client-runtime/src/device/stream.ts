@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off globalTimers:off globalDate:off - This browser and WebView transport runs without an Effect runtime.
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/global-timers, effecttsgo/global-date -- This browser and WebView transport runs without an Effect runtime.
 
 import {
   createDuoControl,
@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
 import type { DevicePlatform } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type DeviceStreamStatus = "connecting" | "streaming" | "error";
@@ -415,7 +415,7 @@ export function createDeviceStreamClient(
   target: DeviceStreamTarget,
   output: HTMLCanvasElement | DeviceFrameSink,
   events: DeviceStreamEvents,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): DeviceStreamClient {
   const { access, platform, deviceId } = target;
   const sink = "present" in output ? output : createCanvasFrameSink(output);
@@ -760,6 +760,11 @@ export function createDeviceStreamClient(
           );
           return;
         }
+      }
+      // Simlock routes this path for as long as the lease lives, so a 404 means it ended.
+      if (serveSimOnly && response.status === 404) {
+        await response.body?.cancel();
+        return fail(resolve(msg("This device is no longer available. Open it again to continue.")));
       }
       if (target.panelId && [400, 404, 405, 410].includes(response.status)) {
         await response.body?.cancel();
@@ -1186,10 +1191,14 @@ export function createDeviceStreamClient(
     if (!serveSimOnly) await primeIosHelper(session);
     if (stopped || generation !== session) return;
     const ws = new WebSocket(wsUrl(`/helper/ws?device=${device}`));
+    let opened = false;
     ws.binaryType = "arraybuffer";
     socket = ws;
     iosInputAdmitted = false;
     iosInputUnavailable = false;
+    ws.onopen = () => {
+      opened = true;
+    };
     ws.onmessage = (event) => {
       if (stopped || socket !== ws) return;
       if (!(event.data instanceof ArrayBuffer)) return;
@@ -1265,7 +1274,7 @@ export function createDeviceStreamClient(
       if (
         event.code === 1008 ||
         event.code === 4401 ||
-        (event.code === 1006 && access.query.wsTicket)
+        (event.code === 1006 && !opened && access.query.wsTicket)
       )
         return handleUnauthorized();
       scheduleRetry("input", () => void connectIosInput());
@@ -1279,10 +1288,12 @@ export function createDeviceStreamClient(
     const ws = new WebSocket(
       wsUrl(`/ws?device=${device}&${inputOnly ? "video=0" : "frame-meta=1"}`),
     );
+    let opened = false;
     ws.binaryType = "arraybuffer";
     socket = ws;
     ws.onopen = () => {
       if (stopped || socket !== ws) return;
+      opened = true;
       if (!inputOnly) connecting();
       events.onInputConnected(true);
     };
@@ -1336,7 +1347,7 @@ export function createDeviceStreamClient(
       if (
         event.code === 1008 ||
         event.code === 4401 ||
-        (event.code === 1006 && access.query.wsTicket)
+        (event.code === 1006 && !opened && access.query.wsTicket)
       )
         return handleUnauthorized();
       if (!inputOnly) {

@@ -1,5 +1,5 @@
 // Eval-only helper: it reads the local Codex config through python3 at startup.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeChildProcess from "node:child_process";
 import * as Schema from "effect/Schema";
 

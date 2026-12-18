@@ -4,6 +4,7 @@ import {
   combinePullRequestFilters,
   parsePullRequestQuery,
   pullRequestMenuFilters,
+  typedAuthorsConflict,
 } from "./pullRequestQuery.ts";
 
 describe("reading qualifiers out of a typed query", () => {
@@ -12,6 +13,16 @@ describe("reading qualifiers out of a typed query", () => {
       text: "Fix the parser",
       filters: { labels: [["needs design"]], excludedLabels: ["wip"] },
     });
+    expect(
+      ['"fix bug"', '"" docs', 'label:ui "say \\"hi\\"" now', 'role="button"'].map((query) =>
+        parsePullRequestQuery(query),
+      ),
+    ).toEqual([
+      { text: "fix bug", filters: {} },
+      { text: "docs", filters: {} },
+      { text: 'say "hi" now', filters: { labels: [["ui"]] } },
+      { text: 'role="button"', filters: {} },
+    ]);
   });
 
   it("makes each label qualifier its own group, so the groups are an AND", () => {
@@ -85,6 +96,15 @@ describe("colon-namespaced labels typed as a search", () => {
     expect(parsePullRequestQuery("size:XXL").text).toBe("");
   });
 
+  it("keeps Windows drive paths as search text unless explicitly named as labels", () => {
+    const path = "C:\\Users\\test\\report.md";
+    expect(parsePullRequestQuery(path)).toEqual({ text: path, filters: {} });
+    expect(parsePullRequestQuery(`size:S ${path} label:${path}`)).toEqual({
+      text: path,
+      filters: { labels: [["size:S"], [path]] },
+    });
+  });
+
   it("leaves a pasted link alone rather than naming a label after its scheme", () => {
     const parsed = parsePullRequestQuery("https://github.com/pingdotgg/t3code/pull/1");
     expect(parsed.filters.labels).toBeUndefined();
@@ -103,6 +123,33 @@ describe("changing a menu filter after typing its qualifier", () => {
       applyPullRequestFilterChange("author:@me fix", {}, { author: "me", checks: "passing" }),
     ).toEqual({ query: "author:@me fix", filters: { checks: "passing" } });
     expect(applyPullRequestFilterChange("author:@me fix", {}, {})).toEqual({
+      query: "fix",
+      filters: {},
+    });
+    expect(
+      applyPullRequestFilterChange("author:alice author:bob fix", {}, { author: "me" }),
+    ).toEqual({ query: "fix", filters: { author: "me" } });
+    expect(
+      applyPullRequestFilterChange(
+        "author:alice author:bob fix",
+        { author: "me" },
+        { author: "me" },
+      ),
+    ).toEqual({ query: "fix", filters: { author: "me" } });
+  });
+
+  it("resets a stored author hidden behind conflicting typed authors", () => {
+    const menu = { author: "me" };
+    const typed = parsePullRequestQuery("author:alice author:bob fix").filters;
+    // The menu shows no author here, so Reset is offered only because the typed authors conflict.
+    expect(pullRequestMenuFilters(typed, menu).author).toBeUndefined();
+    expect(typedAuthorsConflict(typed)).toBe(true);
+    expect(typedAuthorsConflict(parsePullRequestQuery("author:alice fix").filters)).toBe(false);
+    expect(applyPullRequestFilterChange("author:alice author:bob fix", menu, {})).toEqual({
+      query: "author:alice author:bob fix",
+      filters: { author: "me" },
+    });
+    expect(applyPullRequestFilterChange("author:alice author:bob fix", menu, {}, true)).toEqual({
       query: "fix",
       filters: {},
     });
@@ -127,6 +174,11 @@ describe("changing a menu filter after typing its qualifier", () => {
     expect(pullRequestMenuFilters(parsePullRequestQuery("author:OctoCat").filters, {}).author).toBe(
       "OctoCat",
     );
+    expect(
+      pullRequestMenuFilters(parsePullRequestQuery("author:alice author:bob").filters, {
+        author: "me",
+      }).author,
+    ).toBeUndefined();
   });
 });
 
@@ -143,5 +195,11 @@ describe("combining the menu filters with a typed query", () => {
       author: "alice",
     });
     expect(combinePullRequestFilters({ draft: "hide" }, {})).toEqual({ draft: "hide" });
+    expect(
+      combinePullRequestFilters(
+        { author: "me" },
+        parsePullRequestQuery("author:alice author:bob").filters,
+      ),
+    ).toStrictEqual({});
   });
 });
