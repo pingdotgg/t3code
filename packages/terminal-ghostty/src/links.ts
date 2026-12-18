@@ -74,9 +74,9 @@ const PRETTIER_FILE = String.raw`(?<=^\[error\] )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}
 // glibc names a failed `assert`'s source as compiled, after the program, e.g. `app: main.c:12: main: Assertion `x' failed.`.
 const GLIBC_ASSERT_LOCATION = String.raw`(?<=^[^\s:]+: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:[^\x60]+: )?Assertion \x60.+' failed\.$)`;
 // gcc and clang name each including file as compiled, e.g. `In file included from main.c:1:` and
-// gcc's `                 from main.c:1:` under it.
+// gcc's `                 from main.c:1:` under it. The rest of the line is the path, spaces included.
 const INCLUDE_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^(?:In file included | {17})from )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=[:,]$)`,
+  String.raw`(?<=^(?:In file included | {17})from )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=[:,]$)`,
   "u",
 );
 // gdb names a frame's source as compiled after its arguments, e.g. `#0  f (p=0x0) at m.c:3`.
