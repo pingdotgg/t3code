@@ -47,7 +47,7 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly isAttached: (key: DesktopTabKey) => Effect.Effect<boolean>;
     /** Whether a desktop window draws the tab on screen, which no streamed viewer counts. */
     readonly isShown: (key: DesktopTabKey) => boolean;
-    /** Resolves true once the tab is shown, or false on timeout. */
+    /** Resolves true once the tab has reported shown, or false on timeout. */
     readonly awaitShown: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
     /** A load failure the desktop saw, possibly before the server connected to the tab. */
     readonly loadFailure: (key: DesktopTabKey) => PreviewAutomationLoadError | undefined;
@@ -232,7 +232,8 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
       return Effect.scoped(
         Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(shownReports);
-          if (isShown(key)) return true;
+          // A revealed webview mounts hidden, so only an explicit report counts here.
+          if (shownTabs.get(keyOf(key)) === true) return true;
           return yield* Stream.fromSubscription(subscription).pipe(
             Stream.filter((id) => id === keyOf(key)),
             Stream.runHead,
