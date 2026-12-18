@@ -1,5 +1,9 @@
+import type { RuntimeMode } from "@t3tools/contracts";
 import type * as AcpSchema from "effect-acp/compat";
-import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import type {
+  AcpSessionModeState,
+  AcpToolCallState,
+} from "@t3tools/provider-acp/server/runtimeModel";
 import type { AcpAdapterSubagentUpdate } from "@t3tools/provider-acp/server/adapter";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
@@ -68,4 +72,18 @@ export function devinAnswerablePermissionOptions(
   request: AcpSchema.RequestPermissionRequest,
 ): ReadonlyArray<AcpSchema.PermissionOption> {
   return request.options.filter((option) => option.optionId.trim() !== "plan_bypass");
+}
+
+// Devin denies a background subagent's unapproved tools itself instead of asking T3, so Full
+// access needs Devin's bypass mode. Only "Code" is swapped; Ask, Smart and Plan picks stay.
+export function devinSessionModeForPolicy(
+  policy: { readonly runtimeMode: RuntimeMode },
+  modeState: AcpSessionModeState | undefined,
+): string | undefined {
+  const [from, to] =
+    policy.runtimeMode === "full-access" ? ["accept-edits", "bypass"] : ["bypass", "accept-edits"];
+  return modeState?.currentModeId === from &&
+    modeState.availableModes.some((mode) => mode.id === to)
+    ? to
+    : undefined;
 }

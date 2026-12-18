@@ -1915,6 +1915,37 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    { runtimeMode: "full-access", current: "accept-edits", writes: ["bypass"] },
+    { runtimeMode: "full-access", current: "ask", writes: [] },
+    { runtimeMode: "approval-required", current: "bypass", writes: ["accept-edits"] },
+  ] as const)(
+    "switches Devin between Code and bypass with Full access ($runtimeMode from $current)",
+    ({ runtimeMode, current, writes }) =>
+      Effect.gen(function* () {
+        const reg = yield* openRegistryHarness({
+          settings: "devin",
+          runtimeMode,
+          runtime: {
+            initializeResult: defaultAcpInitializeResult({
+              protocolVersion: 1,
+              agentCapabilities: {},
+            }),
+            modes: {
+              currentModeId: current,
+              availableModes: ["accept-edits", "smart", "ask", "plan", "bypass"].map((id) => ({
+                id,
+                name: id,
+              })),
+            },
+            onPrompt: () => Effect.succeed(END_TURN),
+          },
+        });
+        assert.equal((yield* reg.thread.turn("test prompt")).terminal.status, "completed");
+        assert.deepEqual(reg.controller().modeWrites(), writes);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["error", "end_turn"] as const)(
     "hands live Claude child tools to the next run after %s and keeps nested output in the child",
     (stopReason) =>
