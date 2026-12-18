@@ -1,26 +1,37 @@
 import {
+  isProviderCheckoutInvestigationCapable,
   type ProviderInstanceId,
   textGeneratorForSelection,
   type UnifiedSettings,
 } from "@t3tools/contracts";
+import { useGT } from "gt-react";
 
 import { mergeEnvironmentSettings } from "../../hooks/useSettings";
-import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import {
+  getCustomModelOptionsByInstance,
+  getTextGenerationModelOptionsByInstance,
+} from "../../modelSelection";
 import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
-import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
+import {
+  useEnvironmentProvidersIgnoringCheckedAt,
+  useEnvironments,
+} from "../../state/environments";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 export function useScopedModelDisabledReason(
   settings: UnifiedSettings,
   entries: readonly ProviderInstanceEntry[],
+  textGeneration = false,
+  requireCheckoutInvestigation = false,
 ) {
+  const gt = useGT();
   const { targets } = useSettingsScope();
   const { environments } = useEnvironments();
-  const providersByEnvironment = useEnvironmentProviders();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   return (instanceId: ProviderInstanceId, model: string): string | null => {
     const sourceEntry = entries.find((entry) => entry.instanceId === instanceId);
     const shownGenerator = textGeneratorForSelection(settings, instanceId);
@@ -28,7 +39,9 @@ export function useScopedModelDisabledReason(
       const environment = environments.find(
         (entry) => entry.environmentId === candidate.environmentId,
       );
-      const unavailable = `This model is unavailable on ${environment?.label ?? "a selected environment"}. Select that environment to choose its model separately.`;
+      const unavailable = environment
+        ? gt`This model is unavailable on ${{ environment: environment.label }}. Select that environment to choose its model separately.`
+        : gt`This model is unavailable on a selected environment. Select that environment to choose its model separately.`;
       const generator = textGeneratorForSelection(candidate.settings, instanceId);
       if (shownGenerator !== undefined || generator !== undefined) {
         // Only the shown environment's model list is loaded; elsewhere it must reach the same API.
@@ -43,14 +56,20 @@ export function useScopedModelDisabledReason(
       }
       const providers = providersByEnvironment.get(candidate.environmentId);
       if (!environment?.serverConfig || !providers) continue;
+      const eligibleProviders = requireCheckoutInvestigation
+        ? providers.filter(isProviderCheckoutInvestigationCapable)
+        : providers;
       const entry = applyProviderInstanceSettings(
-        deriveProviderInstanceEntries(providers),
+        deriveProviderInstanceEntries(eligibleProviders),
         candidate.settings,
         candidate.projectId,
       ).find((option) => option.instanceId === instanceId);
-      const options = getCustomModelOptionsByInstance(
+      const optionsForInstance = textGeneration
+        ? getTextGenerationModelOptionsByInstance
+        : getCustomModelOptionsByInstance;
+      const options = optionsForInstance(
         mergeEnvironmentSettings(candidate.settings, settings),
-        providers,
+        eligibleProviders,
       ).get(instanceId);
       if (
         !entry?.enabled ||

@@ -1,6 +1,3 @@
-/**
- * @internal
- */
 import * as Effect from "../../../Effect.ts"
 import * as Base64 from "../../../encoding/Base64.ts"
 import * as Match from "../../../Match.ts"
@@ -20,6 +17,18 @@ const ClientRequestRpcs = McpSchema.ClientRequestRpcs.omit("ping").merge(McpSkil
 const ClientRpcs = ClientRequestRpcs.merge(McpSchema.ClientNotificationRpcs)
 
 const AdapterRpcs = ClientRpcs.omit("ping")
+
+const projectTool = McpProtocol.makeToolProjector(McpSchema.Tool, (tool) => ({
+  name: tool.name,
+  description: tool.description,
+  inputSchema: McpProtocol.projectLegacyToolInputSchema(tool.inputSchema),
+  annotations: tool.title === undefined && tool.annotations === undefined
+    ? undefined
+    : {
+      ...tool.annotations,
+      title: tool.title
+    }
+}))
 
 const profileFromInitialize = (
   initialize: typeof McpSchema.Initialize.payloadSchema.Type
@@ -167,8 +176,8 @@ export const protocol = McpProtocol.make({
         ),
       "notifications/roots/list_changed": (_, { client, headers }) =>
         lifecycle.clientNotification(McpCore.ClientNotification.RootsChanged(), client.id, headers),
-      "resources/list": (_pageRequest) =>
-        McpProtocol.listForClient(core.resources.list)
+      "resources/list": (pageRequest) =>
+        McpProtocol.listForClient(core.resources.list, pageRequest?.cursor)
           .pipe(
             Effect.map((resources) =>
               McpSchema.ListResourcesResult.make({
@@ -183,8 +192,8 @@ export const protocol = McpProtocol.make({
               })
             )
           ),
-      "resources/templates/list": (_pageRequest) =>
-        McpProtocol.listForClient(core.resources.listTemplates).pipe(
+      "resources/templates/list": (pageRequest) =>
+        McpProtocol.listForClient(core.resources.listTemplates, pageRequest?.cursor).pipe(
           Effect.map((resourceTemplates) =>
             McpSchema.ListResourceTemplatesResult.make({
               resourceTemplates: resourceTemplates.map((template) => ({
@@ -211,8 +220,8 @@ export const protocol = McpProtocol.make({
         lifecycle.subscribe(uri, client.id, headers).pipe(Effect.as({})),
       "resources/unsubscribe": ({ uri }, { client, headers }) =>
         lifecycle.unsubscribe(uri, client.id, headers).pipe(Effect.as({})),
-      "prompts/list": (_pageRequest) =>
-        McpProtocol.listForClient(core.prompts.list)
+      "prompts/list": (pageRequest) =>
+        McpProtocol.listForClient(core.prompts.list, pageRequest?.cursor)
           .pipe(
             Effect.map((prompts) =>
               McpSchema.ListPromptsResult.make({
@@ -271,23 +280,9 @@ export const protocol = McpProtocol.make({
           _meta: result.metadata
         })
       }),
-      "tools/list": Effect.fnUntraced(function*() {
-        const tools = yield* McpProtocol.listForClient(core.tools.list)
-        return McpSchema.ListToolsResult.make({
-          tools: tools.map((tool) =>
-            McpSchema.Tool.make({
-              name: tool.name,
-              description: tool.description,
-              inputSchema: McpProtocol.projectLegacyToolInputSchema(tool.inputSchema),
-              annotations: tool.title === undefined && tool.annotations === undefined
-                ? undefined
-                : McpSchema.ToolAnnotations.make({
-                  ...tool.annotations,
-                  title: tool.title
-                })
-            })
-          )
-        })
+      "tools/list": Effect.fnUntraced(function*(pageRequest) {
+        const tools = yield* McpProtocol.listForClient(core.tools.list, pageRequest?.cursor)
+        return { tools: yield* Effect.orDie(Effect.forEach(tools, projectTool)) }
       }),
       "tools/call": Effect.fnUntraced(function*(call) {
         const request = yield* PublicMcpSchema.McpServerClient

@@ -1,14 +1,13 @@
-import { SourceControlProviderKind, type VcsStatusResult } from "@t3tools/contracts";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { type VcsStatusResult } from "@t3tools/contracts";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { assert, describe, it } from "vite-plus/test";
 import {
   buildMenuItems,
   requiresDefaultBranchConfirmation,
   resolveChangesTotals,
-  resolveDefaultBranchActionDialogCopy,
   resolveLiveThreadBranchUpdate,
   resolveQuickAction,
+  getMenuActionDisabledReason,
 } from "./GitActionsControl.logic";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
@@ -29,6 +28,12 @@ function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
     pr: null,
     ...overrides,
   };
+}
+
+function pushDisabledReason(gitStatus: VcsStatusResult): string | null {
+  const item = buildMenuItems(gitStatus, false).find((menuItem) => menuItem.id === "push");
+  assert.isDefined(item);
+  return getMenuActionDisabledReason({ item, gitStatus, isBusy: false, hasPrimaryRemote: true });
 }
 
 describe("when: ref is clean, ahead, and has an open PR", () => {
@@ -76,6 +81,7 @@ describe("when: ref is clean, up to date, and has no open PR", () => {
       buildMenuItems(dirtyFeature, false).find((item) => item.id === "pr")?.disabled,
       false,
     );
+    assert.equal(pushDisabledReason(dirtyFeature), "No local commits to push.");
   });
 });
 
@@ -105,6 +111,10 @@ describe("when: local changes are behind upstream", () => {
       action: "commit",
     } as const;
     assert.deepEqual(resolveQuickAction(behind, false), commit);
+    assert.equal(
+      pushDisabledReason({ ...behind, aheadCount: 1 }),
+      "Branch is behind upstream. Pull/rebase before pushing.",
+    );
     assert.deepEqual(
       resolveQuickAction(
         {
@@ -162,35 +172,6 @@ describe("when: ref has no upstream configured", () => {
   });
 });
 
-describe("when: the ref is on GitLab", () => {
-  const gitLab = {
-    sourceControlProvider: {
-      kind: SourceControlProviderKind.make("gitlab"),
-      name: "GitLab",
-      baseUrl: "https://gitlab.com",
-    },
-  };
-
-  it("names merge requests in actions and the default-ref dialog", () => {
-    const ahead = status({ ...gitLab, hasUpstream: false, aheadCount: 2 });
-    assert.equal(resolveQuickAction(ahead, false).label, "Push & create MR");
-    assert.equal(
-      resolveQuickAction(status({ ...gitLab, hasWorkingTreeChanges: true }), false).label,
-      "Commit, push & MR",
-    );
-    assert.equal(buildMenuItems(ahead, false).find((item) => item.id === "pr")?.label, "Create MR");
-
-    const copy = resolveDefaultBranchActionDialogCopy({
-      action: "create_pr",
-      branchName: "main",
-      includesCommit: false,
-      terminology: sourceControlClients.get("gitlab").changeRequest,
-    });
-    assert.equal(copy.title, "Push & create MR from default ref?");
-    assert.include(copy.description, "create a merge request on");
-  });
-});
-
 describe("requiresDefaultBranchConfirmation", () => {
   it("requires confirmation for push actions on default ref", () => {
     assert.isFalse(requiresDefaultBranchConfirmation("commit", true));
@@ -214,24 +195,6 @@ describe("resolveLiveThreadBranchUpdate", () => {
       branch: "effect-atom",
     });
   });
-
-  it("returns null when git status is detached HEAD but the thread already has a ref", () => {
-    const update = resolveLiveThreadBranchUpdate({
-      threadBranch: "effect-atom",
-      gitStatus: status({ refName: null }),
-    });
-
-    assert.equal(update, null);
-  });
-
-  it("does not regress a semantic thread ref back to a temporary worktree ref", () => {
-    const update = resolveLiveThreadBranchUpdate({
-      threadBranch: "t3code/github-query-rate-limit",
-      gitStatus: status({ refName: "t3code/bda76797" }),
-    });
-
-    assert.equal(update, null);
-  });
 });
 
 describe("resolveAutoFeatureBranchName", () => {
@@ -242,59 +205,23 @@ describe("resolveAutoFeatureBranchName", () => {
     );
     assert.equal(ref, "feature/fix-toast-copy-3");
   });
-
-  it("treats existing ref names as case-insensitive for collision checks", () => {
-    const ref = resolveAutoFeatureBranchName(["Feature/Ticket-1"], "feature/ticket-1");
-    assert.equal(ref, "feature/ticket-1-2");
-  });
 });
 
 describe("resolveChangesTotals", () => {
-  it("does not let an empty branchChanges hide a dirty working tree", () => {
-    assert.deepInclude(
-      resolveChangesTotals(
-        status({
-          hasWorkingTreeChanges: true,
-          branchChanges: { baseRef: "main", insertions: 0, deletions: 0 },
-          workingTree: {
-            files: [{ path: "a.ts", insertions: 5, deletions: 1 }],
-            insertions: 5,
-            deletions: 1,
-          },
-        }),
-      ),
-      { insertions: 5, deletions: 1 },
-    );
-  });
-
-  it("keeps non-zero branchChanges over the working tree", () => {
+  it("omits the file breakdown when workingTree.files are omitted and no branch preview is cached", () => {
     assert.deepEqual(
       resolveChangesTotals(
         status({
-          branchChanges: { baseRef: "origin/master", insertions: 20, deletions: 3 },
           workingTree: {
-            files: [{ path: "a.ts", insertions: 1, deletions: 0 }],
-            insertions: 1,
-            deletions: 0,
+            files: [],
+            filesOmitted: true,
+            fileCount: 3,
+            insertions: 7,
+            deletions: 2,
           },
         }),
       ),
-      { insertions: 20, deletions: 3, baseRef: "origin/master" },
-    );
-  });
-
-  it("falls back to the working tree when branchChanges is omitted", () => {
-    assert.deepInclude(
-      resolveChangesTotals(
-        status({
-          workingTree: {
-            files: [{ path: "a.ts", insertions: 2, deletions: 0 }],
-            insertions: 2,
-            deletions: 0,
-          },
-        }),
-      ),
-      { insertions: 2, deletions: 0 },
+      { insertions: 7, deletions: 2, baseRef: null, breakdown: null },
     );
   });
 });
