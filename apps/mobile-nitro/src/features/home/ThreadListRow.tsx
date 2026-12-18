@@ -70,7 +70,7 @@ import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
+import { beginNewChat, selectNewChatProject, updateNewChat } from "../../state/newChat.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -1314,6 +1314,14 @@ function ThreadListRowView(props: ThreadRowData) {
       case "select":
         context.onStartMultiSelect(thread);
         return;
+      case "new-thread-in-project":
+        if (project === null || project.isScratch || project.archivedAt != null || !canOperate) {
+          return;
+        }
+        beginNewChat();
+        selectNewChatProject(project.environmentId, project.id);
+        selectSplitDetail<DetailRoutes, "NewChat">(navigation, splitRole, "NewChat", undefined);
+        return;
       case "new-thread-on-branch":
         beginNewChat();
         updateNewChat({
@@ -1991,6 +1999,13 @@ function threadRowMenu(input: {
     title: m(msg({ context: "verb, thread action" })`Archive`),
     image: "archivebox",
   };
+  const newThreadProject =
+    context.canOperate &&
+    context.project !== null &&
+    !context.project.isScratch &&
+    context.project.archivedAt == null
+      ? context.project
+      : null;
   const quickTail: RowMenuAction[] = [
     {
       id: "select",
@@ -2002,6 +2017,15 @@ function threadRowMenu(input: {
       title: m(msg({ context: "verb, thread action" })`Rename`),
       image: "square.and.pencil",
     },
+    ...(newThreadProject !== null
+      ? [
+          {
+            id: "new-thread-in-project",
+            title: m(msg`New thread in ${{ project: newThreadProject.title }}`),
+            image: "plus.bubble",
+          },
+        ]
+      : []),
   ];
   const arrangeAction: RowMenuAction = {
     id: "arrange",
