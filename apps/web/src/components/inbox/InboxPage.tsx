@@ -310,8 +310,19 @@ export function InboxPage() {
   } = useInbox();
   const [cursor, setCursor] = useState<{ id: string; index: number } | null>(null);
   const [preview, setPreview] = useState(false);
+  const [groupId, setGroupId] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
-  const items = groups.flatMap(({ items }) => items);
+  const filled = groups.filter(({ items }) => items.length > 0);
+  const shownGroup = filled.find(({ group }) => group.id === groupId);
+  const shown = shownGroup ? [shownGroup] : filled;
+  const groupTabs = [null, ...filled.map(({ group }) => group.id)];
+  const showGroup = (id: string | null) => {
+    setGroupId(id);
+    setCursor(null);
+    setPreview(false);
+    list.current?.scrollTo({ top: 0 });
+  };
+  const items = shown.flatMap(({ items }) => items);
   const index = items.findIndex((item) => item.id === cursor?.id);
   const current = index === -1 ? Math.min(cursor?.index ?? 0, items.length - 1) : index;
   const byId = new Map(items.map((item) => [item.id, item]));
@@ -374,6 +385,22 @@ export function InboxPage() {
     const focused = active
       ? undefined
       : element.closest<HTMLElement>("[data-inbox-row]")?.dataset.inboxRow;
+    if (!active && filled.length > 1 && !event.shiftKey && !event.repeat) {
+      const at = groupTabs.indexOf(shownGroup?.group.id ?? null);
+      const next =
+        key === "]"
+          ? (at + 1) % groupTabs.length
+          : key === "["
+            ? (at + groupTabs.length - 1) % groupTabs.length
+            : /^[1-9]$/.test(key)
+              ? Number(key) - 1
+              : -1;
+      if (next >= 0 && next < groupTabs.length) {
+        showGroup(groupTabs[next]!);
+        event.preventDefault();
+        return;
+      }
+    }
     const row = focused ? items.find((item) => item.id === focused) : selected;
     if (!row) return;
     if (event.shiftKey) {
@@ -531,55 +558,86 @@ export function InboxPage() {
       ) : null}
       <div className="flex min-h-0 flex-1">
         <div
-          ref={list}
           className={cn(
-            "min-h-0 min-w-0 flex-1 overflow-y-auto",
-            active ? "hidden" : target && "hidden @[52rem]/inbox:block @[52rem]/inbox:flex-[2]",
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            active ? "hidden" : target && "hidden @[52rem]/inbox:flex @[52rem]/inbox:flex-[2]",
           )}
         >
-          <WorkspacePageContainer className="min-h-full gap-4">
-            {rateLimited ? (
-              <Alert variant="warning" size="compact" role="status">
-                <ClockIcon />
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            ) : error ? (
-              <div
-                role="alert"
-                className="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
-              >
-                <span className="break-words">{error}</span>
-                <Button variant="outline" size="sm" disabled={!canRefresh} onClick={refresh}>
-                  <T>Retry</T>
-                </Button>
-              </div>
-            ) : null}
-            {items.length === 0 && !error && !loadMore ? (
-              <Empty size="compact">
-                {loading ? (
-                  <Spinner />
-                ) : (
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <InboxIcon />
-                    </EmptyMedia>
-                    <EmptyTitle>
-                      <T>You're all caught up</T>
-                    </EmptyTitle>
-                  </EmptyHeader>
-                )}
-              </Empty>
-            ) : null}
-            {groups.map(({ group, items: entries }) =>
-              entries.length === 0 ? null : (
-                <section key={group.id} className="overflow-hidden rounded-xl border bg-card">
-                  <h2 className="flex items-center gap-2 border-b bg-muted/30 px-3 py-2 text-sm font-medium">
-                    <span className="truncate">{group.name}</span>
-                    <span className="text-xs font-normal text-muted-foreground tabular-nums">
-                      {entries.length}
+          {filled.length > 1 ? (
+            <div
+              role="tablist"
+              aria-label={gt`Inbox groups`}
+              className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2 py-1"
+            >
+              {groupTabs.map((id) => {
+                const section = filled.find(({ group }) => group.id === id);
+                const selectedTab = (shownGroup?.group.id ?? null) === id;
+                return (
+                  <button
+                    key={id ?? ""}
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedTab}
+                    className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground hover:bg-accent aria-selected:bg-accent aria-selected:text-foreground forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-solid forced-colors:aria-selected:-outline-offset-2"
+                    onClick={() => showGroup(id)}
+                  >
+                    <span className="max-w-48 truncate">
+                      {section ? section.group.name : gt`All`}
+                    </span>
+                    <span className="tabular-nums opacity-70">
+                      {section ? section.items.length : count}
                       {loadMore || partial ? "+" : null}
                     </span>
-                  </h2>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          <div ref={list} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+            <WorkspacePageContainer className="min-h-full gap-4">
+              {rateLimited ? (
+                <Alert variant="warning" size="compact" role="status">
+                  <ClockIcon />
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              ) : error ? (
+                <div
+                  role="alert"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
+                >
+                  <span className="break-words">{error}</span>
+                  <Button variant="outline" size="sm" disabled={!canRefresh} onClick={refresh}>
+                    <T>Retry</T>
+                  </Button>
+                </div>
+              ) : null}
+              {items.length === 0 && !error && !loadMore ? (
+                <Empty size="compact">
+                  {loading ? (
+                    <Spinner />
+                  ) : (
+                    <EmptyHeader>
+                      <EmptyMedia variant="icon">
+                        <InboxIcon />
+                      </EmptyMedia>
+                      <EmptyTitle>
+                        <T>You're all caught up</T>
+                      </EmptyTitle>
+                    </EmptyHeader>
+                  )}
+                </Empty>
+              ) : null}
+              {shown.map(({ group, items: entries }) => (
+                <section key={group.id} className="overflow-hidden rounded-xl border bg-card">
+                  {shownGroup ? null : (
+                    <h2 className="flex items-center gap-2 border-b bg-muted/30 px-3 py-2 text-sm font-medium">
+                      <span className="truncate">{group.name}</span>
+                      <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                        {entries.length}
+                        {loadMore || partial ? "+" : null}
+                      </span>
+                    </h2>
+                  )}
                   <ul className="divide-y">
                     {entries.map((item) => (
                       <InboxRow
@@ -599,16 +657,16 @@ export function InboxPage() {
                     ))}
                   </ul>
                 </section>
-              ),
-            )}
-            {loadMore ? (
-              <div className="self-center">
-                <Button variant="outline" size="sm" onClick={loadMore} disabled={loading}>
-                  <T>Load more</T>
-                </Button>
-              </div>
-            ) : null}
-          </WorkspacePageContainer>
+              ))}
+              {loadMore ? (
+                <div className="self-center">
+                  <Button variant="outline" size="sm" onClick={loadMore} disabled={loading}>
+                    <T>Load more</T>
+                  </Button>
+                </div>
+              ) : null}
+            </WorkspacePageContainer>
+          </div>
         </div>
         {target && selected ? (
           <aside className="flex min-h-0 min-w-0 flex-[3] flex-col overflow-hidden @[52rem]/inbox:border-s">
@@ -725,6 +783,13 @@ export function InboxPage() {
             <span className="flex items-center gap-1">
               <Kbd>C</Kbd>
               <T>Code</T>
+            </span>
+          ) : null}
+          {filled.length > 1 ? (
+            <span className="flex items-center gap-1">
+              <Kbd>[</Kbd>
+              <Kbd>]</Kbd>
+              <T>Group</T>
             </span>
           ) : null}
           <span className="flex items-center gap-1">
