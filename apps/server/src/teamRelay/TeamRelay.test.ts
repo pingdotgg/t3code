@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as HttpClient from "effect/http/HttpClient";
@@ -452,9 +454,12 @@ describe("TeamRelay", () => {
       fakeRelay([], () => ({ status: 403, body: { error: "unknown key" } })),
       Layer.empty,
       Layer.mock(KevBinding.KevBinding)({
-        invalidate: Effect.sync(
-          () => void events.push(secrets.has(TEAM_RELAY_KEY_SECRET) ? "with key" : "without key"),
-        ),
+        replaceKey: (remove) => {
+          const seen = Effect.sync(
+            () => void events.push(secrets.has(TEAM_RELAY_KEY_SECRET) ? "with key" : "without key"),
+          );
+          return seen.pipe(Effect.andThen(remove), Effect.andThen(seen), Effect.as(true));
+        },
         status: Effect.succeed({ state: "not-bound", expiresAt: null, lastFailure: null }),
       }),
     );
@@ -462,8 +467,8 @@ describe("TeamRelay", () => {
       const relay = yield* TeamRelay.TeamRelay;
       yield* relay.status;
       yield* relay.rotateKey;
-      // Told before the removal, so Work never serves on a binding for a key that is gone; and
-      // again after, so a read that ran across the removal is void.
+      // The key goes as a write of the binding, so Work never serves on a binding for a key that
+      // is gone, and no read runs across the removal.
       expect(events).toEqual(["with key", "without key"]);
     }).pipe(Effect.provide(layer));
   });
@@ -1399,6 +1404,45 @@ describe("TeamRelay", () => {
           const ok = yield* connectWith(() => ({ status: 200, body: { result: ATTESTATION } }));
           expect(ok.result).toMatchObject({ _tag: "Success", success: { connected: true } });
         }),
+      );
+
+      it.effect(
+        "an automatic renewal stalled on its read gives up in its bound, so Connect goes on",
+        () =>
+          Effect.gen(function* () {
+            const asked = yield* Deferred.make<void>();
+            const { layer } = layerFor(
+              { teamRelayUrl: RELAY, teamRelayTruSphereUrl: TRUSPHERE },
+              attesting([]),
+              loopback,
+              Layer.mock(KevBinding.KevBinding)({
+                needsRelayBind: Deferred.succeed(asked, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                ),
+                bindRelay: (attest) =>
+                  attest(TRUSPHERE).pipe(
+                    Effect.as<KevBinding.KevBindOutcome>({ _tag: "bound", expiresAt: 1 }),
+                    Effect.catch((failure) =>
+                      Effect.succeed<KevBinding.KevBindOutcome>({ _tag: "failed", failure }),
+                    ),
+                  ),
+                status: Effect.succeed({ state: "not-bound", expiresAt: null, lastFailure: null }),
+              }),
+            );
+            yield* Effect.gen(function* () {
+              const relay = yield* TeamRelay.TeamRelay;
+              yield* Effect.forkChild(relay.renewTruSphereRelayTrust);
+              yield* Deferred.await(asked);
+              const connecting = yield* Effect.forkChild(relay.connectTruSphere);
+              yield* TestClock.adjust("45 seconds");
+              const connected = yield* TestClock.withLive(
+                Effect.timeoutOption(Fiber.join(connecting), "10 seconds"),
+              );
+              expect(connected, "Connect waited behind the stalled renewal").toEqual(
+                Option.some({ connected: true }),
+              );
+            }).pipe(Effect.provide(layer));
+          }),
       );
 
       it.effect("names a TruSphere-only sign-in apart from a relay sign-in", () => {

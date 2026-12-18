@@ -99,8 +99,8 @@ server's and the web app's full privileges, so its integrity is the whole defenc
     decision itself: the feed token, and a token asked for again on a 401, are signed only as the
     account the check read, so an answer for anyone bound meanwhile is "unbound", never a grant.
   - **The binding's generation.** Every write or removal of the binding (a bind, a renewal, a dead
-    renewal, `forget`) runs under one lock in `KevBinding` and moves a generation on, as does a
-    change of TruSphere's URL or a new relay key (`invalidate`, before and after the old key goes); `KevBinding.snapshot` reads the account with its generation, and
+    renewal, `forget`, and the relay key's removal through `replaceKey`) runs under one lock in
+    `KevBinding` and moves a generation on, as does a change of TruSphere's URL; `KevBinding.snapshot` reads the account with its generation, and
     fails rather than answer while a write runs across the read. A check grants only if the
     generation after TruSphere answered is the one it read first, and no write was told of in
     between: a binding written meanwhile voids the answer even if it names the same account again,
@@ -110,10 +110,14 @@ server's and the web app's full privileges, so its integrity is the whole defenc
     at; a binding that can't be read is never judged due). A dead code, on a renewal or on an
     ordinary request, removes the binding only while the refused token is still the one stored:
     one shared removal (`drop`) checks it as part of its write, and does nothing when the token
-    known at the current generation is another. A write runs on its own fiber: it waits at most
+    known at the current generation is another; a check that can't read the token fails rather than
+    count as written. A refused token is remembered in memory for the process and never signed with
+    or counted as an account again, whatever the disk holds. A write runs on its own fiber: it waits at most
     `WRITE_WAIT` for the lock, then holds it, and keeps the binding unreadable, until the store's
     own calls settle, even when its caller is cut short. The caller waits at most `WRITE_WAIT` in
-    all; a renewal whose write has not settled by then signs nothing.
+    all; a renewal whose write has not settled by then signs nothing, and listeners hear "unknown",
+    for the same account too, even when the caller is gone. TeamRelay's relay-trust bind is bounded
+    the same way: it waits at most a minute for the one before it and takes at most 45 s itself.
   - **Writes are told first.** Every path that may change, shorten or void the binding tells
     listeners (`onAccountChange`) before it takes the lock or calls the store: "unknown", or for
     the same account a binding that runs out sooner, its expiry. A write that stalls, or waits on

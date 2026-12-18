@@ -95,7 +95,7 @@ const harness = (world: World, truSphereUrl: string) =>
             needsRelayBind: Effect.succeedNone,
             status: Effect.succeed({ state: "bound", expiresAt: 0, lastFailure: null }),
             forget: () => Effect.void,
-            invalidate: Effect.void,
+            replaceKey: (remove) => remove.pipe(Effect.as(true)),
             account: Effect.succeedNone,
             snapshot: Effect.succeed({ account: Option.none(), generation: 0, expiresAt: null }),
             onAccountChange: () => Effect.void,

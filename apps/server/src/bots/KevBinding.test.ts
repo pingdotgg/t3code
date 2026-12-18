@@ -29,6 +29,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import { TEAM_RELAY_KEY_SECRET } from "../teamRelay/nip98.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import * as KevBinding from "./KevBinding.ts";
 
 const BASE = "https://remote.example.test";
@@ -113,12 +114,21 @@ const harness = (
             return wrapSecrets(yield* ServerSecretStore.ServerSecretStore);
           }),
         ).pipe(Layer.provide(realSecretStore));
-  const settings = ServerSettingsService.layerTest({ teamRelayTruSphereUrl: BASE });
-  return SignedHttpClient.layer.pipe(
-    Layer.provide(KevBinding.layerSignedHttpCredential),
-    Layer.provideMerge(KevBinding.layer),
+  const settings = ServerSettingsService.layerTest({
+    teamRelayTruSphereUrl: BASE,
+    teamRelayUrl: "wss://relay.example.test/",
+  });
+  // The real TeamRelay over the same store, settings and binding, for its key rotation and renewal.
+  return TeamRelay.layer.pipe(
     Layer.provide(http),
-    Layer.provideMerge(Layer.mergeAll(settings, secretStore)),
+    Layer.provideMerge(
+      SignedHttpClient.layer.pipe(
+        Layer.provide(KevBinding.layerSignedHttpCredential),
+        Layer.provideMerge(KevBinding.layer),
+        Layer.provide(http),
+        Layer.provideMerge(Layer.mergeAll(settings, secretStore)),
+      ),
+    ),
   );
 };
 
@@ -1034,11 +1044,15 @@ it.effect("no automatic relay bind while the binding cannot be read", () =>
 
 /** `WRITE_WAIT`, the bound on every wait a binding write makes. */
 const WRITE_WAIT_MILLIS = 5_000;
+/** TeamRelay's bounds on one relay-trust bind, and on waiting for the one before it. */
+const RELAY_TRUST_WAIT_MILLIS = 45_000;
+const RELAY_TRUST_LOCK_WAIT_MILLIS = 60_000;
+const BOUNDS = new Set([WRITE_WAIT_MILLIS, RELAY_TRUST_WAIT_MILLIS, RELAY_TRUST_LOCK_WAIT_MILLIS]);
 
 /**
- * Runs `effect` with a clock that reports each `WRITE_WAIT` as it begins. `bounded(run)` forks
- * `run`, passes each such wait at its deadline until it ends, and gives its exit with how much clock
- * time it took; None when it has not ended after 10 s of real time.
+ * Runs `effect` with a clock that reports each bounded wait (`BOUNDS`) as it begins. `bounded(run)`
+ * forks `run`, passes each such wait at its deadline until it ends, and gives its exit with how much
+ * clock time it took; None when it has not ended after 10 s of real time.
  */
 const withWriteWaits = <A, E, R>(
   effect: (
@@ -1054,8 +1068,11 @@ const withWriteWaits = <A, E, R>(
       ...testClock,
       sleep: (duration) =>
         Effect.suspend(() =>
-          Duration.toMillis(duration) === WRITE_WAIT_MILLIS
-            ? Queue.offer(deadlines, testClock.currentTimeMillisUnsafe() + WRITE_WAIT_MILLIS)
+          BOUNDS.has(Duration.toMillis(duration))
+            ? Queue.offer(
+                deadlines,
+                testClock.currentTimeMillisUnsafe() + Duration.toMillis(duration),
+              )
             : Effect.void,
         ).pipe(Effect.andThen(testClock.sleep(duration))),
     };
@@ -1065,17 +1082,25 @@ const withWriteWaits = <A, E, R>(
         yield* Queue.clear(deadlines);
         const start = testClock.currentTimeMillisUnsafe();
         const fiber = yield* Effect.forkChild(run);
+        // The soonest first: one step past a later deadline would also pass those before it.
+        const pending: Array<number> = [];
         while (true) {
-          const next = yield* Effect.raceFirst(
-            Queue.take(deadlines).pipe(Effect.asSome),
-            Fiber.await(fiber).pipe(Effect.as(Option.none<number>())),
-          );
-          if (Option.isNone(next)) {
-            const took = testClock.currentTimeMillisUnsafe() - start;
-            return { took, exit: yield* Fiber.await(fiber) };
+          if (pending.length === 0) {
+            const next = yield* Effect.raceFirst(
+              Queue.take(deadlines).pipe(Effect.asSome),
+              Fiber.await(fiber).pipe(Effect.as(Option.none<number>())),
+            );
+            if (Option.isNone(next)) {
+              const took = testClock.currentTimeMillisUnsafe() - start;
+              return { took, exit: yield* Fiber.await(fiber) };
+            }
+            pending.push(next.value);
           }
-          if (next.value > testClock.currentTimeMillisUnsafe())
-            yield* testClock.setTime(next.value);
+          pending.push(...(yield* Queue.clear(deadlines)));
+          pending.sort((left, right) => right - left);
+          const soonest = pending.pop() ?? 0;
+          if (soonest > testClock.currentTimeMillisUnsafe()) yield* testClock.setTime(soonest);
+          if (fiber.pollUnsafe() !== undefined) pending.length = 0;
         }
       }).pipe(Effect.asSome, (driven) =>
         Effect.raceFirst(
@@ -1093,28 +1118,71 @@ interface Told {
   readonly expiresAt: number | null;
 }
 
-/** A store whose binding reads and writes, while `stall` holds, never return. */
+/** The secret store in memory: every call settles at once, so a driven clock never outruns one. */
+const inMemory = (
+  real: ServerSecretStore.ServerSecretStore["Service"],
+): ServerSecretStore.ServerSecretStore["Service"] => {
+  const saved = new Map<string, Uint8Array>();
+  return {
+    ...real,
+    get: (name) => Effect.sync(() => Option.fromNullishOr(saved.get(name))),
+    set: (name, value) => Effect.sync(() => void saved.set(name, value)),
+    remove: (name) => Effect.sync(() => void saved.delete(name)),
+    getOrCreateRandom: (name, bytes) =>
+      Effect.sync(() => {
+        const existing = saved.get(name) ?? sha256(new TextEncoder().encode(`${name}:${bytes}`));
+        saved.set(name, existing);
+        return existing;
+      }),
+  };
+};
+
+/**
+ * A store whose binding reads and writes, and the relay key's removal, never return while `stall`
+ * holds. With `failRead`, the next binding read fails once, as a disk that errs for a moment.
+ */
 const stallingStore = (state: {
   stall: boolean;
   atStall: ReadonlyArray<Told> | null;
   readonly told: ReadonlyArray<Told>;
+  failRead?: boolean;
+  /** "key": only the relay key's removal stalls. */
+  only?: "key";
+  readonly stalled?: Deferred.Deferred<void>;
 }) => ({
   secrets: (
     real: ServerSecretStore.ServerSecretStore["Service"],
   ): ServerSecretStore.ServerSecretStore["Service"] => {
-    const gated = <A, E>(name: string, call: Effect.Effect<A, E>) =>
+    const gated = <A, E>(stalls: boolean, call: Effect.Effect<A, E>) =>
       Effect.suspend(() =>
-        state.stall && name === BINDING_SECRET
+        state.stall && stalls
           ? Effect.sync(() => void (state.atStall ??= [...state.told])).pipe(
+              Effect.andThen(
+                state.stalled === undefined
+                  ? Effect.void
+                  : Deferred.succeed(state.stalled, undefined),
+              ),
               Effect.andThen(Effect.never),
             )
           : call,
       );
+    const binding = (name: string) => name === BINDING_SECRET && state.only !== "key";
     return {
       ...real,
-      get: (name) => gated(name, real.get(name)),
-      set: (name, value) => gated(name, real.set(name, value)),
-      remove: (name) => gated(name, real.remove(name)),
+      get: (name) =>
+        Effect.suspend(() => {
+          if (state.failRead !== true || name !== BINDING_SECRET)
+            return gated(binding(name), real.get(name));
+          state.failRead = false;
+          return Effect.fail(
+            new ServerSecretStore.SecretStoreReadError({
+              resource: `secret ${name}`,
+              cause: new Error("the disk erred for a moment"),
+            }),
+          );
+        }),
+      set: (name, value) => gated(binding(name), real.set(name, value)),
+      remove: (name) => gated(binding(name) || name === TEAM_RELAY_KEY_SECRET, real.remove(name)),
     };
   },
 });
@@ -1375,25 +1443,172 @@ it.effect("a refusal of the current token is told at once and outlives its calle
   }),
 );
 
+// ── Review round 3: key rotation as a write, refused tokens, deadlines ───────────────────────────
+
+it.effect("a key rotation cut short keeps the binding unreadable until the old key is gone", () =>
+  Effect.gen(function* () {
+    let stallKey = false;
+    const removing = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const landed = yield* Deferred.make<void>();
+    yield* withWriteWaits((bounded) =>
+      Effect.gen(function* () {
+        const binding = yield* KevBinding.KevBinding;
+        const relay = yield* TeamRelay.TeamRelay;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+        yield* binding.bind(idToken("person-a"));
+        const told: Array<KevBinding.AccountChange> = [];
+        yield* binding.onAccountChange((change) =>
+          Effect.sync(() => void told.push(change)).pipe(
+            Effect.andThen(
+              Effect.suspend(() =>
+                told.length === 1 ? Effect.void : Deferred.succeed(landed, undefined),
+              ),
+            ),
+          ),
+        );
+        // Node's removal of the old key is pending when the rotation's caller gives up.
+        stallKey = true;
+        const rotating = yield* Effect.forkChild(relay.rotateKey);
+        yield* Deferred.await(removing);
+        yield* Fiber.interrupt(rotating);
+        const reading = yield* bounded(binding.snapshot);
+        assert.isTrue(
+          Exit.isFailure(Option.getOrThrow(reading).exit),
+          "read the binding while the old key's removal was pending",
+        );
+        assert.deepStrictEqual(told, ["unknown"]);
+        // The removal lands: told again, as it settles.
+        yield* Deferred.succeed(release, undefined);
+        const settled = yield* TestClock.withLive(
+          Effect.timeoutOption(Deferred.await(landed), "10 seconds"),
+        );
+        assert.isTrue(Option.isSome(settled), "the removal landed untold");
+        assert.deepStrictEqual(told, ["unknown", "unknown"]);
+        assert.isTrue(Option.isNone(yield* binding.account));
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(release, undefined)),
+        Effect.scoped,
+        Effect.provide(
+          harness([], numbered(), boundByRelay, {
+            secrets: (real) => ({
+              ...real,
+              remove: (name) =>
+                Effect.suspend(() =>
+                  stallKey && name === TEAM_RELAY_KEY_SECRET
+                    ? Deferred.succeed(removing, undefined).pipe(
+                        Effect.andThen(Deferred.await(release)),
+                        Effect.andThen(real.remove(name)),
+                      )
+                    : real.remove(name),
+                ),
+            }),
+          }),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("a dead renewal whose token check fails once signs nothing with the refused token", () =>
+  Effect.gen(function* () {
+    let reply: () => Response = numbered();
+    const state = { stall: false, atStall: null, told: [], failRead: false };
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      yield* binding.bind(idToken("person-a"));
+      yield* TestClock.adjust("28 days");
+      reply = revoked;
+      const sign = binding.authorize({ endpoint: `${BASE}/x`, body: new Uint8Array(), bot: "b" });
+      // TruSphere calls the renewed token revoked; the check of the stored token then errs once.
+      const first = yield* sign;
+      const again = yield* sign;
+      assert.isTrue(
+        Option.isNone(first) && Option.isNone(again),
+        "signed with the token TruSphere refused",
+      );
+      assert.isTrue(Option.isNone(yield* binding.account));
+    }).pipe(
+      Effect.provide(
+        harness([], () => reply(), boundByRelay, {
+          ...stallingStore(state),
+          beforeBindReply: (request) =>
+            Effect.sync(() => {
+              if (request.headers["x-kev-binding"] !== undefined) state.failRead = true;
+            }),
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("a same-account write that passes its deadline is told as unknown", () =>
+  Effect.gen(function* () {
+    const state = { stall: false, atStall: null as ReadonlyArray<Told> | null, told: [] as Told[] };
+    yield* withWriteWaits((bounded) =>
+      Effect.gen(function* () {
+        const binding = yield* KevBinding.KevBinding;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+        yield* binding.bind(idToken("person-a"));
+        // The same person binds again a second later, so the new binding runs out later.
+        yield* TestClock.adjust("1 second");
+        yield* binding.onAccountChange((change, expiresAt) =>
+          Effect.sync(() => void state.told.push({ change, expiresAt })),
+        );
+        state.stall = true;
+        const rebinding = yield* bounded(binding.bind(idToken("person-a")));
+        const { took, exit } = Option.getOrThrow(rebinding);
+        assert.isAtMost(took, WRITE_WAIT_MILLIS);
+        assert.isTrue(Exit.isSuccess(exit) && exit.value._tag === "failed");
+        assert.deepStrictEqual(state.atStall, []);
+        assert.deepStrictEqual(
+          state.told.map(({ change }) => change),
+          ["unknown"],
+          "the write passed its deadline untold",
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(harness([], numbered(), boundByRelay, stallingStore(state))),
+      ),
+    );
+  }),
+);
+
 interface Context {
   readonly binding: KevBinding.KevBinding["Service"];
   readonly settings: ServerSettingsService.ServerSettingsService["Service"];
+  readonly relay: TeamRelay.TeamRelay["Service"];
   /** The headers of the last request `setup` signed. */
   signed: Readonly<Record<string, string>>;
   /** The generation `needsRelayBind` judged a relay bind due at. */
   due: number;
   reply: () => Response;
+  /** Done when the store first hangs. */
+  readonly stalled: Deferred.Deferred<void>;
 }
 
+const signOnce = ({ binding }: Context) =>
+  binding.authorize({ endpoint: `${BASE}/x`, body: new Uint8Array(), bot: "b" });
+
 /**
- * Every way the binding is changed, shortened or made void. Each starts from `setup`; the store's
- * binding calls hang from the start of `act`, or from the renewal's request (`renewal`).
+ * Every way the binding is changed, shortened or made void, from `setup`. The store's binding calls
+ * and key removal hang from `act` or the renewal's request (`renewal`), or only the key removal
+ * (`only`); `failRead` fails the renewal's next read once. `bound` limits the caller.
  */
 const ENTRY_POINTS: ReadonlyArray<{
   readonly name: string;
   readonly setup: (context: Context) => Effect.Effect<void>;
   readonly stallAt?: "renewal";
+  readonly failRead?: boolean;
+  readonly only?: "key";
   readonly act: (context: Context) => Effect.Effect<unknown, ServerSettingsError>;
+  readonly bound?: number;
+  readonly told?: string;
+  readonly check?: { readonly expect: string; readonly of: (result: unknown) => string };
 }> = [
   {
     name: "Connect as another person",
@@ -1409,6 +1624,14 @@ const ENTRY_POINTS: ReadonlyArray<{
           Effect.andThen(Effect.sync(() => void (context.reply = expiringIn(60, "binding-short")))),
         ),
     act: ({ binding }) => binding.bind(idToken("person-a")),
+    told: "a sooner expiry",
+  },
+  {
+    name: "Connect as the same person, running out later",
+    setup: ({ binding }) =>
+      binding.bind(idToken("person-a")).pipe(Effect.andThen(TestClock.adjust("1 second"))),
+    act: ({ binding }) => binding.bind(idToken("person-a")),
+    told: "nothing",
   },
   {
     name: "relay trust from a click",
@@ -1424,6 +1647,17 @@ const ENTRY_POINTS: ReadonlyArray<{
     act: ({ binding, due }) => binding.bindRelay(() => Effect.succeed(ATTESTATION), due),
   },
   {
+    name: "automatic relay renewal stalled on its read, then Connect",
+    setup: () => Effect.void,
+    act: ({ relay, stalled }) =>
+      Effect.forkChild(relay.renewTruSphereRelayTrust).pipe(
+        Effect.andThen(Deferred.await(stalled)),
+        Effect.andThen(Effect.exit(relay.connectTruSphere)),
+      ),
+    bound: RELAY_TRUST_LOCK_WAIT_MILLIS + WRITE_WAIT_MILLIS,
+    told: "nothing",
+  },
+  {
     name: "Google renewal running out sooner",
     setup: (context) =>
       context.binding
@@ -1433,8 +1667,8 @@ const ENTRY_POINTS: ReadonlyArray<{
           Effect.andThen(Effect.sync(() => void (context.reply = expiringIn(60, "binding-short")))),
         ),
     stallAt: "renewal",
-    act: ({ binding }) =>
-      binding.authorize({ endpoint: `${BASE}/x`, body: new Uint8Array(), bot: "b" }),
+    act: signOnce,
+    told: "a sooner expiry",
   },
   {
     name: "dead Google renewal",
@@ -1446,8 +1680,26 @@ const ENTRY_POINTS: ReadonlyArray<{
           Effect.andThen(Effect.sync(() => void (context.reply = revoked))),
         ),
     stallAt: "renewal",
-    act: ({ binding }) =>
-      binding.authorize({ endpoint: `${BASE}/x`, body: new Uint8Array(), bot: "b" }),
+    act: signOnce,
+  },
+  {
+    name: "dead Google renewal, its token check failing once",
+    setup: (context) =>
+      context.binding
+        .bind(idToken("person-a"))
+        .pipe(
+          Effect.andThen(TestClock.adjust("28 days")),
+          Effect.andThen(Effect.sync(() => void (context.reply = revoked))),
+        ),
+    failRead: true,
+    act: (context) => Effect.all([signOnce(context), signOnce(context)]),
+    check: {
+      expect: "signs nothing",
+      of: (result) =>
+        (result as ReadonlyArray<Option.Option<unknown>>).every(Option.isNone)
+          ? "signs nothing"
+          : "signed with the refused token",
+    },
   },
   {
     name: "forget",
@@ -1458,9 +1710,7 @@ const ENTRY_POINTS: ReadonlyArray<{
     name: "refusal of the current token",
     setup: (context) =>
       context.binding.bind(idToken("person-a")).pipe(
-        Effect.andThen(
-          context.binding.authorize({ endpoint: `${BASE}/x`, body: new Uint8Array(), bot: "b" }),
-        ),
+        Effect.andThen(signOnce(context)),
         Effect.map((headers) => void (context.signed = Option.getOrThrow(headers))),
       ),
     act: ({ binding, signed }) => binding.forget(signed),
@@ -1474,84 +1724,114 @@ const ENTRY_POINTS: ReadonlyArray<{
   {
     name: "relay key rotation",
     setup: ({ binding }) => Effect.asVoid(binding.bind(idToken("person-a"))),
-    act: ({ binding }) => binding.invalidate,
+    act: ({ relay }) => Effect.exit(relay.rotateKey),
+  },
+  {
+    name: "relay key rotation, its caller cancelled while the removal is pending",
+    setup: ({ binding }) => Effect.asVoid(binding.bind(idToken("person-a"))),
+    act: ({ relay, binding, stalled }) =>
+      Effect.forkChild(relay.rotateKey).pipe(
+        Effect.tap(() => Deferred.await(stalled)),
+        Effect.flatMap(Fiber.interrupt),
+        Effect.andThen(Effect.exit(binding.snapshot)),
+      ),
+    only: "key",
+    bound: 3 * WRITE_WAIT_MILLIS,
+    check: {
+      expect: "unreadable",
+      of: (result) =>
+        Exit.isExit(result) && Exit.isFailure(result) ? "unreadable" : "read the old key's binding",
+    },
   },
 ];
 
 it.effect("every change of the binding is told before it can block, and returns in its bound", () =>
   Effect.gen(function* () {
-    const walked: Array<{ readonly name: string; readonly told: string; readonly took: string }> =
-      [];
+    const walked: Array<Record<string, string>> = [];
     for (const entry of ENTRY_POINTS) {
       const state = {
         stall: false,
         atStall: null as ReadonlyArray<Told> | null,
         told: [] as Told[],
+        failRead: false,
+        ...(entry.only === undefined ? {} : { only: entry.only }),
+        stalled: yield* Deferred.make<void>(),
       };
-      const context = { reply: numbered() } as Context;
+      const context = { reply: numbered(), stalled: state.stalled } as Context;
       const heard = yield* Deferred.make<void>();
       const result = yield* withWriteWaits((bounded) =>
         Effect.gen(function* () {
           const binding = yield* KevBinding.KevBinding;
           const settings = yield* ServerSettingsService.ServerSettingsService;
+          const relay = yield* TeamRelay.TeamRelay;
           const secrets = yield* ServerSecretStore.ServerSecretStore;
           yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
-          Object.assign(context, { binding, settings });
+          Object.assign(context, { binding, settings, relay });
           yield* entry.setup(context);
           yield* binding.onAccountChange((change, expiresAt) =>
             Effect.sync(() => void state.told.push({ change, expiresAt })).pipe(
               Effect.andThen(Deferred.succeed(heard, undefined)),
             ),
           );
-          if (entry.stallAt === undefined) state.stall = true;
+          if (entry.stallAt === undefined && entry.failRead !== true) state.stall = true;
           const ran = yield* bounded(
             Effect.suspend(() => entry.act(context)).pipe(
               // The URL change is told by the settings watch, on its own fiber.
-              Effect.andThen(Deferred.await(heard)),
+              Effect.tap(() => Deferred.await(heard)),
             ),
           );
-          return { ran, first: state.atStall ?? state.told };
+          return { ran, first: state.atStall ?? state.told, last: state.told.at(-1) };
         }).pipe(
           Effect.scoped,
           Effect.provide(
             harness([], () => context.reply(), boundByRelay, {
-              ...stallingStore(state),
+              secrets: (real) => stallingStore(state).secrets(inMemory(real)),
               beforeBindReply: (request) =>
                 Effect.sync(() => {
-                  if (entry.stallAt === "renewal" && request.headers["x-kev-binding"] !== undefined)
-                    state.stall = true;
+                  if (request.headers["x-kev-binding"] === undefined) return;
+                  if (entry.stallAt === "renewal") state.stall = true;
+                  if (entry.failRead === true) state.failRead = true;
                 }),
             }),
           ),
         ),
       );
-      const first = result.first[0];
+      const words = (told: Told | undefined) =>
+        told === undefined
+          ? "nothing"
+          : told.change === "unknown"
+            ? "unknown"
+            : told.expiresAt === null
+              ? "an account"
+              : "a sooner expiry";
+      const bound = entry.bound ?? WRITE_WAIT_MILLIS;
+      const check = entry.check;
       walked.push({
         name: entry.name,
-        told:
-          first === undefined
-            ? "nothing"
-            : first.change === "unknown"
-              ? "unknown"
-              : first.expiresAt === null
-                ? "an account"
-                : "a sooner expiry",
+        told: words(result.first[0]),
+        byReturn: words(result.last),
         took: Option.match(result.ran, {
           onNone: () => "never returned",
-          onSome: ({ took }) => (took <= WRITE_WAIT_MILLIS ? "within 5 s" : `${took} ms`),
+          onSome: ({ took }) => (took <= bound ? "within its bound" : `${took} ms`),
         }),
+        ...(check === undefined
+          ? {}
+          : {
+              shows: Option.match(result.ran, {
+                onNone: () => "nothing",
+                onSome: ({ exit }) => (Exit.isSuccess(exit) ? check.of(exit.value) : "a failure"),
+              }),
+            }),
       });
     }
-    const sooner = new Set([
-      "Connect as the same person, running out sooner",
-      "Google renewal running out sooner",
-    ]);
     assert.deepStrictEqual(
       walked,
-      ENTRY_POINTS.map(({ name }) => ({
+      ENTRY_POINTS.map(({ name, told, check }) => ({
         name,
-        told: sooner.has(name) ? "a sooner expiry" : "unknown",
-        took: "within 5 s",
+        told: told ?? "unknown",
+        byReturn: "unknown",
+        took: "within its bound",
+        ...(check === undefined ? {} : { shows: check.expect }),
       })),
     );
   }),
