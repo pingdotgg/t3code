@@ -98,8 +98,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v10.txt", "Price: $5\n5678\n1234");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v14.txt");
-        expect(NodeFS.readFileSync(path + "-v14.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v15.txt");
+        expect(NodeFS.readFileSync(path + "-v15.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v10.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -913,6 +913,7 @@ describe("DocumentText", () => {
               '<msub><mrow><mi mathvariant="normal">log</mi><mo>&#8289;</mo></mrow><mn>2</mn></msub><mi>n</mi><mo>+</mo>' +
               '<msup><mrow><mi mathvariant="normal">sin</mi><mo>&#8289;</mo></mrow><mn>2</mn></msup><mi>x</mi></math>.</p>' +
               '<p>Terms: <math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>x</mi><msup><mi>i</mi><mn>2</mn></msup></msub></math>.</p>' +
+              '<p>Isotope: <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mrow><mi mathvariant="normal">C</mi></mrow><mprescripts/><mn>6</mn><mn>14</mn></mmultiscripts></math>, sum <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mo>∑</mo><mprescripts/><mi>b</mi><mi>a</mi></mmultiscripts></math>, tensor <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mi>R</mi><mi>i</mi><none/><none/><mi>j</mi></mmultiscripts></math>.</p>' +
               "</body></html>",
             "OEBPS/a.xhtml":
               '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p>' +
@@ -946,6 +947,7 @@ describe("DocumentText", () => {
             "Series: ∑_(i=1)^234 i+∏_k x→+∫¯.",
             "Functions: log\u2061_2 n+sin\u2061^2 x.",
             "Terms: x_i^2+x_(i^2).",
+            "Isotope: {}_6^14 C, sum {}_b^a ∑, tensor R_i^j.",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
             '"1; 2"\t"[empty]"; 1\t23; 4\t[empty]',
@@ -1059,6 +1061,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v11.txt", "Series: ∑i=1234i+∏kx→.");
             NodeFS.writeFileSync(path + "-v12.txt", "Functions: (log\u2061)_2 n+(sin\u2061)^2 x.");
             NodeFS.writeFileSync(path + "-v13.txt", "Stock: 121; Remaining: 452.");
+            NodeFS.writeFileSync(path + "-v14.txt", "Isotope: 6 14 C.");
           }
           const sidecar =
             item.ext === "odt"
@@ -1068,7 +1071,7 @@ describe("DocumentText", () => {
                 : item.ext === "pptx"
                   ? path + "-v21.txt"
                   : item.ext === "epub"
-                    ? path + "-v14.txt"
+                    ? path + "-v15.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
