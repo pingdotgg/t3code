@@ -52,7 +52,7 @@ const harness = (world: World) =>
                 return Option.some({ authorization: "signed", "x-credential": "token" });
               }),
             isDeadCredentialCode: (code) => code === "CREDENTIAL_REVOKED",
-            forget: Effect.sync(() => void world.forgotten++),
+            forget: () => Effect.sync(() => void world.forgotten++),
           }),
         ),
         Layer.succeed(

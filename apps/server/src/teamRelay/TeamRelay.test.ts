@@ -1192,7 +1192,7 @@ describe("TeamRelay", () => {
       const trustBinding = (state: Trust) =>
         Layer.mock(KevBinding.KevBinding)({
           bind: () => Effect.succeed(KEV_OFF),
-          needsRelayBind: Effect.sync(() => state.needs),
+          needsRelayBind: Effect.sync(() => (state.needs ? Option.some(0) : Option.none())),
           bindRelay: (attest) =>
             attest(TRUSPHERE).pipe(
               Effect.map((attestation): KevBinding.KevBindOutcome => {

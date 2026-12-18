@@ -767,7 +767,13 @@ const make = Effect.gen(function* () {
       const binding = kevBinding.value;
       const url = yield* relayUrl;
       if (url === null) return null;
-      if (!options.force && !(yield* binding.needsRelayBind)) return null;
+      // An automatic bind is stored only while the binding is still the one judged here.
+      let onlyIf: number | undefined;
+      if (!options.force) {
+        const due = yield* binding.needsRelayBind;
+        if (Option.isNone(due)) return null;
+        onlyIf = due.value;
+      }
       const now = yield* Clock.currentTimeMillis;
       if (
         !options.ignoreBackoff &&
@@ -775,16 +781,18 @@ const make = Effect.gen(function* () {
         now - relayTrustFailedAt < RELAY_TRUST_BACKOFF_MILLIS
       )
         return null;
-      const outcome = yield* binding.bindRelay((audience) =>
-        call(url, "teamrelay.attest", [audience]).pipe(
-          Effect.mapError((error) =>
-            isTeamRelayError(error)
-              ? attestFailure(error)
-              : { reason: "failed" as const, step: "relay" as const },
+      const outcome = yield* binding.bindRelay(
+        (audience) =>
+          call(url, "teamrelay.attest", [audience]).pipe(
+            Effect.mapError((error) =>
+              isTeamRelayError(error)
+                ? attestFailure(error)
+                : { reason: "failed" as const, step: "relay" as const },
+            ),
           ),
-        ),
+        onlyIf,
       );
-      relayTrustFailedAt = outcome._tag === "bound" ? null : yield* Clock.currentTimeMillis;
+      relayTrustFailedAt = outcome._tag === "failed" ? yield* Clock.currentTimeMillis : null;
       return outcome;
     },
     (effect) => relayTrustLock.withPermits(1)(effect),
@@ -803,7 +811,7 @@ const make = Effect.gen(function* () {
   const connectWithRelayTrust = Effect.gen(function* () {
     const outcome = yield* relayTrust({ force: true, ignoreBackoff: true });
     if (outcome === null) return { connected: false };
-    if (outcome._tag === "bound") return { connected: true };
+    if (outcome._tag !== "failed") return { connected: true };
     const { failure } = outcome;
     const fallback =
       (failure.step === "relay" && failure.reason === "refused") ||
@@ -839,7 +847,7 @@ const make = Effect.gen(function* () {
         detail: "This server can't connect to TruSphere.",
       });
     const outcome = yield* kevBinding.value.bind(idToken);
-    if (outcome._tag === "bound") return;
+    if (outcome._tag !== "failed") return;
     const { failure } = outcome;
     return yield* new TeamRelayError({
       reason: failure.reason === "unreachable" ? "unreachable" : "refused",

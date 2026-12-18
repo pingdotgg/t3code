@@ -1016,7 +1016,7 @@ const fakeCredential = Layer.succeed(
         return Option.some({ authorization: `signed-as ${bound}` });
       }),
     isDeadCredentialCode: () => false,
-    forget: Effect.void,
+    forget: () => Effect.void,
   }),
 );
 const answersOk = Layer.succeed(
@@ -1463,6 +1463,8 @@ const revocationHarness = (
     const bindingListeners = new Set<
       (next: Option.Option<string> | "unknown") => Effect.Effect<void>
     >();
+    // When the binding runs out, as `KevBinding.snapshot` reports it; null: not reported.
+    let bindingExpiresAt: number | null = null;
     // Runs before each read of the binding while set.
     let onBindingRead: Effect.Effect<void> | undefined;
     // Runs as TruSphere is asked, before it answers, while set.
@@ -1504,7 +1506,7 @@ const revocationHarness = (
             ),
             snapshot: Effect.suspend(() => onBindingRead ?? Effect.void).pipe(
               Effect.andThen(Ref.get(account)),
-              Effect.map((now) => ({ account: now, generation })),
+              Effect.map((now) => ({ account: now, generation, expiresAt: bindingExpiresAt })),
             ),
             onAccountChange: (
               listener: (next: Option.Option<string> | "unknown") => Effect.Effect<void>,
@@ -1627,6 +1629,10 @@ const revocationHarness = (
           discard: true,
         });
       }),
+      /** The binding runs out at `at` (test-clock millis) from now on. */
+      bindingExpiresAt: (at: number) => {
+        bindingExpiresAt = at;
+      },
       /** TruSphere's answer, by the account the token is asked for, from now on. */
       answerBy: (by: (feedUrl: string, account: string | undefined) => TokenAnswer) => {
         answer = by;
@@ -3842,6 +3848,24 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
           assert.isTrue(isExtensionAvailable());
         }).pipe(Effect.scoped, Effect.provide(hostServices)),
       ),
+  );
+
+  it.effect("a binding that runs out between polls ends the lease as it runs out", () =>
+    isolated(
+      Effect.gen(function* () {
+        const harness = yield* revocationHarness((host) => host);
+        // The binding has 30 seconds left: the next check's lease ends with it, not in 7 hours.
+        harness.bindingExpiresAt((yield* Clock.currentTimeMillis) + 30_000);
+        yield* harness.loader.recheck;
+        assert.strictEqual(yield* harness.webJs, 200);
+        // No poll comes in those 30 seconds.
+        yield* TestClock.adjust("30 seconds");
+        assert.strictEqual(yield* harness.webJs, 404);
+        assert.isFalse(isExtensionAvailable());
+        assert.isTrue(Exit.isFailure(yield* harness.signedRequest));
+        yield* untilAnnounced(harness.host, hostOff(harness.host));
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
   );
 
   it.effect("a binding write whose outcome is unknown ends the lease at once", () =>

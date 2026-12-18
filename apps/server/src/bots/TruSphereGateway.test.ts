@@ -92,11 +92,11 @@ const harness = (world: World, truSphereUrl: string) =>
           KevBinding.KevBinding.of({
             bind: () => Effect.succeed({ _tag: "bound", expiresAt: 0 }),
             bindRelay: () => Effect.succeed({ _tag: "bound", expiresAt: 0 }),
-            needsRelayBind: Effect.succeed(false),
+            needsRelayBind: Effect.succeedNone,
             status: Effect.succeed({ state: "bound", expiresAt: 0, lastFailure: null }),
-            forget: Effect.void,
+            forget: () => Effect.void,
             account: Effect.succeedNone,
-            snapshot: Effect.succeed({ account: Option.none(), generation: 0 }),
+            snapshot: Effect.succeed({ account: Option.none(), generation: 0, expiresAt: null }),
             onAccountChange: () => Effect.void,
             authorizeRequest: () => Effect.succeedNone,
             authorize: ({ bot }) =>

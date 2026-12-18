@@ -1360,7 +1360,11 @@ export const makeLoader = Effect.fnUntraced(function* (
    * answer. One read at a time: later callers wait on it, and past its deadline get None at once.
    * Use `observeBinding`, which acts on the answer.
    */
-  type BindingRead = { readonly account: Option.Option<string>; readonly generation: number };
+  type BindingRead = {
+    readonly account: Option.Option<string>;
+    readonly generation: number;
+    readonly expiresAt?: number | null;
+  };
   let bindingRead: {
     readonly fiber: Fiber.Fiber<BindingRead, unknown>;
     readonly startedAt: number;
@@ -1652,13 +1656,18 @@ export const makeLoader = Effect.fnUntraced(function* (
   });
 
   /**
-   * A lease for `account`: renewed if one for it still holds, else a fresh generation. Null, and
-   * nothing changed, when `KevBinding` told of a write of the binding since `writes` was counted
-   * (when the check that asked began): that answer may be for a binding that is no longer the one.
+   * A lease for `account`: renewed if one for it still holds, else a fresh generation. It ends by
+   * `bindingExpiresAt`, when the binding that authorizes it runs out. Null, and nothing changed,
+   * when `KevBinding` told of a write of the binding since `writes` was counted (when the check that
+   * asked began): that answer may be for a binding that is no longer the one.
    */
-  const grant = Effect.fn("AddonLoader.grant")(function* (account: string, writes: number) {
+  const grant = Effect.fn("AddonLoader.grant")(function* (
+    account: string,
+    writes: number,
+    bindingExpiresAt: number | null | undefined,
+  ) {
     const at = yield* Clock.currentTimeMillis;
-    const expiresAt = at + leaseTtl;
+    const expiresAt = Math.min(at + leaseTtl, bindingExpiresAt ?? Number.POSITIVE_INFINITY);
     const granted = yield* Ref.modify(authorization, (now) => {
       if (bindingWrites !== writes) return [null, now] as const;
       const live = liveLease(now, at);
@@ -1680,7 +1689,7 @@ export const makeLoader = Effect.fnUntraced(function* (
     yield* signal(shut);
     // It runs out on its own: the gate compares the clock at every call, and this tells the host.
     yield* supervise(
-      Effect.sleep(Duration.millis(leaseTtl)).pipe(
+      Effect.sleep(Duration.millis(Math.max(0, expiresAt - at))).pipe(
         Effect.andThen(Ref.get(authorization)),
         Effect.flatMap((now) =>
           now.lease?.generation === lease.generation && now.lease.expiresAt === expiresAt
@@ -2158,7 +2167,9 @@ export const makeLoader = Effect.fnUntraced(function* (
             // holds for it stays (a write for anyone else revoked it as it was told); the next
             // tick asks again.
             const granted =
-              still.value.generation === generation ? yield* grant(account.value, writes) : null;
+              still.value.generation === generation
+                ? yield* grant(account.value, writes, still.value.expiresAt)
+                : null;
             if (granted === null) {
               nextDecisionAt = at;
               yield* Effect.logInfo(
@@ -2166,7 +2177,8 @@ export const makeLoader = Effect.fnUntraced(function* (
               );
               return null;
             }
-            nextDecisionAt = at + renewEvery;
+            // A lease that ends with its binding is asked for again as it ends.
+            nextDecisionAt = Math.min(at + renewEvery, granted.expiresAt);
             return { account: account.value, decision };
           }
           case "Denied":
@@ -2289,8 +2301,11 @@ export const makeLoader = Effect.fnUntraced(function* (
       }
       if (!sameAccount(next, Option.some(lease.account))) {
         rebound = true;
-        yield* revoke("another account was bound");
+        return yield* revoke("another account was bound");
       }
+      // The same account, renewed: the next tick grants again, so the lease ends with the binding
+      // as it is now, not as it was.
+      nextDecisionAt = 0;
     }),
   );
 

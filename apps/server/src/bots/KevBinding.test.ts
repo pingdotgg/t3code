@@ -4,12 +4,15 @@ import { schnorr } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import {
   HttpClient,
@@ -288,26 +291,26 @@ it.effect(
         const settings = yield* ServerSettingsService.ServerSettingsService;
         yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
         const binding = yield* KevBinding.KevBinding;
-        assert.isTrue(yield* binding.needsRelayBind);
+        assert.isTrue(Option.isSome(yield* binding.needsRelayBind));
 
         // A Google binding renews itself through /kev/bind; relay trust waits until it lapses.
         yield* binding.bind("google-id-token");
         yield* TestClock.adjust("29 days");
-        assert.isFalse(yield* binding.needsRelayBind);
+        assert.isTrue(Option.isNone(yield* binding.needsRelayBind));
         yield* TestClock.adjust("2 days");
-        assert.isTrue(yield* binding.needsRelayBind);
+        assert.isTrue(Option.isSome(yield* binding.needsRelayBind));
 
         yield* binding.bindRelay(() => Effect.succeed(ATTESTATION));
-        assert.isFalse(yield* binding.needsRelayBind);
+        assert.isTrue(Option.isNone(yield* binding.needsRelayBind));
         yield* TestClock.adjust("4 days");
-        assert.isFalse(yield* binding.needsRelayBind);
+        assert.isTrue(Option.isNone(yield* binding.needsRelayBind));
         // Signed calls inside the window don't renew a relay binding through /kev/bind.
         sent.length = 0;
         yield* binding.authorize({ endpoint: `${BASE}/x`, body: new Uint8Array(), bot: "b" });
         assert.deepStrictEqual(sent, []);
         yield* TestClock.adjust("1 day");
         yield* TestClock.adjust("1 minute");
-        assert.isTrue(yield* binding.needsRelayBind);
+        assert.isTrue(Option.isSome(yield* binding.needsRelayBind));
         const headers = yield* binding.authorize({
           endpoint: `${BASE}/x`,
           body: new Uint8Array(),
@@ -317,9 +320,9 @@ it.effect(
         assert.deepStrictEqual(sent, []);
 
         yield* settings.updateSettings({ teamRelayTruSphereUrl: "https://other.example.test" });
-        assert.isTrue(yield* binding.needsRelayBind);
+        assert.isTrue(Option.isSome(yield* binding.needsRelayBind));
         yield* settings.updateSettings({ teamRelayTruSphereUrl: "" });
-        assert.isFalse(yield* binding.needsRelayBind);
+        assert.isTrue(Option.isNone(yield* binding.needsRelayBind));
       }).pipe(Effect.provide(harness(sent)));
     }),
 );
@@ -400,7 +403,7 @@ it.effect("fingerprints the bound account: another Google person binding changes
       yield* settings.updateSettings({ teamRelayTruSphereUrl: "https://other.example.test" });
       assert.isTrue(Option.isNone(yield* binding.account));
       yield* settings.updateSettings({ teamRelayTruSphereUrl: BASE });
-      yield* binding.forget;
+      yield* binding.forget();
       assert.isTrue(Option.isNone(yield* binding.account));
     }).pipe(Effect.provide(harness(sent)));
   }),
@@ -471,8 +474,16 @@ it.effect("tells listeners the account as the binding is written or forgotten", 
       const personA = yield* binding.account;
       yield* binding.bind(idToken("person-b"));
       const personB = yield* binding.account;
-      yield* binding.forget;
-      assert.deepStrictEqual(told, [personA, personB, Option.none()]);
+      yield* binding.forget();
+      // Each change of account is told as unknown first, as the write begins.
+      assert.deepStrictEqual(told, [
+        "unknown",
+        personA,
+        "unknown",
+        personB,
+        "unknown",
+        Option.none(),
+      ]);
     }).pipe(Effect.scoped, Effect.provide(harness(sent)));
   }),
 );
@@ -515,7 +526,7 @@ it.effect(
           bot: "b",
         });
         assert.isTrue(Option.isNone(headers), "signed with a binding TruSphere called dead");
-        assert.deepStrictEqual(told, [Option.none()]);
+        assert.deepStrictEqual(told, ["unknown", Option.none()]);
         assert.isTrue(Option.isNone(yield* binding.account));
         // Only the renewal was sent.
         assert.isTrue(sent.every((request) => request.url.endsWith("/api/v1/kev/bind")));
@@ -598,8 +609,9 @@ it.effect(
         );
         yield* TestClock.adjust("1 minute");
         assert.isTrue(Option.isSome(yield* Fiber.join(waited)), "the interrupt never ended");
-        assert.strictEqual(told.length, 1);
-        assert.isTrue(Option.isSome(told[0] as Option.Option<string>));
+        assert.strictEqual(told.length, 2);
+        assert.strictEqual(told[0], "unknown");
+        assert.isTrue(Option.isSome(told[1] as Option.Option<string>));
       }).pipe(
         Effect.ensuring(Deferred.succeed(release, undefined)),
         Effect.scoped,
@@ -636,8 +648,9 @@ it.effect("a write whose outcome is unknown tells listeners so", () =>
       yield* binding.onAccountChange((change) => Effect.sync(() => void told.push(change)));
       failWrites = true;
       yield* binding.bind(idToken("person-b"));
-      yield* binding.forget;
-      assert.deepStrictEqual(told, ["unknown", "unknown"]);
+      yield* binding.forget();
+      // Each told as unknown as it begins, and again as it fails.
+      assert.deepStrictEqual(told, ["unknown", "unknown", "unknown", "unknown"]);
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -661,5 +674,236 @@ it.effect("a write whose outcome is unknown tells listeners so", () =>
         }),
       ),
     );
+  }),
+);
+
+// ── Follow-up to #96: writes that stall, expiry, late relay renewals ─────────────────────────────
+
+/** A store whose binding writes, while `stall` holds, land on disk and then never return. */
+const stallingWrites = (state: {
+  stall: boolean;
+  readonly stalled: Deferred.Deferred<void>;
+  readonly release: Deferred.Deferred<void>;
+}) => ({
+  secrets: (real: ServerSecretStore.ServerSecretStore["Service"]) => ({
+    ...real,
+    set: (name: string, value: Uint8Array) =>
+      Effect.suspend(() =>
+        state.stall && name === BINDING_SECRET
+          ? real
+              .set(name, value)
+              .pipe(
+                Effect.andThen(Deferred.succeed(state.stalled, undefined)),
+                Effect.andThen(Deferred.await(state.release)),
+              )
+          : real.set(name, value),
+      ),
+  }),
+});
+
+it.effect(
+  "a write for another account tells listeners before it starts, so a stall hides nothing",
+  () =>
+    Effect.gen(function* () {
+      const sent: Array<Sent> = [];
+      const state = {
+        stall: false,
+        stalled: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      yield* Effect.gen(function* () {
+        const binding = yield* KevBinding.KevBinding;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+        yield* binding.bind(idToken("person-a"));
+        const told: Array<KevBinding.AccountChange> = [];
+        yield* binding.onAccountChange((change) => Effect.sync(() => void told.push(change)));
+        // B's binding replaces A's on disk, then the store's last call never returns.
+        state.stall = true;
+        const writing = yield* Effect.forkChild(binding.bind(idToken("person-b")));
+        yield* Deferred.await(state.stalled);
+        assert.deepStrictEqual(told, ["unknown"], "A's lease was left standing through the write");
+        yield* Deferred.succeed(state.release, undefined);
+        yield* Fiber.join(writing);
+        assert.deepStrictEqual(told, ["unknown", yield* binding.account]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(harness(sent, bound, boundByRelay, stallingWrites(state))),
+      );
+    }),
+);
+
+it.effect("a change of TruSphere's URL is told at once, even while a write stalls", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    const state = {
+      stall: false,
+      stalled: yield* Deferred.make<void>(),
+      release: yield* Deferred.make<void>(),
+    };
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const settings = yield* ServerSettingsService.ServerSettingsService;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      yield* binding.bind(idToken("person-a"));
+      const told: Array<KevBinding.AccountChange> = [];
+      const heard = yield* Deferred.make<void>();
+      yield* binding.onAccountChange((change) =>
+        Effect.sync(() => void told.push(change)).pipe(
+          Effect.andThen(change === "unknown" ? Deferred.succeed(heard, undefined) : Effect.void),
+        ),
+      );
+      // A renewal for the same person stalls on disk; it is not an account change.
+      yield* TestClock.adjust("28 days");
+      state.stall = true;
+      const signing = yield* Effect.forkChild(
+        binding.authorize({ endpoint: `${BASE}/x`, body: new Uint8Array(), bot: "b" }),
+      );
+      yield* Deferred.await(state.stalled);
+      assert.deepStrictEqual(told, [], "a same-account renewal was told as a change");
+      yield* settings.updateSettings({ teamRelayTruSphereUrl: "https://other.example.test" });
+      const reached = yield* TestClock.withLive(
+        Effect.timeoutOption(Deferred.await(heard), "10 seconds"),
+      );
+      assert.isTrue(Option.isSome(reached), "the URL change waited behind the stalled write");
+      yield* Deferred.succeed(state.release, undefined);
+      assert.isTrue(Option.isNone(yield* Fiber.join(signing)), "signed for another TruSphere");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(harness(sent, numbered(), boundByRelay, stallingWrites(state))),
+    );
+  }),
+);
+
+/**
+ * Runs `effect` with a clock that reports each wait as it begins, and `drive(fiber)` passes each one
+ * then, until `fiber` ends: reads between the waits do real file I/O, so no fixed clock step fits.
+ */
+const withDrivenClock = <A, E, R>(
+  effect: (
+    drive: (fiber: Fiber.Fiber<unknown, unknown>) => Effect.Effect<void>,
+  ) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const testClock = yield* TestClock.testClockWith(Effect.succeed);
+    const started = yield* Queue.unbounded<Duration.Duration>();
+    const clock: Clock.Clock = {
+      ...testClock,
+      sleep: (duration) =>
+        Queue.offer(started, duration).pipe(Effect.andThen(testClock.sleep(duration))),
+    };
+    const drive = (fiber: Fiber.Fiber<unknown, unknown>) =>
+      Effect.gen(function* () {
+        while (true) {
+          const next = yield* Effect.raceFirst(
+            Queue.take(started).pipe(Effect.asSome),
+            Fiber.await(fiber).pipe(Effect.as(Option.none<Duration.Duration>())),
+          );
+          if (Option.isNone(next)) return;
+          yield* TestClock.adjust(next.value);
+        }
+      });
+    return yield* effect(drive).pipe(Effect.provideService(Clock.Clock, clock));
+  });
+
+it.effect("a write cut short keeps the binding unreadable until the store's call settles", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    const state = {
+      stall: false,
+      stalled: yield* Deferred.make<void>(),
+      release: yield* Deferred.make<void>(),
+    };
+    yield* withDrivenClock((drive) =>
+      Effect.gen(function* () {
+        const binding = yield* KevBinding.KevBinding;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+        yield* binding.bind(idToken("person-a"));
+        state.stall = true;
+        const writing = yield* Effect.forkChild(binding.bind(idToken("person-b")));
+        yield* Deferred.await(state.stalled);
+        // The caller gives up; the store's call goes on, as Node's does.
+        yield* Fiber.interrupt(writing);
+        const reading = yield* Effect.forkChild(Effect.exit(binding.snapshot));
+        yield* drive(reading);
+        assert.isTrue(
+          Exit.isFailure(yield* Fiber.join(reading)),
+          "read a binding still being written",
+        );
+        // A later write waits for it, then goes ahead.
+        const forgetting = yield* Effect.forkChild(binding.forget());
+        yield* Deferred.succeed(state.release, undefined);
+        yield* Fiber.join(forgetting);
+        assert.isTrue(Option.isNone(yield* binding.account));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(harness(sent, bound, boundByRelay, stallingWrites(state))),
+      ),
+    );
+  }),
+);
+
+it.effect("reports when the binding runs out, so its authorization can end with it", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      assert.isNull((yield* binding.snapshot).expiresAt);
+      const outcome = yield* binding.bind(idToken("person-a"));
+      assert.strictEqual(
+        (yield* binding.snapshot).expiresAt,
+        outcome._tag === "bound" ? outcome.expiresAt : -1,
+      );
+    }).pipe(Effect.provide(harness(sent)));
+  }),
+);
+
+it.effect("an automatic relay renewal never overwrites a binding made while it attested", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      const due = yield* binding.needsRelayBind;
+      assert.isTrue(Option.isSome(due));
+      // Person B signs in with Google while the relay is attesting for the renewal.
+      const outcome = yield* binding.bindRelay(
+        () => binding.bind(idToken("person-b")).pipe(Effect.as(ATTESTATION)),
+        Option.getOrThrow(due),
+      );
+      assert.strictEqual(outcome._tag, "superseded");
+      assert.strictEqual((yield* binding.status).source, "google", "the relay renewal replaced B");
+    }).pipe(Effect.provide(harness(sent)));
+  }),
+);
+
+it.effect("a dead-credential answer forgets only the binding the request was signed with", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      yield* binding.bind(idToken("person-a"));
+      const signedAsA = Option.getOrThrow(
+        yield* binding.authorize({ endpoint: `${BASE}/x`, body: new Uint8Array(), bot: "b" }),
+      );
+      // B binds before A's request is refused as dead.
+      yield* binding.bind(idToken("person-b"));
+      const personB = yield* binding.account;
+      yield* binding.forget(signedAsA);
+      assert.deepStrictEqual(yield* binding.account, personB, "A's refusal removed B's binding");
+      // A refusal of B's own request still forgets it.
+      const signedAsB = Option.getOrThrow(
+        yield* binding.authorize({ endpoint: `${BASE}/x`, body: new Uint8Array(), bot: "b" }),
+      );
+      yield* binding.forget(signedAsB);
+      assert.isTrue(Option.isNone(yield* binding.account));
+    }).pipe(Effect.provide(harness(sent)));
   }),
 );

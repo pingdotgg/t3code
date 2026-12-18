@@ -7,6 +7,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -54,12 +55,14 @@ export class KevBinding extends Context.Service<
      */
     readonly bindRelay: (
       attest: (audience: string) => Effect.Effect<unknown, TruSphereBindingFailure>,
+      onlyIf?: number,
     ) => Effect.Effect<KevBindOutcome>;
     /**
-     * Whether relay trust should bind now: no usable binding for this key and TruSphere, or a
-     * relay binding in its last 2 days. False while no TruSphere URL is set.
+     * Some(generation) when relay trust should bind now: no usable binding for this key and
+     * TruSphere, or a relay binding in its last 2 days. None while no TruSphere URL is set. Pass
+     * the generation to `bindRelay` so a binding written meanwhile is never overwritten.
      */
-    readonly needsRelayBind: Effect.Effect<boolean>;
+    readonly needsRelayBind: Effect.Effect<Option.Option<number>>;
     /** Whether this server holds a usable binding, and why the last bind failed. */
     readonly status: Effect.Effect<TruSphereBindingStatus>;
     /**
@@ -83,8 +86,11 @@ export class KevBinding extends Context.Service<
       readonly bot: string;
       readonly account?: string | undefined;
     }) => Effect.Effect<Option.Option<Readonly<Record<string, string>>>>;
-    /** Drops the binding TruSphere no longer accepts; the next sign-in binds again. */
-    readonly forget: Effect.Effect<void>;
+    /**
+     * Drops the binding TruSphere no longer accepts; the next sign-in binds again. With the headers
+     * a refused request was signed with, only while the binding is still the one they came from.
+     */
+    readonly forget: (signedWith?: Readonly<Record<string, string>>) => Effect.Effect<void>;
     /**
      * A fingerprint of the account this server is bound as, while the binding is usable (not
      * expired): SHA-256 of the TruSphere, the relay key, and the Google account or relay-attested
@@ -98,13 +104,19 @@ export class KevBinding extends Context.Service<
      * Fails, rather than answering, while a write runs across the read.
      */
     readonly snapshot: Effect.Effect<
-      { readonly account: Option.Option<string>; readonly generation: number },
+      {
+        readonly account: Option.Option<string>;
+        readonly generation: number;
+        /** When the binding runs out (epoch millis), null without an account. */
+        readonly expiresAt: number | null;
+      },
       BindingInFlux
     >;
     /**
      * Calls `listener` at every write or removal of the binding, and every change of TruSphere's
-     * URL, before it returns, while the scope is open: the account the write left (from its own
-     * result, never read again), or "unknown" when it failed, was cut short, or the URL changed.
+     * URL, while the scope is open: "unknown" as a write that may change the account begins, then
+     * the account it left (from its own result, never read again), or "unknown" when it failed or
+     * the URL changed.
      */
     readonly onAccountChange: (
       listener: (change: AccountChange) => Effect.Effect<void>,
@@ -123,6 +135,8 @@ export class BindingInFlux extends Schema.TaggedError<BindingInFlux>()(
 
 export type KevBindOutcome =
   | { readonly _tag: "bound"; readonly expiresAt: number }
+  /** A conditional bind dropped because the binding was written since it was asked for. */
+  | { readonly _tag: "superseded" }
   | { readonly _tag: "failed"; readonly failure: TruSphereBindingFailure };
 
 const BINDING_SECRET = "kev-trusphere-binding";
@@ -283,10 +297,15 @@ const make = Effect.gen(function* () {
 
   // ── Writes ──────────────────────────────────────────────────────────────────────────────────
   // Every write of the binding runs under `writeLock`, one at a time, and moves `generation` on
-  // twice: as it begins (odd while it runs) and as it ends. A read is consistent when it saw the
-  // same even generation before and after it (`consistent`).
+  // twice: as it begins (odd while it runs) and as its store calls settle. A read is consistent when
+  // it saw the same even generation before and after it (`consistent`).
   const writeLock = yield* Semaphore.make(1);
   let generation = 0;
+  // The account a consistent read or a write saw at `generation`; a write to the same one is no
+  // change of account.
+  let known: { readonly generation: number; readonly account: Option.Option<string> } | null = null;
+  const sameAccount = (left: Option.Option<string>, right: Option.Option<string>) =>
+    Option.getOrNull(left) === Option.getOrNull(right);
   const listeners = new Set<(change: AccountChange) => Effect.Effect<void>>();
   // Each listener is told what the write left, from the write's own result: nothing is read again,
   // so a store that hangs never holds the write, nor an interrupt of it.
@@ -298,29 +317,50 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * Runs `write`, which leaves `after` bound, under the lock, and tells listeners before it returns:
-   * `after` once it succeeded, "unknown" when it failed or was cut short. With `onlyIf`, only while
-   * the generation is still that one: a write decided from a binding that changed since is dropped
-   * (false), never laid over the newer one.
+   * Runs `write`, leaving `after` bound; listeners hear "unknown" first unless the account is known
+   * to stay. Its own fiber holds the lock until the store's calls settle, even if the caller is cut
+   * short (Node cannot abort them). With `onlyIf`, dropped (false) if the generation moved on.
    */
   const mutate = <E>(
     write: Effect.Effect<void, E>,
     after: Option.Option<string>,
     onlyIf?: number,
   ) =>
-    writeLock.withPermit(
-      Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          if (onlyIf !== undefined && onlyIf !== generation) return false;
-          generation += 1;
-          const exit = yield* Effect.exit(restore(write));
-          generation += 1;
-          yield* tell(Exit.isSuccess(exit) ? after : "unknown");
-          if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
-          return true;
-        }),
-      ),
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        yield* restore(writeLock.take(1));
+        if (onlyIf !== undefined && onlyIf !== generation) {
+          yield* writeLock.release(1);
+          return false;
+        }
+        const unchanged =
+          known !== null && known.generation === generation && sameAccount(known.account, after);
+        known = null;
+        const began = ++generation;
+        if (!unchanged) yield* tell("unknown");
+        const settled = yield* Effect.forkDetach(
+          Effect.exit(write).pipe(
+            Effect.tap((exit) =>
+              Effect.suspend(() => {
+                const settledClean = generation === began;
+                generation += 1;
+                if (settledClean && Exit.isSuccess(exit)) known = { generation, account: after };
+                return tell(Exit.isSuccess(exit) ? after : "unknown");
+              }),
+            ),
+            Effect.ensuring(writeLock.release(1)),
+          ),
+          { startImmediately: true },
+        );
+        const exit = yield* restore(Fiber.join(settled));
+        if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
+        return true;
+      }),
     );
+  const noteKnown = (at: number, account: Option.Option<string>) =>
+    Effect.sync(() => {
+      if (at === generation) known = { generation: at, account };
+    });
 
   /**
    * `read` with the generation it saw; tried again while a write ran across it, three times. A
@@ -441,13 +481,15 @@ const make = Effect.gen(function* () {
     effect.pipe(
       Effect.catchCause(() => Effect.succeed(failed("failed"))),
       Effect.tap((outcome) =>
-        outcome._tag === "bound"
-          ? Ref.set(lastFailure, null)
-          : Ref.set(lastFailure, outcome.failure).pipe(
-              Effect.andThen(
-                Effect.logWarning("binding this server for TruSphere failed", outcome.failure),
+        outcome._tag === "superseded"
+          ? Effect.void
+          : outcome._tag === "bound"
+            ? Ref.set(lastFailure, null)
+            : Ref.set(lastFailure, outcome.failure).pipe(
+                Effect.andThen(
+                  Effect.logWarning("binding this server for TruSphere failed", outcome.failure),
+                ),
               ),
-            ),
       ),
     );
 
@@ -485,7 +527,7 @@ const make = Effect.gen(function* () {
   }, recordOutcome);
 
   const bindRelay: KevBinding["Service"]["bindRelay"] = Effect.fn("KevBinding.bindRelay")(
-    function* (attest) {
+    function* (attest, onlyIf) {
       const base = yield* currentBase;
       if (base === null) return failed("no-trusphere-url");
       const key = yield* relayKey;
@@ -505,7 +547,7 @@ const make = Effect.gen(function* () {
         subject: attestedSubject(attestation.success),
       });
       if (result._tag === "failed") return result;
-      yield* store(result.binding);
+      if (!(yield* store(result.binding, onlyIf))) return { _tag: "superseded" } as const;
       return { _tag: "bound", expiresAt: result.binding.expiresAt } as const;
     },
     recordOutcome,
@@ -530,13 +572,25 @@ const make = Effect.gen(function* () {
     return { base, binding: { ...binding, state }, now } as const;
   });
 
-  const needsRelayBind: KevBinding["Service"]["needsRelayBind"] = current.pipe(
-    Effect.map(({ base, binding, now }) => {
-      if (base === null) return false;
-      if (binding === null || binding.state !== "bound") return true;
-      return binding.source === "relay" && binding.expiresAt - now < RELAY_RENEW_WITHIN_MILLIS;
+  const needsRelayBind: KevBinding["Service"]["needsRelayBind"] = consistent(
+    Effect.result(current),
+  ).pipe(
+    Effect.flatMap(({ value, generation: at }) => {
+      if (value._tag === "Failure") return Effect.succeedSome(at);
+      const { base, binding, now } = value.success;
+      if (base === null) return Effect.succeedNone;
+      const usable = binding !== null && binding.state === "bound";
+      return noteKnown(at, usable ? Option.some(fingerprint(binding)) : Option.none()).pipe(
+        Effect.as(
+          !usable ||
+            (binding.source === "relay" && binding.expiresAt - now < RELAY_RENEW_WITHIN_MILLIS)
+            ? Option.some(at)
+            : Option.none<number>(),
+        ),
+      );
     }),
-    Effect.catchCause(() => Effect.succeed(true)),
+    // A write under way: asked again later.
+    Effect.orElseSucceed(() => Option.none<number>()),
     Effect.withSpan("KevBinding.needsRelayBind"),
   );
 
@@ -569,6 +623,8 @@ const make = Effect.gen(function* () {
    * first, once: stored, or removed when dead, only if nothing was written since that read; then
    * the binding is read again and judged afresh before anything is signed.
    */
+  // The generation each set of headers was signed at, for `forget`.
+  const signedAt = new WeakMap<object, number>();
   const sign = Effect.fn("KevBinding.sign")(function* (
     input: Parameters<KevBinding["Service"]["authorizeRequest"]>[0],
   ) {
@@ -586,6 +642,7 @@ const make = Effect.gen(function* () {
       if (binding.base !== base || binding.pubkey !== pubkey || binding.expiresAt <= now) {
         return Option.none<Readonly<Record<string, string>>>();
       }
+      yield* noteKnown(read.generation, Option.some(fingerprint(binding)));
       // A relay binding renews with a fresh attestation instead (TeamRelay's renewal).
       if (mayRenew && binding.source !== "relay" && binding.expiresAt - now < RENEW_WITHIN_MILLIS) {
         const result = yield* postBind({
@@ -616,11 +673,13 @@ const make = Effect.gen(function* () {
         { u: input.url, method: input.method, body: input.body },
         Math.floor(now / 1000),
       );
-      return Option.some<Readonly<Record<string, string>>>({
+      const headers = {
         authorization: nostrAuthorization(event),
         "x-kev-binding": binding.token,
         "x-kev-bot": kevBotLabel(input.bot),
-      });
+      };
+      signedAt.set(headers, read.generation);
+      return Option.some<Readonly<Record<string, string>>>(headers);
     }
   });
 
@@ -638,26 +697,29 @@ const make = Effect.gen(function* () {
   const authorize: KevBinding["Service"]["authorize"] = (input) =>
     authorizeRequest({ url: input.endpoint, method: "POST", body: input.body, bot: input.bot });
 
-  const forget: KevBinding["Service"]["forget"] = mutate(
-    secrets.remove(BINDING_SECRET),
-    Option.none(),
-  ).pipe(
-    Effect.catchCause(() => Effect.logWarning("forgetting this server's Kev binding failed")),
-    Effect.withSpan("KevBinding.forget"),
-  );
+  const forget: KevBinding["Service"]["forget"] = (signedWith) =>
+    mutate(
+      secrets.remove(BINDING_SECRET),
+      Option.none(),
+      signedWith === undefined ? undefined : (signedAt.get(signedWith) ?? -1),
+    ).pipe(
+      Effect.catchCause(() => Effect.logWarning("forgetting this server's Kev binding failed")),
+      Effect.withSpan("KevBinding.forget"),
+    );
 
   const snapshot: KevBinding["Service"]["snapshot"] = consistent(
     current.pipe(
       Effect.map(({ binding }) =>
         // An expired binding authorizes nothing, so it names no one until it is bound again.
         binding === null || binding.state !== "bound"
-          ? Option.none<string>()
-          : Option.some(fingerprint(binding)),
+          ? { account: Option.none<string>(), expiresAt: null }
+          : { account: Option.some(fingerprint(binding)), expiresAt: binding.expiresAt },
       ),
-      Effect.orElseSucceed(() => Option.none<string>()),
+      Effect.orElseSucceed(() => ({ account: Option.none<string>(), expiresAt: null })),
     ),
   ).pipe(
-    Effect.map(({ value, generation }) => ({ account: value, generation })),
+    Effect.tap(({ value, generation }) => noteKnown(generation, value.account)),
+    Effect.map(({ value, generation }) => ({ ...value, generation })),
     Effect.withSpan("KevBinding.snapshot"),
   );
 
@@ -669,6 +731,7 @@ const make = Effect.gen(function* () {
 
   // Another TruSphere URL names another account (or none): a new generation, told as unknown, so
   // whatever was authorized for the binding as it was ends at once instead of at the next poll.
+  // Not under the lock, which a write stalled on disk can hold; it stays odd while one runs.
   let lastBase = yield* currentBase.pipe(Effect.orElseSucceed(() => null));
   const settingsChanges = yield* settings.subscribeChanges;
   yield* settingsChanges.pipe(
@@ -677,13 +740,9 @@ const make = Effect.gen(function* () {
         const base = truSphereBase(next.teamRelayTruSphereUrl);
         if (base === lastBase) return Effect.void;
         lastBase = base;
-        return writeLock.withPermit(
-          Effect.uninterruptible(
-            Effect.sync(() => {
-              generation += 2;
-            }).pipe(Effect.andThen(tell("unknown"))),
-          ),
-        );
+        generation += 2;
+        known = null;
+        return Effect.uninterruptible(tell("unknown"));
       }),
     ),
     Effect.forkScoped,

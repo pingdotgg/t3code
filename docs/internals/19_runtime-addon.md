@@ -68,7 +68,8 @@ server's and the web app's full privileges, so its integrity is the whole defenc
   bound now. Every other state is off; no stall, timeout, error or unknown leaves it on. The
   loader's authorizer never takes the cache's lock or waits for the host. It owns the bound account
   (read within `BINDING_DEADLINE`, 10 s), TruSphere's decision (feed token and manifest, within
-  `DECISION_DEADLINE`, 90 s) and a lease (`LEASE_TTL`, 7 h). Only a positive decision for the
+  `DECISION_DEADLINE`, 90 s) and a lease (`LEASE_TTL`, 7 h, never past the binding's own expiry
+  as `KevBinding.snapshot` reports it). Only a positive decision for the
   account still bound after it was asked grants or renews the lease (every 6 h). A refusal, no
   binding, another account, a binding read or decision with no answer in time, or a decision that
   broke revokes it at once; an outage does not renew it, so it runs out on its own (retried every
@@ -105,11 +106,17 @@ server's and the web app's full privileges, so its integrity is the whole defenc
     between: a binding written meanwhile voids the answer even if it names the same account again,
     and the next tick asks again. A renewal is stored, and a renewal TruSphere calls dead removes
     the binding, only if no other write came since the renewal began; then the binding is read
-    again before anything is signed. A dead renewal is no binding: nothing is signed with it.
-  - **Writes are told as they happen.** Listeners (`onAccountChange`) are told before the write
-    returns, from its own result, never by reading the binding again: the account it left (None
-    for none), or "unknown" when the write failed or was cut short or the URL changed. Another
-    account, none or unknown revokes the lease at once. Any write while no lease is held, even of
+    again before anything is signed. A dead renewal is no binding: nothing is signed with it. The
+    same holds for an automatic relay renewal (from the generation `needsRelayBind` judged it due
+    at) and for `forget` after a dead code on an ordinary request (from the generation the request
+    was signed at). A write holds the lock, and keeps the binding unreadable, until the store's own
+    calls settle, even when its caller is cut short; a URL change does not wait for the lock.
+  - **Writes are told as they happen.** Listeners (`onAccountChange`) are told "unknown" as a write
+    that may change the account begins, so a write that stalls on disk never leaves the old lease
+    serving; then, from the write's own result, never by reading the binding again, the account it
+    left (None for none), or "unknown" when it failed or the URL changed. Another account, none or
+    unknown revokes the lease at once; the same account asks again at the next tick, so the lease
+    follows the renewed binding's expiry. Any write while no lease is held, even of
     the account last checked (a reconnect after a passing "unbound"), asks again at the next tick
     rather than at the next decision hours away. Nothing is read in the telling, so a
     store that hangs never holds the write, nor an interrupt or shutdown waiting on it.
