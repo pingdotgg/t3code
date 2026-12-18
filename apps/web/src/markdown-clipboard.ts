@@ -622,15 +622,7 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
     case "SUP":
     case "SUB": {
       const content = serializeChildren(element, inTableCell, following);
-      // User messages show raw HTML literally. Keep 10<sup>9</sup> distinct from 109
-      // without changing linked footnotes or other markup.
-      if (element.children.length || !/^[+−-]?\d+$/.test(content)) return content;
-      const [digits, plus, minus] =
-        element.tagName === "SUP" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
-      return content
-        .replace("+", plus)
-        .replace(/[−-]/, minus)
-        .replace(/\d/g, (digit) => digits[Number(digit)]!);
+      return scriptNumber(element, content) ?? content;
     }
     case "STRONG":
     case "B":
@@ -957,6 +949,21 @@ const CELL_NBSP = "\u0003";
 // HTML's collapsible whitespace; a nonbreaking space is content.
 const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
 
+/**
+ * A plain number in <sup> or <sub> as Unicode script digits, so 10<sup>9</sup> stays
+ * distinct from 109 in plain text. Linked footnotes and other markup are left alone.
+ */
+function scriptNumber(element: Element, text: string): string | null {
+  if (element.tagName !== "SUP" && element.tagName !== "SUB") return null;
+  if (element.children.length || !/^[+−-]?\d+$/.test(text)) return null;
+  const [digits, plus, minus] =
+    element.tagName === "SUP" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
+  return text
+    .replace("+", plus)
+    .replace(/[−-]/, minus)
+    .replace(/\d/g, (digit) => digits[Number(digit)]!);
+}
+
 /** Preformatted text keeps its lines and spacing as breaks and nonbreaking spaces. */
 function preformattedCellText(text: string): string {
   return text
@@ -989,6 +996,11 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
     }
     if (element.hasAttribute("data-markdown-math")) {
       parts.push(element.getAttribute("data-markdown-copy")?.trim() ?? "");
+      continue;
+    }
+    const scripted = scriptNumber(element, element.textContent ?? "");
+    if (scripted !== null) {
+      parts.push(scripted);
       continue;
     }
     if (element.tagName === "BR") {
