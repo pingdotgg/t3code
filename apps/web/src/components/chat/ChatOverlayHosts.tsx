@@ -20,7 +20,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { Dialog, useHasOpened } from "../ui/dialog";
+import { Dialog, useDialogRootOpen } from "../ui/dialog";
 import { WizardPopup } from "../ui/wizard";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { useDeviceState } from "../../state/device";
@@ -128,11 +128,12 @@ export function DeviceSetupDialogHost(props: {
   readonly threadRef: ScopedThreadRef | null;
 }) {
   const open = useThreadOverlay(deviceSetupDialogAtom, props.threadKey) !== null;
-  if (!useHasOpened(open)) return null;
+  const rootOpen = useDialogRootOpen(open);
+  if (rootOpen === null) return null;
   const { threadRef } = props;
   return (
     <Dialog
-      open={open}
+      open={rootOpen}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) closeThreadOverlay(deviceSetupDialogAtom);
       }}
@@ -157,10 +158,11 @@ export function BranchRestoreConfirmHost(props: {
   readonly onConfirm: () => void;
 }) {
   const open = useThreadOverlay(branchRestoreConfirmAtom, props.threadKey) !== null;
-  if (!useHasOpened(open)) return null;
+  const rootOpen = useDialogRootOpen(open);
+  if (rootOpen === null) return null;
   return (
     <AlertDialog
-      open={open}
+      open={rootOpen}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) closeThreadOverlay(branchRestoreConfirmAtom);
       }}
@@ -229,8 +231,9 @@ interface RevertConfirmHostProps {
 
 export function RevertConfirmHost(props: RevertConfirmHostProps) {
   const pending = useThreadOverlay(revertConfirmAtom, props.threadKey);
-  if (!useHasOpened(pending !== null)) return null;
-  return <RevertConfirmDialog {...props} pending={pending} />;
+  const rootOpen = useDialogRootOpen(pending !== null);
+  if (rootOpen === null) return null;
+  return <RevertConfirmDialog {...props} pending={rootOpen ? pending : null} />;
 }
 
 function RevertConfirmDialog(
