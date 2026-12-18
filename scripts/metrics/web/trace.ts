@@ -155,7 +155,7 @@ interface Thread {
   readonly tid: number;
 }
 
-/** The renderer main thread with the most events: the page's. */
+/** The page's renderer main thread: the one with the step marks, else the busiest. */
 function mainThread(events: ReadonlyArray<TraceEvent>): Thread | undefined {
   const names = new Map<string, string>();
   const counts = new Map<string, number>();
