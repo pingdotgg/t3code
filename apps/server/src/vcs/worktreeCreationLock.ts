@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { isProcessAlive } from "../serverRuntimeState.ts";
 
@@ -34,15 +35,27 @@ export const OnSpawn = Context.Reference<((pid: number) => Effect.Effect<void>) 
   { defaultValue: () => undefined },
 );
 
+// Effect starts Git in its own POSIX process group. Hooks can outlive the leader.
+function gitGroupExited(pid: number): boolean {
+  if (pid <= 1 || isProcessAlive(pid)) return false;
+  try {
+    process.kill(-pid, 0);
+    return false;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ESRCH";
+  }
+}
+
 export const readAbandoned = Effect.fn("WorktreeCreationLock.readAbandoned")(
   function* (stateDir: string, reason: string) {
+    if ((yield* HostProcess.Platform) === "win32") return undefined;
     const runId = OWNED_REASON.exec(reason)?.[1];
     if (runId === undefined || runId === (yield* RunId)) return undefined;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const marker = path.join(stateDir, directory, reason);
     const owner = yield* fs.readFileString(marker).pipe(Effect.flatMap(decodeMarker));
-    return isProcessAlive(owner.gitPid) ? undefined : { ...owner, marker };
+    return gitGroupExited(owner.gitPid) ? { ...owner, marker } : undefined;
   },
   Effect.orElseSucceed(() => undefined),
 );
