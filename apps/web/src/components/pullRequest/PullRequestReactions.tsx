@@ -50,14 +50,15 @@ export function ReactionBar({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, setPending] = useState<{
     readonly signature: string;
+    readonly reactions: ReadonlyArray<PullRequestReaction> | null;
     readonly values: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>;
-  }>({ signature: "", values: EMPTY_PENDING });
+  }>({ signature: "", reactions: null, values: EMPTY_PENDING });
 
   const signature = pullRequestReactionsSignature(reactions);
   let values = pending.values;
-  if (pending.signature !== signature && values.size > 0) {
+  if (values.size > 0 && (pending.signature !== signature || pending.reactions !== reactions)) {
     values = retainPendingPullRequestReactions(reactions, values);
-    setPending({ signature, values });
+    setPending({ signature, reactions, values });
   }
   const shown = applyPendingPullRequestReactions(reactions, values);
 
@@ -65,12 +66,13 @@ export function ReactionBar({
     const entry: PendingPullRequestReaction = { reacted };
     setPending((current) => {
       const base =
-        current.signature !== signature && current.values.size > 0
+        current.values.size > 0 &&
+        (current.signature !== signature || current.reactions !== reactions)
           ? retainPendingPullRequestReactions(reactions, current.values)
           : current.values;
       const next = new Map(base);
       next.set(content, entry);
-      return { signature, values: next };
+      return { signature, reactions, values: next };
     });
     const saved = await onReact(content, reacted);
     setPending((current) => {
@@ -78,7 +80,7 @@ export function ReactionBar({
       const next = new Map(current.values);
       if (saved) next.set(content, { ...entry, saved });
       else next.delete(content);
-      return { signature: current.signature, values: next };
+      return { signature: current.signature, reactions: current.reactions, values: next };
     });
     if (saved) return;
     toastManager.add({ type: "error", title: messages(msg("The reaction could not be saved")) });
