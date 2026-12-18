@@ -133,15 +133,16 @@ const ADDON = { manifestSha256: "a".repeat(64), truhubVersion: "0.0.0-test" };
 
 /**
  * Runs `body` on the test clock, which reports each wait of one of `durations` as it begins.
- * `pass(d)` waits for a wait of `d` to begin, then moves the clock past it: a deadline passes only
- * once something is waiting on it, and no real time goes by. `beginsAfter(d)` forgets the waits
- * begun so far, and gives what waits for a wait of `d` that begins from then on, with no time moved.
+ * `pass(d)` moves the clock past the next wait of `d` once it has begun; `beginsAfter(d)` gives
+ * what waits for one that begins from then on; `drive(fiber)` passes each as it begins until
+ * `fiber` ends. A deadline passes only once something waits on it.
  */
 const withDeadlines = <A, E, R>(
   durations: ReadonlyArray<Duration.Input>,
   body: (
     pass: (duration: Duration.Input) => Effect.Effect<void>,
     beginsAfter: (duration: Duration.Input) => Effect.Effect<Effect.Effect<void>>,
+    drive: (fiber: Fiber.Fiber<unknown, unknown>) => Effect.Effect<void>,
   ) => Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
@@ -174,18 +175,21 @@ const withDeadlines = <A, E, R>(
           }),
         ),
       );
-    return yield* body(pass, beginsAfter).pipe(Effect.provideService(Clock.Clock, clock));
-  });
-
-/**
- * Whether `fiber` ends within `bound` of test-clock time. The clock moves past every deadline up to
- * the bound, in order, so a hang shows as false instead of a test that never ends.
- */
-const endsWithin = (fiber: Fiber.Fiber<unknown, unknown>, bound: Duration.Input = "1 hour") =>
-  Effect.gen(function* () {
-    const waiting = yield* Effect.forkChild(Fiber.await(fiber).pipe(Effect.timeoutOption(bound)));
-    yield* TestClock.adjust(bound);
-    return Option.isSome(yield* Fiber.join(waiting));
+    // It never moves the clock before a wait has begun, as one jump of an hour would: a switch
+    // still registering (it reads the settings file for real) has no deadline jumped past it
+    // before it starts waiting on it.
+    const drive = (fiber: Fiber.Fiber<unknown, unknown>) =>
+      Effect.gen(function* () {
+        while (true) {
+          const next = yield* Effect.raceFirst(
+            Queue.take(started).pipe(Effect.asSome),
+            Fiber.await(fiber).pipe(Effect.as(Option.none<number>())),
+          );
+          if (Option.isNone(next)) return;
+          yield* TestClock.adjust(Duration.millis(next.value));
+        }
+      });
+    return yield* body(pass, beginsAfter, drive).pipe(Effect.provideService(Clock.Clock, clock));
   });
 
 /**
@@ -552,38 +556,42 @@ describe.runIf(installedExtension() === null)("a runtime add-on in the host", ()
   it.effect(
     "a registration that fails stops its workers, and its cleanup that never ends holds nothing",
     () =>
-      Effect.gen(function* () {
-        const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension, {
-          cleanupDeadline: "1 second",
-        });
-        const hang = yield* hangingCleanup;
-        let registrations = 0;
-        // The second registration starts a worker, leaves a cleanup that hangs, then fails.
-        const register: RegisterServerExtension = (ctx) =>
-          ++registrations === 2
-            ? hang.leave.pipe(Effect.andThen(Effect.fail("boom")))
-            : // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the example's registration, typed as any extension's
-              example(ctx);
-        assert.isTrue(yield* extensionHost.install(contracts, register, ADDON));
-        assert.isFalse(yield* extensionHost.setAvailable(false));
+      withDeadlines(["1 second"], (_pass, _beginsAfter, drive) =>
+        Effect.gen(function* () {
+          const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension, {
+            cleanupDeadline: "1 second",
+          });
+          const hang = yield* hangingCleanup;
+          let registrations = 0;
+          // The second registration starts a worker, leaves a cleanup that hangs, then fails.
+          const register: RegisterServerExtension = (ctx) =>
+            ++registrations === 2
+              ? hang.leave.pipe(Effect.andThen(Effect.fail("boom")))
+              : // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the example's registration, typed as any extension's
+                example(ctx);
+          assert.isTrue(yield* extensionHost.install(contracts, register, ADDON));
+          assert.isFalse(yield* extensionHost.setAvailable(false));
 
-        // Detached, so a switch that hangs is not waited for when the test ends.
-        const on = yield* Effect.forkDetach(extensionHost.setAvailable(true));
-        yield* Deferred.await(hang.cleaning);
-        assert.isTrue(yield* endsWithin(on));
-        assert.isFalse(yield* Fiber.join(on));
-        // Its worker stopped, though its cleanup is still blocked.
-        assert.isTrue(Option.isSome(yield* Queue.poll(hang.interrupted)));
-        assert.isFalse(isExtensionAvailable());
+          // Detached, so a switch that hangs is not waited for when the test ends. Each wait of the
+          // cleanup deadline is passed once it has begun, so the cleanup that never ends holds it
+          // only that long.
+          const on = yield* Effect.forkDetach(extensionHost.setAvailable(true));
+          yield* drive(on);
+          assert.isTrue(Option.isSome(yield* Deferred.poll(hang.cleaning)));
+          assert.isFalse(yield* Fiber.join(on));
+          // Its worker stopped, though its cleanup is still blocked.
+          assert.isTrue(Option.isSome(yield* Queue.poll(hang.interrupted)));
+          assert.isFalse(isExtensionAvailable());
 
-        // The next switch is not held by that cleanup: it registers afresh.
-        const again = yield* Effect.forkDetach(extensionHost.setAvailable(true));
-        assert.isTrue(yield* endsWithin(again));
-        assert.isTrue(yield* Fiber.join(again));
-        assert.strictEqual(registrations, 3);
-        assert.isTrue(isExtensionAvailable());
-        assert.isTrue(Option.isNone(yield* Deferred.poll(hang.release)));
-      }).pipe(
+          // The next switch is not held by that cleanup: it registers afresh.
+          const again = yield* Effect.forkDetach(extensionHost.setAvailable(true));
+          yield* drive(again);
+          assert.isTrue(yield* Fiber.join(again));
+          assert.strictEqual(registrations, 3);
+          assert.isTrue(isExtensionAvailable());
+          assert.isTrue(Option.isNone(yield* Deferred.poll(hang.release)));
+        }),
+      ).pipe(
         Effect.scoped,
         Effect.provide(services),
         Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
@@ -591,25 +599,27 @@ describe.runIf(installedExtension() === null)("a runtime add-on in the host", ()
   );
 
   it.effect("the server stops though the running add-on's cleanup never ends", () =>
-    Effect.gen(function* () {
-      const hostScope = yield* Scope.make();
-      const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension, {
-        cleanupDeadline: "1 second",
-      }).pipe(Scope.provide(hostScope));
-      const hang = yield* hangingCleanup;
-      const register: RegisterServerExtension = (ctx) =>
-        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the example's registration, typed as any extension's
-        hang.leave.pipe(Effect.andThen(example(ctx)));
-      assert.isTrue(yield* extensionHost.install(contracts, register, ADDON));
+    withDeadlines(["1 second"], (_pass, _beginsAfter, drive) =>
+      Effect.gen(function* () {
+        const hostScope = yield* Scope.make();
+        const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension, {
+          cleanupDeadline: "1 second",
+        }).pipe(Scope.provide(hostScope));
+        const hang = yield* hangingCleanup;
+        const register: RegisterServerExtension = (ctx) =>
+          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the example's registration, typed as any extension's
+          hang.leave.pipe(Effect.andThen(example(ctx)));
+        assert.isTrue(yield* extensionHost.install(contracts, register, ADDON));
 
-      // Shutdown while the add-on runs, never switched off: its worker stops, and the server
-      // stops, its cleanup still blocked.
-      const stopping = yield* Effect.forkDetach(Scope.close(hostScope, Exit.void));
-      yield* Deferred.await(hang.cleaning);
-      assert.isTrue(yield* endsWithin(stopping));
-      assert.isTrue(Option.isSome(yield* Queue.poll(hang.interrupted)));
-      assert.isTrue(Option.isNone(yield* Deferred.poll(hang.release)));
-    }).pipe(
+        // Shutdown while the add-on runs, never switched off: its worker stops, and the server
+        // stops, its cleanup still blocked.
+        const stopping = yield* Effect.forkDetach(Scope.close(hostScope, Exit.void));
+        yield* drive(stopping);
+        assert.isTrue(Option.isSome(yield* Deferred.poll(hang.cleaning)));
+        assert.isTrue(Option.isSome(yield* Queue.poll(hang.interrupted)));
+        assert.isTrue(Option.isNone(yield* Deferred.poll(hang.release)));
+      }),
+    ).pipe(
       Effect.scoped,
       Effect.provide(services),
       Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),

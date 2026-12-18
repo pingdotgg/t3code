@@ -1735,8 +1735,63 @@ const endsWithin = (fiber: Fiber.Fiber<unknown, unknown>, bound: Duration.Input 
     return Option.isSome(yield* Fiber.join(waiting));
   });
 
-/** Lets every fiber that is ready run, with no time passing. */
-const settle = Effect.forEach(Array.from({ length: 50 }), () => Effect.yieldNow, { discard: true });
+/**
+ * Waits, with no test time moved, until `done` holds. It is read again at each change the host
+ * announces (a registration, or the loader's gate opening or shutting), never after a guess at
+ * the scheduling: real work (a registration reads the settings file) can take any number of turns.
+ * Fails after 10 seconds of real time, so a state that never comes is reported, not a hang.
+ */
+const untilAnnounced = (
+  host: ServerExtensionHost.ServerExtensionHost["Service"],
+  done: Effect.Effect<boolean>,
+) =>
+  Effect.gen(function* () {
+    const reached = yield* TestClock.withLive(
+      Effect.timeoutOption(
+        Effect.gen(function* () {
+          while (true) {
+            const seen = yield* host.snapshot;
+            if (yield* done) return;
+            yield* seen.changed;
+          }
+        }),
+        "10 seconds",
+      ),
+    );
+    assert.isTrue(Option.isSome(reached), "the host never announced the state waited for");
+  });
+
+/**
+ * `ended` ends once the loader has logged that an earlier switch of the host ended late, which it
+ * does after that end has voided whatever answer or gate opening it overturned. `layer` must be
+ * provided around the test for the loader to log through it.
+ */
+const lateSwitchEnd = () => {
+  let ended!: () => void;
+  const logged = new Promise<void>((resolve) => {
+    ended = resolve;
+  });
+  return {
+    layer: Logger.layer(
+      [
+        Logger.make((entry) => {
+          if (Logger.formatLogFmt.log(entry).includes("switch of the add-on host ended late")) {
+            ended();
+          }
+        }),
+      ],
+      { mergeWithExisting: true },
+    ),
+    ended: Effect.promise(() => logged),
+  };
+};
+
+/** Work is open: the loader's gate and the host's registration, as clients would see it. */
+const workOpen = Effect.sync(() => isExtensionAvailable());
+
+/** Work is off and the host holds no registration. */
+const hostOff = (host: ServerExtensionHost.ServerExtensionHost["Service"]) =>
+  Effect.map(host.current, (now) => Option.isNone(now.activeId) && !isExtensionAvailable());
 
 /** Sets what the probe's held call and tool do as they start. */
 const onHeld = (started: () => void) =>
@@ -2548,8 +2603,9 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
 
   it.effect(
     "an earlier switch that ends late voids the answer it overturned, and the next tick asks again",
-    () =>
-      isolated(
+    () => {
+      const late = lateSwitchEnd();
+      return isolated(
         withDeadlines(["30 seconds"], (pass) =>
           Effect.gen(function* () {
             let hangOff = false;
@@ -2606,7 +2662,8 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
             yield* Deferred.succeed(releaseOff, undefined);
             yield* Deferred.await(oldEnded);
             yield* on.changed;
-            yield* Effect.yieldNow;
+            // The loader has taken that late end in before the held answer is given.
+            yield* late.ended;
             yield* Deferred.succeed(proceed, undefined);
             yield* Fiber.join(regranted);
             // The answer it overturned is not taken: off, as the host is.
@@ -2623,8 +2680,9 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
             assert.strictEqual(yield* harness.webJs, 200);
             assert.isTrue(Exit.isSuccess(yield* harness.ping));
           }),
-        ).pipe(Effect.scoped, Effect.provide(hostServices)),
-      ),
+        ).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(hostServices, late.layer))),
+      );
+    },
   );
 
   it.effect(
@@ -2751,6 +2809,10 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
               const harness = yield* revocationHarness((host) => host, {
                 cacheCleanupDeadline: "45 seconds",
                 cacheLockDeadline: "20 seconds",
+                // Longer than any step of the clock below: a host switch registers for real, and
+                // one under way as the clock passes the cache's deadlines, or the next tick, is
+                // not cut short by a jump it never waited through.
+                switchDeadline: "5 minutes",
                 fs: (real) => ({
                   ...real,
                   rename: (from, to) =>
@@ -2787,8 +2849,9 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
               const regranted = yield* Effect.forkChild(harness.loader.recheck);
               yield* drive(regranted);
               // The add-on is still in memory and a lease holds: the next tick turns it back on
-              // from there, without the cache.
+              // from there, without the cache. Its switch registers for real; it is waited for.
               yield* TestClock.adjust("1 minute");
+              yield* untilAnnounced(harness.host, workOpen);
               assert.strictEqual(yield* harness.webJs, 200);
 
               // Once the rename ends on disk, the cache is free: the next grant downloads it again,
@@ -3113,7 +3176,7 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
             harness.onBindingRead(Effect.uninterruptible(Deferred.await(release)));
             // The watch's next poll gives up on it in time: Work goes off.
             yield* TestClock.adjust("2 minutes");
-            yield* settle;
+            yield* untilAnnounced(harness.host, hostOff(harness.host));
             yield* assertAllOff(harness, ticks);
             // A check, which reads it too, ends on time, and Work stays off.
             const checking = yield* Effect.forkDetach(harness.loader.recheck);
@@ -3164,7 +3227,7 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
             harness.outage();
             yield* harness.rebind(Option.some("account-b"));
             yield* TestClock.adjust("90 seconds");
-            yield* settle;
+            yield* untilAnnounced(harness.host, hostOff(harness.host));
             // The host holds no registration, and no worker reaches the person's stores.
             assert.isTrue(Option.isNone((yield* harness.host.current).activeId));
             for (const exit of yield* harness.capability) assert.isTrue(Exit.isFailure(exit));
@@ -3174,8 +3237,9 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
       ),
   );
 
-  it.effect("a late switch-off that ends just before the gate opens keeps Work off", () =>
-    isolated(
+  it.effect("a late switch-off that ends just before the gate opens keeps Work off", () => {
+    const late = lateSwitchEnd();
+    return isolated(
       withDeadlines(["30 seconds"], (pass) =>
         Effect.gen(function* () {
           let hangOff = false;
@@ -3233,7 +3297,8 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
               armed = false;
               return Deferred.succeed(releaseOff, undefined).pipe(
                 Effect.andThen(Deferred.await(oldEnded)),
-                Effect.andThen(settle),
+                // The loader has taken that late end in before the gate can open.
+                Effect.andThen(late.ended),
               );
             }),
           );
@@ -3246,9 +3311,9 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
           assert.isTrue(Option.isNone((yield* harness.host.current).activeId));
           yield* assertAllOff(harness);
         }),
-      ).pipe(Effect.scoped, Effect.provide(hostServices)),
-    ),
-  );
+      ).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(hostServices, late.layer))),
+    );
+  });
 
   it.effect("a grant keeps the debt of moving aside a refused version whose rename failed", () =>
     isolated(
@@ -3453,7 +3518,8 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
 
   /**
    * The probe add-on's loader on its own scope, with `install` in front of the host's, before
-   * anything is installed: for a first install that does not answer.
+   * anything is installed: for a first install that does not answer. `announced` ends at the next
+   * `host.announce`, which the loader makes as its gate opens (or an open gate shuts).
    */
   const firstInstall = (
     install: (
@@ -3470,6 +3536,7 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
       (globalThis as { __probeCtxs?: Array<unknown> }).__probeCtxs = contexts;
       signing.bound = Option.some("account-a");
       const account = yield* Ref.make(Option.some("account-a"));
+      const announces = yield* Queue.unbounded<void>();
       const scope = yield* Scope.make();
       const loader = yield* makeLoader(expected, {
         switchDeadline: "1 second",
@@ -3480,6 +3547,7 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
             Layer.succeed(ServerExtensionHost.ServerExtensionHost, {
               ...host,
               install: install(host.install),
+              announce: host.announce.pipe(Effect.andThen(Queue.offer(announces, undefined))),
             }),
             tokens([granted], feedUrl),
             binding(account),
@@ -3488,7 +3556,7 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
         ),
         Scope.provide(scope),
       );
-      return { loader, host, scope, contexts };
+      return { loader, host, scope, contexts, announced: Queue.take(announces) };
     });
 
   it.effect("a first install that never ends holds neither the first check nor shutdown", () =>
@@ -3526,7 +3594,7 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
             const installing = yield* Deferred.make<void>();
             // The first install waits past its deadline, then registers the add-on after all.
             let first = true;
-            const { loader, contexts, scope } = yield* firstInstall(
+            const { loader, host, contexts, scope, announced } = yield* firstInstall(
               (real) => (contracts, register, addon) =>
                 Effect.suspend(() => {
                   if (!first) return real(contracts, register, addon);
@@ -3545,17 +3613,15 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
             assert.isFalse(isExtensionAvailable());
 
             // It ends now: what it registered is not trusted; the host is asked off, then on again
-            // for the lease that holds.
+            // for the lease that holds. The registration and both switches write to disk, so each
+            // is waited for with the clock still: no deadline can pass while the disk is slow.
             yield* Deferred.succeed(release, undefined);
-            let available = false;
-            for (let second = 0; second < 120 && !available; second += 1) {
-              yield* TestClock.adjust("1 second");
-              available = Option.match(yield* loader.running, {
-                onNone: () => false,
-                onSome: (running) => running.available,
-              });
-            }
-            assert.isTrue(available);
+            yield* host.installedLater;
+            // Registered, and still off: only a switch on that the host confirms opens the gate.
+            assert.isFalse(isExtensionAvailable());
+            yield* announced;
+            const running = yield* loader.running;
+            assert.isTrue(Option.isSome(running) && running.value.available);
             assert.isTrue(isExtensionAvailable());
             assert.strictEqual(contexts.length, 2);
             assert.isTrue(Exit.isFailure(yield* Effect.exit(contexts[0]!.secrets.get("probe"))));
@@ -3591,6 +3657,7 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
         yield* harness.loader.recheck;
         assert.strictEqual(yield* harness.webJs, 404);
         yield* TestClock.adjust("1 minute");
+        yield* untilAnnounced(harness.host, workOpen);
         assert.strictEqual(yield* harness.webJs, 200);
         assert.isTrue(isExtensionAvailable());
       }).pipe(Effect.scoped, Effect.provide(hostServices)),
@@ -3768,14 +3835,9 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
           assert.isFalse(isExtensionAvailable());
           // The next tick asks again, for the binding as it is now, and grants it. Its decision
           // fetches from the local channel, which the test clock does not wait for: each change of
-          // what clients see is announced, so wait on those until Work opens (at most 3: the host
-          // off, registered again, the gate open).
+          // what clients see is announced, so wait on those until Work opens.
           yield* TestClock.adjust("1 minute");
-          for (let change = 0; change < 3; change += 1) {
-            const seen = yield* harness.host.snapshot;
-            if (isExtensionAvailable()) break;
-            yield* seen.changed;
-          }
+          yield* untilAnnounced(harness.host, workOpen);
           assert.strictEqual(yield* harness.webJs, 200);
           assert.isTrue(isExtensionAvailable());
         }).pipe(Effect.scoped, Effect.provide(hostServices)),
@@ -3825,11 +3887,7 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
           );
           harness.onDecision(undefined);
           assert.isTrue(wasAsked, "no check after the same account bound again");
-          for (let change = 0; change < 3; change += 1) {
-            const seen = yield* harness.host.snapshot;
-            if (isExtensionAvailable()) break;
-            yield* seen.changed;
-          }
+          yield* untilAnnounced(harness.host, workOpen);
           assert.strictEqual(yield* harness.webJs, 200);
           assert.isTrue(isExtensionAvailable());
         }).pipe(Effect.scoped, Effect.provide(hostServices)),
@@ -3861,10 +3919,12 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
         harness.onBindingRead(undefined);
         assert.isDefined(connected, "no socket connected between registration and the gate");
         assert.isTrue(isExtensionAvailable());
-        // That socket is told the extension changed, so its client reconnects and sees Work.
-        const told = yield* Effect.forkChild(connected!.changed);
-        yield* settle;
-        assert.isDefined(told.pollUnsafe(), "the socket was never told the gate opened");
+        // That socket is told the extension changed, so its client reconnects and sees Work. It
+        // was told as the gate opened, so this ends at once; the bound is real time, not a count.
+        const told = yield* TestClock.withLive(
+          Effect.timeoutOption(connected!.changed, "5 seconds"),
+        );
+        assert.isTrue(Option.isSome(told), "the socket was never told the gate opened");
       }).pipe(Effect.scoped, Effect.provide(hostServices)),
     ),
   );
