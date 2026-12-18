@@ -217,6 +217,15 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.selectionText()).toBe("end");
   });
 
+  it("maps points between viewport and screen across repeated conversions", async () => {
+    const core = await createCore();
+    core.write("a\r\nb\r\nc\r\nd\r\ne");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(core.viewportPointToScreen(1, 0)).toEqual({ x: 1, y: 2 });
+      expect(core.screenPointToViewport(3, 4)).toEqual({ x: 3, y: 2 });
+    }
+  });
+
   it("encodes Kitty keys with the keyboard layout active at keypress time", async () => {
     let layout = new Map([["KeyQ", "q"]]);
     const keyboard = Object.assign(new EventTarget(), {
@@ -313,6 +322,21 @@ describe("GhosttyTerminalCore snapshots", () => {
       underline: false,
       selected: false,
     });
+  });
+
+  it("rebuilds the grid to the new shape when the terminal grows and shrinks", async () => {
+    const core = await createCore();
+    core.write("ab\r\ncd");
+    const shape = () => {
+      const { rowData } = core.snapshot();
+      return { rows: rowData.length, cols: [...new Set(rowData.map((row) => row.cells.length))] };
+    };
+    expect(shape()).toEqual({ rows: 3, cols: [12] });
+    core.resize(20, 6, 8, 16);
+    expect(shape()).toEqual({ rows: 6, cols: [20] });
+    core.resize(5, 2, 8, 16);
+    expect(shape()).toEqual({ rows: 2, cols: [5] });
+    expect(core.snapshot().rowData.map((row) => row.text)).toEqual(["ab", "cd"]);
   });
 
   it("reads SGR 58 underline colors from RGB and palette indexes", async () => {
@@ -600,6 +624,35 @@ describe("GhosttyTerminalCore scrollback", () => {
       const scrollbar = core.scrollbarState();
       // max_scrollback is a byte budget in the pinned ABI, not a row count.
       expect(scrollbar!.total - scrollbar!.len).toBeGreaterThan(1_000);
+    } finally {
+      core.dispose();
+    }
+  });
+
+  it("scrolls by each delta and back to the bottom with one reused request", async () => {
+    const core = await GhosttyTerminalCore.create(
+      80,
+      10,
+      8,
+      16,
+      {
+        foreground: { r: 255, g: 255, b: 255 },
+        background: { r: 0, g: 0, b: 0 },
+        cursor: { r: 255, g: 255, b: 255 },
+      },
+      () => {},
+    );
+    try {
+      core.write(Array.from({ length: 100 }, (_, index) => `${index}\r\n`).join(""));
+      const bottom = core.scrollbarState()!.offset;
+      core.scroll(-5);
+      expect(core.scrollbarState()!.offset).toBe(bottom - 5);
+      core.scroll(-3);
+      expect(core.scrollbarState()!.offset).toBe(bottom - 8);
+      core.scrollToBottom();
+      expect(core.scrollbarState()!.offset).toBe(bottom);
+      core.scroll(-2);
+      expect(core.scrollbarState()!.offset).toBe(bottom - 2);
     } finally {
       core.dispose();
     }
