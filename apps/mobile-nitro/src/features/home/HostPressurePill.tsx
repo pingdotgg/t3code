@@ -77,8 +77,9 @@ function useNowMinuteMs(): number {
   return Date.parse(`${minute}:00Z`);
 }
 
-/** Collapsed pill height (42pt minHeight + 2pt border) + 12pt bottom offset + 8pt breathing room. */
-const HOST_PRESSURE_COLLAPSED_CLEARANCE = 64;
+// Android's new chat button sits 16dp above the tabs and is 56dp tall.
+const BOTTOM_OFFSET = Platform.OS === "android" ? 16 + 56 + 12 : 12;
+const HOST_PRESSURE_COLLAPSED_CLEARANCE = BOTTOM_OFFSET + 42 + 2 + 8;
 
 // Leaving the warning for another screen collapses it, as opening a thread does.
 const CollapseWarning = createContext<() => void>(() => {});
@@ -157,7 +158,7 @@ export function HostPressurePill(props: {
         position: "absolute",
         left: insets.left + 16,
         right: insets.right + 16,
-        bottom: insets.bottom + 12,
+        bottom: insets.bottom + BOTTOM_OFFSET,
       }}
     >
       <View
@@ -210,10 +211,11 @@ export function HostPressurePill(props: {
                 paddingTop: 4,
               }}
             >
+              {/* Nitro defaults to flex: 1, which collapses inside this auto-height warning. */}
               <ScrollView
                 contentInsetAdjustmentBehavior="never"
                 isNestedScrollingEnabled
-                layout={{ maxHeight: 280 }}
+                layout={{ flex: 0, maxHeight: 280 }}
               >
                 <ScrollViewContent layout={{ gap: 12, paddingTop: 8 }}>
                   <CollapseWarning value={() => setExpanded(false)}>
@@ -427,7 +429,7 @@ function HostPressureAgentRow(props: {
             });
           }
         }}
-        layout={{ flex: 1, minWidth: 0 }}
+        layout={{ flex: 1, minWidth: 0, minHeight: 48, justifyContent: "center" }}
       >
         <Text fontSize={13} color={theme.foreground} numberOfLines={1} iosRenderer="label">
           {name}
@@ -438,7 +440,7 @@ function HostPressureAgentRow(props: {
       </Text>
       {threadId !== null && canMove ? (
         <Pressable
-          layout={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+          layout={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}
           onPress={() => {
             collapseWarning();
             navigation.push("ThreadHandoff", { environmentId: props.environmentId, threadId });
@@ -465,6 +467,7 @@ function HostPressureAgentRow(props: {
               if (confirmed) void forceStop(threadId, runId);
             });
           }}
+          layout={{ minHeight: 48, justifyContent: "center" }}
           style={{ opacity: stopping ? 0.5 : 1 }}
         >
           <Text fontSize={13} fontWeight="medium" color={theme.danger}>
