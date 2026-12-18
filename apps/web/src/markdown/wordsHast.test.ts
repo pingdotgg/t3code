@@ -621,3 +621,14 @@ describe("chunked footnote references", () => {
     expect(splitMarkdown(text).footnotes?.chunkRefs.flat()).toEqual(rendered);
   });
 });
+
+// Codex final answers from bug reports, with the private-use web citation markers the service left unresolved.
+it.each([
+  ["Codex keeps switching accounts. citeturn262013search1", "Codex keeps switching accounts."],
+  [
+    "Node.js 26 is the LTS line. citeturn692298search8turn692298search6",
+    "Node.js 26 is the LTS line.",
+  ],
+])("hides unresolved Codex web citation markers in %j", (markdown, text) => {
+  expect(wordsHtml(markdown)).toBe(`<p dir="ltr">${text}</p>`);
+});
