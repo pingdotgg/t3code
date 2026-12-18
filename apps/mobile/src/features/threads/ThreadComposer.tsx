@@ -1227,7 +1227,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   placeholder={editorPlaceholder}
                   placeholderHint={editorPlaceholderHint}
                   onPlaceholderHintPress={() => {
-                    if (offeredPromptSuggestion === null || isEditorLocked || !ownsActiveDraft()) {
+                    if (
+                      offeredPromptSuggestion === null ||
+                      isEditorLocked ||
+                      !ownsActiveDraft() ||
+                      // The editor turns read-only a render after an import starts.
+                      appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
+                    ) {
                       return;
                     }
                     const end = offeredPromptSuggestion.length;
