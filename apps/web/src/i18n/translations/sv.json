@@ -23605,5 +23605,13 @@
   "db7510b9fd01d062": "Åsidosättningar",
   "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
   "1c62629150f90c20": "Alla repon som ägaren har",
-  "d474542c17ada902": "Lägg till åsidosättning"
+  "d474542c17ada902": "Lägg till åsidosättning",
+  "688fefe633059e3b": "Godkännanden",
+  "1bdc3bbdc8c4156a": "Granska väntande kommando- och verktygsgodkännanden för den här tråden.",
+  "3522482a4c0254c3": "Inga väntande godkännanden för den här tråden.",
+  "882dd1aee28939f2": "Öppna panelen Godkännanden",
+  "acfc90c26bddb665": "Visa godkännanden i högerpanelen",
+  "b267a237fd59811f": "Öppnar en dedikerad flik för Godkännanden i högerpanelen när ett kommando eller verktyg kräver ditt godkännande, i stället för att visa kontrollerna direkt i tidslinjen.",
+  "6e891178988c6dbd": "Återställ godkännanden i högerpanelen till standard",
+  "7898d627cbee5c5a": "godkännanden högerpanel sidopanel kommando behörigheter öppna automatiskt"
 }

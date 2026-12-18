@@ -23772,5 +23772,13 @@
   "db7510b9fd01d062": "Anulaciones",
   "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
   "1c62629150f90c20": "Todos los repositorios de este propietario",
-  "d474542c17ada902": "Añadir anulación"
+  "d474542c17ada902": "Añadir anulación",
+  "688fefe633059e3b": "Aprobaciones",
+  "1bdc3bbdc8c4156a": "Revisa las aprobaciones pendientes de comandos y herramientas para este hilo.",
+  "3522482a4c0254c3": "No hay aprobaciones pendientes para este hilo.",
+  "882dd1aee28939f2": "Abrir panel de Aprobaciones",
+  "acfc90c26bddb665": "Mostrar aprobaciones en el panel derecho",
+  "b267a237fd59811f": "Abre una pestaña dedicada de Aprobaciones en el panel derecho cuando un comando o herramienta requiera tu aprobación, en lugar de expandir los controles en la línea de tiempo.",
+  "6e891178988c6dbd": "Restablecer aprobaciones en el panel derecho al valor predeterminado",
+  "7898d627cbee5c5a": "aprobaciones panel derecho barra lateral comando aprobación permisos abrir automáticamente"
 }

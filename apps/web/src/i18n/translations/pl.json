@@ -25475,5 +25475,13 @@
   "db7510b9fd01d062": "Nadpisania",
   "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
-  "d474542c17ada902": "Dodaj nadpisanie"
+  "d474542c17ada902": "Dodaj nadpisanie",
+  "688fefe633059e3b": "Zatwierdzenia",
+  "1bdc3bbdc8c4156a": "Przejrzyj oczekujące zatwierdzenia poleceń i narzędzi dla tego wątku.",
+  "3522482a4c0254c3": "Brak oczekujących zatwierdzeń dla tego wątku.",
+  "882dd1aee28939f2": "Otwórz panel Zatwierdzenia",
+  "acfc90c26bddb665": "Pokaż zatwierdzenia w prawym panelu",
+  "b267a237fd59811f": "Otwiera dedykowaną kartę Zatwierdzenia w prawym panelu, gdy polecenie lub narzędzie wymaga zatwierdzenia, zamiast rozwijać przyciski bezpośrednio na osi czasu.",
+  "6e891178988c6dbd": "Przywróć domyślne ustawienie zatwierdzeń w prawym panelu",
+  "7898d627cbee5c5a": "zatwierdzenia prawy panel pasek boczny polecenie uprawnienia automatyczne otwieranie"
 }
