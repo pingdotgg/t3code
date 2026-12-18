@@ -7,7 +7,6 @@
 import * as NodeModule from "node:module";
 
 import { ManagedPolicyDocument, type ManagedPolicySummary } from "@t3tools/contracts";
-import { contributedDriverKinds, ProviderPluginSelection } from "@t3tools/plugin-api/release";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -30,7 +29,7 @@ import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
 import * as ManagedSettings from "./managedSettings.ts";
-import { ProviderPluginError } from "../plugins/ProviderPluginError.ts";
+import * as ProviderPluginSource from "../plugins/ProviderPluginSource.ts";
 
 export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
@@ -206,20 +205,7 @@ const make = Effect.gen(function* () {
         )
       : Option.none<string>();
   const platform = yield* HostProcess.Platform;
-  // The policy is read before any provider artifact loads, so it learns contributed drivers from
-  // the selection alone. A selection the catalog will refuse is refused here too, with its error.
-  const environment = yield* HostProcess.Environment;
-  const configured = environment.T3CODE_PROVIDER_PLUGINS?.trim();
-  const decodeSelection = Schema.decodeUnknownEffect(
-    Schema.fromJsonString(ProviderPluginSelection),
-  );
-  const contributed = configured
-    ? decodeSelection(configured).pipe(
-        Effect.map(contributedDriverKinds),
-        Effect.mapError((cause) => new ProviderPluginError({ stage: "selection", cause })),
-      )
-    : Effect.succeed([]);
-  const policy = yield* contributed.pipe(
+  const policy = yield* ProviderPluginSource.driverKinds.pipe(
     Effect.flatMap((kinds) =>
       Option.match(devPath, {
         onSome: (path) =>

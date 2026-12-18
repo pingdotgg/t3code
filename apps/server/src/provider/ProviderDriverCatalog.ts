@@ -1,18 +1,16 @@
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
 import type { ServerProviderPlugin } from "@t3tools/contracts";
-import { ProviderPluginSelection } from "@t3tools/plugin-api/release";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
+import { serveInstalledNode } from "../plugins/installedNodeArtifacts.ts";
+import * as ProviderPluginSource from "../plugins/ProviderPluginSource.ts";
 import type { PreparedProviderInputs } from "../plugins/providerPreparation.ts";
 import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
-import { ProviderPluginError } from "../plugins/ProviderPluginError.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
 import { restoreProviderSecretFields } from "../settingsSecrets.ts";
 
@@ -22,8 +20,6 @@ import {
   type BuiltInDriversEnv,
   type BuiltInUsageReadersEnv,
 } from "./builtInDrivers.ts";
-
-const decodeSelection = Schema.decodeEffect(Schema.fromJsonString(ProviderPluginSelection));
 
 export class ProviderDriverCatalog extends Context.Reference<{
   readonly drivers: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>>;
@@ -38,22 +34,28 @@ export class ProviderDriverCatalog extends Context.Reference<{
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
-    const environment = yield* HostProcess.Environment;
-    const configured = environment.T3CODE_PROVIDER_PLUGINS?.trim();
-    if (configured) {
-      const selection = yield* decodeSelection(configured).pipe(
-        Effect.mapError((cause) => new ProviderPluginError({ stage: "selection", cause })),
-      );
+    const { selection, installation } = yield* ProviderPluginSource.current;
+    if (selection) {
       const owners = yield* reserveProviderOwnership(selection);
       restoreProviderSecretFields(owners);
       const { stateDir } = yield* ServerConfig.ServerConfig;
       const presetSource = { stateDir, fs: yield* FileSystem.FileSystem, path: yield* Path.Path };
       return Layer.effect(
         ProviderDriverCatalog,
-        loadProviderPlugins(selection, undefined, owners, presetSource).pipe(
+        Effect.gen(function* () {
+          const runtimeSelection = installation?.nodeFiles.size
+            ? yield* serveInstalledNode(installation)
+            : selection;
+          const catalog = yield* loadProviderPlugins(
+            runtimeSelection,
+            undefined,
+            owners,
+            presetSource,
+          );
           // What a loaded artifact declared about its secrets must survive a later cold start.
-          Effect.tap((catalog) => reserveProviderOwnership(selection, catalog.owners)),
-        ),
+          yield* reserveProviderOwnership(selection, catalog.owners);
+          return catalog;
+        }),
       );
     }
     // A newer host must not adopt an account ID reserved by an absent plugin.

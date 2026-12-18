@@ -20,11 +20,19 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Path from "effect/Path";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { serveFixtureArtifacts } from "../../../examples/provider-fixture/scripts/artifacts.ts";
+import {
+  serveFixtureArtifacts,
+  stageFixtureDistribution,
+} from "../../../examples/provider-fixture/scripts/artifacts.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import * as ProviderPluginInstaller from "../src/plugins/ProviderPluginInstaller.ts";
+import * as ProviderPluginSource from "../src/plugins/ProviderPluginSource.ts";
+import * as ProviderDriverCatalog from "../src/provider/ProviderDriverCatalog.ts";
 import { loadProviderPlugins } from "../src/plugins/providerPlugins.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import { BUILT_IN_DRIVERS } from "../src/provider/builtInDrivers.ts";
@@ -45,6 +53,15 @@ const assert = (check: () => void, detail: string) =>
     try: check,
     catch: (cause) => new ProviderFederationCheckError({ detail, cause }),
   });
+
+const fixtureArtifacts = Effect.acquireRelease(
+  Effect.tryPromise({
+    try: () => serveFixtureArtifacts(),
+    catch: (cause) =>
+      new ProviderFederationCheckError({ detail: "Cannot serve the built fixture.", cause }),
+  }),
+  (server) => Effect.promise(server.close),
+);
 
 const instanceId = ProviderInstanceId.make("federation_fixture_work");
 const driverKind = ProviderDriverKind.make("federationFixture");
@@ -80,6 +97,14 @@ const checkRestart = Effect.fn("checkProviderFederation.restart")(function* (inp
     undefined,
     input.owners,
   );
+  yield* checkAccount(catalog, input);
+  return catalog.owners;
+});
+
+const checkAccount = Effect.fn("checkProviderFederation.account")(function* (
+  catalog: Effect.Success<typeof ProviderDriverCatalog.ProviderDriverCatalog>,
+  input: { readonly save: boolean; readonly available: boolean },
+) {
   const settings = yield* ServerSettingsModule.ServerSettingsService;
   if (input.save) {
     yield* settings.updateProviderInstance({
@@ -124,7 +149,7 @@ const checkRestart = Effect.fn("checkProviderFederation.restart")(function* (inp
   const instance = yield* registry.getInstance(instanceId);
   const unavailable = yield* registry.listUnavailable;
   yield* assert(() => {
-    NodeAssert.equal(catalog.providerPlugins[0]?.available, input.available);
+    NodeAssert.equal(catalog.providerPlugins?.[0]?.available, input.available);
     NodeAssert.equal(drivers.length, input.available ? 1 : 0);
     NodeAssert.equal(instance !== undefined, input.available);
     NodeAssert.equal(unavailable.length, input.available ? 0 : 1);
@@ -145,8 +170,154 @@ const checkRestart = Effect.fn("checkProviderFederation.restart")(function* (inp
       NodeAssert.equal(maintenance.latestVersionCacheKey, host.paths.baseDir);
     }, "The real remote did not consume the restored settings and the host's ProviderHost service.");
   }
-  return catalog.owners;
 });
+
+const RestartState = Schema.Literals(["save", "available", "unavailable", "disabled"]);
+type RestartState = typeof RestartState.Type;
+
+const installedRestart = Effect.fn("checkProviderFederation.installedRestart")(function* (
+  releaseId: string,
+  state: RestartState,
+  providerUrl: string | undefined,
+) {
+  const catalog = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+  const source = yield* ProviderPluginSource.ProviderPluginSource;
+  const installation = source.installation;
+  const available = state === "save" || state === "available";
+  yield* assert(() => {
+    NodeAssert.ok(installation);
+    const selected = installation.selection.plugins[0];
+    NodeAssert.ok(selected);
+    NodeAssert.equal(selected.release.releaseId, releaseId);
+    NodeAssert.equal(catalog.providerPlugins?.[0]?.releaseId, releaseId);
+    const { node, web } = selected.release.artifacts;
+    if (providerUrl === undefined) {
+      NodeAssert.equal(installation.webFiles.has(web.entry), available);
+    } else {
+      NodeAssert.equal(selected.enabled, state !== "disabled");
+      NodeAssert.equal(node.entry, new URL("./node/mf-manifest.json", providerUrl).href);
+      NodeAssert.equal(web.entry, new URL("./web/mf-manifest.json", providerUrl).href);
+      NodeAssert.equal(installation.nodeFiles.size, 0);
+      NodeAssert.equal(installation.webFiles.size, 0);
+    }
+  }, "Browser and server need the same installed fixture.");
+  yield* checkAccount(catalog, { save: state === "save", available });
+});
+
+const restartInstalled = Effect.fn("checkProviderFederation.launch")(function* (
+  baseDir: string,
+  releaseId: string,
+  state: RestartState,
+  providerUrl?: string,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const args = [import.meta.filename, "--installed", baseDir, releaseId, state];
+  if (providerUrl !== undefined) args.push(providerUrl);
+  const code = yield* spawner.exitCode(
+    ChildProcess.make(process.execPath, args, {
+      env: { HOME: baseDir, T3CODE_HOME: baseDir },
+      stdout: "inherit",
+      stderr: "inherit",
+    }),
+  );
+  yield* assert(() => NodeAssert.equal(code, 0), `Installed provider restart failed (${state}).`);
+  yield* Console.log(`Installed provider ${releaseId} ${state}. Saved account retained.`);
+});
+
+const checkInstallation = Effect.fn("checkProviderFederation.installation")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-installed-provider-" });
+  const { stateDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+  const stage = (id: "fixture-v1" | "fixture-v2") =>
+    Effect.promise(() => stageFixtureDistribution(path.join(baseDir, id), id));
+  const first = yield* stage("fixture-v1");
+  const second = yield* stage("fixture-v2");
+  yield* Effect.gen(function* () {
+    const installer = yield* ProviderPluginInstaller.ProviderPluginInstaller;
+    yield* installer.install(first.store, first.lockSha256);
+    yield* restartInstalled(baseDir, "fixture-v1", "save");
+    const rejected = yield* installer.install(second.store, first.lockSha256).pipe(Effect.result);
+    const active = yield* installer.status();
+    yield* assert(() => {
+      NodeAssert.equal(rejected._tag, "Failure");
+      NodeAssert.equal(active?.lockSha256, first.lockSha256);
+    }, "An incorrect lock pin changed the active release.");
+    yield* installer.install(second.store, second.lockSha256);
+    yield* installer.install(second.store, second.lockSha256);
+    yield* restartInstalled(baseDir, "fixture-v2", "available");
+    yield* installer.rollback();
+    yield* restartInstalled(baseDir, "fixture-v1", "available");
+    yield* installer.disable();
+    yield* installer.disable();
+    yield* restartInstalled(baseDir, "fixture-v1", "unavailable");
+    yield* installer.rollback();
+    yield* restartInstalled(baseDir, "fixture-v1", "available");
+    const manifest = path.join(
+      stateDir,
+      "plugin-artifacts",
+      "installed",
+      first.inventorySha256,
+      "files",
+      "web",
+      "mf-manifest.json",
+    );
+    yield* fs.chmod(manifest, 0o600);
+    yield* fs.writeFileString(manifest, "{}");
+    yield* restartInstalled(baseDir, "fixture-v1", "unavailable");
+    yield* installer.install(first.store, first.lockSha256);
+    yield* restartInstalled(baseDir, "fixture-v1", "available");
+    yield* fs.writeFileString(path.join(stateDir, "plugin-artifacts", "activation.json"), "{");
+    const broken = yield* installer.status().pipe(Effect.result);
+    yield* assert(
+      () => NodeAssert.equal(broken._tag, "Failure"),
+      "A corrupt activation must not silently load defaults.",
+    );
+    const recovered = yield* installer.install(second.store);
+    yield* assert(
+      () => NodeAssert.equal(recovered.lockSha256, second.lockSha256),
+      "Installing without a pin must use the distribution's declared lock.",
+    );
+    yield* restartInstalled(baseDir, "fixture-v2", "available");
+  }).pipe(Effect.provide(ProviderPluginInstaller.layer(stateDir)));
+});
+
+const checkRemoteInstallation = Effect.fn("checkProviderFederation.remoteInstallation")(
+  function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-remote-provider-" });
+    const { stateDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+    yield* Effect.gen(function* () {
+      const installer = yield* ProviderPluginInstaller.ProviderPluginInstaller;
+      const providerUrl = yield* Effect.gen(function* () {
+        const { providerUrl } = yield* fixtureArtifacts;
+        const added = yield* installer.add(providerUrl);
+        const repeated = yield* installer.add(providerUrl);
+        const previous = yield* installer.rollback().pipe(Effect.result);
+        yield* assert(() => {
+          NodeAssert.deepStrictEqual(repeated, added);
+          NodeAssert.equal(previous._tag, "Failure");
+        }, "Adding the same remote twice must preserve the selection and rollback history.");
+        yield* restartInstalled(baseDir, "fixture-v1", "save", providerUrl);
+        yield* installer.disable();
+        yield* installer.disable();
+        yield* restartInstalled(baseDir, "fixture-v1", "disabled", providerUrl);
+        return providerUrl;
+      }).pipe(Effect.scoped);
+      const restored = yield* installer.rollback();
+      const active = yield* installer.status();
+      yield* assert(() => {
+        NodeAssert.deepStrictEqual(active, restored);
+        NodeAssert.deepStrictEqual(active?.remotes, [
+          { source: providerUrl, pluginId: "t3/reference-provider" },
+        ]);
+        NodeAssert.equal(active?.lockSha256, undefined);
+        NodeAssert.equal(active?.plugins[0]?.enabled, true);
+      }, "Rollback and status must restore the enabled remote while its publisher is offline.");
+      yield* restartInstalled(baseDir, "fixture-v1", "unavailable", providerUrl);
+    }).pipe(Effect.provide(ProviderPluginInstaller.layer(stateDir)));
+  },
+);
 
 export const checkProviderFederation = Effect.gen(function* () {
   yield* assert(
@@ -157,14 +328,7 @@ export const checkProviderFederation = Effect.gen(function* () {
       ),
     "The fixture must introduce a driver that is absent from the built-in catalog.",
   );
-  const artifact = yield* Effect.acquireRelease(
-    Effect.tryPromise({
-      try: () => serveFixtureArtifacts(),
-      catch: (cause) =>
-        new ProviderFederationCheckError({ detail: "Cannot serve the built fixture.", cause }),
-    }),
-    (server) => Effect.promise(server.close),
-  );
+  const artifact = yield* fixtureArtifacts;
   const fileSystem = yield* FileSystem.FileSystem;
   const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-fixture-account-" });
   const release = fixtureRelease(artifact.entry, "/federation/fixture/mf-manifest.json");
@@ -211,7 +375,23 @@ export const checkProviderFederation = Effect.gen(function* () {
 });
 
 if (import.meta.main) {
-  checkProviderFederation.pipe(
+  const [mode, home, release, state, providerUrl] = process.argv.slice(2);
+  const check =
+    mode === "--installed" && home && release && Schema.is(RestartState)(state)
+      ? installedRestart(release, state, providerUrl).pipe(
+          Effect.provide(
+            ProviderDriverCatalog.layer.pipe(
+              Layer.provideMerge(ProviderPluginSource.layer),
+              Layer.provideMerge(settingsLayer(home)),
+            ),
+          ),
+        )
+      : checkProviderFederation.pipe(
+          Effect.scoped,
+          Effect.andThen(checkInstallation()),
+          Effect.andThen(checkRemoteInstallation()),
+        );
+  check.pipe(
     Effect.scoped,
     Effect.provide(
       Layer.mergeAll(

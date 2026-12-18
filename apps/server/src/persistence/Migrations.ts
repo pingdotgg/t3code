@@ -15,6 +15,13 @@ import {
   reconciledV2PreviewHistory,
   reconcileV2PreviewMigration,
 } from "./reconcileV2PreviewMigration.ts";
+import {
+  federationEntries,
+  federationTable,
+  migrationSchemaSql,
+  migrationSchemaError,
+  type MigrationRow,
+} from "./FederationMigrations.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", () => import("./Migrations/001_OrchestrationEvents.ts")],
@@ -525,17 +532,9 @@ const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   173,
 ]);
 
-const makeMigrationLoader = (throughId?: number): Migrator.Loader<never> =>
-  Effect.succeed(
-    migrationEntries
-      .filter(([id]) => throughId === undefined || id <= throughId)
-      .map(([id, name, load]) => [id, name, Effect.promise(load)] as const),
-  );
-
 const FIRST_V2_MIGRATION_ID = 55;
 const manifestNames = new Map<number, string>(migrationManifest);
 export const BUILD_MIGRATION_HEAD = Math.max(...migrationManifest.map(([id]) => id));
-type MigrationRow = { readonly id: number; readonly name: string };
 
 const FIRST_DIVERGENT_MIGRATION_ID = 68;
 const upstreamMigrationTargets: ReadonlyArray<number | string> = [
@@ -798,13 +797,19 @@ export function checkMigrationHistory(
 
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
   const sql = yield* SqlClient.SqlClient;
-  const tables = yield* sql`
-    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
-  `;
-  if (tables.length === 0) return { latest: 0, preview: false, reconcile: undefined };
-  const recorded = yield* sql<MigrationRow>`
-    SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
-  `;
+  const schema = new Map(
+    (yield* sql.unsafe<{ readonly name: string; readonly type: string }>(migrationSchemaSql)).map(
+      ({ name, type }) => [name, type],
+    ),
+  );
+  const read = (table: string) =>
+    schema.get(table) === "table"
+      ? sql<MigrationRow>`SELECT migration_id AS id, name FROM ${sql(table)} ORDER BY migration_id`
+      : Effect.undefined;
+  const recorded = (yield* read("effect_sql_migrations")) ?? [];
+  const federation = yield* read(federationTable);
+  const error = migrationSchemaError(schema, recorded, federation);
+  if (error) return yield* error;
   const result = checkMigrationHistory(recorded, throughId);
   if (result.reason !== undefined) {
     return yield* new Migrator.MigrationError({ kind: "BadState", message: result.reason });
@@ -820,7 +825,13 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
-  return { latest: result.latest, preview: result.preview, reconcile: result.reconcile };
+  return {
+    latest: result.latest,
+    preview: result.preview,
+    reconcile: result.reconcile,
+    pendingFederation:
+      throughId === undefined ? federationEntries.slice(federation?.length ?? 0) : [],
+  };
 });
 
 export const isDatabaseBusy = (cause: unknown) =>
@@ -849,6 +860,7 @@ export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
 const run = Migrator.make({});
 
 export interface RunMigrationsOptions {
+  /** An explicit target builds a core-only snapshot. Federation runs after the full upgrade. */
   readonly toMigrationInclusive?: number | undefined;
 }
 
@@ -856,10 +868,14 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest, preview, reconcile } = yield* checkMigrations(toMigrationInclusive);
+  const { latest, preview, reconcile, pendingFederation } =
+    yield* checkMigrations(toMigrationInclusive);
   // The desktop waits past its readiness budget until the finished line follows this one.
   const hasPending =
-    preview || reconcile !== undefined || latest < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD);
+    preview ||
+    pendingFederation.length > 0 ||
+    reconcile !== undefined ||
+    latest < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD);
   if (hasPending) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   }
@@ -909,18 +925,21 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   const latestRecordedId = reconcile
     ? (yield* checkMigrations(toMigrationInclusive)).latest
     : latest;
-  const pending = migrationEntries.filter(
-    ([id]) =>
-      id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
-  );
+  const pending = [
+    ...migrationEntries
+      .filter(([id]) => id > latestRecordedId && id <= (toMigrationInclusive ?? Infinity))
+      .map((entry) => ({ entry, table: "effect_sql_migrations" })),
+    ...pendingFederation.map((entry) => ({ entry, table: federationTable })),
+  ];
   // One transaction per migration: an index build on a large database can take minutes, and a
   // restart then resumes after the last finished migration instead of rolling all of them back.
   yield* Effect.gen(function* () {
-    for (const [index, [id, name]] of pending.entries()) {
+    for (const [index, { entry, table }] of pending.entries()) {
+      const [id, name, load] = entry;
       const step = {
         current: index + 1,
         total: pending.length,
-        ...(LONG_MIGRATION_IDS.has(id) ? { long: true } : {}),
+        ...(table !== federationTable && LONG_MIGRATION_IDS.has(id) ? { long: true } : {}),
       };
       if (Option.isSome(progress)) {
         yield* Ref.set(progress.value.current, step);
@@ -933,7 +952,15 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
           }),
         );
       }
-      executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
+      const loader: Migrator.Loader<never> = Effect.succeed([[id, name, Effect.promise(load)]]);
+      const applied = yield* run({ table, loader });
+      if (applied.length === 0) {
+        return yield* new Migrator.MigrationError({
+          kind: "Locked",
+          message: `Could not record ${id}_${name} in ${table}. Retry when no other migration is running.`,
+        });
+      }
+      executedMigrations.push(...applied);
     }
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),

@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
@@ -553,7 +554,14 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         Effect.orElseSucceed(() => false),
       ));
 
+    const providerActivation = environment.isDevelopment
+      ? undefined
+      : yield* environment.providerActivation.pipe(
+          Effect.provideService(Path.Path, environment.path),
+          Effect.orElseSucceed(() => undefined),
+        );
     const bootstrap = {
+      ...(providerActivation === undefined ? {} : { providerActivation }),
       mode: "desktop" as const,
       noBrowser: true,
       port: backendExposure.port,

@@ -7,6 +7,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65_535) {
 }
 const server = await serveFixtureArtifacts(port);
 console.log(`Fixture Node artifact: ${server.entry}`);
+console.log(`Provider descriptor: t3 plugins add ${server.providerUrl}`);
 const stop = (exitCode: number) => {
   void server.close().then(
     () => {

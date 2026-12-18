@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "0.3.1",
+  "kind": "graph",
+  "title": "Capture invoice delivery attempts",
+  "summary": "The API queues a delivery attempt before the worker sends an invoice.",
+  "lenses": ["architecture", "data-flow", "data-model"],
+  "provenance": {
+    "repo": { "owner": "example", "name": "billing" },
+    "base": { "sha": "1111111111111111111111111111111111111111" },
+    "head": { "sha": "2222222222222222222222222222222222222222" },
+    "pullRequest": { "number": 42, "url": "https://github.com/example/billing/pull/42" }
+  },
+  "lanes": [
+    { "id": "billing", "label": "Billing API" },
+    { "id": "jobs", "label": "Jobs" }
+  ],
+  "nodes": [
+    {
+      "id": "invoice-handler",
+      "label": "Invoice handler",
+      "kind": "route",
+      "lane": "billing",
+      "delta": "modified",
+      "files": [{ "path": "src/invoice.ts", "startLine": 12 }]
+    },
+    {
+      "id": "delivery-worker",
+      "label": "Delivery worker",
+      "kind": "job",
+      "lane": "jobs",
+      "delta": "added",
+      "files": [{ "path": "src/worker.ts", "startLine": 3 }]
+    },
+    {
+      "id": "legacy-mailer",
+      "label": "Inline mailer",
+      "kind": "module",
+      "lane": "billing",
+      "delta": "removed",
+      "files": [{ "path": "src/legacy-mailer.ts", "startLine": 7 }]
+    }
+  ],
+  "edges": [
+    {
+      "id": "enqueue",
+      "from": "invoice-handler",
+      "to": "delivery-worker",
+      "kind": "queue",
+      "delta": "added",
+      "label": "Queue delivery",
+      "animated": true
+    }
+  ],
+  "flows": [
+    {
+      "id": "deliver",
+      "title": "Invoice delivery",
+      "participants": [{ "node": "invoice-handler" }, { "node": "delivery-worker" }],
+      "messages": [
+        {
+          "id": "send",
+          "from": "invoice-handler",
+          "to": "delivery-worker",
+          "label": "Delivery requested",
+          "kind": "async",
+          "delta": "added",
+          "files": [{ "path": "src/invoice.ts", "startLine": 12 }]
+        }
+      ]
+    }
+  ],
+  "dataModel": {
+    "stores": [{ "id": "billing-db", "label": "Billing DB", "platform": "Postgres" }],
+    "tables": [
+      {
+        "id": "delivery-attempts",
+        "label": "Delivery attempts",
+        "store": "billing-db",
+        "delta": "added",
+        "columns": [
+          { "name": "id", "type": "uuid", "key": "primary", "delta": "added" },
+          { "name": "attempted_at", "type": "timestamp", "delta": "added" }
+        ],
+        "files": [{ "path": "db/0042_delivery_attempts.sql", "startLine": 4 }]
+      }
+    ]
+  }
+}

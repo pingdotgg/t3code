@@ -7,8 +7,10 @@ import {
   PROVIDER_PLUGIN_API_VERSION,
   decodeProviderPluginSelection,
   planProviderOwnership,
+  resolveRemoteProviderRelease,
   validateProviderPluginIdentity,
   validateProviderReleaseCompatibility,
+  validateRemoteProviderUrl,
   type ProviderOwnership,
   type ProviderPluginRelease,
   type ProviderPluginSelection,
@@ -141,6 +143,83 @@ describe("provider release selection", () => {
         Error,
       );
     }
+  });
+});
+
+describe("remote provider releases", () => {
+  const source = "https://publisher.example/releases/v1/provider.json";
+
+  it("resolves relative entries and preserves independent artifact origins", () => {
+    const descriptor = release({
+      format: 2,
+      artifacts: {
+        node: { entry: "./node/mf-manifest.json", expose: "./provider" },
+        web: { entry: "https://WEB.example:443/v1/mf-manifest.json", expose: "./provider" },
+      },
+    });
+
+    expect(resolveRemoteProviderRelease(descriptor, source)).toEqual({
+      ...descriptor,
+      artifacts: {
+        node: {
+          entry: "https://publisher.example/releases/v1/node/mf-manifest.json",
+          expose: "./provider",
+        },
+        web: { entry: "https://web.example/v1/mf-manifest.json", expose: "./provider" },
+      },
+    });
+    expect(
+      resolveRemoteProviderRelease(
+        {
+          ...descriptor,
+          artifacts: { ...descriptor.artifacts, node: { entry: "../node.json", expose: "./node" } },
+        },
+        "http://localhost:3101/releases/provider.json",
+      ).artifacts.node.entry,
+    ).toBe("http://localhost:3101/node.json");
+  });
+
+  it("rejects unknown descriptor fields and unsafe entries in either target", () => {
+    const descriptor = release();
+    expect(() =>
+      resolveRemoteProviderRelease({ ...descriptor, permissions: [] }, source),
+    ).toThrow();
+    for (const target of ["node", "web"] as const) {
+      for (const entry of [
+        "http://cdn.example/manifest.json",
+        "./manifest.json#",
+        "//user@cdn.example/manifest.json",
+      ]) {
+        expect(() =>
+          resolveRemoteProviderRelease(
+            {
+              ...descriptor,
+              artifacts: {
+                ...descriptor.artifacts,
+                [target]: { ...descriptor.artifacts[target], entry },
+              },
+            },
+            source,
+          ),
+        ).toThrow();
+      }
+    }
+  });
+
+  it.each([
+    "./provider.json",
+    "file:///provider.json",
+    "https:publisher.example/provider.json",
+    "https:///publisher.example/provider.json",
+    "https://user:password@publisher.example/provider.json",
+    "https://@publisher.example/provider.json",
+    "https://*.publisher.example/provider.json",
+    "https://publisher.example;script-src/provider.json",
+    "https://publisher.example/provider.json#",
+    "https://publisher.example\\provider.json",
+    "http://localhost.publisher.example/provider.json",
+  ])("rejects an unsafe source URL %s", (url) => {
+    expect(() => validateRemoteProviderUrl(url)).toThrow();
   });
 });
 

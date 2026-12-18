@@ -38,6 +38,7 @@ import {
   pullRequestConversationItems,
   appendHandoff,
   pullRequestPanelContext,
+  pullRequestFeatureScope,
   threadPullRequestPanelTarget,
   visibleBody,
   latestPullRequestReviewOutcomes,
@@ -865,6 +866,67 @@ describe("pull request panel context beside a thread", () => {
     expect(pullRequestPanelContext(stackThread, surface(10856, { repository: "acme/web" }))).toBe(
       "page",
     );
+  });
+
+  it("binds feature reads only to the current thread, environment, project and linked review", () => {
+    const reference = { environmentId: "environment-a", threadId: "thread-a" };
+    const thread = { ...stackThread, environmentId: "environment-a", id: "thread-a" };
+    const review = surface(10832);
+    expect(pullRequestFeatureScope("environment-a", review, reference, thread)).toEqual({
+      environmentId: "environment-a",
+      projectId: "proj-a",
+      threadId: "thread-a",
+    });
+    expect(pullRequestFeatureScope("environment-b", review, reference, thread)).toBeNull();
+    expect(
+      pullRequestFeatureScope("environment-a", review, reference, {
+        ...thread,
+        environmentId: "environment-b",
+      }),
+    ).toBeNull();
+    expect(
+      pullRequestFeatureScope("environment-a", review, reference, {
+        ...thread,
+        id: "thread-b",
+      }),
+    ).toBeNull();
+    expect(
+      pullRequestFeatureScope("environment-a", review, reference, {
+        ...thread,
+        projectId: "proj-b",
+      }),
+    ).toBeNull();
+    expect(pullRequestFeatureScope("environment-a", surface(12320), reference, thread)).toBeNull();
+    expect(pullRequestFeatureScope("environment-a", review, reference, null)).toBeNull();
+    expect(
+      pullRequestFeatureScope(
+        "environment-a",
+        surface(10832, { host: "github.example.com" }),
+        reference,
+        thread,
+      ),
+    ).toBeNull();
+    expect(
+      pullRequestFeatureScope(
+        "environment-a",
+        surface(10832, { host: undefined }),
+        reference,
+        thread,
+      ),
+    ).toBeNull();
+    const legacyThread = { ...thread, pullRequests: [] };
+    expect(pullRequestPanelContext(legacyThread, surface(10856))).toBe("thread");
+    expect(
+      pullRequestFeatureScope("environment-a", surface(10856), reference, legacyThread),
+    ).toBeNull();
+    expect(
+      pullRequestFeatureScope(
+        "environment-a",
+        surface(10856, { host: "github.example.com" }),
+        reference,
+        legacyThread,
+      ),
+    ).toBeNull();
   });
 
   describe("the Pull request entry's target", () => {

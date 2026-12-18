@@ -267,6 +267,7 @@ export const make = Effect.gen(function* () {
       databaseStorage: true,
       otlpEndpointCheck: true,
       skillsLibrary: true,
+      providerPluginManagement: true,
       textGeneratorUpdates: true,
       agentMcpServerUpdates: true,
       secretSourceCheck: true,

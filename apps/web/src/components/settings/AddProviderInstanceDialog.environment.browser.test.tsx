@@ -173,11 +173,13 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await click("Next");
     const endpoint = page.getByRole("textbox", { name: "Endpoint", exact: true });
     await expect.element(endpoint).toBeVisible();
+    await userEvent.click(endpoint);
     await userEvent.fill(endpoint, "fixture://account");
+    await userEvent.tab();
+    await expect.element(endpoint).toHaveValue("fixture://account");
     const submit = page.getByRole("button", { name: "Add instance", exact: true });
     await expect.element(submit).toBeEnabled();
-    (submit.element() as HTMLButtonElement).focus();
-    await userEvent.keyboard("{Enter}");
+    await click("Add instance");
     expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         operation: "create",

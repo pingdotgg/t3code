@@ -6,7 +6,11 @@ import {
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
+import type { PullRequestCodeViewProps } from "@t3tools/plugin-api/ui";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
+import { installUiComposition } from "~/federation/uiComposition";
 
 import "~/index.css";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
@@ -359,6 +363,75 @@ async function expectFileHeaderShown(
     expect(bottom).toBeLessThanOrEqual(bounds.bottom);
   });
 }
+
+it("keeps the live review inside a selected layout and revokes its callbacks on return to Default", async () => {
+  const { tab } = setup({ paged: true });
+  const key = "t3code.pullRequestCodeView";
+  window.localStorage.removeItem(key);
+  const declaration = {
+    localId: "review",
+    kind: "pull-request.code-view",
+    label: "Custom review",
+    order: 0,
+  } as const;
+  const release = {
+    format: 1,
+    pluginId: "example/reviewer",
+    releaseId: "v1",
+    ...uiHostCompatibility,
+    contributions: [declaration],
+    artifacts: { web: { entry: "/review/mf-manifest.json", expose: "./ui" } },
+  } as const;
+  const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+  const dispose = installUiComposition(registry);
+  using _cleanup = {
+    [Symbol.dispose]() {
+      dispose();
+      window.localStorage.removeItem(key);
+    },
+  };
+  const capture = vi.fn<(props: PullRequestCodeViewProps) => void>();
+  registry.register(release, {
+    uiPlugin: {
+      ...release,
+      target: "web",
+      contributions: [
+        {
+          ...declaration,
+          Component: (props: PullRequestCodeViewProps) => (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  capture(props);
+                  void props.revealLocation("late.test.ts", { side: "right", line: 1 });
+                }}
+              >
+                Inspect later file
+              </button>
+              {props.children}
+            </>
+          ),
+        },
+      ],
+    },
+  });
+  const container = pagedContainer();
+  await using screen = await render(tab(0), { container });
+  const menu = screen.getByRole("button", { name: "Review layout" });
+  const inspect = screen.getByRole("button", { name: "Inspect later file" });
+  await expect.element(inspect).not.toBeInTheDocument();
+  await menu.click();
+  await page.getByRole("menuitemradio", { name: "Custom review" }).click();
+  await inspect.click();
+  await expectFileHeaderShown(screen, container, "late.test.ts");
+  const [view] = capture.mock.calls[0]!;
+  await menu.click();
+  await page.getByRole("menuitemradio", { name: "Default" }).click();
+  await expect.element(inspect).not.toBeInTheDocument();
+  await expect(view.revealLocation("early-0.ts")).resolves.toEqual({ status: "stale" });
+  await expect(view.readRevisionFile("early-0.ts")).resolves.toEqual({ status: "inactive" });
+});
 
 it("scrolls to a file asked for as the tab opens", async () => {
   const { tab } = setup({ paged: true });

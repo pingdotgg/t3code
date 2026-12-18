@@ -1,0 +1,41 @@
+{
+  "name": "@t3tools/plugin-thread-context",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./release": {
+      "types": "./src/release.ts",
+      "import": "./src/release.ts"
+    },
+    "./operation": {
+      "types": "./src/operation.ts",
+      "import": "./src/operation.ts"
+    },
+    "./server": {
+      "types": "./src/server.ts",
+      "import": "./src/server.ts"
+    },
+    "./client": {
+      "types": "./src/client.tsx",
+      "import": "./src/client.tsx"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
+    "serve:federation": "node scripts/serve-federation.ts"
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/plugin-api": "workspace:*",
+    "effect": "catalog:",
+    "react": "catalog:"
+  },
+  "devDependencies": {
+    "@module-federation/rsbuild-plugin": "2.9.4",
+    "@rslib/core": "1.1.0",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:"
+  }
+}

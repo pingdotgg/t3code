@@ -901,36 +901,65 @@ describe("sparse ServerSettings wire encoding", () => {
     expect(compact).not.toHaveProperty("sparseSettings");
   });
 
-  it("rejects compactSnapshot payloads that omit both settings and sparseSettings", () => {
-    const baseCompactConfig = {
-      environment: {
-        environmentId: EnvironmentId.make("env-1"),
-        label: "Env",
-        platform: { os: "linux" as const, arch: "x64" as const },
-        serverVersion: "1.0.0",
-        capabilities: { repositoryIdentity: true },
-      },
-      auth: {
-        policy: "loopback-browser" as const,
-        bootstrapMethods: [] as const,
-        sessionMethods: ["browser-session-cookie" as const],
-        sessionCookieName: "t3_session",
-      },
-      cwd: "/tmp",
-      keybindingsConfigPath: "/tmp/keybindings.json",
-      keybindings: [] as const,
-      issues: [] as const,
-      providers: [] as const,
-      availableEditors: [] as const,
-      observability: {
-        logsDirectoryPath: "/tmp/logs",
-        localTracingEnabled: false,
-        otlpTracesEnabled: false,
-        otlpMetricsEnabled: false,
-        otlpLogsEnabled: false,
-      },
-    };
+  const baseCompactConfig = {
+    environment: {
+      environmentId: EnvironmentId.make("env-1"),
+      label: "Env",
+      platform: { os: "linux" as const, arch: "x64" as const },
+      serverVersion: "1.0.0",
+      capabilities: { repositoryIdentity: true },
+    },
+    auth: {
+      policy: "loopback-browser" as const,
+      bootstrapMethods: [] as const,
+      sessionMethods: ["browser-session-cookie" as const],
+      sessionCookieName: "t3_session",
+    },
+    cwd: "/tmp",
+    keybindingsConfigPath: "/tmp/keybindings.json",
+    keybindings: [] as const,
+    issues: [] as const,
+    providers: [] as const,
+    availableEditors: [] as const,
+    observability: {
+      logsDirectoryPath: "/tmp/logs",
+      localTracingEnabled: false,
+      otlpTracesEnabled: false,
+      otlpMetricsEnabled: false,
+      otlpLogsEnabled: false,
+    },
+  };
 
+  it("ignores unknown feature operations without dropping compatible plugins", () => {
+    const known = {
+      pluginId: "example/context",
+      releaseId: "v1",
+      hostApiVersion: "1",
+      available: true,
+      generation: "active",
+      operations: [{ localId: "context", version: "1", scope: "thread", access: "read" }],
+    };
+    const future = {
+      ...known,
+      pluginId: "example/future",
+      operations: [{ localId: "context", version: "2", scope: "project", access: "read" }],
+    };
+    for (const type of ["snapshot", "compactSnapshot"] as const) {
+      const event = decodeServerConfigStreamEvent({
+        version: 1,
+        type,
+        config: {
+          ...baseCompactConfig,
+          settings: encodeServerSettingsJson(DEFAULT_SERVER_SETTINGS),
+          featurePlugins: [known, future],
+        },
+      });
+      if (event.type !== type) throw new Error("Missing snapshot.");
+      expect(event.config.featurePlugins).toEqual([known]);
+    }
+  });
+
+  it("rejects compactSnapshot payloads that omit both settings and sparseSettings", () => {
     expect(() =>
       decodeServerConfigStreamEvent({
         version: 1,

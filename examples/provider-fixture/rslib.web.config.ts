@@ -22,7 +22,7 @@ export default defineConfig({
     pluginModuleFederation({
       name: "t3_fixture_web",
       filename: "remoteEntry.js",
-      exposes: { "./provider": "./src/client.ts" },
+      exposes: { "./provider": "./src/client.ts", "./provider-v2": "./src/client-v2.ts" },
       dts: false,
       shared: fixtureProducerShares(providerClientShareKeys),
     }),

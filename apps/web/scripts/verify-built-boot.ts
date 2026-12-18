@@ -66,6 +66,7 @@ try {
         "react/jsx-runtime",
         "react/jsx-dev-runtime",
         "react-dom",
+        "@t3tools/plugin-api/ui",
         "effect/Effect",
         "effect/Schema",
       ]) {

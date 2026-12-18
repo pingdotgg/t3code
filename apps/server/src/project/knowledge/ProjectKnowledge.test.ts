@@ -2,6 +2,7 @@ import * as HolographicMemory from "./HolographicMemory.ts";
 import { deliveredKnowledgeForHistory, resolveKnowledgeComposer } from "./composer.ts";
 import { readKnowledgeDeliveryState } from "./delivery.ts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import {
   ComposerContextId,
@@ -2770,6 +2771,73 @@ it.effect("recall does not score with the holographic kernel", () =>
       ),
     ),
   ),
+);
+
+it.effect("a selected recall planner sees only statistics and cannot promote or repeat facts", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-recall-plan-" });
+    const entry = path.join(directory, "remoteEntry.cjs");
+    const first = { index: 0, eligible: true };
+    const second = { index: 1, eligible: true };
+    const third = { index: 2, eligible: false };
+    const plans = {
+      selected: [second, first, third],
+      duplicate: [second, first, first],
+      missing: [second, first],
+      promoted: [second, first, { ...third, eligible: true }],
+      malformed: [second, first, { ...third, eligible: "false" }],
+    };
+    yield* fs.writeFileString(
+      entry,
+      `
+        const assert = require("node:assert/strict");
+        const replies = ${JSON.stringify(Object.values(plans))};
+        let attempts = 0;
+        exports.init = () => {
+          if (++attempts === 1) throw new Error("temporarily unavailable");
+        };
+        exports.get = (name) => {
+          assert.equal(name, "./t3/project-memory-plan/v1");
+          return () => ({ planMemory(input) {
+            assert.deepEqual(Object.keys(input).sort(), ["candidates", "operation"]);
+            assert.equal(input.operation, "recall");
+            for (const row of input.candidates) {
+              assert.deepEqual(Object.keys(row).sort(),
+                ["factCoverage", "longCjkMatch", "matches", "queryCoverage", "restated"]);
+            }
+            if (!replies.length) throw new Error("unavailable");
+            return replies.shift();
+          } });
+        };
+      `,
+    );
+    yield* Effect.gen(function* () {
+      const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
+      const projectId = ProjectId.make("planned");
+      yield* createProject(projectId);
+      for (const id of ["a", "b"])
+        yield* knowledge.mutate(createFact(projectId, id), { kind: "user" });
+      yield* knowledge.mutate(isolatedFact(projectId, "c", "Cache permissions."), { kind: "user" });
+      const query = "cache keys tenant";
+      for (const key of ["load-failed", ...Object.keys(plans), "unavailable"]) {
+        const outcome = yield* knowledge.recall({
+          projectId,
+          threadId: ThreadId.make("reader"),
+          requestId: CommandId.make(key),
+          query,
+          composer: { text: query, records: [] },
+          knowledgeAllowance: 48000,
+        });
+        if (key === "selected") assert.deepEqual(attachedFactIds(outcome), ["b", "a"]);
+        else assert.deepEqual(outcome, { _tag: "Omitted", reason: "failed" }, key);
+      }
+    }).pipe(
+      Effect.provide(layerTest),
+      Effect.provideService(HostProcess.Environment, { T3CODE_PROJECT_MEMORY_PLAN: entry }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("recall preserves trust order for equally covered eligible near-duplicates", () =>

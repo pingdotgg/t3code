@@ -86,6 +86,7 @@ export function useRetainedContextPayloads(draftTargetKey: string): RetainedCont
 }
 
 export function reconcileAttachmentContextReferences(input: {
+  previousReferencedContextIds: ReadonlySet<string>;
   referencedContextIds: ReadonlySet<string>;
   files: ReadonlyArray<ComposerFileAttachment>;
   /** Attachments of a queued message being edited, and those removed during the edit. */
@@ -110,7 +111,12 @@ export function reconcileAttachmentContextReferences(input: {
   const filesToRemove: string[] = [];
   for (const file of input.files) {
     const contextId = fileContextReference(file).contextId;
-    if (input.referencedContextIds.has(contextId)) continue;
+    if (
+      !input.previousReferencedContextIds.has(contextId) ||
+      input.referencedContextIds.has(contextId)
+    ) {
+      continue;
+    }
     input.retained.files.set(contextId, file);
     filesToRemove.push(file.id);
   }

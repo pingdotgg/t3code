@@ -11357,6 +11357,7 @@
   "7ffdc90d566b326e": "Votre message a changé, il n’a donc pas été envoyé.",
   "58d838478a049933": "Une réponse à une approbation est déjà en cours, votre message n’a donc pas été envoyé.",
   "1d68310f4882ee9a": "Une autre approbation est arrivée, votre message n’a donc pas été envoyé.",
+  "1529529c40ee0010": "Une extension de l’éditeur n’a pas pu valider ce message.",
   "553b48357ec73911": [
     [
       "count",
@@ -18320,6 +18321,10 @@
   "f3208165e06efd92": "Descendre",
   "b6ad307ba765d6f4": "Modifier le nom et les options",
   "082c6baa31baf1c7": "Supprimer le modèle personnalisé",
+  "cc414146917ed7c7": "Impossible de gérer les extensions des fournisseurs.",
+  "d5e1d01a22c1ab3e": "Ajouter une extension",
+  "417b4e40bd246bae": "Aucune extension installée.",
+  "9d05421baf6e6d4b": "Local",
   "6dd647ab5f06aad0": "Arguments de lancement",
   "1133859d617c8eea": "Chemin CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Compactage automatique après",
@@ -18586,6 +18591,25 @@
   "964dfac8128e3c84": "Mode économie d’énergie",
   "d5042c871aa6729a": "Activé",
   "e42fd25c651cf773": "Désactivé",
+  "38820216e63b2b01": "T3CODE_PROVIDER_PLUGINS remplace ces extensions enregistrées.",
+  "bd64e6f625c24880": [
+    "Enregistré. Redémarrez T3 Code sur ",
+    ["environment"],
+    " pour appliquer les modifications."
+  ],
+  "ebf33274ee2bbd52": "Extensions",
+  "b445a8ca9bd88315": "Extensions des fournisseurs",
+  "16008e20062791f0": [
+    "N’ajoutez que des éditeurs de confiance. Leur code s’exécute sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " et dans son application et peut changer à tout moment."
+  ],
+  "882c47d65a295ee5": "URL de l’extension",
+  "2c1bb648943fa4fb": "Tout désactiver",
+  "7193ce455921f6a8": "Revenir en arrière",
   "8d60a0a27c146cab": "Inactif",
   "2cca418a60f63106": "Actif",
   "e55b6868eba798d4": "Session",
@@ -21391,6 +21415,7 @@
   "6cd876a197a18762": "Flash de capture",
   "5984818f07f6decd": "Animations de capture",
   "7d8c4fc69eb08bd8": "agents cli codex claude cursor grok fx kiro opencode antigravity google se connecter se déconnecter installer abonnement instances authentification clé d’api modèles configuration chemin du binaire répertoire de configuration codex_home home fantôme point de terminaison arguments variables d’environnement nom d’affichage couleur d’accent personnalisé favori masqué compactage auto sessions natives importer reprendre",
+  "000e6726bcc5cd18": "Extensions des fournisseurs",
   "063c0a75b33c3277": "compte fournisseur route profil point de terminaison catalogue de modèles",
   "c7d523a8080278d1": "Fournisseurs d’utilisation",
   "5adabd515ad931c3": "sources d’utilisation CLIProxyAPI proxy CLI hub quota abonnement limites clé de gestion ajouter supprimer",
@@ -24955,5 +24980,6 @@
   "065cf8a8574e9095": "Masquer les environnements hors ligne",
   "b57c43eff93face6": "Cela utilise un crédit de votre compte et efface les fenêtres de limite de débit actuelles. Cette action est irréversible.",
   "de4e2650162e7a36": "Signed in on",
-  "2a756276fa9be701": "Une connexion, un quota : ces instances partagent cette limite."
+  "2a756276fa9be701": "Une connexion, un quota : ces instances partagent cette limite.",
+  "a2c460d09df7da77": "Disposition de la revue"
 }

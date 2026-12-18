@@ -11411,6 +11411,7 @@
   "7ffdc90d566b326e": "Deine Nachricht hat sich geändert und wurde daher nicht gesendet.",
   "58d838478a049933": "Eine Genehmigung wird bereits beantwortet, daher wurde deine Nachricht nicht gesendet.",
   "1d68310f4882ee9a": "Eine weitere Genehmigung ist eingegangen, daher wurde deine Nachricht nicht gesendet.",
+  "1529529c40ee0010": "Eine Erweiterung des Eingabefelds konnte diese Nachricht nicht prüfen.",
   "553b48357ec73911": [
     [
       "count",
@@ -18303,6 +18304,10 @@
   "f3208165e06efd92": "Nach unten",
   "b6ad307ba765d6f4": "Name und Optionen bearbeiten",
   "082c6baa31baf1c7": "Benutzerdefiniertes Modell entfernen",
+  "cc414146917ed7c7": "Provider-Plugins konnten nicht verwaltet werden.",
+  "d5e1d01a22c1ab3e": "Plugin hinzufügen",
+  "417b4e40bd246bae": "Keine Plugins installiert.",
+  "9d05421baf6e6d4b": "Lokal",
   "6dd647ab5f06aad0": "Startargumente",
   "1133859d617c8eea": "CLAUDE_CONFIG_DIR-Pfad",
   "edc61db5a86061b3": "Automatisch komprimieren nach",
@@ -18543,6 +18548,25 @@
   "964dfac8128e3c84": "Stromsparmodus",
   "d5042c871aa6729a": "Aktiviert",
   "e42fd25c651cf773": "Deaktiviert",
+  "38820216e63b2b01": "T3CODE_PROVIDER_PLUGINS überschreibt diese gespeicherten Plugins.",
+  "bd64e6f625c24880": [
+    "Gespeichert. Starte T3 Code auf ",
+    ["environment"],
+    " neu, um die Änderungen zu übernehmen."
+  ],
+  "ebf33274ee2bbd52": "Plugins",
+  "b445a8ca9bd88315": "Provider-Plugins",
+  "16008e20062791f0": [
+    "Füge nur vertrauenswürdige Anbieter hinzu. Ihr Code läuft auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " und in der App und kann sich jederzeit ändern."
+  ],
+  "882c47d65a295ee5": "Plugin-URL",
+  "2c1bb648943fa4fb": "Alle deaktivieren",
+  "7193ce455921f6a8": "Zurücksetzen",
   "8d60a0a27c146cab": "Leerlauf",
   "2cca418a60f63106": "Aktiv",
   "e55b6868eba798d4": "Sitzung",
@@ -21339,6 +21363,7 @@
   "6cd876a197a18762": "Aufblitzen bei Aufnahme",
   "5984818f07f6decd": "Aufnahmeanimationen",
   "7d8c4fc69eb08bd8": "agenten cli codex claude cursor grok fx kiro opencode antigravity google anmelden abmelden installieren abonnement instanzen authentifizierung api-schlüssel modelle konfiguration binärdatei pfad konfigurationsverzeichnis codex_home shadow home endpunkt argumente umgebungsvariablen anzeigename akzentfarbe benutzerdefiniert favorit ausgeblendet automatisch komprimieren native sitzungen import fortsetzen",
+  "000e6726bcc5cd18": "Provider-Plugins",
   "063c0a75b33c3277": "Anbieterkonto Route Profil Endpunkt Modellkatalog",
   "c7d523a8080278d1": "Nutzungsanbieter",
   "5adabd515ad931c3": "nutzungsquellen CLIProxyAPI cli proxy hub kontingent abonnement limits verwaltung schlüssel hinzufügen entfernen",
@@ -24904,5 +24929,6 @@
   "065cf8a8574e9095": "Offline-Umgebungen ausblenden",
   "b57c43eff93face6": "Dadurch wird ein Guthaben auf deinem Konto eingelöst und die aktuellen Rate-Limit-Zeitfenster werden zurückgesetzt. Dies kann nicht rückgängig gemacht werden.",
   "de4e2650162e7a36": "Signed in on",
-  "2a756276fa9be701": "Eine Anmeldung, ein Kontingent: Diese Instanzen teilen sich dieses Limit."
+  "2a756276fa9be701": "Eine Anmeldung, ein Kontingent: Diese Instanzen teilen sich dieses Limit.",
+  "a2c460d09df7da77": "Review-Layout"
 }

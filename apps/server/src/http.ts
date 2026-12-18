@@ -8,6 +8,11 @@ import {
   EnvironmentHttpApi,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts";
+import {
+  BrowserProviderSelection,
+  projectBrowserSelection,
+} from "@t3tools/plugin-api/browser-selection";
+import { WEB_INSTALLED_PREFIX, WEB_SELECTION_PATH } from "@t3tools/plugin-api/installation";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import {
   injectMcpAppCookieBootstrap,
@@ -87,6 +92,7 @@ import {
 } from "./httpCors.ts";
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 import { allowLongUpload } from "./httpResponseErrorGuard.ts";
+import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
@@ -982,8 +988,16 @@ const SPA_FRAME_HEADERS = {
   "X-Frame-Options": "DENY",
 };
 
+const encodeProviderSelection = Schema.encodeEffect(
+  Schema.fromJsonString(BrowserProviderSelection),
+);
+
 const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
-  function* (immutableBuildAssets: ReadonlySet<string>) {
+  function* (
+    immutableBuildAssets: ReadonlySet<string>,
+    provider: ProviderPluginSource.ProviderPluginSource["Service"],
+    selectionBytes: Uint8Array | undefined,
+  ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = requestUrl(request);
 
@@ -992,7 +1006,35 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     }
 
     const config = yield* ServerConfig.ServerConfig;
-    if (config.devUrl && isDevProxiedPath(url.value.pathname)) {
+    const pathname = url.value.pathname;
+    const rawPath = request.url.split("?", 1)[0]!;
+    const federation = pathname.startsWith("/federation/") || rawPath.startsWith("/federation/");
+    if (federation) {
+      if (rawPath !== pathname) return HttpServerResponse.empty({ status: 404 });
+      const method = request.method === "HEAD" ? "HEAD" : "GET";
+      const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+      if (pathname === WEB_SELECTION_PATH) {
+        return selectionBytes
+          ? bytesOrHeadResponse(selectionBytes, headers, method, "application/json")
+          : HttpServerResponse.empty({ status: 204, headers });
+      }
+      if (pathname.startsWith(WEB_INSTALLED_PREFIX)) {
+        const bytes = provider.installation?.webFiles.get(pathname);
+        if (bytes) {
+          return bytesOrHeadResponse(
+            bytes,
+            { ...headers, "Cache-Control": "public, max-age=31536000, immutable" },
+            method,
+            Option.getOrElse(Mime.getType(pathname), () => "application/octet-stream"),
+          );
+        }
+        if (provider.installation || !provider.selection) {
+          return HttpServerResponse.empty({ status: 404 });
+        }
+      }
+    }
+
+    if (config.devUrl && isDevProxiedPath(pathname)) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
@@ -1004,6 +1046,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
 
     const staticDir =
       config.staticDir ?? (config.devUrl ? yield* ServerConfig.resolveStaticDir() : undefined);
+    if (!staticDir && federation) return HttpServerResponse.empty({ status: 404 });
     if (!staticDir && config.devUrl) {
       // `vp run dev --share --built` prints the pairing URL before its first
       // web build lands in apps/web/dist. Reload until it does.
@@ -1053,6 +1096,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
 
     let opened = yield* openStaticFile(filePath);
     if (!opened) {
+      if (federation) return HttpServerResponse.empty({ status: 404 });
       filePath = path.resolve(staticRoot, "index.html");
       opened = yield* openStaticFile(filePath);
       if (!opened) {
@@ -1135,7 +1179,13 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
 );
 
 export const layerStaticAndDevRoute = Layer.unwrap(
-  loadImmutableBuildAssets.pipe(
-    Effect.map((assets) => HttpRouter.add("GET", "*", handleStaticAndDevRequest(assets))),
-  ),
+  Effect.gen(function* () {
+    const assets = yield* loadImmutableBuildAssets;
+    const provider = yield* ProviderPluginSource.current;
+    const selection = provider.installation?.selection;
+    const selectionBytes = selection
+      ? new TextEncoder().encode(yield* encodeProviderSelection(projectBrowserSelection(selection)))
+      : undefined;
+    return HttpRouter.add("GET", "*", handleStaticAndDevRequest(assets, provider, selectionBytes));
+  }),
 );

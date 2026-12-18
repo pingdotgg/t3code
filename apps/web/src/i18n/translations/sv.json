@@ -11245,6 +11245,7 @@
   "7ffdc90d566b326e": "Ditt meddelande ändrades, så det skickades inte.",
   "58d838478a049933": "Ett godkännande håller redan på att besvaras, så ditt meddelande skickades inte.",
   "1d68310f4882ee9a": "Ett annat godkännande kom in, så ditt meddelande skickades inte.",
+  "1529529c40ee0010": "Ett tillägg i meddelanderedigeraren kunde inte kontrollera det här meddelandet.",
   "553b48357ec73911": [
     [
       "count",
@@ -18123,6 +18124,10 @@
   "f3208165e06efd92": "Flytta ned",
   "b6ad307ba765d6f4": "Redigera namn och alternativ",
   "082c6baa31baf1c7": "Ta bort anpassad modell",
+  "cc414146917ed7c7": "Det gick inte att hantera leverantörsinsticksprogram.",
+  "d5e1d01a22c1ab3e": "Lägg till insticksprogram",
+  "417b4e40bd246bae": "Inga insticksprogram installerade.",
+  "9d05421baf6e6d4b": "Lokalt",
   "6dd647ab5f06aad0": "Startargument",
   "1133859d617c8eea": "Sökväg för CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Komprimera automatiskt efter",
@@ -18375,6 +18380,25 @@
   "964dfac8128e3c84": "Strömsparläge",
   "d5042c871aa6729a": "Aktiverad",
   "e42fd25c651cf773": "Inaktiverad",
+  "38820216e63b2b01": "T3CODE_PROVIDER_PLUGINS åsidosätter de sparade insticksprogrammen.",
+  "bd64e6f625c24880": [
+    "Sparat. Starta om T3 Code på ",
+    ["environment"],
+    " för att tillämpa ändringarna."
+  ],
+  "ebf33274ee2bbd52": "Insticksprogram",
+  "b445a8ca9bd88315": "Insticksprogram för leverantörer",
+  "16008e20062791f0": [
+    "Lägg bara till utgivare som du litar på. Deras kod körs på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " och i dess app och kan ändras när som helst."
+  ],
+  "882c47d65a295ee5": "URL till insticksprogram",
+  "2c1bb648943fa4fb": "Inaktivera alla",
+  "7193ce455921f6a8": "Återställ",
   "8d60a0a27c146cab": "Inaktiv",
   "2cca418a60f63106": "Aktiv",
   "e55b6868eba798d4": "Session",
@@ -21159,6 +21183,7 @@
   "6cd876a197a18762": "Fångstblink",
   "5984818f07f6decd": "Fångstanimeringar",
   "7d8c4fc69eb08bd8": "agenter cli codex claude cursor grok fx kiro opencode antigravity google logga in logga ut installera prenumeration instanser autentisering api-nyckel modeller konfiguration binär sökväg konfigurationskatalog codex_home skugghem slutpunkt argument miljövariabler visningsnamn accentfärg anpassad favorit dold automatisk komprimering inbyggda sessioner importera återuppta",
+  "000e6726bcc5cd18": "Insticksprogram för leverantörer",
   "063c0a75b33c3277": "leverantörskonto rutt profil slutpunkt modellkatalog",
   "c7d523a8080278d1": "Användningsleverantörer",
   "5adabd515ad931c3": "användningskällor CLIProxyAPI CLI-proxy hubb kvot prenumeration gränser hanteringsnyckel lägg till ta bort",
@@ -24678,5 +24703,6 @@
   "065cf8a8574e9095": "Dölj miljöer som är offline",
   "b57c43eff93face6": "Det här löser in en kredit på ditt konto och nollställer de aktuella fönstren för hastighetsbegränsning. Det går inte att ångra.",
   "de4e2650162e7a36": "Signed in on",
-  "2a756276fa9be701": "En inloggning, en kvot: de här instanserna delar på gränsen."
+  "2a756276fa9be701": "En inloggning, en kvot: de här instanserna delar på gränsen.",
+  "a2c460d09df7da77": "Granskningslayout"
 }

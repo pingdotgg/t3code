@@ -20,13 +20,14 @@ import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { createMessageSearchTriggers } from "../orchestration-v2/messageSearchIndex.ts";
 import { makeStore } from "../project/knowledge/persistence.ts";
+import { federationManifest } from "./FederationMigrations.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import ProjectLoomTimeIndexes from "./Migrations/075_ProjectLoomTimeIndexes.ts";
 import ProjectLoomBoundedReads from "./Migrations/077_ProjectLoomBoundedReads.ts";
 import ConversationSummarySearch from "./Migrations/116_ConversationSummarySearch.ts";
 import ToolOutputSearch from "./Migrations/117_ToolOutputSearch.ts";
 
-const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
+const v2Migrations = [...migrationManifest.filter(([id]) => id >= 55), ...federationManifest];
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
 const consolidatedMigration = [80, "ProjectIntelligenceAndCrossEnvironment"] as const;
 const messageDeliveryMigration = [81, "ProjectKnowledgeMessageDeliveries"] as const;
@@ -179,6 +180,7 @@ it.effect("upgrades attempt receipts atomically and preserves distinct steering 
       messageSearchTextMigration,
       turnItemConversationMigration,
       ...laterMigrations,
+      ...federationManifest,
     ]);
     assert.deepStrictEqual(yield* sql`SELECT * FROM project_knowledge_deliveries`, before);
     yield* sql`INSERT INTO project_knowledge_deliveries (
@@ -233,6 +235,7 @@ it.effect.each(["original", "unexpected"] as const)(
         messageSearchTextMigration,
         turnItemConversationMigration,
         ...laterMigrations,
+        ...federationManifest,
       ]);
       assert.deepStrictEqual(yield* sql`SELECT * FROM project_knowledge_views`, before);
       assert.deepStrictEqual(
@@ -779,10 +782,10 @@ describe("runMigrations", () => {
         })}`;
       }
       const before = yield* history;
-      assert.deepStrictEqual(
-        yield* runMigrations(),
-        migrationManifest.filter(([id]) => id > through),
-      );
+      assert.deepStrictEqual(yield* runMigrations(), [
+        ...migrationManifest.filter(([id]) => id > through),
+        ...federationManifest,
+      ]);
       assert.deepStrictEqual((yield* history).slice(0, before.length), before);
       assert.deepStrictEqual(
         yield* sql`SELECT task_id, thread_id, thread_mode FROM scheduled_tasks ORDER BY task_id`,
@@ -949,6 +952,7 @@ describe("runMigrations", () => {
         messageSearchTextMigration,
         turnItemConversationMigration,
         ...laterMigrations,
+        ...federationManifest,
       ]);
       yield* assertConsolidatedSchema;
       assert.deepStrictEqual(
@@ -995,6 +999,7 @@ describe("runMigrations", () => {
           messageSearchTextMigration,
           turnItemConversationMigration,
           ...laterMigrations,
+          ...federationManifest,
         ]);
 
         yield* assertConsolidatedSchema;
@@ -1111,6 +1116,7 @@ describe("runMigrations", () => {
         messageSearchTextMigration,
         turnItemConversationMigration,
         ...laterMigrations,
+        ...federationManifest,
       ]);
       yield* assertConsolidatedSchema;
       assert.deepStrictEqual(yield* sql`SELECT secret_name, fenced FROM peer_environment_links`, [
@@ -1176,6 +1182,7 @@ describe("runMigrations", () => {
           messageSearchTextMigration,
           turnItemConversationMigration,
           ...laterMigrations,
+          ...federationManifest,
         ]);
         assert.deepStrictEqual(yield* history, migrationManifest);
         assert.deepStrictEqual(
@@ -1246,6 +1253,7 @@ describe("runMigrations", () => {
           messageSearchTextMigration,
           turnItemConversationMigration,
           ...laterMigrations,
+          ...federationManifest,
         ]);
         assert.deepStrictEqual(yield* history, migrationManifest);
         assert.deepStrictEqual(yield* sql`SELECT * FROM cross_environment_launches`, routes);

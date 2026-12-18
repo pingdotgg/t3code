@@ -24,6 +24,7 @@ import type { environmentCommand } from "./cli/environment.ts";
 import type { feedbackCommand } from "./cli/feedback.ts";
 import type { installCommand } from "./cli/install.ts";
 import type { pairCommand } from "./cli/pair.ts";
+import type { pluginsCommand } from "./cli/plugins.ts";
 import type { policyCommand } from "./cli/policy.ts";
 import type { projectCommand } from "./cli/project.ts";
 import type { serveCommand, startCommand } from "./cli/serverCommand.ts";
@@ -144,6 +145,7 @@ type LoadedCliSubcommand =
   | typeof themeCommand
   | typeof traceCommand
   | typeof doctorCommand
+  | typeof pluginsCommand
   | typeof policyCommand
   | typeof triageCommand
   | typeof connectCommand
@@ -311,6 +313,11 @@ function makeSubcommandEntries(
       description:
         "Inspect this T3 Code data directory and repair it. Pauses and restarts the background service as needed.",
       load: () => import("./cli/doctor.ts").then((m) => m.doctorCommand),
+    },
+    {
+      name: "plugins",
+      description: "Install and manage locally trusted provider plugins.",
+      load: () => import("./cli/plugins.ts").then((m) => m.pluginsCommand),
     },
     {
       name: "policy",

@@ -2011,6 +2011,10 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     updateSettings,
     mutateProviderInstance: updateSettings,
+    manageProviderPlugins: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:manage-provider-plugins",
+      tag: WS_METHODS.serverManageProviderPlugins,
+    }),
     prepareAcpRegistryAgent: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:acp-registry:prepare",
       tag: WS_METHODS.serverPrepareAcpRegistryAgent,

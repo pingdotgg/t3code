@@ -10,6 +10,9 @@ import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import * as ProviderPluginSource from "../plugins/ProviderPluginSource.ts";
+import * as ManagedProviders from "../policy/managedProviders.ts";
+import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { listManageableSettings } from "../policy/managedSettings.ts";
 import { macosProfile, windowsAdml, windowsAdmx } from "../policy/policyTemplates.ts";
@@ -74,28 +77,46 @@ const showCommand = Command.make("show", projectLocationFlags).pipe(
   ),
   Command.withHandler(
     Effect.fn("cli.policy.show")(function* (flags) {
+      const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel);
       // The command prints the policy itself; the server's startup log line would repeat it.
       const policy = yield* ManagedPolicy.ManagedPolicy.pipe(
         Effect.provide(
           ManagedPolicy.layer.pipe(
+            Layer.provide(ProviderPluginSource.layer),
+            Layer.provide(ServerConfig.layer(config)),
             Layer.provide(Layer.succeed(References.MinimumLogLevel, "Warn")),
           ),
         ),
       );
       const installed = yield* ManagedPolicy.loadedPolicy(policy);
       yield* Console.log(describePolicy(policy, installed));
-      const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel);
       yield* Console.log(yield* describeRunningServer(config.serverRuntimeStatePath, installed));
     }),
   ),
 );
 
+const readPolicy = Effect.fn("cli.policy.read")(function* (
+  file: string,
+  flags: Parameters<typeof resolveCliAuthConfig>[0],
+) {
+  const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
+    prepareDirectories: false,
+  });
+  const drivers = yield* ProviderPluginSource.driverKinds.pipe(
+    Effect.provide(ProviderPluginSource.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
+  );
+  return yield* ManagedPolicy.load(file).pipe(
+    Effect.provideService(ManagedProviders.ContributedDrivers, drivers),
+  );
+});
+
 const checkCommand = Command.make("check", {
+  ...projectLocationFlags,
   file: Argument.String("file").pipe(Argument.withDescription("Policy file to validate.")),
 }).pipe(
   Command.withDescription("Validate a policy file before deploying it."),
   Command.withHandler(
-    Effect.fn("cli.policy.check")(function* ({ file }) {
+    Effect.fn("cli.policy.check")(function* ({ file, ...flags }) {
       const policyFile = yield* expandHomePath(file);
       // Startup treats a missing file as no policy; a draft that is not there checks nothing.
       if (!(yield* (yield* FileSystem.FileSystem).exists(policyFile))) {
@@ -104,7 +125,7 @@ const checkCommand = Command.make("check", {
           userMessage: `No policy file at ${file}.`,
         });
       }
-      const policy = yield* ManagedPolicy.load(policyFile);
+      const policy = yield* readPolicy(policyFile, flags);
       yield* Console.log(describePolicy(policy, yield* ManagedPolicy.loadedPolicy(policy)));
     }),
   ),
@@ -117,6 +138,7 @@ const SAMPLE_POLICY: ManagedPolicyDocument = {
 };
 
 const templatesCommand = Command.make("templates", {
+  ...projectLocationFlags,
   directory: Argument.String("directory").pipe(
     Argument.withDescription("Directory to write the templates to."),
   ),
@@ -129,7 +151,7 @@ const templatesCommand = Command.make("templates", {
     "Write the Windows Group Policy template and a macOS configuration profile.",
   ),
   Command.withHandler(
-    Effect.fn("cli.policy.templates")(function* ({ directory, policy }) {
+    Effect.fn("cli.policy.templates")(function* ({ directory, policy, ...flags }) {
       // path.join("", ...) writes into the current folder, which the user did not name.
       if (directory.trim().length === 0) {
         return yield* new CliError.UserError({
@@ -148,7 +170,7 @@ const templatesCommand = Command.make("templates", {
             userMessage: `No policy file at ${policy.value}.`,
           });
         }
-        const loaded = (yield* ManagedPolicy.load(file)).document;
+        const loaded = (yield* readPolicy(file, flags)).document;
         if (loaded !== undefined) document = loaded;
       }
       const random = yield* SecureRandom.SecureRandom;

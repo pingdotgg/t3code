@@ -8,14 +8,19 @@ import {
   type ProviderDriverKind,
   type ServerProviderPlugin,
 } from "@t3tools/contracts";
+import {
+  decodeBrowserProviderSelection,
+  type BrowserProviderSelection,
+  remoteWebEntry,
+} from "@t3tools/plugin-api/browser-selection";
 import type { ClientProviderPlugin } from "@t3tools/plugin-api/client";
 import {
   contributedDriverKinds,
-  decodeProviderPluginSelection,
   planProviderOwnership,
   validateProviderPluginIdentity,
   validateProviderReleaseCompatibility,
-  type ProviderPluginRelease,
+  type BrowserProviderRelease,
+  decodeProviderPluginSelection,
 } from "@t3tools/plugin-api/release";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type {
@@ -24,9 +29,9 @@ import type {
 } from "@t3tools/provider-core/client";
 
 import { decodePreparationOptions, isProviderClientDefinition } from "./clientDefinition";
-import { loadHostRemote, resolveHostRemoteEntry } from "./host";
+import { isInstalledProviderEntry, loadHostRemote, resolveHostRemoteEntry } from "./host";
 
-type RemoteLoader = (release: ProviderPluginRelease, index: number) => Promise<unknown>;
+type RemoteLoader = (release: BrowserProviderRelease, index: number) => Promise<unknown>;
 
 export function providerBrowserEntry(entry: string, pageHref: string): string {
   return resolveHostRemoteEntry(entry, pageHref);
@@ -38,7 +43,24 @@ const loadRemoteProvider: RemoteLoader = (release) =>
     expose: release.artifacts.web.expose,
   });
 
-function preparationOptions(release: ProviderPluginRelease, plugin: ClientProviderPlugin) {
+export async function initializeInstalledProviderClients(
+  input: unknown,
+  loadRemote: RemoteLoader = loadRemoteProvider,
+) {
+  const selection = decodeBrowserProviderSelection(input);
+  return initializeSelection(selection, (release, index) => {
+    const { entry } = release.artifacts.web;
+    if (
+      !isInstalledProviderEntry(entry) &&
+      (selection.format === 1 || remoteWebEntry(entry) === undefined)
+    ) {
+      throw new Error("Expected a verified or operator-selected browser artifact.");
+    }
+    return loadRemote(release, index);
+  });
+}
+
+function preparationOptions(release: BrowserProviderRelease, plugin: ClientProviderPlugin) {
   const options = new Map<ProviderDriverKind, ProviderPreparationOption>();
   const declarations = (release.preparations ?? []).filter((item) => item.optIn);
   const exported = decodePreparationOptions(
@@ -71,7 +93,7 @@ function preparationOptions(release: ProviderPluginRelease, plugin: ClientProvid
 }
 
 async function loadProviderClients(
-  release: ProviderPluginRelease,
+  release: BrowserProviderRelease,
   index: number,
   loadRemote: RemoteLoader,
 ) {
@@ -112,9 +134,13 @@ export async function initializeFederatedProviderClients(
   input: unknown,
   loadRemote: RemoteLoader = loadRemoteProvider,
 ): Promise<void> {
-  const selection = decodeProviderPluginSelection(
-    typeof input === "string" ? JSON.parse(input) : input,
+  return initializeSelection(
+    decodeProviderPluginSelection(typeof input === "string" ? JSON.parse(input) : input),
+    loadRemote,
   );
+}
+
+async function initializeSelection(selection: BrowserProviderSelection, loadRemote: RemoteLoader) {
   const original = providerClients.definitions;
   planProviderOwnership(
     selection,

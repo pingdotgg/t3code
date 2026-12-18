@@ -1,0 +1,19 @@
+.action {
+  display: inline-flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.125rem;
+  inline-size: max-content;
+  max-inline-size: min(14rem, 100%);
+  min-inline-size: min-content;
+}
+
+.status {
+  max-inline-size: 100%;
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  opacity: 0.75;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

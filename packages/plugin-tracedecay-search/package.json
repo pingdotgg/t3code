@@ -1,0 +1,25 @@
+{
+  "name": "@t3tools/plugin-tracedecay-search",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "build:federation": "rslib build --env-mode node && rslib build --env-mode web",
+    "selection": "node scripts/selection.ts"
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/plugin-api": "workspace:*",
+    "effect": "catalog:",
+    "react": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@module-federation/rsbuild-plugin": "2.9.4",
+    "@rslib/core": "1.1.0",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@t3tools/plugin-pr-lens",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vp test run",
+    "build:federation": "rslib build --config rslib.web.config.ts"
+  },
+  "dependencies": {
+    "@coldtea/pr-lens-renderer": "0.6.3",
+    "@coldtea/pr-lens-schema": "0.10.0"
+  },
+  "devDependencies": {
+    "@module-federation/rsbuild-plugin": "2.9.4",
+    "@rslib/core": "1.1.0",
+    "@t3tools/pr-review-plugin-api": "file:../pr-review-plugin-api",
+    "@types/node": "24.12.4",
+    "@types/react": "19.3.0",
+    "effect": "4.2.0",
+    "react": "19.3.0",
+    "typescript": "6.0.3",
+    "vite-plus": "1.9.0"
+  }
+}

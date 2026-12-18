@@ -110,6 +110,7 @@ import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
+import { ProviderPluginsDialog } from "./ProviderPluginsDialog";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
@@ -634,6 +635,10 @@ export function EnvironmentProviderSettings({
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.projectProviderInstanceOverrides === true,
   );
+  const supportsProviderPlugins = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.providerPluginManagement === true,
+  );
   const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -1095,16 +1100,25 @@ export function EnvironmentProviderSettings({
         {...searchableSetting("providers")}
         variant="plain"
         titleAction={
-          canAddProvider ? (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={() => setIsAddInstanceDialogOpen(true)}
-            >
-              <PlusIcon />
-              <T>Add provider</T>
-            </Button>
-          ) : null
+          <>
+            {canAddProvider ? (
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                onClick={() => setIsAddInstanceDialogOpen(true)}
+              >
+                <PlusIcon />
+                <T>Add provider</T>
+              </Button>
+            ) : null}
+            {supportsProviderPlugins && !readOnly && projectIds.length === 0 ? (
+              <ProviderPluginsDialog
+                key={environmentId}
+                environmentId={environmentId}
+                environmentLabel={environmentLabel}
+              />
+            ) : null}
+          </>
         }
         headerAction={
           // The ghost button's padding would inset its label, so pull the text to the card edge.

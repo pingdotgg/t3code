@@ -1,3 +1,4 @@
+import { readProviderInstallation } from "@t3tools/plugin-api/installation";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Deferred from "effect/Deferred";
@@ -213,12 +214,31 @@ const startLocalBackend = Effect.gen(function* () {
   const settings = yield* desktopSettings.get;
   const electronProtocol = yield* ElectronProtocol.ElectronProtocol;
   const frontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
+  const pilot = (yield* HostProcess.Environment).T3CODE_PROVIDER_PLUGINS;
+  const providers =
+    environment.isDevelopment || pilot !== undefined
+      ? undefined
+      : yield* environment.providerActivation.pipe(
+          Effect.flatMap((pin) => readProviderInstallation(environment.stateDir, pin)),
+          Effect.map(
+            (installed) =>
+              installed && {
+                selection: installed.selection,
+                webFiles: installed.webFiles,
+              },
+          ),
+          Effect.catch(() =>
+            logBootstrapWarning(
+              "Cannot read installed provider plugins. Run t3 plugins status.",
+            ).pipe(Effect.as(undefined)),
+          ),
+        );
   yield* electronProtocol.registerDesktopProtocol({
     custom: frontend.current,
     scheme: ElectronProtocol.getDesktopScheme(environment.isDevelopment),
     ...(environment.isDevelopment
       ? { targetOrigin: Option.getOrThrow(environment.devServerUrl) }
-      : { assetDirectory: environment.clientAssetsDir }),
+      : { assetDirectory: environment.clientAssetsDir, providers }),
     clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
   });
   yield* installDesktopIpcHandlers();

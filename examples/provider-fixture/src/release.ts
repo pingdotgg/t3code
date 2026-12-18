@@ -8,6 +8,8 @@ export function fixtureRelease(nodeEntry: string, webEntry: string): ProviderPlu
     format: 1,
     ...fixtureIdentity,
     effectVersion: effectPackageJson.version,
+    title: "Reference Provider",
+    description: "Example federated provider used to verify T3 Code plugin loading end to end.",
     providers: [{ localId: fixtureLocalId, driverKind: fixtureDriverKind, driverOrder: 100 }],
     artifacts: {
       node: { entry: nodeEntry, expose: "./provider" },

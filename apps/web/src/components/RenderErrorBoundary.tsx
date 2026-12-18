@@ -3,6 +3,7 @@ import { Component, type ReactNode } from "react";
 interface RenderErrorBoundaryProps {
   readonly children: ReactNode;
   readonly fallback: ReactNode;
+  readonly onError?: (error: unknown) => void;
   readonly resetKeys?: ReadonlyArray<unknown>;
 }
 
@@ -32,6 +33,10 @@ export class RenderErrorBoundary extends Component<
 
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+
+  override componentDidCatch(error: unknown) {
+    this.props.onError?.(error);
   }
 
   override render() {

@@ -123,6 +123,8 @@ import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
+import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
+import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as RetiredInference from "./retiredInference.ts";
@@ -281,6 +283,7 @@ import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as ToolSearch from "./orchestration-v2/ToolSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
@@ -836,6 +839,7 @@ const layerServerRestart = Layer.effect(
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
+  FeatureRuntime.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,
@@ -956,6 +960,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ),
     ),
     Layer.provideMerge(SecretCheck.layer),
+    Layer.provideMerge(
+      Layer.unwrap(
+        Effect.map(ServerConfig.ServerConfig, ({ stateDir }) =>
+          ProviderPluginInstaller.layer(stateDir),
+        ),
+      ),
+    ),
     // Above the settings it writes when a theme is applied.
     Layer.provideMerge(Layer.merge(EnvironmentTheme.layer, HomeWidgets.layer)),
     Layer.provideMerge(layerServerSettings),
@@ -1608,6 +1619,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provide(layerApplicationObservability),
       Layer.provideMerge(FetchHttpClient.layer),
       Layer.provide(VcsProcess.layer),
+      Layer.provide(ProviderPluginSource.layer),
       Layer.provideMerge(AgentScopeLive.layer),
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),

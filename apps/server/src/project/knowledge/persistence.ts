@@ -405,8 +405,10 @@ export const makeStore = Effect.gen(function* () {
       excludeFactIds.length === 0
         ? sql`1 = 1`
         : sql`f.id NOT IN (SELECT value FROM json_each(${encodeFactIds(excludeFactIds)}))`;
-    const rows = yield* sql<{ readonly id: ProjectFactId }>`
-      SELECT f.id
+    // Limit on small keys, then load those same revisions in one SQLite snapshot.
+    const order = sql`ORDER BY f.trust DESC, f.updated_at DESC, f.id ASC`;
+    const matches = sql`
+      SELECT f.rowid
       FROM project_knowledge_fts JOIN project_knowledge_facts f ON f.rowid = project_knowledge_fts.rowid
       WHERE project_knowledge_fts MATCH ${ftsQuery} AND f.project_id = ${projectId}
         AND ${recallable} AND f.trust >= ${minTrust}
@@ -420,19 +422,10 @@ export const makeStore = Effect.gen(function* () {
           WHERE json_extract(source.value, '$.kind') = 'message'
             AND json_extract(source.value, '$.threadId') = ${threadId}
         )
-      ORDER BY f.trust DESC, f.updated_at DESC, f.id ASC LIMIT ${limit}`;
-    const loaded = yield* findMany(
-      projectId,
-      rows.map((row) => row.id),
-    );
-    const byId = new Map(loaded.map((fact) => [fact.id, fact]));
-    return {
-      facts: rows.flatMap((row) => {
-        const fact = byId.get(row.id);
-        return fact === undefined ? [] : [fact];
-      }),
-      partial: false,
-    };
+      ${order} LIMIT ${limit}`;
+    const rows = yield* sql`SELECT ${columns} FROM project_knowledge_facts f
+      WHERE f.rowid IN (${matches}) ${order}`;
+    return { facts: yield* decodeFacts(rows), partial: false };
   });
   const findDuplicateContent = Effect.fn("ProjectKnowledgeStore.findDuplicateContent")(function* (
     projectId: ProjectId,

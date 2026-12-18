@@ -1,0 +1,16 @@
+{
+  "name": "@t3tools/pr-review-plugin-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TypeScript contract for federated T3 pull request review layouts.",
+  "license": "MIT",
+  "files": [
+    "index.d.ts",
+    "LICENSE"
+  ],
+  "type": "module",
+  "types": "./index.d.ts",
+  "peerDependencies": {
+    "@types/react": "^19.0.0"
+  }
+}

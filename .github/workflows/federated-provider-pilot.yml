@@ -1,12 +1,18 @@
-name: Federated Provider Pilot
+name: Federated Plugin Stack
 
 on:
   pull_request:
-    branches: [main, original-base, codex/federated-provider-pilot]
+    branches:
+      - main
+      - original-base
+      - codex/federated-provider-pilot
+      - t3/installed-provider-releases
+      - "t3/ship-*"
     paths:
       - .github/workflows/federated-provider-pilot.yml
       - .github/actions/drop-checkout-credentials/**
       - .github/actions/setup-ci-deps/**
+      - knip.jsonc
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -19,7 +25,23 @@ on:
       - apps/server/vite.config.ts
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
+      - apps/server/src/binCli.ts
+      - apps/server/src/cli/plugins.ts
+      - apps/server/src/feedback/FeedbackReport*
+      - apps/server/src/cli/policy.ts
+      - apps/server/src/http.ts
+      - apps/server/src/http.test.ts
+      - apps/server/scripts/check-feature-federation.ts
+      - apps/server/src/auth/RpcAuthorization*
+      - apps/server/src/observability/RpcInstrumentation*
+      - apps/server/src/ws.test.ts
       - apps/server/src/plugins/**
+      - apps/server/src/persistence/Migrations.ts
+      - apps/server/src/persistence/FederationMigrations.ts
+      - apps/server/src/persistence/FederationMigrations/**
+      - apps/server/src/persistence/Sqlite.ts
+      - apps/server/src/persistence/databaseMigrationHead.ts
+      - apps/server/src/cloud/servicePreflight.ts
       - apps/server/src/provider/**
       - apps/server/src/usage/**
       - apps/server/src/server.ts
@@ -37,14 +59,20 @@ on:
       - apps/web/src/main*
       - apps/web/src/federation/**
       - apps/web/src/components/chat/ProviderInstanceIcon*
+      - apps/web/src/components/chat/ChatComposer*
+      - apps/web/src/components/chat/ComposerExtension*
+      - apps/web/src/components/chat/composerSubmission*
       - apps/web/src/components/settings/ProviderSettingsPanel*
+      - apps/web/src/components/settings/ProviderPluginsDialog*
       - apps/web/src/components/settings/AddProviderInstanceDialog*
       - apps/web/src/components/settings/ProviderInstanceCard*
       - apps/web/src/components/settings/providerStatus*
       - apps/web/src/connection/runtime.ts
       - apps/web/src/vite-env.d.ts
-      - apps/web/test/federation.*
+      - apps/web/test/federation*
       - apps/web/test/provider-plugin*
+      - apps/web/test/composer-ui*
+      - apps/web/test/feature-*
       - apps/desktop/**
       - packages/client-runtime/package.json
       - packages/client-runtime/vite.config.ts
@@ -53,23 +81,34 @@ on:
       - packages/client-runtime/src/registry/**
       - packages/client-runtime/src/state/server.ts
       - packages/client-runtime/src/rpc/session*
+      - packages/client-runtime/src/rpc/featureOperations*
       - packages/client-runtime/src/state/environmentServers.ts
       - packages/client-runtime/stories/RpcSession.story.ts
       - packages/provider-cursor/**
       - examples/provider-fixture/**
       - packages/plugin-api/**
+      - packages/plugin-composer-layout/**
+      - packages/plugin-draft-action/**
+      - packages/plugin-tracedecay-search/**
+      - examples/plugin-thread-context/**
       - packages/provider-core/**
       - packages/provider-acp/**
       - packages/provider-testing/**
       - packages/effect-acp/**
       - packages/contracts/**
       - packages/shared/src/HostProcess.ts
-      - scripts/tsconfig.json
+      - packages/shared/src/nodeSqliteClient.ts
       - scripts/package.json
+      - scripts/tsconfig.json
       - scripts/lib/**
       - scripts/build-desktop-artifact.ts
       - scripts/smoke-desktop-app.ts
+      - scripts/release-smoke.ts
       - scripts/provider-plugin-smoke-selection.ts
+      - scripts/composer-plugin-smoke-selection.ts
+      - scripts/stage-composer-federation.ts
+      - scripts/stage-feature-federation.ts
+      - scripts/feature-plugin-smoke-selection.ts
       - native/resource-monitor/**
       - native/kde-snap-shot/**
       - native/hyprland-snap-shot/**
@@ -84,11 +123,13 @@ concurrency:
 
 jobs:
   verify:
-    name: Build and verify provider contributions
+    name: Build and verify federated plugin contributions
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       T3CODE_PROVIDER_PLUGINS: ""
+      T3CODE_UI_PLUGINS: ""
+      T3CODE_FEATURE_PLUGINS: ""
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -107,21 +148,33 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-tracedecay-search... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
 
       - name: Check the affected packages
         run: >-
           vp exec effect-tsgo vp check --no-fmt
           apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture packages/plugin-api
+          packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-tracedecay-search examples/plugin-thread-context packages/contracts
+          scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
+          scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-tracedecay-search build:federation
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
 
-      - name: Test provider release compatibility and ownership
+      - name: Stage composer UI artifacts
+        run: node scripts/stage-composer-federation.ts
+
+      - name: Stage feature UI artifacts
+        run: node scripts/stage-feature-federation.ts
+
+      - name: Test plugin release compatibility and ownership
         run: vp run --filter @t3tools/plugin-api test
+
+      - name: Verify TraceDecay search replies
+        run: vp test run packages/plugin-tracedecay-search/src/worker.test.ts
 
       - name: Test server catalog, hydration, installation, and usage
         working-directory: apps/server
@@ -130,6 +183,13 @@ jobs:
           src/provider/ProviderDriverCatalog.test.ts
           src/plugins/providerPlugins.test.ts
           src/plugins/providerOwnership.test.ts
+          src/auth/RpcAuthorization.test.ts
+          src/feedback/FeedbackReport.test.ts
+          src/http.test.ts
+          src/plugins/FeatureRuntime.test.ts
+          src/plugins/FeatureStateStore.test.ts
+          src/plugins/nodeArtifact.test.ts
+          src/ws.test.ts
           src/provider/ProviderInstanceRegistryHydration.test.ts
           src/provider/providerInstallation.test.ts
           src/usage/UsageService.test.ts
@@ -140,6 +200,7 @@ jobs:
           vp test run --maxWorkers=2
           src/providerClients.test.ts
           src/providerPlugins.test.ts
+          src/rpc/featureOperations.test.ts
           stories/RpcSession.story.ts
 
       - name: Test workspace ownership and third-party notices
@@ -151,9 +212,20 @@ jobs:
         run: >-
           vp test run --project unit --maxWorkers=2
           src/federation/providerClients.test.ts
+          src/federation/uiPlugins.test.ts
+          src/federation/featurePlugins.test.ts
+          src/federation/featureClientLifetime.test.ts
+          src/components/chat/composerSubmission.test.ts
           src/components/settings/providerStatus.test.ts
           src/bootstrap.test.ts
           src/main.test.ts
+
+      - name: Verify the changed composer still compiles with React Compiler
+        working-directory: apps/web
+        run: >-
+          vp test run --project unit --maxWorkers=1
+          src/reactCompilerCoverage.test.ts
+          -t 'ChatComposer|ComposerExtensionSurface|federation/(ui|feature)'
 
       - name: Install Chromium for the real browser artifact check
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
@@ -170,6 +242,22 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 3
         run: vp test run --config test/federation.vite.config.ts
+
+      - name: Compose the actual chat composer from independent UI artifacts
+        working-directory: apps/web
+        timeout-minutes: 5
+        run: vp test run --config test/composer-ui.vite.config.ts
+
+      - name: Call a scoped feature from an independent browser artifact
+        working-directory: apps/web
+        timeout-minutes: 5
+        run: |
+          vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
+          vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
+
+      - name: Verify real feature artifacts, state upgrades, adoption, and retained data
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-federation.ts
 
       - name: Register an independent provider and retain its account across restarts
         timeout-minutes: 3
@@ -225,7 +313,11 @@ jobs:
             --entry http://127.0.0.1:3101/mf-manifest.json
 
   packaged:
-    name: Verify federation in packaged Linux desktop
+    name: Verify federation in ${{ matrix.variant }} Linux desktop
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [packaged, stock]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -247,7 +339,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
 
       - name: Set up Rust for packaged native helpers
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -264,16 +356,30 @@ jobs:
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
 
+      - name: Build the fixture artifacts
+        if: matrix.variant == 'stock'
+        run: vp run --filter @t3tools/provider-fixture build:federation
+
       - name: Build and stage the federation artifacts
+        if: matrix.variant == 'packaged'
         run: |
-          vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture build:federation
+          vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context build:federation
           vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
+          node scripts/stage-composer-federation.ts
+          node scripts/stage-feature-federation.ts
 
       - name: Select matching browser and Node plugin releases
+        if: matrix.variant == 'packaged'
         shell: bash
         run: |
           provider_selection="$(node scripts/provider-plugin-smoke-selection.ts)"
-          printf 'T3CODE_PROVIDER_PLUGINS=%s\n' "$provider_selection" >> "$GITHUB_ENV"
+          ui_selection="$(node scripts/composer-plugin-smoke-selection.ts)"
+          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts)"
+          {
+            printf 'T3CODE_FEATURE_PLUGINS=%s\n' "$feature_selection"
+            printf 'T3CODE_UI_PLUGINS=%s\n' "$ui_selection"
+            printf 'T3CODE_PROVIDER_PLUGINS=%s\n' "$provider_selection"
+          } >> "$GITHUB_ENV"
 
       - name: Build the actual Linux application package
         run: >-
@@ -281,6 +387,7 @@ jobs:
           --output-dir "$RUNNER_TEMP/federation-desktop"
 
       - name: Verify packaged providers, missing artifacts, and release mismatch
+        if: matrix.variant == 'packaged'
         timeout-minutes: 12
         env:
           NODE_OPTIONS: ""
@@ -329,10 +436,10 @@ jobs:
           drain_pid=$!
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-grok --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
+              --federated-grok --composer-plugins --feature-plugins --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-grok --grok-server-unavailable \
+              --federated-grok --grok-server-unavailable --feature-plugins --feature-server-unavailable \
               --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/unavailable"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
@@ -340,13 +447,26 @@ jobs:
               --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/fixture-available"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-provider-fixture --provider-release-mismatch \
+              --federated-provider-fixture --provider-release-mismatch --feature-plugins --feature-release-mismatch \
               --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/fixture-mismatch"
+
+      - name: Verify a local store and a remote release URL registered by the packaged CLI
+        if: matrix.variant == 'stock'
+        timeout-minutes: 8
+        env:
+          NODE_OPTIONS: ""
+        run: |
+          xvfb-run -a node scripts/smoke-desktop-app.ts \
+              --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
+              --installed-provider-fixture --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/installed"
+          xvfb-run -a node scripts/smoke-desktop-app.ts \
+              --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
+              --remote-provider-fixture --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/remote"
 
       - name: Upload packaged federation evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: federated-provider-packaged-linux
+          name: federated-provider-${{ matrix.variant }}-linux
           path: ${{ runner.temp }}/federation-desktop-check
           if-no-files-found: ignore

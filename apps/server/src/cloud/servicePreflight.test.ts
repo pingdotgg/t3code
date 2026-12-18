@@ -2,12 +2,18 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
-import { BUILD_MIGRATION_HEAD, migrationManifest } from "../persistence/Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  migrationManifest,
+  runMigrations,
+} from "../persistence/Migrations.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 
 import { runServicePreflight } from "./servicePreflight.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
@@ -48,6 +54,48 @@ it.each([3, SERVICE_LAUNCHER_PROTOCOL])(
 );
 
 it.layer(NodeServices.layer)("service preflight database", (it) => {
+  it.effect("blocks unsupported federation histories before startup can write", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const databasePath = path.join(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-preflight-federation-" }),
+        "statev2.sqlite",
+      );
+      yield* runMigrations().pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: databasePath })),
+      );
+      const preflight = () =>
+        runServicePreflight({ databasePath, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL });
+      expect(preflight().status).toBe("ready");
+      expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
+
+      const original = yield* fs.readFile(databasePath);
+      for (const change of [
+        "INSERT INTO federation_sql_migrations (migration_id, name) VALUES (135, 'FuturePlugin')",
+        "UPDATE federation_sql_migrations SET name = 'Unknown' WHERE migration_id = 134",
+        "DROP TABLE plugin_feature_state_adoptions",
+        "DROP TABLE federation_sql_migrations",
+        "DROP TABLE effect_sql_migrations",
+        "DROP TABLE federation_sql_migrations; UPDATE effect_sql_migrations SET name = 'FeaturePluginState' WHERE migration_id = 134",
+      ]) {
+        {
+          using db = new NodeSqlite.DatabaseSync(databasePath);
+          db.exec(change);
+        }
+        const before = yield* fs.readFile(databasePath);
+        const failure = yield* Effect.void.pipe(
+          Effect.provide(SqlitePersistence.layerFromPath(databasePath)),
+          Effect.flip,
+        );
+        expect(preflight()).toMatchObject({ status: "blocked", reason: failure.message });
+        expect(databaseMigrationHead(databasePath)).toBeUndefined();
+        expect(Buffer.from(yield* fs.readFile(databasePath)).equals(before)).toBe(true);
+        yield* fs.writeFile(databasePath, original);
+      }
+    }),
+  );
+
   it.effect("blocks a database that a newer build migrated", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

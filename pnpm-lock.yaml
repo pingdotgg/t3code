@@ -521,6 +521,9 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@t3tools/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -1294,6 +1297,9 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@t3tools/plugin-thread-context':
+        specifier: workspace:*
+        version: link:../../examples/plugin-thread-context
       '@t3tools/provider-fixture':
         specifier: workspace:*
         version: link:../../examples/provider-fixture
@@ -1607,6 +1613,15 @@ importers:
       '@rsbuild/plugin-tailwindcss':
         specifier: 2.0.3
         version: 2.0.3(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))
+      '@t3tools/plugin-composer-layout':
+        specifier: workspace:*
+        version: link:../../packages/plugin-composer-layout
+      '@t3tools/plugin-draft-action':
+        specifier: workspace:*
+        version: link:../../packages/plugin-draft-action
+      '@t3tools/plugin-thread-context':
+        specifier: workspace:*
+        version: link:../../examples/plugin-thread-context
       '@tailwindcss/vite':
         specifier: 4.3.3
         version: 4.3.3(@voidzero-dev/vite-plus-core@8.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0))
@@ -1695,6 +1710,37 @@ importers:
       vite-plus:
         specifier: 1.9.0
         version: 1.9.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
+
+  examples/plugin-thread-context:
+    dependencies:
+      '@effect/platform-node':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)
+      '@t3tools/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@t3tools/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
+    devDependencies:
+      '@module-federation/rsbuild-plugin':
+        specifier: 2.9.4
+        version: 2.9.4(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(typescript@6.0.3)
+      '@rslib/core':
+        specifier: 1.1.0
+        version: 1.1.0(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(typescript@6.0.3)
+      '@types/node':
+        specifier: 24.12.4
+        version: 24.12.4
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
 
   examples/provider-fixture:
     dependencies:
@@ -1885,6 +1931,9 @@ importers:
       '@t3tools/issue-tracker-linear':
         specifier: workspace:*
         version: link:../issue-tracker-linear
+      '@t3tools/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
       '@t3tools/provider-acp-registry':
         specifier: workspace:*
         version: link:../provider-acp-registry
@@ -2083,19 +2132,152 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@t3tools/pr-review-plugin-api':
+        specifier: workspace:*
+        version: link:../pr-review-plugin-api
       '@t3tools/provider-core':
         specifier: workspace:*
         version: link:../provider-core
+      '@t3tools/shared':
+        specifier: workspace:*
+        version: link:../shared
       effect:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
     devDependencies:
       '@types/node':
         specifier: 24.12.4
         version: 24.12.4
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
       vite-plus:
         specifier: 1.9.0
         version: 1.9.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
+
+  packages/plugin-composer-layout:
+    dependencies:
+      '@t3tools/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
+    devDependencies:
+      '@module-federation/rsbuild-plugin':
+        specifier: 2.9.4
+        version: 2.9.4(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(typescript@6.0.3)
+      '@rslib/core':
+        specifier: 1.1.0
+        version: 1.1.0(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(typescript@6.0.3)
+      '@types/node':
+        specifier: 24.12.4
+        version: 24.12.4
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
+
+  packages/plugin-draft-action:
+    dependencies:
+      '@t3tools/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
+    devDependencies:
+      '@module-federation/rsbuild-plugin':
+        specifier: 2.9.4
+        version: 2.9.4(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(typescript@6.0.3)
+      '@rslib/core':
+        specifier: 1.1.0
+        version: 1.1.0(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(typescript@6.0.3)
+      '@types/node':
+        specifier: 24.12.4
+        version: 24.12.4
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
+
+  packages/plugin-pr-lens:
+    dependencies:
+      '@coldtea/pr-lens-renderer':
+        specifier: 0.6.3
+        version: 0.6.3
+      '@coldtea/pr-lens-schema':
+        specifier: 0.10.0
+        version: 0.10.0
+    devDependencies:
+      '@module-federation/rsbuild-plugin':
+        specifier: 2.9.4
+        version: 2.9.4(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(typescript@6.0.3)
+      '@rslib/core':
+        specifier: 1.1.0
+        version: 1.1.0(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(typescript@6.0.3)
+      '@t3tools/pr-review-plugin-api':
+        specifier: file:../pr-review-plugin-api
+        version: link:../pr-review-plugin-api
+      '@types/node':
+        specifier: 24.12.4
+        version: 24.12.4
+      '@types/react':
+        specifier: 19.3.0
+        version: 19.3.0
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
+      react:
+        specifier: 19.3.0
+        version: 19.3.0
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vite-plus:
+        specifier: 1.9.0
+        version: 1.9.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
+
+  packages/plugin-tracedecay-search:
+    dependencies:
+      '@t3tools/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@t3tools/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)
+      '@effect/vitest':
+        specifier: 4.2.0
+        version: 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
+      '@module-federation/rsbuild-plugin':
+        specifier: 2.9.4
+        version: 2.9.4(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(typescript@6.0.3)
+      '@rslib/core':
+        specifier: 1.1.0
+        version: 1.1.0(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(typescript@6.0.3)
+      '@types/node':
+        specifier: 24.12.4
+        version: 24.12.4
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
+
+  packages/pr-review-plugin-api:
+    dependencies:
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.3.0
 
   packages/provider-acp:
     dependencies:
@@ -3037,6 +3219,15 @@ importers:
       '@t3tools/plugin-api':
         specifier: workspace:*
         version: link:../packages/plugin-api
+      '@t3tools/plugin-composer-layout':
+        specifier: workspace:*
+        version: link:../packages/plugin-composer-layout
+      '@t3tools/plugin-draft-action':
+        specifier: workspace:*
+        version: link:../packages/plugin-draft-action
+      '@t3tools/plugin-thread-context':
+        specifier: workspace:*
+        version: link:../examples/plugin-thread-context
       '@t3tools/provider-cursor':
         specifier: workspace:*
         version: link:../packages/provider-cursor
@@ -4260,6 +4451,14 @@ packages:
   '@colbymchenry/codegraph@1.6.2':
     resolution: {integrity: sha512-hODH/mGnCf3IUMs6rzktv/zbecJIKJfdZAYHZ9mqecb0G7ZkHaA8CZafDVnswANFEL1YFcG+lfAwc5SIXzUH6Q==}
     hasBin: true
+
+  '@coldtea/pr-lens-renderer@0.6.3':
+    resolution: {integrity: sha512-ZOI2pi5K4Ox5ivYbicr5abcjfMge+qD5VWj5IPEelHJdMEJTiiDjgv5h7i0JIA+j8i2HnnBuiCS9tMJ0AqZ50A==}
+    engines: {node: '>=20.11'}
+
+  '@coldtea/pr-lens-schema@0.10.0':
+    resolution: {integrity: sha512-ot6U3bzPyOeBhhvUd9D9vyR8LQE+7DPb/TtFQG9qpV7+Ij9CG5x4iHPsmG6V3VCCIDzk2D7pI66NtV7uRJE0UQ==}
+    engines: {node: '>=20.11'}
 
   '@crowecawcaw/xa11y-darwin-arm64@0.15.4':
     resolution: {integrity: sha512-/8I+o3JR2tY8thwH/lEcmIuyTxHY8rLW422UFFcP0jI4XRD4+kx5fSjSGV2QIUaQ9tlNsyZkPS0cTYX4oF9GKw==}
@@ -16988,6 +17187,14 @@ snapshots:
       '@colbymchenry/codegraph-linux-x64': 1.6.2
       '@colbymchenry/codegraph-win32-arm64': 1.6.2
       '@colbymchenry/codegraph-win32-x64': 1.6.2
+
+  '@coldtea/pr-lens-renderer@0.6.3':
+    dependencies:
+      '@coldtea/pr-lens-schema': 0.10.0
+
+  '@coldtea/pr-lens-schema@0.10.0':
+    dependencies:
+      zod: 4.6.7
 
   '@crowecawcaw/xa11y-darwin-arm64@0.15.4':
     optional: true

@@ -66,11 +66,13 @@ export function createCodeViewFileReveal() {
   let pending: {
     id: string;
     range?: SelectedLineRange;
+    signal?: AbortSignal;
     positionedFile?: boolean;
     loadingFile?: boolean;
     settling?: boolean;
   } | null = null;
   const flush = () => {
+    if (pending?.signal?.aborted) pending = null;
     if (pending === null || viewer === null) return;
     const item = viewer.getItem(pending.id);
     if (!viewer.getInstance() || item === undefined || item.collapsed === true) return;
@@ -166,8 +168,8 @@ export function createCodeViewFileReveal() {
       viewer = next;
       flush();
     },
-    request(fileKey: string, range?: SelectedLineRange) {
-      pending = { id: fileKey, ...(range ? { range } : {}) };
+    request(fileKey: string, range?: SelectedLineRange, signal?: AbortSignal) {
+      pending = { id: fileKey, ...(range ? { range } : {}), ...(signal ? { signal } : {}) };
       flush();
     },
     /** The user scrolled; a reveal still being positioned must not pull them back. */

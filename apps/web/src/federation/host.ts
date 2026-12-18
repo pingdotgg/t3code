@@ -1,16 +1,27 @@
 import { getInstance } from "@module-federation/runtime";
 import { validateManifestUrl } from "@t3tools/plugin-api/release";
 
+export function isInstalledProviderEntry(entry: string): boolean {
+  return (
+    /^\/federation\/installed\/[a-f0-9]{64}\/web\/[a-zA-Z0-9_@.+/-]+$/.test(entry) &&
+    entry
+      .split("/")
+      .slice(1)
+      .every((part) => part !== "" && part !== "." && part !== "..")
+  );
+}
+
 export function resolveHostRemoteEntry(entry: string, pageHref: string): string {
   const page = new URL(pageHref);
   const remote = new URL(entry, page);
-  // Electron serves the app from its own privileged origin, which is as trusted as the bundle.
-  const desktopOrigin =
-    (page.protocol === "t3code:" || page.protocol === "t3code-dev:") &&
+  const applicationOrigin =
+    (page.protocol === "t3code:" ||
+      page.protocol === "t3code-dev:" ||
+      (page.protocol === "http:" && isInstalledProviderEntry(entry))) &&
     remote.protocol === page.protocol &&
     remote.host === page.host;
   validateManifestUrl(remote.href, {
-    allowOrigins: desktopOrigin ? [remote.origin] : [],
+    allowOrigins: applicationOrigin ? [remote.origin] : [],
   });
   return remote.href;
 }

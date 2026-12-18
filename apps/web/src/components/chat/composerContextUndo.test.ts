@@ -1,8 +1,12 @@
 import { type PreviewAnnotationPayload } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { ComposerImageAttachment } from "../../composerDraftStore";
-import { buildMessageContext, previewAnnotationContextId } from "../../lib/composerContextRecords";
+import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
+import {
+  buildMessageContext,
+  fileContextReference,
+  previewAnnotationContextId,
+} from "../../lib/composerContextRecords";
 import {
   reconcileAttachmentContextReferences,
   type RetainedAttachmentContextPayloads,
@@ -41,9 +45,46 @@ function retention(): RetainedAttachmentContextPayloads {
 }
 
 describe("reconcileAttachmentContextReferences", () => {
+  it("keeps standalone files when an inline file is removed and restored", () => {
+    const file = (id: string): ComposerFileAttachment => ({
+      type: "file",
+      id,
+      name: `${id}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: 3,
+      file: new File(["abc"], `${id}.txt`, { type: "text/plain" }),
+    });
+    const removed = file("removed");
+    const kept = file("kept");
+    const standalone = file("standalone");
+    const before = new Set([
+      fileContextReference(removed).contextId,
+      fileContextReference(kept).contextId,
+    ]);
+    const after = new Set([fileContextReference(kept).contextId]);
+    const shared = { images: [], previewAnnotations: [], retained: retention() };
+    const edit = reconcileAttachmentContextReferences({
+      ...shared,
+      previousReferencedContextIds: before,
+      referencedContextIds: after,
+      files: [removed, kept, standalone],
+    });
+    expect(edit.filesToRemove).toEqual([removed.id]);
+    const undo = reconcileAttachmentContextReferences({
+      ...shared,
+      previousReferencedContextIds: after,
+      referencedContextIds: before,
+      files: [kept, standalone],
+      fromHistory: true,
+    });
+    expect(undo.filesToRemove).toEqual([]);
+    expect(undo.filesToRestore).toEqual([removed]);
+  });
+
   it("restores an annotation and its screenshot attachment after undo", () => {
     const retained = retention();
     const removed = reconcileAttachmentContextReferences({
+      previousReferencedContextIds: new Set([previewAnnotationContextId(annotation.id)]),
       referencedContextIds: new Set(),
       files: [],
       images: [image],
@@ -53,6 +94,7 @@ describe("reconcileAttachmentContextReferences", () => {
     expect(removed.annotationIdsToRemove).toEqual(["annotation-1"]);
 
     const restored = reconcileAttachmentContextReferences({
+      previousReferencedContextIds: new Set(),
       referencedContextIds: new Set([previewAnnotationContextId(annotation.id)]),
       files: [],
       images: [],

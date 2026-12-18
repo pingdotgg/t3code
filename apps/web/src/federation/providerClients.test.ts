@@ -5,13 +5,18 @@ import {
 } from "@t3tools/client-runtime/provider-clients";
 import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
 import type { ProviderPreparationDeclaration } from "@t3tools/plugin-api/provider-preparation";
-import type { ProviderPluginRelease } from "@t3tools/plugin-api/release";
+import type { BrowserProviderRelease, ProviderPluginRelease } from "@t3tools/plugin-api/release";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { initializeFederatedProviderClients, providerBrowserEntry } from "./providerClients";
+import {
+  initializeFederatedProviderClients,
+  initializeInstalledProviderClients,
+  providerBrowserEntry,
+} from "./providerClients";
+import { isInstalledProviderEntry } from "./host";
 
 const fixtureDriver = ProviderDriverKind.make("independentFixture");
 const release: ProviderPluginRelease = {
@@ -33,7 +38,7 @@ const client: ProviderClientDefinition = {
   label: "Independent fixture",
   settingsSchema: Schema.Struct({ endpoint: Schema.String }),
 };
-const moduleFor = (selected: ProviderPluginRelease, definition = client) => ({
+const moduleFor = (selected: BrowserProviderRelease, definition = client) => ({
   providerPlugin: {
     pluginId: selected.pluginId,
     releaseId: selected.releaseId,
@@ -83,7 +88,7 @@ describe("provider preparation options", () => {
   };
   const field = { name: "PREP_ROUTE", label: "Route", sensitive: false };
   const option = { localId: "route", label: "Fixture route", environmentFields: [field] };
-  const remote = (plugin: ProviderPluginRelease, preparations: unknown = [option]) => ({
+  const remote = (plugin: BrowserProviderRelease, preparations: unknown = [option]) => ({
     providerPlugin: { ...moduleFor(plugin).providerPlugin, preparations },
   });
 
@@ -348,4 +353,81 @@ it("refuses a plain HTTP artifact resolved from a page served on a LAN address",
   expect(() =>
     providerBrowserEntry("/plugins/mf-manifest.json", "http://192.168.1.20:3773/settings"),
   ).toThrow();
+});
+
+it("loads installed providers on a LAN only from the client's own verified web subtree", () => {
+  const origin = "http://192.168.1.20:3773";
+  const root = `/federation/installed/${"a".repeat(64)}`;
+  const entry = `${root}/web/mf-manifest.json`;
+  expect(providerBrowserEntry(entry, `${origin}/settings`)).toBe(origin + entry);
+  expect(isInstalledProviderEntry(`https://other.example${entry}`)).toBe(false);
+  expect(isInstalledProviderEntry(`${root}/web/../node/mf-manifest.json`)).toBe(false);
+  expect(isInstalledProviderEntry(`${root}/web/%2e%2e/node/mf-manifest.json`)).toBe(false);
+});
+
+describe("serving-origin provider selection", () => {
+  const live = "https://cdn.example.test/release-1/web/mf-manifest.json";
+  const browserRelease = ({ artifacts, ...rest }: ProviderPluginRelease, entry: string) => ({
+    ...rest,
+    artifacts: { web: { ...artifacts.web, entry } },
+  });
+  const remoteSelection = (entry: string) => ({
+    format: 2,
+    plugins: [{ enabled: true, release: browserRelease(release, entry) }],
+  });
+
+  it("loads an operator-selected live web target from the tagged payload", async () => {
+    using _harness = setup();
+    const load = vi.fn(async () => moduleFor(release));
+    await initializeInstalledProviderClients(remoteSelection(live), load);
+    expect(load).toHaveBeenCalledWith(browserRelease(release, live), 0);
+    expect(providerClients.get(fixtureDriver)?.label).toBe(client.label);
+    expect(getProviderPluginClients()[0]?.available).toBe(true);
+  });
+
+  it.each([
+    [
+      "the legacy payload",
+      selectionFor({
+        ...release,
+        artifacts: { ...release.artifacts, web: { ...release.artifacts.web, entry: live } },
+      }),
+    ],
+    ["plain HTTP off loopback", remoteSelection("http://192.168.1.20:3111/mf-manifest.json")],
+    ["credentials", remoteSelection("https://user:secret@cdn.example.test/mf-manifest.json")],
+    ["a fragment", remoteSelection(`${live}#chunk`)],
+    ["a wildcard host", remoteSelection("https://*.example.test/mf-manifest.json")],
+    ["an unnormalized URL", remoteSelection("HTTPS://cdn.example.test/a/../mf-manifest.json")],
+    ["a relative page path", remoteSelection("/plugins/release-1/web/mf-manifest.json")],
+  ])("loads no remote script from %s", async (_name, selection) => {
+    using harness = setup();
+    const load = vi.fn(async () => moduleFor(release));
+    await initializeInstalledProviderClients(selection, load);
+    expect(load).not.toHaveBeenCalled();
+    expect(providerClients.definitions).toEqual(harness.original.definitions);
+    expect(getProviderPluginClients()[0]?.available).toBe(false);
+  });
+
+  it("rejects a tagged payload that carries a Node artifact", async () => {
+    using _harness = setup();
+    const load = vi.fn();
+    await expect(
+      initializeInstalledProviderClients(
+        {
+          format: 2,
+          plugins: [
+            {
+              enabled: true,
+              release: {
+                ...release,
+                artifacts: { ...release.artifacts, web: { ...release.artifacts.web, entry: live } },
+              },
+            },
+          ],
+        },
+        load,
+      ),
+    ).rejects.toThrow();
+    expect(load).not.toHaveBeenCalled();
+  });
 });

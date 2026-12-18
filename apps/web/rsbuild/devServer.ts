@@ -4,6 +4,7 @@ import * as NodeZlib from "node:zlib";
 
 import type { RequestHandler, RsbuildConfig } from "@rsbuild/core";
 import { decodeProviderPluginSelection } from "@t3tools/plugin-api/release";
+import { decodeUiPluginSelection } from "@t3tools/plugin-api/ui-release";
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 import compression from "compression";
 
@@ -39,15 +40,29 @@ function devProxyTarget(): string | undefined {
 export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "server"> {
   const target = devProxyTarget();
   // A previous opt-in build may have left staged remotes in public/.
-  const selection = process.env.T3CODE_PROVIDER_PLUGINS?.trim();
-  const plugins = selection ? decodeProviderPluginSelection(JSON.parse(selection)).plugins : [];
-  const unselected = ["federation/grok", "federation/fixture", "federation/installed"].filter(
-    (directory) =>
-      !plugins.some(
-        ({ enabled, release }) =>
-          enabled && release.artifacts.web.entry.startsWith(`/${directory}/`),
-      ),
-  );
+  const providers = process.env.T3CODE_PROVIDER_PLUGINS?.trim();
+  const ui = process.env.T3CODE_UI_PLUGINS?.trim();
+  const providerPlugins = providers
+    ? decodeProviderPluginSelection(JSON.parse(providers)).plugins
+    : [];
+  const uiPlugins = ui ? decodeUiPluginSelection(JSON.parse(ui)).plugins : [];
+  const unselectedDirectories = (
+    plugins: typeof providerPlugins | typeof uiPlugins,
+    names: string[],
+  ) =>
+    names
+      .map((name) => `federation/${name}`)
+      .filter(
+        (directory) =>
+          !plugins.some(
+            ({ enabled, release }) =>
+              enabled && release.artifacts.web.entry.startsWith(`/${directory}/`),
+          ),
+      );
+  const unselected = [
+    ...unselectedDirectories(providerPlugins, ["grok", "fixture", "installed"]),
+    ...unselectedDirectories(uiPlugins, ["composer-layout", "draft-action"]),
+  ];
   // Allow Tailnet hosts for sharing; Tailscale-controlled DNS prevents attacker rebinding.
   const allowedHosts = [
     ".ts.net",
@@ -80,7 +95,10 @@ export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "serv
         ? {
             // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
             proxy: Object.fromEntries(
-              DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
+              DEV_PROXIED_PATH_PREFIXES.filter(
+                (prefix) =>
+                  prefix !== "/federation/installed" || unselected.includes("federation/installed"),
+              ).map((prefix) => [
                 prefix,
                 {
                   target,

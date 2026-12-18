@@ -11,6 +11,7 @@ import {
   frontendProof,
 } from "@t3tools/shared/devProxy";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderDriverKind } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
@@ -87,12 +88,135 @@ describe("ElectronProtocol", () => {
       const script = yield* request("/app.js?v=1");
       assert.equal(yield* Effect.promise(() => script.text()), "export default 1;");
       assert.include(script.headers.get("content-type") ?? "", "javascript");
+      assert.equal((yield* request("/federation/provider-plugins.json")).status, 204);
 
       assert.equal((yield* request("/missing.js")).status, 404);
       assert.equal((yield* request("/%2e%2e%2fsecret.txt")).status, 404);
       assert.equal((yield* request("/%invalid")).status, 400);
       assert.equal((yield* request("/", { method: "POST" })).status, 405);
       assert.equal(netFetchMock.mock.calls.length, 0);
+    }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
+  );
+
+  it.effect("serves only the installed web files on the bundled app origin", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(`${directory}/index.html`, "<html>app</html>");
+      const root = `/federation/installed/${"a".repeat(64)}`;
+      const entry = `${root}/web/remoteEntry.js`;
+      const code = "export default 1;";
+      const selection = { format: 1 as const, plugins: [] };
+      let handler: (request: Request) => Promise<Response>;
+      handleMock.mockImplementation((_scheme, nextHandler) => {
+        handler = nextHandler;
+      });
+      const protocol = yield* ElectronProtocol.ElectronProtocol;
+      yield* protocol.registerDesktopProtocol({
+        scheme: "t3code",
+        custom: () => undefined,
+        assetDirectory: directory,
+        providers: { selection, webFiles: new Map([[entry, new TextEncoder().encode(code)]]) },
+        clerkFrontendApiHostname: undefined,
+      });
+      const request = (path: string, init?: RequestInit) =>
+        Effect.promise(() => handler(new Request(`t3code://app${path}`, init)));
+      const catalog = yield* request("/federation/provider-plugins.json");
+      assert.equal(catalog.headers.get("cache-control"), "no-store");
+      assert.deepStrictEqual(yield* Effect.promise(() => catalog.json()), selection);
+      const script = yield* request(entry);
+      assert.include(script.headers.get("content-type") ?? "", "javascript");
+      assert.equal(yield* Effect.promise(() => script.text()), code);
+      assert.equal((yield* request(entry, { method: "HEAD" })).body, null);
+      assert.equal((yield* request(`${root}/node/remoteEntry.js`)).status, 404);
+      assert.equal(
+        (yield* request(`${root}/web/unknown`, { headers: { accept: "text/html" } })).status,
+        404,
+      );
+      assert.equal(netFetchMock.mock.calls.length, 0);
+    }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
+  );
+
+  it.effect("serves a web-only live selection and grants scripts only to its enabled origins", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const other = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(`${directory}/index.html`, "<html>app</html>");
+      yield* fs.writeFileString(`${other}/index.html`, "<html>custom</html>");
+      const release = (pluginId: string, web: string) => ({
+        format: 1 as const,
+        pluginId,
+        releaseId: "release-1",
+        hostApiVersion: "1",
+        effectVersion: "4.0.0",
+        providers: [
+          {
+            localId: "fixture",
+            driverKind: ProviderDriverKind.make(pluginId.replace("/", "")),
+            driverOrder: 100,
+          },
+        ],
+        artifacts: {
+          node: {
+            entry: "https://node.example.test/private/mf-manifest.json",
+            expose: "./provider",
+          },
+          web: { entry: web, expose: "./provider" },
+        },
+      });
+      const live = "https://cdn.example.test:8443/release-1/web/mf-manifest.json";
+      const selection = {
+        format: 1 as const,
+        plugins: [
+          { enabled: true, release: release("t3/live", live) },
+          {
+            enabled: false,
+            release: release("t3/disabled", "https://disabled.example.test/mf-manifest.json"),
+          },
+        ],
+      };
+      let handler: (request: Request) => Promise<Response>;
+      handleMock.mockImplementation((_scheme, nextHandler) => {
+        handler = nextHandler;
+      });
+      let custom: { readonly assetDirectory: string } | undefined;
+      yield* (yield* ElectronProtocol.ElectronProtocol).registerDesktopProtocol({
+        scheme: "t3code",
+        custom: () => custom,
+        assetDirectory: directory,
+        providers: { selection, webFiles: new Map() },
+        clerkFrontendApiHostname: undefined,
+      });
+      const request = (path: string) =>
+        Effect.promise(() => handler(new Request(`t3code://app${path}`)));
+      const scriptSources = (response: Response): ReadonlyArray<string> =>
+        response.headers
+          .get("content-security-policy")
+          ?.split("; ")
+          .find((directive) => directive.startsWith("script-src "))
+          ?.split(" ")
+          .slice(1) ?? [];
+
+      const response = yield* request("/federation/provider-plugins.json");
+      const catalog = yield* Effect.promise(() => response.text());
+      assert.notInclude(catalog, "node.example.test");
+      assert.deepStrictEqual(JSON.parse(catalog), {
+        format: 2,
+        plugins: selection.plugins.map(({ enabled, release: { artifacts, ...rest } }) => ({
+          enabled,
+          release: { ...rest, artifacts: { web: artifacts.web } },
+        })),
+      });
+      const stock = scriptSources(yield* request("/"));
+      assert.include(stock, "https://cdn.example.test:8443");
+      assert.notInclude(stock, "https://disabled.example.test");
+      assert.notInclude(stock, "https://node.example.test");
+      assert.notInclude(stock, "https:");
+
+      custom = { assetDirectory: other };
+      const customized = scriptSources(yield* request("/"));
+      assert.notInclude(customized, "https://cdn.example.test:8443");
     }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
   );
 

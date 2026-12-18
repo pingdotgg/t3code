@@ -24,6 +24,61 @@ const makeRecordingSqliteClientLayer = () => {
   return { opened, layer };
 };
 
+it.effect("adds federation state to a current fork without rewriting its data or receipts", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-federation-" });
+    const dbPath = path.join(directory, "statev2.sqlite");
+    const before = yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD });
+      yield* sql`INSERT INTO project_knowledge_commands (command_id, project_id, request_digest)
+        VALUES ('command', 'project', 'digest')`;
+      yield* sql`INSERT INTO project_code_checkpoint_marks (checkpoint_id, captured_at, status)
+        VALUES ('checkpoint', '2026-12-01', 'complete')`;
+      yield* sql`INSERT INTO conversation_summaries
+        (summary_id, project_id, thread_id, position, created_at, payload_json)
+        VALUES ('summary', 'project', 'thread', 'first', '2026-12-01', '{}')`;
+      assert.deepEqual(
+        yield* sql`SELECT name FROM sqlite_schema WHERE name = 'federation_sql_migrations'`,
+        [],
+      );
+      return yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepEqual(yield* sql`SELECT migration_id, name FROM federation_sql_migrations`, [
+        { migration_id: 134, name: "FeaturePluginState" },
+      ]);
+      yield* sql`INSERT INTO plugin_feature_state (namespace, plugin_id, schema_version, value_json)
+        VALUES ('example', 'test', 1, '{"saved":true}')`;
+    }).pipe(Effect.provide(SqlitePersistence.layerFromPath(dbPath)));
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepEqual(yield* runMigrations(), []);
+      assert.deepEqual(
+        yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`,
+        before,
+      );
+      assert.deepEqual(yield* sql`SELECT request_digest FROM project_knowledge_commands`, [
+        { request_digest: "digest" },
+      ]);
+      assert.deepEqual(yield* sql`SELECT checkpoint_id FROM project_code_checkpoint_marks`, [
+        { checkpoint_id: "checkpoint" },
+      ]);
+      assert.deepEqual(yield* sql`SELECT summary_id FROM conversation_summaries`, [
+        { summary_id: "summary" },
+      ]);
+      assert.deepEqual(yield* sql`SELECT value_json FROM plugin_feature_state`, [
+        { value_json: '{"saved":true}' },
+      ]);
+    }).pipe(Effect.provide(SqlitePersistence.layerFromPath(dbPath)));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("upgrades an existing database on a read-write worker connection", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -112,23 +167,24 @@ const latestRecordedMigrationId = Effect.gen(function* () {
 const layerT3Home = ServerConfig.layerTest(process.cwd(), { prefix: "t3-sqlite-cli-" });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
-  it.effect("does not migrate a T3 home a running server owns", () =>
-    Effect.gen(function* () {
-      const recorded = BUILD_MIGRATION_HEAD - 1;
-      yield* migrateTo(recorded);
-      yield* ownT3Home();
+  it.effect.each([BUILD_MIGRATION_HEAD - 1, BUILD_MIGRATION_HEAD])(
+    "does not migrate a T3 home a running server owns at core migration %i",
+    (recorded) =>
+      Effect.gen(function* () {
+        yield* migrateTo(recorded);
+        yield* ownT3Home();
 
-      const opened = yield* Effect.void.pipe(
-        Effect.provide(SqlitePersistence.layerCliConfig),
-        Effect.result,
-      );
+        const opened = yield* Effect.void.pipe(
+          Effect.provide(SqlitePersistence.layerCliConfig),
+          Effect.result,
+        );
 
-      assert.equal(yield* latestRecordedMigrationId, recorded);
-      assert.equal(opened._tag, "Failure");
-      if (opened._tag === "Failure") {
-        assert.instanceOf(opened.failure, SqlitePersistence.ServerOwnsDatabaseError);
-      }
-    }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
+        assert.equal(yield* latestRecordedMigrationId, recorded);
+        assert.equal(opened._tag, "Failure");
+        if (opened._tag === "Failure") {
+          assert.instanceOf(opened.failure, SqlitePersistence.ServerOwnsDatabaseError);
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
 
   it.effect("rejects a newer schema before changing the journal mode or clearing statistics", () =>

@@ -18,7 +18,7 @@
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
+    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && node scripts/write-provider-descriptor.ts",
     "stage:federation": "node scripts/stage-federation.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },

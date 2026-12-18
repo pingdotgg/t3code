@@ -284,6 +284,12 @@ import {
   type ComposerStopHandle,
 } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
+import {
+  ComposerExtensionSurface,
+  useComposerExtensionSnapshot,
+  type ComposerExtensionOrigin,
+} from "./ComposerExtensionSurface";
+import { getUiComposition } from "../../federation/uiComposition";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { ComposerPlanFollowUpBanner } from "./ComposerPlanFollowUpBanner";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
@@ -976,6 +982,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const prompt = composerDraft.prompt;
   const composerImages = attachmentDraft.images;
   const composerFiles = attachmentDraft.files;
+  const composerAttachmentCount =
+    composerImages.length + composerFiles.length + (activeEditingQueuedAttachments?.length ?? 0);
+  const composerScopeKey = JSON.stringify([environmentId, attachmentTargetKey]);
   const inlineFileIdSet = (() => {
     if (questionAttachmentTarget || composerFiles.length === 0) return new Set<string>();
     const contextIds = new Set(collectInlineContextIds(prompt));
@@ -1422,7 +1431,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const hasSoftwareKeyboard = useHasSoftwareKeyboard();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
-  const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
+  const [composerSubmissionError, setComposerSubmissionError] = useState<{
+    readonly scopeKey: string;
+    readonly prompt: string;
+    readonly attachmentCount: number;
+    readonly message: string;
+  } | null>(null);
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
   const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt();
   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
@@ -1866,9 +1880,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   }
 
   if (composerSubmissionError !== null) {
-    const nextError = getComposerPromptLengthValidationMessage(prompt, m);
-    if (nextError !== composerSubmissionError) {
-      setComposerSubmissionError(nextError);
+    const sameScope = composerSubmissionError.scopeKey === composerScopeKey;
+    const nextError = sameScope ? getComposerPromptLengthValidationMessage(prompt, m) : null;
+    if (
+      !sameScope ||
+      composerSubmissionError.prompt !== prompt ||
+      composerSubmissionError.attachmentCount !== composerAttachmentCount ||
+      (nextError !== null && nextError !== composerSubmissionError.message)
+    ) {
+      setComposerSubmissionError(
+        nextError === null
+          ? null
+          : {
+              scopeKey: composerScopeKey,
+              prompt,
+              attachmentCount: composerAttachmentCount,
+              message: nextError,
+            },
+      );
     }
   }
 
@@ -2056,6 +2085,174 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const retainedContextPayloads = useRetainedContextPayloads(composerDraftTargetKey);
 
+  const updatePromptAndContexts = (
+    nextPrompt: string,
+    contextIds: string[],
+    textChanged: boolean,
+    fromHistory = false,
+  ) => {
+    const store = useComposerDraftStore.getState();
+    const draft = store.getComposerDraft(composerDraftTarget);
+    if (textChanged) pendingPromptHistoryRef.current = null;
+    if (promptHistoryPositionRef.current?.position.recalled !== nextPrompt) {
+      promptHistoryPositionRef.current = null;
+    }
+    promptRef.current = nextPrompt;
+    setPrompt(nextPrompt);
+    if (
+      contextIds.length === 0 &&
+      !activeEditingQueuedAttachments?.length &&
+      !composerDraftHasNonPromptContent(draft)
+    ) {
+      return;
+    }
+    const referenced = new Set(contextIds);
+    const retained = retainedContextPayloads;
+    const knowledgeRecord = draft?.knowledgeContexts?.[0];
+    const previousReferencedContextIds = new Set(
+      draft && (draft.files.length > 0 || knowledgeRecord)
+        ? collectInlineContextIds(draft.prompt)
+        : [],
+    );
+
+    const composerTerminalContexts = draft?.terminalContexts ?? [];
+    const liveTerminalIds = new Set<string>(
+      composerTerminalContexts.map((context) => terminalContextReference(context).contextId),
+    );
+    const restoredTerminals = [...referenced].flatMap((contextId) => {
+      if (liveTerminalIds.has(contextId)) return [];
+      const context = retained.terminals.get(contextId);
+      return context ? [context] : [];
+    });
+    const nextTerminals = [
+      ...composerTerminalContexts.filter((context) =>
+        referenced.has(terminalContextReference(context).contextId),
+      ),
+      ...restoredTerminals,
+    ];
+    for (const context of composerTerminalContexts) {
+      const contextId = terminalContextReference(context).contextId;
+      if (!referenced.has(contextId)) retained.terminals.set(contextId, context);
+    }
+    if (nextTerminals.length !== composerTerminalContexts.length || restoredTerminals.length > 0) {
+      setComposerDraftTerminalContexts(composerDraftTarget, nextTerminals);
+    }
+
+    if (
+      !knowledgeRecord ||
+      (previousReferencedContextIds.has(knowledgeRecord.contextId) &&
+        !referenced.has(knowledgeRecord.contextId))
+    ) {
+      if (knowledgeRecord) retained.knowledge.set(knowledgeRecord.contextId, knowledgeRecord);
+      const restored = contextIds.flatMap((id) => retained.knowledge.get(id) ?? [])[0];
+      if (knowledgeRecord || restored) {
+        store.setKnowledgeContext(composerDraftTarget, restored ?? null, {
+          appendReference: false,
+        });
+      }
+    }
+
+    const composerThreadContexts = draft?.threadContexts ?? [];
+    const liveThreadIds = new Set<string>(composerThreadContexts.map((record) => record.contextId));
+    const restoredThreads = [...referenced].flatMap((contextId) => {
+      if (liveThreadIds.has(contextId)) return [];
+      const record = retained.threads.get(contextId);
+      return record ? [record] : [];
+    });
+    const nextThreads = [
+      ...composerThreadContexts.filter((record) => referenced.has(record.contextId)),
+      ...restoredThreads,
+    ];
+    for (const record of composerThreadContexts) {
+      if (!referenced.has(record.contextId)) retained.threads.set(record.contextId, record);
+    }
+    if (nextThreads.length !== composerThreadContexts.length || restoredThreads.length > 0) {
+      setComposerDraftThreadContexts(composerDraftTarget, nextThreads);
+    }
+
+    const composerEnvironmentContexts = draft?.environmentContexts ?? [];
+    const liveEnvironmentIds = new Set<string>(
+      composerEnvironmentContexts.map((record) => record.contextId),
+    );
+    const restoredEnvironments = [...referenced].flatMap((contextId) => {
+      if (liveEnvironmentIds.has(contextId)) return [];
+      const record = retained.environments.get(contextId);
+      return record ? [record] : [];
+    });
+    const nextEnvironments = [
+      ...composerEnvironmentContexts.filter((record) => referenced.has(record.contextId)),
+      ...restoredEnvironments,
+    ];
+    for (const record of composerEnvironmentContexts) {
+      if (!referenced.has(record.contextId)) retained.environments.set(record.contextId, record);
+    }
+    if (
+      nextEnvironments.length !== composerEnvironmentContexts.length ||
+      restoredEnvironments.length > 0
+    ) {
+      setComposerDraftEnvironmentContexts(composerDraftTarget, nextEnvironments);
+    }
+
+    const composerReviewComments = draft?.reviewComments ?? [];
+    for (const comment of composerReviewComments) {
+      const contextId = reviewCommentContextId(comment.id);
+      if (!referenced.has(contextId)) {
+        retained.reviewComments.set(contextId, comment);
+        removeComposerDraftReviewComment(composerDraftTarget, comment.id);
+      }
+    }
+    const liveReviewIds = new Set<string>(
+      composerReviewComments.map((comment) => reviewCommentContextId(comment.id)),
+    );
+    for (const contextId of referenced) {
+      if (liveReviewIds.has(contextId)) continue;
+      const comment = retained.reviewComments.get(contextId);
+      if (comment) {
+        addComposerDraftReviewComment(composerDraftTarget, comment, { appendReference: false });
+      }
+    }
+
+    const attachmentChanges = reconcileAttachmentContextReferences({
+      previousReferencedContextIds,
+      referencedContextIds: referenced,
+      files: draft?.files ?? [],
+      queuedAttachments: (activeEditingQueuedAttachments ?? []).map(
+        ({ attachment, contextIds }) => ({
+          attachment,
+          contextIds: contextIds ?? [],
+        }),
+      ),
+      removedQueuedAttachments: activeRemovedEditingQueuedAttachments ?? [],
+      fromHistory,
+      images: draft?.images ?? [],
+      previewAnnotations: draft?.previewAnnotations ?? [],
+      retained,
+    });
+    for (const annotationId of attachmentChanges.annotationIdsToRemove) {
+      removeComposerDraftPreviewAnnotation(composerDraftTarget, annotationId);
+    }
+    for (const restored of attachmentChanges.annotationsToRestore) {
+      if (restored.image) addComposerDraftImages(attachmentDraftTarget, [restored.image]);
+      addComposerDraftPreviewAnnotation(composerDraftTarget, restored.annotation, {
+        appendReference: false,
+      });
+    }
+    for (const fileId of attachmentChanges.filesToRemove) {
+      removeComposerDraftFile(attachmentDraftTarget, fileId);
+    }
+    if (attachmentChanges.filesToRestore.length > 0) {
+      addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore, {
+        allowDuplicates: true,
+      });
+    }
+    for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
+      onRemoveEditingQueuedAttachment(attachmentId);
+    }
+    for (const attachment of attachmentChanges.queuedAttachmentsToRestore) {
+      onRestoreEditingQueuedAttachment?.(attachment);
+    }
+  };
+
   const onPromptChange = (
     nextPrompt: string,
     nextCursor: number,
@@ -2084,146 +2281,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     onTypingGuardDraftChange();
-    if (textChanged) pendingPromptHistoryRef.current = null;
-    promptRef.current = nextPrompt;
-    setPrompt(nextPrompt);
-    if (promptHistoryPositionRef.current?.position.recalled !== nextPrompt) {
-      promptHistoryPositionRef.current = null;
-    }
+    updatePromptAndContexts(nextPrompt, contextIds, textChanged, fromHistory);
     if (!isLiteralPendingAnswer) {
       promptCursorClamper.markEditorCursor(nextPrompt, nextCursor);
     }
     setComposerCursor(nextCursor);
     updateTrigger(trigger);
-    if (contextIds.length === 0 && composerContextRecords.size === 0) return;
-    const referenced = new Set(contextIds);
-    const retained = retainedContextPayloads;
-
-    const liveTerminalIds = new Set<string>(
-      composerTerminalContexts.map((context) => terminalContextReference(context).contextId),
-    );
-    const restoredTerminals = [...referenced].flatMap((contextId) => {
-      if (liveTerminalIds.has(contextId)) return [];
-      const context = retained.terminals.get(contextId);
-      return context ? [context] : [];
-    });
-    const nextTerminals = [
-      ...composerTerminalContexts.filter((context) =>
-        referenced.has(terminalContextReference(context).contextId),
-      ),
-      ...restoredTerminals,
-    ];
-    for (const context of composerTerminalContexts) {
-      const contextId = terminalContextReference(context).contextId;
-      if (!referenced.has(contextId)) retained.terminals.set(contextId, context);
-    }
-    if (nextTerminals.length !== composerTerminalContexts.length || restoredTerminals.length > 0) {
-      setComposerDraftTerminalContexts(composerDraftTarget, nextTerminals);
-    }
-
-    const knowledgeRecord = composerDraft.knowledgeContexts?.[0];
-    if (knowledgeRecord && !referenced.has(knowledgeRecord.contextId)) {
-      retained.knowledge.set(knowledgeRecord.contextId, knowledgeRecord);
-      useComposerDraftStore.getState().setKnowledgeContext(composerDraftTarget, null);
-    } else if (!knowledgeRecord) {
-      const restored = [...referenced].flatMap((id) => retained.knowledge.get(id) ?? [])[0];
-      if (restored)
-        useComposerDraftStore.getState().setKnowledgeContext(composerDraftTarget, restored);
-    }
-
-    const liveThreadIds = new Set<string>(composerThreadContexts.map((record) => record.contextId));
-    const restoredThreads = [...referenced].flatMap((contextId) => {
-      if (liveThreadIds.has(contextId)) return [];
-      const record = retained.threads.get(contextId);
-      return record ? [record] : [];
-    });
-    const nextThreads = [
-      ...composerThreadContexts.filter((record) => referenced.has(record.contextId)),
-      ...restoredThreads,
-    ];
-    for (const record of composerThreadContexts) {
-      if (!referenced.has(record.contextId)) retained.threads.set(record.contextId, record);
-    }
-    if (nextThreads.length !== composerThreadContexts.length || restoredThreads.length > 0) {
-      setComposerDraftThreadContexts(composerDraftTarget, nextThreads);
-    }
-
-    const liveEnvironmentIds = new Set<string>(
-      composerEnvironmentContexts.map((record) => record.contextId),
-    );
-    const restoredEnvironments = [...referenced].flatMap((contextId) => {
-      if (liveEnvironmentIds.has(contextId)) return [];
-      const record = retained.environments.get(contextId);
-      return record ? [record] : [];
-    });
-    const nextEnvironments = [
-      ...composerEnvironmentContexts.filter((record) => referenced.has(record.contextId)),
-      ...restoredEnvironments,
-    ];
-    for (const record of composerEnvironmentContexts) {
-      if (!referenced.has(record.contextId)) retained.environments.set(record.contextId, record);
-    }
-    if (
-      nextEnvironments.length !== composerEnvironmentContexts.length ||
-      restoredEnvironments.length > 0
-    ) {
-      setComposerDraftEnvironmentContexts(composerDraftTarget, nextEnvironments);
-    }
-
-    for (const comment of composerReviewComments) {
-      const contextId = reviewCommentContextId(comment.id);
-      if (!referenced.has(contextId)) {
-        retained.reviewComments.set(contextId, comment);
-        removeComposerDraftReviewComment(composerDraftTarget, comment.id);
-      }
-    }
-    const liveReviewIds = new Set<string>(
-      composerReviewComments.map((comment) => reviewCommentContextId(comment.id)),
-    );
-    for (const contextId of referenced) {
-      if (liveReviewIds.has(contextId)) continue;
-      const comment = retained.reviewComments.get(contextId);
-      if (comment) {
-        addComposerDraftReviewComment(composerDraftTarget, comment, { appendReference: false });
-      }
-    }
-
-    const attachmentChanges = reconcileAttachmentContextReferences({
-      referencedContextIds: referenced,
-      files: composerFiles,
-      queuedAttachments: (activeEditingQueuedAttachments ?? []).map(
-        ({ attachment, contextIds }) => ({
-          attachment,
-          contextIds: contextIds ?? [],
-        }),
-      ),
-      removedQueuedAttachments: activeRemovedEditingQueuedAttachments ?? [],
-      fromHistory,
-      images: composerImages,
-      previewAnnotations: composerPreviewAnnotations,
-      retained: retainedContextPayloads,
-    });
-    for (const annotationId of attachmentChanges.annotationIdsToRemove) {
-      removeComposerDraftPreviewAnnotation(composerDraftTarget, annotationId);
-    }
-    for (const restored of attachmentChanges.annotationsToRestore) {
-      if (restored.image) addComposerDraftImages(attachmentDraftTarget, [restored.image]);
-      addComposerDraftPreviewAnnotation(composerDraftTarget, restored.annotation, {
-        appendReference: false,
-      });
-    }
-    for (const fileId of attachmentChanges.filesToRemove) {
-      removeComposerDraftFile(attachmentDraftTarget, fileId);
-    }
-    if (attachmentChanges.filesToRestore.length > 0) {
-      addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore);
-    }
-    for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
-      onRemoveEditingQueuedAttachment(attachmentId);
-    }
-    for (const attachment of attachmentChanges.queuedAttachmentsToRestore) {
-      onRestoreEditingQueuedAttachment?.(attachment);
-    }
   };
   const onPromptChangeStable = useStableCallback(onPromptChange);
 
@@ -2238,6 +2301,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     rangeEnd: number,
     replacement: string,
     options?: {
+      reconcileContexts?: boolean;
       expectedText?: string;
       expandedCursorAfterReplace?: number;
       selectionAfterReplace?: { start: number; end: number };
@@ -2284,7 +2348,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         insertedSpaces: options.citationComment.insertedSpaces,
       });
     }
-    promptRef.current = next.text;
     pendingPromptCursorRef.current = {
       targetKey: attachmentTargetKeyRef.current,
       prompt: next.text,
@@ -2292,6 +2355,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     };
     const activePendingQuestion = activePendingProgress?.activeQuestion;
     if (activePendingQuestion && activePendingUserInput) {
+      promptRef.current = next.text;
       onChangeActivePendingUserInputCustomAnswer(
         activePendingQuestion.id,
         next.text,
@@ -2300,7 +2364,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         isLiteralPendingAnswer,
       );
     } else {
-      setPrompt(next.text);
+      if (options?.reconcileContexts) {
+        updatePromptAndContexts(
+          next.text,
+          collectInlineContextIds(next.text),
+          currentText !== next.text,
+        );
+      } else {
+        promptRef.current = next.text;
+        setPrompt(next.text);
+      }
       onTypingGuardDraftChange();
     }
     setComposerCursor(nextCursor);
@@ -2502,6 +2575,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+  const acceptsComposerText =
+    !activePendingIsResponding &&
+    !isChoiceOnlyPendingQuestion &&
+    (pendingUserInputs.length === 0 || Boolean(activePendingProgress?.activeQuestion)) &&
+    !projectSelectionRequired;
+  const canInsertComposerText = acceptsComposerText && !speechInput.freezesEditor;
+  const extensionSnapshot = useComposerExtensionSnapshot({
+    environmentId,
+    projectId: activeProjectId,
+    threadId: activeThreadId,
+    draftKey: attachmentTargetKey,
+    text: activePendingProgress?.customAnswer ?? prompt,
+    attachmentCount: composerAttachmentCount,
+    canEdit: canOperateThread && canInsertComposerText,
+    canSubmit:
+      canOperateThread &&
+      !isSendBusy &&
+      !activePendingIsResponding &&
+      !composerSendHeld &&
+      !submissionBlocked &&
+      !primaryActionEnvironmentUnavailable &&
+      (hasMessageToSend || voiceInputActive || Boolean(pendingPrimaryAction?.canAdvance)),
+    disabledReason: primaryActionSendDisabledReason,
+    isRunning: phase === "running" || phase === "connecting",
+  });
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
@@ -2577,6 +2675,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ) : null}
       </>
     ) : null;
+
+  const auxiliaryControls = (
+    <>
+      {speechControls}
+      <VoiceInputSetup
+        environmentId={speechInput.transcriptionEnvironmentId}
+        open={speechInput.setup.open}
+        step={speechInput.setup.step}
+        status={speechInput.status}
+        model={speechInput.setup.model}
+        language={speechInput.setup.language}
+        downloading={speechInput.setup.downloading}
+        error={speechInput.setup.error}
+        onOpenChange={speechInput.setup.setOpen}
+        onRetryCatalog={speechInput.setup.retryCatalog}
+        onDownload={() => void speechInput.setup.download()}
+        onCancelDownload={() => void speechInput.setup.cancelDownload()}
+        onStartRecording={() => void speechInput.setup.startRecording()}
+      />
+    </>
+  );
 
   const resolveActiveComposerTrigger = (): {
     snapshot: { value: string; cursor: number; expandedCursor: number };
@@ -2925,19 +3044,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly ctrlEnter?: boolean;
     },
   ) => {
+    const resolvedDispatchMode =
+      dispatchMode ??
+      resolveComposerDispatchMode({
+        running: phase === "running" || phase === "connecting",
+        alternateModifier: false,
+        activeTurnDefault: followUpBehavior,
+        canSteer,
+      });
+    const extension = extensionSnapshot
+      ? {
+          registry: getUiComposition(),
+          snapshot: extensionSnapshot,
+          dispatchMode: resolvedDispatchMode,
+        }
+      : undefined;
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
       const cancelGeneration = composerAttachmentCancelGeneration(queuedOwnerKey);
       const capturedDraftTarget = composerDraftTarget;
-      const resolvedDispatchMode =
-        dispatchMode ??
-        resolveComposerDispatchMode({
-          running: phase === "running" || phase === "connecting",
-          alternateModifier: false,
-          activeTurnDefault: followUpBehavior,
-          canSteer,
-        });
       const capturedDetachedSend =
         questionAttachmentTarget === null ? (captureDetachedSend?.() ?? null) : null;
       const capturedSendContext =
@@ -2964,11 +3090,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           liveTarget !== null
             ? useComposerDraftStore.getState().getComposerDraft(liveTarget)
             : null;
-        submitComposerDraft({
+        const submission = submitComposerDraft({
           resolve: m,
           prompt: transcribedText,
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
+          extension,
+          readAttachmentCount: () =>
+            latestDraft
+              ? latestDraft.images.length + latestDraft.files.length
+              : capturedSendContext.images.length + capturedSendContext.files.length,
           onSend: (sendEvent) => {
             capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
               prompt: transcribedText,
@@ -2991,6 +3122,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             return true;
           },
         });
+        if (submission.validationMessage) {
+          toastManager.add({ type: "error", title: submission.validationMessage });
+        }
       });
       return false;
     }
@@ -3045,28 +3179,36 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onResume();
       return true;
     }
+    let submittedAttachmentCount = composerAttachmentCount;
     const submission = submitComposerDraft({
       resolve: m,
       prompt: promptRef.current,
       submissionTarget,
       event,
+      extension,
+      readAttachmentCount: () => {
+        const draft = useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget);
+        submittedAttachmentCount =
+          (draft ? draft.images.length + draft.files.length : 0) +
+          (activeEditingQueuedAttachments?.length ?? 0);
+        return submittedAttachmentCount;
+      },
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
-        onSend(
-          sendEvent,
-          dispatchMode ??
-            resolveComposerDispatchMode({
-              running: phase === "running" || phase === "connecting",
-              alternateModifier: false,
-              activeTurnDefault: followUpBehavior,
-              canSteer,
-            }),
-          submissionIntent,
-        );
+        onSend(sendEvent, resolvedDispatchMode, submissionIntent);
         return !providerInputRejectedRef.current;
       },
     });
-    setComposerSubmissionError(submission.validationMessage);
+    setComposerSubmissionError(
+      submission.validationMessage === null
+        ? null
+        : {
+            scopeKey: composerScopeKey,
+            prompt: promptRef.current,
+            attachmentCount: submittedAttachmentCount,
+            message: submission.validationMessage,
+          },
+    );
     if (!submission.didDispatch) return false;
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
@@ -3534,13 +3676,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       )
     : bannerItems;
 
-  const acceptsComposerText =
-    !activePendingIsResponding &&
-    !isChoiceOnlyPendingQuestion &&
-    (pendingUserInputs.length === 0 || Boolean(activePendingProgress?.activeQuestion)) &&
-    !projectSelectionRequired;
-  const canInsertComposerText = acceptsComposerText && !speechInput.freezesEditor;
-
   const readLiveComposerSelection = (): { start: number; end: number } => {
     const prompt = promptRef.current;
     const editorSnapshot = composerEditorRef.current?.readSnapshot();
@@ -3855,6 +3990,42 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return inserted;
   };
   const insertComposerTextAtEndStable = useStableCallback(insertComposerTextAtEnd);
+
+  const editComposerExtensionDraft = (
+    origin: ComposerExtensionOrigin,
+    text: string,
+    mode: "append" | "replace",
+  ) => {
+    if (
+      origin.environmentId !== environmentId ||
+      origin.draftKey !== attachmentTargetKey ||
+      !canOperateThread ||
+      !canInsertComposerText ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return false;
+    }
+    return mode === "append"
+      ? insertComposerTextAtEnd(text, { ensureLeadingBoundary: true })
+      : applyPromptReplacement(0, promptRef.current.length, text, {
+          reconcileContexts: true,
+          expectedText: promptRef.current,
+        });
+  };
+  const editComposerExtensionDraftStable = useStableCallback(editComposerExtensionDraft);
+  const submitComposerExtensionDraft = (origin: ComposerExtensionOrigin) => {
+    if (
+      origin.environmentId !== environmentId ||
+      origin.draftKey !== attachmentTargetKey ||
+      !canOperateThread ||
+      !extensionSnapshot?.canSubmit ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return false;
+    }
+    return submitComposer() === true;
+  };
+  const submitComposerExtensionDraftStable = useStableCallback(submitComposerExtensionDraft);
 
   const insertComposerFolders = async (
     folders: readonly { readonly name: string; readonly path: string | null }[],
@@ -5160,7 +5331,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </div>
 
             <ComposerPromptLengthValidation
-              message={providerInputSubmissionError?.message ?? composerSubmissionError}
+              message={
+                providerInputSubmissionError?.message ?? composerSubmissionError?.message ?? null
+              }
             />
 
             {isComposerCollapsedMobile &&
@@ -5191,7 +5364,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
-                    className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")}
+                    className="relative flex min-w-0 flex-auto items-center justify-end gap-0.5"
                   >
                     {composerControls}
                   </div>
@@ -5243,22 +5416,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       ? { onCompactContext: compactThreadContextStable }
                       : {})}
                   >
-                    {speechControls}
-                    <VoiceInputSetup
-                      environmentId={speechInput.transcriptionEnvironmentId}
-                      open={speechInput.setup.open}
-                      step={speechInput.setup.step}
-                      status={speechInput.status}
-                      model={speechInput.setup.model}
-                      language={speechInput.setup.language}
-                      downloading={speechInput.setup.downloading}
-                      error={speechInput.setup.error}
-                      onOpenChange={speechInput.setup.setOpen}
-                      onRetryCatalog={speechInput.setup.retryCatalog}
-                      onDownload={() => void speechInput.setup.download()}
-                      onCancelDownload={() => void speechInput.setup.cancelDownload()}
-                      onStartRecording={() => void speechInput.setup.startRecording()}
-                    />
+                    {extensionSnapshot ? (
+                      <ComposerExtensionSurface
+                        key={composerScopeKey}
+                        snapshot={extensionSnapshot}
+                        onEdit={editComposerExtensionDraftStable}
+                        onSubmit={submitComposerExtensionDraftStable}
+                      >
+                        {auxiliaryControls}
+                      </ComposerExtensionSurface>
+                    ) : (
+                      auxiliaryControls
+                    )}
                   </ComposerFooterPrimaryActions>
                 </div>
               </div>

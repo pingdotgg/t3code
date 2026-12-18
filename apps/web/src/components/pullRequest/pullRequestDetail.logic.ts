@@ -232,6 +232,35 @@ export function pullRequestPanelContext(
     : "page";
 }
 
+export function pullRequestFeatureScope(
+  environmentId: string,
+  surface: Parameters<typeof pullRequestPanelContext>[1],
+  reference: { readonly environmentId: string; readonly threadId: string } | null,
+  thread:
+    | (Parameters<typeof pullRequestPanelContext>[0] & {
+        readonly environmentId: string;
+        readonly id: string;
+      })
+    | null,
+) {
+  if (
+    reference === null ||
+    reference.environmentId !== environmentId ||
+    thread === null ||
+    thread.environmentId !== environmentId ||
+    thread.id !== reference.threadId ||
+    thread.projectId !== surface.projectId ||
+    surface.host === undefined
+  ) {
+    return null;
+  }
+  const target = { host: surface.host, repository: surface.repository, number: surface.number };
+  const linked = visibleThreadPullRequests(thread.pullRequests ?? []).some((link) =>
+    threadPullRequestKeysEqual(link, target),
+  );
+  return linked ? { environmentId, projectId: surface.projectId, threadId: thread.id } : null;
+}
+
 export function threadPullRequestPanelTarget(thread: {
   readonly projectId: string;
   readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;

@@ -1,4 +1,3 @@
-import { createInstance } from "@module-federation/runtime";
 import {
   initializeProviderClients,
   providerClients,
@@ -10,7 +9,7 @@ import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
 import { initializeFederatedProviderClients } from "../src/federation/providerClients";
-import { providerClientShares } from "../src/federation/shares";
+import { createTestFederationHost } from "./federationHost";
 
 const FixtureSettings = Schema.Struct({
   endpoint: Schema.String,
@@ -18,14 +17,12 @@ const FixtureSettings = Schema.Struct({
   note: Schema.String,
 });
 
-it("loads an independently built unknown provider through the generic browser adapter", async () => {
+it.for([
+  { releaseId: "fixture-v1", expose: "./provider" },
+  { releaseId: "fixture-v2", expose: "./provider-v2" },
+])("loads the independently built provider for $releaseId", async ({ releaseId, expose }) => {
   // Vitest has no Rsbuild compilation to install the host share scope.
-  createInstance({
-    name: "t3_web_host",
-    remotes: [],
-    shared: providerClientShares,
-    shareStrategy: "loaded-first",
-  });
+  createTestFederationHost();
   const original = providerClients;
   const plugins = getProviderPluginClients();
   const driver = ProviderDriverKind.make("federationFixture");
@@ -39,12 +36,12 @@ it("loads an independently built unknown provider through the generic browser ad
           release: {
             format: 1,
             pluginId: "t3/reference-provider",
-            releaseId: "fixture-v1",
+            releaseId,
             ...providerHostCompatibility,
             providers: [{ localId: "fixture", driverKind: driver, driverOrder: 100 }],
             artifacts: {
-              node: { entry: "http://127.0.0.1:3102/mf-manifest.json", expose: "./provider" },
-              web: { entry: "/federation/fixture/mf-manifest.json", expose: "./provider" },
+              node: { entry: "http://127.0.0.1:3102/mf-manifest.json", expose },
+              web: { entry: "/federation/fixture/mf-manifest.json", expose },
             },
           },
         },
@@ -65,7 +62,7 @@ it("loads an independently built unknown provider through the generic browser ad
     expect(getProviderPluginClients()).toMatchObject([
       {
         pluginId: "t3/reference-provider",
-        releaseId: "fixture-v1",
+        releaseId,
         driverKinds: ["federationFixture"],
         available: true,
       },

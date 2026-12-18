@@ -11,6 +11,14 @@
       "types": "./src/release.ts",
       "import": "./src/release.ts"
     },
+    "./browser-selection": {
+      "types": "./src/browserSelection.ts",
+      "import": "./src/browserSelection.ts"
+    },
+    "./installation": {
+      "types": "./src/installation.ts",
+      "import": "./src/installation.ts"
+    },
     "./server": {
       "types": "./src/server.ts",
       "import": "./src/server.ts"
@@ -22,6 +30,46 @@
     "./sharing": {
       "types": "./src/sharing.ts",
       "import": "./src/sharing.ts"
+    },
+    "./ui": {
+      "types": "./src/ui.ts",
+      "import": "./src/ui.ts"
+    },
+    "./ui-release": {
+      "types": "./src/uiRelease.ts",
+      "import": "./src/uiRelease.ts"
+    },
+    "./ui-registry": {
+      "types": "./src/uiRegistry.ts",
+      "import": "./src/uiRegistry.ts"
+    },
+    "./ui-sharing": {
+      "types": "./src/uiSharing.ts",
+      "import": "./src/uiSharing.ts"
+    },
+    "./feature": {
+      "types": "./src/feature.ts",
+      "import": "./src/feature.ts"
+    },
+    "./feature-release": {
+      "types": "./src/featureRelease.ts",
+      "import": "./src/featureRelease.ts"
+    },
+    "./feature-server": {
+      "types": "./src/featureServer.ts",
+      "import": "./src/featureServer.ts"
+    },
+    "./feature-state": {
+      "types": "./src/featureState.ts",
+      "import": "./src/featureState.ts"
+    },
+    "./feature-client": {
+      "types": "./src/featureClient.ts",
+      "import": "./src/featureClient.ts"
+    },
+    "./feature-sharing": {
+      "types": "./src/featureSharing.ts",
+      "import": "./src/featureSharing.ts"
     }
   },
   "scripts": {
@@ -30,11 +78,15 @@
   },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
+    "@t3tools/pr-review-plugin-api": "workspace:*",
     "@t3tools/provider-core": "workspace:*",
-    "effect": "catalog:"
+    "@t3tools/shared": "workspace:*",
+    "effect": "catalog:",
+    "react": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "@types/react": "catalog:",
     "vite-plus": "catalog:"
   }
 }

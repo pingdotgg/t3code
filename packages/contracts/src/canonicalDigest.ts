@@ -2,7 +2,7 @@ const FNV1A_64_OFFSET_BASIS = 0xcbf29ce484222325n;
 const FNV1A_64_PRIME = 0x100000001b3n;
 const FNV1A_64_MASK = 0xffffffffffffffffn;
 
-function canonicalizeJson(value: unknown): string {
+export function canonicalizeJson(value: unknown): string {
   if (value === null || typeof value !== "object") {
     return JSON.stringify(value) ?? "null";
   }

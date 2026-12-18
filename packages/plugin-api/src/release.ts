@@ -1,4 +1,5 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { Identifier, LocalId, PluginId } from "./identifier.ts";
@@ -8,6 +9,12 @@ export const PROVIDER_PLUGIN_API_VERSION = "1";
 export const BUILT_IN_PROVIDER_PLUGIN_ID = "t3/builtin";
 
 const Order = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const Title = Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(80));
+const Description = Schema.String.check(
+  Schema.isNonEmpty(),
+  Schema.isTrimmed(),
+  Schema.isMaxLength(280),
+);
 const Artifact = Schema.Struct({
   entry: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed()),
   expose: Schema.String.check(Schema.isPattern(/^\.\/[a-zA-Z0-9][a-zA-Z0-9_./-]*$/)),
@@ -25,12 +32,14 @@ export const ProviderOwnership = Schema.Struct({
 });
 export type ProviderOwnership = typeof ProviderOwnership.Type;
 
-export const ProviderPluginRelease = Schema.Struct({
+const ProviderReleaseMetadata = Schema.Struct({
   format: Schema.Literals([1, 2]),
   pluginId: PluginId,
   releaseId: Identifier,
   hostApiVersion: Identifier,
   effectVersion: Identifier,
+  title: Schema.optionalKey(Title),
+  description: Schema.optionalKey(Description),
   providers: Schema.Array(
     Schema.Struct({
       localId: LocalId,
@@ -42,17 +51,26 @@ export const ProviderPluginRelease = Schema.Struct({
   preparations: Schema.optionalKey(
     Schema.NonEmptyArray(ProviderPreparationDeclaration).check(Schema.isMaxLength(32)),
   ),
-  artifacts: Schema.Struct({ node: Artifact, web: Artifact }),
-}).check(
-  Schema.makeFilter(
-    (release) =>
-      (release.format >= 2 || release.preparations === undefined) &&
-      (release.providers.length > 0 || (release.preparations?.length ?? 0) > 0),
-    {
-      message: "Provider preparations require format 2 and releases must contribute a capability.",
-    },
-  ),
+});
+type ProviderReleaseMetadata = typeof ProviderReleaseMetadata.Type;
+
+const validContribution = Schema.makeFilter(
+  (release: ProviderReleaseMetadata) =>
+    (release.format >= 2 || release.preparations === undefined) &&
+    (release.providers.length > 0 || (release.preparations?.length ?? 0) > 0),
+  { message: "Provider preparations require format 2 and releases must contribute a capability." },
 );
+
+export const BrowserProviderRelease = Schema.Struct({
+  ...ProviderReleaseMetadata.fields,
+  artifacts: Schema.Struct({ web: Artifact }),
+}).check(validContribution);
+export type BrowserProviderRelease = typeof BrowserProviderRelease.Type;
+
+export const ProviderPluginRelease = Schema.Struct({
+  ...ProviderReleaseMetadata.fields,
+  artifacts: Schema.Struct({ node: Artifact, web: Artifact }),
+}).check(validContribution);
 export type ProviderPluginRelease = typeof ProviderPluginRelease.Type;
 
 export const ProviderPluginSelection = Schema.Struct({
@@ -68,9 +86,17 @@ export type ProviderPluginSelection = typeof ProviderPluginSelection.Type;
 
 export const decodeProviderPluginSelection = Schema.decodeUnknownSync(ProviderPluginSelection);
 
+type ProviderCatalog = {
+  readonly format: 1 | 2;
+  readonly plugins: ReadonlyArray<{
+    readonly enabled: boolean;
+    readonly release: ProviderReleaseMetadata;
+  }>;
+};
+
 /** Every driver kind the selection reserves, whether or not its artifact is enabled or available. */
 export function contributedDriverKinds(
-  selection: ProviderPluginSelection,
+  selection: ProviderCatalog,
 ): ReadonlyArray<ProviderDriverKind> {
   return [
     ...new Set(
@@ -104,13 +130,61 @@ export function validateManifestUrl(
   }
 }
 
+const unsafeRemoteUrlCharacters = /[\s\p{Cc}\\#]|%(?![\da-f]{2})/iu;
+const remoteUrlAuthority = /^https?:\/\/[^/?#@]+(?:[/?]|$)/i;
+const remoteCspOrigin = /^https?:\/\/(?:\[[\da-f:]+\]|[a-z\d-]+(?:\.[a-z\d-]+)*)(?::\d+)?$/;
+
+export function validateRemoteProviderUrl(value: string): string {
+  const url = URL.parse(value);
+  if (
+    !url ||
+    unsafeRemoteUrlCharacters.test(value) ||
+    !remoteUrlAuthority.test(value) ||
+    !remoteCspOrigin.test(url.origin)
+  ) {
+    throw new Error("Invalid remote provider URL.");
+  }
+  validateManifestUrl(url.href);
+  return url.href;
+}
+
+const decodeRemoteRelease = Schema.decodeUnknownOption(ProviderPluginRelease, {
+  onExcessProperty: "error",
+});
+
+export function resolveRemoteProviderRelease(
+  input: unknown,
+  source: string,
+): ProviderPluginRelease {
+  const base = new URL(validateRemoteProviderUrl(source));
+  const release = Option.getOrThrowWith(
+    decodeRemoteRelease(input),
+    () => new Error("Invalid provider release descriptor."),
+  );
+  const resolveEntry = (entry: string) => {
+    if (unsafeRemoteUrlCharacters.test(entry))
+      throw new Error("Invalid remote provider entry URL.");
+    if (/^[a-z][a-z\d+.-]*:/i.test(entry)) return validateRemoteProviderUrl(entry);
+    if (entry.startsWith("//")) return validateRemoteProviderUrl(`${base.protocol}${entry}`);
+    return validateRemoteProviderUrl(new URL(entry, base).href);
+  };
+
+  return {
+    ...release,
+    artifacts: {
+      node: { ...release.artifacts.node, entry: resolveEntry(release.artifacts.node.entry) },
+      web: { ...release.artifacts.web, entry: resolveEntry(release.artifacts.web.entry) },
+    },
+  };
+}
+
 export interface ProviderHostCompatibility {
   readonly hostApiVersion: string;
   readonly effectVersion: string;
 }
 
 export function validateProviderReleaseCompatibility(
-  release: ProviderPluginRelease,
+  release: ProviderReleaseMetadata,
   host: ProviderHostCompatibility,
 ): void {
   if (release.hostApiVersion !== host.hostApiVersion) {
@@ -125,7 +199,7 @@ const ownershipKey = (owner: Pick<ProviderOwnership, "pluginId" | "localId">) =>
   JSON.stringify([owner.pluginId, owner.localId]);
 
 export function planProviderOwnership(
-  selection: ProviderPluginSelection,
+  selection: ProviderCatalog,
   retainedOwners: ReadonlyArray<ProviderOwnership>,
   builtInDriverKinds: ReadonlyArray<ProviderDriverKind>,
 ): ReadonlyArray<ProviderOwnership> {
@@ -249,7 +323,7 @@ const decodeImplementationIdentity = Schema.decodeUnknownSync(
 
 export function validateProviderPluginIdentity(
   remoteModule: unknown,
-  release: ProviderPluginRelease,
+  release: ProviderReleaseMetadata,
   target: ProviderPluginTarget,
 ): void {
   const { providerPlugin } = decodeRemoteModuleIdentity(remoteModule);

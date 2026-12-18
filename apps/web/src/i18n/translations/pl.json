@@ -12318,6 +12318,7 @@
   "7ffdc90d566b326e": "Twoja wiadomość zmieniła się, więc nie została wysłana.",
   "58d838478a049933": "Zatwierdzenie jest już obsadzone odpowiedzią, więc Twoja wiadomość nie została wysłana.",
   "1d68310f4882ee9a": "Pojawiło się inne zatwierdzenie, więc Twoja wiadomość nie została wysłana.",
+  "1529529c40ee0010": "Rozszerzenie edytora nie mogło zweryfikować tej wiadomości.",
   "553b48357ec73911": [
     [
       "count",
@@ -19683,6 +19684,10 @@
   "f3208165e06efd92": "Przenieś w dół",
   "b6ad307ba765d6f4": "Edytuj nazwę i opcje",
   "082c6baa31baf1c7": "Usuń model niestandardowy",
+  "cc414146917ed7c7": "Nie udało się zarządzać wtyczkami dostawców.",
+  "d5e1d01a22c1ab3e": "Dodaj wtyczkę",
+  "417b4e40bd246bae": "Brak zainstalowanych wtyczek.",
+  "9d05421baf6e6d4b": "Lokalnie",
   "6dd647ab5f06aad0": "Argumenty uruchamiania",
   "1133859d617c8eea": "Ścieżka CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Automatyczne kompaktowanie po",
@@ -19949,6 +19954,25 @@
   "964dfac8128e3c84": "Tryb oszczędzania energii",
   "d5042c871aa6729a": "Włączone",
   "e42fd25c651cf773": "Wyłączone",
+  "38820216e63b2b01": "T3CODE_PROVIDER_PLUGINS zastępuje zapisane wtyczki.",
+  "bd64e6f625c24880": [
+    "Zapisano. Uruchom ponownie T3 Code na urządzeniu ",
+    ["environment"],
+    ", aby zastosować zmiany."
+  ],
+  "ebf33274ee2bbd52": "Wtyczki",
+  "b445a8ca9bd88315": "Wtyczki dostawców",
+  "16008e20062791f0": [
+    "Dodawaj tylko zaufanych wydawców. Ich kod działa na urządzeniu ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " i w jego aplikacji i może się zmienić w dowolnym momencie."
+  ],
+  "882c47d65a295ee5": "Adres URL wtyczki",
+  "2c1bb648943fa4fb": "Wyłącz wszystkie",
+  "7193ce455921f6a8": "Przywróć poprzednie",
   "8d60a0a27c146cab": "Bezczynny",
   "2cca418a60f63106": "Aktywny",
   "e55b6868eba798d4": "Sesja",
@@ -22807,6 +22831,7 @@
   "6cd876a197a18762": "Błysk przy przechwytywaniu",
   "5984818f07f6decd": "Animacje przechwytywania",
   "7d8c4fc69eb08bd8": "agenci cli codex claude cursor grok fx kiro opencode antigravity google zaloguj się wyloguj się instalacja subskrypcja instancje uwierzytelnianie klucz api modele konfiguracja ścieżka binarna katalog konfiguracji codex_home shadow home punkt końcowy argumenty zmienne środowiskowe nazwa wyświetlana kolor akcentu własne ulubione ukryte auto compact natywne sesje import wznów",
+  "000e6726bcc5cd18": "Wtyczki dostawców",
   "063c0a75b33c3277": "konto dostawcy trasa profil punkt końcowy katalog modeli",
   "c7d523a8080278d1": "Dostawcy użycia",
   "5adabd515ad931c3": "użycie źródła CLIProxyAPI CLI proxy hub limit subskrypcja limity zarządzanie klucz dodaj usuń",
@@ -26538,5 +26563,6 @@
   "065cf8a8574e9095": "Hide offline environments",
   "b57c43eff93face6": "This redeems one credit on your account and clears the current rate-limit windows. It cannot be undone.",
   "de4e2650162e7a36": "Signed in on",
-  "2a756276fa9be701": "One login, one quota: these instances share this limit."
+  "2a756276fa9be701": "One login, one quota: these instances share this limit.",
+  "a2c460d09df7da77": "Układ przeglądu"
 }

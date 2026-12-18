@@ -426,10 +426,17 @@ const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
     archivedThreads: [],
   },
 });
-const publishSnapshots = () => {
+const publishConfigSnapshot = () => {
   for (const subscriber of configSubscribers) {
     Effect.runSync(Queue.offer(subscriber, configSnapshot()));
   }
+};
+export function publishFeaturePlugins(featurePlugins: NonNullable<ServerConfig["featurePlugins"]>) {
+  baseServerConfig = { ...baseServerConfig, featurePlugins };
+  publishConfigSnapshot();
+}
+const publishSnapshots = () => {
+  publishConfigSnapshot();
   if (shellSubscriber !== null) {
     sequence += 1;
     Effect.runSync(Queue.offerAll(shellSubscriber, [shellSnapshot(), { kind: "synchronized" }]));
@@ -599,7 +606,7 @@ export const fakeDriver = {
         refusedRouteIds: [],
       }),
     ),
-  preflight: () => Effect.succeed(true),
+  preflight: () => Effect.succeed("ready" as const),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
   mintLanCredential: () => Effect.die("Fake environments report no LAN routes."),
 };
@@ -629,6 +636,7 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly featurePlugins?: ServerConfig["featurePlugins"];
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
   },
@@ -642,6 +650,7 @@ export function installFakeEnvironment(
       options?.scratchWorkspaceRoot,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    ...(options?.featurePlugins === undefined ? {} : { featurePlugins: options.featurePlugins }),
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;

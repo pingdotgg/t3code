@@ -11122,6 +11122,7 @@
   "7ffdc90d566b326e": "Your message changed, so it wasn't sent.",
   "58d838478a049933": "An approval is already being answered, so your message wasn't sent.",
   "1d68310f4882ee9a": "Another approval arrived, so your message wasn't sent.",
+  "1529529c40ee0010": "A composer extension could not validate this message.",
   "553b48357ec73911": [
     [
       "count",
@@ -18009,6 +18010,10 @@
   "f3208165e06efd92": "Move down",
   "b6ad307ba765d6f4": "Edit name and options",
   "082c6baa31baf1c7": "Remove custom model",
+  "cc414146917ed7c7": "Could not manage provider plugins.",
+  "d5e1d01a22c1ab3e": "Add plugin",
+  "417b4e40bd246bae": "No plugins installed.",
+  "9d05421baf6e6d4b": "Local",
   "6dd647ab5f06aad0": "Launch arguments",
   "1133859d617c8eea": "CLAUDE_CONFIG_DIR path",
   "edc61db5a86061b3": "Auto-compact after",
@@ -18267,6 +18272,21 @@
   "964dfac8128e3c84": "Low power mode",
   "d5042c871aa6729a": "Enabled",
   "e42fd25c651cf773": "Disabled",
+  "38820216e63b2b01": "T3CODE_PROVIDER_PLUGINS overrides these saved plugins.",
+  "bd64e6f625c24880": ["Saved. Restart T3 Code on ", ["environment"], " to apply changes."],
+  "ebf33274ee2bbd52": "Plugins",
+  "b445a8ca9bd88315": "Provider plugins",
+  "16008e20062791f0": [
+    "Only add publishers you trust. Their code runs on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " and in its app, and can change at any time."
+  ],
+  "882c47d65a295ee5": "Plugin URL",
+  "2c1bb648943fa4fb": "Disable all",
+  "7193ce455921f6a8": "Roll back",
   "8d60a0a27c146cab": "Idle",
   "2cca418a60f63106": "Active",
   "e55b6868eba798d4": "Session",
@@ -21012,6 +21032,7 @@
   "6cd876a197a18762": "Capture flash",
   "5984818f07f6decd": "Capture animations",
   "7d8c4fc69eb08bd8": "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
+  "000e6726bcc5cd18": "Provider plugins",
   "063c0a75b33c3277": "provider account route profile endpoint model catalog",
   "c7d523a8080278d1": "Usage providers",
   "5adabd515ad931c3": "usage sources CLIProxyAPI CLI proxy hub quota subscription limits management key add remove",
@@ -24539,5 +24560,6 @@
   "065cf8a8574e9095": "Hide offline environments",
   "b57c43eff93face6": "This redeems one credit on your account and clears the current rate-limit windows. It cannot be undone.",
   "de4e2650162e7a36": "Signed in on",
-  "2a756276fa9be701": "One login, one quota: these instances share this limit."
+  "2a756276fa9be701": "One login, one quota: these instances share this limit.",
+  "a2c460d09df7da77": "Review layout"
 }

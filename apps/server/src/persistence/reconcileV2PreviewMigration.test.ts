@@ -7,6 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { DEFERRED_COMMAND_MESSAGE_CONDITION } from "../orchestration-v2/deferredCommandMessage.ts";
 
+import { federationManifest } from "./FederationMigrations.ts";
 import { checkMigrationHistory, migrationManifest, runMigrations } from "./Migrations.ts";
 import PullRequestFilesViewed from "./Migrations/053_PullRequestFilesViewed.ts";
 import RemoveRedundantProjectionIndexes from "./Migrations/056_RemoveRedundantProjectionIndexes.ts";
@@ -244,6 +245,7 @@ describe("V2 preview upgrade", () => {
         [171, "WorkflowStepThreadIndex"],
         [172, "HomeWidgets"],
         [173, "HomeWidgetInlineWorkOutput"],
+        ...federationManifest,
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -440,6 +442,7 @@ describe("V2 preview upgrade", () => {
         [171, "WorkflowStepThreadIndex"],
         [172, "HomeWidgets"],
         [173, "HomeWidgetInlineWorkOutput"],
+        ...federationManifest,
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -518,10 +521,10 @@ describe("V2 preview upgrade", () => {
               ${JSON.stringify({ text })})
           `;
         }
-        assert.deepStrictEqual(
-          yield* runMigrations(),
-          migrationManifest.filter(([id]) => id > through),
-        );
+        assert.deepStrictEqual(yield* runMigrations(), [
+          ...migrationManifest.filter(([id]) => id > through),
+          ...federationManifest,
+        ]);
         assert.deepStrictEqual(
           yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= ${through} ORDER BY migration_id`,
           history,

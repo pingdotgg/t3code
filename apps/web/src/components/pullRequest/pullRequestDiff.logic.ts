@@ -1,6 +1,30 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { PullRequestDiffSide } from "@t3tools/contracts";
 
+export function fileChangedRanges(file: FileDiffMetadata) {
+  const ranges: Array<{ side: PullRequestDiffSide; startLine: number; endLine: number }> = [];
+  for (const hunk of file.hunks) {
+    let left = hunk.deletionStart;
+    let right = hunk.additionStart;
+    for (const content of hunk.hunkContent) {
+      if (content.type === "context") {
+        left += content.lines;
+        right += content.lines;
+        continue;
+      }
+      if (content.deletions > 0) {
+        ranges.push({ side: "left", startLine: left, endLine: left + content.deletions - 1 });
+      }
+      if (content.additions > 0) {
+        ranges.push({ side: "right", startLine: right, endLine: right + content.additions - 1 });
+      }
+      left += content.deletions;
+      right += content.additions;
+    }
+  }
+  return ranges;
+}
+
 /** Only rendered hunks can anchor comments; list others off-diff. */
 export function isLineInFileDiff(
   file: FileDiffMetadata,

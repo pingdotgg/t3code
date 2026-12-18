@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "plugins": [
+    {
+      "enabled": true,
+      "release": {
+        "format": 1,
+        "pluginId": "community/pr-lens",
+        "releaseId": "pr-lens-v2",
+        "hostApiVersion": "1",
+        "reactVersion": "19.3.0",
+        "contributions": [
+          {
+            "localId": "diagrams",
+            "kind": "pull-request.code-view",
+            "label": "PR Lens",
+            "order": 10
+          }
+        ],
+        "artifacts": {
+          "web": {
+            "entry": "/federation/pr-lens/mf-manifest.json",
+            "expose": "./ui"
+          }
+        }
+      }
+    }
+  ]
+}

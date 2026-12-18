@@ -36,7 +36,11 @@ import {
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
-import { AuthOrchestrationOperateScope, ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  ORCHESTRATION_PROTOCOL_HEADER,
+  ProviderDriverKind,
+} from "@t3tools/contracts";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import {
   DESKTOP_READINESS_PROOF_PATH,
@@ -51,6 +55,7 @@ import * as ServerConfig from "./config.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import { ProviderPluginSource } from "./plugins/ProviderPluginSource.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
@@ -491,6 +496,107 @@ it.layer(
     Layer.provideMerge(NodeServices.layer),
   ),
 )("static HTTP responses", (it) => {
+  it.effect(
+    "serves only the selected browser files and keeps missing federation requests out of the SPA",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-installed-http-" });
+        yield* fs.writeFileString(path.join(staticDir, "index.html"), "shell");
+        const selectionPath = "/federation/provider-plugins.json";
+        const defaults = yield* makeStaticRequest(staticDir);
+        expect((yield* defaults(selectionPath)).status).toBe(204);
+        expect((yield* defaults("/federation/missing")).status).toBe(404);
+        const root = "/federation/installed/" + "a".repeat(64);
+        const web = root + "/web/remoteEntry.js";
+        const node = root + "/node/remoteEntry.js";
+        const selection = { format: 1, plugins: [] } as const;
+        const request = yield* makeStaticRequest(staticDir).pipe(
+          Effect.provideService(ProviderPluginSource, {
+            selection,
+            installation: {
+              selection,
+              unavailable: [],
+              webFiles: new Map([[web, new TextEncoder().encode("browser")]]),
+              nodeFiles: new Map([[node, new TextEncoder().encode("local")]]),
+            },
+          }),
+        );
+        const response = yield* request(selectionPath);
+        expect(response.headers["cache-control"]).toBe("no-store");
+        expect(yield* response.json).toEqual(selection);
+        expect(yield* (yield* request(web)).text).toBe("browser");
+        expect(yield* (yield* request(web, { method: "HEAD" })).text).toBe("");
+        for (const resource of [node, root + "/inventory.json", root + "/web/missing.js"]) {
+          expect((yield* request(resource)).status).toBe(404);
+        }
+      }),
+  );
+
+  it.effect("serves a live selection to the browser without its Node targets", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-live-http-" });
+      yield* fs.writeFileString(path.join(staticDir, "index.html"), "shell");
+      const release = (pluginId: string, node: string, web: string) => ({
+        format: 1 as const,
+        pluginId,
+        releaseId: "release-1",
+        hostApiVersion: "1",
+        effectVersion: "4.0.0",
+        providers: [
+          {
+            localId: "fixture",
+            driverKind: ProviderDriverKind.make(pluginId.replace("/", "")),
+            driverOrder: 100,
+          },
+        ],
+        artifacts: {
+          node: { entry: node, expose: "./provider" },
+          web: { entry: web, expose: "./provider" },
+        },
+      });
+      const installedWeb = `/federation/installed/${"a".repeat(64)}/web/mf-manifest.json`;
+      const selection = {
+        format: 1 as const,
+        plugins: [
+          { enabled: true, release: release("t3/local", "node/mf-manifest.json", installedWeb) },
+          {
+            enabled: true,
+            release: release(
+              "t3/live",
+              "https://node.example.test/private/mf-manifest.json",
+              "https://cdn.example.test/release-1/web/mf-manifest.json",
+            ),
+          },
+        ],
+      };
+      const config = yield* ServerConfig.ServerConfig;
+      const request = yield* makeStaticRequest(staticDir).pipe(
+        Effect.provideService(ServerConfig.ServerConfig, {
+          ...config,
+          devUrl: new URL("http://127.0.0.1:5733"),
+        }),
+        Effect.provideService(ProviderPluginSource, {
+          selection,
+          installation: { selection, unavailable: [], webFiles: new Map(), nodeFiles: new Map() },
+        }),
+      );
+      const body = yield* (yield* request("/federation/provider-plugins.json")).text;
+      expect(body).not.toContain("node/mf-manifest.json");
+      expect(body).not.toContain("node.example.test");
+      expect(JSON.parse(body)).toEqual({
+        format: 2,
+        plugins: selection.plugins.map(({ enabled, release: { artifacts, ...rest } }) => ({
+          enabled,
+          release: { ...rest, artifacts: { web: artifacts.web } },
+        })),
+      });
+    }),
+  );
+
   it.effect("revalidates non-HTML files and returns changed contents", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

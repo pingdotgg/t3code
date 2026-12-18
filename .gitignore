@@ -63,5 +63,13 @@ __pycache__/
 /apps/web/public/federation/grok/
 /apps/web/public/federation/.grok-stage-*/
 /apps/web/public/federation/installed/
+/apps/web/public/federation/pr-lens/
 /apps/web/public/federation/fixture/
 /apps/web/public/federation/.fixture-stage-*/
+
+/apps/web/public/federation/composer-layout/
+/apps/web/public/federation/draft-action/
+/apps/web/public/federation/.composer-stage-*/
+/apps/web/public/federation/thread-context/
+/apps/web/public/federation/tracedecay-search/
+/apps/web/public/federation/.feature-stage-*/

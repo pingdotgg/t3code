@@ -105,11 +105,11 @@ export const recallTrigger = (message: RecallMessage): RecallTrigger => {
 
 const idf = (docs: number, corpusSize: number) => Math.log(1 + corpusSize / (1 + docs));
 
-export const rankRecallCandidates = <Fact extends RecallFactText>(
+export const measureRecallCandidates = (
   message: string,
-  facts: ReadonlyArray<Fact>,
+  facts: ReadonlyArray<RecallFactText>,
   stats: TermStats,
-): ReadonlyArray<RecallMatch<Fact>> => {
+) => {
   const text = message.slice(0, RECALL_MESSAGE_CHARS);
   const tokenize = stats.tokenize ?? tokenizeRecallText;
   const querySequence = recallTermSequence(text, tokenize);
@@ -123,7 +123,7 @@ export const rankRecallCandidates = <Fact extends RecallFactText>(
     (sum, term) => sum + idf(stats.docs(term), stats.corpusSize),
     0,
   );
-  const ranked = facts.flatMap((fact) => {
+  return facts.map((fact) => {
     const sequence = recallTermSequence([fact.content, ...fact.entities].join(" "), tokenize);
     const terms = new Set(sequence);
     const matched = [...queryTerms].filter((term) => terms.has(term));
@@ -132,21 +132,35 @@ export const rankRecallCandidates = <Fact extends RecallFactText>(
       (sum, term) => sum + idf(stats.docs(term), stats.corpusSize),
       0,
     );
-    const queryCoverage = queryMass === 0 ? 0 : hit / queryMass;
-    const factCoverage = factMass === 0 ? 0 : hit / factMass;
-    const relevance = Math.max(queryCoverage, factCoverage);
-    const passes =
-      (matched.length >= RECALL_MIN_MATCHED_TERMS ||
-        matched.some(
-          (term) =>
-            /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(term) &&
-            term.length >= 6,
-        )) &&
-      relevance >= RECALL_MIN_COVERAGE &&
-      queryCoverage >= RECALL_MIN_MESSAGE_COVERAGE &&
-      copiedStatement !== fact.content.trim();
-    return [{ fact, relevance, passes }];
+    return {
+      queryCoverage: queryMass === 0 ? 0 : hit / queryMass,
+      factCoverage: factMass === 0 ? 0 : hit / factMass,
+      matches: matched.length,
+      longCjkMatch: matched.some(
+        (term) =>
+          term.length >= 6 && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(term),
+      ),
+      restated: copiedStatement === fact.content.trim(),
+    };
   });
+};
+
+export const eligibleForRecall = (candidate: ReturnType<typeof measureRecallCandidates>[number]) =>
+  !candidate.restated &&
+  (candidate.matches >= RECALL_MIN_MATCHED_TERMS || candidate.longCjkMatch) &&
+  Math.max(candidate.queryCoverage, candidate.factCoverage) >= RECALL_MIN_COVERAGE &&
+  candidate.queryCoverage >= RECALL_MIN_MESSAGE_COVERAGE;
+
+export const rankRecallCandidates = <Fact extends RecallFactText>(
+  message: string,
+  facts: ReadonlyArray<Fact>,
+  stats: TermStats,
+): ReadonlyArray<RecallMatch<Fact>> => {
+  const ranked = measureRecallCandidates(message, facts, stats).map((candidate, index) => ({
+    fact: facts[index]!,
+    relevance: Math.max(candidate.queryCoverage, candidate.factCoverage),
+    passes: eligibleForRecall(candidate),
+  }));
   // Equal coverage preserves project-local trust and recency order.
   ranked.sort((left, right) => right.relevance - left.relevance);
   return ranked;

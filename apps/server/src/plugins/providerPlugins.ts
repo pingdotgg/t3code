@@ -1,6 +1,3 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Federation host aliases identify immutable Node artifacts.
-import * as NodeCrypto from "node:crypto";
-
 import {
   ProviderDriverKind,
   ProviderPreparationPresets,
@@ -11,7 +8,6 @@ import {
   decodeProviderPluginSelection,
   planProviderOwnership,
   validateProviderPluginIdentity,
-  validateManifestUrl,
   validateProviderReleaseCompatibility,
   type ProviderOwnership,
   type ProviderPluginRelease,
@@ -34,6 +30,7 @@ import {
   type BuiltInDriversEnv,
   type BuiltInUsageReadersEnv,
 } from "../provider/builtInDrivers.ts";
+import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
 import { ProviderPluginError } from "./ProviderPluginError.ts";
 import {
   createPreparedProviderInputs,
@@ -80,55 +77,12 @@ const decodePresets = Schema.decodeUnknownEffect(ProviderPreparationPresets);
 
 type ProviderRemoteLoader = (release: ProviderPluginRelease) => Promise<unknown>;
 
-// The Node chunk loader resolves a container's compiled name across runtime instances.
-// Keep that name pinned to one producer and artifact until this server restarts.
-const nodeContainers = new Map<string, { readonly pluginId: string; readonly entry: string }>();
-
 const loadRemote: ProviderRemoteLoader = async (release) => {
-  const [{ createInstance }, { providerNodeShares }] = await Promise.all([
-    import("@module-federation/runtime"),
-    import("./providerShares.ts"),
-  ]);
-  const identity = NodeCrypto.createHash("sha256")
-    .update(JSON.stringify([release.pluginId, release.releaseId, release.artifacts.node]))
-    .digest("hex");
-  const alias = `t3_provider_${identity}`;
-  const federation = createInstance({
-    name: `t3_provider_host_${identity}`,
-    remotes: [{ name: alias, entry: release.artifacts.node.entry }],
-    shared: providerNodeShares,
-    shareStrategy: "loaded-first",
-    plugins: [
-      {
-        name: "t3-provider-node-container-name",
-        afterResolve(args) {
-          if (args.remote.name !== alias && args.remote.alias !== alias) return args;
-          const name = args.remoteInfo.entryGlobalName;
-          if (!args.remoteSnapshot || typeof name !== "string" || name.trim() === "") {
-            throw new Error("Provider manifests must declare their compiled container name.");
-          }
-          const entry = args.remoteInfo.entry;
-          const existing = nodeContainers.get(name);
-          if (
-            existing !== undefined &&
-            (existing.pluginId !== release.pluginId || existing.entry !== entry)
-          ) {
-            throw new Error(`Provider container '${name}' already belongs to another artifact.`);
-          }
-          nodeContainers.set(name, { pluginId: release.pluginId, entry });
-          // The snapshot hook already resolved the manifest's actual entry URL. Register its
-          // compiled name so @module-federation/node can find that URL for dependent chunks;
-          // retain the release-specific alias for the host's request and cache identity.
-          args.remote.name = name;
-          args.remote.alias = alias;
-          args.remoteInfo.name = name;
-          args.remoteInfo.alias = alias;
-          return args;
-        },
-      },
-    ],
-  });
-  return federation.loadRemote(`${alias}/${release.artifacts.node.expose.slice(2)}`);
+  const { providerNodeShares } = await import("./providerShares.ts");
+  return loadNodePluginArtifact(
+    { pluginId: release.pluginId, releaseId: release.releaseId, artifact: release.artifacts.node },
+    providerNodeShares,
+  );
 };
 
 const loadRelease = Effect.fn("ProviderPlugins.loadRelease")(function* (
@@ -138,10 +92,7 @@ const loadRelease = Effect.fn("ProviderPlugins.loadRelease")(function* (
   yield* Effect.try({
     try: () => {
       validateProviderReleaseCompatibility(release, providerHostCompatibility);
-      validateManifestUrl(release.artifacts.node.entry);
-      if (new URL(release.artifacts.node.entry).hash) {
-        throw new Error("Provider manifest URLs cannot contain fragments.");
-      }
+      validateNodePluginArtifact(release.artifacts.node);
     },
     catch: (cause) => new ProviderPluginError({ stage: "compatibility", cause }),
   });

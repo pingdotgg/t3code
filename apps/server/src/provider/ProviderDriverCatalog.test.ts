@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -12,7 +13,9 @@ import * as ServerConfig from "../config.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
 import { mapSettingsSecrets, SECRET_REDACTED } from "../settingsSecrets.ts";
 
-import { ProviderDriverCatalog, layer } from "./ProviderDriverCatalog.ts";
+import { ProviderDriverCatalog, layer as catalogLayer } from "./ProviderDriverCatalog.ts";
+
+const layer = catalogLayer.pipe(Layer.provide(NodeCrypto.layer));
 
 const driverKinds = [
   "codex",

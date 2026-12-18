@@ -1,4 +1,6 @@
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
+import type { ComposerIntent, ComposerSnapshot } from "@t3tools/plugin-api/ui";
+import type { ComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { mSource, getLocale, msg, plural, part } from "gt-react";
 
@@ -11,6 +13,41 @@ type ComposerSubmissionInput = {
   providerInput?: string;
   submissionTarget: "provider-turn" | "pending-user-input";
 };
+
+// These validators admit new composer drafts. Resume and queued-message dispatch remain
+// separate host actions, and server authorization still applies at dispatch.
+type ComposerExtensionValidation = {
+  readonly snapshot: ComposerSnapshot;
+  readonly registry: Pick<ComposerUiRegistry, "validate">;
+  readonly dispatchMode?: ComposerIntent["dispatchMode"];
+};
+
+function getComposerExtensionValidationMessage(
+  input: ComposerSubmissionInput,
+  extension: ComposerExtensionValidation | undefined,
+  readAttachmentCount: (() => number) | undefined,
+  resolve: MessageResolver = mSource,
+): string | null {
+  if (!extension || input.submissionTarget === "pending-user-input") return null;
+  try {
+    const { snapshot } = extension;
+    const attachmentCount = readAttachmentCount?.() ?? snapshot.attachmentCount;
+    const changed = snapshot.text !== input.prompt || snapshot.attachmentCount !== attachmentCount;
+    const result = extension.registry.validate({
+      snapshot: Object.freeze({
+        ...snapshot,
+        text: input.prompt,
+        attachmentCount,
+        revision: snapshot.revision + (changed ? 1 : 0),
+      }),
+      submissionTarget: input.submissionTarget,
+      ...(extension.dispatchMode !== undefined ? { dispatchMode: extension.dispatchMode } : {}),
+    });
+    return result.decision === "allow" ? null : result.message;
+  } catch {
+    return resolve(msg("A composer extension could not validate this message."));
+  }
+}
 
 export function getComposerPromptLengthValidationMessage(
   prompt: string,
@@ -64,9 +101,19 @@ export function submitComposerDraft(
     resolve?: MessageResolver;
     event: ComposerSubmitEvent | undefined;
     onSend: (event?: ComposerSubmitEvent) => boolean | void;
+    extension?: ComposerExtensionValidation | undefined;
+    // Image compression can complete between the last render and dispatch.
+    readAttachmentCount?: () => number;
   },
 ): { validationMessage: string | null; didDispatch: boolean } {
-  const validationMessage = getComposerSubmissionValidationMessage(options, options.resolve);
+  const validationMessage =
+    getComposerSubmissionValidationMessage(options, options.resolve) ??
+    getComposerExtensionValidationMessage(
+      options,
+      options.extension,
+      options.readAttachmentCount,
+      options.resolve,
+    );
   if (validationMessage) {
     options.event?.preventDefault();
     return { validationMessage, didDispatch: false };

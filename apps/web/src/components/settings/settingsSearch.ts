@@ -1344,6 +1344,14 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "provider-plugins",
+    title: msg("Provider plugins"),
+    to: "/settings/providers",
+    targetId: "providers",
+    searchTerms: [msg("Add plugin")],
+    providerSettingsOnly: true,
+  },
+  {
     id: "provider-preparation",
     title: msg("Provider preparation"),
     to: "/settings/providers",

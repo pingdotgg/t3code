@@ -5,6 +5,12 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as Migrator from "effect/sql/Migrator";
 
+import {
+  federationTable,
+  migrationSchemaSql,
+  migrationSchemaError,
+  type MigrationRow,
+} from "./FederationMigrations.ts";
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
 
 // Creating a new database can discard committed pages in a previous database's WAL.
@@ -32,7 +38,7 @@ export function missingDatabaseError(databasePath: string) {
 /** Read the history startup will see. An unreadable history is unknown. */
 export function recordedMigrations(
   databasePath: string,
-): ReadonlyArray<{ readonly id: number; readonly name: string }> | Migrator.MigrationError | null {
+): ReadonlyArray<MigrationRow> | Migrator.MigrationError | null {
   let db: NodeSqlite.DatabaseSync;
   try {
     db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
@@ -46,16 +52,21 @@ export function recordedMigrations(
       : [];
   }
   try {
-    const hasTable = db
-      .prepare(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'",
-      )
-      .get();
-    if (hasTable === undefined) return [];
-    return db
-      .prepare("SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id")
-      .all()
-      .map((row) => ({ id: Number(row.migration_id), name: String(row.name) }));
+    const schema = new Map(
+      db
+        .prepare(migrationSchemaSql)
+        .all()
+        .map((row) => [String(row.name), String(row.type)]),
+    );
+    const read = (table: "effect_sql_migrations" | typeof federationTable) =>
+      schema.get(table) === "table"
+        ? db
+            .prepare(`SELECT migration_id, name FROM ${table} ORDER BY migration_id`)
+            .all()
+            .map((row) => ({ id: Number(row.migration_id), name: String(row.name) }))
+        : undefined;
+    const core = read("effect_sql_migrations") ?? [];
+    return migrationSchemaError(schema, core, read(federationTable)) ?? core;
   } catch {
     return null;
   } finally {
