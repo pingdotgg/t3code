@@ -28,6 +28,11 @@ interface RegistryState {
   addon: InstalledAddon | null;
   /** False once the person lost access: entry points refuse and clients hide the extension. */
   available: boolean;
+  /**
+   * A runtime add-on's own say, read at every call: whether its authorization holds now and its
+   * registration was confirmed. Null for a build-time extension, which has none.
+   */
+  gate: (() => boolean) | null;
 }
 
 export const registry: RegistryState = {
@@ -35,6 +40,7 @@ export const registry: RegistryState = {
   installedAtBuild: false,
   addon: null,
   available: true,
+  gate: null,
 };
 
 /** The scope each extension RPC needs, by tag; filled when an extension is installed. */
@@ -72,5 +78,6 @@ export const resetRegistry = (): void => {
   registry.installed = null;
   registry.addon = null;
   registry.available = true;
+  registry.gate = null;
   rpcScopes.clear();
 };

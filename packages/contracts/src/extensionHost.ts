@@ -19,3 +19,12 @@ export const installAddonExtension = (contracts: ExtensionContracts, addon: Inst
 export const setExtensionAvailable = (available: boolean): void => {
   registry.available = available;
 };
+
+/**
+ * Sets what else must hold, read at every call, for a runtime add-on to count as available: the
+ * add-on loader's live authorization and confirmed registration. A host that never got to clear
+ * its flag (a switch off that hangs before it) then still advertises nothing. Null removes it.
+ */
+export const setExtensionAvailabilityGate = (gate: (() => boolean) | null): void => {
+  registry.gate = gate;
+};

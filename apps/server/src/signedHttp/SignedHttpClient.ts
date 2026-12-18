@@ -28,12 +28,17 @@ export class SignedHttpCredential extends Context.Service<
   SignedHttpCredential,
   {
     readonly baseUrl: Effect.Effect<Option.Option<string>>;
-    /** Headers for one request of `method` to exactly `url` with `body`; None without a credential. */
+    /**
+     * Headers for one request of `method` to exactly `url` with `body`; None without a credential.
+     * With `account`, None too unless the credential it would sign with is that account's, judged
+     * from the same read of the credential that signs (see `SigningAccount`).
+     */
     readonly authorize: (input: {
       readonly url: string;
       readonly method: string;
       readonly body: Uint8Array | undefined;
       readonly label: string | undefined;
+      readonly account?: string | undefined;
     }) => Effect.Effect<Option.Option<Readonly<Record<string, string>>>>;
     /** Whether a refusal's error code means the credential is dead until the next sign-in. */
     readonly isDeadCredentialCode: (code: string) => boolean;
@@ -46,6 +51,16 @@ export class SignedHttpCredential extends Context.Service<
 export class SignedHttpClient extends Context.Service<SignedHttpClient, SignedHttpClientShape>()(
   "t3/signedHttp/SignedHttpClient",
 ) {}
+
+/**
+ * The account a signed request must be made as, for the request's own fiber: the credential refuses
+ * to sign as anyone else. Unset, it signs as whoever is bound. The runtime add-on's context sets it
+ * to its authorization's account, so a binding that changed since never signs for the add-on.
+ */
+export const SigningAccount = Context.Reference<string | undefined>(
+  "t3/signedHttp/SignedHttpClient/SigningAccount",
+  { defaultValue: () => undefined },
+);
 
 const DEFAULT_TIMEOUT_MILLIS = 15_000;
 const encoder = new TextEncoder();
@@ -179,11 +194,13 @@ const make = Effect.gen(function* () {
       if (Option.isNone(base)) return yield* fail("not-configured", "No remote is configured.");
       const url = signedRequestUrl(base.value, request);
       const encoded = encodeBody(request);
+      const account = yield* SigningAccount;
       const headers = yield* credential.authorize({
         url,
         method: request.method,
         body: encoded?.body,
         label: request.label,
+        ...(account === undefined ? {} : { account }),
       });
       if (Option.isNone(headers)) {
         return yield* fail(
