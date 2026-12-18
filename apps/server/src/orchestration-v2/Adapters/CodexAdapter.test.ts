@@ -3059,22 +3059,10 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           config: DEFAULT_CODEX_SETTINGS,
           environment: {},
           revision: "managed",
+          modelProvider: "openai_token_sharing",
         }),
-        client: {
-          onRequest: (method, params, _ctrl, fallback) =>
-            method === "thread/resume" && Predicate.hasProperty(params, "modelProvider")
-              ? Effect.fail(
-                  codexRpcError(
-                    method,
-                    -32600,
-                    "failed to load configuration: Cannot change this thread's model provider from `openai` to `openai_token_sharing` on resume.",
-                  ),
-                )
-              : fallback(),
-        },
       });
-      const error = yield* Effect.flip(thread.resume());
-      assert.equal(error._tag, "ProviderAdapterResumeThreadError");
+      yield* thread.resume();
       const resume = controller.requests().find((r) => r.method === "thread/resume");
       assert.nestedPropertyVal(resume, "params.modelProvider", "openai_token_sharing");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),

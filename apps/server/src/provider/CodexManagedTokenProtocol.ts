@@ -9,8 +9,6 @@ export const Request = Schema.Struct({
   profileKey: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
 });
 export const Response = Schema.Struct({ token: Schema.NonEmptyString });
-// Codex saves the provider ID with each thread and resumes a thread only on its saved provider.
-export const MODEL_PROVIDER_ID = "openai_token_sharing";
 // Selectors are small; tokens can be larger JWTs. Never truncate either frame
 // into something that could be accepted.
 export const REQUEST_BYTES = 1024;
