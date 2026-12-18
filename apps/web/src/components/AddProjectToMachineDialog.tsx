@@ -5,6 +5,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   getAddProjectInitialQuery,
   getCloneDestinationBrowsePath,
+  getCloneDestinationForPickedFolder,
   getCloneDestinationPath,
   getCloneDirectoryLeafName,
   getCloneDirectoryPath,
@@ -146,14 +147,12 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     getAddProjectInitialQuery(targetEnvironment?.serverConfig?.settings.addProjectBaseDirectory),
     getCloneDirectoryPath(sourceUrl, ghqCloneLayout),
   );
-  const [pathOverride, setPathOverride] = useState<{
-    environmentId: EnvironmentId;
-    path: string;
-  } | null>(null);
-  const destinationPath =
-    pathOverride && pathOverride.environmentId === target?.environmentId
-      ? pathOverride.path
-      : defaultPath;
+  const [pathOverrides, setPathOverrides] = useState<ReadonlyMap<EnvironmentId, string>>(
+    () => new Map(),
+  );
+  const destinationPath = target
+    ? (pathOverrides.get(target.environmentId) ?? defaultPath)
+    : defaultPath;
 
   const capabilities = source?.serverConfig?.environment.capabilities;
   const canListFiles = capabilities?.ignoredFileListing === true;
@@ -194,7 +193,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const [error, setError] = useState<string | null>(null);
 
   const changeDestination = (path: string) => {
-    if (target) setPathOverride({ environmentId: target.environmentId, path });
+    if (!target) return;
+    setPathOverrides((paths) => new Map(paths).set(target.environmentId, path));
     setError(null);
   };
 
@@ -615,7 +615,10 @@ function CloneFolderBrowser({
     caseSensitive,
   });
   const directory = listing.data?.parentPath ?? browse.directoryPath;
-  const parent = browse.parentPath ?? getBrowseParentPath(directory);
+  const parent = getBrowseParentPath(directory);
+  const parentDestination = parent
+    ? getCloneDestinationForPickedFolder({ pickedPath: parent, cloneDirectoryName, caseSensitive })
+    : null;
   const hiddenCount = visibleEntries.length - FOLDER_LIMIT;
   const openFolder = (name: string) => {
     onChange(
@@ -635,9 +638,9 @@ function CloneFolderBrowser({
           variant="ghost"
           size="icon-xs"
           aria-label={gt`Parent folder`}
-          disabled={!parent}
+          disabled={!parentDestination || (listing.data === null && !listing.error)}
           onClick={() => {
-            if (parent) onChange(getCloneDestinationPath(parent, cloneDirectoryName));
+            if (parentDestination) onChange(parentDestination);
           }}
         >
           <ArrowUpIcon />
