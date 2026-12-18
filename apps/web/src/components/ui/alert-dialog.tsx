@@ -1,6 +1,6 @@
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import { useRender } from "@base-ui/react/use-render";
-import { use, useState } from "react";
+import { use } from "react";
 
 import { cn } from "~/lib/utils";
 import {
@@ -13,6 +13,7 @@ import {
   DialogAction,
   renderRetainedPopup,
   useDialogActionInitialFocus,
+  useHasOpened,
 } from "~/components/ui/dialog";
 import { usePortalContainer } from "./portal-container";
 
@@ -57,12 +58,7 @@ type AlertDialogPopupProps = AlertDialogPrimitive.Popup.Props & {
 };
 
 function AlertDialogPopup(props: AlertDialogPopupProps) {
-  const controlledOpen = use(ControlledOpenContext);
-  const [everOpened, setEverOpened] = useState(controlledOpen !== false);
-  if (controlledOpen !== false && !everOpened) {
-    setEverOpened(true);
-  }
-  if (!everOpened) return null;
+  if (!useHasOpened(use(ControlledOpenContext) !== false)) return null;
   return <AlertDialogPopupContent {...props} />;
 }
 

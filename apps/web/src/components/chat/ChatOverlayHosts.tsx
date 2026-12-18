@@ -2,7 +2,6 @@ import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/base
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
-import { useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
 import * as Atom from "effect/reactivity/Atom";
@@ -21,7 +20,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
+import { Dialog, useHasOpened } from "../ui/dialog";
 import { WizardPopup } from "../ui/wizard";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { useDeviceState } from "../../state/device";
@@ -129,11 +128,7 @@ export function DeviceSetupDialogHost(props: {
   readonly threadRef: ScopedThreadRef | null;
 }) {
   const open = useThreadOverlay(deviceSetupDialogAtom, props.threadKey) !== null;
-  const [everOpened, setEverOpened] = useState(open);
-  if (open && !everOpened) {
-    setEverOpened(true);
-  }
-  if (!everOpened) return null;
+  if (!useHasOpened(open)) return null;
   const { threadRef } = props;
   return (
     <Dialog
@@ -162,11 +157,7 @@ export function BranchRestoreConfirmHost(props: {
   readonly onConfirm: () => void;
 }) {
   const open = useThreadOverlay(branchRestoreConfirmAtom, props.threadKey) !== null;
-  const [everOpened, setEverOpened] = useState(open);
-  if (open && !everOpened) {
-    setEverOpened(true);
-  }
-  if (!everOpened) return null;
+  if (!useHasOpened(open)) return null;
   return (
     <AlertDialog
       open={open}
@@ -238,11 +229,7 @@ interface RevertConfirmHostProps {
 
 export function RevertConfirmHost(props: RevertConfirmHostProps) {
   const pending = useThreadOverlay(revertConfirmAtom, props.threadKey);
-  const [everOpened, setEverOpened] = useState(pending !== null);
-  if (pending !== null && !everOpened) {
-    setEverOpened(true);
-  }
-  if (!everOpened) return null;
+  if (!useHasOpened(pending !== null)) return null;
   return <RevertConfirmDialog {...props} pending={pending} />;
 }
 
