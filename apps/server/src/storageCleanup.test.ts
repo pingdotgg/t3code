@@ -28,6 +28,8 @@ import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as WorktreeCreationLock from "./vcs/worktreeCreationLock.ts";
+import * as TaskFolderStore from "./workspace/TaskFolderStore.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -1090,6 +1092,114 @@ const submoduleCleanupFixture = () =>
     return { ...fixture, submodule, child, recordSubmodules };
   });
 
+const earlierRun = "0b6a4a0e-6f0c-4f6e-9d0b-2f1c3a4b5c6d";
+const creationId = "4598e130-3022-4e68-a0f7-2ac06f873e13";
+const interruptedCheckout = Effect.fnUntraced(function* (
+  repositoryPath: string,
+  worktreePath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const reason = `t3-create-${earlierRun}-${creationId}`;
+  const marker = `${stateDir}/worktree-creations/${reason}`;
+  const commonDir = yield* fs.realPath(`${repositoryPath}/.git`);
+  yield* fs.makeDirectory(`${stateDir}/worktree-creations`, { recursive: true });
+  yield* git.execute({
+    operation: "test",
+    cwd: repositoryPath,
+    args: ["worktree", "lock", "--reason", reason, worktreePath],
+  });
+  const record = (gitPid: number) =>
+    fs.writeFileString(marker, JSON.stringify({ repositoryPath, commonDir, worktreePath, gitPid }));
+  yield* record(0x7fffffff);
+  return { marker, reason, record };
+});
+
+it.live("recovers only a clean checkout abandoned by a previous run of this server", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, command, setPolicy } = yield* cleanupFixture();
+      const run = service.runNow.pipe(
+        Effect.map((report) => report.entries.find((entry) => entry.path === worktree)),
+      );
+      yield* command(repo, ["worktree", "lock", "--reason", `t3-create-${creationId}`, worktree]);
+      expect((yield* run)?.reason).toContain("git worktree unlock");
+      yield* command(repo, ["worktree", "unlock", worktree]);
+      const { marker, reason, record } = yield* interruptedCheckout(repo, worktree);
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const active = yield* git
+        .removeWorktree({ cwd: repo, path: worktree, force: true })
+        .pipe(Effect.provideService(WorktreeCreationLock.RunId, earlierRun), Effect.flip);
+      expect(active.detail).toContain("locked working tree");
+      yield* record(process.pid);
+      expect((yield* run)?.outcome).toBe("failed");
+      yield* fs.remove(marker);
+      expect((yield* run)?.reason).toContain("git worktree unlock");
+      yield* record(0x7fffffff);
+
+      yield* fs.writeFileString(`${worktree}/tracked.txt`, "edit");
+      expect((yield* run)?.outcome).toBe("kept");
+      yield* command(worktree, ["restore", "tracked.txt"]);
+      setPolicy("tracked-changes");
+      yield* fs.writeFileString(`${worktree}/notes.txt`, "notes");
+      expect((yield* run)?.outcome).toBe("failed");
+      expect(yield* fs.readFileString(`${worktree}/notes.txt`)).toBe("notes");
+      expect((yield* command(repo, ["worktree", "list", "--porcelain"])).stdout).toContain(
+        `locked ${reason}`,
+      );
+      yield* fs.remove(`${worktree}/notes.txt`);
+      if ((yield* HostProcess.Platform) === "win32") {
+        expect((yield* run)?.reason).toContain("git worktree unlock");
+        expect(yield* fs.exists(marker)).toBe(true);
+        return;
+      }
+      expect((yield* run)?.outcome).toBe("removed");
+      expect(yield* fs.exists(worktree)).toBe(false);
+      expect(yield* fs.exists(marker)).toBe(false);
+    }),
+  ),
+);
+
+it.live("recovers a marked checkout only after inspecting its submodules for local files", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, child, command, setPolicy } =
+        yield* submoduleCleanupFixture();
+      const { marker } = yield* interruptedCheckout(repo, worktree);
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const run = service.runNow.pipe(
+        Effect.map((report) => report.entries.find((entry) => entry.path === worktree)),
+      );
+      const manual = yield* git
+        .removeWorktree({ cwd: repo, path: worktree, force: true })
+        .pipe(Effect.flip);
+      if ((yield* HostProcess.Platform) === "win32") {
+        expect(manual.detail).toContain("git worktree unlock");
+        expect((yield* run)?.reason).toContain("git worktree unlock");
+        return;
+      }
+      expect(manual.detail).toContain("submodules");
+      yield* fs.writeFileString(`${child}/tracked.txt`, "local edit\n");
+      expect((yield* run)?.outcome).toBe("kept");
+      expect(yield* fs.readFileString(`${child}/tracked.txt`)).toBe("local edit\n");
+      yield* command(child, ["restore", "tracked.txt"]);
+      yield* command(child, ["config", "status.showUntrackedFiles", "no"]);
+      yield* fs.writeFileString(`${child}/notes.txt`, "notes\n");
+      setPolicy("tracked-changes");
+      expect((yield* run)?.outcome).toBe("failed");
+      setPolicy("uncommitted-changes");
+      expect((yield* run)?.outcome).toBe("kept");
+      expect(yield* fs.readFileString(`${child}/notes.txt`)).toBe("notes\n");
+      expect(yield* fs.exists(marker)).toBe(true);
+      yield* fs.remove(`${child}/notes.txt`);
+      expect((yield* run)?.outcome).toBe("removed");
+      expect(yield* fs.exists(worktree)).toBe(false);
+      expect(yield* fs.exists(marker)).toBe(false);
+    }),
+  ),
+);
+
 it.live("removes a task folder's clean worktrees and keeps the one with uncommitted work", () =>
   runCleanupTest(
     Effect.gen(function* () {
@@ -1125,6 +1235,18 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
         projectCommands: "permitted",
       });
       const root = taskFolder.root;
+      let marker: string | undefined;
+      if ((yield* HostProcess.Platform) !== "win32") {
+        // The server stopped in web's checkout hook before it could claim the worktree.
+        const store = Context.get(context, TaskFolderStore.TaskFolderStore);
+        yield* store.put({
+          ...taskFolder,
+          repositories: taskFolder.repositories.filter(
+            (entry) => entry.repositoryPath !== web.path,
+          ),
+        });
+        marker = (yield* interruptedCheckout(web.path, `${root}/dist/web`)).marker;
+      }
       setTaskFolders(taskFolders);
       setThreads([
         shell({ branch: "task", worktreePath: root }),
@@ -1174,6 +1296,7 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       ).toBeGreaterThan(0);
       expect(yield* fs.readFileString(`${root}/dist/api/tracked.txt`)).toBe("uncommitted\n");
       expect(yield* fs.exists(`${root}/dist/web`)).toBe(false);
+      if (marker) expect(yield* fs.exists(marker)).toBe(false);
       // The thread is alive, so the record keeps the whole layout for when it resumes.
       expect((yield* taskFolders.find(root))?.repositories).toHaveLength(2);
 
