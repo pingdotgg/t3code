@@ -380,13 +380,18 @@ function positionBox(node: HTMLElement, rect: PreviewAnnotationRect): void {
   node.style.height = `${rect.height}px`;
 }
 
+// Top-layer boxes are laid out against the viewport, so their ancestors never clip them. A merely
+// fixed ancestor is not enough: a transformed container above it still clips it.
+const isTopLayer = (element: Element): boolean =>
+  element.matches(":popover-open, :modal, :fullscreen");
+
 function visibleElementRect(element: Element): PreviewAnnotationRect {
   const rect = element.getBoundingClientRect();
   let left = Math.max(0, rect.left);
   let top = Math.max(0, rect.top);
   let right = Math.min(document.documentElement.clientWidth, rect.right);
   let bottom = Math.min(document.documentElement.clientHeight, rect.bottom);
-  if (getComputedStyle(element).position !== "fixed") {
+  if (getComputedStyle(element).position !== "fixed" && !isTopLayer(element)) {
     for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
       if (ancestor === document.body || ancestor === document.documentElement) break;
       const style = getComputedStyle(ancestor);
@@ -401,6 +406,7 @@ function visibleElementRect(element: Element): PreviewAnnotationRect {
         top = Math.max(top, clipTop);
         bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
       }
+      if (isTopLayer(ancestor)) break;
     }
   }
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
