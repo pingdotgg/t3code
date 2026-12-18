@@ -349,7 +349,7 @@ export function summaryTable(metrics: ClientMetrics) {
       for (const visit of ["first", "revisit"] as const) {
         const rows = switches.filter((entry) => entry.case === name && entry.visit === visit);
         if (rows.length === 0) continue;
-        const paint = present(rows.map((entry) => entry.paintMs));
+        const paint = rows.map((entry) => censoredPaint(entry.paintMs));
         const content = present(rows.map((entry) => entry.contentMs));
         const loaf = rows.map((entry) => entry.loafMs);
         const missed = rows.filter((entry) => !entry.firstFrameContent).length;
@@ -369,13 +369,18 @@ export function summaryTable(metrics: ClientMetrics) {
     for (const key of stepKeys) {
       const [name, step] = key.split("\u0000") as [string, string];
       const rows = steps.filter((entry) => entry.case === name && entry.step === step);
-      const paint = present(rows.map((entry) => entry.paintMs));
+      const paint = rows.map((entry) => censoredPaint(entry.paintMs));
       const loaf = rows.map((entry) => entry.loafMs);
       lines.push(
-        `| ${name} | ${step} | ${rows.length} | ${cell(median(paint))} | ${cell(percentile(paint, 90))} | ${paint.length}/${rows.length} | ${cell(median(loaf))} | ${cell(percentile(loaf, 90))} | ${cell(median(rows.map((entry) => entry.droppedPct)))}% |`,
+        `| ${name} | ${step} | ${rows.length} | ${cell(median(paint))} | ${cell(percentile(paint, 90))} | ${rows.filter((entry) => entry.paintMs !== null).length}/${rows.length} | ${cell(median(loaf))} | ${cell(percentile(loaf, 90))} | ${cell(median(rows.map((entry) => entry.droppedPct)))}% |`,
       );
     }
   }
+  if (switches.length || steps.length)
+    lines.push(
+      "",
+      "Paint percentiles use the 16 ms Event Timing reporting threshold for unreported inputs, as in comparisons.",
+    );
   const rendered = [
     ...switches.map((entry) => ({ key: `switch to ${entry.case} (${entry.visit})`, ...entry })),
     ...steps.map((entry) => ({ key: `${entry.case}: ${entry.step}`, ...entry })),
