@@ -19,7 +19,7 @@ import * as DetachedCache from "../DetachedCache.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { gitVersionAtLeast } from "../vcs/GitVcsDriverCore.ts";
-import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
+import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
@@ -278,11 +278,6 @@ class RepositoryIdentityCacheKey extends Data.Class<{
   readonly isBare: boolean;
 }> {}
 
-const gitEnv = (platform: NodeJS.Platform): NodeJS.ProcessEnv => ({
-  ...unsetInheritedRepositoryEnv(process.env, platform),
-  ...explicitBareRepositoryEnv(process.env, platform),
-});
-
 // Git replaces a config file on every write, sometimes within one filesystem clock tick.
 const statStamp = (fileSystem: FileSystem.FileSystem, target: string) =>
   fileSystem.stat(target).pipe(
@@ -301,7 +296,7 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
     const processRunner = yield* ProcessRunner.ProcessRunner;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const env = gitEnv(yield* HostProcess.Platform);
+    const env = unsetInheritedRepositoryEnv(process.env, yield* HostProcess.Platform);
 
     // `git -C` cannot enter a missing folder or a file, so every probe below would fail.
     const isFolder = yield* fileSystem.stat(cwd).pipe(
@@ -387,7 +382,7 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   configStamp: string | undefined,
 ): Effect.fn.Return<RepositoryIdentity | Unresolved, never, ProcessRunner.ProcessRunner> {
   const processRunner = yield* ProcessRunner.ProcessRunner;
-  const env = gitEnv(yield* HostProcess.Platform);
+  const env = unsetInheritedRepositoryEnv(process.env, yield* HostProcess.Platform);
   const runGit = (args: ReadonlyArray<string>) =>
     processRunner
       .run({
@@ -471,7 +466,7 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   // those files whether or not they exist yet; when it cannot, misses keep the short TTL.
   const sharedConfigFiles = yield* Effect.cached(
     Effect.gen(function* () {
-      const env = gitEnv(yield* HostProcess.Platform);
+      const env = unsetInheritedRepositoryEnv(process.env, yield* HostProcess.Platform);
       const [global, system] = yield* Effect.forEach(
         ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"],
         (name) =>

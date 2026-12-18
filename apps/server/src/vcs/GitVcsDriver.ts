@@ -55,6 +55,7 @@ import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
 import * as CheckpointShadowRepo from "./checkpointShadowRepo.ts";
 import * as VcsDriver from "./VcsDriver.ts";
+import { gitConfigEnv } from "./gitConfigEnv.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
 export interface ExecuteGitInput {
@@ -1619,7 +1620,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         GIT_COMMITTER_NAME: "T3 Code",
         GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
         // Any command on the scratch index can run the clean filter, not just add.
-        ...VcsProcess.gitConfigEnv(hostEnv, "lfs.storage", privateLfs, hostPlatform),
+        ...gitConfigEnv(hostEnv, "lfs.storage", privateLfs, hostPlatform),
       };
 
       const keptIndexPath = `${tempIndexPath}.keep`;
