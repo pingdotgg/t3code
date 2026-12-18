@@ -165,6 +165,78 @@ describe("ssh tunnel scripts", () => {
     }
   });
 
+  it("does not remove another installer's lock when breaking a stale runner lock or exiting", () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-lock-"));
+    try {
+      const bin = NodePath.join(root, "bin");
+      const home = NodePath.join(root, "home");
+      const versionsDir = NodePath.join(home, ".t3/runtime/versions");
+      const lockPath = NodePath.join(versionsDir, `.${ARCHIVE.archiveVersion}.install.lock`);
+      NodeFS.mkdirSync(bin);
+      NodeFS.mkdirSync(versionsDir, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "uname"),
+        `#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n`,
+        { mode: 0o755 },
+      );
+      NodeFS.writeFileSync(NodePath.join(bin, "curl"), "#!/bin/sh\nexit 22\n", { mode: 0o755 });
+      NodeFS.writeFileSync(NodePath.join(bin, "sleep"), "#!/bin/sh\nexit 42\n", { mode: 0o755 });
+      const runner = NodePath.join(root, "run-t3.sh");
+      NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+      const wrapper = NodePath.join(root, "wrap-stale.sh");
+      NodeFS.writeFileSync(lockPath, "99999999\n");
+      NodeFS.writeFileSync(
+        wrapper,
+        `cat() {
+  if [ "$1" = "$T3_TEST_LOCK" ] && [ ! -e "$HOME/swapped" ]; then
+    command cat "$@"
+    touch "$HOME/swapped"
+    printf '%s\\n' "$T3_LIVE_PID" > "$T3_TEST_LOCK.next"
+    mv "$T3_TEST_LOCK.next" "$T3_TEST_LOCK"
+    return 0
+  fi
+  command cat "$@"
+}
+T3_TEST_RUNNER="$1"
+shift
+. "$T3_TEST_RUNNER"
+`,
+      );
+      const staleRace = NodeChildProcess.spawnSync("sh", [wrapper, runner, "--version"], {
+        encoding: "utf8",
+        env: {
+          HOME: home,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          T3_TEST_LOCK: lockPath,
+          T3_LIVE_PID: String(process.pid),
+        },
+      });
+      assert.equal(staleRace.status, 42, staleRace.stderr);
+      assert.equal(NodeFS.readFileSync(lockPath, "utf8"), `${process.pid}\n`);
+      assert.isFalse(NodeFS.existsSync(`${lockPath}.break`));
+
+      NodeFS.rmSync(lockPath, { force: true });
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "curl"),
+        `#!/bin/sh\nprintf '%s\\n' "$T3_LIVE_PID" > "$T3_TEST_LOCK"\nexit 22\n`,
+        { mode: 0o755 },
+      );
+      const exitRace = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
+        encoding: "utf8",
+        env: {
+          HOME: home,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          T3_TEST_LOCK: lockPath,
+          T3_LIVE_PID: String(process.pid),
+        },
+      });
+      assert.notEqual(exitRace.status, 0);
+      assert.equal(NodeFS.readFileSync(lockPath, "utf8"), `${process.pid}\n`);
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     { installed: ARCHIVE.archiveVersion, status: 0, reuses: true },
     { installed: "9.9.9", status: 0, reuses: false },
@@ -1726,6 +1798,47 @@ describe("SSH launch during desktop update", () => {
       });
       assert.equal(result.now, 2_000);
       assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+    }),
+  );
+
+  it.effect("publishes the launch lock atomically without exposing an empty file", () =>
+    Effect.gen(function* () {
+      const script = yield* captureLauncher;
+      const instrumented = `printf() {
+  if [ "$#" -eq 2 ] && [ "$1" = '%s\\n' ] && [ "$2" = "$$" ] && [ -e "$HOME/.t3/ssh-launch/.launch.lock" ]; then
+    command printf 'saw-empty-lock\\n' >> "$HOME/events"
+    rm -f "$HOME/.t3/ssh-launch/.launch.lock"
+  fi
+  command printf "$@"
+}
+${script}`;
+      const result = runLauncher(instrumented, {});
+      assert.notInclude(result.events, "saw-empty-lock");
+      assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+    }),
+  );
+
+  it.effect("does not delete a live launch lock when an empty lock vanishes during recovery", () =>
+    Effect.gen(function* () {
+      const script = yield* captureLauncher;
+      const instrumented = `cat() {
+  if [ "\${1:-}" = "$HOME/.t3/ssh-launch/.launch.lock" ] && [ -e "$HOME/.t3/ssh-launch/.launch.lock.break" ] && [ ! -e "$HOME/raced" ]; then
+    touch "$HOME/raced"
+    rm -f "$1"
+    _CAT_STATUS=0
+    command cat "$@" || _CAT_STATUS=$?
+    command printf '%s\\n' "$TEST_SERVER_PID" > "$1"
+    return "$_CAT_STATUS"
+  fi
+  command cat "$@"
+}
+${script}`;
+      const result = runLauncher(instrumented, {
+        launchLocks: { lock: "" },
+        allowFailure: true,
+      });
+      assert.notEqual(result.status, 0);
+      assert.include(result.stderr, "Another T3 server launch has held");
     }),
   );
 });
