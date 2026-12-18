@@ -117,6 +117,25 @@ describe("appendTerminalOutput", () => {
     expect(feed(["a\u001b[3\u000c1mb"]).text).toBe("a\n\u001b[0;31mb\u001b[0m");
   });
 
+  it("reverse-index at the top scrolls output down without moving the cursor column", () => {
+    const lines = "first line\r\nsecond line";
+    const start = `${lines}\u001b[1;3H`;
+    expect(feed([start + "\u001bMX"]).text).toBe("  X\nfirst line\nsecond line");
+
+    const scrolled = feed([start + "\u001bM"]);
+    const resumed = feed([terminalOutputResumeText(scrolled), "X"]);
+    expect(resumed.text).toBe("  X\nfirst line\nsecond line");
+    expect(feed([lines + "\u001b[2;3H\u001bMX"]).text).toBe("fiXst line\nsecond line");
+  });
+
+  it("keeps reverse-index bounded to the live window and leaves a blank screen blank", () => {
+    const rows = Array.from({ length: 64 }, (_, index) => `row ${index}`);
+    const scrolled = feed([rows.join("\n"), "\u001b[H\u001bMX"]);
+    expect(scrolled.screen.lines).toHaveLength(64);
+    expect(scrolled.text).toBe(["X", ...rows.slice(0, -1)].join("\n"));
+    expect(feed(["\u001bM"]).text).toBe("");
+  });
+
   it("moves to the next line on ESC E, keeping the column on ESC D", () => {
     expect(feed(["one\u001bEtwo\u001bDthree"]).text).toBe("one\ntwo\n   three");
   });
