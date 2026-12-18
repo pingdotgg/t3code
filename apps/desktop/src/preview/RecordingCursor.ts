@@ -126,6 +126,7 @@ export function installRecordingCursor(
     agentCursor.style.setProperty("--recording-cursor-background", theme?.background ?? "white");
   };
   let lastKeyLabel: string | null = null;
+  let heldKeyCode: string | null = null;
   let pointerHeld = false;
   let pointerFrame: number | undefined;
   let pendingPointer: DesktopPreviewRecordingInput | undefined;
@@ -140,6 +141,7 @@ export function installRecordingCursor(
       ? null
       : recordingKeyLabel(input, /Mac/.test(window.navigator.platform));
     lastKeyLabel = label;
+    heldKeyCode = null;
     emit({ type: "key", label, held, width: window.innerWidth });
   };
   const pointer = (
@@ -207,9 +209,11 @@ export function installRecordingCursor(
   const keyDown = (event: KeyboardEvent) => {
     if (event.isComposing || event.repeat) return;
     keyPress(event, true);
+    heldKeyCode = event.code || event.key;
   };
-  const keyUp = () => {
-    if (!options.showKeyPresses) return;
+  const keyUp = (event: KeyboardEvent) => {
+    if (!options.showKeyPresses || heldKeyCode !== (event.code || event.key)) return;
+    heldKeyCode = null;
     emit({
       type: "key",
       label: recordingKeysAreSensitive(document) ? null : lastKeyLabel,
@@ -218,6 +222,7 @@ export function installRecordingCursor(
     });
   };
   const hide = () => {
+    heldKeyCode = null;
     cursor.style.display = "none";
     pointerHeld = false;
     cancelPendingPointer();
