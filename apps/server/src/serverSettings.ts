@@ -182,7 +182,7 @@ export interface SettingsClient {
 
 /** What the writing client was shown of the settings it sends back. */
 export interface SettingsWriteOptions {
-  /** It was shown a saved "auto" as "worktree", see `withEchoedAutoEnvMode`. */
+  /** It was shown "auto" as "worktree", see `withEchoedAutoEnvMode`. */
   readonly legacyAutoEnvMode?: boolean;
 }
 
@@ -255,18 +255,19 @@ function withEchoedObservabilityUrls(
 }
 
 /**
- * An older client is shown a saved "auto" as "worktree" and sends that back with other edits.
- * It cannot pick "worktree" as a change from what it shows, so the saved "auto" stays.
+ * An older client is shown "auto" as "worktree" and sends that back with other edits. It cannot
+ * pick "worktree" as a change from what it shows, so it sends "auto" back. `shown` is what the
+ * client was shown: the saved settings with any managed locks laid over them.
  */
 export function withEchoedAutoEnvMode<
   P extends Pick<ServerSettingsPatch, "defaultThreadEnvMode" | "projectSettingsOverrides">,
->(current: ServerSettings, patch: P): P {
-  const keepsAuto = (saved: unknown, sent: unknown) => saved === "auto" && sent === "worktree";
+>(shown: ServerSettings, patch: P): P {
+  const keepsAuto = (seen: unknown, sent: unknown) => seen === "auto" && sent === "worktree";
   const overrides = patch.projectSettingsOverrides;
-  const saved = new Map(Object.entries(current.projectSettingsOverrides));
+  const saved = new Map(Object.entries(shown.projectSettingsOverrides));
   return {
     ...patch,
-    ...(keepsAuto(current.defaultThreadEnvMode, patch.defaultThreadEnvMode)
+    ...(keepsAuto(shown.defaultThreadEnvMode, patch.defaultThreadEnvMode)
       ? { defaultThreadEnvMode: "auto" }
       : {}),
     ...(overrides === undefined
@@ -284,14 +285,6 @@ export function withEchoedAutoEnvMode<
         }),
   };
 }
-
-// Read against the settings under the write lock, so a save that just landed counts.
-const sentPatch = (
-  current: ServerSettings,
-  patch: ServerSettingsPatch,
-  options: SettingsWriteOptions | undefined,
-): ServerSettingsPatch =>
-  options?.legacyAutoEnvMode === true ? withEchoedAutoEnvMode(current, patch) : patch;
 
 /** A client shown a reference as a saved secret sends that marker back; it keeps the reference. */
 function withEchoedSecretReferences(current: ServerSettings, next: ServerSettings): ServerSettings {
@@ -1564,8 +1557,12 @@ const make = Effect.gen(function* () {
   };
 
   const updateAndPersistSettings = (
-    patch: ServerSettingsPatch,
-    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    sent: ServerSettingsPatch,
+    update: (
+      current: ServerSettings,
+      patch: ServerSettingsPatch,
+    ) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    options?: SettingsWriteOptions,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1577,13 +1574,19 @@ const make = Effect.gen(function* () {
             cause: parseFailure.value,
           });
         }
+        // Under the write lock, so a save that just landed counts, and before vetting: the echo
+        // of a locked "auto" matches the lock rather than trying to change it.
+        const patch =
+          options?.legacyAutoEnvMode === true
+            ? withEchoedAutoEnvMode(managed.applyLocks(current), sent)
+            : sent;
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
         const updated = withoutRedirectedSecrets(
           current,
           withEchoedObservabilityUrls(
             current,
-            withEchoedSecretReferences(current, yield* update(current)),
+            withEchoedSecretReferences(current, yield* update(current, patch)),
           ),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
@@ -1805,19 +1808,24 @@ const make = Effect.gen(function* () {
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
     updateSettings: (patch, options) =>
-      updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          Effect.as(applyServerSettingsPatch(current, sentPatch(current, patch, options))),
-        ),
+      updateAndPersistSettings(
+        patch,
+        (current, sent) =>
+          ensureSecretProviderWritesAllowed(sent, settingsPath).pipe(
+            Effect.as(applyServerSettingsPatch(current, sent)),
+          ),
+        options,
       ),
     updateProviderInstance: (mutation, patch = {}, options) =>
-      updateAndPersistSettings(patch, (current) =>
-        Effect.gen(function* () {
-          yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
-          yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const patched = applyServerSettingsPatch(current, sentPatch(current, patch, options));
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+      updateAndPersistSettings(
+        patch,
+        (current, sent) =>
+          Effect.gen(function* () {
+            yield* ensureSecretProviderWritesAllowed(sent, settingsPath);
+            yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
+            return applyProviderInstanceMutation(applyServerSettingsPatch(current, sent), mutation);
+          }),
+        options,
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
