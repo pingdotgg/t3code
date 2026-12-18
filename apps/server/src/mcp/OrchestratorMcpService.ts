@@ -1618,13 +1618,14 @@ const make = Effect.gen(function* () {
     until === undefined ? undefined : DateTime.formatIso(DateTime.makeUnsafe(until));
   const refusedUntil = (instanceId: ModelSelection["instanceId"]) =>
     launches?.refusedUntil(instanceId) ?? Effect.succeed(() => undefined);
+  const quotaBlocks = launches?.quotaBlocks ?? Effect.succeed([]);
   const targetRefusedUntil = Effect.fnUntraced(function* ({
     instanceId,
     model,
   }: Pick<ModelSelection, "instanceId" | "model">) {
     const direct = (yield* refusedUntil(instanceId))(model);
     // A typed alias resolves whatever its case, so also match the listed spellings.
-    const listed = (yield* launches?.quotaBlocks ?? Effect.succeed([])).reduce(
+    const listed = (yield* quotaBlocks).reduce(
       (latest, [blocked, blockedModel, until]) =>
         blocked === instanceId &&
         until !== null &&
@@ -3299,6 +3300,7 @@ const make = Effect.gen(function* () {
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const blocks = yield* quotaBlocks;
       const refusals = new Map(
         yield* Effect.forEach(providers, (provider) =>
           Effect.map(
@@ -3334,7 +3336,13 @@ const make = Effect.gen(function* () {
                 resolveModelFavoriteSlug([provider], favorite) === model.slug,
             );
           const refused = refusals.get(provider.instanceId) ?? (() => undefined);
-          const instanceReset = refused();
+          const instanceReset = blocks.reduce<number | undefined>(
+            (latest, [blocked, model, until]) =>
+              blocked === provider.instanceId && model === null && until !== null
+                ? Math.max(latest ?? 0, until)
+                : latest,
+            undefined,
+          );
           // A model only reports a reset the whole instance does not already have.
           const modelReset = (slug: string) => {
             const until = refused(slug);

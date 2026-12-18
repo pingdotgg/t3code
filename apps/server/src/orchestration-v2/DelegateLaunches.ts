@@ -384,13 +384,10 @@ export class DelegateLaunches extends Context.Service<
     readonly quotaBlocks: Effect.Effect<
       readonly (readonly [ProviderInstanceId, string | null, number | null])[]
     >;
-    /**
-     * The reset a new start is refused until, read from the pool `acquire`
-     * would queue in. Without a model: one that holds every model.
-     */
+    /** The reset a new start of the model is refused until, read from the pool `acquire` would use. */
     readonly refusedUntil: (
       instanceId: ProviderInstanceId,
-    ) => Effect.Effect<(model?: string) => number | undefined>;
+    ) => Effect.Effect<(model: string) => number | undefined>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
       parent: ThreadId,
@@ -828,9 +825,7 @@ const make = Effect.gen(function* () {
     refusedUntil: Effect.fn("DelegateLaunches.refusedUntil")(function* (instanceId) {
       const now = yield* Clock.currentTimeMillis;
       const { key } = yield* accountKey(instanceId);
-      return (model?: string) => {
-        // OpenCode has no pool for every model: each upstream has its own.
-        if (model === undefined && key.startsWith("opencode:")) return undefined;
+      return (model: string) => {
         const account = accounts.get(launchKey(key, model));
         return account && limitedUntil(account, model, now);
       };

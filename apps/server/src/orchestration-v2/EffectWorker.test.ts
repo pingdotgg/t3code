@@ -368,7 +368,7 @@ it.effect("a long OpenCode reset on a workspace-only model refuses new delegatio
     const refused = yield* launches.refusedUntil(instanceId);
     assert.equal(refused("project/model"), Date.parse(resetAt));
     assert.isUndefined(refused("other/model"));
-    assert.isUndefined(refused());
+    assert.isFalse((yield* launches.quotaBlocks).some(([, model]) => model === null));
     const admission = yield* launches
       .acquire(
         instanceId,
