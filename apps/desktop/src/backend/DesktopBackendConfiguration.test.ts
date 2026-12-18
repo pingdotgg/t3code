@@ -339,7 +339,8 @@ describe("DesktopBackendConfiguration", () => {
 
       assert.equal(config.runningDistro, "Ubuntu");
       assert.deepEqual(config.args.slice(0, 5), ["-d", "Ubuntu", "--cd", "~", "--exec"]);
-      assert.deepEqual(config.args.slice(9, 11), ["-u", "T3CODE_HOME"]);
+      const unset = config.args.flatMap((arg, i) => (arg === "-u" ? [config.args[i + 1]] : []));
+      assert.includeMembers(unset, ["T3CODE_PORT", "T3CODE_HOME"]);
       assert.deepEqual(observedDistros, ["Ubuntu", "Ubuntu", "Ubuntu"]);
       assert.isTrue(Option.isNone(config.preflightFailure));
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -403,7 +404,7 @@ describe("DesktopBackendConfiguration", () => {
             config.entryPath,
             path.join(baseDir, "server.asar/apps/server/dist/bin.mjs"),
           );
-          assert.deepEqual(config.args, [
+          assert.deepEqual(config.args.slice(0, 8), [
             "-d",
             "Ubuntu",
             "--cd",
@@ -412,7 +413,11 @@ describe("DesktopBackendConfiguration", () => {
             "sh",
             "-c",
             config.args[7] ?? "",
-            "sh",
+          ]);
+          const unset = config.args.flatMap((arg, i) => (arg === "-u" ? [config.args[i + 1]] : []));
+          assert.include(unset, "T3CODE_PORT");
+          assert.notInclude(unset, "T3CODE_HOME");
+          assert.deepEqual(config.args.slice(-5), [
             `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${resolvedPath}`,
             `T3CODE_HOME=${t3Home}`,
             `${linuxAppRoot}/t3`,
