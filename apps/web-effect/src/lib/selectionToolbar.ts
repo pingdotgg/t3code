@@ -24,6 +24,8 @@ export const SelectionPlacement = Schema.Struct({
   selectionTop: Schema.Number,
   selectionBottom: Schema.Number,
   anchorLeft: Schema.Number,
+  /** Where a mouse drag let go, which the toolbar's first action sits under. */
+  release: Schema.optional(Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number }))),
 });
 export type SelectionPlacement = typeof SelectionPlacement.Type;
 
@@ -44,6 +46,7 @@ export const PlaceSelectionToolbar = Mount.make(
           bounds: placement.bounds,
           selection: { top: placement.selectionTop, bottom: placement.selectionBottom },
           anchorLeft: placement.anchorLeft,
+          release: placement.release ?? null,
           size: { width: node.offsetWidth, height: node.offsetHeight },
           viewport,
         });

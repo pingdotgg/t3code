@@ -1,6 +1,7 @@
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
+  NodeId,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
   ProjectId,
@@ -18,7 +19,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { Tooltip } from "../../ui/index.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { FitDetailsDensity } from "./details/detailsDensity.ts";
-import { setThreadDetailsItem } from "./details/items.ts";
+import { resolveThreadDetailsVisibility, setThreadDetailsItem } from "./details/items.ts";
 import { deriveThreadRelations } from "../../domain/thread/detailsData.ts";
 import { hiddenThreadIds } from "../../domain/thread/subagentsOverview.ts";
 import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
@@ -137,7 +138,11 @@ it.effect(
         .keepPending("config")
         .keepPending("remoteOpen")
         .keepPending("remoteEditors")
-        .keepPending("settings")
+        // Git actions, which holds Initialize Git, starts hidden.
+        .loaded("settings", {
+          ...DEFAULT_CLIENT_SETTINGS,
+          threadDetailsItems: { gitActions: true },
+        })
         .loaded("vcs", {
           isRepo: false,
           hasPrimaryRemote: false,
@@ -266,15 +271,17 @@ it.effect("hides Repositories on its own toggle, not Git actions', as apps/web (
     })
       .expect(repositoriesBlock)
       .toBeAbsent();
-    // Turning Git actions off keeps Repositories as it was shown.
-    assert.deepStrictEqual(
-      setThreadDetailsItem(
-        { threadDetailsItems: {}, threadDetailsOrder: [], threadDetailsUsageEnabled: false },
-        "gitActions",
-        false,
-      ),
-      { threadDetailsItems: { gitActions: false, repositories: true } },
-    );
+    // Git actions starts hidden; turning it on keeps Repositories as it was shown.
+    const defaults = {
+      threadDetailsItems: {},
+      threadDetailsOrder: [],
+      threadDetailsUsageEnabled: false,
+    };
+    const visibility = resolveThreadDetailsVisibility(defaults);
+    assert.deepInclude(visibility, { gitActions: false, branch: true, repositories: true });
+    assert.deepStrictEqual(setThreadDetailsItem(defaults, "gitActions", true), {
+      threadDetailsItems: { gitActions: true, repositories: true },
+    });
   }),
 );
 
@@ -457,6 +464,31 @@ it.effect("lists a task delegated to a linked environment, on it with its timer,
       );
   }),
 );
+
+it("shows follow-ups queued to one linked-environment thread in that thread's one row (#58724)", () => {
+  const task = (id: string, status: "completed" | "running" | "pending", from: number) => ({
+    ...remoteTask,
+    id: NodeId.make(id),
+    status,
+    startedAt: at(from),
+    completedAt: status === "completed" ? at(from + 60) : null,
+    updatedAt: at(from),
+  });
+  const relations = deriveThreadRelations(
+    Projection.projection("thread-1", {
+      subagents: [
+        task("node-delegate", "completed", 0),
+        task("node-follow-up-1", "running", 100),
+        task("node-follow-up-2", "pending", 200),
+      ],
+    }),
+  );
+  assert.deepStrictEqual(
+    relations.lineage.map((row) => [row.group, row.status]),
+    [["active", "running"]],
+  );
+  assert.strictEqual(relations.runningCount, 1);
+});
 
 it.effect(
   "reads the Changes totals again when the agent may have changed the workspace, as apps/web",

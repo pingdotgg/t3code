@@ -133,7 +133,7 @@ const shortcutKey = (press: TypedKey): string => {
 export function shouldTypeToFocusComposer(press: TypedKey, focused: Element | null): boolean {
   if (press.defaultPrevented || press.composing || press.editable || press.modal) return false;
   if (press.meta || press.ctrl || press.alt) return false;
-  if (press.key.length !== 1) return false;
+  if (!/^.$/u.test(press.key)) return false;
   if (focused !== null) {
     if (focused.closest('[data-v2-item-type="secret_request"]') !== null) return false;
     if (focused.closest(EDITABLE) !== null || focused.closest(INTERACTIVE) !== null) return false;

@@ -1,4 +1,5 @@
 import { Locator } from "effect/ui/testing";
+import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -11,6 +12,7 @@ import {
   BinaryPreviewNoDeps,
   CloseBinaryEntry,
   OpenBinary,
+  RestoreArchiveScroll,
 } from "./BinaryPreview.ts";
 import { ShowDownloadSize } from "./previewShared.ts";
 
@@ -155,7 +157,34 @@ it.effect(
           entries: [{ path: "ملاحظات.txt", size: 4, modified: null, directory: false }],
         }),
       )
+        .expectMount(RestoreArchiveScroll({ top: 0 }))
         .expect(Locator.text("ملاحظات.txt"))
         .toHaveAttribute("dir", "rtl");
     }),
+);
+
+it.effect("an archive list returns to where a file was opened from, as apps/web (#58488)", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(BinaryPreviewNoDeps, {
+      url: "/files/notes.zip?token=t",
+      name: "notes.zip",
+      kind: "archive",
+      theme: "dark",
+    });
+    s.resolve(
+      OpenBinary,
+      BinaryPreviewMessage.ReceivedArchive({
+        entries: [{ path: "a.txt", size: 4, modified: null, directory: false }],
+      }),
+    )
+      .mounted(RestoreArchiveScroll, 240)
+      .expectMount(RestoreArchiveScroll({ top: 240 }));
+    s.click(HtmlLocator.role("button", { name: "a.txt" }))
+      .keepPending(AskBinary)
+      .resolve(HtmlCommand.Focus, { found: true })
+      .click(HtmlLocator.role("button", { name: "Back to archive" }))
+      .resolve(CloseBinaryEntry, Component.noop)
+      .resolve(HtmlCommand.Focus, { found: true })
+      .expectMount(RestoreArchiveScroll({ top: 240 }));
+  }),
 );

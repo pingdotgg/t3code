@@ -1868,19 +1868,48 @@ export const clearSearch = SidebarDef.update(($) =>
   }),
 );
 
-export const pickedSearchHistory = (value: string) =>
+/** apps/web: a focused, empty search field lists the recent searches in place of the threads. */
+export const showsRecentSearches = (
+  model: { readonly searchFocused: boolean; readonly search: string },
+  queries: ReadonlyArray<string>,
+) => model.searchFocused && model.search.trim().length === 0 && queries.length > 0;
+
+export const pickedRecentSearch = (query: string) =>
+  SidebarDef.update(($) =>
+    $.evolve({
+      search: query,
+      searchHighlight: null,
+      searchKeyboardHighlight: false,
+      recentHighlight: null,
+    }).run(HtmlCommand.focus(SearchInputRef, silent)),
+  );
+
+export const clearedSearchHistory = SidebarDef.update(($) =>
+  $.evolve({ search: "", searchHighlight: null, recentHighlight: null })
+    .run(StoredSearchHistory.set(searchHistoryFile([])))
+    .run(HtmlCommand.focus(SearchInputRef, silent)),
+);
+
+const pressedRecentSearchKey = (key: string, queries: ReadonlyArray<string>) =>
   SidebarDef.update(($) => {
-    const closed = $.evolve({ searchHistoryOpen: false });
-    if (value === "clear") {
-      return closed
-        .evolve({ search: "", searchHighlight: null, searchKeyboardHighlight: false })
-        .run(StoredSearchHistory.set(searchHistoryFile([])));
+    const at = $.model.recentHighlight === null ? -1 : queries.indexOf($.model.recentHighlight);
+    switch (key) {
+      case "ArrowDown":
+      case "ArrowUp": {
+        const step = key === "ArrowDown" ? 1 : -1;
+        const from = at < 0 && step < 0 ? 0 : at;
+        const query = queries[(from + step + queries.length) % queries.length] ?? null;
+        return $.evolve({ recentHighlight: query, searchKeyboardHighlight: true });
+      }
+      case "Enter": {
+        const query = at < 0 ? undefined : queries[at];
+        return query === undefined ? $.model : $.combine(pickedRecentSearch(query));
+      }
+      case "Escape":
+        return $.evolve({ recentHighlight: null }).run(HtmlCommand.blur(SearchInputRef, silent));
+      default:
+        return $.model;
     }
-    const query = searchQueriesOf($.reads.searchHistory)[Number(value.replace("search:", ""))];
-    if (query === undefined) return closed;
-    return closed
-      .evolve({ search: query, searchHighlight: null, searchKeyboardHighlight: false })
-      .run(HtmlCommand.focus(SearchInputRef, silent));
   });
 
 /**
@@ -1919,6 +1948,9 @@ export const hoveredSearchResult = (ref: ScopedThreadRef) =>
 
 export const pressedSearchKey = (key: string) =>
   SidebarDef.update(($) => {
+    const queries = searchQueriesOf($.reads.searchHistory);
+    if (showsRecentSearches($.model, queries))
+      return $.combine(pressedRecentSearchKey(key, queries));
     const visible = ctxFor($).derived.visibleThreads;
     const count = visible.length;
     const at = searchHighlightIndex(visible, $.model.searchHighlight);

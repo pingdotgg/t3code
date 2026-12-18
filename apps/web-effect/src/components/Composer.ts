@@ -5445,17 +5445,17 @@ const intake = (
   const markers =
     options.replaces === undefined ? liveReattach({ reattach: $.model.reattach, draft: base }) : [];
   const claimed = new Set<string>();
+  // A file matching a held one by name, type and size uploads so its bytes can be compared, and a
+  // byte-for-byte repeat is dropped once it lands. A held file whose bytes are unknown can't be
+  // compared, so the match is dropped here, as apps/web drops one whose held copy has no bytes.
   const heldFiles = new Set(
     options.allowDuplicates === true
       ? []
-      : [
-          ...$.model.attachments.flatMap((held) =>
-            held.type === "file" ? [fileDedupKey(held)] : [],
-          ),
-          ...$.model.pending.flatMap((held) =>
-            held.type === "file" && held.status !== "failed" ? [sourceDedupKey(held.file)] : [],
-          ),
-        ],
+      : $.model.attachments.flatMap((held) =>
+          held.type === "file" && $.model.imageKeys[held.id] === undefined
+            ? [fileDedupKey(held)]
+            : [],
+        ),
   );
   let reserved = $.model.attachments.length + $.model.pending.length + markers.length;
   let error: string | null = null;
@@ -5481,10 +5481,8 @@ const intake = (
                 candidate.mimeType === composerFileAttachmentMimeType(source)),
           )
         : undefined;
-    if (kind === "file" && marker === undefined && options.allowDuplicates !== true) {
-      const key = sourceDedupKey(source);
-      if (heldFiles.has(key)) continue;
-      heldFiles.add(key);
+    if (kind === "file" && marker === undefined && heldFiles.has(sourceDedupKey(source))) {
+      continue;
     }
     const unstageable = fallback ? unstageableError(source, fileLimit, m) : null;
     // A direct route would upload a file past the usual cap; its path avoids the copy. A pick
@@ -11320,7 +11318,9 @@ export const ComposerNoDeps = ComposerDef.make({
           return ComposerMessage.MovedMenuHighlight({ delta: p.key === "ArrowDown" ? 1 : -1 });
         }
         // apps/web: an Enter that sends only by its modifier sends instead of picking.
-        if ((p.key === "Enter" || p.key === "Tab") && !p.shift && menu.highlighted) {
+        // A modified Tab is a shortcut, not a pick.
+        const tab = p.key === "Tab" && !modKey && !p.alt;
+        if ((p.key === "Enter" || tab) && !p.shift && menu.highlighted) {
           const send = p.key === "Enter" ? sendKeyMessage(p) : undefined;
           const foreground =
             send?._tag === "PressedSendKey" && !send.alternate && send.variant === undefined;

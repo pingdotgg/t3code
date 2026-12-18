@@ -184,6 +184,8 @@ export const Model = Schema.Struct({
   /** A shortcut recorded but not saved yet. */
   candidate: Schema.NullOr(SnapShotShortcut),
   recording: Schema.NullOr(RecorderTarget),
+  /** apps/web's recorder hint: why the last key press while recording was not a shortcut. */
+  recorderHint: Schema.NullOr(Schema.Literals(["needs-key", "needs-modifier"])),
   heldCodes: Schema.Array(Schema.String),
   /** The desktop's answer for `candidate`; `availability` is null while it checks. */
   check: Schema.NullOr(
@@ -252,6 +254,15 @@ export function wizardBusy(model: Model): boolean {
 }
 
 /** apps/web's SnapShotSettings `shortcutStatus`, shown under the recorder on the page and in setup. */
+/** What a recording shortcut tells the user: how to record, or why the last press didn't. */
+export function recordingStatusText(model: Pick<Model, "recorderHint">, m: M): string {
+  return model.recorderHint === "needs-key"
+    ? m(msg("Add a letter, number, or function key to your shortcut."))
+    : model.recorderHint === "needs-modifier"
+      ? m(msg("Try a shortcut such as Ctrl+Shift+2."))
+      : m(msg("Press your shortcut. Esc cancels."));
+}
+
 export function shortcutStatusText(
   model: Model,
   state: DesktopSnapShotState,
@@ -262,7 +273,7 @@ export function shortcutStatusText(
   const conflict = candidateConflict(model);
   const check = model.check;
   const display = changed ? model.candidate : (state.shortcut ?? model.savedShortcut);
-  if (model.recording === "settings") return m(msg("Press your shortcut. Esc cancels."));
+  if (model.recording === "settings") return recordingStatusText(model, m);
   if (conflict !== null)
     return m(msg`T3 Code already uses this for "${{ command: commandLabel(conflict, m) }}".`);
   if (check !== null && check.availability === null) return m(msg("Checking shortcut…"));

@@ -52,6 +52,10 @@ export const GitProgress = Schema.Struct({
   /** When the current phase or hook started. */
   startedAt: Schema.NullOr(Schema.Number),
   pull: Schema.Boolean,
+  /** A push can be stopped while it runs, as apps/web's Cancel. */
+  cancellable: Schema.Boolean,
+  /** The feature branch the run made so far, which a stopped run still follows. */
+  createdBranch: Schema.NullOr(Schema.String),
 });
 export type GitProgress = typeof GitProgress.Type;
 
@@ -142,7 +146,9 @@ export const gitProgressContent = <Msg>(h: Html.H<Msg>, m: M, progress: GitProgr
     .children(
       h.span.class("row-start-1 -mx-0.5 inline-flex shrink-0").children(Spinner(h, { resolve: m })),
       h.p.class("row-start-1 min-w-0 truncate text-left", LABEL).children(status),
+      // A stoppable run shows its Cancel button where the time would be.
       progress.startedAt !== null &&
+        !progress.cancellable &&
         GitActionElapsed(h, { key: "elapsed", props: { startedAt: progress.startedAt } }),
       detailLine(h, progress.pull ? null : progress.output),
     );
@@ -280,6 +286,7 @@ export function gitActionsControl<Msg>(
     readonly onQuick: (action: GitStackedAction | "pull" | "publish") => Msg;
     readonly onPick: (action: GitMenuAction) => Msg;
     readonly onPublish: () => Msg;
+    readonly onCancel: () => Msg;
   },
 ) {
   const { status, access } = options;
@@ -345,7 +352,17 @@ export function gitActionsControl<Msg>(
       .attr("role", "group")
       .attr("aria-label", label)
       .class(SPLIT, "bg-black/[0.035] dark:bg-white/[0.055]")
-      .children(primary);
+      .children(
+        primary,
+        options.progress?.cancellable === true &&
+          h.div.class("flex h-8 shrink-0 items-center self-start overflow-clip pe-2").children(
+            Button(h, {
+              size: "xs",
+              variant: "ghost-destructive",
+              onPress: options.onCancel(),
+            }).children(m(msg("Cancel"))),
+          ),
+      );
   }
   const chevronLabel = m(msg("Git action options"));
   const menuItems = [

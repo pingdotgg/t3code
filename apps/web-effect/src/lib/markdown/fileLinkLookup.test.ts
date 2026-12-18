@@ -98,3 +98,30 @@ it.effect("a link the agent's folders miss opens in a delegate's worktree, ./ pa
     assert.strictEqual(readDelegates, 0);
   }),
 );
+
+it.effect(
+  "a Windows link opens the one file it names whatever its case, as apps/web (#58787)",
+  () =>
+    Effect.gen(function* () {
+      const windowsFiles = {
+        searchEntries: () =>
+          Effect.succeed({
+            entries: [{ path: "src/components/button.tsx", kind: "file" as const, ignored: false }],
+            truncated: false,
+          }),
+        pathKinds: (paths: ReadonlyArray<string>) => Effect.succeed(paths.map(() => null)),
+      };
+      const input = { cwd: "C:\\chat", projectRoots: [], agentDirectories: [] };
+      assert.strictEqual(
+        yield* findChatFileLink(windowsFiles, { ...input, lookupPath: "components/Button.tsx" }),
+        "src/components/button.tsx",
+      );
+      assert.isNull(
+        yield* findChatFileLink(windowsFiles, {
+          ...input,
+          cwd: "/home/user/chat",
+          lookupPath: "components/Button.tsx",
+        }),
+      );
+    }),
+);

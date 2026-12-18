@@ -194,8 +194,8 @@ import {
 import { countDiffLines } from "../../lib/diffStats.ts";
 import { WorkflowOpening } from "./workflowOpening.ts";
 import {
+  countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
-  isLiveSubagentTurnItem,
   workflowOpeningParentThreadId,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 
@@ -2521,12 +2521,20 @@ const INLINE_AGENT_LIMIT = 3;
 function agentsOf(entries: ReadonlyArray<Entry>): { agents?: number } {
   let launched = false;
   let running = 0;
+  // Follow-ups queued to one linked-environment thread are separate items but one agent.
+  const remoteThreads = new Set<string>();
   for (const entry of entries) {
     if (entry.kind !== "card" || entry.row._tag !== "Subagent") continue;
     launched = true;
-    running += entry.row.members.filter((member) =>
-      isOrchestrationV2WorkActive(member.status),
-    ).length;
+    for (const member of entry.row.members) {
+      if (!isOrchestrationV2WorkActive(member.status)) continue;
+      if (member.remote !== null) {
+        const key = `${member.remote.environmentId}:${member.remote.threadId}`;
+        if (remoteThreads.has(key)) continue;
+        remoteThreads.add(key);
+      }
+      running += 1;
+    }
   }
   return launched ? { agents: running } : {};
 }
@@ -3985,7 +3993,7 @@ function runningSubagentsAtRunTail(
         : [],
     ),
   );
-  let running = 0;
+  const tail: Array<OrchestrationV2TurnItem> = [];
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]!.item;
     if (item.type === "assistant_message" && !item.streaming && item.runId === runId) continue;
@@ -4001,9 +4009,9 @@ function runningSubagentsAtRunTail(
       }
     }
     if (item.type !== "subagent" || item.runId !== runId) break;
-    if (isLiveSubagentTurnItem(item)) running += 1;
+    tail.push(item);
   }
-  return running;
+  return countLiveSubagentTurnItems(tail);
 }
 
 /** apps/web's threadHasStarted: the thread ran, holds items, or has a runtime. */

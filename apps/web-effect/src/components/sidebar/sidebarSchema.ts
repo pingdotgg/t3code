@@ -227,7 +227,10 @@ export const SidebarModel = Schema.Struct({
   leasedRows: Schema.Array(Schema.String),
   /** The search result a file drag is over, by `threadKey`. */
   searchFileDrop: Schema.NullOr(Schema.String),
-  searchHistoryOpen: Schema.Boolean,
+  /** The search field has focus: with no query, it lists the recent searches in place of threads. */
+  searchFocused: Schema.Boolean,
+  /** The recent search Enter fills the field with, by its query. */
+  recentHighlight: Schema.NullOr(Schema.String),
   /** The links this device hides from the footer, from its device preferences. */
   hiddenNavigationEntries: HiddenNavigationEntries,
   settledVisibleCount: Schema.Number,
@@ -448,10 +451,11 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   LeftSearchResultFileDrop: { thread: ScopedThreadRef },
   /** The settle window passed while a machine was still answering `query`. */
   SettledMessageOrder: { query: Schema.String },
-  OpenedSearchHistory: {},
-  ClosedSearchHistory: {},
-  /** A recent search, by its `search:<index>` value, or `clear` to forget them all. */
-  PickedSearchHistory: { value: Schema.String },
+  FocusedSearch: {},
+  BlurredSearch: {},
+  PickedRecentSearch: { query: Schema.String },
+  HighlightedRecentSearch: { query: Schema.String },
+  PressedClearSearchHistory: {},
   ToggledSnoozed: {},
   UpdatedGroupName: { value: Schema.String },
   /** Edit group's inline picker: its icon, or null while the draft is not a valid one. */

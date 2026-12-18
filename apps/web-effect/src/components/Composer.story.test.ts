@@ -2662,6 +2662,56 @@ describe("pasting copied context", () => {
     });
   });
 
+  it("a chosen file with a held file's name, type and size is kept when its bytes differ, as apps/web (#58010)", () => {
+    const heldFile = {
+      type: "file" as const,
+      id: ChatAttachmentId.make("att-notes"),
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+    };
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {})
+      .given((model) => ({
+        ...model,
+        attachments: [heldFile],
+        imageKeys: { "att-notes": "notes-bytes" },
+      }))
+      .loaded("catalog", MEMORY_COMPOSER_CATALOG);
+    const settle = () => {
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+    };
+    settle();
+    s.keepPending("settings").keepPending("notices");
+    const notes = (text: string) => new File([text], "notes.txt", { type: "text/plain" });
+    s.send(ComposerMessage.ChoseFiles({ files: [notes("hello"), notes("world")] }));
+    settle();
+    const [same, edit] = s.current.model.pending;
+    assert.isDefined(same);
+    assert.isDefined(edit);
+    for (const [entry, id, dedupKey] of [
+      [same, "att-same", "notes-bytes"],
+      [edit, "att-edit", "edited-bytes"],
+    ] as const) {
+      s.send(
+        ComposerMessage.SucceededUploadFile({
+          attachment: { ...heldFile, id: ChatAttachmentId.make(id) },
+          previewUrl: null,
+          pendingId: entry.id,
+          dedupKey,
+        }),
+      );
+      settle();
+    }
+    assert.deepStrictEqual(
+      s.current.model.attachments.map((attachment) => attachment.id),
+      ["att-notes", "att-edit"],
+    );
+  });
+
   it("a re-pasted file with the held file's bytes points its chip at the held one, as apps/web (#52922)", () => {
     const heldFile = {
       type: "file" as const,

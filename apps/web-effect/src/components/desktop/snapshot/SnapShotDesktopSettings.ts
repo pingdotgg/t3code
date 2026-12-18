@@ -541,6 +541,7 @@ export const SnapShotDesktopSettings = Html.component({
       refreshError: null,
       candidate: null,
       recording: null,
+      recorderHint: null,
       heldCodes: [],
       check: null,
       config: CLOSED_CONFIG,
@@ -662,16 +663,20 @@ export const SnapShotDesktopSettings = Html.component({
         );
       },
       FailedRefresh: ($, { message }) => $.evolve({ refreshError: message }),
+      // A second press on the recorder stops it, as Escape does.
       PressedRecord: ($, { target }) =>
-        $.model.busy || $.model.recording !== null
+        $.model.busy
           ? $.model
-          : $.evolve({
-              recording: target,
-              heldCodes: [],
-              ...(target === "settings"
-                ? { check: null }
-                : { config: { ...$.model.config, error: null } }),
-            }),
+          : $.model.recording !== null
+            ? $.evolve({ recording: null, heldCodes: [] })
+            : $.evolve({
+                recording: target,
+                recorderHint: null,
+                heldCodes: [],
+                ...(target === "settings"
+                  ? { check: null }
+                  : { config: { ...$.model.config, error: null } }),
+              }),
       FailedRecording: ($, { message }) => {
         const target = $.model.recording;
         const stopped = $.evolve({ recording: null, heldCodes: [] });
@@ -688,7 +693,6 @@ export const SnapShotDesktopSettings = Html.component({
       PressedRecorderKey: ($, press) => {
         const target = $.model.recording;
         if (target === null || press.key === "Tab" || press.repeat) return $.model;
-        const m = messagesFor($.reads.i18n.locale);
         const allowPairs = target === "settings" && $.model.state?.mode !== "portal";
         const step = recorderStep(press, $.model.heldCodes, allowPairs, currentPlatform());
         switch (step._tag) {
@@ -698,16 +702,10 @@ export const SnapShotDesktopSettings = Html.component({
             return $.evolve({ recording: null, heldCodes: [] });
           case "Hold":
             return $.evolve({ heldCodes: step.held });
-          case "NeedsKey": {
-            const message = m(msg("Add a letter, number, or function key to your shortcut."));
-            if (target === "config") {
-              return $.evolve({ config: { ...$.model.config, error: { message, detail: null } } });
-            }
-            const shortcut = $.model.candidate ?? $.model.savedShortcut;
-            return shortcut === null
-              ? $.model
-              : $.evolve({ check: { shortcut, availability: { available: false, message } } });
-          }
+          case "NeedsKey":
+            return $.evolve({ recorderHint: "needs-key" });
+          case "NeedsModifier":
+            return $.evolve({ recorderHint: "needs-modifier" });
           case "Record": {
             const stopped = $.evolve({ recording: null, heldCodes: [] });
             const shortcut = step.shortcut;
@@ -1028,6 +1026,12 @@ export const SnapShotDesktopSettings = Html.component({
 
       const shortcutRow = (current: DesktopSnapShotState) => {
         const managed = managedShortcut(current);
+        const shortcutStatus = shortcutStatusText(
+          model,
+          current,
+          snapShotShortcutStatus(current, m),
+          m,
+        );
         const changed = shortcutChanged(model);
         return Settings.Row(h, {
           id: "snap-shot-shortcut",
@@ -1036,10 +1040,13 @@ export const SnapShotDesktopSettings = Html.component({
             current.linuxBackend === "picker"
               ? m(msg("Choose a window to capture from any app."))
               : m(msg("Capture the window you're using without switching apps.")),
+          // A live region from the start, so the recorder's hints are heard.
           status: managed
             ? undefined
-            : (shortcutStatusText(model, current, snapShotShortcutStatus(current, m), m) ??
-              undefined),
+            : h.span
+                .attr("role", "status")
+                .class(shortcutStatus === null ? "sr-only" : "")
+                .children(shortcutStatus),
           control: managed
             ? Button(h, {
                 size: "xs",

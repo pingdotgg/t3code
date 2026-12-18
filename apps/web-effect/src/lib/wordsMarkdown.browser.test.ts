@@ -401,6 +401,18 @@ it.live("gives each block its own words' direction and isolates inline code, as 
   }),
 );
 
+it.live("detects a compact raw HTML definition list's direction, as apps/web (#58494)", () =>
+  Effect.gen(function* () {
+    const container = yield* mount(
+      "<dl><dt>Name</dt><dt>الاسم</dt><dt>العمر</dt><dd>ID</dd><dd>السن</dd><dd>المدينة</dd></dl>",
+    );
+    yield* Effect.promise(() =>
+      expectElement.poll(() => container.querySelector("dl") !== null).toBe(true),
+    );
+    expect(container.querySelector("dl")?.getAttribute("dir")).toBe("rtl");
+  }),
+);
+
 it.live("keeps prose direction separate from inline math, as apps/web", () =>
   Effect.gen(function* () {
     const dirOf = (markdown: string) =>

@@ -23,6 +23,7 @@ const layoutOf = (sheet: number): SheetLayout => ({
   },
   used: undefined,
   merges: [],
+  hyperlinks: [],
   hidden: { rows: [], columns: [] },
   chartWidth: 0,
   chartHeight: 0,

@@ -427,10 +427,13 @@ class FollowBranch extends Command.Service<FollowBranch>()("t3/thread/FollowBran
   );
 }
 
-class RefreshVcsStatus extends Command.Service<RefreshVcsStatus>()("t3/thread/RefreshVcsStatus", {
-  args: { cwd: Schema.String },
-  success: Component.Noop,
-}) {
+export class RefreshVcsStatus extends Command.Service<RefreshVcsStatus>()(
+  "t3/thread/RefreshVcsStatus",
+  {
+    args: { cwd: Schema.String },
+    success: Component.Noop,
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
@@ -1162,6 +1165,25 @@ export const ThreadDetailsCard = Html.component({
       },
       ExpiredGitSuccess: ($, { id }) =>
         id === $.model.gitSuccessId ? $.evolve({ gitSuccess: null }) : $,
+      // apps/web: a stopped push keeps what it did, and the thread follows a branch it made.
+      PressedCancelGitAction: ($) => {
+        const progress = $.model.gitProgress;
+        if (progress === null || !progress.cancellable) return $;
+        const threadId = $.props.threadId;
+        const branch = progress.createdBranch;
+        const follow =
+          branch !== null &&
+          threadId !== null &&
+          branch !== $.props.branch &&
+          accessOf($.queries.access).orchestrationOperate
+            ? [FollowBranch.make({ threadId, branch })]
+            : [];
+        return $.evolve({ gitProgress: null, commitInFlight: null }).run(
+          Command.interrupt(RunGitAction),
+          RefreshVcsStatus.make({ cwd: $.props.cwd }),
+          ...follow,
+        );
+      },
       PressedChanges: ($) => $.emit(ThreadDetailsCardEvents.RequestedOpenChanges()),
       ToggledPullRequests: ($) =>
         $.run(
@@ -1480,6 +1502,7 @@ export const ThreadDetailsCard = Html.component({
                   onQuick: (action) => ThreadDetailsCardMessage.PressedQuickAction({ action }),
                   onPick: (action) => ThreadDetailsCardMessage.PickedGitAction({ action }),
                   onPublish: () => ThreadDetailsCardMessage.PressedPublishRepository(),
+                  onCancel: () => ThreadDetailsCardMessage.PressedCancelGitAction(),
                 })),
           isRepo &&
             visible.changes &&

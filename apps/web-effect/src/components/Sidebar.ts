@@ -29,7 +29,7 @@ import {
   CircleDot,
   Folder,
   GitPullRequestArrow,
-  History,
+  ArrowUpLeft,
   Search,
   Settings,
   SquarePen,
@@ -65,7 +65,6 @@ import {
   Button,
   ListRow,
   LucideIcon,
-  Menu,
   PlainButton,
   Popover,
   Spinner,
@@ -219,7 +218,9 @@ import {
   searchHighlightIndex,
   settledMessageOrder,
   clearSearch,
-  pickedSearchHistory,
+  clearedSearchHistory,
+  pickedRecentSearch,
+  showsRecentSearches,
   advanceFromThread,
   pressedShortcut,
   pressedTreeKey,
@@ -945,53 +946,7 @@ const endedCollapsePreview = SidebarDef.update(($) =>
 const nav = (target: Parameters<typeof SidebarEvents.RequestedNavigate>[0]["target"]) =>
   SidebarEvents.RequestedNavigate({ target });
 
-/** apps/web's Recent searches menu, shown once a search has been remembered. */
-const SearchHistoryMenu = (
-  h: Html.H<SidebarMessage>,
-  m: M,
-  queries: ReadonlyArray<string>,
-  open: boolean,
-) => {
-  if (queries.length === 0) return null;
-  const clearLabel = m(msg("Clear search history"));
-  return Menu.Root(h, {
-    key: "search-history",
-    props: {
-      open,
-      items: [
-        ...queries.map((query, index) => ({ value: `search:${index}`, label: query })),
-        { value: "clear", label: clearLabel },
-      ],
-      side: "bottom",
-      align: "end",
-    },
-    onEmit: Menu.events(h, {
-      onOpen: () => SidebarMessage.OpenedSearchHistory(),
-      onClose: () => SidebarMessage.ClosedSearchHistory(),
-      onPick: (value) => SidebarMessage.PickedSearchHistory({ value }),
-    }),
-    view: (menu) =>
-      h.div.class("contents").children(
-        Button(h, {
-          variant: "ghost-muted",
-          size: "icon-micro",
-          element: menu.trigger({ element: h.button }),
-        })
-          .attr("aria-label", m(msg("Recent searches")))
-          .class("shrink-0")
-          .children(LucideIcon(h, History, { size: 12 })),
-        Menu.Popup(h, menu).children(
-          ...queries.map((query, index) =>
-            Menu.Item(h, menu, { value: `search:${index}` })
-              .key(query)
-              .children(h.span.attr("dir", textDirection(query)).children(query)),
-          ),
-          Menu.Separator(h, menu),
-          Menu.Item(h, menu, { value: "clear" }).key("clear").children(clearLabel),
-        ),
-      ),
-  });
-};
+const recentSearchId = (index: number) => `sidebar-recent-search-${index}`;
 
 // apps/web's chip in the empty list, lighter than an outline button.
 const EMPTY_LIST_CHIP =
@@ -1007,7 +962,8 @@ export const SidebarNoDeps = SidebarDef.make({
       messageOrder: null,
       searchFileDrop: null,
       leasedRows: [],
-      searchHistoryOpen: false,
+      searchFocused: false,
+      recentHighlight: null,
       hiddenNavigationEntries: [],
       settledVisibleCount: SETTLED_INITIAL_COUNT,
       projectFilterOpen: false,
@@ -1071,9 +1027,12 @@ export const SidebarNoDeps = SidebarDef.make({
     PressedSearchKey: ($, { key }) => $.combine(pressedSearchKey(key)),
     AnsweredMessageSearch: ($) => $.combine(answeredMessageSearch),
     SettledMessageOrder: ($, { query }) => $.combine(settledMessageOrder(query)),
-    OpenedSearchHistory: ($) => $.evolve({ searchHistoryOpen: true }),
-    ClosedSearchHistory: ($) => $.evolve({ searchHistoryOpen: false }),
-    PickedSearchHistory: ($, { value }) => $.combine(pickedSearchHistory(value)),
+    FocusedSearch: ($) => $.evolve({ searchFocused: true }),
+    BlurredSearch: ($) => $.evolve({ searchFocused: false, recentHighlight: null }),
+    PickedRecentSearch: ($, { query }) => $.combine(pickedRecentSearch(query)),
+    HighlightedRecentSearch: ($, { query }) =>
+      $.evolve({ recentHighlight: query, searchKeyboardHighlight: false }),
+    PressedClearSearchHistory: ($) => $.combine(clearedSearchHistory),
     ToggledSnoozed: ($) => $.combine(toggledShelf("snoozed")),
     UpdatedGroupName: ($, { value }) =>
       $.evolve({
@@ -2024,205 +1983,294 @@ export const SidebarNoDeps = SidebarDef.make({
         ...(match === undefined ? {} : { match: { ...match, query: model.search.trim() } }),
       });
     };
-    const listChildren = derived.searching
+    const recentQueries = searchQueriesOf(h.reads.searchHistory);
+    const recent = showsRecentSearches(model, recentQueries);
+    const recentAt =
+      model.recentHighlight === null ? -1 : recentQueries.indexOf(model.recentHighlight);
+    const listChildren = recent
       ? [
-          derived.searchResults.length + derived.messageResults.length === 0
-            ? h.li
-                .key("search-empty")
-                .attr("role", "status")
-                .class("list-none px-2 py-6 text-center text-xs text-sidebar-muted-foreground")
-                .children(
-                  messageSearchWaiting(messageSearchOf(h.queries))
-                    ? m(msg("Searching thread messages…"))
-                    : messageSearchFailed(messageSearchOf(h.queries))
-                      ? m(msg("Couldn't search thread messages"))
-                      : m(msg("No threads found")),
-                )
-            : null,
-          ...derived.searchResults.map((thread) => searchRow(thread)),
-          derived.messageResults.length > 0
-            ? h.li
-                .key("in-messages")
-                .class(
-                  "list-none px-2.5 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-sidebar-muted-foreground/80",
-                )
-                .children(m(msg("In messages")))
-            : null,
-          ...derived.messageResults.map(({ thread, snippet, source }) =>
-            searchRow(thread, { snippet, source }),
+          ...recentQueries.map((query, index) =>
+            h.li
+              .key(`recent:${query}`)
+              .attr("role", "presentation")
+              .class("group/recent-search list-none")
+              .children(
+                h.button
+                  .attr("type", "button")
+                  .attr("role", "option")
+                  .attr("tabindex", "-1")
+                  .attr("id", recentSearchId(index))
+                  .attr("aria-selected", recentAt === index ? "true" : "false")
+                  .attr("data-active", recentAt === index ? "true" : undefined)
+                  .class(
+                    "flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm text-sidebar-foreground hover:bg-sidebar-row-hover data-[active=true]:bg-sidebar-row-hover",
+                    recentAt === index && model.searchKeyboardHighlight
+                      ? "ring-1 ring-inset ring-ring/70"
+                      : "",
+                  )
+                  // Keeps focus in the search field, so the list stays open.
+                  .on("pointerdown", () => undefined, { preventDefault: "always" })
+                  .on("pointermove", () =>
+                    recentAt === index
+                      ? undefined
+                      : SidebarMessage.HighlightedRecentSearch({ query }),
+                  )
+                  .on("click", () => SidebarMessage.PickedRecentSearch({ query }))
+                  .children(
+                    h.span
+                      .class("min-w-0 flex-1 truncate")
+                      .attr("dir", textDirection(query) ?? "auto")
+                      .children(query),
+                    h.span
+                      .attr("aria-hidden", "true")
+                      .class(
+                        "inline-flex shrink-0 rtl:-scale-x-100",
+                        recentAt === index
+                          ? ""
+                          : "opacity-60 group-hover/recent-search:opacity-100",
+                      )
+                      .children(LucideIcon(h, ArrowUpLeft, { size: 14 })),
+                  ),
+              ),
           ),
-          // Titles still match locally; only the server's message search is missing.
-          messageSearchFailed(messageSearchOf(h.queries)) &&
-          derived.searchResults.length + derived.messageResults.length > 0
-            ? h.li
-                .key("search-failed")
-                .attr("role", "status")
-                .class("list-none px-2.5 pt-3 text-xs text-sidebar-muted-foreground")
-                .children(m(msg("Couldn't search thread messages")))
-            : null,
-        ]
-      : [
-          ...DraftBlock(h, listedDrafts(model, unsentDraftProjectKey), derived.projectByKey, m, {
-            layout: rowLayoutOf(model.settings.rowLayout),
-            activeKey: h.props.activeDraftKey ?? null,
-            fileDragOver: model.draftFileDrop ?? null,
-          }),
-          derived.folders === null &&
-          nothingActive &&
-          !model.drafts.some(
-            (draft) => draft.key.startsWith("new:") || draft.key.startsWith("draft:"),
-          ) &&
-          (derived.settledCount === 0 || scoped.length > 0)
-            ? h.li
-                .key("empty")
-                .class(
-                  "flex list-none flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60",
-                )
+          h.li
+            .key("clear-search-history")
+            .attr("role", "presentation")
+            .class("mt-2 list-none pl-0.5")
+            .children(
+              Button(h, {
+                size: "xs",
+                variant: "ghost-muted",
+                onPress: SidebarMessage.PressedClearSearchHistory(),
+              })
+                .on("pointerdown", () => undefined, { preventDefault: "always" })
                 .children(
-                  h.props.projects.length === 0
-                    ? [
-                        h.span.key("t").children(m(msg("No projects yet"))),
-                        PlainButton(h, { onPress: SidebarMessage.PressedAddProject() })
-                          .key("b")
-                          .class(EMPTY_LIST_CHIP)
-                          .children(Icons.plus(h, 12).class("-mx-0.5"), m(msg("Add project"))),
-                      ]
-                    : scoped.length > 0
+                  h.span
+                    .class("text-xs font-normal opacity-75")
+                    .children(m(msg("Clear search history"))),
+                ),
+            ),
+        ]
+      : derived.searching
+        ? [
+            derived.searchResults.length + derived.messageResults.length === 0
+              ? h.li
+                  .key("search-empty")
+                  .attr("role", "status")
+                  .class("list-none px-2 py-6 text-center text-xs text-sidebar-muted-foreground")
+                  .children(
+                    messageSearchWaiting(messageSearchOf(h.queries))
+                      ? m(msg("Searching thread messages…"))
+                      : messageSearchFailed(messageSearchOf(h.queries))
+                        ? m(msg("Couldn't search thread messages"))
+                        : m(msg("No threads found")),
+                  )
+              : null,
+            ...derived.searchResults.map((thread) => searchRow(thread)),
+            derived.messageResults.length > 0
+              ? h.li
+                  .key("in-messages")
+                  .class(
+                    "list-none px-2.5 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-sidebar-muted-foreground/80",
+                  )
+                  .children(m(msg("In messages")))
+              : null,
+            ...derived.messageResults.map(({ thread, snippet, source }) =>
+              searchRow(thread, { snippet, source }),
+            ),
+            // Titles still match locally; only the server's message search is missing.
+            messageSearchFailed(messageSearchOf(h.queries)) &&
+            derived.searchResults.length + derived.messageResults.length > 0
+              ? h.li
+                  .key("search-failed")
+                  .attr("role", "status")
+                  .class("list-none px-2.5 pt-3 text-xs text-sidebar-muted-foreground")
+                  .children(m(msg("Couldn't search thread messages")))
+              : null,
+          ]
+        : [
+            ...DraftBlock(h, listedDrafts(model, unsentDraftProjectKey), derived.projectByKey, m, {
+              layout: rowLayoutOf(model.settings.rowLayout),
+              activeKey: h.props.activeDraftKey ?? null,
+              fileDragOver: model.draftFileDrop ?? null,
+            }),
+            derived.folders === null &&
+            nothingActive &&
+            !model.drafts.some(
+              (draft) => draft.key.startsWith("new:") || draft.key.startsWith("draft:"),
+            ) &&
+            (derived.settledCount === 0 || scoped.length > 0)
+              ? h.li
+                  .key("empty")
+                  .class(
+                    "flex list-none flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60",
+                  )
+                  .children(
+                    h.props.projects.length === 0
                       ? [
-                          h.span
-                            .key("t")
-                            .children(
-                              derived.settledCount > 0
-                                ? scoped.length > 1
-                                  ? m(msg("No active threads in these projects"))
-                                  : m(msg`No active threads in ${{ project: scoped[0]!.title }}`)
-                                : scoped.length > 1
-                                  ? m(msg("No threads in these projects yet"))
-                                  : m(msg`No threads in ${{ project: scoped[0]!.title }} yet`),
-                            ),
-                          PlainButton(h, {
-                            onPress: SidebarMessage.SelectedProjectFilter({ project: null }),
-                          })
+                          h.span.key("t").children(m(msg("No projects yet"))),
+                          PlainButton(h, { onPress: SidebarMessage.PressedAddProject() })
                             .key("b")
                             .class(EMPTY_LIST_CHIP)
-                            .children(m(msg("Show all projects"))),
+                            .children(Icons.plus(h, 12).class("-mx-0.5"), m(msg("Add project"))),
                         ]
-                      : [h.span.key("t").children(m(msg("No threads yet")))],
+                      : scoped.length > 0
+                        ? [
+                            h.span
+                              .key("t")
+                              .children(
+                                derived.settledCount > 0
+                                  ? scoped.length > 1
+                                    ? m(msg("No active threads in these projects"))
+                                    : m(msg`No active threads in ${{ project: scoped[0]!.title }}`)
+                                  : scoped.length > 1
+                                    ? m(msg("No threads in these projects yet"))
+                                    : m(msg`No threads in ${{ project: scoped[0]!.title }} yet`),
+                              ),
+                            PlainButton(h, {
+                              onPress: SidebarMessage.SelectedProjectFilter({ project: null }),
+                            })
+                              .key("b")
+                              .class(EMPTY_LIST_CHIP)
+                              .children(m(msg("Show all projects"))),
+                          ]
+                        : [h.span.key("t").children(m(msg("No threads yet")))],
+                  )
+              : null,
+            partition.pinned.length > 0
+              ? DragBoundary(h, rows, "pinned", m(msg({ context: "sidebar section" })`Pinned`))
+              : null,
+            ...derived.entries.pinned.map((entry) =>
+              entry._tag === "heading"
+                ? GroupHeading(h, rows, entry)
+                : entry.outline === null
+                  ? ThreadCard(h, rows, entry.thread, jumpOf(entry.thread.ref))
+                  : SlimRow(
+                      h,
+                      rows,
+                      entry.thread,
+                      "pinned",
+                      jumpOf(entry.thread.ref),
+                      entry.outline,
+                    ),
+            ),
+            partition.pinned.length > 0 || model.dragging !== null
+              ? DragBoundary(h, rows, "active", m(msg({ context: "sidebar section" })`Active`))
+              : null,
+            ...(derived.folders === null
+              ? derived.entries.active.map((entry) =>
+                  entry._tag === "heading"
+                    ? GroupHeading(h, rows, entry)
+                    : entry.outline === null
+                      ? ThreadCard(h, rows, entry.thread, jumpOf(entry.thread.ref))
+                      : SlimRow(
+                          h,
+                          rows,
+                          entry.thread,
+                          "active",
+                          jumpOf(entry.thread.ref),
+                          entry.outline,
+                        ),
                 )
-            : null,
-          partition.pinned.length > 0
-            ? DragBoundary(h, rows, "pinned", m(msg({ context: "sidebar section" })`Pinned`))
-            : null,
-          ...derived.entries.pinned.map((entry) =>
-            entry._tag === "heading"
-              ? GroupHeading(h, rows, entry)
-              : entry.outline === null
-                ? ThreadCard(h, rows, entry.thread, jumpOf(entry.thread.ref))
-                : SlimRow(h, rows, entry.thread, "pinned", jumpOf(entry.thread.ref), entry.outline),
-          ),
-          partition.pinned.length > 0 || model.dragging !== null
-            ? DragBoundary(h, rows, "active", m(msg({ context: "sidebar section" })`Active`))
-            : null,
-          ...(derived.folders === null
-            ? derived.entries.active.map((entry) =>
-                entry._tag === "heading"
-                  ? GroupHeading(h, rows, entry)
-                  : entry.outline === null
-                    ? ThreadCard(h, rows, entry.thread, jumpOf(entry.thread.ref))
-                    : SlimRow(
-                        h,
-                        rows,
-                        entry.thread,
-                        "active",
-                        jumpOf(entry.thread.ref),
-                        entry.outline,
-                      ),
-              )
-            : derived.folders.flatMap((folder) => [
-                FolderHeader(h, m, folder, {
-                  movable: folderMoveProject(model, derived, folder.project) !== null,
-                  moveOver: model.threadMoveOver === projectKey(folder.project.ref),
-                  draggable: model.settings.projectSortOrder === "manual",
-                  projectDrop:
-                    projectDropTarget(model, derived.folders, folder.project.ref) !== null,
-                }),
-                ...folder.shown.map((thread) =>
-                  SlimRow(h, rows, thread, "active", jumpOf(thread.ref)),
-                ),
-                FolderShowMore(h, m, folder),
-              ])),
-          partition.working.length > 0
-            ? SectionHeader(h, rows, {
-                section: "working",
-                label: m(msg({ context: "sidebar section" })`Working`),
-                count: partition.working.length,
-                expanded: h.reads.workingExpanded,
-                onToggle: SidebarMessage.ToggledWorking(),
-                pinToBottom: true,
-              })
-            : null,
-          ...derived.shownWorking.map((thread) =>
-            SlimRow(h, rows, thread, "working", jumpOf(thread.ref)),
-          ),
-          partition.snoozed.length > 0
-            ? SectionHeader(h, rows, {
-                section: "snoozed",
-                label: m(msg({ context: "sidebar section" })`Snoozed`),
-                count: partition.snoozed.length,
-                expanded: h.reads.snoozedExpanded,
-                onToggle: SidebarMessage.ToggledSnoozed(),
-                pinToBottom: partition.working.length === 0,
-              })
-            : null,
-          ...derived.entries.snoozed.map((entry) =>
-            entry._tag === "heading"
-              ? GroupHeading(h, rows, entry)
-              : SlimRow(h, rows, entry.thread, "snoozed", jumpOf(entry.thread.ref), entry.outline),
-          ),
-          // apps/web lists no sections at all while there is no thread to put in one.
-          derived.folders === null && nothingActive && derived.settledCount === 0
-            ? null
-            : SectionHeader(h, rows, {
-                section: "settled",
-                label: m(msg({ context: "sidebar section" })`Settled`),
-                count: derived.settledCount,
-                expanded: h.reads.settledExpanded,
-                onToggle: SidebarMessage.ToggledSettled(),
-                pinToBottom: partition.working.length === 0 && partition.snoozed.length === 0,
-              }),
-          ...derived.entries.settled.map((entry) =>
-            entry._tag === "heading"
-              ? GroupHeading(h, rows, entry)
-              : SlimRow(h, rows, entry.thread, "settled", jumpOf(entry.thread.ref), entry.outline),
-          ),
-          h.reads.settledExpanded && (derived.hiddenSettledCount > 0 || derived.olderFailed)
-            ? h.li
-                .key("settled-more")
-                .class("list-none")
-                .children(
-                  ListRow(h, {
-                    tone: "sidebar",
-                    disabled: derived.olderLoading,
-                    onPress: SidebarMessage.PressedShowMoreSettled(),
-                    decorate: (press) =>
-                      press
-                        .ref(TreeButtonRef.at("settled:more"))
-                        .attr("data-sidebar-row", "settled:more")
-                        .on("keydown", treeKeyOf("settled:more"), { preventDefault: true }),
-                    icon: derived.olderLoading
-                      ? Spinner(h, { size: 14 })
-                      : Icons.chevronDown(h, 14),
-                    title: derived.olderLoading
-                      ? m(msg("Loading"))
-                      : derived.olderFailed
-                        ? m(msg("Could not load older threads. Retry"))
-                        : m(
-                            msg`${plural({ count: Math.min(derived.hiddenSettledCount, 25) }, { one: part`Show ${{ count: Math.min(derived.hiddenSettledCount, 25) }} more`, other: part`Show ${{ count: Math.min(derived.hiddenSettledCount, 25) }} more` })}`,
-                          ),
+              : derived.folders.flatMap((folder) => [
+                  FolderHeader(h, m, folder, {
+                    movable: folderMoveProject(model, derived, folder.project) !== null,
+                    moveOver: model.threadMoveOver === projectKey(folder.project.ref),
+                    draggable: model.settings.projectSortOrder === "manual",
+                    projectDrop:
+                      projectDropTarget(model, derived.folders, folder.project.ref) !== null,
                   }),
-                )
-            : null,
-        ];
+                  ...folder.shown.map((thread) =>
+                    SlimRow(h, rows, thread, "active", jumpOf(thread.ref)),
+                  ),
+                  FolderShowMore(h, m, folder),
+                ])),
+            partition.working.length > 0
+              ? SectionHeader(h, rows, {
+                  section: "working",
+                  label: m(msg({ context: "sidebar section" })`Working`),
+                  count: partition.working.length,
+                  expanded: h.reads.workingExpanded,
+                  onToggle: SidebarMessage.ToggledWorking(),
+                  pinToBottom: true,
+                })
+              : null,
+            ...derived.shownWorking.map((thread) =>
+              SlimRow(h, rows, thread, "working", jumpOf(thread.ref)),
+            ),
+            partition.snoozed.length > 0
+              ? SectionHeader(h, rows, {
+                  section: "snoozed",
+                  label: m(msg({ context: "sidebar section" })`Snoozed`),
+                  count: partition.snoozed.length,
+                  expanded: h.reads.snoozedExpanded,
+                  onToggle: SidebarMessage.ToggledSnoozed(),
+                  pinToBottom: partition.working.length === 0,
+                })
+              : null,
+            ...derived.entries.snoozed.map((entry) =>
+              entry._tag === "heading"
+                ? GroupHeading(h, rows, entry)
+                : SlimRow(
+                    h,
+                    rows,
+                    entry.thread,
+                    "snoozed",
+                    jumpOf(entry.thread.ref),
+                    entry.outline,
+                  ),
+            ),
+            // apps/web lists no sections at all while there is no thread to put in one.
+            derived.folders === null && nothingActive && derived.settledCount === 0
+              ? null
+              : SectionHeader(h, rows, {
+                  section: "settled",
+                  label: m(msg({ context: "sidebar section" })`Settled`),
+                  count: derived.settledCount,
+                  expanded: h.reads.settledExpanded,
+                  onToggle: SidebarMessage.ToggledSettled(),
+                  pinToBottom: partition.working.length === 0 && partition.snoozed.length === 0,
+                }),
+            ...derived.entries.settled.map((entry) =>
+              entry._tag === "heading"
+                ? GroupHeading(h, rows, entry)
+                : SlimRow(
+                    h,
+                    rows,
+                    entry.thread,
+                    "settled",
+                    jumpOf(entry.thread.ref),
+                    entry.outline,
+                  ),
+            ),
+            h.reads.settledExpanded && (derived.hiddenSettledCount > 0 || derived.olderFailed)
+              ? h.li
+                  .key("settled-more")
+                  .class("list-none")
+                  .children(
+                    ListRow(h, {
+                      tone: "sidebar",
+                      disabled: derived.olderLoading,
+                      onPress: SidebarMessage.PressedShowMoreSettled(),
+                      decorate: (press) =>
+                        press
+                          .ref(TreeButtonRef.at("settled:more"))
+                          .attr("data-sidebar-row", "settled:more")
+                          .on("keydown", treeKeyOf("settled:more"), { preventDefault: true }),
+                      icon: derived.olderLoading
+                        ? Spinner(h, { size: 14 })
+                        : Icons.chevronDown(h, 14),
+                      title: derived.olderLoading
+                        ? m(msg("Loading"))
+                        : derived.olderFailed
+                          ? m(msg("Could not load older threads. Retry"))
+                          : m(
+                              msg`${plural({ count: Math.min(derived.hiddenSettledCount, 25) }, { one: part`Show ${{ count: Math.min(derived.hiddenSettledCount, 25) }} more`, other: part`Show ${{ count: Math.min(derived.hiddenSettledCount, 25) }} more` })}`,
+                            ),
+                    }),
+                  )
+              : null,
+          ];
 
     return (
       h.aside
@@ -2365,17 +2413,25 @@ export const SidebarNoDeps = SidebarDef.make({
                     .attr("aria-label", m(msg("Search threads")))
                     .attr("role", "combobox")
                     .attr("aria-autocomplete", "list")
-                    .attr("aria-expanded", derived.searching ? "true" : "false")
+                    .attr("aria-expanded", derived.searching || recent ? "true" : "false")
                     .attr("aria-controls", "sidebar-thread-list")
                     .attr(
                       "aria-activedescendant",
-                      highlighted === undefined ? undefined : threadPreviewTriggerId(highlighted),
+                      recent
+                        ? recentAt < 0
+                          ? undefined
+                          : recentSearchId(recentAt)
+                        : highlighted === undefined
+                          ? undefined
+                          : threadPreviewTriggerId(highlighted),
                     )
                     .class(
                       "h-auto min-w-0 flex-1 bg-transparent p-0 text-sm font-medium leading-normal text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground [&::-webkit-search-cancel-button]:hidden",
                     )
                     .value(model.search)
                     .on("input", ({ value }) => SidebarMessage.UpdatedSearch({ value }))
+                    .on("focus", () => SidebarMessage.FocusedSearch())
+                    .on("blur", () => SidebarMessage.BlurredSearch())
                     .on(
                       "keydown",
                       ({ key, composing }) =>
@@ -2388,12 +2444,6 @@ export const SidebarNoDeps = SidebarDef.make({
                           : undefined,
                       { preventDefault: true },
                     ),
-                  SearchHistoryMenu(
-                    h,
-                    m,
-                    searchQueriesOf(h.reads.searchHistory),
-                    model.searchHistoryOpen,
-                  ),
                   derived.searching &&
                     Button(h, {
                       variant: "ghost-muted",
@@ -2516,8 +2566,15 @@ export const SidebarNoDeps = SidebarDef.make({
                         nothingActive,
                       ].join(":"),
                 )
-                .attr("role", derived.searching ? "listbox" : "presentation")
-                .attr("aria-label", derived.searching ? m(msg("Thread search results")) : undefined)
+                .attr("role", derived.searching || recent ? "listbox" : "presentation")
+                .attr(
+                  "aria-label",
+                  recent
+                    ? m(msg("Recent searches"))
+                    : derived.searching
+                      ? m(msg("Thread search results"))
+                      : undefined,
+                )
                 // overflow-x-hidden: touch hit areas (Button's 44px ::after) at the right edge
                 // must not give the list a sideways scroll, as apps/web.
                 .class(
