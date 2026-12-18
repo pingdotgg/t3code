@@ -1822,6 +1822,16 @@ function xml(
       node.imageDescription = alt;
       node.hasText = true;
     }
+    // A task list checkbox, as Pandoc writes one, shows whether the item is done.
+    if (
+      extension === ".epub" &&
+      node.name === "input" &&
+      stack[1]?.name === "html" &&
+      String(tag.attributes.type ?? "").toLowerCase() === "checkbox"
+    ) {
+      node.children = [tag.attributes.checked === undefined ? "☐ " : "☒ "];
+      node.hasText = true;
+    }
     if (odf && node.name !== "page" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
       // A drawing object's SVG title and description, such as an image frame's or a shape's, are its
       // alternative text. They stand in only for themselves, so text in the object still reads as text.
