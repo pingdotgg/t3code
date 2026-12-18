@@ -16,3 +16,33 @@ export function retainedModelWhileProviderLocked(
   if (entry.driverKind === "opencode" || entry.driverKind === "antigravity") return undefined;
   return entry.models.find((candidate) => candidate.slug === model) ?? { slug: model, name: model };
 }
+
+/**
+ * Shows each notice once however many instances raise it. If any of them is badged, it names all
+ * of them, and it links to Provider settings if any of them can update there.
+ */
+export function groupUpdateRequiredNotices(
+  notices: ReadonlyArray<{
+    readonly notice: string;
+    readonly instanceName: string;
+    readonly badged: boolean;
+    readonly canUpdateInSettings: boolean;
+  }>,
+) {
+  const groups = new Map<
+    string,
+    { names: string[]; badged: boolean; canUpdateInSettings: boolean }
+  >();
+  for (const { notice, instanceName, badged, canUpdateInSettings } of notices) {
+    const group = groups.get(notice) ?? { names: [], badged: false, canUpdateInSettings: false };
+    group.names.push(instanceName);
+    group.badged ||= badged;
+    group.canUpdateInSettings ||= canUpdateInSettings;
+    groups.set(notice, group);
+  }
+  return Array.from(groups, ([notice, { names, badged, canUpdateInSettings }]) => ({
+    notice,
+    instanceNames: badged ? names : [],
+    canUpdateInSettings,
+  }));
+}
