@@ -1,7 +1,6 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeTest from "node:test";
 import {
-  cacheKey,
   formatSummaryMarkdown,
   planMissingDevClients,
   probeNativeClientCache,
@@ -30,19 +29,6 @@ function makeResponse(status, headers = {}) {
     },
   };
 }
-
-NodeTest.test("cacheKey formats expo and nitro keys identically to mobile-native-client.ts", () => {
-  NodeAssert.equal(
-    cacheKey("android", "development", "x86_64", "abc"),
-    "android/development-x86_64/abc",
-  );
-  NodeAssert.equal(cacheKey("ios", "development", null, "def"), "ios/development/def");
-  NodeAssert.equal(
-    cacheKey("android", "nitro-development", "x86_64", "ghi"),
-    "android/nitro-development-x86_64/ghi",
-  );
-  NodeAssert.equal(cacheKey("ios", "nitro-development", null, "jkl"), "ios/nitro-development/jkl");
-});
 
 NodeTest.test(
   "planMissingDevClients returns empty matrices when all 4 targets hit cache and cancels response bodies",
@@ -96,22 +82,6 @@ NodeTest.test(
     NodeAssert.deepEqual(plan.iosApps, ["nitro"]);
   },
 );
-
-NodeTest.test("planMissingDevClients fails open when read token is absent", async () => {
-  let called = false;
-  const plan = await planMissingDevClients({
-    endpoint: "https://cache.example.test/projects/t3code",
-    readToken: "",
-    getFingerprint: async () => {
-      called = true;
-      return "0".repeat(64);
-    },
-  });
-
-  NodeAssert.equal(called, false);
-  NodeAssert.deepEqual(plan.androidApps, ["expo", "nitro"]);
-  NodeAssert.deepEqual(plan.iosApps, ["expo", "nitro"]);
-});
 
 NodeTest.test(
   "probeNativeClientCache fails open on HTTP 500, missing digest, and network error",

@@ -41,7 +41,7 @@ export async function computeFingerprint(app, platform, repoRoot) {
       { cwd: NodePath.join(repoRoot, "apps/mobile-nitro"), env, maxBuffer: 8 * 1024 * 1024 },
     );
     const hash = stdout.trim();
-    if (!/^[a-f0-9]{64}$/.test(hash)) {
+    if (!FINGERPRINT_PATTERN.test(hash)) {
       throw new Error(`Nitro did not return a valid fingerprint for ${platform}: ${hash}`);
     }
     return hash;
