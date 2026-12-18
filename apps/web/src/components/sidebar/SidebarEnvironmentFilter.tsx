@@ -19,9 +19,9 @@ export function SidebarEnvironmentFilter(props: {
   readonly onChange: (excludedIds: ReadonlySet<EnvironmentId>) => void;
 }) {
   const gt = useGT();
-  const [expanded, setExpanded] = useState(false);
-  const panelId = useId();
   const allSelected = props.selectedCount === props.environments.length;
+  const [expanded, setExpanded] = useState(!allSelected);
+  const panelId = useId();
 
   return (
     <div className="shrink-0 border-t border-border/70 p-1">
