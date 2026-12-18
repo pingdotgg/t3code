@@ -455,8 +455,8 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
-  const parentShell =
-    useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef))?.source ?? null;
+  const parentEnvShell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
+  const parentShell = parentEnvShell?.source ?? null;
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
   const envProjects = useAtomValue(
     environmentProjects.environmentProjectsAtom(threadRef.environmentId),
@@ -569,7 +569,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     projectsById,
     onOpen: open,
   };
-  const running = Math.max(overview.liveCount, parentShell?.runningSubagentCount ?? 0);
+  const running = Math.max(overview.liveCount, parentEnvShell?.runningSubagentCount ?? 0);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>

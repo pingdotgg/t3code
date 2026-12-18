@@ -563,6 +563,7 @@ function ThreadDetailBody(
   },
 ) {
   const gt = useGT();
+  const locale = useLocale();
   const messages = useMessages();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
@@ -698,6 +699,7 @@ function ThreadDetailBody(
           shells: descendantShells,
           includeEarlier: false,
           resolve: messages,
+          resolveKey: locale,
         });
   const threadActiveAgentCount =
     subagentsTarget === null ? 0 : Math.max(agentsOverview?.liveCount ?? 0, runningSubagentCount);

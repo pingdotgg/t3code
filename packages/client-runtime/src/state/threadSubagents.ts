@@ -641,6 +641,8 @@ export interface DeriveThreadSubagentsOverviewInput {
   readonly focusedSettledLimit?: number | undefined;
   readonly earlierLimit?: number | undefined;
   readonly resolve?: M;
+  /** Stable cache key (such as locale) when callers create fresh `resolve` closures per mount. */
+  readonly resolveKey?: string | undefined;
 }
 
 interface OverviewCacheEntry {
@@ -651,7 +653,9 @@ interface OverviewCacheEntry {
   readonly mergedOrder: boolean;
   readonly reopenedRemoteTaskIds: ReadonlySet<NodeId> | undefined;
   readonly isThreadHidden: ((threadId: ThreadId) => boolean) | undefined;
+  readonly usesResolve: boolean;
   readonly resolve: M;
+  readonly resolveKey: string | undefined;
   readonly result: ThreadSubagentsOverview;
 }
 
@@ -685,6 +689,7 @@ export function deriveThreadSubagentsOverviewCached(
     : 0;
   const mergedOrder = input.includeEarlier === undefined && input.earlierLimit === undefined;
   const resolve = input.resolve ?? mSource;
+  const usesResolve = input.projection?.subagents.some((s) => s.workflow !== undefined) === true;
   const reopened = input.reopenedRemoteTaskIds?.size ? input.reopenedRemoteTaskIds : undefined;
   const hit = entries.find(
     (entry) =>
@@ -695,7 +700,10 @@ export function deriveThreadSubagentsOverviewCached(
       entry.mergedOrder === mergedOrder &&
       entry.reopenedRemoteTaskIds === reopened &&
       entry.isThreadHidden === input.isThreadHidden &&
-      entry.resolve === resolve,
+      (!entry.usesResolve ||
+        (input.resolveKey !== undefined
+          ? entry.resolveKey === input.resolveKey
+          : entry.resolve === resolve)),
   );
   if (hit !== undefined) return hit.result;
   const result = deriveThreadSubagentsOverview(input);
@@ -708,7 +716,9 @@ export function deriveThreadSubagentsOverviewCached(
     mergedOrder,
     reopenedRemoteTaskIds: reopened,
     isThreadHidden: input.isThreadHidden,
+    usesResolve,
     resolve,
+    resolveKey: input.resolveKey,
     result,
   });
   return result;

@@ -26,7 +26,7 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
-import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
+import { part, plural, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { use, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -294,6 +294,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const closeInspectorSheet = use(InspectorSheetContext);
   const insets = useSafeAreaInsets();
   const gt = useGT();
+  const locale = useLocale();
   const messages = useMessages();
   const [earlierLimit, setEarlierLimit] = useState(0);
 
@@ -301,7 +302,8 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
-  const parentShell = useQuietThreadShell(target)?.source ?? null;
+  const parentEnvShell = useQuietThreadShell(target);
+  const parentShell = parentEnvShell?.source ?? null;
   const serverConfig = useEnvironmentServerConfig(target.environmentId);
   const projectsById = useAtomValue(
     environmentProjects.environmentProjectIndexAtom(target.environmentId),
@@ -321,6 +323,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     includeEarlier: earlierLimit > 0,
     earlierLimit: earlierLimit > 0 ? earlierLimit : undefined,
     resolve: messages,
+    resolveKey: locale,
   });
   const reachSubagents = [
     ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
@@ -486,7 +489,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     />
   );
 
-  const count = Math.max(overview.liveCount, parentShell?.runningSubagentCount ?? 0);
+  const count = Math.max(overview.liveCount, parentEnvShell?.runningSubagentCount ?? 0);
   const subtitle =
     count > 0
       ? gt`${plural({ count }, { one: part`${{ count }} running`, other: part`${{ count }} running` })}`

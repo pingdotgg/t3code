@@ -230,50 +230,23 @@ export function subagentCardDetail(detail: string | null | undefined): string | 
 }
 
 const MARKDOWN_PREVIEW_PREFIX_LIMIT = 4096;
-const MARKDOWN_PREVIEW_MAX_PREFIX_LIMIT = 8192;
-const MARKDOWN_PREVIEW_POST_LINK_SUFFIX = 256;
 
-function boundMarkdownPrefix(trimmed: string): string {
-  if (trimmed.length <= MARKDOWN_PREVIEW_PREFIX_LIMIT) return trimmed;
+function stripPreviewMarkdown(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trimStart();
+  if (!trimmed) return null;
+  if (trimmed.length <= MARKDOWN_PREVIEW_PREFIX_LIMIT) {
+    return markdownText(trimmed).trimStart() || null;
+  }
   let end = MARKDOWN_PREVIEW_PREFIX_LIMIT;
-  const maxEnd = Math.min(trimmed.length, MARKDOWN_PREVIEW_MAX_PREFIX_LIMIT);
-
-  const findLinkClose = (start: number): number => {
-    let depth = 0;
-    for (let i = start; i < maxEnd; i += 1) {
-      const ch = trimmed[i];
-      if (ch === "\\") i += 1;
-      else if (ch === "(") depth += 1;
-      else if (ch === ")") {
-        if (depth === 0) return i;
-        depth -= 1;
-      }
-    }
-    return -1;
-  };
-
-  const lastLinkStart = trimmed.lastIndexOf("](", end - 1);
-  if (lastLinkStart !== -1 && trimmed.lastIndexOf("[", lastLinkStart - 1) !== -1) {
-    const linkEnd = findLinkClose(lastLinkStart + 2);
-    if (linkEnd >= end) {
-      end = Math.min(trimmed.length, linkEnd + 1 + MARKDOWN_PREVIEW_POST_LINK_SUFFIX);
-    }
-  }
-  if (end === MARKDOWN_PREVIEW_PREFIX_LIMIT) {
-    const lastOpen = trimmed.lastIndexOf("[", end - 1);
-    if (lastOpen !== -1) {
-      const closeBracket = trimmed.indexOf("]", lastOpen + 1);
-      if (closeBracket >= end && closeBracket + 1 < maxEnd && trimmed[closeBracket + 1] === "(") {
-        const linkEnd = findLinkClose(closeBracket + 2);
-        if (linkEnd !== -1) {
-          end = Math.min(trimmed.length, linkEnd + 1 + MARKDOWN_PREVIEW_POST_LINK_SUFFIX);
-        }
-      }
-    }
-  }
   const lastCode = trimmed.charCodeAt(end - 1);
   if (lastCode >= 0xd800 && lastCode <= 0xdbff && end < trimmed.length) end += 1;
-  return trimmed.slice(0, end);
+  const stripped = markdownText(trimmed.slice(0, end)).trimStart();
+  const collapsed = stripped.replace(/\s+/g, " ").trim();
+  // Fall back to the full string only when link-dense markup or a long URL ate the 280-char window.
+  if (collapsed.length > 280 && !collapsed.slice(0, 320).includes("](")) {
+    return stripped;
+  }
+  return markdownText(trimmed).trimStart() || null;
 }
 
 /** The one-line preview of a subagent's progress or result, as plain text. */
@@ -285,11 +258,7 @@ export function subagentCardPreview(input: {
   const terminal = isTerminalSubagentStatus(input.status);
   const preferred = terminal ? input.result : input.progress;
   const fallback = terminal ? input.progress : input.result;
-  const strip = (raw: string | null | undefined) => {
-    const trimmed = raw?.trimStart();
-    return trimmed ? markdownText(boundMarkdownPrefix(trimmed)).trimStart() || null : null;
-  };
-  const text = strip(preferred) ?? strip(fallback);
+  const text = stripPreviewMarkdown(preferred) ?? stripPreviewMarkdown(fallback);
   if (text === null) return null;
   const preview = subagentDetailPreview({ status: "running", progress: text });
   return preview === null || CHILD_TASK_ENDED.test(preview) ? null : preview;

@@ -65,7 +65,16 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -1526,7 +1535,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const locale = useLocale();
   const embedWidth = useTimelineEmbedWidth();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const threadActiveAgentCount = useThreadActiveAgentCount(threadRef);
 
   const items = useAtomValue(
     environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(threadRef),
@@ -2066,15 +2074,28 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   return (
     <TimelineContext.Provider value={actions}>
-      <ThreadActiveAgentCountContext.Provider value={threadActiveAgentCount}>
+      <ThreadActiveAgentCountProvider threadRef={threadRef}>
         {timeline}
         {showEmptyPlaceholder ? (
           <EmptyThreadPlaceholder left={contentSidesLeft} right={contentSidesRight} />
         ) : null}
-      </ThreadActiveAgentCountContext.Provider>
+      </ThreadActiveAgentCountProvider>
     </TimelineContext.Provider>
   );
 });
+
+/** Isolates child-shell subscriptions so child updates do not re-render ThreadTimelinePane. */
+function ThreadActiveAgentCountProvider(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly children: ReactNode;
+}) {
+  const count = useThreadActiveAgentCount(props.threadRef);
+  return (
+    <ThreadActiveAgentCountContext.Provider value={count}>
+      {props.children}
+    </ThreadActiveAgentCountContext.Provider>
+  );
+}
 
 /** Mounted only when the thread is empty, so reading top safe area never runs during timeline scroll. */
 function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: number }) {
