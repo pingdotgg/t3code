@@ -46,8 +46,10 @@ const URL_PATTERN = new RegExp(String.raw`https?://${LINK_CHAR}+`, "giu");
 // The default PowerShell prompt delimits its unquoted path with `PS ` and `>`.
 const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*)>/u;
 // Node prints unquoted locations as `at fn (path:line:col)` or `at path:line:col`. Only the
-// complete frame tells us that spaces and apostrophes belong to the path.
-const NODE_LOCATION = String.raw`(?:\/(?!\/)|[A-Za-z]:[\\/]|file:\/\/\/(?:[A-Za-z]:)?)[^:]+:\d+:\d+`;
+// complete frame tells us that spaces, apostrophes and colons belong to the path. A colon before
+// a space ends a diagnostic's path and one before `//` belongs to a URL, so neither is in a path.
+// A `file:` URI has no other reading to fall back on, so its path holds no colon.
+const NODE_LOCATION = String.raw`(?:(?:\/(?!\/)|[A-Za-z]:[\\/])(?:[^:]|:(?!\s|\/\/))+|file:\/\/\/(?:[A-Za-z]:)?[^:]+):\d+:\d+`;
 const NODE_FRAME_PATTERN = new RegExp(
   String.raw`^\s*at (?:[^(]+ \((${NODE_LOCATION})\)|(?:async )?(${NODE_LOCATION}))$`,
   "du",
@@ -74,9 +76,9 @@ const PRETTIER_FILE = String.raw`(?<=^\[error\] )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}
 // glibc names a failed `assert`'s source as compiled, after the program, e.g. `app: main.c:12: main: Assertion `x' failed.`.
 const GLIBC_ASSERT_LOCATION = String.raw`(?<=^[^\s:]+: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:[^\x60]+: )?Assertion \x60.+' failed\.$)`;
 // gcc and clang name each including file as compiled, e.g. `In file included from main.c:1:` and
-// gcc's `                 from main.c:1:` under it.
+// gcc's `                 from main.c:1:` under it. The rest of the line is the path, spaces included.
 const INCLUDE_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^(?:In file included | {17})from )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=[:,]$)`,
+  String.raw`(?<=^(?:In file included | {17})from )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=[:,]$)`,
   "u",
 );
 // gdb names a frame's source as compiled after its arguments, e.g. `#0  f (p=0x0) at m.c:3`.
@@ -589,10 +591,28 @@ export function extractTerminalLinks(
 ): TerminalLinkMatch[] {
   const frame = continues ? undefined : NODE_FRAME_PATTERN.exec(line)?.indices;
   const location = frame?.[1] ?? frame?.[2];
-  if (location && !line.startsWith("file:", location[0])) {
-    const [start, end] = location;
-    return [{ kind: "path", text: line.slice(start, end), start, end }];
+  if (!location || line.startsWith("file:", location[0])) {
+    return extractUnframedLinks(line, folder, continues, location);
   }
+  const [start, end] = location;
+  const whole: TerminalLinkMatch = { kind: "path", text: line.slice(start, end), start, end };
+  if (whole.text.replace(/^[A-Za-z]:/u, "").split(":").length === 3) return [whole];
+  // A colon in a frame's path may instead end one location and start another, as in
+  // `at /a.js:1:2 /b.js:3:4`, so the line's own links stand in when the frame is not a file.
+  const unframed = extractUnframedLinks(line, folder, continues);
+  const inner = unframed.filter((match) => match.kind === "path" && overlaps(match, whole));
+  return [
+    { ...whole, ...(inner.length > 0 ? { inner } : {}) },
+    ...unframed.filter((match) => !overlaps(match, whole)),
+  ].toSorted((a, b) => a.start - b.start);
+}
+
+function extractUnframedLinks(
+  line: string,
+  folder: string | undefined,
+  continues: boolean,
+  location?: [number, number],
+): TerminalLinkMatch[] {
   const promptPath = POWERSHELL_PROMPT_PATH_PATTERN.exec(line)?.[1];
   const promptMatches: TerminalLinkMatch[] = promptPath
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]

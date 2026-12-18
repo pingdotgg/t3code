@@ -470,6 +470,12 @@ const migrationEntries = [
     "TimelineHistoryReadIndexes",
     () => import("./Migrations/161_TimelineHistoryReadIndexes.ts"),
   ],
+  [
+    162,
+    "LegacyCommandReceiptsIndex",
+    () => import("./Migrations/162_LegacyCommandReceiptsIndex.ts"),
+  ],
+  [163, "ThreadMessageCjkSearch", () => import("./Migrations/163_ThreadMessageCjkSearch.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -477,7 +483,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // Startup screens warn before steps that scan or rewrite every turn item, event, or message.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 73, 81, 82, 85, 86, 88, 92, 94, 95, 99, 130, 133, 134, 139, 149, 153,
-  161,
+  161, 163,
 ]);
 
 // On cold APFS files, skipping overflow pages defeats read-ahead during the item and event scans.

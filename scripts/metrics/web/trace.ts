@@ -155,12 +155,14 @@ interface Thread {
   readonly tid: number;
 }
 
-/** The renderer main thread with the most events: the page's. */
+/** The page's renderer main thread: the one with the step marks, else the busiest. */
 function mainThread(events: ReadonlyArray<TraceEvent>): Thread | undefined {
   const names = new Map<string, string>();
   const counts = new Map<string, number>();
+  const marked = new Set<string>();
   for (const event of events) {
     const key = `${event.pid}:${event.tid}`;
+    if (event.name?.startsWith(MARK_PREFIX)) marked.add(key);
     counts.set(key, (counts.get(key) ?? 0) + 1);
     if (event.ph === "M" && event.name === "thread_name" && event.args?.name !== undefined) {
       names.set(key, event.args.name);
@@ -168,7 +170,7 @@ function mainThread(events: ReadonlyArray<TraceEvent>): Thread | undefined {
   }
   const key = [...counts]
     .filter(([entry]) => names.get(entry) === "CrRendererMain")
-    .toSorted((a, b) => b[1] - a[1])[0]?.[0];
+    .toSorted((a, b) => Number(marked.has(b[0])) - Number(marked.has(a[0])) || b[1] - a[1])[0]?.[0];
   if (key === undefined) return undefined;
   const [pid, tid] = key.split(":").map(Number);
   return {
@@ -284,10 +286,11 @@ export function analyzeTrace(
       if (samples[middle]![0] < start) low = middle + 1;
       else high = middle;
     }
-    for (let index = low; index < samples.length - 1; index++) {
+    for (let index = Math.max(0, low - 1); index < samples.length - 1; index++) {
       const [ts, id] = samples[index]!;
-      if (ts > end) break;
-      out.push([id, Math.min(samples[index + 1]![0] - ts, 2_000) / 1_000]);
+      if (ts >= end) break;
+      const overlap = Math.min(end, samples[index + 1]![0], ts + 2_000) - Math.max(start, ts);
+      if (overlap > 0) out.push([id, overlap / 1_000]);
     }
     return out;
   };

@@ -272,6 +272,8 @@ it.effect("verifies a file an earlier catalog shipped against that file's own di
     expect(yield* h.store.installedPath(updated)).toBeUndefined();
 
     yield* h.fs.writeFile(h.stale, bytes);
+    // The store remembers a failed digest by size, mtime and inode; a rewrite in the same millisecond keeps all three.
+    yield* h.fs.utimes(h.stale, 0, 0);
     expect(yield* h.store.installedPath(updated)).toBe(h.stale);
     expect(yield* h.store.download(updated)).toBe(h.stale);
     expect(h.requests).toEqual([]);
