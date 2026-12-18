@@ -213,7 +213,6 @@ interface XmlNode {
   imageDescription?: string;
   pptxHidden?: boolean;
   pptxScript?: "superscript" | "subscript" | undefined;
-  pptxScriptSign?: XmlNode;
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
@@ -1338,19 +1337,10 @@ function xml(
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
         const value = node.children.join("");
-        if (/^[+−-]$/u.test(value)) parent.pptxScriptSign = node;
-        else if (/^[+−-]?\d+[+−-]?$/u.test(value)) {
-          // Preserve the printed digits without guessing whether this is a power or a note.
+        // Preserve the printed digits without guessing whether this is a power or a note.
+        // A formatting change can split a shifted sign into its own run, as in Ca²⁺.
+        if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(value))
           node.children = [scriptNumber(value, parent.pptxScript)];
-          // A formatting change can split the shifted sign and digits into adjacent runs.
-          const previous = stack.at(-2)?.children.at(-2);
-          const sign =
-            typeof previous === "string" || previous?.pptxScript !== parent.pptxScript
-              ? undefined
-              : previous.pptxScriptSign;
-          if (sign && /^\d/u.test(value))
-            sign.children = [scriptNumber(sign.children.join(""), parent.pptxScript)];
-        }
       }
     }
     if (extension === ".pptx" && node.name === "cNvPr") {
