@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 
 import { cn } from "~/lib/utils";
+import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 
 import { Button } from "../ui/button";
@@ -28,6 +29,9 @@ export function PullRequestMarkdownEditor({
   saving,
   allowEmpty = false,
   className,
+  extensions,
+  repository,
+  lineBreaks,
   onSave,
   onCancel,
   onDraftChange,
@@ -42,6 +46,9 @@ export function PullRequestMarkdownEditor({
   readonly saving: boolean;
   readonly allowEmpty?: boolean;
   readonly className?: string | undefined;
+  readonly extensions?: MarkdownExtensions | undefined;
+  readonly repository?: string | null | undefined;
+  readonly lineBreaks?: boolean | undefined;
   readonly onSave: (next: string) => void;
   readonly onCancel: () => void;
   readonly onDraftChange?: (next: string) => void;
@@ -114,6 +121,9 @@ export function PullRequestMarkdownEditor({
               cwd={cwd}
               environmentId={environmentId}
               threadRef={threadRef}
+              extensions={extensions}
+              repository={repository}
+              lineBreaks={lineBreaks}
             />
           )}
         </div>

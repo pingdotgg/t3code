@@ -13,6 +13,7 @@ import {
 } from "./pullRequestMarkdown.ts";
 import {
   changeRequestReferenceAutolinker,
+  changeRequestRepositoryUrl,
   resolveChangeRequestMediaUrl,
   resolveRelativeArtifactLink,
 } from "./pullRequestReferences.ts";
@@ -514,5 +515,58 @@ describe("change request media urls", () => {
     expect(resolveChangeRequestMediaUrl(url, "https://git.cafe/pingdotgg/t3code/pulls/31251")).toBe(
       expected,
     );
+  });
+
+  it("resolves GitLab project uploads below the repository path", () => {
+    expect(
+      resolveChangeRequestMediaUrl(
+        "/uploads/648d97c6eef5fc5df8d1004565b3ee5a/sample.jpg",
+        "https://gitlab.example.test/group/sub/project",
+        "gitlab",
+      ),
+    ).toBe(
+      "https://gitlab.example.test/group/sub/project/uploads/648d97c6eef5fc5df8d1004565b3ee5a/sample.jpg",
+    );
+    expect(
+      resolveChangeRequestMediaUrl(
+        "/-/project/1234/uploads/648d97c6eef5fc5df8d1004565b3ee5a/sample.jpg",
+        "https://gitlab.example.test/group/sub/project",
+        "gitlab",
+      ),
+    ).toBe(
+      "https://gitlab.example.test/-/project/1234/uploads/648d97c6eef5fc5df8d1004565b3ee5a/sample.jpg",
+    );
+  });
+});
+
+describe("change request repository urls", () => {
+  it("reads the repository from GitLab issue pages and repository-less GitHub issue links", () => {
+    expect(
+      changeRequestRepositoryUrl(
+        {
+          provider: "gitlab",
+          url: "https://gitlab.example.test/group/sub/project/-/work_items/1031",
+        },
+        "group/sub/project",
+      ),
+    ).toBe("https://gitlab.example.test/group/sub/project");
+    expect(
+      changeRequestRepositoryUrl(
+        { provider: "github", url: "https://github.com/owner/repo/issues/7" },
+        "owner/repo",
+      ),
+    ).toBe("https://github.com/owner/repo");
+    expect(
+      changeRequestRepositoryUrl(
+        { provider: "github", url: "https://github.com/owner/repo/issues/7" },
+        null,
+      ),
+    ).toBe("https://github.com/owner/repo");
+    expect(
+      changeRequestRepositoryUrl(
+        { provider: "jira", url: "https://example.atlassian.net/browse/SUP-12" },
+        "SUP",
+      ),
+    ).toBeNull();
   });
 });

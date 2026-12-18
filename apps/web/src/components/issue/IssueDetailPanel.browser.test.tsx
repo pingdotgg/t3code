@@ -1,4 +1,4 @@
-import { EnvironmentId, type IssueDetail } from "@t3tools/contracts";
+import { type AssetResource, EnvironmentId, type IssueDetail } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -60,6 +60,15 @@ const state = vi.hoisted(() => ({
   update: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
+}));
+const requestedAssets = vi.hoisted(() => [] as Array<AssetResource | null>);
+
+vi.mock(import("~/assets/assetUrls"), async (original) => ({
+  ...(await original()),
+  useAssetUrlState: (_environmentId, resource) => {
+    requestedAssets.push(resource);
+    return { _tag: "Loading" };
+  },
 }));
 
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
@@ -273,5 +282,49 @@ describe("IssueDetailPanel", () => {
     await expect
       .element(page.getByRole("link", { name: "Open on GitHub" }))
       .toHaveAttribute("href", "https://github.com/owner/repo/issues/404#issuecomment-1");
+  });
+
+  it("resolves and proxies a GitLab issue body image in its repository", async () => {
+    requestedAssets.length = 0;
+    const original = {
+      tracker: detail.tracker,
+      host: detail.host,
+      scope: detail.scope,
+      url: detail.url,
+      body: detail.body,
+    };
+    const secret = "648d97c6eef5ce5df8d1004565b3ee5a";
+    Object.assign(detail, {
+      tracker: "gitlab",
+      host: "gitlab.example.test",
+      scope: "group/sub/project",
+      url: "https://gitlab.example.test/group/sub/project/-/work_items/1031",
+      body: `![shot](/uploads/${secret}/shot.png)`,
+    });
+    try {
+      await using _screen = await render(
+        <IssueDetailPanel
+          environmentId={EnvironmentId.make("env-1")}
+          reference={{
+            ...reference,
+            tracker: "gitlab" as never,
+            scope: "group/sub/project",
+          }}
+        />,
+      );
+      await vi.waitFor(() =>
+        expect(requestedAssets).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              _tag: "github-media",
+              url: `https://gitlab.example.test/group/sub/project/uploads/${secret}/shot.png`,
+              repository: "group/sub/project",
+            }),
+          ]),
+        ),
+      );
+    } finally {
+      Object.assign(detail, original);
+    }
   });
 });

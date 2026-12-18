@@ -1,4 +1,8 @@
-import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
+import {
+  changeRequestRepositoryUrl,
+  referenceAutolinkerForRepository,
+} from "@t3tools/client-runtime/pull-request-references";
+import type { IssueDetail, ScopedThreadRef } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { Nodes } from "hast";
 
@@ -143,26 +147,55 @@ const markdownExtensions = new Map<string, MarkdownExtensions>();
  * One extension object per repository, so every comment of a pull request shares one markdown
  * renderer and its parse cache instead of parsing again on each render.
  */
-export function pullRequestMarkdownExtensions(
-  changeRequest: { readonly provider: string; readonly url: string } | null,
+export function repositoryMarkdownExtensions(
+  provider: string | null,
+  repositoryUrl: string | null,
 ): MarkdownExtensions {
-  if (changeRequest === null) return NO_EXTENSIONS;
-  const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
-    .repositoryUrl;
-  if (repositoryUrl === undefined) return NO_EXTENSIONS;
-  const key = `${changeRequest.provider}\u0000${repositoryUrl}`;
+  if (provider === null || repositoryUrl === null) return NO_EXTENSIONS;
+  const key = `${provider}\u0000${repositoryUrl}`;
   let extensions = markdownExtensions.get(key);
   if (extensions === undefined) {
     extensions = {
       changeRequest: {
+        provider,
         repositoryUrl,
-        autolinks: changeRequestReferenceAutolinker(changeRequest),
+        autolinks: referenceAutolinkerForRepository(provider, repositoryUrl),
       },
-      githubEmoji: changeRequest.provider === "github",
+      githubEmoji: provider === "github",
     };
     markdownExtensions.set(key, extensions);
   }
   return extensions;
+}
+
+/**
+ * One extension object per repository, so every comment of a change request shares one markdown
+ * renderer and its parse cache instead of parsing again on each render.
+ */
+export function pullRequestMarkdownExtensions(
+  changeRequest: { readonly provider: string; readonly url: string } | null,
+): MarkdownExtensions {
+  if (changeRequest === null) return NO_EXTENSIONS;
+  return repositoryMarkdownExtensions(
+    changeRequest.provider,
+    changeRequestRepositoryUrl(changeRequest),
+  );
+}
+
+export function issueMarkdownContext(
+  detail: Pick<IssueDetail, "tracker" | "scope" | "url">,
+  threadRef: ScopedThreadRef | null,
+) {
+  const provider = sourceControlClients.find(detail.tracker) ?? null;
+  return {
+    extensions: repositoryMarkdownExtensions(
+      detail.tracker,
+      changeRequestRepositoryUrl({ provider: detail.tracker, url: detail.url }, detail.scope),
+    ),
+    lineBreaks: provider?.hardLineBreaks ?? false,
+    threadRef,
+    repository: provider === null ? null : detail.scope,
+  };
 }
 
 const PREVIEW_MARKDOWN = {

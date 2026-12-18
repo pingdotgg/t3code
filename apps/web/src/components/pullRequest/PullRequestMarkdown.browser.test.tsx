@@ -1,9 +1,11 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { type AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import type { MarkdownExtensions } from "~/markdown/wordsHast";
 
 import { render } from "../../../test/render";
 import { PullRequestMarkdown, PullRequestMarkdownContext } from "./PullRequestMarkdown";
+import { pullRequestMarkdownExtensions } from "./pullRequestMarkdown.logic";
 
 const requested = vi.hoisted(() => [] as Array<AssetResource | null>);
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
@@ -20,11 +22,21 @@ function setup() {
 
 async function renderBody(
   host: string,
-  options: { lineBreaks?: boolean; repository?: string; text?: string } = {},
+  options: {
+    lineBreaks?: boolean;
+    repository?: string;
+    text?: string;
+    extensions?: MarkdownExtensions;
+  } = {},
 ) {
-  const { repository = null, text = "first line\nsecond line", ...props } = options;
+  const {
+    repository = null,
+    text = "first line\nsecond line",
+    extensions = {},
+    ...props
+  } = options;
   const context = {
-    extensions: {},
+    extensions,
     lineBreaks: sourceControlClients.get(host).hardLineBreaks ?? false,
     threadRef: null,
     repository,
@@ -73,6 +85,31 @@ it("loads the body's host media in the pull request's repository, not the checko
           cwd: "/repo",
           url: expect.stringContaining("2f8c1a90"),
           repository: "enterprise/private",
+        }),
+      ]),
+    ),
+  );
+});
+
+it("resolves and proxies a GitLab project upload in the change request's repository", async () => {
+  setup();
+  const secret = "648d97c6eef5fc5df8d1004565b3ee5a";
+  await using _screen = await renderBody("gitlab", {
+    repository: "group/sub/project",
+    extensions: pullRequestMarkdownExtensions({
+      provider: "gitlab",
+      url: "https://gitlab.example.test/group/sub/project/-/merge_requests/7",
+    }),
+    text: `![shot](/uploads/${secret}/shot.png)`,
+  });
+  await vi.waitFor(() =>
+    expect(requested).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          _tag: "github-media",
+          cwd: "/repo",
+          url: `https://gitlab.example.test/group/sub/project/uploads/${secret}/shot.png`,
+          repository: "group/sub/project",
         }),
       ]),
     ),

@@ -17,7 +17,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { CommentComposer, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { relativeTime } from "../home/threadRowStatus.ts";
-import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { ForgeChangeRequestProvider, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { CommentFooter } from "./PullRequestTimeline.tsx";
@@ -262,39 +262,44 @@ export function PullRequestDiscussionScreen() {
   );
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar
-        title={{ text: m(msg("Discussion")), subtitle: `#${params.number}` }}
-        {...(permissions.canResolve && thread
-          ? {
-              actions: {
-                items: [
-                  {
-                    id: "resolve",
-                    title: resolveLabel,
-                    systemImage: thread.isResolved ? "arrow.uturn.backward" : "checkmark",
+    <ForgeChangeRequestProvider
+      changeRequest={pr ? { provider: pr.provider, url: pr.url } : null}
+      repository={params.repository}
+    >
+      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <NavigationBar
+          title={{ text: m(msg("Discussion")), subtitle: `#${params.number}` }}
+          {...(permissions.canResolve && thread
+            ? {
+                actions: {
+                  items: [
+                    {
+                      id: "resolve",
+                      title: resolveLabel,
+                      systemImage: thread.isResolved ? "arrow.uturn.backward" : "checkmark",
+                    },
+                  ],
+                  onSelect: () => {
+                    if (!busy) void toggleResolved();
                   },
-                ],
-                onSelect: () => {
-                  if (!busy) void toggleResolved();
                 },
-              },
-            }
-          : {})}
-      />
-      {canReply ? (
-        // Native keyboard avoidance: the composer (last child) rides the keyboard.
-        <KeyboardInset layout={{ flex: 1 }}>
-          {list}
-          <CommentComposer
-            placeholder={m(msg("Reply…"))}
-            bottomInset={insets.bottom}
-            onSend={reply}
-          />
-        </KeyboardInset>
-      ) : (
-        list
-      )}
-    </View>
+              }
+            : {})}
+        />
+        {canReply ? (
+          // Native keyboard avoidance: the composer (last child) rides the keyboard.
+          <KeyboardInset layout={{ flex: 1 }}>
+            {list}
+            <CommentComposer
+              placeholder={m(msg("Reply…"))}
+              bottomInset={insets.bottom}
+              onSend={reply}
+            />
+          </KeyboardInset>
+        ) : (
+          list
+        )}
+      </View>
+    </ForgeChangeRequestProvider>
   );
 }

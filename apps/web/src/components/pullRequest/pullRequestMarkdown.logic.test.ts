@@ -1,8 +1,10 @@
 import type { Element, Root } from "hast";
 import { describe, expect, it } from "vite-plus/test";
+import { IssueTrackerKind } from "@t3tools/contracts";
 
-import { wordsHast } from "~/markdown/wordsHast";
+import { wordsHast, type MarkdownExtensions } from "~/markdown/wordsHast";
 import {
+  issueMarkdownContext,
   pullRequestCommentPreview,
   pullRequestFootnoteExtensions,
   pullRequestMarkdownExtensions,
@@ -62,6 +64,28 @@ function renderFootnotes(segment: PullRequestBodySegment) {
   };
   visit(tree);
   return { anchors, text };
+}
+
+function imageSources(markdown: string, extensions: MarkdownExtensions) {
+  const tree = wordsHast(markdown, {
+    math: false,
+    breaks: false,
+    escapeHtml: false,
+    insights: false,
+    extensions,
+  });
+  const sources: string[] = [];
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (child.tagName === "img" && typeof child.properties.src === "string") {
+        sources.push(child.properties.src);
+      }
+      visit(child);
+    }
+  };
+  visit(tree);
+  return sources;
 }
 
 describe("splitPullRequestBody", () => {
@@ -169,6 +193,37 @@ describe("pullRequestMarkdownExtensions", () => {
       ["abcdef1", "https://github.com/team/repo/commit/abcdef1", "commit"],
       ["#13", "https://example.com", undefined],
     ]);
+  });
+});
+
+describe("GitLab markdown media", () => {
+  const upload = "/uploads/648d97c6eef5fc5df8d1004565b3ee5a/sample.jpg";
+  const resolved =
+    "https://gitlab.example.test/group/sub/project/uploads/648d97c6eef5fc5df8d1004565b3ee5a/sample.jpg";
+
+  it("resolves a merge request's project upload against its repository", () => {
+    const extensions = pullRequestMarkdownExtensions({
+      provider: "gitlab",
+      url: "https://gitlab.example.test/group/sub/project/-/merge_requests/7",
+    });
+    expect(imageSources(`![shot](${upload})`, extensions)).toEqual([resolved]);
+  });
+
+  it("gives issue bodies the same repository media context as merge requests", () => {
+    const context = issueMarkdownContext(
+      {
+        tracker: IssueTrackerKind.make("gitlab"),
+        scope: "group/sub/project",
+        url: "https://gitlab.example.test/group/sub/project/-/work_items/1031",
+      },
+      null,
+    );
+    expect(context.repository).toBe("group/sub/project");
+    expect(context.extensions.changeRequest).toMatchObject({
+      provider: "gitlab",
+      repositoryUrl: "https://gitlab.example.test/group/sub/project",
+    });
+    expect(imageSources(`![shot](${upload})`, context.extensions)).toEqual([resolved]);
   });
 });
 
