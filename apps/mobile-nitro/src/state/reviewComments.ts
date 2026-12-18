@@ -113,6 +113,11 @@ export function removeReviewComment(ref: ScopedThreadRef, contextId: string): vo
   );
 }
 
+export function clearReviewComments(ref: ScopedThreadRef): void {
+  const atom = pendingReviewCommentsAtom(ref);
+  if (appAtomRegistry.get(atom).length > 0) appAtomRegistry.set(atom, []);
+}
+
 /**
  * Takes the pending comments for a send: the text with their chips after it, and their records.
  * `restore` puts them back when the send fails.
