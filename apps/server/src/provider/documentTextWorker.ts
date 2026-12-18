@@ -1888,6 +1888,16 @@ function normalizeNumberFormatId(value: string | undefined): string | undefined 
 
 function* xstringText(node: XmlNode): Generator<string, void> {
   if (HIDDEN.has(node.name)) return;
+  const script = node.name === "r" && childNamed(childNamed(node, "rPr"), "vertAlign")?.attrs.val;
+  if (script === "superscript" || script === "subscript") {
+    // Like Word runs, a raised or lowered run keeps its position only when it is a number.
+    const value = [...children(node)].flatMap((child) => [...xstringText(child)]).join("");
+    const number = value.trim();
+    yield /^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number)
+      ? value.replace(number, scriptNumber(number, script))
+      : value;
+    return;
+  }
   if (node.name !== "t" && node.name !== "v") {
     for (const child of children(node)) yield* xstringText(child);
     return;
