@@ -83,11 +83,7 @@ import {
 } from "@t3tools/shared/toolOutput";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import {
-  getModelSelectionStringOptionValue,
-  modelSelectionsEqual,
-  trimMessageText,
-} from "@t3tools/shared/model";
+import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
 
 import {
@@ -4516,11 +4512,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.policy = policy;
     });
 
-    const applyTurnPolicy = Effect.fnUntraced(function* (
-      state: ThreadState,
-      policy: RulesPolicy,
-      selection: ModelSelection | undefined,
-    ) {
+    const applyTurnPolicy = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
       const sessionID = Session.ID.make(state.sessionId);
       if (!state.agentFresh) {
         const native = yield* client.session.get({ sessionID });
@@ -4530,10 +4522,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.agentFresh = true;
         }
       }
-      let agent =
-        policy.interactionMode === "plan"
-          ? "plan"
-          : getModelSelectionStringOptionValue(selection, "agent");
+      // Clients serialize the default agent option, so only Plan mode switches agents.
+      let agent: string | undefined = policy.interactionMode === "plan" ? "plan" : undefined;
       if (agent === undefined && state.agent === "plan") {
         agent = state.beforePlan;
         if (agent === undefined) {
@@ -5589,7 +5579,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           if (state.pendingScriptDiscovery !== undefined) yield* recoverScripts(state);
           if (threadInput.runtimePolicy !== undefined) {
-            yield* applyTurnPolicy(state, threadInput.runtimePolicy, threadInput.modelSelection);
+            yield* applyTurnPolicy(state, threadInput.runtimePolicy);
           } else {
             yield* writeRules(state, state.policy);
           }
@@ -5688,7 +5678,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }),
                 });
               }
-              yield* applyTurnPolicy(state, turnInput.runtimePolicy, turnInput.modelSelection);
+              yield* applyTurnPolicy(state, turnInput.runtimePolicy);
               // A root thread's seed or generated title is left to OpenCode, which titles the session itself.
               if (
                 turnInput.appThread.titleRenamed === true ||

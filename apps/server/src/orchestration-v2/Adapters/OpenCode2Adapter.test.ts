@@ -834,7 +834,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("falls back to build without Plan history and honors an explicit agent", () =>
+  it.effect("falls back to build without Plan history and ignores a serialized agent option", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed(
         [
@@ -842,7 +842,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...req("session.switchAgent", { sessionID: SESSION, agent: "build" }),
           ...promptSeq(),
           execOk(),
-          ...req("session.switchAgent", { sessionID: SESSION, agent: "x" }),
           ...promptSeq(),
           execOk(),
         ],
