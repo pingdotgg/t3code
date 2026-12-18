@@ -8,6 +8,7 @@ import {
   type OrchestrationGetTurnDiffResult,
   type OrchestrationV2GetTurnItemInput,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -17,6 +18,7 @@ import { Atom } from "effect/reactivity";
 
 import {
   applyCommandOutputFrame,
+  commandProgressView,
   EMPTY_COMMAND_OUTPUT,
   type CommandOutputView,
 } from "./commandOutput.ts";
@@ -173,6 +175,19 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
           frames.pipe(
             Stream.scan(() => EMPTY_COMMAND_OUTPUT, applyCommandOutputFrame),
             Stream.filter((view) => view !== EMPTY_COMMAND_OUTPUT),
+          ),
+      }),
+      // Parsed progress for a background command's collapsed row; never carries output text.
+      // It stays open while the row shows, since background work outlives its row's settlement.
+      commandProgress: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+        label: "environment-data:orchestration-v2:command-progress",
+        tag: ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
+        idleTtlMs: 0,
+        transform: (frames) =>
+          frames.pipe(
+            Stream.mapEffect((frame) =>
+              Effect.map(Clock.currentTimeMillis, (now) => commandProgressView(frame, now)),
+            ),
           ),
       }),
       // The open thread's predicted next prompt, while its composer is mounted.

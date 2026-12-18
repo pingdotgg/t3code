@@ -1,0 +1,169 @@
+import type { CommandProgressView } from "@t3tools/client-runtime/state/command-output";
+import type {
+  EnvironmentId,
+  OrchestrationV2CommandProgress,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import { formatBytes } from "@t3tools/shared/formatBytes";
+import { msg, useGT, useLocale, useMessages } from "gt-react";
+
+import { tickTextContent } from "~/lib/tickTextContent";
+import { cn } from "~/lib/utils";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQuery } from "../../state/query";
+import { useCommandOutputStreaming } from "./CommandOutputPanel";
+
+/** Awaited work this quiet gets a hint; dev servers and watchers never do. */
+const STALL_AFTER_MS = 2 * 60_000;
+
+export interface CommandProgressTarget {
+  readonly environmentId: EnvironmentId;
+  /** Absent for rows without a command item. */
+  readonly command: { readonly threadId: ThreadId; readonly itemId: TurnItemId } | null;
+}
+
+/** Parsed progress of a background command; one shared subscription per command, no output text. */
+function useCommandProgress({ environmentId, command }: CommandProgressTarget) {
+  const streams = useCommandOutputStreaming(environmentId);
+  return useEnvironmentQuery<CommandProgressView, unknown>(
+    command && streams
+      ? orchestrationEnvironment.v2.commandProgress({
+          environmentId,
+          input: { ...command, mode: "progress" },
+        })
+      : null,
+  ).data;
+}
+
+function clockText(seconds: number): string {
+  const whole = Math.floor(seconds);
+  const h = Math.floor(whole / 3600);
+  const m = Math.floor((whole % 3600) / 60);
+  const s = String(whole % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+function useProgressMeta(progress: OrchestrationV2CommandProgress) {
+  const gt = useGT();
+  const number = new Intl.NumberFormat(useLocale());
+  const { fraction, current, total, unit, noun, phase } = progress;
+  const percent = fraction === undefined ? undefined : `${Math.floor(fraction * 100)}%`;
+  if (current === undefined || total === undefined) return percent;
+  switch (unit) {
+    case "bytes":
+      return gt`${{ percent }} · ${{ current: formatBytes(current) }} of ${{ total: formatBytes(total) }}`;
+    case "seconds":
+      return gt`${{ percent }} · ${{ current: clockText(current) }} of ${{ total: clockText(total) }}`;
+    case "steps":
+      return phase
+        ? gt`step ${{ current }} / ${{ total }} · ${{ phase }}`
+        : gt`step ${{ current }} / ${{ total }}`;
+    default:
+      return noun === "tests"
+        ? gt`${{ current: number.format(current) }} / ${{ total: number.format(total) }} tests`
+        : `${number.format(current)} / ${number.format(total)}`;
+  }
+}
+
+function ProgressBar({ fraction, label }: { readonly fraction: number; readonly label: string }) {
+  const percent = Math.round(fraction * 1000) / 10;
+  return (
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      className="h-0.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted forced-colors:border"
+    >
+      <div
+        className="h-full rounded-full bg-primary transition-[width] duration-300 ease-out motion-reduce:transition-none forced-colors:bg-[Highlight]"
+        style={{ width: `${percent}%` }}
+      />
+    </div>
+  );
+}
+
+function StallHint({ lastOutputAt }: { readonly lastOutputAt: number }) {
+  const resolve = useMessages();
+  return (
+    <span
+      className="shrink-0 text-warning-foreground empty:hidden"
+      ref={tickTextContent((nowMs) => {
+        const quiet = nowMs - lastOutputAt;
+        return quiet < STALL_AFTER_MS
+          ? ""
+          : resolve(msg`No output for ${{ minutes: Math.floor(quiet / 60_000) }} min`);
+      }, true)}
+    />
+  );
+}
+
+function ProgressMeta({ progress }: { readonly progress: OrchestrationV2CommandProgress }) {
+  const gt = useGT();
+  const meta = useProgressMeta(progress);
+  const failed = progress.counts?.failed;
+  return (
+    <>
+      {meta ? <span className="min-w-0 truncate tabular-nums">{meta}</span> : null}
+      {failed ? (
+        <span className="shrink-0 text-destructive-foreground">{gt`${{ failed }} failed`}</span>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * Bar and meta line under a background command, with a quiet-output hint for awaited work.
+ * Renders nothing for commands without determinate progress that are not stalled.
+ */
+export function CommandProgressDetail(props: {
+  readonly target: CommandProgressTarget;
+  readonly awaited: boolean;
+  readonly startedAtMs: number | null;
+  readonly layout: "line" | "row";
+  readonly className?: string;
+}) {
+  const gt = useGT();
+  const view = useCommandProgress(props.target);
+  const progress = view?.progress;
+  const fraction = progress?.fraction;
+  const lastOutputAt = view?.lastOutputAt ?? props.startedAtMs;
+  const stall = props.awaited && lastOutputAt !== null;
+  if (fraction === undefined && !stall) return null;
+  const label = gt`Command progress`;
+  if (props.layout === "row") {
+    return (
+      <div className={cn("flex items-center gap-2 text-xs text-muted-foreground", props.className)}>
+        {fraction === undefined || !progress ? null : (
+          <>
+            <ProgressBar fraction={fraction} label={label} />
+            <ProgressMeta progress={progress} />
+          </>
+        )}
+        {stall ? <StallHint lastOutputAt={lastOutputAt} /> : null}
+      </div>
+    );
+  }
+  return (
+    <div className={cn("space-y-1 text-xs text-muted-foreground", props.className)}>
+      {fraction === undefined || !progress ? null : (
+        <div className="flex">
+          <ProgressBar fraction={fraction} label={label} />
+        </div>
+      )}
+      <div className="flex min-w-0 items-baseline gap-2">
+        {fraction === undefined || !progress ? null : <ProgressMeta progress={progress} />}
+        {stall ? <StallHint lastOutputAt={lastOutputAt} /> : null}
+      </div>
+    </div>
+  );
+}
+
+/** The command's last output line, for a row that has no determinate progress to show. */
+export function CommandLastLine({ target }: { readonly target: CommandProgressTarget }) {
+  const progress = useCommandProgress(target)?.progress;
+  if (!progress?.lastLine || progress.fraction !== undefined) return null;
+  return <span className="font-mono">{progress.lastLine}</span>;
+}

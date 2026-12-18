@@ -23772,5 +23772,11 @@
   "db7510b9fd01d062": "Anulaciones",
   "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
   "1c62629150f90c20": "Todos los repositorios de este propietario",
-  "d474542c17ada902": "Añadir anulación"
+  "d474542c17ada902": "Añadir anulación",
+  "4170e6ec3a779bbb": ["No output for ", ["minutes"], " min"],
+  "b31f9ce2c5879dc0": [["percent"], " · ", ["current"], " of ", ["total"]],
+  "5d2069aa44917cb9": ["step ", ["current"], " / ", ["total"], " · ", ["phase"]],
+  "f65260dd0e64193e": ["step ", ["current"], " / ", ["total"]],
+  "a506e55c6ca5dae5": [["current"], " / ", ["total"], " tests"],
+  "3e6e15365d2ec3c5": "Command progress"
 }

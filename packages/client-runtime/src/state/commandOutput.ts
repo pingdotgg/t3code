@@ -1,4 +1,7 @@
-import type { OrchestrationV2CommandOutputFrame } from "@t3tools/contracts";
+import type {
+  OrchestrationV2CommandOutputFrame,
+  OrchestrationV2CommandProgress,
+} from "@t3tools/contracts";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
@@ -33,5 +36,22 @@ export function applyCommandOutputFrame(
       frame.text,
     ),
     running: frame.running,
+  };
+}
+
+/** A collapsed row's parsed progress. `lastOutputAt` is on this client's clock. */
+export interface CommandProgressView {
+  readonly progress: OrchestrationV2CommandProgress | undefined;
+  readonly lastOutputAt: number | undefined;
+}
+
+export function commandProgressView(
+  frame: OrchestrationV2CommandOutputFrame,
+  receivedAt: number,
+): CommandProgressView {
+  const quietMs = frame.progress?.quietMs;
+  return {
+    progress: frame.progress,
+    lastOutputAt: quietMs === undefined ? undefined : receivedAt - quietMs,
   };
 }

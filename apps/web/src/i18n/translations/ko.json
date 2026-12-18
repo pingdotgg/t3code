@@ -22517,5 +22517,11 @@
   "db7510b9fd01d062": "재정의",
   "4b0d04596075e4c8": "모든 저장소가 기본 계정을 사용합니다. 소유자나 저장소별로 다른 로그인을 사용하려면 재정의를 추가하세요.",
   "1c62629150f90c20": "이 소유자의 모든 저장소",
-  "d474542c17ada902": "재정의 추가"
+  "d474542c17ada902": "재정의 추가",
+  "4170e6ec3a779bbb": ["No output for ", ["minutes"], " min"],
+  "b31f9ce2c5879dc0": [["percent"], " · ", ["current"], " of ", ["total"]],
+  "5d2069aa44917cb9": ["step ", ["current"], " / ", ["total"], " · ", ["phase"]],
+  "f65260dd0e64193e": ["step ", ["current"], " / ", ["total"]],
+  "a506e55c6ca5dae5": [["current"], " / ", ["total"], " tests"],
+  "3e6e15365d2ec3c5": "Command progress"
 }

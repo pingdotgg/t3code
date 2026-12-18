@@ -25,6 +25,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { InlineButton } from "../ui/button";
 import { BackgroundWorkStatus } from "./AgentElapsed";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
+import { CommandProgressDetail } from "./CommandProgress";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useThreadNowDisclosure } from "./ThreadNow";
@@ -361,6 +362,21 @@ function BackgroundWorkDetailsContent(
                           ) : null}
                         </ShellCommandBlock>
                       ) : null}
+                      <CommandProgressDetail
+                        target={{
+                          environmentId: props.environmentId,
+                          command:
+                            item?.type === "command_execution"
+                              ? { threadId: task.sourceThreadId ?? item.threadId, itemId: item.id }
+                              : null,
+                        }}
+                        awaited={task.awaited === true}
+                        startedAtMs={
+                          item?.startedAt ? DateTime.toEpochMillis(item.startedAt) : null
+                        }
+                        layout="row"
+                        className="px-2"
+                      />
                     </div>
                   </BackgroundWorkBranchRow>
                 );
