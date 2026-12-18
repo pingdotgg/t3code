@@ -11,6 +11,7 @@ import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcp
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -22,6 +23,7 @@ import {
   discoverStdio,
   makeStdioRoute,
   type StdioRoutes,
+  type StdioServer,
 } from "../../mcp/StdioMcp.ts";
 import { expandEnvironmentReferences } from "../../mcp/mcpEnvironmentReferences.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
@@ -128,11 +130,10 @@ const claudeCommands = Effect.fn("ClaudeAdapter.claudeCommands")(function* (
     // Claude filters project env by trust. Never apply a repository's PATH or NODE_OPTIONS ourselves.
     else if (source.env && file !== path.join(config, "remote-settings.json")) return;
   }
+  const settingsEnv = { ...userEnv, ...settings.env, ...managedEnv };
   const environment: NodeJS.ProcessEnv = {
     ...env,
-    ...userEnv,
-    ...settings.env,
-    ...managedEnv,
+    ...settingsEnv,
     CLAUDE_PROJECT_DIR: cwd,
     CLAUDECODE: "1",
   };
@@ -147,7 +148,7 @@ const claudeCommands = Effect.fn("ClaudeAdapter.claudeCommands")(function* (
   }
   const raw = yield* read(path.join(env.CLAUDE_CONFIG_DIR ? config : home, ".claude.json"));
   const parsed = yield* decodeConfig(raw);
-  if (!parsed.mcpServers) return { local, environment, servers: [] };
+  if (!parsed.mcpServers) return { local, settingsEnv, environment, servers: [] };
   const projects = [parsed.projects?.[cwd], parsed.projects?.[local]];
   const commands = new Set<string>();
   // A session command deny also matches another server registered with the same arguments.
@@ -194,6 +195,7 @@ const claudeCommands = Effect.fn("ClaudeAdapter.claudeCommands")(function* (
   });
   return {
     local,
+    settingsEnv,
     environment,
     servers: expandEnvironmentReferences(servers, (name) => environment[name]).servers,
   };
@@ -228,7 +230,22 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
           ),
       ) ||
       (options.managedSettings && hasPolicy(options.managedSettings)) ||
-      options.strictMcpConfig
+      options.strictMcpConfig ||
+      options.settingSources !== undefined ||
+      options.plugins?.length ||
+      // Launch flags arrive separately from the SDK options, including valueless flags.
+      [
+        "strict-mcp-config",
+        "mcp-config",
+        "setting-sources",
+        "settings",
+        "plugin-dir",
+        "plugin-url",
+        "worktree",
+        "bare",
+        "restricted",
+        "safe-mode",
+      ].some((key) => Object.hasOwn(options.extraArgs ?? {}, key))
     )
       return;
     const source = yield* claudeCommands(cwd, env, settings, options.managedSettings);
@@ -243,7 +260,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
     const servers: Record<string, McpServerConfig> = { ...mcpServers };
     const denied: NonNullable<Settings["deniedMcpServers"]> = [];
     const learn: Array<Effect.Effect<void>> = [];
-    const owned: string[] = [];
+    const owned = new Set<StdioServer>();
     const user = source.servers.filter(
       (s) =>
         !Object.hasOwn(servers, s.name) &&
@@ -264,8 +281,17 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         )
       )
         continue;
+      // Settings can select a backend. The inherited environment also contains per-session IDs.
       const hash = NodeCrypto.createHash("sha256")
-        .update(stringify([session.providerInstanceId, source.local, name, transport]))
+        .update(
+          stringify([
+            session.providerInstanceId,
+            source.local,
+            source.settingsEnv,
+            name,
+            transport,
+          ]),
+        )
         .digest("hex");
       const file = path.join(directory, hash);
       const readCatalog = fs.readFileString(file).pipe(
@@ -314,11 +340,17 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         return connectStdio(child, push);
       };
       const forget = fs.remove(file).pipe(Effect.ignore);
+      const server = { name, transport, fromClaude };
       if (!saved || now - saved.time > 30 * 60_000) {
+        // A session can lose access even before its delayed discovery starts.
+        const revoked = yield* Deferred.make<void>();
+        routes.discoveries.set(server, revoked);
+        owned.add(server);
         learn.push(
           Effect.suspend(() => {
             const offer = routes.offer;
-            if (!offer || refreshing.has(file)) return Effect.void;
+            if (!offer || refreshing.has(file) || !routes.discoveries.has(server))
+              return Effect.void;
             refreshing.add(file);
             return Effect.gen(function* () {
               // Another session may have learned this command while we waited for Claude to start.
@@ -341,14 +373,18 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
               const temp = file + "." + NodeCrypto.randomUUID();
               yield* fs.writeFileString(temp, safe, { mode: 0o600, flag: "wx" });
               yield* fs.rename(temp, file);
-            }).pipe(Effect.ignore, Effect.ensuring(Effect.sync(() => refreshing.delete(file))));
-          }),
+            }).pipe(
+              Effect.ignore,
+              Effect.raceFirst(Deferred.await(revoked)),
+              Effect.ensuring(Effect.sync(() => refreshing.delete(file))),
+            );
+          }).pipe(Effect.ensuring(Effect.sync(() => routes.discoveries.delete(server)))),
         );
       }
       if (!saved?.catalog) continue;
       const id = "~" + NodeCrypto.randomUUID();
       const route = yield* makeStdioRoute(
-        { name, transport, fromClaude },
+        server,
         connect,
         saved.catalog,
         NodeCrypto.randomUUID(),
@@ -356,7 +392,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         startupMs,
       );
       routes.set(id, route);
-      owned.push(id);
+      owned.add(route);
       if (fromClaude) denied.push({ serverCommand: [transport.command, ...transport.args] });
       servers[name] = {
         type: "http",
@@ -374,12 +410,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
       learn: learn.length
         ? Effect.all(learn, { concurrency: 3, discard: true }).pipe(Effect.delay("30 seconds"))
         : Effect.void,
-      close: () => {
-        for (const id of owned) {
-          routes.get(id)?.close();
-          routes.delete(id);
-        }
-      },
+      close: () => routes.closeWhere((server) => owned.has(server)),
     };
   },
   Effect.orElseSucceed(() => undefined),

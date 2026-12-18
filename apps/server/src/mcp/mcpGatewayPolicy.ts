@@ -1,6 +1,6 @@
 import type { ServerSettings, ThreadToolOverrides, ProjectId } from "@t3tools/contracts";
 
-import type { StdioRoute } from "./StdioMcp.ts";
+import type { StdioServer } from "./StdioMcp.ts";
 import type { McpGatewayUpstream } from "./McpGateway.ts";
 import { REFERENCE } from "./mcpEnvironmentReferences.ts";
 import { resolveAgentTools } from "./resolveAgentTools.ts";
@@ -110,7 +110,7 @@ export const gatewayStillAllows = (
     readonly projectId: ProjectId | null;
     readonly toolOverrides?: ThreadToolOverrides | undefined;
   } | null,
-  upstream: McpGatewayUpstream | StdioRoute,
+  upstream: McpGatewayUpstream | StdioServer,
 ): boolean => {
   if (!settings.mcpGatewayEnabled || thread === null) return false;
   const tools = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);

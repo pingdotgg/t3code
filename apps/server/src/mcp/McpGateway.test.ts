@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
   MessageId,
@@ -686,7 +687,7 @@ it.live("ends open streams when the credential is revoked or settings change", (
     yield* route();
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     const changed = yield* openHeldStream(handler);
-    yield* gateway.policyChanged;
+    yield* gateway.policyChanged(DEFAULT_SERVER_SETTINGS).pipe(Effect.provide(services));
     assert.isTrue((yield* Effect.promise(() => changed.reader.read())).done);
 
     // A sign-out ends only that server's relays.
@@ -824,7 +825,7 @@ it.effect("ends the stdio startup deadline when the handshake completes", () =>
       () => ({
         closed: false,
         send: () => {},
-        close: () => {},
+        close: () => done.reject(new Error("MCP server stopped")),
         initialize: async () => ({}),
         ask: async () => {
           calling.resolve();
@@ -869,7 +870,11 @@ it.live(
         const {method,id,params}=JSON.parse(line);
         if(id===undefined)return;
         if(method==="subscriptions/listen"){ listening=true;return; }
-        const result=method==="server/discover"?{}:{content:[{type:"text",text:listening && params.name}]};
+        if(params?.name==="hold"){
+          console.log(JSON.stringify({jsonrpc:"2.0",method:"notifications/tools/list_changed"}));
+          return;
+        }
+        const result=method==="server/discover"?{}:{content:[{type:"text",text:listening && params.name+"\\u2028a\\u2029b"}]};
         console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
       });
     `;
@@ -929,10 +934,26 @@ it.live(
           ...auth,
           body: rpc("tools/call", id, { name: "echo" }),
         });
-        assert.include(yield* Effect.promise(() => response.text()), "echo");
+        assert.include(yield* Effect.promise(() => response.text()), "echo\u2028a\u2029b");
       }
       assert.strictEqual(starts, 1);
-      yield* gateway.revokeCredential("credential-a");
+      const held = yield* call(handler, path, {
+        ...auth,
+        body: rpc("tools/call", 5, { name: "hold" }),
+      }).pipe(Effect.forkChild);
+      const notice = yield* Effect.promise(() => reader.read());
+      assert.include(new TextDecoder().decode(notice.value), "notifications/tools/list_changed");
+      const settings = { ...DEFAULT_SERVER_SETTINGS, mcpGatewayEnabled: true };
+      yield* gateway
+        .policyChanged({
+          ...settings,
+          mcpServers: { files: { enabled: true, transport: local.transport } },
+        })
+        .pipe(Effect.provide(services));
+      assert.isTrue(routes.has("~files"));
+      yield* gateway.policyChanged(settings).pipe(Effect.provide(services));
+      const stopped = yield* Fiber.join(held);
+      assert.include(yield* Effect.promise(() => stopped.text()), "error");
       assert.isTrue((yield* Effect.promise(() => reader.read())).done);
       assert.strictEqual((yield* call(handler, path, { ...auth, body })).status, 404);
     }).pipe(Effect.scoped),

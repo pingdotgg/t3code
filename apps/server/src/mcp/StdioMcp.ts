@@ -1,8 +1,7 @@
-import * as NodeReadline from "node:readline";
-
 import type { McpStdioTransport } from "@t3tools/contracts";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -83,15 +82,26 @@ export function connectStdio(
   };
   child.once("error", close).once("exit", close);
   child.stdin!.on("error", close);
-  child.stdout!.on("error", close);
-  NodeReadline.createInterface({ input: child.stdout! })
-    .on("line", (line) => {
-      const message = Option.getOrUndefined(parse(line));
-      if (!message) return;
-      if (message.method !== undefined) return push(message);
-      pending.get(message.id)?.resolve(message);
-      pending.delete(message.id);
+  // Only LF frames MCP messages. JSON strings can contain literal U+2028 and U+2029.
+  let partial = "";
+  child
+    .stdout!.setEncoding("utf8")
+    .on("error", close)
+    .on("data", (chunk: string) => {
+      const lines = chunk.split("\n");
+      lines[0] = partial + lines[0];
+      partial = lines.pop()!;
+      for (const line of lines) {
+        const message = Option.getOrUndefined(parse(line));
+        if (!message) continue;
+        if (message.method !== undefined) push(message);
+        else {
+          pending.get(message.id)?.resolve(message);
+          pending.delete(message.id);
+        }
+      }
     })
+    .on("end", close)
     .on("close", close);
   const send = (message: Message) => {
     if (!closed) child.stdin!.write(JSON.stringify(message) + "\n");
@@ -187,7 +197,8 @@ export async function discoverStdio(
         };
         if (Object.hasOwn(pages, pageKey(message))) throw new Error("Repeated MCP cursor");
         const { result, error } = await server.ask(message);
-        if (!error && !Array.isArray(result?.[key])) throw new Error("Incomplete MCP catalog");
+        if (error ? error.code !== -32601 : !Array.isArray(result?.[key]))
+          throw new Error("Incomplete MCP catalog");
         pages[pageKey(message)] = error ? { error } : { result };
         cursor = result?.nextCursor;
       } while (typeof cursor === "string" && cursor.length > 0);
@@ -198,8 +209,28 @@ export async function discoverStdio(
   }
 }
 
+export interface StdioServer {
+  name: string;
+  transport: McpStdioTransport;
+  fromClaude: boolean;
+}
+
 export class StdioRoutes extends Map<string, StdioRoute> {
+  readonly discoveries = new Map<StdioServer, Deferred.Deferred<void>>();
   offer?: Message;
+  closeWhere(drop: (server: StdioServer) => boolean) {
+    for (const [server, revoked] of this.discoveries) {
+      if (!drop(server)) continue;
+      Deferred.doneUnsafe(revoked, Effect.void);
+      this.discoveries.delete(server);
+    }
+    for (const [id, route] of this) {
+      if (!drop(route)) continue;
+      route.close();
+      this.delete(id);
+    }
+  }
+
   capture(body: string) {
     if (this.offer) return;
     const message = Option.getOrUndefined(parse(body));
@@ -211,7 +242,7 @@ export class StdioRoutes extends Map<string, StdioRoute> {
 export type StdioRoute = Effect.Success<ReturnType<typeof makeStdioRoute>>;
 
 export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
-  server: { name: string; transport: McpStdioTransport; fromClaude: boolean },
+  server: StdioServer,
   connect: Connect,
   catalog: Catalog,
   session: string,
@@ -234,11 +265,10 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
   };
   const push = (event: Message) => {
     if (event.method === "notifications/subscriptions/acknowledged") return;
-    const queue =
-      catalog.stateless && event.method === "notifications/progress"
-        ? progress.get(event.params?.progressToken)
-        : events;
-    if (queue) Queue.offerUnsafe(queue, encode(event));
+    if (catalog.stateless && event.method === "notifications/progress") {
+      const queue = progress.get(event.params?.progressToken);
+      if (queue) Queue.offerUnsafe(queue, encode(event));
+    } else if (!catalog.stateless || subscription) Queue.offerUnsafe(events, encode(event));
   };
   // All concurrent requests share one bounded handshake. The caller owns the tool deadline.
   const start = (init: Message) => {

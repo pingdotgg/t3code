@@ -5,6 +5,7 @@ import {
   type McpHttpTransport,
   type ProviderInstanceId,
   type ResolvedMcpServer,
+  type ServerSettings,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
@@ -14,7 +15,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
+import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 import { StdioRoutes } from "./StdioMcp.ts";
@@ -98,8 +101,10 @@ export class McpGateway extends Context.Service<
     readonly routes: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly revokeCredential: (credentialId: string) => Effect.Effect<void>;
-    /** Ends every open relay so the next request is checked against current settings. */
-    readonly policyChanged: Effect.Effect<void>;
+    /** Ends open HTTP relays and stops commands the thread can no longer use. */
+    readonly policyChanged: (
+      settings: ServerSettings,
+    ) => Effect.Effect<void, never, ProjectionStore.ProjectionStoreV2>;
     /** Ends open relays to one server, such as after T3 signs out of it; others keep running. */
     readonly serverChanged: (name: string) => Effect.Effect<void>;
     /** Threads whose current route offers this server, routed through T3 or not yet. */
@@ -140,8 +145,7 @@ const make = Effect.gen(function* () {
   });
 
   const revoke = (binding: ThreadBinding) => {
-    for (const route of binding.stdio.values()) route.close();
-    binding.stdio.clear();
+    binding.stdio.closeWhere(() => true);
     return Deferred.succeed(binding.revoked, undefined);
   };
 
@@ -267,10 +271,18 @@ const make = Effect.gen(function* () {
     } satisfies McpGatewayRoute;
   });
 
-  const policyChanged = Effect.gen(function* () {
+  const policyChanged = Effect.fn("McpGateway.policyChanged")(function* (settings: ServerSettings) {
     const fresh = yield* Deferred.make<void>();
     const ended = yield* Ref.getAndSet(policyEpoch, fresh);
     yield* Deferred.succeed(ended, undefined);
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    for (const [threadId, { stdio }] of yield* Ref.get(bindings)) {
+      if (!stdio.size && !stdio.discoveries.size) continue;
+      const thread = settings.mcpGatewayEnabled
+        ? yield* projections.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null))
+        : null;
+      stdio.closeWhere((command) => !gatewayStillAllows(settings, thread, command));
+    }
   });
 
   return McpGateway.of({

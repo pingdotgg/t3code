@@ -77,8 +77,9 @@ Later sessions can see those tools immediately. Each session starts its own proc
 and stops it when the session ends. A new session can still ask for consent when you use the tool.
 
 This applies to servers in Settings → Tools and your user `~/.claude.json`. If an administrator
-manages MCP servers or your settings allow or deny specific servers, Claude handles startup.
-Project and plugin servers stay with Claude. A subagent
+manages MCP servers, your settings allow or deny specific servers, or your project sets `env`
+in Claude settings, Claude handles startup. The same applies when launch flags change which
+servers or settings Claude loads. Project and plugin servers stay with Claude. A subagent
 that uses the exact same command and arguments as a user server can lose access to that command.
 For these servers, or for one that must start right away to watch files or open a port, turn on
 **Start with every Claude session** in Settings → Tools.
