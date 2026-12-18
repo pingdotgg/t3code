@@ -463,24 +463,41 @@ function parseRepositoryPath(repository: string): {
   return { namespacePath, projectPath };
 }
 
-function parseRepositoryLookup(repository: string): {
+function parseRepositoryLookup(
+  repository: string,
+  defaultGitLabHost: string,
+): {
   readonly host: string | null;
   readonly projectPath: string;
 } {
   const trimmed = repository.trim();
-  if (!/^https?:\/\//i.test(trimmed)) return { host: null, projectPath: repository };
-  try {
-    const url = new URL(trimmed);
-    const projectPath = decodeURIComponent(url.pathname)
-      .replace(/\/-(?:\/.*)?$/, "")
-      .replace(/^\/+|\/+$/g, "")
-      .replace(/\.git$/, "");
-    return projectPath.length === 0
-      ? { host: null, projectPath: repository }
-      : { host: url.host, projectPath };
-  } catch {
-    return { host: null, projectPath: repository };
+  let host: string | null = null;
+  let path = trimmed;
+  if (/^(?:https?|ssh):\/\//i.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      // An ssh:// port is the SSH server's, not the API's.
+      host = url.protocol === "ssh:" ? url.hostname : url.host;
+      path = decodeURIComponent(url.pathname);
+    } catch {
+      return { host: null, projectPath: repository };
+    }
+  } else {
+    const scp = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/\/)(.+)$/.exec(trimmed);
+    const [first = "", ...rest] = trimmed.split("/");
+    if (scp) {
+      host = scp[1]!.toLowerCase();
+      path = scp[2]!;
+    } else if (rest.length > 0 && first.toLowerCase() === defaultGitLabHost) {
+      host = defaultGitLabHost;
+      path = rest.join("/");
+    }
   }
+  const projectPath = path
+    .replace(/\/-(?:\/.*)?$/, "")
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/\.git$/, "");
+  return projectPath.length === 0 ? { host: null, projectPath: repository } : { host, projectPath };
 }
 
 // glab prints a missing project or merge request as a bare 404, and an expired
@@ -744,7 +761,7 @@ export const make = Effect.gen(function* () {
       );
     }),
     getRepositoryCloneUrls: Effect.fn("GitLabCli.getRepositoryCloneUrls")(function (input) {
-      const { host, projectPath } = parseRepositoryLookup(input.repository);
+      const { host, projectPath } = parseRepositoryLookup(input.repository, defaultGitLabHost);
       return execute({
         cwd: input.cwd,
         ...(host === null ? {} : { callerNamedHost: host }),

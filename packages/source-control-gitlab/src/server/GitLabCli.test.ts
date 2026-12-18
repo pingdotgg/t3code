@@ -276,6 +276,11 @@ layer("GitLabCli.layer", (it) => {
     },
     { repository: "group/project.git", args: ["api", "projects/group%2Fproject"], env: {} },
     {
+      repository: "gitlab.com/group/project",
+      args: ["api", "--hostname", "gitlab.com", "projects/group%2Fproject"],
+      env: {},
+    },
+    {
       repository: "git@gitlab.example.com:group/sub/project.git",
       args: ["api", "--hostname", "gitlab.example.com", "projects/group%2Fsub%2Fproject"],
       env: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
