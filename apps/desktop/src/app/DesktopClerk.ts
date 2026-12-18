@@ -25,7 +25,7 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
-import { openClerkTokenStorage } from "./ClerkTokenStore.ts";
+import { openClerkTokenStorage, type ClerkTokenStorageTimeoutInfo } from "./ClerkTokenStore.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 
 export class DesktopClerkBridgeInitializationError extends Schema.TaggedError<
@@ -76,12 +76,18 @@ export class DesktopClerk extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopClerk") {}
 
-function createDesktopClerkBridge(stateDir: string, isDevelopment: boolean, userDataPath: string) {
+function createDesktopClerkBridge(
+  stateDir: string,
+  isDevelopment: boolean,
+  userDataPath: string,
+  onStorageTimeout: (info: ClerkTokenStorageTimeoutInfo) => void,
+) {
   return createClerkBridge({
     storage: openClerkTokenStorage(
       stateDir,
       (directory) => storage({ path: directory }),
       userDataPath,
+      { onTimeout: onStorageTimeout },
     ),
     manageSingleInstanceLock: false,
     passkeys: true,
@@ -149,10 +155,27 @@ export const make = Effect.gen(function* () {
     if (handleOpenUrl(url)) event.preventDefault();
   });
 
+  const preReadyContext = yield* Effect.context<never>();
+  let runStorageLog = Effect.runPromiseWith(preReadyContext);
+  const handleStorageTimeout = (info: ClerkTokenStorageTimeoutInfo) => {
+    void runStorageLog(
+      Effect.logWarning("Clerk token storage operation timed out", {
+        platform: environment.platform,
+        operation: info.operation,
+        timeoutMs: info.timeoutMs,
+      }),
+    );
+  };
+
   yield* Effect.acquireRelease(
     Effect.try({
       try: () =>
-        createDesktopClerkBridge(environment.stateDir, environment.isDevelopment, userDataPath),
+        createDesktopClerkBridge(
+          environment.stateDir,
+          environment.isDevelopment,
+          userDataPath,
+          handleStorageTimeout,
+        ),
       catch: (cause) =>
         new DesktopClerkBridgeInitializationError({
           stateDir: environment.stateDir,
@@ -180,6 +203,7 @@ export const make = Effect.gen(function* () {
       const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
+      runStorageLog = runPromise;
       let channelSwitchPromptOpen = false;
 
       const promptChannelSwitch = (additionalData: unknown) => {

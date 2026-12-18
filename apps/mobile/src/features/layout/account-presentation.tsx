@@ -14,8 +14,6 @@ import { hasCloudPublicConfig } from "../cloud/publicConfig";
 // of Clerk's navigation stack inside a native-stack screen.
 const accountSheetAtom = Atom.make<"closed" | "open" | "closing">("closed").pipe(Atom.keepAlive);
 
-export const accountSheetPresentedAtom = Atom.make((get) => get(accountSheetAtom) !== "closed");
-
 /** Opens sign-in, or the account profile when signed in. */
 export function openAccount() {
   appAtomRegistry.set(accountSheetAtom, "open");

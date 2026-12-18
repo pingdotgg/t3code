@@ -70,7 +70,6 @@ vi.mock("../../state/presentation", () => ({
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
-vi.mock("../../state/olderSettledShelf", () => ({ useOlderSettledCount: () => 0 }));
 vi.mock("../../state/project-grouping", () => ({
   useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "none" }),
 }));
@@ -104,8 +103,6 @@ vi.mock("../../state/use-composer-drafts", () => ({
   setStickyComposerModelSelection: vi.fn(),
   setComposerDraftContext: vi.fn(),
   scheduleUnusedComposerAttachmentCleanup: vi.fn(),
-  isComposerDraftEmpty: (draft: ComposerDraft) =>
-    draft.text === "" && draft.attachments.length === 0,
 }));
 
 vi.mock("../../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));

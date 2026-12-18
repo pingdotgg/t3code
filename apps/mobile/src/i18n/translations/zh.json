@@ -2758,6 +2758,7 @@
   "5f452876d6f22e93": "无法创建中继 token 的 DPoP 证明。",
   "5ccb5d6ac62fb4c4": "无法创建中继请求的 DPoP 证明。",
   "6901989f53524711": "无法获取 T3 Connect 登录 token。",
+  "533dc4383434bc67": ["获取 T3 Connect 登录 token 超时（", ["detail"], "）。"],
   "33a1468c910c1c59": "获取 T3 Connect 登录 token 超时。",
   "8d8c6560ae7c6983": "T3 Connect 登录 token 不可用。",
   "5dcd1920bf4390e5": "请先登录 T3 Connect，再注销环境。",
@@ -9733,38 +9734,6 @@
   "b305d7ec9afe74c5": "加载跳过的活动",
   "3d6039f3e56f6448": "正在等待托管平台状态",
   "9971ae2cae1008af": "正在检查状态",
-  "040125bbae5057f0": "非 Git 仓库",
-  "fbbe7bcdb2d3a858": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " 项变更"],
-        "other": [["count"], " 项变更"]
-      }
-    ]
-  ],
-  "0ca0aac1e87c7b75": "无更改",
-  "12872ba12102e52f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["领先 ", ["count"], " 个提交"],
-        "other": ["领先 ", ["count"], " 个提交"]
-      }
-    ]
-  ],
-  "da1f23910319e734": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["落后 ", ["count"], " 个提交"],
-        "other": ["落后 ", ["count"], " 个提交"]
-      }
-    ]
-  ],
   "a788b88c997a29aa": "Git 不可用",
   "776aa8e1314f266d": "当前工作区不是 Git 仓库。",
   "9ca614fdc51fd59d": "此连接无权修改源代码管理。",

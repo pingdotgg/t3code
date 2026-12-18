@@ -3102,6 +3102,7 @@
   "5f452876d6f22e93": "Could not create relay token DPoP proof.",
   "5ccb5d6ac62fb4c4": "Could not create relay request DPoP proof.",
   "6901989f53524711": "Could not obtain the T3 Connect session token.",
+  "533dc4383434bc67": ["Timed out obtaining the T3 Connect session token (", ["detail"], ")."],
   "33a1468c910c1c59": "Timed out obtaining the T3 Connect session token.",
   "8d8c6560ae7c6983": "The T3 Connect session token is unavailable.",
   "5dcd1920bf4390e5": "Sign in to T3 Connect before deregistering an environment.",
@@ -10511,38 +10512,6 @@
   "b305d7ec9afe74c5": "Load skipped activity",
   "3d6039f3e56f6448": "Waiting for host state",
   "9971ae2cae1008af": "Checking status",
-  "040125bbae5057f0": "Not a repo",
-  "fbbe7bcdb2d3a858": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " changed"],
-        "other": [["count"], " changed"]
-      }
-    ]
-  ],
-  "0ca0aac1e87c7b75": "Clean",
-  "12872ba12102e52f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ahead"],
-        "other": [["count"], " ahead"]
-      }
-    ]
-  ],
-  "da1f23910319e734": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " behind"],
-        "other": [["count"], " behind"]
-      }
-    ]
-  ],
   "a788b88c997a29aa": "Git unavailable",
   "776aa8e1314f266d": "This workspace is not a git repository.",
   "9ca614fdc51fd59d": "This connection cannot change source control.",

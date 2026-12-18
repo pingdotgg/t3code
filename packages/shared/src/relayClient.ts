@@ -323,6 +323,12 @@ export class RelayClientTransportWarningTracker {
     this.maxBackoffMs = options.maxBackoffMs ?? DEFAULT_TLS_EOF_MAX_BACKOFF_MS;
   }
 
+  registered(): void {
+    this.tlsEofStreak = 0;
+    this.lastTlsEofAtMs = null;
+    this.tlsEofEscalation = 0;
+  }
+
   record(line: string, nowMs: number): RelayClientTransportWarningEvent | null {
     const kind = classifyRelayClientTransportWarning(line);
     if (kind === null) return null;

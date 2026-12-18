@@ -3,29 +3,9 @@ import type { ReactNode } from "react";
 import { Platform } from "react-native";
 
 import { useMobileNavigationTheme } from "../../lib/useMobileNavigationTheme";
-import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { createV5StackNavigator } from "../../native/createV5StackNavigator";
-import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import type { AppScreenOptions } from "../../native/glass-header-options";
 import { pageRoute } from "./route-options";
-
-/**
- * Screen options for a stack nested in a sheet, so its pages push inside the sheet with the
- * same bar as a sheet route. Android hides the native header: pages draw AppBar in-tree.
- */
-export function useSheetStackOptions(): AppScreenOptions {
-  const theme = useUniwindTheme();
-  const background = theme["--color-sheet-solid"];
-  return {
-    ...pageRoute({ itemStyle: "standard" }),
-    animation: Platform.OS === "android" ? "default" : "slide_from_right",
-    contentStyle: { backgroundColor: background },
-    gestureEnabled: true,
-    headerShown: Platform.OS !== "android",
-    headerStyle: { backgroundColor: NATIVE_LIQUID_GLASS_SUPPORTED ? "transparent" : background },
-    headerTintColor: theme["--color-foreground"],
-  };
-}
 
 const Standalone = createV5StackNavigator<{ Standalone: undefined }>();
 

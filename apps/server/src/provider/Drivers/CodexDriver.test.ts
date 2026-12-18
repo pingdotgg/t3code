@@ -1026,6 +1026,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           const catalog = yield* fs.readFileString(catalogPath);
           expect(JSON.parse(catalog).models).toEqual([
             manual,
+            expect.objectContaining({ slug: "bundled-model", context_window: 120_000 }),
             expect.objectContaining({
               slug,
               display_name: "Custom model",
@@ -1038,6 +1039,12 @@ it.layer(layerTest)("CodexDriver", (it) => {
       yield* run("custom-model", "priority");
       yield* run("custom-model", "ultrafast");
       yield* run("renamed-model", "fast");
+      yield* run("renamed-model", "ultrafast").pipe(
+        Effect.updateService(ChildProcessSpawner.ChildProcessSpawner, (spawner) => ({
+          ...spawner,
+          string: () => Effect.succeed("unknown command: models"),
+        })),
+      );
     }).pipe(
       Effect.provideService(
         ChildProcessSpawner.ChildProcessSpawner,
@@ -1059,7 +1066,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
                         slug: "bundled-model",
                         supported_in_api: true,
                         base_instructions: "Fixture instructions",
+                        context_window: 120_000,
                       },
+                      { slug: "manual-model", context_window: 100_000 },
                     ],
                   }),
                 ),

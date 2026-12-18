@@ -809,6 +809,22 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
+  it.effect("tries HTTP/2 after repeated startup TLS EOFs but keeps a registered tunnel", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+      yield* runtime.applyConfig(tunnelConfig);
+      expect(yield* Queue.take(fixture.started)).toBe(0);
+      const failures =
+        'WRN Serve tunnel error error="TLS handshake with edge error: EOF" connIndex=0\n'.repeat(3);
+      yield* fixture.emit(0, failures);
+      expect(yield* Queue.take(fixture.started)).toBe(1);
+      expect(fixture.spawned[1]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+      yield* fixture.observe(runtime, 1, http2Registered + failures);
+      expect(fixture.spawned).toHaveLength(2);
+    }),
+  );
+
   it.effect("falls back to HTTP/2 when QUIC registration keeps timing out at startup", () =>
     Effect.gen(function* () {
       // cloudflared exits after its first QUIC registration fails, before its own fallback runs.

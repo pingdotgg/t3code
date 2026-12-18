@@ -8,6 +8,11 @@ import type {
   RelayProtectedError,
 } from "@t3tools/contracts/relay";
 import type { ManagedRelayClientError } from "../relay/managedRelay.ts";
+import {
+  isClerkTokenFailureInfo,
+  isClerkTokenStorageErrorMessage,
+  type ClerkTokenFailureStage,
+} from "../relay/clerkTokenObserver.ts";
 import { msg } from "gt-i18n";
 import { dpopFailureText, relayProtectedErrorText } from "../relay/errorPresentation.ts";
 import type { RemoteEnvironmentAuthError } from "../authorization/remote.ts";
@@ -212,24 +217,58 @@ function relayProtectedError(error: RelayProtectedError): ConnectionAttemptError
   }
 }
 
+function extractHttpStatus(cause: unknown): number | undefined {
+  if (typeof cause !== "object" || cause === null) return undefined;
+  if ("status" in cause && typeof cause.status === "number") return cause.status;
+  if ("cause" in cause && cause.cause !== cause) {
+    const nested = cause.cause;
+    if (
+      typeof nested === "object" &&
+      nested !== null &&
+      "status" in nested &&
+      typeof nested.status === "number"
+    ) {
+      return nested.status;
+    }
+  }
+  return undefined;
+}
+
+function extractCloudSessionTokenFailureStage(cause: unknown): ClerkTokenFailureStage | undefined {
+  if (isClerkTokenFailureInfo(cause)) return cause.stage;
+  if (cause instanceof Error && isClerkTokenStorageErrorMessage(cause.message)) {
+    return "storage";
+  }
+  return undefined;
+}
+
 export function mapCloudSessionTokenError(error: {
   readonly message: string;
   readonly cause?: unknown;
 }): ConnectionAttemptError {
   const cause = error.cause;
-  const status =
-    typeof cause === "object" &&
-    cause !== null &&
-    "status" in cause &&
-    typeof cause.status === "number"
-      ? cause.status
-      : undefined;
+  const status = extractHttpStatus(cause);
   if (status === 401 || status === 403) {
     return new ConnectionBlockedError({
       reason: "authentication",
       hop: "relay",
       ...detailFromError(error),
       httpStatus: status,
+    });
+  }
+  const stage = extractCloudSessionTokenFailureStage(cause);
+  if (stage === "storage") {
+    return new ConnectionTransientError({
+      reason: "timeout",
+      hop: "device",
+      ...detailFromError(error),
+    });
+  }
+  if (stage === "timeout") {
+    return new ConnectionTransientError({
+      reason: "timeout",
+      hop: "relay",
+      ...detailFromError(error),
     });
   }
   return new ConnectionTransientError({

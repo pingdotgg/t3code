@@ -3,8 +3,14 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
+import { afterEach, vi } from "vite-plus/test";
 
-import { openClerkTokenStorage, type ClerkTokenStorage } from "./ClerkTokenStore.ts";
+import {
+  ClerkTokenStorageTimeoutError,
+  openClerkTokenStorage,
+  type ClerkTokenStorage,
+  type ClerkTokenStorageTimeoutInfo,
+} from "./ClerkTokenStore.ts";
 
 const modeOf = (path: string): number => NodeFS.statSync(path).mode & 0o777;
 
@@ -29,6 +35,9 @@ const idleStorage = (): ClerkTokenStorage => ({
 });
 
 describe("ClerkTokenStore", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   it("keeps clerk tokens at 0600 inside a 0700 directory", async () => {
     await withStateDir(async (stateDir) => {
       NodeFS.chmodSync(stateDir, 0o755);
@@ -143,6 +152,68 @@ describe("ClerkTokenStore", () => {
       NodeFS.symlinkSync(outsideFile, NodePath.join(stateDir, "clerk-tokens.json"));
       assert.throws(() => openClerkTokenStorage(stateDir, idleStorage), /must be a regular file/);
       assert.equal(modeOf(outsideFile), 0o644);
+    });
+  });
+
+  it("times out hung async keychain storage reads/writes, reports them, and handles late settlement safely", async () => {
+    vi.useFakeTimers();
+    await withStateDir(async (stateDir) => {
+      const tokenPath = NodePath.join(stateDir, "clerk", "clerk-tokens.json");
+      const lateGet = Promise.withResolvers<string | null>();
+      const lateSet = Promise.withResolvers<void>();
+      const getWritten = Promise.withResolvers<void>();
+      const timeouts: ClerkTokenStorageTimeoutInfo[] = [];
+
+      const storage = openClerkTokenStorage(
+        stateDir,
+        () => ({
+          getItem: async () => {
+            const value = await lateGet.promise;
+            writeLoose(tokenPath, "late-get");
+            getWritten.resolve();
+            return value;
+          },
+          setItem: async () => {
+            await lateSet.promise;
+          },
+          removeItem: () => undefined,
+        }),
+        ".",
+        {
+          timeoutMs: 25,
+          onTimeout: (info) => timeouts.push(info),
+        },
+      );
+
+      const getPromise = Promise.resolve(storage.getItem("__clerk_client_jwt")).catch(
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(25);
+      const getError = await getPromise;
+      assert.instanceOf(getError, ClerkTokenStorageTimeoutError);
+      assert.equal((getError as ClerkTokenStorageTimeoutError).operation, "getItem");
+      assert.include((getError as Error).message, "Clerk token storage getItem");
+
+      const setPromise = Promise.resolve(storage.setItem("__clerk_client_jwt", "secret")).catch(
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(25);
+      const setError = await setPromise;
+      assert.instanceOf(setError, ClerkTokenStorageTimeoutError);
+      assert.equal((setError as ClerkTokenStorageTimeoutError).operation, "setItem");
+
+      assert.deepEqual(timeouts, [
+        { operation: "getItem", timeoutMs: 25 },
+        { operation: "setItem", timeoutMs: 25 },
+      ]);
+
+      // Late resolution still tightens file permissions; late rejection does not escape unhandled.
+      lateGet.resolve("late-token");
+      lateSet.reject(new Error("keychain denied later"));
+      await getWritten.promise;
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(modeOf(tokenPath), 0o600);
     });
   });
 });
