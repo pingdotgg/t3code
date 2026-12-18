@@ -24,7 +24,7 @@ import type { EnvironmentPresentation } from "../../state/environments";
 import { sandboxEnvironment } from "../../state/sandboxes";
 import { SavedBackendListRow } from "./SavedEnvironmentRows";
 import { FleetDetails } from "./EnvironmentsMapDetails";
-import { buildFleetGraph } from "./environmentsMap.logic";
+import { buildFleetGraph } from "@t3tools/client-runtime/environments-map";
 
 const server = vi.hoisted(() => ({
   resources: null as BrokerSandboxList | null,
