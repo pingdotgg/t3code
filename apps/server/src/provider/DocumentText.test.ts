@@ -1128,13 +1128,17 @@ describe("DocumentText", () => {
           `${plain(", 10")}${run("Superscript", "4", '<w:vertAlign w:val="baseline"/>')}` +
           `${plain(" and 10")}${run("Subscript", "5", '<w:vertAlign w:val="superscript"/>')}` +
           // Letters and styles that do not raise stay as written.
-          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}` +
-          "</w:p></w:body></w:document>",
+          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}</w:p>` +
+          // Runs in a text box sit inside the drawing run that holds the box.
+          '<w:p><w:r><w:drawing><wps:wsp xmlns:wps="urn:wps"><wps:txbx><w:txbxContent>' +
+          `<w:p>${plain("CO")}${run("Subscript", "2")}</w:p>` +
+          "</w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
+          "</w:body></w:document>",
       });
       const path = NodePath.join(config.attachmentsDir, "character-style-scripts.docx");
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
-      expect(extracted).toBe("H₂O and x², 104 and 10⁵ and th 6");
+      expect(extracted).toBe("H₂O and x², 104 and 10⁵ and th 6\nCO₂");
     }).pipe(Effect.provide(layer)),
   );
 

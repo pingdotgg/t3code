@@ -2011,16 +2011,26 @@ function applyWordStyleScripts(root: XmlNode, styles: XmlNode) {
     if (style.attrs.type === "character" && (script === "superscript" || script === "subscript"))
       scripts.set(style.attrs.styleId, script);
   }
+  if (scripts.size) applyWordRunStyleScripts(root, scripts);
+}
+
+function applyWordRunStyleScripts(
+  node: XmlNode,
+  scripts: ReadonlyMap<string | undefined, "superscript" | "subscript">,
+) {
+  const properties = node.name === "r" ? childNamed(node, "rPr") : undefined;
+  const style = scripts.get(childNamed(properties, "rStyle")?.attrs.val);
   // A run with its own vertAlign was already read, and that value wins.
-  for (const run of scripts.size ? all(root, "r") : []) {
-    const properties = childNamed(run, "rPr");
-    const script = scripts.get(childNamed(properties, "rStyle")?.attrs.val);
-    if (!script || childNamed(properties, "vertAlign")) continue;
-    for (const node of children(run)) {
-      const value = node.name === "t" ? node.children.join("") : "";
+  const script = style && !childNamed(properties, "vertAlign") ? style : undefined;
+  for (const child of children(node)) {
+    if (script && child.name === "t") {
+      const value = child.children.join("");
       const number = value.trim();
       if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
-        node.children = [value.replace(number, scriptNumber(number, script))];
+        child.children = [value.replace(number, scriptNumber(number, script))];
+    } else {
+      // Text boxes sit inside a drawing run, so keep descending past runs.
+      applyWordRunStyleScripts(child, scripts);
     }
   }
 }
