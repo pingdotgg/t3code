@@ -1,0 +1,144 @@
+import { OrchestratorMcpFailure, ThreadHandoffError } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as IgnoreFile from "effect/IgnoreFile";
+import * as Path from "effect/Path";
+import * as PathFilter from "effect/PathFilter";
+import * as Tar from "tar";
+
+import { MAX_HANDOFF_BUNDLE_BYTES } from "./HandoffGit.ts";
+
+const MAX_ENTRIES = 10_000;
+const tooLarge = new ThreadHandoffError({
+  reason: "refused",
+  message: "The No project folder exceeds the move limit of 50 MiB or 10,000 entries.",
+});
+
+export const pack = Effect.fn("HandoffScratch.pack")(
+  function* (root: string, folder: string | null, outDir: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // Never walk the shared scratch root, a replacement symlink, or an unrelated workspace.
+    if (
+      folder === null ||
+      path.dirname(path.resolve(folder)) !== path.resolve(root) ||
+      (yield* fs.lstat(folder)).type !== "Directory"
+    ) {
+      return yield* new ThreadHandoffError({
+        reason: "refused",
+        message: "This thread needs its own No project folder to move.",
+      });
+    }
+
+    // Include the root for an empty folder. Prefix each name so tar treats a leading @ literally.
+    const paths = ["./"];
+    let bytes = 0;
+    const pending = [{ dir: "", rules: PathFilter.empty }];
+    while (pending.length) {
+      const { dir, rules } = pending.pop()!;
+      const entries = yield* fs.readDirectoryEntries(path.join(folder, dir));
+      let ignored = rules;
+      if (entries.some((entry) => entry.name === ".gitignore" && entry.type === "File")) {
+        const file = path.join(folder, dir, ".gitignore");
+        if (Number((yield* fs.lstat(file)).size) > MAX_HANDOFF_BUNDLE_BYTES) return yield* tooLarge;
+        ignored = PathFilter.concat(
+          rules,
+          IgnoreFile.gitignore(yield* fs.readFileString(file), { scope: dir }),
+        );
+      }
+      for (const { name, type } of entries) {
+        const relative = dir ? `${dir}/${name}` : name;
+        const directory = type === "Directory";
+        if (
+          PathFilter.excludes(ignored, relative, { directory }) ||
+          name === "node_modules" ||
+          name === ".env" ||
+          name.startsWith(".env.")
+        )
+          continue;
+        if (name.toLowerCase() === ".git" || (!directory && type !== "File")) {
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: "A No project move cannot include Git repositories, links or special files.",
+          });
+        }
+        if (directory) pending.push({ dir: relative, rules: ignored });
+        else bytes += Number((yield* fs.lstat(path.join(folder, relative))).size);
+        if (bytes > MAX_HANDOFF_BUNDLE_BYTES || paths.length > MAX_ENTRIES) return yield* tooLarge;
+        paths.push(`./${relative}`);
+      }
+    }
+    const bundlePath = path.join(outDir, "scratch.tar");
+    yield* Effect.tryPromise({
+      try: () =>
+        Tar.create(
+          { cwd: folder, file: bundlePath, noDirRecurse: true, portable: true, strict: true },
+          paths,
+        ),
+      catch: (cause) =>
+        new ThreadHandoffError({
+          reason: "failed",
+          message: "Could not pack the No project folder.",
+          cause,
+        }),
+    });
+    const bundleBytes = Number((yield* fs.stat(bundlePath)).size);
+    if (bundleBytes > MAX_HANDOFF_BUNDLE_BYTES) return yield* tooLarge;
+    return { bundlePath, bundleBytes };
+  },
+  Effect.catchTags({
+    PlatformError: (cause) =>
+      Effect.fail(
+        new ThreadHandoffError({
+          reason: "failed",
+          message: "Could not read the No project folder.",
+          cause,
+        }),
+      ),
+  }),
+);
+
+export const unpack = Effect.fn("HandoffScratch.unpack")(function* (file: string, cwd: string) {
+  let entries = 0;
+  let bytes = 0;
+  let refused = false;
+  const invalid = new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: "The No project folder could not be unpacked safely.",
+  });
+  yield* Effect.tryPromise({
+    try: () =>
+      Tar.extract({
+        file,
+        cwd,
+        strict: true,
+        preserveOwner: false,
+        maxDecompressionRatio: 1,
+        filter: (name, entry) => {
+          const relative = name.replace(/^\.\//, "").replace(/\/$/, "");
+          if (name === "./" && "type" in entry && entry.type === "Directory") return false;
+          bytes += entry.size;
+          entries++;
+          if (
+            !("type" in entry) ||
+            (entry.type !== "File" && entry.type !== "Directory") ||
+            ((entry.mode ?? 0) & 0o7000) !== 0 ||
+            relative.includes("\\") ||
+            relative.includes(":") ||
+            relative
+              .split("/")
+              .some(
+                (part) => !part || part === "." || part === ".." || part.toLowerCase() === ".git",
+              ) ||
+            entries > MAX_ENTRIES ||
+            bytes > MAX_HANDOFF_BUNDLE_BYTES
+          ) {
+            refused = true;
+          }
+          return !refused;
+        },
+      }),
+    catch: () => invalid,
+  });
+  if (refused) return yield* invalid;
+});

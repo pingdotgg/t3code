@@ -16,7 +16,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 export function useHandoffProject(
   threadRef: ScopedThreadRef,
   targetId: EnvironmentId | undefined,
-  needsProject: boolean,
+  selectionRequired: boolean | "linking",
   disabled: boolean,
   projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
 ) {
@@ -28,6 +28,7 @@ export function useHandoffProject(
   const projects = useProjects();
   const cloneTargets = useAddProjectTargets(source, useLogicalProjectEnvironments(source, false));
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
+  const needsProject = selectionRequired === "linking" ? !source?.isScratch : selectionRequired;
   const synced = needsProject
     ? projects.filter((project) => project.environmentId === targetId)
     : [];
@@ -63,6 +64,7 @@ export function useHandoffProject(
       : undefined;
 
   return {
+    needsProject,
     projectId: project?.id,
     clone,
     picker:
