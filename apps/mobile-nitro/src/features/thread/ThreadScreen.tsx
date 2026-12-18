@@ -156,6 +156,7 @@ import {
   ThreadAgentsScreen,
   ThreadInlineWorkflowCards,
   ThreadStatusPills,
+  useThreadActiveAgentCount,
   useThreadHasSubagents,
 } from "./ThreadAgentsScreen.tsx";
 import {
@@ -184,6 +185,7 @@ import {
   isAutomationMessage,
   LoadEarlier,
   PendingGuestMessageRow,
+  ThreadActiveAgentCountContext,
   type TimelineActions,
   TimelineContext,
   TimelineEntry,
@@ -258,6 +260,7 @@ const sameEntryRow = (
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
+  left.data.isLatestRunFold === right.data.isLatestRunFold &&
   left.data.dimmed === right.data.dimmed &&
   sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
 
@@ -1404,6 +1407,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           >
             <ThreadHandoffCard thread={shell} />
             <ChildThreadApprovals threadRef={threadRef} />
+            <ThreadInlineWorkflowCards threadRef={threadRef} />
+            <ThreadStatusPills
+              threadRef={threadRef}
+              queuedCount={runControls.queuedCount}
+              onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+            />
             <ProviderSubagentBar
               provider={providerSubagentProvider}
               modelLabel={
@@ -1448,6 +1457,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             }}
           >
             <ThreadHandoffCard thread={shell} />
+            <ThreadInlineWorkflowCards threadRef={threadRef} />
+            <ThreadStatusPills
+              threadRef={threadRef}
+              queuedCount={runControls.queuedCount}
+              onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+            />
           </View>
         ) : (
           <Composer
@@ -1511,6 +1526,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const locale = useLocale();
   const embedWidth = useTimelineEmbedWidth();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const threadActiveAgentCount = useThreadActiveAgentCount(threadRef);
 
   const items = useAtomValue(
     environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(threadRef),
@@ -1704,6 +1720,14 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     const setupFoldRowId = showSetupFoldChip
       ? presented.find((entry) => entry.type === "run-fold" && entry.workingSince !== undefined)?.id
       : undefined;
+    let latestRunFoldId: string | undefined;
+    for (let index = presented.length - 1; index >= 0; index -= 1) {
+      const entry = presented[index]!;
+      if (entry.type === "run-fold") {
+        latestRunFoldId = entry.id;
+        break;
+      }
+    }
     const setupAnchorIndex = resolveWorktreeSetupAnchorIndex(
       presented,
       worktreeSetupProps !== null && worktreeSetupHandedOff(worktreeSetupProps)
@@ -1737,6 +1761,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
           dimmed: syncingMessages,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
+          ...(entry.id === latestRunFoldId ? { isLatestRunFold: true } : {}),
         },
       };
     };
@@ -2041,10 +2066,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   return (
     <TimelineContext.Provider value={actions}>
-      {timeline}
-      {showEmptyPlaceholder ? (
-        <EmptyThreadPlaceholder left={contentSidesLeft} right={contentSidesRight} />
-      ) : null}
+      <ThreadActiveAgentCountContext.Provider value={threadActiveAgentCount}>
+        {timeline}
+        {showEmptyPlaceholder ? (
+          <EmptyThreadPlaceholder left={contentSidesLeft} right={contentSidesRight} />
+        ) : null}
+      </ThreadActiveAgentCountContext.Provider>
     </TimelineContext.Provider>
   );
 });

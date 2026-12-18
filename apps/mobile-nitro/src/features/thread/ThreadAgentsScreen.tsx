@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveWorkflowGroups,
@@ -7,55 +8,64 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
-  deriveThreadSubagentsOverview,
+  deriveThreadSubagentsOverviewCached,
   hasAnyThreadSubagents,
-  resolveSubagentPillSegment,
+  resolveOverviewSubagentStopTarget,
+  resolveThreadSubagentsPillSegment,
+  type OverviewSubagentStopTarget,
   type SubagentThreadTarget,
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import type {
-  EnvironmentId,
-  OrchestrationProjectShell,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadShell,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadId,
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type OrchestrationProjectShell,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
+  type ProjectId,
+  type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
-import { useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import {
+  type Corner,
+  List,
+  ListDataSource,
+  type ListItem,
+  type ListRenderers,
+  Text,
+  View,
+} from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  threadEnvironment,
   threadFamilies,
 } from "../../state/threads.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import {
-  TreeBranch,
-  TreeCard,
-  TreeRow,
-  type TreeRowProps,
-  type TreeRowStop,
-} from "../../ui/TreeRow.tsx";
+import { TreeBranch, TreeRow, type TreeRowProps, type TreeRowStop } from "../../ui/TreeRow.tsx";
+import { confirmAction, showAlert } from "../../ui/uikit.ts";
 import { QueuedPill } from "./QueueSheet.tsx";
 import {
   buildSubagentProviderLookup,
@@ -67,10 +77,12 @@ import {
   SubagentStatusDot,
   toneColor,
 } from "./SubagentMeta.tsx";
-import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
+import {
+  resolveSubagentRowPresentation,
+  resolveSubagentRowTitle,
+} from "./threadAgentsPresentation.ts";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
-import { useSubagentStop } from "./useSubagentStop.ts";
 
 type Subagent = OrchestrationV2Subagent;
 
@@ -86,8 +98,39 @@ const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom =
   new Map(),
 );
 
+const EARLIER_AGENTS_PAGE_SIZE = 20;
+
+// Mirrors TreeRow.tsx geometry so ancestor trunk lines stay aligned inside flattened list cells.
+const TREE_PAD_X = 16;
+const TREE_MARK = 16;
+const TREE_INDENT = 20;
+const TREE_WIDE_LEVELS = 4;
+const TREE_DEEP_INDENT = 14;
+const TREE_STROKE = 1;
+const TREE_LINE_X = TREE_MARK / 2 - TREE_STROKE / 2;
+const treeIndentOf = (level: number) =>
+  TREE_PAD_X +
+  Math.min(level, TREE_WIDE_LEVELS) * TREE_INDENT +
+  Math.max(level - TREE_WIDE_LEVELS, 0) * TREE_DEEP_INDENT;
+
+const TOP_CORNERS: Corner[] = ["topLeft", "topRight"];
+const BOTTOM_CORNERS: Corner[] = ["bottomLeft", "bottomRight"];
+const ALL_CORNERS: Corner[] = ["topLeft", "topRight", "bottomLeft", "bottomRight"];
+const NO_CORNERS: Corner[] = [];
+
+function cardCorners(first: boolean, last: boolean): Corner[] {
+  if (first && last) return ALL_CORNERS;
+  if (first) return TOP_CORNERS;
+  if (last) return BOTTOM_CORNERS;
+  return NO_CORNERS;
+}
+
 function selectHasRunningSubagents(shell: EnvironmentThreadShell | null): boolean {
   return (shell?.runningSubagentCount ?? 0) > 0;
+}
+
+function selectRunningSubagentCount(shell: EnvironmentThreadShell | null): number {
+  return shell?.runningSubagentCount ?? 0;
 }
 
 function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" | "sheet"): void {
@@ -96,6 +139,26 @@ function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" 
       ? NO_FAMILY_MOUNT_ATOM
       : threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, scope),
   );
+}
+
+export function useThreadActiveAgentCount(threadRef: ScopedThreadRef): number {
+  const m = useMessages();
+  const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
+  const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
+  const runningSubagentCount = useAtomValue(
+    environmentThreadShells.quietThreadShellAtom(threadRef),
+    selectRunningSubagentCount,
+  );
+  return useMemo(() => {
+    const overview = deriveThreadSubagentsOverviewCached({
+      currentThreadId: threadRef.threadId,
+      projection: subagentsSource,
+      shells: descendantShells,
+      includeEarlier: false,
+      resolve: m,
+    });
+    return Math.max(overview.liveCount, runningSubagentCount);
+  }, [descendantShells, m, runningSubagentCount, subagentsSource, threadRef.threadId]);
 }
 
 export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
@@ -168,14 +231,43 @@ type AgentNode = {
   readonly children: AgentNode[];
 };
 
-type AgentSection =
-  | {
-      readonly kind: "workflow";
-      readonly node: AgentNode;
-      readonly group: SubagentWorkflowGroup;
-      readonly subagent: Subagent;
-    }
-  | { readonly kind: "agents"; readonly nodes: AgentNode[] };
+type TrunkLine = { readonly level: number; readonly active: boolean };
+
+type AgentListItemData = {
+  readonly row: ThreadSubagentOverviewRow;
+  readonly level: number;
+  readonly branch: TreeRowProps["branch"];
+  readonly stem: TreeRowProps["stem"];
+  readonly trunkLines: ReadonlyArray<TrunkLine>;
+  readonly firstInCard: boolean;
+  readonly lastInCard: boolean;
+  readonly topDivider: boolean;
+  readonly gapBefore: boolean;
+};
+
+type WorkflowListItemData = {
+  readonly key: string;
+  readonly row: ThreadSubagentOverviewRow;
+  readonly group: SubagentWorkflowGroup;
+  readonly subagent: Subagent;
+  readonly gapBefore: boolean;
+};
+
+type ShowEarlierListItemData = {
+  readonly count: number;
+  readonly gapBefore: boolean;
+};
+
+type EmptyListItemData = {
+  readonly message: string;
+};
+
+type AgentsListRows = {
+  agent: AgentListItemData;
+  workflow: WorkflowListItemData;
+  showEarlier: ShowEarlierListItemData;
+  empty: EmptyListItemData;
+};
 
 /** Rebuilds the tree from rows flattened parent-first with their depth. */
 function nestAgentRows(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentNode[] {
@@ -190,29 +282,266 @@ function nestAgentRows(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentNod
   return roots;
 }
 
-/** Consecutive standalone agents share a card; each workflow is a card of its own. */
-function agentSections(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentSection[] {
-  const sections: AgentSection[] = [];
-  const addAgent = (node: AgentNode) => {
-    const last = sections.at(-1);
-    if (last?.kind === "agents") last.nodes.push(node);
-    else sections.push({ kind: "agents", nodes: [node] });
+/**
+ * Flattens agent trees and workflow cards into virtualizable list items while preserving
+ * grouped card corners, top dividers, and ancestor vertical trunk lines.
+ */
+function flattenOverviewToListItems(
+  rows: ReadonlyArray<ThreadSubagentOverviewRow>,
+  remainingEarlierCount: number,
+  emptyMessage: string,
+): Array<ListItem<AgentsListRows>> {
+  const items: Array<ListItem<AgentsListRows>> = [];
+  let pendingCardRows: Array<{
+    readonly row: ThreadSubagentOverviewRow;
+    readonly level: number;
+    readonly branch: TreeRowProps["branch"];
+    readonly stem: TreeRowProps["stem"];
+    readonly trunkLines: ReadonlyArray<TrunkLine>;
+    readonly topDivider: boolean;
+  }> = [];
+
+  const flushCard = () => {
+    if (pendingCardRows.length === 0) return;
+    const gapBefore = items.length > 0;
+    const lastIndex = pendingCardRows.length - 1;
+    for (let i = 0; i < pendingCardRows.length; i += 1) {
+      const entry = pendingCardRows[i]!;
+      items.push({
+        type: "agent",
+        key: entry.row.key,
+        data: {
+          row: entry.row,
+          level: entry.level,
+          branch: entry.branch,
+          stem: entry.stem,
+          trunkLines: entry.trunkLines,
+          firstInCard: i === 0,
+          lastInCard: i === lastIndex,
+          topDivider: entry.topDivider,
+          gapBefore: i === 0 && gapBefore,
+        },
+      });
+    }
+    pendingCardRows = [];
   };
-  for (const node of nestAgentRows(rows)) {
+
+  const pushSubtree = (
+    node: AgentNode,
+    level: number,
+    branch: TreeRowProps["branch"],
+    trunkLines: ReadonlyArray<TrunkLine>,
+    isRootSiblingAfterFirst: boolean,
+  ) => {
+    const stem =
+      node.children.length === 0
+        ? null
+        : { active: node.children.some((child) => child.row.subtreeActive) };
+    pendingCardRows.push({
+      row: node.row,
+      level,
+      branch,
+      stem,
+      trunkLines,
+      topDivider: isRootSiblingAfterFirst,
+    });
+    for (let i = 0; i < node.children.length; i += 1) {
+      const child = node.children[i]!;
+      const next = node.children[i + 1];
+      const childLevel = level + 1;
+      const childTrunks =
+        next !== undefined
+          ? [...trunkLines, { level: childLevel, active: next.row.subtreeActive }]
+          : trunkLines;
+      pushSubtree(
+        child,
+        childLevel,
+        { last: next === undefined, active: child.row.subtreeActive },
+        childTrunks,
+        false,
+      );
+    }
+  };
+
+  const roots = nestAgentRows(rows);
+  for (const node of roots) {
     const { workflowGroup, subagent, rawSubagent } = node.row;
     if (workflowGroup === null || subagent === null) {
-      addAgent(node);
+      pushSubtree(node, 0, null, [], pendingCardRows.length > 0);
       continue;
     }
-    sections.push({
-      kind: "workflow",
-      node,
-      group: workflowGroup,
-      subagent: rawSubagent ?? subagent,
+    flushCard();
+    items.push({
+      type: "workflow",
+      key: node.row.key,
+      data: {
+        key: node.row.key,
+        row: node.row,
+        group: workflowGroup,
+        subagent: rawSubagent ?? subagent,
+        gapBefore: items.length > 0,
+      },
     });
-    node.children.forEach(addAgent);
+    for (const child of node.children) {
+      pushSubtree(child, 0, null, [], pendingCardRows.length > 0);
+    }
   }
-  return sections;
+  flushCard();
+  if (remainingEarlierCount > 0) {
+    items.push({
+      type: "showEarlier",
+      key: "show-earlier",
+      data: {
+        count: remainingEarlierCount,
+        gapBefore: items.length > 0,
+      },
+    });
+  } else if (items.length === 0) {
+    items.push({
+      type: "empty",
+      key: "empty",
+      data: { message: emptyMessage },
+    });
+  }
+  return items;
+}
+
+const sameTrunkLines = (left: ReadonlyArray<TrunkLine>, right: ReadonlyArray<TrunkLine>) =>
+  left === right ||
+  (left.length === right.length &&
+    left.every(
+      (line, index) => line.level === right[index]!.level && line.active === right[index]!.active,
+    ));
+
+const sameAgentRow = (
+  left: { readonly data: AgentListItemData },
+  right: { readonly data: AgentListItemData },
+) =>
+  left.data.row === right.data.row &&
+  left.data.level === right.data.level &&
+  (left.data.branch === null) === (right.data.branch === null) &&
+  left.data.branch?.last === right.data.branch?.last &&
+  left.data.branch?.active === right.data.branch?.active &&
+  (left.data.stem === null) === (right.data.stem === null) &&
+  left.data.stem?.active === right.data.stem?.active &&
+  left.data.firstInCard === right.data.firstInCard &&
+  left.data.lastInCard === right.data.lastInCard &&
+  left.data.topDivider === right.data.topDivider &&
+  left.data.gapBefore === right.data.gapBefore &&
+  sameTrunkLines(left.data.trunkLines, right.data.trunkLines);
+
+const sameWorkflowRow = (
+  left: { readonly data: WorkflowListItemData },
+  right: { readonly data: WorkflowListItemData },
+) =>
+  left.data.key === right.data.key &&
+  left.data.row === right.data.row &&
+  left.data.group === right.data.group &&
+  left.data.subagent === right.data.subagent &&
+  left.data.gapBefore === right.data.gapBefore;
+
+const sameShowEarlierRow = (
+  left: { readonly data: ShowEarlierListItemData },
+  right: { readonly data: ShowEarlierListItemData },
+) => left.data.count === right.data.count && left.data.gapBefore === right.data.gapBefore;
+
+const sameEmptyRow = (
+  left: { readonly data: EmptyListItemData },
+  right: { readonly data: EmptyListItemData },
+) => left.data.message === right.data.message;
+
+function stopTargetKey(
+  environmentId: EnvironmentId,
+  target: OverviewSubagentStopTarget | null,
+): string | null {
+  if (target === null) return null;
+  return target.kind === "thread"
+    ? `${environmentId}:thread:${target.input.threadId}`
+    : `${environmentId}:${target.kind}:${target.input.threadId}:${target.input.subagentId}`;
+}
+
+/**
+ * Target-keyed Stop hook for virtualized rows so recycled cells never leak busy state onto
+ * another agent without forcing row remounts.
+ */
+function useTargetKeyedSubagentStop(props: {
+  readonly environmentId: EnvironmentId;
+  readonly subagent: OrchestrationV2Subagent | null;
+  readonly childThreadId?: ThreadId | null;
+  readonly childShell?: OrchestrationV2ThreadShell | null;
+  readonly active?: boolean;
+  readonly stopTarget?: OverviewSubagentStopTarget | null;
+}): TreeRowStop | null {
+  const m = useMessages();
+  const target =
+    props.stopTarget !== undefined
+      ? props.stopTarget
+      : resolveOverviewSubagentStopTarget({
+          subagent: props.subagent,
+          childThreadId: props.childThreadId ?? props.subagent?.childThreadId ?? null,
+          childShell: props.childShell ?? null,
+          active: props.active ?? false,
+        });
+  const canStopWorkflow = useAtomValue(
+    orchestrationEnvironment.stopWorkflow.permissionAtom(props.environmentId),
+  );
+  const canInterrupt = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const [pendingStop, setPendingStop] = useState<{
+    readonly targetKey: string;
+    readonly phase: "confirming" | "stopping";
+  } | null>(null);
+  const targetKey = stopTargetKey(props.environmentId, target);
+  const busy = targetKey !== null && pendingStop?.targetKey === targetKey;
+  const workflow = target?.kind === "workflow";
+  if (target === null || targetKey === null || !(workflow ? canStopWorkflow : canInterrupt)) {
+    return null;
+  }
+
+  const stop = async () => {
+    setPendingStop({ targetKey, phase: "confirming" });
+    try {
+      const label =
+        props.subagent?.workflow?.name ??
+        (props.subagent !== null
+          ? resolveSubagentRowTitle(props.subagent, m)
+          : props.childShell?.title?.trim() || m(msg("Subagent")));
+      const confirmed = await confirmAction({
+        title: workflow ? m(msg("Stop workflow?")) : m(msg("Stop agent?")),
+        message: workflow
+          ? m(msg`Every running agent in ${{ label }} stops.`)
+          : m(msg`Stop ${{ label }}?`),
+        actionTitle: m(msg({ context: "verb, confirm button" })`Stop`),
+        destructive: true,
+      });
+      if (!confirmed) return;
+      setPendingStop({ targetKey, phase: "stopping" });
+      const result =
+        target.kind === "workflow"
+          ? await runAtomCommand(appAtomRegistry, orchestrationEnvironment.stopWorkflow, {
+              environmentId: props.environmentId,
+              input: target.input,
+            })
+          : await runAtomCommand(appAtomRegistry, threadEnvironment.interruptTurn, {
+              environmentId: props.environmentId,
+              input: target.input,
+            });
+      if (result._tag === "Failure") {
+        void showAlert(
+          workflow ? mNow(msg("Could not stop workflow")) : mNow(msg("Could not stop agent")),
+          "",
+        );
+      }
+    } finally {
+      setPendingStop((current) => (current?.targetKey === targetKey ? null : current));
+    }
+  };
+
+  return {
+    disabled: busy,
+    onPress: () => {
+      if (!busy) void stop();
+    },
+  };
 }
 
 type AgentTreeContext = {
@@ -288,6 +617,145 @@ function AgentRow(props: {
   return <AgentRowBody {...props} stop={null} />;
 }
 
+interface AgentsListContextValue {
+  readonly tree: AgentTreeContext;
+  readonly workflowMemberDescendants: ReadonlyMap<
+    ThreadId,
+    ReadonlyArray<ThreadSubagentOverviewRow>
+  >;
+  readonly selectedPhaseByWorkflow: Readonly<Record<string, string | null>>;
+  readonly onSelectPhase: (workflowKey: string, phase: string | null) => void;
+  readonly onShowEarlier: () => void;
+}
+
+const AgentsListContext = createContext<AgentsListContextValue | null>(null);
+
+function useAgentsListContext(): AgentsListContextValue {
+  const ctx = useContext(AgentsListContext);
+  if (ctx === null) throw new Error("Agents list cells render inside AgentsListContext");
+  return ctx;
+}
+
+function AgentListRowCell(props: { readonly data: AgentListItemData }) {
+  const theme = useTheme();
+  const { tree } = useAgentsListContext();
+  const { data } = props;
+  return (
+    <View layout={data.gapBefore ? { marginTop: 16 } : undefined}>
+      <View
+        layout={{ overflow: "hidden" }}
+        style={{
+          background: theme.groupedCard,
+          cornerRadius: data.firstInCard || data.lastInCard ? 24 : 0,
+          maskedCorners: cardCorners(data.firstInCard, data.lastInCard),
+        }}
+      >
+        {data.topDivider ? (
+          <View layout={{ height: 1 }} style={{ background: theme.separator }} />
+        ) : null}
+        <View>
+          {data.trunkLines.map((trunk) => (
+            <View
+              key={trunk.level}
+              layout={{
+                position: "absolute",
+                top: 0,
+                bottom: 0,
+                left: treeIndentOf(trunk.level - 1) + TREE_LINE_X,
+                width: TREE_STROKE,
+              }}
+              style={{ background: trunk.active ? theme.workingHalo : theme.dotSeparator }}
+            />
+          ))}
+          <AgentRow
+            row={data.row}
+            level={data.level}
+            branch={data.branch}
+            stem={data.stem}
+            tree={tree}
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function WorkflowListRowCell(props: { readonly data: WorkflowListItemData }) {
+  const ctx = useAgentsListContext();
+  const { data } = props;
+  return (
+    <View layout={data.gapBefore ? { marginTop: 16 } : undefined}>
+      <ThreadWorkflowGroup
+        key={data.key}
+        environmentId={ctx.tree.environmentId}
+        subagent={data.subagent}
+        group={data.group}
+        providerLookup={ctx.tree.providerLookup}
+        selectedPhase={ctx.selectedPhaseByWorkflow[data.key] ?? null}
+        onSelectPhase={(phase) => ctx.onSelectPhase(data.key, phase)}
+        memberDescendants={ctx.workflowMemberDescendants}
+        renderDescendants={(rows) => (
+          <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={ctx.tree} />
+        )}
+        onOpen={(childThreadId: ThreadId, title: string) =>
+          ctx.tree.onOpen({ environmentId: ctx.tree.environmentId, threadId: childThreadId }, title)
+        }
+      />
+    </View>
+  );
+}
+
+function ShowEarlierListRowCell(props: { readonly data: ShowEarlierListItemData }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { onShowEarlier } = useAgentsListContext();
+  const { count } = props.data;
+  const label = m(
+    msg`${plural(
+      { count },
+      {
+        one: part`Show ${{ count }} earlier agent`,
+        other: part`Show ${{ count }} earlier agents`,
+      },
+    )}`,
+  );
+  return (
+    <View layout={props.data.gapBefore ? { marginTop: 16 } : undefined}>
+      <Pressable
+        onPress={onShowEarlier}
+        layout={{
+          minHeight: 44,
+          alignItems: "center",
+          justifyContent: "center",
+          paddingLeft: 16,
+          paddingRight: 16,
+        }}
+        style={{ background: theme.groupedCard, cornerRadius: 24 }}
+      >
+        <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+          {label}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function EmptyListRowCell(props: { readonly data: EmptyListItemData }) {
+  const theme = useTheme();
+  return (
+    <Text fontSize={14} color={theme.muted} textAlign="center" layout={{ paddingTop: 24 }}>
+      {props.data.message}
+    </Text>
+  );
+}
+
+const agentsListRenderers: ListRenderers<AgentsListRows> = {
+  agent: ({ item }) => <AgentListRowCell data={item.data} />,
+  workflow: ({ item }) => <WorkflowListRowCell data={item.data} />,
+  showEarlier: ({ item }) => <ShowEarlierListRowCell data={item.data} />,
+  empty: ({ item }) => <EmptyListRowCell data={item.data} />,
+};
+
 function StoppableAgentRow(props: {
   readonly row: ThreadSubagentOverviewRow;
   readonly level: number;
@@ -296,7 +764,7 @@ function StoppableAgentRow(props: {
   readonly tree: AgentTreeContext;
 }) {
   const { row, tree } = props;
-  const stop = useSubagentStop({
+  const stop = useTargetKeyedSubagentStop({
     environmentId: tree.environmentId,
     subagent: row.rawSubagent ?? row.subagent,
     childThreadId: row.childThreadId,
@@ -408,6 +876,7 @@ export interface ThreadAgentsInspectorProps {
 export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsInspectorProps }) {
   const theme = useTheme();
   const m = useMessages();
+  const safeInsets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["ThreadAgents"];
   const inspector = props?.inspector;
@@ -419,6 +888,10 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     environmentId,
     threadId,
   }));
+  const [earlierLimit, setEarlierLimit] = useState(0);
+  const [selectedPhaseByWorkflow, setSelectedPhaseByWorkflow] = useState<
+    Readonly<Record<string, string | null>>
+  >({});
 
   useMountThreadFamily(threadRef, "sheet");
 
@@ -427,18 +900,18 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const parentShell =
     useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef))?.source ?? null;
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
-  const allProjects = useAtomValue(environmentProjects.projectsAtom);
+  const envProjects = useAtomValue(
+    environmentProjects.environmentProjectsAtom(threadRef.environmentId),
+  );
 
   const providerLookup = useMemo(() => buildSubagentProviderLookup(serverConfig), [serverConfig]);
   const projectsById = useMemo(() => {
     const map = new Map<ProjectId, OrchestrationProjectShell>();
-    for (const project of allProjects) {
-      if (project.environmentId === threadRef.environmentId) {
-        map.set(project.id, project);
-      }
+    for (const project of envProjects) {
+      map.set(project.id, project);
     }
     return map;
-  }, [allProjects, threadRef.environmentId]);
+  }, [envProjects]);
   const shellsById = useMemo(() => {
     const map = new Map<ThreadId, OrchestrationV2ThreadShell>();
     if (parentShell !== null) map.set(parentShell.id, parentShell);
@@ -450,15 +923,16 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const overview = useMemo(
     () =>
-      deriveThreadSubagentsOverview({
+      deriveThreadSubagentsOverviewCached({
         currentThreadId: threadRef.threadId,
         projection: subagentsSource,
         shells: descendantShells,
+        includeEarlier: earlierLimit > 0,
+        ...(earlierLimit > 0 ? { earlierLimit } : {}),
         resolve: m,
       }),
-    [descendantShells, m, subagentsSource, threadRef.threadId],
+    [descendantShells, earlierLimit, m, subagentsSource, threadRef.threadId],
   );
-  const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
   const reachSubagents = useMemo(
     () => [
       ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
@@ -470,61 +944,72 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   );
   const reach = useLinkedThreadReach(threadRef.environmentId, reachSubagents);
 
-  const open = (target: SubagentThreadTarget, title: string) => {
-    if (target.linked !== undefined) {
-      if (openInspectorPreview !== null) {
-        openInspectorPreview({
-          type: "linkedThread",
+  const open = useCallback(
+    (target: SubagentThreadTarget, title: string) => {
+      if (target.linked !== undefined) {
+        if (openInspectorPreview !== null) {
+          openInspectorPreview({
+            type: "linkedThread",
+            viaEnvironmentId: target.linked.viaEnvironmentId,
+            environmentId: target.environmentId,
+            threadId: target.threadId,
+            label: target.linked.label,
+            title,
+            fromAgents: true,
+          });
+          return;
+        }
+        const linkedParams = {
           viaEnvironmentId: target.linked.viaEnvironmentId,
           environmentId: target.environmentId,
           threadId: target.threadId,
           label: target.linked.label,
           title,
+        };
+        if (inspector !== undefined && inspectorPane?.presentedInSheet) {
+          inspectorPane.closeAndRun(() => navigation.push("LinkedThread", linkedParams));
+          return;
+        }
+        navigation.push("LinkedThread", linkedParams);
+        return;
+      }
+      if (openInspectorPreview !== null) {
+        openInspectorPreview({
+          type: "thread",
+          environmentId: target.environmentId,
+          threadId: target.threadId,
+          title,
           fromAgents: true,
         });
         return;
       }
-      const linkedParams = {
-        viaEnvironmentId: target.linked.viaEnvironmentId,
+      const threadParams = {
         environmentId: target.environmentId,
         threadId: target.threadId,
-        label: target.linked.label,
         title,
+        subtitle: "",
       };
       if (inspector !== undefined && inspectorPane?.presentedInSheet) {
-        inspectorPane.closeAndRun(() => navigation.push("LinkedThread", linkedParams));
+        inspectorPane.closeAndRun(() => navigation.push("Thread", threadParams));
         return;
       }
-      navigation.push("LinkedThread", linkedParams);
-      return;
-    }
-    if (openInspectorPreview !== null) {
-      openInspectorPreview({
-        type: "thread",
-        environmentId: target.environmentId,
-        threadId: target.threadId,
-        title,
-        fromAgents: true,
-      });
-      return;
-    }
-    const threadParams = {
-      environmentId: target.environmentId,
-      threadId: target.threadId,
-      title,
-      subtitle: "",
-    };
-    if (inspector !== undefined && inspectorPane?.presentedInSheet) {
-      inspectorPane.closeAndRun(() => navigation.push("Thread", threadParams));
-      return;
-    }
-    if (inspector === undefined) {
-      // Replace the ThreadAgents formSheet so the child thread opens on the main stack, not inside the sheet.
-      navigation.replace("Thread", threadParams);
-      return;
-    }
-    navigation.push("Thread", threadParams);
-  };
+      if (inspector === undefined) {
+        // Replace the ThreadAgents formSheet so the child thread opens on the main stack, not inside the sheet.
+        navigation.replace("Thread", threadParams);
+        return;
+      }
+      navigation.push("Thread", threadParams);
+    },
+    [inspector, inspectorPane, navigation, openInspectorPreview],
+  );
+
+  const onSelectPhase = useCallback((workflowKey: string, phase: string | null) => {
+    setSelectedPhaseByWorkflow((current) => ({ ...current, [workflowKey]: phase }));
+  }, []);
+
+  const onShowEarlier = useCallback(() => {
+    setEarlierLimit((current) => current + EARLIER_AGENTS_PAGE_SIZE);
+  }, []);
 
   const tree: AgentTreeContext = {
     environmentId: threadRef.environmentId,
@@ -535,6 +1020,33 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     projectsById,
     onOpen: open,
   };
+  const listContext: AgentsListContextValue = {
+    tree,
+    workflowMemberDescendants: overview.workflowMemberDescendants,
+    selectedPhaseByWorkflow,
+    onSelectPhase,
+    onShowEarlier,
+  };
+  const [dataSource] = useState(
+    () =>
+      new ListDataSource<AgentsListRows>({
+        isContentEqualByType: {
+          agent: sameAgentRow,
+          workflow: sameWorkflowRow,
+          showEarlier: sameShowEarlierRow,
+          empty: sameEmptyRow,
+        },
+      }),
+  );
+  const emptyMessage = m(msg("No agents yet"));
+  const listItems = useMemo(
+    () => flattenOverviewToListItems(overview.rows, overview.remainingEarlierCount, emptyMessage),
+    [emptyMessage, overview.remainingEarlierCount, overview.rows],
+  );
+  // The native List owns its rows outside React, so push each flattened snapshot into it.
+  useEffect(() => {
+    dataSource.replaceData(listItems);
+  }, [dataSource, listItems]);
   const running = overview.liveCount;
 
   return (
@@ -551,55 +1063,27 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             : {}),
         }}
       />
-      <ScrollPage gap={16} paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
-        {sections.length === 0 ? (
-          <Text
-            key="empty"
-            fontSize={14}
-            color={theme.muted}
-            textAlign="center"
-            layout={{ paddingTop: 24 }}
-          >
-            {m(msg("No agents yet"))}
-          </Text>
-        ) : (
-          sections.map((section) =>
-            section.kind === "workflow" ? (
-              <ThreadWorkflowGroup
-                key={section.node.row.key}
-                environmentId={threadRef.environmentId}
-                subagent={section.subagent}
-                group={section.group}
-                memberDescendants={overview.workflowMemberDescendants}
-                renderDescendants={(rows) => (
-                  <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={tree} />
-                )}
-                onOpen={(childThreadId: ThreadId, title: string) =>
-                  open({ environmentId: threadRef.environmentId, threadId: childThreadId }, title)
-                }
-              />
-            ) : (
-              <TreeCard key={section.nodes[0]!.row.key}>
-                {section.nodes.map((node, index) => (
-                  <View key={node.row.key}>
-                    {index === 0 ? null : (
-                      <View layout={{ height: 1 }} style={{ background: theme.separator }} />
-                    )}
-                    <AgentSubtree node={node} level={0} branch={null} tree={tree} />
-                  </View>
-                ))}
-              </TreeCard>
-            ),
-          )
-        )}
-      </ScrollPage>
+      <AgentsListContext.Provider value={listContext}>
+        <List
+          dataSource={dataSource}
+          renderers={agentsListRenderers}
+          estimatedItemSize={76}
+          contentPadding={{
+            left: safeInsets.left + 20,
+            right: safeInsets.right + 20,
+            top: 8,
+            bottom: 24,
+          }}
+          layout={{ flex: 1 }}
+        />
+      </AgentsListContext.Provider>
     </View>
   );
 }
 
 /**
- * apps/mobile's floating status pills above the composer: this turn's agents ("2/3", opening the
- * agents screen) beside the queue.
+ * apps/mobile's floating status pills above the composer: active thread-wide agents (or settled
+ * turn ratio "2/3", opening the agents screen) beside the queue.
  */
 export function ThreadStatusPills(props: {
   readonly threadRef: ScopedThreadRef;
@@ -609,8 +1093,37 @@ export function ThreadStatusPills(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const subagentsSource = useAtomValue(
+    environmentThreadDetails.subagentsSourceAtom(props.threadRef),
+  );
+  const descendantShells = useAtomValue(
+    environmentThreadShells.descendantSubagentsAtom(props.threadRef),
+  );
+  const runningSubagentCount = useAtomValue(
+    environmentThreadShells.quietThreadShellAtom(props.threadRef),
+    selectRunningSubagentCount,
+  );
   const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
-  const agents = resolveSubagentPillSegment(turn, m);
+  const overview = useMemo(
+    () =>
+      deriveThreadSubagentsOverviewCached({
+        currentThreadId: props.threadRef.threadId,
+        projection: subagentsSource,
+        shells: descendantShells,
+        includeEarlier: false,
+        resolve: m,
+      }),
+    [descendantShells, m, props.threadRef.threadId, subagentsSource],
+  );
+  const agents = resolveThreadSubagentsPillSegment(
+    {
+      overview,
+      turn,
+      runningSubagentCount,
+      compact: props.queuedCount > 0,
+    },
+    m,
+  );
   if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
   return (
     <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
@@ -633,7 +1146,11 @@ export function ThreadStatusPills(props: {
             paddingRight: 12,
           }}
         >
-          <Icon name="person.2" size={13} color={theme.foreground} />
+          {agents.active ? (
+            <SubagentStatusDot tone="working" />
+          ) : (
+            <Icon name="person.2" size={13} color={theme.foreground} />
+          )}
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
             {agents.label}
           </Text>

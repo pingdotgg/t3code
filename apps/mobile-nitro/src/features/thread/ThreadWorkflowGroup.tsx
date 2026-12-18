@@ -24,11 +24,13 @@ import {
   MetaElapsed,
   MetaSeparator,
   MetaText,
+  resolveSubagentProviderFromLookup,
   SubagentProviderSegment,
   SubagentStatusDot,
   toneColor,
   useSubagentProvider,
   type SubagentProvider,
+  type SubagentProviderLookup,
 } from "./SubagentMeta.tsx";
 import {
   nextWorkflowSelection,
@@ -50,22 +52,48 @@ const RAIL_ICON: Record<WorkflowRailTone, string> = {
   queued: "circle.dashed",
 };
 
-/** apps/mobile's ThreadWorkflowGroup: collapsible workflow card with horizontal phase rail and member rows. */
-export function ThreadWorkflowGroup(props: {
+export interface ThreadWorkflowGroupProps {
   readonly environmentId: EnvironmentId;
   readonly subagent: OrchestrationV2Subagent;
   readonly group: SubagentWorkflowGroup;
   readonly onOpen: (threadId: ThreadId, title: string) => void;
+  readonly providerLookup?: SubagentProviderLookup;
+  readonly selectedPhase?: string | null;
+  readonly onSelectPhase?: (phase: string | null) => void;
   readonly memberDescendants?: ReadonlyMap<ThreadId, ReadonlyArray<ThreadSubagentOverviewRow>>;
   /** Renders a member's descendants, flattened parent-first, under the member's row. */
   readonly renderDescendants?: (rows: ReadonlyArray<ThreadSubagentOverviewRow>) => ReactNode;
-}) {
-  const { group } = props;
-  const theme = useTheme();
-  const m = useMessages();
+}
+
+/** apps/mobile's ThreadWorkflowGroup: collapsible workflow card with horizontal phase rail and member rows. */
+export function ThreadWorkflowGroup(props: ThreadWorkflowGroupProps) {
+  if (props.providerLookup !== undefined && props.subagent.remoteChild === undefined) {
+    return (
+      <ThreadWorkflowGroupBody
+        {...props}
+        provider={resolveSubagentProviderFromLookup(props.providerLookup, props.subagent)}
+      />
+    );
+  }
+  return <SubscribedThreadWorkflowGroup {...props} />;
+}
+
+function SubscribedThreadWorkflowGroup(props: ThreadWorkflowGroupProps) {
   // Members run on the workflow's provider instance.
   const provider = useSubagentProvider(props.environmentId, props.subagent);
-  const [selected, setSelected] = useState<string | null>(null);
+  return <ThreadWorkflowGroupBody {...props} provider={provider} />;
+}
+
+function ThreadWorkflowGroupBody(
+  props: ThreadWorkflowGroupProps & { readonly provider: SubagentProvider },
+) {
+  const { group, provider } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const [localSelected, setLocalSelected] = useState<string | null>(null);
+  const controlled = props.onSelectPhase !== undefined;
+  const selected = controlled ? (props.selectedPhase ?? null) : localSelected;
+  const setSelected = controlled ? props.onSelectPhase! : setLocalSelected;
   const rail = workflowRail(group, m);
   const open = rail.find((item) => item.key === selected);
   const label = group.workflow.workflowName ?? group.workflow.title;
@@ -210,7 +238,7 @@ function WorkflowMemberRow(props: {
   const shell = useAtomValue(
     threadId === null
       ? NO_THREAD_SHELL_ATOM
-      : environmentThreadShells.threadShellAtom(scopeThreadRef(props.environmentId, threadId)),
+      : environmentThreadShells.quietThreadShellAtom(scopeThreadRef(props.environmentId, threadId)),
   );
   const presentation = resolveSubagentRowPresentation(
     {
