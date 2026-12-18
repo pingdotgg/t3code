@@ -770,7 +770,13 @@ class Terminal {
         if (this.saved.pen !== undefined) this.pen = this.saved.pen;
       }
     } else if (sequence === `${ESC}M`) {
-      this.moveTo(this.row - 1, this.col);
+      if (this.row > 0) {
+        this.moveTo(this.row - 1, this.col);
+      } else {
+        // Reverse index scrolls the live rows down at the top edge without moving the cursor.
+        this.lines.unshift([]);
+        if (this.lines.length > LIVE_LINES || this.lines.at(-1)?.length === 0) this.lines.pop();
+      }
     } else if (sequence === `${ESC}E`) {
       this.newline();
     } else if (sequence === `${ESC}D`) {
