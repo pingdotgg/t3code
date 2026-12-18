@@ -2441,9 +2441,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }).pipe(Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }));
   });
 
-  // Runs apart from the status that schedules it, which only needs the fetched refs. A repack
-  // that fails would fail again on every poll and can leave its unfinished pack behind each
-  // time, so it waits a day.
+  // A failed Git repack can leave another unfinished pack on disk on each retry.
   const scheduleFetchedObjectsRepack = Effect.fn("GitVcsDriver.scheduleFetchedObjectsRepack")(
     function* (gitCommonDir: string) {
       const notBefore = fetchedObjectsRepackNotBefore.get(gitCommonDir) ?? 0;
@@ -2878,6 +2876,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ),
                 ),
           ),
+          Effect.andThen(scheduleFetchedObjectsRepack(gitCommonDir)),
           Effect.onExit(() =>
             Effect.sync(() => {
               if (statusFetches.get(key)?.state === state) statusFetches.delete(key);
@@ -2897,9 +2896,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* Effect.logDebug(
         "Background Git fetch is still running; using the last fetched references.",
       );
-      return;
     }
-    yield* scheduleFetchedObjectsRepack(gitCommonDir);
   });
 
   const resolveGitCommonDirOutput = Effect.fn("resolveGitCommonDirOutput")(function* (

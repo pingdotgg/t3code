@@ -6825,7 +6825,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    const makeRepackDriver = Effect.fnUntraced(function* (cwd: string) {
+    const makeRepackDriver = Effect.fnUntraced(function* (
+      cwd: string,
+      beforeFetch: Effect.Effect<void> = Effect.void,
+    ) {
       const packCount = git(cwd, ["count-objects", "-v"]).pipe(
         Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
       );
@@ -6835,10 +6838,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       const repackExits = yield* Queue.unbounded<number>();
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {
-          if (
-            !ChildProcess.isStandardCommand(command) ||
-            (!command.args.includes("--geometric=2") && !command.args.includes("gc"))
-          ) {
+          if (!ChildProcess.isStandardCommand(command)) return yield* delegate.spawn(command);
+          if (command.args.includes("fetch")) yield* beforeFetch;
+          if (!command.args.includes("--geometric=2") && !command.args.includes("gc")) {
             return yield* delegate.spawn(command);
           }
           yield* Deferred.succeed(repackStarted, command.args.includes("gc") ? "gc" : "geometric");
@@ -6988,29 +6990,52 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    const repoBehindWithPacks = Effect.gen(function* () {
+      const cwd = yield* makeTmpDir();
+      const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      yield* git(remote, ["init", "--bare"]);
+      yield* git(cwd, ["remote", "add", "origin", remote]);
+      yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+      const pileUpPacks = Effect.forEach(Array.from({ length: 51 }), () =>
+        git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
+          Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
+        ),
+      );
+      yield* pileUpPacks;
+      yield* git(cwd, ["push", "origin", "HEAD"]);
+      yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+      yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+      return { cwd, pileUpPacks };
+    });
+
+    it.effect("repacks after a fetch outlives the status wait", (ctx) =>
+      Effect.gen(function* () {
+        if (!gitAtLeast(41))
+          return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
+        const { cwd } = yield* repoBehindWithPacks;
+        const releaseFetch = yield* Deferred.make<void>();
+        const { driver, packCount, releaseRepack, repackExits } = yield* makeRepackDriver(
+          cwd,
+          TestClock.adjust("6 seconds").pipe(Effect.andThen(Deferred.await(releaseFetch))),
+        );
+        assert.isAbove(yield* packCount, 50);
+        yield* Deferred.succeed(releaseRepack, undefined);
+        assert.equal((yield* driver.statusDetailsRemote(cwd)).behindCount, 0);
+        yield* Deferred.succeed(releaseFetch, undefined);
+        assert.equal(yield* Queue.take(repackExits), 0);
+        assert.isAtMost(yield* packCount, 2);
+        assert.equal((yield* driver.statusDetailsRemote(cwd)).behindCount, 1);
+      }),
+    );
+
     it.effect("returns refreshed upstream status while repacking fetched objects", (ctx) =>
       Effect.gen(function* () {
         if (!gitAtLeast(41))
           return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
-        const cwd = yield* makeTmpDir();
-        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        yield* git(remote, ["init", "--bare"]);
-        yield* git(cwd, ["remote", "add", "origin", remote]);
-        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
-        // A fetch of 100 objects or more leaves a pack, as each of these commits does.
-        const pileUpPacks = Effect.forEach(Array.from({ length: 51 }), () =>
-          git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
-            Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
-          ),
-        );
+        const { cwd, pileUpPacks } = yield* repoBehindWithPacks;
         const { driver, packCount, repackStarted, releaseRepack, repackExits } =
           yield* makeRepackDriver(cwd);
-
-        yield* pileUpPacks;
-        yield* git(cwd, ["push", "origin", "HEAD"]);
-        yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
-        yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
 
         const status = yield* driver.statusDetailsRemote(cwd).pipe(Effect.forkChild);
         assert.equal(yield* Deferred.await(repackStarted), "geometric");
