@@ -5,7 +5,7 @@ import { markdownForNativeRendering } from "./markdownDocument";
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
 
-describe("bare URLs md4c does not link", () => {
+describe("bare URLs", () => {
   it.each([
     [
       "参考链接：https://github.com/pingdotgg/t3code",
@@ -23,15 +23,21 @@ describe("bare URLs md4c does not link", () => {
       "| Link | Status |\n| --- | --- |\n| https://demo--app.example.xyz|live|",
       "| Link | Status |\n| --- | --- |\n| <https://demo--app.example.xyz>|live|",
     ],
+    ["Siehe https://de.example.org/wiki/Straße.", "Siehe <https://de.example.org/wiki/Straße>."],
+    [
+      "Log in at https://example.xyz/login?next=/repos/3 now",
+      "Log in at <https://example.xyz/login?next=/repos/3> now",
+    ],
+    ["See **https://example.xyz/glob/*.ts**", "See **<https://example.xyz/glob/*.ts>**"],
   ])("are wrapped for the native renderer: %s", (markdown, expected) => {
     expect(render(markdown)).toBe(expected);
   });
 
   it.each([
-    "Control: see https://github.com/pingdotgg/t3code here",
     "参考：<https://example.com>",
     "[demo](https://demo--app.example.xyz) and `https://demo--app.example.xyz`",
-  ])("are left alone when md4c already decides them: %s", (markdown) => {
+    '<img src="https://example.xyz/a.png?a=',
+  ])("are left alone in links, code and HTML attributes: %s", (markdown) => {
     expect(render(markdown)).toBe(markdown);
   });
 });
