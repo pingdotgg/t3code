@@ -205,6 +205,7 @@ function WrappedLaunchScreen({
   onStart,
   onRetry,
   onConnectRelay,
+  onConnectAllRelay,
   onOpenConnections,
   onClose,
 }: {
@@ -218,6 +219,7 @@ function WrappedLaunchScreen({
   readonly onStart: () => void;
   readonly onRetry: () => void;
   readonly onConnectRelay: (env: RelayClientEnvironmentRecord) => void;
+  readonly onConnectAllRelay: () => void;
   readonly onOpenConnections: () => void;
   readonly onClose: () => void;
 }) {
@@ -333,6 +335,10 @@ function WrappedLaunchScreen({
             <Button size="lg" variant="outline" className="w-full sm:w-auto" onClick={onRetry}>
               <T>Reconnect</T>
             </Button>
+          ) : totalCount === 0 && discoveredRelayEnvironments.length > 0 && !isPulling ? (
+            <Button size="lg" className="w-full sm:w-auto" onClick={onConnectAllRelay}>
+              <T>Connect all</T>
+            </Button>
           ) : (
             <Button size="lg" className="w-full sm:w-auto" disabled={!canStart} onClick={onStart}>
               {isPulling && !canStart ? <T>Pulling data…</T> : <T>Start Wrapped</T>}
@@ -419,6 +425,14 @@ export function WrappedPage() {
     });
   };
 
+  const handleConnectAllRelay = () => {
+    for (const env of discoveredRelayEnvironments) {
+      if (!connectingRelayIds.has(env.environmentId)) {
+        handleConnectRelay(env);
+      }
+    }
+  };
+
   const handleClose = () => {
     void navigate({ to: "/" });
   };
@@ -455,12 +469,17 @@ export function WrappedPage() {
         discoveredRelayEnvironments={discoveredRelayEnvironments}
         connectingRelayIds={connectingRelayIds}
         readyCount={readyCount}
-        isPulling={anyConnectedPending || (totalCount === 0 && live.storyModel === null)}
+        isPulling={
+          anyConnectedPending ||
+          connectingRelayIds.size > 0 ||
+          (totalCount === 0 && relayDiscovery.refreshing)
+        }
         canStart={live.storyModel !== null && readyCount > 0}
         allFailedOrDenied={allFailedOrDenied}
         onStart={() => setStarted(true)}
         onRetry={handleReconnect}
         onConnectRelay={handleConnectRelay}
+        onConnectAllRelay={handleConnectAllRelay}
         onOpenConnections={handleOpenConnections}
         onClose={handleClose}
       />
