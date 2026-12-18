@@ -1,4 +1,5 @@
 import type {
+  MessageId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
@@ -29,18 +30,23 @@ export function isAutomaticCompletionRun(
 export function queuedRunsInDeliveryOrder(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): ReadonlyArray<OrchestrationV2Run> {
-  const laneByMessageId = new Map(
-    projection.messages.map((message) => [message.id, queueLane(message)]),
+  const queued = projection.runs.filter((run) => run.status === "queued");
+  if (queued.length < 2) return queued;
+
+  const queuedIds = new Set(queued.map((run) => run.userMessageId));
+  const laneByMessageId = new Map<MessageId, (typeof LANES)[number]>();
+  for (const message of projection.messages) {
+    if (queuedIds.has(message.id)) laneByMessageId.set(message.id, queueLane(message));
+  }
+  queued.sort(
+    (left, right) =>
+      (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
+      left.ordinal - right.ordinal,
   );
-  const queued = projection.runs
-    .filter((run) => run.status === "queued")
-    .toSorted(
-      (left, right) =>
-        (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
-        left.ordinal - right.ordinal,
-    );
+  const laneOf = (run: OrchestrationV2Run) => laneByMessageId.get(run.userMessageId) ?? "message";
+  if (queued.every((run) => laneOf(run) === "message")) return queued;
   const lanes = LANES.map((lane) => ({
-    runs: queued.filter((run) => (laneByMessageId.get(run.userMessageId) ?? "message") === lane),
+    runs: queued.filter((run) => laneOf(run) === lane),
     index: 0,
   }));
   // Each lane keeps its queue order and the lanes interleave by request time, so no kind can

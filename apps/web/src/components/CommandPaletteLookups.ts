@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   type ClientSettings,
   type EnvironmentId,
@@ -7,12 +8,17 @@ import { useGT, useMessages } from "gt-react";
 
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useClientSettings } from "../hooks/useSettings";
-import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
-import { useProjects, useQuietThreadShells } from "../state/entities";
+import {
+  getProjectOrderKey,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import { useProjects } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import { projectIconFallbacksByKeyAtom } from "../state/projects";
+import { sortLogicalProjectsByRanks, useProjectSortRanks } from "../hooks/useSidebarProjectGroups";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
-import { orderItemsByPreferredIds, sortLogicalProjectsForSidebar } from "./Sidebar.logic";
+import { orderItemsByPreferredIds } from "./Sidebar.logic";
 
 // Each helper reads its own source hook so the compiler caches the derived value on that
 // source. Taking the source as an argument instead leaves the helper hook-free, and the
@@ -46,10 +52,12 @@ export function useEnvironmentLookups() {
 
 export function useProjectLookups() {
   const projects = useProjects();
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const projectIconFallbacksByKey = useAtomValue(projectIconFallbacksByKeyAtom(groupingSettings));
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project]),
   );
-  return { projectByKey };
+  return { projectByKey, projectIconFallbacksByKey };
 }
 
 export const selectCommandPaletteClientSettings = (settings: ClientSettings) => ({
@@ -62,9 +70,9 @@ export const selectCommandPaletteClientSettings = (settings: ClientSettings) => 
 export function useSortedProjectGroups(environmentLabelById: ReadonlyMap<EnvironmentId, string>) {
   const resolve = useMessages();
   const projects = useProjects();
-  const threads = useQuietThreadShells();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
+  const ranks = useProjectSortRanks(clientSettings.sidebarProjectSortOrder, "all");
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = {
     sidebarProjectGroupingMode: clientSettings.sidebarProjectGroupingMode,
@@ -88,9 +96,5 @@ export function useSortedProjectGroups(environmentLabelById: ReadonlyMap<Environ
     },
     resolve,
   );
-  return sortLogicalProjectsForSidebar(
-    unsortedProjectGroups,
-    threads,
-    clientSettings.sidebarProjectSortOrder,
-  );
+  return sortLogicalProjectsByRanks(unsortedProjectGroups, ranks);
 }

@@ -6,6 +6,7 @@ import {
   getProviderUpdateSidebarPillView,
   isProviderUpdateCandidate,
   isProviderSettingsUpdateCandidate,
+  reuseProviderUpdateCandidates,
   type ProviderUpdateCandidate,
 } from "./ProviderUpdateLaunchNotification.logic";
 
@@ -62,6 +63,32 @@ function updateCandidate(input: Parameters<typeof provider>[0]): ProviderUpdateC
 }
 
 describe("provider update launch notification logic", () => {
+  it("keeps update targets across check-time refreshes until the chosen instance changes", () => {
+    const a = provider({ driver: driver("codex"), instanceId: instanceId("codex-a") });
+    const b = provider({ driver: driver("codex"), instanceId: instanceId("codex-b") });
+    const at = (id: string, time: string): ServerProvider => ({
+      ...(id === "codex-a" ? a : b),
+      checkedAt: time,
+    });
+    const first = reuseProviderUpdateCandidates(null, [
+      at("codex-a", laterCheckedAt),
+      at("codex-b", checkedAt),
+    ]);
+    expect(first.map((candidate) => candidate.instanceId)).toEqual(["codex-a"]);
+
+    const refreshedA = reuseProviderUpdateCandidates(first, [
+      at("codex-a", "2026-04-23T10:01:30.000Z"),
+      at("codex-b", checkedAt),
+    ]);
+    expect(refreshedA).toBe(first);
+
+    const refreshedB = reuseProviderUpdateCandidates(refreshedA, [
+      at("codex-a", "2026-04-23T10:01:30.000Z"),
+      at("codex-b", "2026-04-23T10:02:00.000Z"),
+    ]);
+    expect(refreshedB.map((candidate) => candidate.instanceId)).toEqual(["codex-b"]);
+  });
+
   it("offers one-click updates for a managed runtime that has no update command", () => {
     const candidate = updateCandidate({
       driver: driver("antigravity"),

@@ -399,14 +399,20 @@ export function startThreadNotifications(
     const unsubscribeShell = registry.subscribe(
       environmentShell.stateValueAtom(environmentId),
       (shell) => {
-        threads =
+        const nextThreads =
           shell.status === "live" && Option.isSome(shell.snapshot)
             ? shell.snapshot.value.threads
             : null;
-        if (threads !== null) {
+        if (nextThreads !== null) {
+          // Cursor and project events keep the thread snapshot. Requests and delegated
+          // visibility are subscribed separately, so changes there still get observed.
+          if (threads === nextThreads) return;
+          threads = nextThreads;
           observeThreads(environmentId, entry, threads);
           return;
         }
+        // Clear the comparison on disconnect so a reconnect observes even the same rows.
+        threads = null;
         entry.reconnecting = true;
         entry.gate.pause();
       },

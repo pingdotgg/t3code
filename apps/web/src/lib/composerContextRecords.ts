@@ -51,7 +51,7 @@ import {
 import {
   type ComposerContextReference,
   producerIdFromComposerContextId,
-} from "./composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import type { AttachmentUploadState } from "./attachmentUploadState";
 import {
@@ -434,19 +434,6 @@ export function environmentContextReference(
   record: EnvironmentContextRecord,
 ): ComposerContextReference {
   return { kind: "environment", contextId: record.contextId, label: record.label };
-}
-
-export function environmentContextRecord(
-  environmentId: EnvironmentId,
-  label: string,
-): EnvironmentContextRecord {
-  return {
-    version: 1,
-    kind: "environment",
-    contextId: toKindScopedComposerContextId("environment", environmentId),
-    label: sanitizeComposerContextLabel(label, "environment"),
-    environmentId,
-  };
 }
 
 export function terminalContextRecord(context: TerminalContextDraft): TerminalContextRecord {

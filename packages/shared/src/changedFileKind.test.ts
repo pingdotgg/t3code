@@ -32,6 +32,12 @@ describe("classifyChangedFile", () => {
     ["src/agent.eval.ts", "tests"],
     ["__mocks__/Button.stories.tsx", "mocks"],
     ["README.md", "docs"],
+    ["README", "docs"],
+    ["packages/example/CHANGELOG", "docs"],
+    ["LICENCE", "docs"],
+    ["__fixtures__/README", "mocks"],
+    ["src/License.ts", "code"],
+    ["bin/readme-tool", "code"],
   ] as const)("%s is %s", (path, kind) => {
     expect(classifyChangedFile(path)).toBe(kind);
   });

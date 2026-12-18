@@ -335,6 +335,31 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
     }),
   );
 
+  it.effect("returns a Windows PATH match without waiting on later directory listings", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const first = yield* fs.makeTempDirectoryScoped();
+      const stalled = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(path.join(first, "cursor.CMD"), "");
+
+      const resolved = yield* resolveCommandPath("cursor", {
+        env: { PATH: `${first};${stalled}`, PATHEXT: ".CMD" },
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readDirectory: (directory, options) =>
+            directory === stalled ? Effect.never : fs.readDirectory(directory, options),
+        }),
+      );
+      expect(resolved).toBe(path.join(first, "cursor.CMD"));
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(CommandResolutionCache, new Map()),
+      Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+    ),
+  );
+
   // Seconds; the tests below run their clock a minute later, past the window in which a listing is not kept.
   const AGED_MTIME = 4_102_444_800;
   const afterAgedMtime = TestClock.setTime((AGED_MTIME + 60) * 1000);
@@ -386,6 +411,39 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
         alias,
         path.join(second, "late.EXE"),
       ]);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(CommandResolutionCache, new Map()),
+      Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+    ),
+  );
+
+  it.effect("rereads a PATH listing when the directory changes during its first read", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      yield* fs.utimes(directory, AGED_MTIME, AGED_MTIME);
+      yield* afterAgedMtime;
+      let installed = false;
+      const resolved = yield* resolveCommandPath("cursor", {
+        env: { PATH: directory, PATHEXT: ".CMD" },
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readDirectory: (listed, options) =>
+            Effect.gen(function* () {
+              const names = yield* fs.readDirectory(listed, options);
+              if (!installed) {
+                installed = true;
+                yield* fs.writeFileString(path.join(directory, "cursor.CMD"), "");
+                yield* fs.utimes(directory, AGED_MTIME + 30, AGED_MTIME + 30);
+              }
+              return names;
+            }),
+        }),
+      );
+      expect(resolved).toBe(path.join(directory, "cursor.CMD"));
     }).pipe(
       Effect.provideService(HostProcess.Platform, "win32"),
       Effect.provideService(CommandResolutionCache, new Map()),
@@ -564,6 +622,27 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
       expect(command).toEqual({
         command: "node.exe",
         args: ["script.js", "hello & goodbye"],
+        shell: false,
+      });
+    }),
+  );
+
+  it.effect("runs Windows script entries through node", () =>
+    Effect.gen(function* () {
+      const script = "C:\\npm\\node_modules\\wrapper\\bin\\wrapper.js";
+      const command = yield* resolveSpawnCommand(script, ["--version"], {
+        env: { PATH: "C:\\node", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(CommandResolutionCache, new Map()),
+        Effect.provideService(SpawnExecutableResolution, (candidate) =>
+          candidate === "node" ? "C:\\node\\node.exe" : candidate,
+        ),
+      );
+
+      expect(command).toEqual({
+        command: "C:\\node\\node.exe",
+        args: [script, "--version"],
         shell: false,
       });
     }),

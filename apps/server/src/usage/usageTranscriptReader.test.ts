@@ -89,13 +89,63 @@ describe("compressed transcripts", () => {
     await NodeFSP.writeFile(NodePath.join(nested, "partial.jsonl.zst.tmp"), "ignored");
     await NodeFSP.utimes(old, 1, 1);
 
-    const listed = await listTranscriptFiles(dir, Date.parse("2026-01-01T00:00:00Z"));
+    const listed = await listTranscriptFiles([dir], Date.parse("2026-01-01T00:00:00Z"));
     assert.deepStrictEqual(
       listed.files.map((file) => file.path).sort(),
       [plain, compressed].sort(),
     );
     assert.strictEqual(listed.failedPaths, 0);
     assert.isAbove(listed.files.find((file) => file.path === compressed)?.size ?? 0, 0);
+  });
+
+  it("discovers transcripts inside a symlinked project directory", async () => {
+    const root = NodePath.join(dir, "projects");
+    const moved = NodePath.join(dir, "elsewhere", "-moved-project");
+    await NodeFSP.mkdir(NodePath.join(root, "-real-project"), { recursive: true });
+    await NodeFSP.mkdir(moved, { recursive: true });
+    const real = NodePath.join(root, "-real-project", "a.jsonl");
+    await NodeFSP.writeFile(real, claudeLine(1, 5));
+    await NodeFSP.writeFile(NodePath.join(moved, "b.jsonl"), claudeLine(2, 7));
+    await NodeFSP.symlink(moved, NodePath.join(root, "-moved-project"), "dir");
+
+    const listed = await listTranscriptFiles([root], 0);
+    assert.deepStrictEqual(listed.files.map((file) => NodePath.relative(root, file.path)).sort(), [
+      NodePath.join("-moved-project", "b.jsonl"),
+      NodePath.join("-real-project", "a.jsonl"),
+    ]);
+  });
+
+  it("lists each linked directory once through aliases and loops", async () => {
+    const root = NodePath.join(dir, "projects");
+    const moved = NodePath.join(dir, "elsewhere", "-moved-project");
+    await NodeFSP.mkdir(root, { recursive: true });
+    await NodeFSP.mkdir(moved, { recursive: true });
+    await NodeFSP.writeFile(NodePath.join(moved, "b.jsonl"), claudeLine(2, 7));
+    await NodeFSP.symlink(moved, NodePath.join(root, "-a"), "dir");
+    await NodeFSP.symlink(moved, NodePath.join(root, "-b"), "dir");
+    await NodeFSP.symlink(root, NodePath.join(moved, "loop"), "dir");
+
+    const listed = await listTranscriptFiles([root], 0);
+    assert.deepStrictEqual(
+      listed.files.map((file) => NodePath.basename(file.path)),
+      ["b.jsonl"],
+    );
+    assert.strictEqual(listed.failedPaths, 0);
+  });
+
+  it("reads a root linked from another root once, under its own path", async () => {
+    const sessions = NodePath.join(dir, "sessions");
+    const archived = NodePath.join(dir, "archived_sessions");
+    await NodeFSP.mkdir(sessions, { recursive: true });
+    await NodeFSP.mkdir(archived, { recursive: true });
+    await NodeFSP.writeFile(NodePath.join(archived, "one.jsonl"), claudeLine(1, 5));
+    await NodeFSP.symlink(archived, NodePath.join(sessions, "archive"), "dir");
+
+    const listed = await listTranscriptFiles([sessions, archived], 0);
+    assert.deepStrictEqual(
+      listed.files.map((file) => file.path),
+      [NodePath.join(archived, "one.jsonl")],
+    );
   });
 
   it.each([{ parser: "native", streamingThresholdBytes: undefined }])(
@@ -139,6 +189,44 @@ describe("compressed transcripts", () => {
       assert.strictEqual(actual.position.resumeOffset, 0);
     },
   );
+});
+
+describe("usage marker gate", () => {
+  it("admits exactly the lines holding a marker across gate branches", async () => {
+    const markers = TEST_FORMATS.codex.usageMarkers;
+    const dense = JSON.stringify({ output: '{"a":"b","c":"d"}'.repeat(64) });
+    const lines = [
+      Buffer.from(dense),
+      Buffer.from('{"near":"token_coun","turn_contex":"xyz_meta"}'.repeat(32)),
+      Buffer.from(`${"a_b ".repeat(20)}${dense}"turn_context"`),
+      Buffer.from(`${dense}"session_meta"\r`),
+      Buffer.from(`"token_usage_record"${dense}`),
+      Buffer.from(`x_${dense}"token_count"`),
+      Buffer.from(`${"_".repeat(600)}"token_count"`),
+      Buffer.concat([Buffer.from(`${dense}日本語`), Buffer.from([0xff, 0xc3]), Buffer.from('"_')]),
+      Buffer.from('short "token_count"'),
+      Buffer.from('short "token_coun'),
+      Buffer.from(codexUsageLine(9, 5).trimEnd().replace("{", `{"pad":${dense},`)),
+    ];
+    const admitted: string[] = [];
+    const format = {
+      ...TEST_FORMATS.codex,
+      parseLine: (line: string, state: unknown) => {
+        admitted.push(line);
+        return TEST_FORMATS.codex.parseLine(line, state);
+      },
+    };
+    const path = NodePath.join(dir, "gate.jsonl");
+    await NodeFSP.writeFile(
+      path,
+      Buffer.concat(lines.flatMap((line) => [line, Buffer.from("\n")])),
+    );
+    await readTranscriptRecords(path, format);
+    const expected = lines
+      .filter((line) => markers.some((marker) => line.includes(Buffer.from(marker))))
+      .map((line) => line.toString("utf8").replace(/\r$/, ""));
+    assert.deepStrictEqual(admitted, expected);
+  });
 });
 
 describe("readTranscriptRecords resume", () => {

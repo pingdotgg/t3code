@@ -22,7 +22,7 @@ const clockFormatQuery = ChildProcess.make(
 
 export const readGnomeHourCycle = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
-  if (!env.XDG_CURRENT_DESKTOP?.split(":").includes("GNOME")) return undefined;
+  if (!env.XDG_CURRENT_DESKTOP?.toUpperCase().split(":").includes("GNOME")) return undefined;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const output = (yield* spawner.string(clockFormatQuery)).trim();
   return output === "'24h'" ? "h23" : output === "'12h'" ? "h12" : undefined;

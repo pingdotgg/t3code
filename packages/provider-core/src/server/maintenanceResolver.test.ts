@@ -512,40 +512,45 @@ it.layer(
   );
 
   // Omarchy puts a plain-script dispatcher first on PATH; it drops its own folder from PATH and execs the next match.
-  it.effect.skipIf(!symlinksSupported)(
-    "sees past Omarchy's account dispatcher to the npm install it runs",
-    () =>
-      Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-omarchy-dispatcher");
-        linkIntoPackage(tempDir, "package-tool", [
-          "lib",
-          "node_modules",
-          "@example",
-          "package-tool",
-        ]);
-        const dispatcherDir = NodePath.join(tempDir, ".local/share/omarchy/agent-accounts/bin");
-        NodeFS.mkdirSync(dispatcherDir, { recursive: true });
-        NodeFS.writeFileSync(
-          NodePath.join(dispatcherDir, "package-tool"),
-          '#!/bin/bash\nexec omarchy-agent-account-exec package-tool "$@"\n',
-          { mode: 0o755 },
-        );
-        const env = {
-          HOME: tempDir,
-          PATH: [dispatcherDir, NodePath.join(tempDir, "bin")].join(NodePath.delimiter),
-        };
+  // Omarchy 4.6.1 moved the dispatchers to ~/.local/state; older sessions keep ~/.local/share.
+  for (const base of [".local/share", ".local/state"]) {
+    it.effect.skipIf(!symlinksSupported)(
+      `sees past Omarchy's account dispatcher in ~/${base}/omarchy to the npm install it runs`,
+      () =>
+        Effect.gen(function* () {
+          const tempDir = yield* makeTempDir("t3-omarchy-dispatcher");
+          linkIntoPackage(tempDir, "package-tool", [
+            "lib",
+            "node_modules",
+            "@example",
+            "package-tool",
+          ]);
+          const dispatcherDir = NodePath.join(tempDir, base, "omarchy/agent-accounts/bin");
+          NodeFS.mkdirSync(dispatcherDir, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(dispatcherDir, "package-tool"),
+            '#!/bin/bash\nexec omarchy-agent-account-exec package-tool "$@"\n',
+            { mode: 0o755 },
+          );
+          const env = {
+            HOME: tempDir,
+            PATH: [dispatcherDir, NodePath.join(tempDir, "bin")].join(NodePath.delimiter),
+          };
 
-        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
-          packageToolUpdate,
-          { binaryPath: "package-tool", env },
-        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+          const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+            packageToolUpdate,
+            { binaryPath: "package-tool", env },
+          ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
 
-        expect(capabilities.update?.lockKey).toBe(`npm-global:${normalizeCommandPath(tempDir)}`);
-        expect(capabilities.commandPath).toBe(
-          normalizeCommandPath(NodeFS.realpathSync(NodePath.join(tempDir, "bin", "package-tool"))),
-        );
-      }),
-  );
+          expect(capabilities.update?.lockKey).toBe(`npm-global:${normalizeCommandPath(tempDir)}`);
+          expect(capabilities.commandPath).toBe(
+            normalizeCommandPath(
+              NodeFS.realpathSync(NodePath.join(tempDir, "bin", "package-tool")),
+            ),
+          );
+        }),
+    );
+  }
 
   it("derives the npm prefix only from the global lib/node_modules layout", () => {
     expect(

@@ -47,6 +47,21 @@ describe("scheduled task schedule calculation", () => {
     expect(next ? DateTime.formatIso(next) : null).toBe(expected);
   });
 
+  it("keeps an interval on the cadence of the slot that was due", () => {
+    const hourly = { type: "interval", everyMs: 3_600_000 } as const;
+    const dueAt = DateTime.makeUnsafe("2026-07-01T09:00:00.000Z");
+    const at = (iso: string) =>
+      DateTime.formatIso(
+        nextScheduledRunAt(hourly, DateTime.makeUnsafe(iso), dueAt) ?? DateTime.makeUnsafe(0),
+      );
+    // A run that started late still leads to the next whole slot.
+    expect(at("2026-07-01T09:00:02.000Z")).toBe("2026-07-01T10:00:00.000Z");
+    // After a long delay, slots that already passed are skipped, not run back to back.
+    expect(at("2026-07-01T11:30:00.000Z")).toBe("2026-07-01T12:00:00.000Z");
+    // A slot still ahead, such as one saved by an edit during the run, is kept.
+    expect(at("2026-07-01T08:59:00.000Z")).toBe("2026-07-01T09:00:00.000Z");
+  });
+
   it("compares schedules structurally", () => {
     expect(
       isSameSchedule(

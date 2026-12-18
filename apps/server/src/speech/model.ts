@@ -17,14 +17,26 @@ export type SpeechModel = {
   readonly supportsStreaming: boolean;
   readonly supportsLanguageDetection: boolean;
   readonly supportsTranslation: boolean;
+  /** Files earlier catalogs installed under this id; they stay usable after a catalog update. */
+  readonly superseded?: ReadonlyArray<Pick<SpeechModel, "size" | "sha256">>;
 };
 
+const SUPERSEDED_FILES: Readonly<Partial<Record<string, NonNullable<SpeechModel["superseded"]>>>> =
+  {
+    // Revision 5eaf945c, which catalogs installed before moving to a newer upstream revision.
+    "handy-computer/whisper-large-v3-turbo-gguf": [
+      {
+        size: 886381760,
+        sha256: "b2e30cc286bc9f3aba4db9099fc7403543497c05ce7100d0d83091ddfd25a183",
+      },
+    ],
+  };
+
 // Scores remain required by the wire schema but are not displayed.
-export const SPEECH_MODELS: readonly SpeechModel[] = catalog.models.map((model) => ({
-  ...model,
-  accuracy: 0,
-  speed: 0,
-}));
+export const SPEECH_MODELS: readonly SpeechModel[] = catalog.models.map((model) => {
+  const superseded = SUPERSEDED_FILES[model.id];
+  return { ...model, accuracy: 0, speed: 0, ...(superseded ? { superseded } : {}) };
+});
 
 export const DEFAULT_SPEECH_MODEL_ID = "handy-computer/parakeet-unified-en-0.6b-gguf";
 export const getSpeechModel = (modelId: string): SpeechModel | undefined =>
