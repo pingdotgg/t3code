@@ -5995,14 +5995,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* initRepoWithCommit(cwd);
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
         const reading = yield* Deferred.make<void>();
+        // Weaker stat checks always refresh, and a machine's Git config can set them.
+        yield* git(cwd, ["config", "core.trustctime", "true"]);
+        yield* git(cwd, ["config", "core.checkStat", "default"]);
         let refreshes = 0;
-        let slowStatus = false;
+        let stalledStatus = false;
         const spawner = ChildProcessSpawner.make((command) => {
           if (!ChildProcess.isStandardCommand(command)) return delegate.spawn(command);
           if (command.args.includes("--refresh")) refreshes++;
-          if (slowStatus && command.args.includes("status")) {
+          if (stalledStatus && command.args.includes("status")) {
             return Deferred.succeed(reading, undefined).pipe(
-              Effect.andThen(Effect.sleep("200 millis")),
+              Effect.andThen(Effect.never),
               Effect.andThen(delegate.spawn(command)),
             );
           }
@@ -6021,16 +6024,50 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* driver.statusDetailsLocal(cwd);
         assert.strictEqual(refreshes, 2);
 
-        // A slow clean filter can re-hash a touched file on every read until a refresh saves it.
-        slowStatus = true;
-        const fiber = yield* driver.statusDetailsLocal(cwd).pipe(Effect.forkScoped);
+        // A slow clean filter can re-hash a touched file on every read until a refresh saves it,
+        // even past the status timeout.
+        stalledStatus = true;
+        const fiber = yield* driver.statusDetailsLocal(cwd).pipe(Effect.exit, Effect.forkScoped);
         yield* Deferred.await(reading);
-        yield* TestClock.adjust("200 millis");
-        yield* Fiber.join(fiber);
-        slowStatus = false;
+        yield* TestClock.adjust("1 minute");
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(fiber)));
+        stalledStatus = false;
         assert.strictEqual(refreshes, 2);
         yield* driver.statusDetailsLocal(cwd);
         assert.strictEqual(refreshes, 3);
+      }),
+    );
+
+    it.effect("keeps saving index stats when Git does not trust ctime", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const file = (yield* Path.Path).join(cwd, "tracked.txt");
+        yield* git(cwd, ["config", "core.trustctime", "false"]);
+        yield* git(cwd, ["config", "core.checkStat", "default"]);
+        yield* writeTextFile(cwd, "tracked.txt", "original\n");
+        yield* fileSystem.utimes(file, 1_600_000_000, 1_600_000_000);
+        yield* git(cwd, ["add", "tracked.txt"]);
+        yield* git(cwd, ["commit", "-m", "add tracked file"]);
+        yield* driver.statusDetailsLocal(cwd);
+        yield* fileSystem.utimes(file, 1_600_000_100, 1_600_000_100);
+        yield* driver.statusDetailsLocal(cwd);
+
+        // Same size and the committed mtime: only the stats the last refresh saved tell it apart.
+        NodeFS.writeFileSync(file, "modified\n");
+        yield* fileSystem.utimes(file, 1_600_000_000, 1_600_000_000);
+        const status = yield* driver.statusDetailsLocal(cwd);
+
+        assert.deepStrictEqual(
+          status.workingTree.files.map(({ path, insertions, deletions }) => ({
+            path,
+            insertions,
+            deletions,
+          })),
+          [{ path: "tracked.txt", insertions: 1, deletions: 1 }],
+        );
       }),
     );
 

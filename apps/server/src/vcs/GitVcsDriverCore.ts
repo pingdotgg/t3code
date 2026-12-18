@@ -4507,12 +4507,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const saveIndexRefresh = Effect.fn("GitVcsDriver.statusDetails.saveIndexRefresh")(function* (
     cwd: string,
     indexPath: string,
-    env?: NodeJS.ProcessEnv,
+    env: NodeJS.ProcessEnv | undefined,
+    mayReuse: boolean,
   ) {
-    const skipped = yield* Effect.try({
-      try: () => refreshedIndexKeys.get(indexPath) === indexFileStamp(indexPath).key,
-      catch: () => false,
-    }).pipe(Effect.orElseSucceed(() => false));
+    const skipped =
+      mayReuse &&
+      (yield* Effect.try({
+        try: () => refreshedIndexKeys.get(indexPath) === indexFileStamp(indexPath).key,
+        catch: () => false,
+      }).pipe(Effect.orElseSucceed(() => false)));
     if (skipped) return true;
 
     const saveFailed = (cause: unknown) =>
@@ -4630,9 +4633,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Pin the parallel diff to the commit we may compare against the merge base.
     const pinHead = options?.includeBranchChanges === true;
     const includeNumstat = pinHead || options?.includeNumstat !== false;
-    const [showUntrackedFiles, paths] = yield* Effect.all(
+    const [config, paths] = yield* Effect.all(
       [
-        readConfigValue(cwd, "status.showUntrackedFiles").pipe(Effect.orElseSucceed(() => null)),
+        runGitStdout(
+          "GitVcsDriver.statusDetails.config",
+          cwd,
+          [
+            "config",
+            "--null",
+            "--get-regexp",
+            "^(status\\.showuntrackedfiles|core\\.trustctime|core\\.checkstat)$",
+          ],
+          true,
+        ).pipe(Effect.orElseSucceed(() => "")),
         readPaths(
           "--path-format=absolute",
           "--git-path",
@@ -4647,8 +4660,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
       return NON_REPOSITORY_STATUS_DETAILS;
     }
+    // The last value of a key wins, as with `git config --get`.
+    const configValues = new Map(
+      config
+        .split("\0")
+        .filter(Boolean)
+        .map((entry) => {
+          const newline = entry.indexOf("\n");
+          return newline === -1
+            ? [entry, null]
+            : [entry.slice(0, newline), entry.slice(newline + 1).trim() || null];
+        }),
+    );
     // Hidden untracked files could not be committed; `all` stays as configured.
-    const untrackedFilesHidden = untrackedFilesHiddenByConfig(showUntrackedFiles);
+    const untrackedFilesHidden = untrackedFilesHiddenByConfig(
+      configValues.get("status.showuntrackedfiles") ?? null,
+    );
+    // With weaker stat checks, an in-place edit restoring size and mtime matches stats a skipped
+    // refresh left behind, so only a full refresh keeps the index's stats current.
+    const indexRefreshReusable =
+      /^true$/i.test(configValues.get("core.trustctime") ?? "true") &&
+      /^default$/i.test(configValues.get("core.checkstat") ?? "default");
     const statusArgs = [
       ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
       "status",
@@ -4797,13 +4829,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.all(
           [
             (resolvedIndexPath
-              ? saveIndexRefresh(cwd, resolvedIndexPath, env)
+              ? saveIndexRefresh(cwd, resolvedIndexPath, env, indexRefreshReusable)
               : Effect.succeed(false)
             ).pipe(
               Effect.flatMap((skippedRefresh) =>
                 Effect.gen(function* () {
-                  const startedAt = skippedRefresh ? yield* Clock.currentTimeMillis : 0;
-                  const result = yield* Effect.all(
+                  const startedAt = yield* Clock.currentTimeMillis;
+                  return yield* Effect.all(
                     [
                       readStatus(env),
                       (includeNumstat
@@ -4812,15 +4844,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                       ).pipe(Effect.result),
                     ],
                     { concurrency: "unbounded" },
+                  ).pipe(
+                    // A timed-out read is slow too; the next poll must refresh instead.
+                    Effect.ensuring(
+                      Effect.gen(function* () {
+                        if (
+                          skippedRefresh &&
+                          resolvedIndexPath !== undefined &&
+                          (yield* Clock.currentTimeMillis) - startedAt >= INDEX_REFRESH_SLOW_READ_MS
+                        ) {
+                          refreshedIndexKeys.delete(resolvedIndexPath);
+                        }
+                      }),
+                    ),
                   );
-                  if (
-                    skippedRefresh &&
-                    resolvedIndexPath !== undefined &&
-                    (yield* Clock.currentTimeMillis) - startedAt >= INDEX_REFRESH_SLOW_READ_MS
-                  ) {
-                    refreshedIndexKeys.delete(resolvedIndexPath);
-                  }
-                  return result;
                 }),
               ),
             ),
