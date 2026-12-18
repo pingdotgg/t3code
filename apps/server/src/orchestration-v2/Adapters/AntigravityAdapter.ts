@@ -78,6 +78,7 @@ import {
 } from "@t3tools/provider-acp/server/adapter";
 
 import {
+  antigravityModelOptions,
   AntigravityProviderCapabilities,
   antigravityThinkingConfig,
 } from "../../provider/acp/AntigravityConfig.ts";
@@ -178,7 +179,7 @@ export function makeAntigravityAcpAdapterFlavor(
     ...extraRoots,
     options.host.paths.attachmentsDir,
   ];
-  const freshSessionIds = new Set<string>();
+  const untouchedSessionIds = new Set<string>();
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
     function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
@@ -365,7 +366,8 @@ export function makeAntigravityAcpAdapterFlavor(
           Effect.tap((started) => {
             const resumed =
               input.resumeSessionId !== undefined && started.sessionId === input.resumeSessionId;
-            if (!resumed) freshSessionIds.add(started.sessionId);
+            if (resumed) untouchedSessionIds.delete(started.sessionId);
+            else untouchedSessionIds.add(started.sessionId);
             return options.onSessionStarted?.(started, input.cwd, { resumed }) ?? Effect.void;
           }),
         ),
@@ -437,19 +439,28 @@ export function makeAntigravityAcpAdapterFlavor(
       modelSelection,
     }) {
       const defaultModel = yield* options.defaultModel;
+      const model =
+        modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model;
+      // An option or an unlisted 1.3 ID (which encodes a level) sets the thread's own level.
+      const setsLevel =
+        (modelSelection.options?.length ?? 0) > 0 ||
+        (model !== undefined &&
+          !antigravityModelOptions(yield* runtime.getConfigOptions).some(
+            (option) => option.value === model,
+          ));
       const applied = yield* applyAntigravityAcpModelSelection({
         runtime,
-        model:
-          modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
+        model,
         defaultModel,
         mapError: (cause) => cause,
       });
-      // A fresh session's level for a just-selected model is that model's default, as in the catalog
-      // probe, until the thread sets its own. Live sessions otherwise never report defaults.
-      if (freshSessionIds.delete(startResult.sessionId) && options.onModelDefaults) {
+      // Until T3 sets a level in a fresh session, the level agy reports for each selected model is
+      // that model's default, as in the catalog probe. Resumed sessions carry a saved level.
+      if (setsLevel) {
+        untouchedSessionIds.delete(startResult.sessionId);
+      } else if (untouchedSessionIds.has(startResult.sessionId) && options.onModelDefaults) {
         const configOptions = yield* runtime.getConfigOptions;
-        const thinking = antigravityThinkingConfig(configOptions);
-        if (thinking && !modelSelection.options?.some((option) => option.id === thinking.id)) {
+        if (antigravityThinkingConfig(configOptions)) {
           yield* options.onModelDefaults(configOptions);
         }
       }

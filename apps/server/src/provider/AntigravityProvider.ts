@@ -719,8 +719,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
     update?: { readonly reportsDefaults?: boolean },
   ) {
-    // Only catalog probes and a fresh session's first model selection report a model's default
-    // level; other live updates carry per-thread overrides.
+    // Only catalog probes and a fresh session's model selections before T3 sets a level report a
+    // model's default; other live updates carry per-thread overrides.
     const authoritative = update?.reportsDefaults === true;
     observeThinkingLevels(configOptions, authoritative);
     yield* SubscriptionRef.updateSome(metadata, (state) => {
