@@ -292,6 +292,7 @@ export function terminalLinkAtPositionWithRange(
   column: number,
   folder?: string,
 ): TerminalLinkWithRange | null {
+  if (rows[rowIndex]?.cells[column]?.wide === GHOSTTY_CELL_WIDE.spacerHead) return null;
   const wrappedLine = collectWrappedTerminalLinkLine(rowIndex + 1, (index) => {
     const row = rows[index];
     if (!row) return null;
