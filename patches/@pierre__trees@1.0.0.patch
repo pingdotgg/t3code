@@ -1,0 +1,43 @@
+diff --git a/dist/components/OverflowText.js b/dist/components/OverflowText.js
+index b986a3c..67e8811 100644
+--- a/dist/components/OverflowText.js
++++ b/dist/components/OverflowText.js
+@@ -55,6 +55,8 @@ const splitFirst = (contents, { splitOffset } = {}) => {
+ 	const splitIndex = splitOffset;
+ 	return [contents.slice(0, splitIndex), contents.slice(splitIndex)];
+ };
++// Hebrew, Arabic and the other right-to-left scripts.
++const RTL_CHARACTER = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+ function OverflowMarker({ children, marker, variant = "default" }) {
+ 	"use no memo";
+ 	return /* @__PURE__ */ jsx("div", {
+@@ -69,11 +71,15 @@ function OverflowMarker({ children, marker, variant = "default" }) {
+ function OverflowContent(options) {
+ 	"use no memo";
+ 	const { mode, children } = options;
++	// A fruncated span already isolates its text with unicode-bidi: plaintext.
++	const dir = mode === "truncate" ? "auto" : void 0;
+ 	return /* @__PURE__ */ jsxs("div", { children: [/* @__PURE__ */ jsx("div", {
+ 		"data-truncate-content": "visible",
++		dir,
+ 		children: mode === "fruncate" ? /* @__PURE__ */ jsx("span", { children }) : children
+ 	}), /* @__PURE__ */ jsx("div", {
+ 		"data-truncate-content": "overflow",
++		dir,
+ 		"aria-hidden": true,
+ 		children: mode === "fruncate" ? /* @__PURE__ */ jsx("span", { children }) : children
+ 	})] });
+@@ -146,6 +152,13 @@ function MiddleTruncate({ children, contents, priority = "end", split = "center"
+ 			className,
+ 			style
+ 		});
++		// The two segments lay out left to right, which would swap the halves of right-to-left text.
++		if (RTL_CHARACTER.test(children)) return /* @__PURE__ */ jsx(Truncate, {
++			...props,
++			className,
++			style,
++			children
++		});
+ 		if (children.length < minimumLength) {
+ 			if (priority === "end") return /* @__PURE__ */ jsx(Fruncate, {
+ 				...props,
