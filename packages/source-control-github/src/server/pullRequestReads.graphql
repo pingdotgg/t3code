@@ -133,6 +133,7 @@ fragment PullRequestCoreFields on PullRequest {
     }
   }
   isInMergeQueue
+  isMergeQueueEnabled @include(if: $mergeQueue)
   mergeQueueEntry {
     state
     position
