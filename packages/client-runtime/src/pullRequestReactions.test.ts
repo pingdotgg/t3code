@@ -52,7 +52,7 @@ describe("pending reactions", () => {
     ).toEqual([]);
   });
 
-  it("keeps only unsaved toggles the host has not reported yet", () => {
+  it("keeps toggles the host has not reported yet, including saved ones across stale snapshots", () => {
     const retained = retainPendingPullRequestReactions(
       [reaction({ viewerHasReacted: true }), reaction({ content: "rocket" })],
       new Map([
@@ -62,6 +62,20 @@ describe("pending reactions", () => {
         ["laugh", { reacted: false }],
       ]),
     );
-    expect([...retained]).toEqual([["rocket", { reacted: true }]]);
+    expect([...retained]).toEqual([
+      ["rocket", { reacted: true }],
+      ["eyes", { reacted: true, saved: true }],
+    ]);
+  });
+
+  it("drops a saved removal only once the host reports the reaction absent", () => {
+    const pendingRemove = new Map<
+      PullRequestReactionContent,
+      { reacted: boolean; saved?: boolean }
+    >([["heart", { reacted: false, saved: true }]]);
+    expect([
+      ...retainPendingPullRequestReactions([reaction({ viewerHasReacted: true })], pendingRemove),
+    ]).toEqual([["heart", { reacted: false, saved: true }]]);
+    expect([...retainPendingPullRequestReactions([reaction()], pendingRemove)]).toEqual([]);
   });
 });

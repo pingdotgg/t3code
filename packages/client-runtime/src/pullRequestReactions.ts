@@ -142,7 +142,7 @@ export function pullRequestReactionsSignature(
 /** One toggle awaiting the host. Its identity tells it apart from a later toggle of the same reaction. */
 export interface PendingPullRequestReaction {
   readonly reacted: boolean;
-  /** The host saved it, so the next reactions it reports already account for it. */
+  /** The host saved it; retain until reported reactions reflect it so stale polls do not revert it. */
   readonly saved?: boolean;
 }
 
@@ -154,11 +154,7 @@ export function retainPendingPullRequestReactions(
   const reacted = new Set(
     reactions.filter((reaction) => reaction.viewerHasReacted).map((reaction) => reaction.content),
   );
-  return new Map(
-    [...pending].filter(
-      ([content, entry]) => !entry.saved && reacted.has(content) !== entry.reacted,
-    ),
-  );
+  return new Map([...pending].filter(([content, entry]) => reacted.has(content) !== entry.reacted));
 }
 
 export function applyPendingPullRequestReactions(

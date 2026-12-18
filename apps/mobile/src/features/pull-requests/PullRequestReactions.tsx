@@ -54,7 +54,15 @@ export function ReactionPills(props: {
   const shown = applyPendingPullRequestReactions(props.reactions, values);
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
     const entry: PendingPullRequestReaction = { reacted };
-    setPending({ signature, values: new Map([...values, [content, entry]]) });
+    setPending((current) => {
+      const base =
+        current.signature !== signature && current.values.size > 0
+          ? retainPendingPullRequestReactions(props.reactions, current.values)
+          : current.values;
+      const next = new Map(base);
+      next.set(content, entry);
+      return { signature, values: next };
+    });
     const saved = await props.onReact(content, reacted);
     setPending((current) => {
       if (current.values.get(content) !== entry) return current;
