@@ -33,6 +33,7 @@ import {
   type SupervisorConnectionState,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   makeThreadTriageOutboxStore,
@@ -222,6 +223,10 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     SubscriptionRef.set(session, liveSession).pipe(
       Effect.andThen(Effect.sync(() => registry.set(statusAtom(ENVIRONMENT_ID), status))),
     );
+  const disconnect = () =>
+    SubscriptionRef.set(session, Option.none()).pipe(
+      Effect.andThen(Effect.sync(() => registry.set(statusAtom(ENVIRONMENT_ID), "cached"))),
+    );
   return {
     registry,
     commands,
@@ -231,6 +236,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     visibleAtom,
     pendingSyncAtom,
     reconnect,
+    disconnect,
     store,
     requests,
     reconciled,
@@ -620,6 +626,34 @@ describe("settle and snooze while the environment is offline", () => {
       expect(h.registry.get(h.visibleAtom)).toBe(SNAPSHOT);
       yield* h.reconnect();
       yield* expectNothingSent(h);
+    }),
+  );
+
+  it.effect("does not report a queued settle cancelled on device after replay sent it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      yield* Effect.exit(h.commands.settle.run(h.registry, target));
+      const [entry] = yield* queued(h);
+
+      yield* h.reconnect();
+      const request = yield* Queue.take(h.requests);
+      expect(request.command).toMatchObject({
+        type: "thread.settle",
+        commandId: entry!.commandId,
+      });
+      // Socket drops after the server may have committed, before forget runs.
+      yield* h.disconnect();
+      yield* Deferred.fail(
+        request.reply,
+        new EnvironmentRpcUnavailableError({
+          environmentId: ENVIRONMENT_ID,
+          message: "Connection lost",
+        }),
+      );
+
+      const result = yield* Effect.exit(h.commands.unsettle.run(h.registry, undo));
+      expect(Exit.isFailure(result)).toBe(true);
+      expect(yield* queued(h)).toEqual([]);
     }),
   );
 
