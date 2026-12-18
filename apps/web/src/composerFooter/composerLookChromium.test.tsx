@@ -474,7 +474,7 @@ describe.skipIf(browser === null)("composer colors follow the theme", () => {
   it("keeps Cue's palette colors in the composer", async () => {
     const cueDark = getThemeColorsForMode(CUE_THEME, "dark")!;
     const dark = await colorsIn(CUE_THEME, "dark");
-    expectRgbaClose(dark.card, rgbaOf(cueDark.surface, Math.round(0.8 * 255)));
+    expectRgbaClose(dark.card, rgbaOf("#282a31", Math.round(0.8 * 255)));
     expect(dark.cardBackdropFilter).toContain("blur(16px)");
     expect(dark.cardBackdropFilter).toContain("saturate(1.08)");
     expect(dark.cardShadow).toContain("rgba(9, 9, 9, 0.08) 0px 4px 14.4px 0px");
@@ -488,11 +488,12 @@ describe.skipIf(browser === null)("composer colors follow the theme", () => {
 
     const cueLight = getThemeColorsForMode(CUE_THEME, "light")!;
     const light = await colorsIn(CUE_THEME, "light");
-    expectRgbaClose(light.card, rgbaOf(cueLight.surface, Math.round(0.8 * 255)));
+    expectRgbaClose(light.card, rgbaOf("#fcfbf8", Math.round(0.8 * 255)));
     expect(light.cardBackdropFilter).toContain("blur(12px)");
     expect(light.cardBackdropFilter).toContain("saturate(1.14)");
-    expect(light.cardShadow).toContain("rgba(27, 34, 30, 0.05) 0px 2px 10px -2px");
-    expect(light.cardShadow).toContain("rgba(27, 34, 30, 0.08) 0px 8px 24px -12px");
+    expect(light.cardShadow).toContain("inset");
+    expect(light.cardShadow).toContain("rgba(27, 34, 30, 0.16) 0px 8px 24px -10px");
+    expect(light.cardShadow).toContain("rgba(27, 34, 30, 0.06) 0px 0px 0px 1px");
     expectRgbaClose(light.send, rgbaOf(cueLight.messageAction));
     expectRgbaClose(light.sendIdle, rgbaOf(cueLight.placeholder));
     expectRgbaClose(light.sendForeground, rgbaOf(cueLight.messageActionForeground));
@@ -501,7 +502,7 @@ describe.skipIf(browser === null)("composer colors follow the theme", () => {
 
   it("follows --glass-opacity and disables blur at 100%", async () => {
     for (const appearance of ["light", "dark"] as const) {
-      const surface = getThemeColorsForMode(CUE_THEME, appearance)!.surface;
+      const surface = appearance === "dark" ? "#282a31" : "#fcfbf8";
       const glassy = await colorsIn(CUE_THEME, appearance, 40);
       expectRgbaClose(glassy.card, rgbaOf(surface, Math.round(0.4 * 255)));
       expect(glassy.cardBackdropFilter).toContain(

@@ -207,9 +207,12 @@ function timelineListStateFor(identity: string): {
   };
 }
 
-const TIMELINE_LIST_HEADER = <div className="h-3 sm:h-4" />;
+const TIMELINE_LIST_HEADER = <div data-timeline-header-spacer="" className="h-3 sm:h-4" />;
 const TIMELINE_LIST_FADE_HEADER = (
-  <div className="h-[var(--workspace-titlebar-scroll-fade-height)]" />
+  <div
+    data-timeline-header-spacer=""
+    className="h-[var(--workspace-titlebar-scroll-fade-height)]"
+  />
 );
 function TimelineListFooter({
   composerInset,
@@ -1640,34 +1643,37 @@ const ConversationTimeline = memo(function ConversationTimeline({
         TIMELINE_LIST_HEADER
       )
     ) : (
-      <div className="messages-timeline-row-frame">
-        <div className="chat-content-lane pt-1 sm:pt-2">
-          <TimelineSystemDivider
-            label={
-              parentThreadLink.relation?.label ??
-              (parentThreadLink.sideChat
-                ? gt({
-                    context: "divider label; the parent thread title follows as a link",
-                  })`Context from`
-                : gt({
-                    context: "divider label; the parent thread title follows as a link",
-                  })`Subagent of`)
-            }
-            detail={
-              parentThreadLink.environmentLabel === undefined
-                ? parentThreadLink.title
-                : gt`${{ title: parentThreadLink.title }} on ${{ environment: parentThreadLink.environmentLabel }}`
-            }
-            icon={parentThreadLink.sideChat ? MessagesSquareIcon : BotIcon}
-            {...(parentThreadLink.open === undefined
-              ? {}
-              : {
-                  actionLabel: parentThreadLink.relation?.actionLabel ?? gt`Open parent thread`,
-                  onAction: parentThreadLink.open,
-                })}
-          />
+      <>
+        <div data-timeline-header-spacer="" className="h-0" />
+        <div className="messages-timeline-row-frame">
+          <div className="chat-content-lane pt-1 sm:pt-2">
+            <TimelineSystemDivider
+              label={
+                parentThreadLink.relation?.label ??
+                (parentThreadLink.sideChat
+                  ? gt({
+                      context: "divider label; the parent thread title follows as a link",
+                    })`Context from`
+                  : gt({
+                      context: "divider label; the parent thread title follows as a link",
+                    })`Subagent of`)
+              }
+              detail={
+                parentThreadLink.environmentLabel === undefined
+                  ? parentThreadLink.title
+                  : gt`${{ title: parentThreadLink.title }} on ${{ environment: parentThreadLink.environmentLabel }}`
+              }
+              icon={parentThreadLink.sideChat ? MessagesSquareIcon : BotIcon}
+              {...(parentThreadLink.open === undefined
+                ? {}
+                : {
+                    actionLabel: parentThreadLink.relation?.actionLabel ?? gt`Open parent thread`,
+                    onAction: parentThreadLink.open,
+                  })}
+            />
+          </div>
         </div>
-      </div>
+      </>
     );
   const listHeader = (
     <>
@@ -1924,7 +1930,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             </div>
           )}
           {hideEmptyPlaceholder ? null : emptyContent ? (
-            <div className="scrollbar-gutter-both h-full w-full overflow-y-auto">
+            <div className="scrollbar-gutter-both h-full w-full overflow-y-auto pt-(--cue-header-overlay-height,0px)">
               {emptyContent}
             </div>
           ) : (
@@ -2459,9 +2465,13 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
   );
 
   return (
-    <div className="group/timeline-row border-b border-border/60 pb-2 pe-0.5 pt-1">
-      <div className="relative flex items-center gap-1">
+    <div className="group/timeline-row py-1.5">
+      <div
+        data-cue-activity-capsule=""
+        className="relative flex items-center gap-2 rounded-2xl border border-border/45 bg-muted/45 px-2.5 py-1.5 transition-colors hover:bg-muted/65"
+      >
         <WorkDisclosure
+          capsule
           expanded={row.expanded}
           loading={loading}
           onToggle={toggle}
@@ -2471,7 +2481,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
         <TimelineRowTimestamp
           createdAt={row.createdAt}
           timestampFormat={ctx.timestampFormat}
-          className="ms-auto"
+          className="ms-auto shrink-0 pe-1"
         />
       </div>
       {loading ? <WorkHistorySkeleton /> : null}
@@ -2488,29 +2498,34 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
   const Chevron = row.expanded ? ChevronDownIcon : ChevronRightIcon;
 
   return (
-    <div className="border-b border-border/60 pb-1 pe-0.5">
-      <button
-        type="button"
-        aria-expanded={row.expanded}
-        data-scroll-anchor-ignore
-        data-superseded-attempt-id={row.attemptId}
-        onClick={toggle}
-        aria-busy={loading}
-        aria-label={error ? undefined : row.label}
-        aria-describedby={error ? undefined : reasonId}
-        className="flex w-full cursor-pointer select-none flex-wrap items-center gap-x-2.5 rounded-md p-1 text-start text-sm leading-relaxed text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+    <div className="py-1">
+      <div
+        data-cue-activity-capsule=""
+        className="rounded-2xl border border-border/45 bg-muted/35 px-2.5 py-1.5 transition-colors hover:bg-muted/55"
       >
-        <span className="flex min-w-0 items-center gap-1 wrap-anywhere">
-          {row.label}
-          {error ? ` · ${error}` : ""}
-          <Chevron className="size-3.5 shrink-0" />
-        </span>
-        {error ? null : (
-          <span id={reasonId} className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
-            <T>Cut off by a steer</T>
+        <button
+          type="button"
+          aria-expanded={row.expanded}
+          data-scroll-anchor-ignore
+          data-superseded-attempt-id={row.attemptId}
+          onClick={toggle}
+          aria-busy={loading}
+          aria-label={error ? undefined : row.label}
+          aria-describedby={error ? undefined : reasonId}
+          className="flex w-full cursor-pointer select-none flex-wrap items-center gap-x-2.5 rounded-xl px-0.5 py-0.5 text-start text-sm leading-snug text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+        >
+          <span className="flex min-w-0 items-center gap-1 wrap-anywhere font-medium">
+            {row.label}
+            {error ? ` · ${error}` : ""}
+            <Chevron className="size-3.5 shrink-0" />
           </span>
-        )}
-      </button>
+          {error ? null : (
+            <span id={reasonId} className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
+              <T>Cut off by a steer</T>
+            </span>
+          )}
+        </button>
+      </div>
       {loading ? <WorkHistorySkeleton /> : null}
     </div>
   );

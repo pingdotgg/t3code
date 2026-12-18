@@ -14,6 +14,7 @@
  * below. Shadow ink and bevels are V1's in every theme: they are lighting,
  * not a theme color. */
 :root {
+  --cue-header-overlay-height: 0px;
   --composer-surface: var(--card);
   --composer-shadow: 0 4px 14.4px rgb(9 9 9 / 3.5%);
   /* Controls at rest, and on hover, while open or pressed. */
@@ -40,7 +41,7 @@
   }
 }
 
-/* Cue semantic tokens (Calm Paper Linen & Botanical Jade light, Deep Velvet Charcoal & Sage Jade dark).
+/* Cue semantic tokens (Warm Linen Glass & Botanical Jade light, Velvet Charcoal Glass & Sage Jade dark).
  * Palette roles alias packages/shared/src/cueTheme.ts so the theme editor stays
  * the one place to change them; the rest are set per mode below. */
 html[data-theme-id="cue"] {
@@ -74,7 +75,7 @@ html[data-theme-id="cue"] {
 
 html[data-theme-id="cue"]:not(.dark) {
   --sidebar-divider: color-mix(in srgb, var(--text-primary) 5%, transparent);
-  --bg-right-panel: #e7e3db;
+  --bg-right-panel: #ece8df;
   --status-active: #2a5984;
   --status-done: #326134;
   --link: #29557f;
@@ -88,7 +89,7 @@ html[data-theme-id="cue"]:not(.dark) {
 }
 
 html[data-theme-id="cue"].dark {
-  --bg-right-panel: #16171a;
+  --bg-right-panel: #15161a;
   --status-active: #85aedb;
   --status-done: #93c08c;
   --link: #95b9e2;
@@ -97,7 +98,7 @@ html[data-theme-id="cue"].dark {
   --scrollbar-thumb-hover: #5c5f68;
 
   /* In dark, white is soft anti-halation off-white ink. */
-  --color-white: #e4e6eb;
+  --color-white: #ebeef4;
   --color-black: var(--bg-sidebar);
 }
 
@@ -136,6 +137,59 @@ html[data-theme-id="cue"] .chat-markdown :not(pre) > code {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 
+/* Floating inset workspace sheet: warm stone/obsidian shell behind an elevated rounded sheet. */
+html[data-theme-id="cue"] [data-slot="sidebar-wrapper"] {
+  background-color: var(--sidebar-bg);
+}
+
+html[data-theme-id="cue"]:not(.dark) [data-slot="sidebar-inset"] {
+  --background: var(--app-theme-surface);
+  background-color: var(--app-theme-surface);
+}
+
+@media (min-width: 768px) {
+  /* Offset only the viewport-fixed top-right workspace controls inside the 8px inset sheet
+   * so macOS traffic lights, the left sidebar toggle, and popout windows keep their native y=0 line. */
+  html[data-theme-id="cue"]:not(.wco)
+    [data-slot="sidebar-inset"]
+    [data-workspace-titlebar-controls].fixed,
+  html[data-theme-id="cue"]:not(.wco) [data-slot="sidebar-inset"] [data-chat-header] > span.fixed,
+  html[data-theme-id="cue"]:not(.wco)
+    [data-slot="sidebar-inset"]
+    [data-right-panel-tabbar]
+    > span.fixed {
+    --workspace-controls-top: 8px;
+    --workspace-controls-right: calc(env(safe-area-inset-right) + 1.625rem);
+  }
+
+  html[data-theme-id="cue"] [data-slot="sidebar-inset"] {
+    margin: 8px 8px 8px 0;
+    height: calc(100dvh - 16px) !important;
+    min-height: 0 !important;
+    border-radius: 1.125rem;
+    overflow: hidden;
+  }
+
+  html[data-theme-id="cue"]:not(.dark) [data-slot="sidebar-inset"] {
+    border: 1px solid rgb(255 255 255 / 80%);
+    box-shadow:
+      0 2px 10px -3px rgb(27 34 30 / 7%),
+      0 12px 30px -14px rgb(27 34 30 / 10%);
+  }
+
+  html[data-theme-id="cue"].dark [data-slot="sidebar-inset"] {
+    background-color: var(--background);
+    border: 1px solid rgb(255 255 255 / 9%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 7%),
+      0 14px 36px -14px rgb(0 0 0 / 60%);
+  }
+
+  html[data-theme-id="cue"] [data-sidebar-state="collapsed"] > [data-slot="sidebar-inset"] {
+    margin: 8px;
+  }
+}
+
 /* Side panels sit one step below the canvas, so panes separate by tone. */
 html[data-theme-id="cue"] [data-side-panel] {
   --background: var(--bg-right-panel);
@@ -143,9 +197,8 @@ html[data-theme-id="cue"] [data-side-panel] {
   border-color: color-mix(in srgb, var(--foreground) 7%, transparent);
 }
 
-/* Frosted glass top chrome for the chat header and right-panel tab bar.
- * `:root` outranks index.css's `html[data-theme-id] [data-chat-header]`, declared later. */
-html:root[data-theme-id="cue"] :is([data-chat-header], [data-right-panel-tabbar]) {
+/* Frosted glass top chrome for the right-panel tab bar. */
+html:root[data-theme-id="cue"] [data-right-panel-tabbar] {
   background-color: color-mix(in srgb, var(--background) 80%, transparent);
   -webkit-backdrop-filter: blur(calc(var(--glass-blur, 12px) * 1.4)) saturate(1.45);
   backdrop-filter: blur(calc(var(--glass-blur, 12px) * 1.4)) saturate(1.45);
@@ -160,45 +213,183 @@ html:root[data-theme-id="cue"] :is([data-chat-header], [data-right-panel-tabbar]
   }
 }
 
+/* Overlaid floating frosted glass chat header pill on desktop, full-bleed overlaid bar on mobile.
+ * `:root` outranks index.css's `html[data-theme-id] [data-chat-header]`, declared later. */
+@media (min-width: 768px) {
+  html:root[data-theme-id="cue"] [data-chat-header]:not(:has([data-chat-header-hidden])) {
+    margin: 6px 12px calc(var(--workspace-topbar-height) * -1 + 6px);
+    height: 40px !important;
+    min-height: 40px !important;
+    border-radius: 9999px;
+    padding-inline: 14px;
+    background-color: rgb(250 248 244 / 72%);
+    border: 1px solid rgb(255 255 255 / 85%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 92%),
+      0 6px 20px -10px rgb(27 34 30 / 14%),
+      0 0 0 1px rgb(27 34 30 / 5%);
+    -webkit-backdrop-filter: blur(20px) saturate(1.65);
+    backdrop-filter: blur(20px) saturate(1.65);
+
+    @variant dark {
+      background-color: rgb(32 34 40 / 68%);
+      border: 1px solid rgb(255 255 255 / 11%);
+      box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 14%),
+        0 10px 26px -12px rgb(0 0 0 / 65%);
+      -webkit-backdrop-filter: blur(22px) saturate(1.7);
+      backdrop-filter: blur(22px) saturate(1.7);
+    }
+
+    @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+      background-color: var(--background);
+    }
+  }
+
+  html:root[data-theme-id="cue"]
+    [data-chat-header]:not(:has([data-chat-header-hidden]))
+    > [data-workspace-titlebar-controls] {
+    top: 0;
+    right: 6px;
+    height: 100%;
+  }
+
+  /* When collapsed or popped out, begin the glass pill clear of the traffic lights and toggle. */
+  html:root[data-theme-id="cue"]
+    :is(
+      [data-sidebar-state="collapsed"]:not([data-sidebar-drag-state="expanded"]),
+      [data-sidebar-drag-state="collapsed"]
+    )
+    [data-chat-header]:not(:has([data-chat-header-hidden])) {
+    margin-inline-start: max(12px, calc(var(--workspace-titlebar-content-left) - 8px));
+    padding-inline-start: 14px;
+  }
+
+  html:root[data-theme-id="cue"]
+    [data-popout-window-buttons]
+    [data-chat-header]:not(:has([data-chat-header-hidden])) {
+    margin-inline-start: max(12px, var(--desktop-window-controls-inset, 90px));
+    padding-inline-start: 14px;
+  }
+}
+
+@media (max-width: 767px) {
+  html:root[data-theme-id="cue"] [data-chat-header]:not(:has([data-chat-header-hidden])) {
+    margin: 0 0 calc(var(--workspace-topbar-height) * -1);
+    border-radius: 0;
+    background-color: rgb(250 248 244 / 80%);
+    -webkit-backdrop-filter: blur(20px) saturate(1.65);
+    backdrop-filter: blur(20px) saturate(1.65);
+    box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--foreground) 6%, transparent);
+
+    @variant dark {
+      background-color: rgb(28 30 34 / 78%);
+      box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--foreground) 8%, transparent);
+    }
+
+    @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+      background-color: var(--background);
+    }
+  }
+}
+
 html:root[data-theme-id="cue"][data-glass-solid="true"]
-  :is([data-chat-header], [data-right-panel-tabbar]) {
+  :is([data-chat-header]:not(:has([data-chat-header-hidden])), [data-right-panel-tabbar]) {
   background-color: var(--background);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+
+  @variant dark {
+    background-color: var(--background);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 html:root[data-theme-id="cue"] [data-chat-header]:has([data-chat-header-hidden]) {
   background-color: transparent !important;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+  border-color: transparent;
   box-shadow: none;
+}
+
+html:root[data-theme-id="cue"] [data-chat-header]:not(:has([data-chat-header-hidden])) + * {
+  --cue-header-overlay-height: var(--workspace-topbar-height);
+
+  & .chat-banner-lane,
+  & [data-thread-find-bar] {
+    top: calc(var(--cue-header-overlay-height) + 4px);
+  }
+
+  & [data-timeline-header-spacer] {
+    height: calc(var(--cue-header-overlay-height) + 0.75rem);
+  }
 }
 
 /* Sculpted tactile user message bubbles with subtle top specular highlight. */
 html[data-theme-id="cue"] [data-user-message-bubble]:is(.bg-message, .bg-guest-surface) {
+  border: 1px solid rgb(23 96 76 / 8%);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 55%),
-    0 1px 2px rgb(27 34 30 / 5%);
+    inset 0 1px 0 rgb(255 255 255 / 72%),
+    0 2px 6px -2px rgb(23 96 76 / 10%);
 
   @variant dark {
+    border: 1px solid rgb(116 184 161 / 16%);
     box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 8%),
-      0 2px 8px -2px rgb(0 0 0 / 25%);
+      inset 0 1px 0 rgb(255 255 255 / 11%),
+      0 4px 12px -4px rgb(0 0 0 / 38%);
+  }
+}
+
+html[data-theme-id="cue"] [data-user-message-bubble].bg-message {
+  background: linear-gradient(180deg, #e4ede6, #d9e5dc);
+
+  @variant dark {
+    background: linear-gradient(180deg, #2a3935, #23302d);
+  }
+}
+
+/* Tactile activity and turn-fold capsules inside the timeline. */
+html[data-theme-id="cue"] [data-cue-activity-capsule] {
+  background-color: rgb(243 240 233 / 84%);
+  border-color: rgb(27 34 30 / 6%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 80%),
+    0 1px 3px rgb(27 34 30 / 4%);
+
+  &:hover {
+    background-color: rgb(236 232 223 / 92%);
+  }
+
+  @variant dark {
+    background-color: rgb(38 40 46 / 82%);
+    border-color: rgb(255 255 255 / 8%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 7%),
+      0 4px 12px -6px rgb(0 0 0 / 45%);
+
+    &:hover {
+      background-color: rgb(44 46 53 / 90%);
+    }
   }
 }
 
 /* The send button uses the primary accent in light and dark; in dark the card is
- * the raised surface. Explicit dark overrides match `:root`'s `@variant dark`
+ * lifted charcoal. Explicit dark overrides match `:root`'s `@variant dark`
  * specificity so the accent send button is not shadowed in dark mode. */
 html[data-theme-id="cue"] {
-  --composer-shadow: 0 2px 10px -2px rgb(27 34 30 / 5%), 0 8px 24px -12px rgb(27 34 30 / 8%);
+  --composer-surface: #fcfbf8;
+  --composer-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 95%), 0 8px 24px -10px rgb(27 34 30 / 16%),
+    0 0 0 1px rgb(27 34 30 / 6%);
   --composer-send: var(--accent-primary);
   --composer-send-idle: var(--text-muted);
   --composer-send-foreground: var(--accent-on-primary);
   --composer-send-shadow: none;
 
   @variant dark {
-    --composer-surface: var(--bg-elevated);
+    --composer-surface: #282a31;
     --composer-send: var(--accent-primary);
     --composer-send-idle: var(--text-muted);
     --composer-send-foreground: var(--accent-on-primary);
@@ -338,9 +529,9 @@ html[data-theme-id="cue"] {
   --sidebar-icon-color: var(--sidebar-text-muted);
 
   @variant dark {
-    --sidebar-foreground: rgb(228 230 235 / 96%);
-    --sidebar-muted-foreground: rgb(228 230 235 / 78%);
-    --sidebar-icon-color: rgb(228 230 235 / 70%);
+    --sidebar-foreground: rgb(235 238 244 / 96%);
+    --sidebar-muted-foreground: rgb(235 238 244 / 78%);
+    --sidebar-icon-color: rgb(235 238 244 / 70%);
   }
 }
 
@@ -349,18 +540,41 @@ html[data-theme-id="cue"]:not(.dark) [data-app-sidebar] {
   border-color: var(--sidebar-divider);
 }
 
-/* Tactile specular highlight on active sidebar rows, preserving keyboard focus rings and drag elevation. */
+/* Frosted sidebar search box; uses an inset hairline so the Search icon stays aligned with rows below. */
+html[data-theme-id="cue"] [data-cue-sidebar-search] {
+  background-color: rgb(255 255 255 / 55%);
+  box-shadow: inset 0 0 0 1px rgb(27 34 30 / 6%);
+
+  &:is(:hover, :focus-within) {
+    background-color: rgb(255 255 255 / 78%);
+  }
+
+  @variant dark {
+    background-color: rgb(255 255 255 / 6%);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 7%);
+
+    &:is(:hover, :focus-within) {
+      background-color: rgb(255 255 255 / 10%);
+    }
+  }
+}
+
+/* Tactile specular pill on active sidebar rows, preserving keyboard focus rings, drag elevation, and x-alignment. */
 html[data-theme-id="cue"]
   [data-app-sidebar]
   :is([aria-current="page"], [data-active="true"]):not(:focus-visible, .shadow-lg) {
+  background-color: rgb(255 255 255 / 86%);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 45%),
-    0 1px 2px rgb(27 34 30 / 4%);
+    inset 0 1px 0 rgb(255 255 255 / 95%),
+    0 2px 6px -2px rgb(27 34 30 / 9%),
+    0 0 0 1px rgb(27 34 30 / 5%);
 
   @variant dark {
+    background-color: rgb(116 184 161 / 16%);
     box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 8%),
-      0 1px 3px rgb(0 0 0 / 25%);
+      inset 0 1px 0 rgb(255 255 255 / 12%),
+      0 2px 8px -3px rgb(0 0 0 / 40%),
+      inset 0 0 0 1px rgb(116 184 161 / 22%);
   }
 }
 
@@ -378,6 +592,10 @@ html.electron[data-cue-sidebar-vibrancy][data-theme-id="cue"] body {
   background: transparent !important;
 }
 
+html.electron[data-cue-sidebar-vibrancy][data-theme-id="cue"].dark [data-slot="sidebar-wrapper"] {
+  background-color: transparent;
+}
+
 html.electron[data-cue-sidebar-vibrancy][data-theme-id="cue"] [data-app-sidebar] {
   --sidebar-border: var(--sidebar-divider);
   --sidebar-row-hover: var(--sidebar-hover);
@@ -387,12 +605,24 @@ html.electron[data-cue-sidebar-vibrancy][data-theme-id="cue"] [data-app-sidebar]
   border-color: var(--sidebar-divider);
 
   @variant dark {
-    --sidebar-border: rgb(228 230 235 / 10%);
-    --sidebar-row-hover: rgb(228 230 235 / 6%);
-    --sidebar-row-active: rgb(116 184 161 / 18%);
-    --sidebar-row-selected: rgb(116 184 161 / 18%);
-    --sidebar-control-surface: rgb(228 230 235 / 6%);
-    border-color: rgb(228 230 235 / 8%);
+    --sidebar-border: rgb(235 238 244 / 10%);
+    --sidebar-row-hover: rgb(235 238 244 / 6%);
+    --sidebar-row-active: rgb(116 184 161 / 16%);
+    --sidebar-row-selected: rgb(116 184 161 / 16%);
+    --sidebar-control-surface: rgb(235 238 244 / 6%);
+    border-color: rgb(235 238 244 / 8%);
+  }
+}
+
+/* On desktop the floating inset sheet creates the boundary, so drop the rigid right hairline. */
+@media (min-width: 768px) {
+  html:root[data-theme-id="cue"] [data-app-sidebar],
+  html.electron[data-cue-sidebar-vibrancy][data-theme-id="cue"] [data-app-sidebar] {
+    border-right-color: transparent;
+
+    @variant dark {
+      border-right-color: transparent;
+    }
   }
 }
 

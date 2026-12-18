@@ -303,8 +303,8 @@ export const ChatHeader = memo(function ChatHeader({
     <div
       ref={breadcrumbContainerRef}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3 has-[[data-chat-header-hidden]]:hidden",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        "flex min-w-0 flex-1 items-center gap-2 text-sm has-[[data-chat-header-hidden]]:hidden",
+        rightPanelOpen ? "pr-11" : "pr-28",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -324,7 +324,7 @@ export const ChatHeader = memo(function ChatHeader({
               {onNewThreadInProject === undefined ? (
                 <SharedTooltipTrigger
                   render={
-                    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground" />
+                    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-sm font-medium text-muted-foreground" />
                   }
                   label={activeProjectName}
                 >
@@ -337,7 +337,7 @@ export const ChatHeader = memo(function ChatHeader({
                       type="button"
                       aria-label={gt`New thread in ${{ project: activeProjectName }}`}
                       onClick={onNewThreadInProject}
-                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     />
                   }
                   label={
@@ -366,7 +366,7 @@ export const ChatHeader = memo(function ChatHeader({
                     type="button"
                     aria-label={gt`Open parent thread: ${{ title: parentThreadLink.title }}`}
                     onClick={() => onOpenThread(parentThreadLink.threadId)}
-                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-md text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
                 label={parentThreadLink.title}
@@ -426,7 +426,10 @@ export const ChatHeader = memo(function ChatHeader({
               }
               label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
             >
-              <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
+              <h2
+                className="min-w-0 text-sm font-semibold tracking-tight text-foreground"
+                dir={textDirection(activeThreadTitle)}
+              >
                 <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
               </h2>
               <ChevronDownIcon
@@ -440,7 +443,7 @@ export const ChatHeader = memo(function ChatHeader({
               render={
                 <h2
                   aria-label={activeThreadTitle}
-                  className="min-w-0 flex-1"
+                  className="min-w-0 flex-1 text-sm font-semibold tracking-tight text-foreground"
                   dir={textDirection(activeThreadTitle)}
                 />
               }

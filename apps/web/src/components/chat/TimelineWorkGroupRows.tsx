@@ -20,7 +20,7 @@ import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
-import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
@@ -358,12 +358,16 @@ const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 export function WorkDisclosure({
   expanded,
   loading,
+  working,
+  capsule,
   onToggle,
   agents,
   label,
 }: {
   expanded: boolean;
   loading?: boolean;
+  working?: boolean;
+  capsule?: boolean;
   onToggle: () => void;
   agents: Extract<TimelineRow, { kind: "turn-fold" }>["agents"];
   label: ReactNode;
@@ -371,6 +375,38 @@ export function WorkDisclosure({
   const gt = useGT();
   const count = agents?.running ?? 0;
   const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
+  const activeAgentsLabel =
+    !expanded && count > 0
+      ? gt`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`
+      : null;
+  if (capsule) {
+    return (
+      <button
+        type="button"
+        aria-expanded={expanded}
+        data-scroll-anchor-ignore
+        onClick={onToggle}
+        aria-busy={loading}
+        className="flex min-w-0 flex-1 cursor-pointer select-none items-center gap-2 rounded-xl px-0.5 py-0.5 text-left text-sm leading-snug tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      >
+        <span
+          aria-hidden
+          className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+        >
+          {working || loading ? (
+            <Spinner size="sm" aria-hidden />
+          ) : (
+            <CheckIcon className="size-3.5" />
+          )}
+        </span>
+        <span className="min-w-0 truncate font-semibold text-foreground">{label}</span>
+        {activeAgentsLabel !== null ? (
+          <span className="shrink-0 font-normal text-muted-foreground">· {activeAgentsLabel}</span>
+        ) : null}
+        <Chevron className="size-3.5 shrink-0 text-muted-foreground transition-transform" />
+      </button>
+    );
+  }
   return (
     <button
       type="button"
@@ -382,13 +418,7 @@ export function WorkDisclosure({
     >
       <span>
         {label}
-        {!expanded && count > 0 ? (
-          <>
-            {" "}
-            ·{" "}
-            {gt`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`}
-          </>
-        ) : null}
+        {activeAgentsLabel !== null ? <> · {activeAgentsLabel}</> : null}
       </span>
       <Chevron className="size-3.5 shrink-0 opacity-70" />
     </button>
@@ -414,28 +444,44 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   );
   const agents = row.agents;
   return (
-    <div className="border-b border-border/45 pb-2 pt-1">
+    <div className="py-1.5">
       <div
+        data-cue-activity-capsule=""
         className={cn(
-          "flex min-w-0 gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums",
-          agents ? "min-h-6 items-center" : "h-6 items-baseline px-1.5 font-medium",
+          "flex min-w-0 items-center gap-2 rounded-2xl border border-border/45 bg-muted/45 text-sm leading-snug tabular-nums transition-colors",
+          agents ? "px-2.5 py-1.5 hover:bg-muted/65" : "px-3 py-2",
         )}
       >
         {agents ? (
           <WorkDisclosure
+            capsule
+            working
             label={label}
             expanded={agents.expanded}
             agents={agents}
             onToggle={() => onToggleWorkGroup(agents.groupId, row.id)}
           />
         ) : (
-          <span
-            ref={shimmer ? observeVisibleAnimation : undefined}
-            className="relative shrink-0 overflow-hidden whitespace-nowrap"
-          >
-            {label}
-            {shimmer ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
-          </span>
+          <>
+            <span
+              aria-hidden
+              className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+            >
+              <Spinner size="sm" aria-hidden />
+            </span>
+            <span
+              ref={shimmer ? observeVisibleAnimation : undefined}
+              className={cn(
+                "relative min-w-0 truncate font-semibold",
+                shimmer ? "text-foreground motion-safe:text-muted-foreground" : "text-foreground",
+              )}
+            >
+              {label}
+              {shimmer ? (
+                <ActivityShimmerOverlay className="truncate">{label}</ActivityShimmerOverlay>
+              ) : null}
+            </span>
+          </>
         )}
         {backgroundWorktreeSetup ? (
           <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />

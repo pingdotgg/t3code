@@ -767,7 +767,7 @@ describe.skipIf(browser === null)("sidebar text under the Cue theme (Chromium)",
   // Cue uses the palette in light mode and translucent off-white over dark glass.
   it.each([
     ["light", getThemeColorsForMode(CUE_THEME, "light")!.sidebarMutedForeground],
-    ["dark", "rgb(228 230 235 / 78%)"],
+    ["dark", "rgb(235 238 244 / 78%)"],
   ] as const)(
     "gives Search and every resting row one tone and weight, in %s",
     async (mode, ink) => {

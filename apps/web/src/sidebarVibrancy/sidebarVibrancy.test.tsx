@@ -224,17 +224,17 @@ const DARK_COLORS = getThemeColorsForMode(CUE_THEME, "dark")!;
 const CUE_SIDEBAR = {
   light: {
     sidebar: rgbaOf(LIGHT_COLORS.sidebar, 1),
-    row: rgbaOf(LIGHT_COLORS.sidebarRowSelected, 1),
-    edge: rgbaOf(LIGHT_COLORS.text, 0.05),
+    row: [255, 255, 255, 0.86] as Rgba,
+    edge: [0, 0, 0, 0] as Rgba,
     border: rgbaOf(LIGHT_COLORS.text, 0.05),
     text: rgbaOf(LIGHT_COLORS.sidebarForeground, 1),
   },
   dark: {
     sidebar: rgbaOf(DARK_COLORS.sidebar, 0.34),
-    row: [116, 184, 161, 0.18] as Rgba,
-    edge: [228, 230, 235, 0.08] as Rgba,
-    border: [228, 230, 235, 0.1] as Rgba,
-    text: [228, 230, 235, 0.96] as Rgba,
+    row: [116, 184, 161, 0.16] as Rgba,
+    edge: [0, 0, 0, 0] as Rgba,
+    border: [235, 238, 244, 0.1] as Rgba,
+    text: [235, 238, 244, 0.96] as Rgba,
   },
 } as const;
 

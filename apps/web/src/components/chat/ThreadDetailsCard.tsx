@@ -119,6 +119,18 @@ export function ThreadDetailsCard({
     environmentId,
     threadId,
   ]);
+  // When the find bar is open, `topInset` measures its rendered bottom edge, which already clears
+  // any floating header overlay (`--cue-header-overlay-height`).
+  const inlineTop = placement
+    ? topInset > 0
+      ? placement.y
+      : `calc(${placement.y}px + var(--cue-header-overlay-height, 0px))`
+    : undefined;
+  const inlineMaxHeight = placement
+    ? topInset > 0
+      ? height
+      : `max(0px, calc(${height}px - var(--cue-header-overlay-height, 0px)))`
+    : undefined;
   const card = (
     <div
       className={cn(
@@ -126,7 +138,7 @@ export function ThreadDetailsCard({
         mode === "popover" &&
           "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
       )}
-      style={placement ? { maxHeight: height } : undefined}
+      style={inlineMaxHeight !== undefined ? { maxHeight: inlineMaxHeight } : undefined}
       onContextMenu={onContextMenu}
       data-thread-details-card
     >
@@ -177,9 +189,9 @@ export function ThreadDetailsCard({
           )}
           style={{
             right: placement.right,
-            top: placement.y,
+            top: inlineTop,
             width: placement.width,
-            maxHeight: height,
+            maxHeight: inlineMaxHeight,
           }}
           data-density={density}
           data-thread-details-panel="inline"
