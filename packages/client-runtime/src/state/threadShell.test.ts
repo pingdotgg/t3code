@@ -21,7 +21,7 @@ import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
-import { filterVisibleThreadListThreads } from "./threadList.ts";
+import { filterVisibleThreadListThreads, partitionThreadList } from "./threadList.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
@@ -113,6 +113,51 @@ describe("v2 thread shell lists", () => {
 
     registry.set(threadGroupsEnabledAtom(remoteEnvironmentId), true);
     expect(groups()).toEqual([group, group]);
+  });
+
+  it("keeps a moved thread's copy out of Active once its continuation was settled and archived, while the destination is unreachable", () => {
+    const { registry, threads, snapshotAtom, shellStateAtom } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    const continuationId = ThreadId.make("thread-continues");
+    const copy: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-left-behind"),
+      handoff: {
+        state: "departed",
+        handoffId: "handoff-1",
+        environmentId: remoteEnvironmentId,
+        label: "There",
+        threadId: continuationId,
+      },
+    };
+    const activeIds = () =>
+      partitionThreadList({
+        threads: registry.get(threads.visibleThreadShellsAtom),
+        now: DateTime.formatIso(v2Now),
+      }).activeThreads.map((thread) => thread.id);
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [copy] });
+    const dispose = registry.mount(threads.navigationThreadShellsAtom);
+    try {
+      // The user settled the continuation, then archived it, while the destination was live.
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        threads: [{ ...v2ThreadShell, id: continuationId, settledOverride: "settled" }],
+      });
+      registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [] });
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        status: "live",
+        removedAt: new Map([[continuationId, 1]]),
+      });
+      expect(activeIds()).toEqual([]);
+
+      // The destination becomes unreachable: nothing about the conversation changed.
+      registry.set(shellStateAtom(remoteEnvironmentId), { status: "cached", removedAt: new Map() });
+      expect(activeIds()).not.toContain("thread-left-behind");
+    } finally {
+      dispose();
+    }
   });
 
   it("hides a moved thread's copy only once its continuation is known to be archived or deleted", () => {
