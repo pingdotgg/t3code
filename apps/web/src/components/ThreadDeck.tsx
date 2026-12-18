@@ -9,7 +9,7 @@ import { flushSync } from "react-dom";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { setResizePaused } from "../lib/observeResize";
 import { preparedChats } from "../threadSwitch";
-import { pausableRegistry } from "./chat/pausedRegistry";
+import { pausableRegistry } from "../state/pausedRegistry";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import {

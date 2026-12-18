@@ -1,4 +1,15 @@
+import { RegistryContext } from "@effect/atom-react";
 import type { Atom, AtomRegistry } from "effect/reactivity";
+import { use } from "react";
+
+// Actions can outlive their view. Their waits must keep listening even if
+// the chat is paused and then evicted without ever resuming.
+const liveRegistries = new WeakMap<AtomRegistry.AtomRegistry, AtomRegistry.AtomRegistry>();
+
+export function useActionRegistry() {
+  const registry = use(RegistryContext);
+  return liveRegistries.get(registry) ?? registry;
+}
 
 // React reads external-store snapshots even on unrelated renders. Hold the
 // last snapshot as well as releasing subscriptions while a run is offscreen.
@@ -31,6 +42,7 @@ export function pausableRegistry(parent: AtomRegistry.AtomRegistry) {
     },
   };
   Object.assign(registry, overrides);
+  liveRegistries.set(registry, liveRegistries.get(parent) ?? parent);
   return {
     registry,
     setPaused(next: boolean) {
