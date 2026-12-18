@@ -12,7 +12,6 @@ import { AsyncResult } from "effect/reactivity";
 import * as Device from "expo-device";
 import { AppState, Platform } from "react-native";
 
-import { readAloudController, readAloudPlayback } from "../features/read-aloud/playback";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobilePreferencesAtom } from "../state/preferences";
 
@@ -42,6 +41,12 @@ function stopSpeaking() {
 }
 
 async function startSpeaking(message: string): Promise<void> {
+  // A static import closes a cycle (connection/runtime -> here -> playback -> state/session ->
+  // connection/runtime) that throws at launch, so load playback only when a line is spoken.
+  const { readAloudController, readAloudPlayback } =
+    await import("../features/read-aloud/playback").catch(() => {
+      throw new VoicePlaybackRefused({ reason: "playback_failed" });
+    });
   const saved = readAloudSettings();
   // With read aloud off a voice update still speaks, in the system voice, and only in the
   // foreground: a locked phone must not talk on its own.
