@@ -1241,7 +1241,12 @@ export interface DesktopBridge {
   ) => Promise<T | null>;
   receiveProviderAuthCallback: (authorizationUrl: string) => Promise<string>;
   cancelProviderAuthCallback: (authorizationUrl: string) => Promise<void>;
-  startFileDrag: (input: { environmentId: EnvironmentId; path: string }) => Promise<boolean>;
+  /** Drags a file on this computer, or (macOS) another environment's file after fetching `url` to a temporary folder. */
+  startFileDrag: (
+    input: { environmentId: EnvironmentId; path: string } | { url: string; name: string },
+  ) => Promise<boolean>;
+  /** Stops a `startFileDrag` that is still fetching its file. */
+  cancelFileDrag: () => Promise<void>;
   openExternal: (url: string) => Promise<boolean>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;

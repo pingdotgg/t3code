@@ -424,7 +424,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
   const gt = useGT();
   const actions = use(ComposerContextActionsContext);
   const path = (node.attrs.path as string) ?? "";
-  const nativeDrag = useNativeFileDrag(actions.environmentId, () =>
+  const nativeDrag = useNativeFileDrag(actions.environmentId, actions.cwd, () =>
     resolvePathLinkTarget(path, actions.cwd ?? ""),
   );
   const chip = (

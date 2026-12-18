@@ -1291,6 +1291,7 @@ function useChatMarkdownState(
     return (
       <MarkdownFileLink
         environmentId={environmentId}
+        cwd={cwd}
         href={fileLinkMeta.targetPath}
         targetPath={fileLinkMeta.targetPath}
         iconPath={
