@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ThreadShell,
   type PeerLinkSummary,
   type PeerLinkThreadInput,
+  type ServerConfig,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -20,6 +21,7 @@ import {
   type LinkedThreadView,
 } from "../linkedThread.ts";
 import { request, subscribe } from "../rpc/client.ts";
+import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -81,9 +83,10 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
           environmentId,
           Stream.suspend(() =>
             followLinkedThread({
-              items: ({ acceptTextDeltas }) =>
+              items: ({ acceptTextDeltas, ifSnapshotMatches }) =>
                 subscribe(WS_METHODS.peerLinksSubscribeThread, {
                   ...input,
+                  ifSnapshotMatches,
                   acceptCompactTurnItems: true,
                   acceptDedupedBodies: true,
                   ...(acceptTextDeltas ? { acceptTextDeltas: true } : {}),
@@ -242,6 +245,25 @@ export const threadAwaitsAdoption = (thread: {
 /** A thread can start a move unless one is waiting, under way or done. */
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
   handoff == null || handoff.state === "failed";
+
+/** Whether the host's thread shells say when a move is blocked, so `threadCanMoveNow` can be trusted. */
+export const hostReportsMoveBlockers = (
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+): boolean => config?.environment.capabilities.threadHandoffBlocked === true;
+
+/** Whether ThreadHandoff.start would accept a move the user starts now; mirror its refusals. */
+export const threadCanMoveNow = (
+  thread: Pick<
+    EnvironmentThreadShell,
+    "handoff" | "runtime" | "source" | "archivedAt" | "pendingBackgroundTasks"
+  >,
+): boolean =>
+  thread.archivedAt === null &&
+  (thread.source.linkOrigin === undefined || !linkOriginIsFenced(thread.source.linkOrigin)) &&
+  threadCanStartHandoff(thread.handoff) &&
+  !threadRuntimeIsActive(thread.runtime) &&
+  thread.source.handoffBlocked !== true &&
+  !thread.pendingBackgroundTasks.some((task) => task.kind === "subagent");
 
 /**
  * The machine a move starts on before the user picks: `preferred` while it can take the thread,

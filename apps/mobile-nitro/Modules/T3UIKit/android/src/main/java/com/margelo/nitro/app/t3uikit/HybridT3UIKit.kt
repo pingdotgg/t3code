@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -891,7 +892,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       } ?: return@async null
 
       val pickedLocalDate = Instant.ofEpochMilli(pickedDateUtcMs).atZone(ZoneOffset.UTC).toLocalDate()
-      var chosen = ZonedDateTime.of(
+      val pickedZoned = ZonedDateTime.of(
         pickedLocalDate.year,
         pickedLocalDate.monthValue,
         pickedLocalDate.dayOfMonth,
@@ -900,7 +901,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         0,
         0,
         zone,
-      ).toInstant()
+      )
+      var chosen = pickedZoned.toInstant()
+      // A repeated local time resolves to its first occurrence; use the second once the first has passed.
+      if (minInstant != null && chosen.isBefore(minInstant)) {
+        chosen = pickedZoned.withLaterOffsetAtOverlap().toInstant()
+      }
       if (minInstant != null && chosen.isBefore(minInstant)) {
         chosen = minInstant
       }
@@ -1190,6 +1196,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun isListScrolling(): Boolean = ListScrollActivity.isScrolling
 
+  override fun androidBottomChromeLine(): Double =
+    AndroidNavigationChrome.bottomChromeLinePx / Resources.getSystem().displayMetrics.density.toDouble()
+
   override fun waitForScrollIdle(): Promise<Unit> {
     if (!ListScrollActivity.isScrolling) return Promise.resolved(Unit)
     return Promise.async {
@@ -1260,14 +1269,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val isRecording = phase == "recording"
       val isError = phase == "error"
 
-      val cancelBtn = TextView(activity).apply {
-        text = "✕"
-        setTextColor(muted)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        setPadding(dp(4), dp(4), dp(6), dp(4))
-        setOnClickListener { onCancel.callAndForget() }
+      // The pill's buttons draw Pierre glyphs, like the rest of the native chrome.
+      fun pillButton(icon: String, tint: Int, description: String, onPress: () -> Unit) = ImageView(activity).apply {
+        val id = activity.resources.getIdentifier(icon, "drawable", activity.packageName)
+        if (id != 0) setImageDrawable(activity.resources.getDrawable(id, activity.theme)?.mutate()?.apply { setTint(tint) })
+        contentDescription = description
+        setPadding(dp(5), dp(5), dp(5), dp(5))
+        layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+        setOnClickListener { onPress() }
       }
-      pill.addView(cancelBtn)
+      pill.addView(pillButton("ic_pierre_x", muted, activity.getString(android.R.string.cancel)) { onCancel.callAndForget() })
 
       val titleView = TextView(activity).apply {
         text = if (isError) statusLabel else if (isRecording) "$label · $elapsedText" else statusLabel
@@ -1279,23 +1290,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       pill.addView(titleView)
 
       if (isRecording) {
-        val stopBtn = TextView(activity).apply {
-          text = "✓"
-          setTextColor(fg)
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-          setPadding(dp(8), dp(4), dp(4), dp(4))
-          setOnClickListener { onStop.callAndForget() }
-        }
-        pill.addView(stopBtn)
+        pill.addView(pillButton("ic_pierre_check", fg, activity.getString(android.R.string.ok)) { onStop.callAndForget() })
       } else if (isError && retryable) {
-        val retryBtn = TextView(activity).apply {
-          text = "↻"
-          setTextColor(fg)
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-          setPadding(dp(8), dp(4), dp(4), dp(4))
-          setOnClickListener { onRetry.callAndForget() }
-        }
-        pill.addView(retryBtn)
+        pill.addView(pillButton("ic_pierre_arrows_clockwise", fg, statusLabel) { onRetry.callAndForget() })
       }
     }
   }

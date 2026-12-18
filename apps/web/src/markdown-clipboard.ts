@@ -327,6 +327,8 @@ function autolinksBare(label: string, href: string, following: () => string): bo
   );
 }
 
+const LIST_MARKER = /(?:\d{1,9}[.)]|[•◦▪‣·*+-])(?=\s)/y;
+
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */
 export function restorePastedMarkdownLinks(plain: string, html: string): string {
   if (!plain || !/<a[\s>]/i.test(html)) return plain;
@@ -380,14 +382,25 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
 
   // Match visible characters in order. The plain rendition owns line breaks and spacing.
   const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
-  const characters = plain.matchAll(/\S/g);
+  const characters = /\S/g;
+  const markedItems = new Set<Element>();
   const parts: string[] = [];
   let resultEnd = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     let start: number | undefined;
     let end = 0;
+    const item = node.parentElement?.closest("li");
     for (const character of (node.textContent ?? "").matchAll(/\S/g)) {
-      const match = characters.next().value;
+      let match = characters.exec(plain);
+      // List markers are not HTML text, but some apps write them into the plain text.
+      if (match && match[0] !== character[0] && item && !markedItems.has(item)) {
+        LIST_MARKER.lastIndex = match.index;
+        if (LIST_MARKER.test(plain)) {
+          characters.lastIndex = LIST_MARKER.lastIndex;
+          match = characters.exec(plain);
+        }
+      }
+      if (item) markedItems.add(item);
       if (match?.[0] !== character[0]) return plain;
       start ??= match.index;
       end = match.index + 1;
@@ -403,13 +416,19 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
     );
     resultEnd = end;
   }
-  if (!characters.next().done || parts.length === 0) return plain;
+  if (characters.exec(plain) || parts.length === 0) return plain;
   return parts.join("") + plain.slice(resultEnd);
+}
+
+function encodeBareDestination(href: string): string {
+  return href.replace(/[ \p{Cc}]/gu, (char) => encodeURIComponent(char));
 }
 
 function markdownAnchor(label: string, href: string, inTableCell: boolean): string {
   const destination = escapeTablePipes(
-    href.replace(/[\\()]/g, "\\$&").replaceAll("&", "&amp;"),
+    encodeBareDestination(href)
+      .replace(/[\\()]/g, "\\$&")
+      .replaceAll("&", "&amp;"),
     inTableCell,
   );
   // Prose leaves `]` bare, but inside a label it would end the label.
@@ -450,8 +469,17 @@ function serializeAnchor(anchor: Element, inTableCell: boolean, following: strin
   const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href, () => following);
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
-  if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
-    return shown;
+  if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown)) {
+    if (!inTableCell) return shown;
+    // Copy as Markdown has no HTML fallback. A neighboring "+" can become part of
+    // the local name, and a trailing word can extend the domain.
+    let start = anchor;
+    while (!start.previousSibling && start.parentElement?.tagName === "SPAN") {
+      start = start.parentElement;
+    }
+    const before = start.previousSibling?.textContent ?? "";
+    if (!/[\w.+-]$/.test(before) && !/^(?:[\w-]|\.[\w-])/.test(following)) return shown;
+  }
   return markdownAnchor(label, href, inTableCell);
 }
 
@@ -576,10 +604,25 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
     case "PRE":
       return escapeTablePipes(serializeCodeBlock(element), inTableCell);
     case "CODE": {
-      const content = escapeTablePipes(element.textContent ?? "", inTableCell);
+      const content = element.textContent ?? "";
       if (!content) return "";
-      const code = isBlockCodeElement(element, content) ? content : wrapInlineCode(content);
-      return protectVerbatim(code);
+      if (isBlockCodeElement(element, content)) {
+        return protectVerbatim(escapeTablePipes(content, inTableCell));
+      }
+      if (inTableCell && content.includes("|")) {
+        // GFM consumes one backslash before a pipe in code. An odd literal run would
+        // make the escaped pipe a column break, so put just that pipe between spans.
+        const spans = content.split(/(?<=(?:^|[^\\])(?:\\\\)*\\)\|/);
+        return protectVerbatim(
+          spans.map((span) => span && wrapInlineCode(escapeTablePipes(span, true))).join("\\|"),
+        );
+      }
+      return protectVerbatim(wrapInlineCode(content));
+    }
+    case "SUP":
+    case "SUB": {
+      const content = serializeChildren(element, inTableCell, following);
+      return scriptNumber(element, content) ?? content;
     }
     case "STRONG":
     case "B":
@@ -906,6 +949,21 @@ const CELL_NBSP = "\u0003";
 // HTML's collapsible whitespace; a nonbreaking space is content.
 const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
 
+/**
+ * A plain number in <sup> or <sub> as Unicode script digits, so 10<sup>9</sup> stays
+ * distinct from 109 in plain text. Linked footnotes and other markup are left alone.
+ */
+function scriptNumber(element: Element, text: string): string | null {
+  if (element.tagName !== "SUP" && element.tagName !== "SUB") return null;
+  if (element.children.length || !/^[+−-]?\d+$/.test(text)) return null;
+  const [digits, plus, minus] =
+    element.tagName === "SUP" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
+  return text
+    .replace("+", plus)
+    .replace(/[−-]/, minus)
+    .replace(/\d/g, (digit) => digits[Number(digit)]!);
+}
+
 /** Preformatted text keeps its lines and spacing as breaks and nonbreaking spaces. */
 function preformattedCellText(text: string): string {
   return text
@@ -929,8 +987,20 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       parts.push(checkboxMarker(element));
       continue;
     }
+    if (element.hasAttribute("data-footnote-ref")) {
+      // Bracketed so a reference after a number ("12" + "1") does not copy as "121".
+      parts.push("[");
+      collectHtmlCellText(element, parts, preformatted);
+      parts.push("]");
+      continue;
+    }
     if (element.hasAttribute("data-markdown-math")) {
       parts.push(element.getAttribute("data-markdown-copy")?.trim() ?? "");
+      continue;
+    }
+    const scripted = scriptNumber(element, element.textContent ?? "");
+    if (scripted !== null) {
+      parts.push(scripted);
       continue;
     }
     if (element.tagName === "BR") {

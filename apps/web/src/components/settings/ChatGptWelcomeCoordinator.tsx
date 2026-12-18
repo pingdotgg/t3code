@@ -3,6 +3,7 @@ import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { T, Var } from "gt-react";
 import { useState } from "react";
 import { environmentPresentations } from "../../state/presentation";
+import { providersByEnvironmentIgnoringCheckedAtAtom } from "../../state/server";
 import { OpenAI } from "../Icons";
 import { Button } from "../ui/button";
 import {
@@ -29,7 +30,7 @@ function readAcknowledgedProfiles(): string[] {
 
 export function ChatGptWelcomeCoordinator() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+  const providersByEnvironment = useAtomValue(providersByEnvironmentIgnoringCheckedAtAtom);
   const [acknowledged, setAcknowledged] = useState(readAcknowledgedProfiles);
   const profiles = [...presentations].flatMap(([environmentId, presentation]) =>
     presentation.connection.phase !== "connected"
