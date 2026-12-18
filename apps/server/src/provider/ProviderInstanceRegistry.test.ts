@@ -591,7 +591,21 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const fakeClaudePath = path.join(fixtures.claudeHomePath, "claude-probe-recovery.mjs");
       yield* fs.writeFileString(
         accountConfigPath,
-        JSON.stringify({ oauthAccount: { organizationUuid: "org-a" } }),
+        JSON.stringify({
+          oauthAccount: {
+            organizationUuid: "org-a",
+            accountUuid: "a",
+            emailAddress: "account-a@example.com",
+          },
+          cachedUsageUtilization: {
+            accountUuid: "a",
+            fetchedAtMs: 1000,
+            utilization: {
+              five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" },
+              limits: [],
+            },
+          },
+        }),
       );
       yield* fs.writeFileString(
         fakeClaudePath,
@@ -645,6 +659,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         command: "last-good",
         email: "account-a@example.com",
       });
+      yield* TestClock.adjust("2 seconds");
       const claudeId = ProviderInstanceId.make("claude_probe_recovery");
 
       const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
@@ -673,6 +688,14 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       });
       expect(first.usageLimits?.unavailable).toBeUndefined();
       expect(yield* readProbeCount).toBe(1);
+      expect(first.usageLimits?.checkedAt).toBe("1970-01-01T00:00:01.000Z");
+      yield* claude!.snapshot.applyUsageLimits({
+        checkedAt: first.checkedAt,
+        windows: [{ ...first.usageLimits!.windows[0]!, usedPercent: 99 }],
+      });
+      yield* TestClock.adjust("1 second");
+      yield* claude!.snapshot.refreshUsage!();
+      expect((yield* claude!.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent).toBe(99);
 
       yield* TestClock.adjust("1 second");
       yield* fs.writeFileString(
