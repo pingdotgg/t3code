@@ -4,6 +4,22 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+
+export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
+  return taskIds.length === 1
+    ? `Delegated task finished. Read the result with task_status ${JSON.stringify({ taskId: taskIds[0] })}`
+    : `Delegated tasks finished. Call task_status once per taskId in ${JSON.stringify(taskIds)}`;
+}
+
+export function withDelegatedTaskReferences(
+  message: OrchestrationV2ConversationMessage,
+  session: ProviderAdapterSessionRuntime,
+): OrchestrationV2ConversationMessage {
+  return session.prefersDelegatedTaskReferences && message.delegatedCompletion !== undefined
+    ? { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) }
+    : message;
+}
 
 export function isBufferedProviderNotification(
   message: Pick<

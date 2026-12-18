@@ -138,10 +138,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const caBundlePath = yield* resolveAntigravityCaBundle(
-    yield* HostProcess.Platform,
-    input.environment,
-  );
+  const platform = yield* HostProcess.Platform;
+  const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
   const profile = path.join(input.profileDirectory, "antigravity-acp");
   const legacy = "antigravity-oauth-token";
   const unified = `${legacy}-unified`;
@@ -166,16 +164,16 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   });
   // A session can replace the credential during a read, even when neither sign-in has an email.
   const sameSignIn = Effect.fn("AntigravityUsage.sameSignIn")(function* (
-    token: string | undefined,
-    fingerprint: string | undefined,
+    token: string,
+    fingerprint: string,
   ) {
     if ((yield* activeToken) !== token) return false;
-    return !token || (yield* tokenIdentity(path.join(profile, token))).fingerprint === fingerprint;
+    return (yield* tokenIdentity(path.join(profile, token))).fingerprint === fingerprint;
   });
   let lastRead:
     | {
-        token: string | undefined;
-        fingerprint: string | undefined;
+        token: string;
+        fingerprint: string;
         email: string | undefined;
       }
     | undefined;
@@ -187,35 +185,26 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     })
     .pipe(Effect.ignore);
 
-  const prepareHome = Effect.fn("AntigravityUsage.prepareHome")(function* (
-    token: string | undefined,
-  ) {
+  const prepareHome = Effect.fn("AntigravityUsage.prepareHome")(function* (token: string) {
     const usageHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
     const logFile = path.join(usageHome, "usage.log");
-    let copy: string | undefined;
-    if (token) {
-      const dir = path.join(usageHome, ".gemini", "antigravity-cli");
-      yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
-      copy = path.join(dir, token);
-      yield* fs.copyFile(path.join(profile, token), copy);
-      yield* fs.chmod(copy, 0o600);
-      if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
-    }
-    const stored = copy ? yield* tokenIdentity(copy) : undefined;
-    const env = antigravityUsageEnvironment(
-      input.environment,
-      token ? usageHome : undefined,
-      caBundlePath,
-    );
+    const dir = path.join(usageHome, ".gemini", "antigravity-cli");
+    yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
+    const copy = path.join(dir, token);
+    yield* fs.copyFile(path.join(profile, token), copy);
+    yield* fs.chmod(copy, 0o600);
+    if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
+    const stored = yield* tokenIdentity(copy);
+    const env = antigravityUsageEnvironment(platform, input.environment, usageHome, caBundlePath);
     return { usageHome, logFile, env, stored };
   });
 
   const readEmail = Effect.fn("AntigravityUsage.readEmail")(function* (
     logFile: string,
-    token: string | undefined,
-    stored: Effect.Success<ReturnType<typeof tokenIdentity>> | undefined,
+    token: string,
+    stored: Effect.Success<ReturnType<typeof tokenIdentity>>,
   ) {
-    // Only a copied credential has a stable fingerprint. A Keychain login can change between commands.
+    // The JSON omits identity. Prefer the auth log from this invocation.
     const log = yield* collectUint8StreamText({
       stream: fs.stream(logFile, { bytesToRead: 256 * 1024 }),
     }).pipe(Effect.orElseSucceed(() => undefined));
@@ -223,8 +212,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       log?.text.match(
         /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
       )?.[1] ??
-      stored?.email ??
-      (stored && lastRead?.token === token && lastRead?.fingerprint === stored.fingerprint
+      stored.email ??
+      (lastRead?.token === token && lastRead.fingerprint === stored.fingerprint
         ? lastRead.email
         : undefined)
     );
@@ -331,11 +320,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       }
       yield* removeOldCopy;
       const token = yield* activeToken;
-      // A missing unified credential must not fall through to a different terminal login.
-      if (
-        (!token && (viaAcp || input.authMethod !== "oauth-personal")) ||
-        (token === unified && !(yield* fs.exists(path.join(profile, token))))
-      ) {
+      // Sessions force profile-local file token storage, so a missing profile token must not fall
+      // through to the host Keychain or a terminal login.
+      if (!token || (token === unified && !(yield* fs.exists(path.join(profile, token))))) {
         lastRead = undefined;
         return makeUnavailableUsageLimits({
           checkedAt,
@@ -355,7 +342,6 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         });
       }
       const canCheckViaAcp =
-        token !== undefined &&
         input.authMethod === "oauth-personal" &&
         (executable.version === null || acpUsageSupport(executable.version) === "supported");
       if (viaAcp && !canCheckViaAcp) {
@@ -368,14 +354,14 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       const { usageHome, logFile, env, stored } = yield* prepareHome(token);
       if (acpRetryId !== undefined) {
         if (retry?.id !== acpRetryId) return failed(checkedAt);
-        if (retry.token !== token || retry.fingerprint !== stored?.fingerprint)
+        if (retry.token !== token || retry.fingerprint !== stored.fingerprint)
           return changedSignIn(checkedAt);
       }
       // Neither sign-in necessarily has an email for the provider's account check.
-      if (lastRead && (lastRead.token !== token || lastRead.fingerprint !== stored?.fingerprint)) {
+      if (lastRead && (lastRead.token !== token || lastRead.fingerprint !== stored.fingerprint)) {
         discardCached = true;
       }
-      if (canCheckViaAcp && stored) {
+      if (canCheckViaAcp) {
         candidate = { id: SecureRandom.uuidV4Unsafe(), token, fingerprint: stored.fingerprint };
       }
       const result = viaAcp
@@ -384,7 +370,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
 
       const limits = typeof result === "object" ? usageLimits(result, checkedAt) : undefined;
       const email = limits?.windows.length ? yield* readEmail(logFile, token, stored) : undefined;
-      if (!(yield* sameSignIn(token, stored?.fingerprint))) {
+      if (!(yield* sameSignIn(token, stored.fingerprint))) {
         if (viaAcp) return changedSignIn(checkedAt);
         discardCached = true;
         lastRead = undefined;
@@ -401,7 +387,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         });
       }
       if (limits?.windows.length) {
-        lastRead = { token, fingerprint: stored?.fingerprint, email };
+        lastRead = { token, fingerprint: stored.fingerprint, email };
         return { ...limits, cliEmail: email };
       }
       if (viaAcp || result) yield* Effect.logWarning("Antigravity usage read failed.", { viaAcp });
@@ -438,10 +424,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business")
         return undefined;
       const token = yield* activeToken;
-      const stored = token ? yield* tokenIdentity(path.join(profile, token)) : undefined;
-      return lastRead && lastRead.token === token && lastRead.fingerprint === stored?.fingerprint
+      if (!token) return undefined;
+      const stored = yield* tokenIdentity(path.join(profile, token));
+      return lastRead?.token === token && lastRead.fingerprint === stored.fingerprint
         ? lastRead.email
-        : stored?.email;
+        : stored.email;
     }).pipe(Effect.orElseSucceed(() => undefined)),
     clear: Effect.gen(function* () {
       lastRead = undefined;
