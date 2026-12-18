@@ -18,7 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { CodexProviderCapabilities } from "../../src/orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import type { Calls } from "./Calls.ts";
 
 export interface StoryProviderConfig {
@@ -31,11 +31,16 @@ export interface StoryProviderConfig {
     readonly sessions?: Partial<OrchestrationV2ProviderCapabilities["sessions"]>;
   };
   readonly scriptOpenSession?: boolean;
+  readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly prefersMessageReferences?: boolean;
+  readonly backgroundTasksEndWithProcess?: true;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
+  /** Sessions offer background compaction; the stub never expects it to be called. */
+  readonly prepareCompaction?: true;
 }
 
 /** The latest turn a thread started; `Story.emit` sends provider events into its session. */
@@ -182,9 +187,21 @@ export const make = (input: {
           updatedAt: now,
           lastError: null,
         },
+        prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
+        ...(input.config.backgroundTasksEndWithProcess === true
+          ? { backgroundTasksEndWithProcess: true as const }
+          : {}),
+        ...(input.config.prepareCompaction === true
+          ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
+          : {}),
         events: Stream.fromQueue(events),
-        ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
+        ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({ threadId }) {
+          if (input.config.scriptEnsureThread) {
+            yield* calls.suspend("ensureThread", { ...base, threadId });
+          }
+          return newProviderThread(threadId, now, null);
+        }),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
           if (input.config.scriptResumeThread) {
             yield* calls.suspend("resumeThread", {

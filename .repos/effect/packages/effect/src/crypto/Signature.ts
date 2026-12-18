@@ -1,6 +1,6 @@
 /**
- * Digital signatures: Ed25519, ECDSA on P-256, P-384 and P-521, RSA-PSS, and
- * RSASSA-PKCS1-v1_5.
+ * Digital signatures: Ed25519, ECDSA on P-256, P-384 and P-521, RSA-PSS,
+ * RSASSA-PKCS1-v1_5, and ML-DSA-44, ML-DSA-65 and ML-DSA-87.
  *
  * The {@link Signature} service generates key pairs, signs, verifies, and
  * computes a private key's public key. The top-level {@link privateKey},
@@ -19,20 +19,24 @@
  * - Ed25519: the 32-byte seed and the 32-byte public key;
  * - ECDSA: PKCS#8 for private keys, and the uncompressed SEC1 point for public
  *   keys;
- * - RSA: PKCS#8 and SPKI DER.
+ * - RSA: PKCS#8 and SPKI DER;
+ * - ML-DSA: the 32-byte seed and the raw FIPS 204 public key.
  *
- * Only Ed25519 private keys and Ed25519 and ECDSA public keys have a raw
- * constructor. Other keys come from `Signature.generateKeyPair`,
- * `CryptoKey`s, or key formats.
+ * Only Ed25519 and ML-DSA private keys and Ed25519, ECDSA and ML-DSA public
+ * keys have a raw constructor. Other keys come from
+ * `Signature.generateKeyPair`, `CryptoKey`s, or key formats.
  *
  * **Gotchas**
  *
  * - Ed25519 needs Chrome 137, Firefox 129, or Safari 17. There is no
  *   fallback for older browsers.
- * - Ed25519 keys are generated from `SecureRandom` bytes, so a seeded
- *   `SecureRandom` reproduces them. ECDSA and RSA key generation, and ECDSA
- *   and RSA-PSS signatures, use WebCrypto's own randomness and cannot be
- *   seeded. Test them with round trips such as `verify(sign(data))`.
+ * - ML-DSA needs Node 24.7 or Chrome 155. Firefox and Safari do not have it,
+ *   and runtimes without it fail with an `Unsupported` reason.
+ * - Ed25519 and ML-DSA keys are generated from `SecureRandom` bytes, so a
+ *   seeded `SecureRandom` reproduces them. ECDSA and RSA key generation, and
+ *   ECDSA, RSA-PSS and ML-DSA signatures, use WebCrypto's own randomness and
+ *   cannot be seeded. Test them with round trips such as
+ *   `verify(sign(data))`.
  *
  * @stability unstable
  * @since 4.0.0
@@ -128,13 +132,27 @@ export interface RsaPkcs1v15 {
 }
 
 /**
+ * ML-DSA (FIPS 204) with an empty context, from {@link mlDsa44},
+ * {@link mlDsa65} or {@link mlDsa87}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface MlDsa<P extends 44 | 65 | 87 = 44 | 65 | 87> {
+  readonly _tag: "MlDsa"
+  readonly name: `mlDsa${P}`
+  readonly parameterSet: P
+}
+
+/**
  * A signature algorithm, such as {@link ed25519} or {@link ecdsaP256}.
  *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
-export type Algorithm = Ed25519 | Ecdsa | RsaPss | RsaPkcs1v15
+export type Algorithm = Ed25519 | Ecdsa | RsaPss | RsaPkcs1v15 | MlDsa
 
 /**
  * Ed25519 (RFC 8032).
@@ -171,6 +189,33 @@ export const ecdsaP384: Ecdsa<"P-384"> = { _tag: "Ecdsa", name: "ecdsaP384", nam
  * @since 4.0.0
  */
 export const ecdsaP521: Ecdsa<"P-521"> = { _tag: "Ecdsa", name: "ecdsaP521", namedCurve: "P-521", hash: Digest.sha512 }
+
+/**
+ * ML-DSA-44, with 1312-byte public keys and 2420-byte signatures.
+ *
+ * @stability unstable
+ * @category algorithms
+ * @since 4.2.0
+ */
+export const mlDsa44: MlDsa<44> = { _tag: "MlDsa", name: "mlDsa44", parameterSet: 44 }
+
+/**
+ * ML-DSA-65, with 1952-byte public keys and 3309-byte signatures.
+ *
+ * @stability unstable
+ * @category algorithms
+ * @since 4.2.0
+ */
+export const mlDsa65: MlDsa<65> = { _tag: "MlDsa", name: "mlDsa65", parameterSet: 65 }
+
+/**
+ * ML-DSA-87, with 2592-byte public keys and 4627-byte signatures.
+ *
+ * @stability unstable
+ * @category algorithms
+ * @since 4.2.0
+ */
+export const mlDsa87: MlDsa<87> = { _tag: "MlDsa", name: "mlDsa87", parameterSet: 87 }
 
 /**
  * Builds an RSA-PSS algorithm for a hash and a modulus length in bits.
@@ -337,6 +382,18 @@ export const isPrivateKey = (u: unknown): u is PrivateKey => Predicate.hasProper
  */
 export const isPublicKey = (u: unknown): u is PublicKey => Predicate.hasProperty(u, PublicKeyTypeId)
 
+// FIPS 204 sizes, and the last arc of the RFC 9881 OID 2.16.840.1.101.3.4.3.x.
+const mlDsaSizes = {
+  44: { publicKey: 1312, signature: 2420, oid: 17 },
+  65: { publicKey: 1952, signature: 3309, oid: 18 },
+  87: { publicKey: 2592, signature: 4627, oid: 19 }
+} as const
+
+const mlDsaName = (algorithm: MlDsa) => `ML-DSA-${algorithm.parameterSet}`
+
+// The RFC 9881 AlgorithmIdentifier, which has no parameters.
+const mlDsaIdentifier = (oid: number) => [48, 11, 6, 9, 96, 134, 72, 1, 101, 3, 4, 3, oid]
+
 const specOf = (algorithm: Algorithm): Asymmetric.Spec => {
   const base = { privateUsages: ["sign"], publicUsages: ["verify"] } as const
   switch (algorithm._tag) {
@@ -369,6 +426,32 @@ const specOf = (algorithm: Algorithm): Asymmetric.Spec => {
         check: Asymmetric.checkHash(algorithm.hash.name)
       }
     }
+    case "MlDsa": {
+      const name = mlDsaName(algorithm)
+      const { oid, publicKey } = mlDsaSizes[algorithm.parameterSet]
+      // The PKCS#8 and SPKI prefixes of the seed and the raw public key.
+      const spkiLength = publicKey + 18
+      return {
+        ...base,
+        name,
+        importParams: { name },
+        seedPrefix: Uint8Array.of(48, 52, 2, 1, 0, ...mlDsaIdentifier(oid), 4, 34, 128, 32),
+        publicFormat: "spki",
+        publicPrefix: Uint8Array.of(
+          48,
+          130,
+          spkiLength >> 8,
+          spkiLength & 255,
+          ...mlDsaIdentifier(oid),
+          3,
+          130,
+          (publicKey + 1) >> 8,
+          (publicKey + 1) & 255,
+          0
+        ),
+        publicLength: publicKey
+      }
+    }
   }
 }
 
@@ -391,13 +474,16 @@ const signParams = (algorithm: Algorithm): AlgorithmIdentifier | EcdsaParams | R
       return { name: "RSA-PSS", saltLength: algorithm.saltLength }
     case "RsaPkcs1v15":
       return { name: "RSASSA-PKCS1-v1_5" }
+    case "MlDsa":
+      return { name: mlDsaName(algorithm) }
   }
 }
 
 const generateParams = (algorithm: Algorithm): AlgorithmIdentifier | EcKeyGenParams | RsaHashedKeyGenParams => {
   switch (algorithm._tag) {
     case "Ed25519":
-      return { name: "Ed25519" }
+    case "MlDsa":
+      return signParams(algorithm)
     case "Ecdsa":
       return { name: "ECDSA", namedCurve: algorithm.namedCurve }
     case "RsaPss":
@@ -418,6 +504,8 @@ const signatureLength = (algorithm: Algorithm, cryptoKey: CryptoKey): number => 
     case "RsaPss":
     case "RsaPkcs1v15":
       return Math.ceil((cryptoKey.algorithm as RsaHashedKeyAlgorithm).modulusLength / 8)
+    case "MlDsa":
+      return mlDsaSizes[algorithm.parameterSet].signature
   }
 }
 
@@ -466,14 +554,14 @@ const checkSaltLength = (algorithm: Algorithm, cryptoKey: CryptoKey): void => {
  */
 export class Signature extends Context.Service<Signature, {
   /**
-   * Generates a key pair. Ed25519 private keys are 32 bytes from
-   * `SecureRandom`. ECDSA and RSA keys are generated by WebCrypto and exported
-   * to PKCS#8 and to an uncompressed point or SPKI.
+   * Generates a key pair. Ed25519 and ML-DSA private keys are 32-byte seeds
+   * from `SecureRandom`. ECDSA and RSA keys are generated by WebCrypto and
+   * exported to PKCS#8 and to an uncompressed point or SPKI.
    */
   readonly generateKeyPair: <A extends Algorithm>(algorithm: A) => Effect.Effect<KeyPair<A>, CryptoError.CryptoError>
   /**
    * Signs `data`. ECDSA signatures are raw `r‖s`, each padded to the curve's
-   * coordinate size.
+   * coordinate size. ML-DSA signatures are hedged, so they differ each time.
    */
   readonly sign: (privateKey: PrivateKey, data: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError>
   /**
@@ -502,8 +590,8 @@ export class Signature extends Context.Service<Signature, {
  * **Details**
  *
  * Every algorithm runs on `crypto.subtle`. The layer imports a byte-backed
- * key on first use and caches the `CryptoKey`. Ed25519 private keys come from
- * `SecureRandom`, so a seeded `SecureRandom` reproduces them.
+ * key on first use and caches the `CryptoKey`. Ed25519 and ML-DSA private keys
+ * come from `SecureRandom`, so a seeded `SecureRandom` reproduces them.
  *
  * @stability unstable
  * @category layers
@@ -550,21 +638,21 @@ export const layerWebCrypto: Layer.Layer<Signature, never, SecureRandom.SecureRa
 )
 
 /**
- * Builds an Ed25519 private key from its 32-byte seed.
+ * Builds an Ed25519 or ML-DSA private key from its 32-byte seed.
  *
  * **Details**
  *
  * The bytes are copied. Another length fails with an `InvalidKey` reason,
- * including the 64-byte `seed‖public key` form libsodium and TweetNaCl use:
- * pass its first 32 bytes. ECDSA and RSA private keys have no raw form, so
- * passing them is a type error.
+ * including the 64-byte Ed25519 `seed‖public key` form libsodium and
+ * TweetNaCl use: pass its first 32 bytes. ECDSA and RSA private keys have no
+ * raw form, so passing them is a type error.
  *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export const privateKey = <
-  A extends Ed25519
+  A extends Ed25519 | MlDsa
 >(
   algorithm: A,
   bytes: Uint8Array
@@ -575,12 +663,14 @@ export const privateKey = <
     PrivateKeyProto,
     algorithm,
     bytes,
-    Asymmetric.checkSeedLength("Ed25519", "private")
+    algorithm._tag === "MlDsa"
+      ? Asymmetric.checkLength(32, `${mlDsaName(algorithm)} seed`)
+      : Asymmetric.checkSeedLength("Ed25519", "private")
   )
 
 /**
- * Builds a public key from its raw form: 32 bytes for Ed25519, or an
- * uncompressed SEC1 point for ECDSA.
+ * Builds a public key from its raw form: 32 bytes for Ed25519, an
+ * uncompressed SEC1 point for ECDSA, or the FIPS 204 encoding for ML-DSA.
  *
  * **Details**
  *
@@ -596,7 +686,7 @@ export const privateKey = <
  * @since 4.0.0
  */
 export const publicKey = <
-  A extends Ed25519 | Ecdsa
+  A extends Ed25519 | Ecdsa | MlDsa
 >(
   algorithm: A,
   bytes: Uint8Array
@@ -609,6 +699,11 @@ export const publicKey = <
     bytes,
     algorithm._tag === "Ecdsa"
       ? Asymmetric.checkPoint(algorithm.namedCurve)
+      : algorithm._tag === "MlDsa"
+      ? Asymmetric.checkLength(
+        mlDsaSizes[algorithm.parameterSet].publicKey,
+        `${mlDsaName(algorithm)} public key`
+      )
       : Asymmetric.checkSeedLength("Ed25519", "public")
   )
 
@@ -659,10 +754,10 @@ export const publicKeyFromCryptoKey = <A extends Algorithm>(
  *
  * **Details**
  *
- * Returns a fresh `Uint8Array`: the seed or raw public key for Ed25519,
- * PKCS#8 or the uncompressed point for ECDSA, and PKCS#8 or SPKI DER for
- * RSA. A `CryptoKey`-backed key is exported on the `WebCrypto` reference, and
- * fails with a `NotExtractable` reason when the `CryptoKey` is not
+ * Returns a fresh `Uint8Array`: the seed or raw public key for Ed25519 and
+ * ML-DSA, PKCS#8 or the uncompressed point for ECDSA, and PKCS#8 or SPKI DER
+ * for RSA. A `CryptoKey`-backed key is exported on the `WebCrypto` reference,
+ * and fails with a `NotExtractable` reason when the `CryptoKey` is not
  * extractable.
  *
  * @stability unstable

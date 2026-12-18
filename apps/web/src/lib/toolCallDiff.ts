@@ -1,13 +1,13 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
-import { msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { getRenderablePatch, resolveFileDiffPath } from "./diffRendering";
 
 type FileChange = Extract<OrchestrationV2TurnItem, { type: "file_change" }>;
 
-function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes">) {
+function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes">, m: M) {
   let patch = item.diffStr;
   if (!patch) return patch;
   const change = item.changes?.[0];
@@ -19,7 +19,7 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
     !multiFilePatch && (change?.operation === "add" || change?.operation === "delete");
   if (patch.startsWith("diff --git ") || patch.startsWith("--- ")) {
     if (!rawFileOperation) return patch;
-    const parsed = getRenderablePatch(patch, "tool-call-format");
+    const parsed = getRenderablePatch(patch, "tool-call-format", undefined, m);
     if (
       parsed?.kind === "files" &&
       parsed.files.every((file) => {
@@ -57,7 +57,13 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
   const newPath = change?.path ?? item.fileName;
   const before = change?.operation === "add" ? "/dev/null" : JSON.stringify(`a/${oldPath}`);
   const after = change?.operation === "delete" ? "/dev/null" : JSON.stringify(`b/${newPath}`);
-  return `diff --git ${JSON.stringify(`a/${oldPath}`)} ${JSON.stringify(`b/${newPath}`)}\n--- ${before}\n+++ ${after}\n${patch.trimStart()}`;
+  const mode =
+    change?.operation === "add"
+      ? "new file mode 100644\n"
+      : change?.operation === "delete"
+        ? "deleted file mode 100644\n"
+        : "";
+  return `diff --git ${JSON.stringify(`a/${oldPath}`)} ${JSON.stringify(`b/${newPath}`)}\n${mode}--- ${before}\n+++ ${after}\n${patch.trimStart()}`;
 }
 
 // Claude records absolute paths; name files under the workspace relative to it, as other diffs do.
@@ -123,7 +129,7 @@ export function toolCallDiff(
   item: Pick<FileChange, "diffStr" | "fileName" | "changes" | "oldStr" | "newStr"> &
     Partial<Pick<FileChange, "status">>,
   workspaceRoot?: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const diff = recordedText(item.diffStr);
   const operation = item.changes?.[0]?.operation;
@@ -163,7 +169,10 @@ export function toolCallDiff(
   const patch =
     recordedPatch && recordedPatch.hunks.length > 0
       ? formatPatch(recordedPatch, FILE_HEADERS_ONLY)
-      : toolCallPatch({ ...item, ...(diffText === undefined ? {} : { diffStr: diffText }) });
+      : toolCallPatch(
+          { ...item, ...(diffText === undefined ? {} : { diffStr: diffText }) },
+          resolve,
+        );
   return {
     patch: relativeHeaderPaths(patch, workspaceRoot),
     content: patch?.trim()
