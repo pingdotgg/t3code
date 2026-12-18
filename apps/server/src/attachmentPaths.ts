@@ -25,12 +25,8 @@ function textSidecars(path: string): [string, ...string[]] {
   const v2 = `${base}-v2.txt`;
   if (extension === ".odt")
     return [`${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
-  if (
-    extension === ".odp" ||
-    extension === ".ods" ||
-    extension === ".ipynb" ||
-    extension === ".xlsx"
-  )
+  if (extension === ".odp") return [`${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
+  if (extension === ".ods" || extension === ".ipynb" || extension === ".xlsx")
     return [`${base}-v3.txt`, v2, legacy];
   if (
     extension === ".epub" ||
