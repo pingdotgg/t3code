@@ -1013,6 +1013,8 @@ function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
   );
 }
 
+const OUTLINE_END_SPACER: SidebarRowToken = { id: "spacer", form: null, key: "spacer-outline-end" };
+
 const NO_INTENT_PREFETCH = {
   onPointerEnter: undefined,
   onPointerLeave: undefined,
@@ -1777,23 +1779,33 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         token.id !== "time" &&
         !endsOutline(token),
     );
+  const outlineEnd = (["pullRequest", "agents"] as const).flatMap((id) =>
+    [...props.layout.top, ...props.layout.middle, ...props.layout.bottom].filter(
+      (token) => endsOutline(token) && token.id === id,
+    ),
+  );
+  // A spacer with nothing before it is dropped, so the end items still need one to sit at the end.
+  const withOutlineEndSpacer = (tokens: ReadonlyArray<SidebarRowToken>) =>
+    outlineEnd.length === 0 || tokens.some((token) => token.id === "spacer")
+      ? tokens
+      : [
+          ...tokens.slice(0, tokens.length - outlineEnd.length),
+          OUTLINE_END_SPACER,
+          ...tokens.slice(tokens.length - outlineEnd.length),
+        ];
   const resolvedLines = resolveSidebarRowLines(
     inFolderVariant
       ? {
           lines: {
             top: [],
             middle: withoutFolderItems(props.layout[titleLine]),
-            bottom: withoutStraySpacers(
-              (["top", "middle", "bottom"] as const)
-                .filter((line) => line !== titleLine)
-                .flatMap((line) => withoutFolderItems(props.layout[line]))
-                .concat(
-                  (["pullRequest", "agents"] as const).flatMap((id) =>
-                    [...props.layout.top, ...props.layout.middle, ...props.layout.bottom].filter(
-                      (token) => endsOutline(token) && token.id === id,
-                    ),
-                  ),
-                ),
+            bottom: withOutlineEndSpacer(
+              withoutStraySpacers(
+                (["top", "middle", "bottom"] as const)
+                  .filter((line) => line !== titleLine)
+                  .flatMap((line) => withoutFolderItems(props.layout[line]))
+                  .concat(outlineEnd),
+              ),
             ),
           },
           titleLine: "middle",
