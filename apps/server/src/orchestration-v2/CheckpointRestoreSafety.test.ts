@@ -655,6 +655,18 @@ it.effect("ignores an enclosing project root for a managed worktree", () =>
 
     assert.isTrue(yield* check(true));
     assert.isFalse(yield* check(false));
+
+    // Another thread's own worktree at the ignored project root still owns what it encloses.
+    yield* projections.apply(
+      threadCreatedEvent(
+        "seed:enclosing:worktree",
+        makeThread(ThreadId.make("restore-enclosing-worktree"), NOW, {
+          projectId,
+          worktreePath: parent,
+        }),
+      ),
+    );
+    assert.isFalse(yield* check(true));
   }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
 );
 
@@ -695,56 +707,6 @@ it.effect("keeps an exact cwd overlap even when the managed worktree encloses a 
           { repositoryPath: "/tracked/nested", worktreePath: nestedRepo, name: "nested" },
         ],
       },
-      () => true,
-    );
-
-    assert.isFalse(isolated);
-  }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
-);
-
-it.effect("does not dedupe a cwd against another thread's worktree", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const parent = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-dedupe-" }),
-    );
-    const enclosing = path.join(parent, "worktrees");
-    const worktreePath = path.join(enclosing, "repo", "feature");
-    yield* fileSystem.makeDirectory(worktreePath, { recursive: true });
-    const scopeThread = ThreadId.make("restore-dedupe-scope");
-    const worktreeThread = ThreadId.make("restore-dedupe-worktree");
-    yield* projections.apply(
-      threadCreatedEvent(
-        "seed:dedupe:scope",
-        makeThread(scopeThread, NOW, {
-          projectId: ProjectId.make("restore-project"),
-          worktreePath: path.join(parent, "elsewhere"),
-        }),
-      ),
-    );
-    yield* projections.apply(
-      threadCreatedEvent(
-        "seed:dedupe:worktree",
-        makeThread(worktreeThread, NOW, {
-          projectId: ProjectId.make("restore-project"),
-          worktreePath: enclosing,
-        }),
-      ),
-    );
-    yield* projections.apply(
-      checkpointScopeCreatedEvent(
-        "seed:dedupe:scope:cwd",
-        makeCheckpointScope(scopeThread, CheckpointScopeId.make("restore-dedupe-scope"), NOW, {
-          cwd: enclosing,
-        }),
-      ),
-    );
-    const isolated = yield* checkIsolated(
-      { id: ThreadId.make("restore-dedupe"), worktreePath },
-      { cwd: worktreePath },
-      null,
       () => true,
     );
 

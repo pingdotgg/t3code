@@ -202,48 +202,31 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
               }
             }
           }
-          const paths: Array<{ readonly value: string; readonly worktree: boolean }> = [
-            { value: otherThread.worktreePath, worktree: true },
-            ...(scopeCwds.get(otherThread.id) ?? []).map((scope) => ({
-              value: scope.cwd,
-              worktree: false,
-            })),
+          const paths = [
+            otherThread.worktreePath,
+            ...(scopeCwds.get(otherThread.id) ?? []).map((scope) => scope.cwd),
             // Errored sessions can still stream. Shared sessions retain another thread's opening cwd;
             // turn worktrees and project roots are already covered here.
-            ...(sessionCwds.get(otherThread.id) ?? []).map((session) => ({
-              value: session.cwd,
-              worktree: false,
-            })),
-          ].filter(
-            (entry): entry is { readonly value: string; readonly worktree: boolean } =>
-              entry.value !== null,
-          );
+            ...(sessionCwds.get(otherThread.id) ?? []).map((session) => session.cwd),
+          ].filter((value): value is string => value !== null);
           if (otherThread.worktreePath === null) {
             const project = yield* projects.get(otherThread.projectId, { includeDeleted: true });
             if (Option.isNone(project)) return false;
-            paths.push({ value: project.value.workspaceRoot, worktree: false });
+            paths.push(project.value.workspaceRoot);
           }
           for (const candidate of paths) {
-            const checkedKey = `${candidate.worktree ? "worktree" : "cwd"}:${candidate.value}`;
-            if (checkedPaths.has(checkedKey)) continue;
-            checkedPaths.add(checkedKey);
-            const otherCwd = yield* resolve(candidate.value);
-            const strictlyEncloses = restored.some(
-              (folder) => folder !== otherCwd && contains(otherCwd, folder),
-            );
-            const equalsOrNestsInside = restored.some((folder) => contains(folder, otherCwd));
-            // A cwd that only encloses a managed worktree does not own it: the worktree is a
-            // separate checkout, and real overlap shows up as an exact or nested path.
+            // A cwd that only encloses a managed worktree does not own that separate checkout;
+            // another thread's own worktree still does.
+            const ownsEnclosed = !managedWorktree || candidate === otherThread.worktreePath;
+            const key = `${ownsEnclosed}:${candidate}`;
+            if (checkedPaths.has(key)) continue;
+            checkedPaths.add(key);
+            const otherCwd = yield* resolve(candidate);
             if (
-              managedWorktree &&
-              !candidate.worktree &&
-              strictlyEncloses &&
-              !equalsOrNestsInside
-            ) {
-              continue;
-            }
-            if (
-              restored.some((folder) => contains(folder, otherCwd) || contains(otherCwd, folder))
+              restored.some(
+                (folder) =>
+                  contains(folder, otherCwd) || (ownsEnclosed && contains(otherCwd, folder)),
+              )
             ) {
               shared = true;
               break;
