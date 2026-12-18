@@ -3309,7 +3309,15 @@ export default function ChatView(props: ChatViewProps) {
       event.isComposing ||
       event.keyCode === 229 ||
       // A dialog or menu may cover the approval; a chord must not answer it unseen.
-      ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null ||
+      // A side chat in a narrow-layout sheet is covered by nothing but its own sheet.
+      Array.from(ownerDocument.querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)).some(
+        (layer) =>
+          !(
+            embedded &&
+            layer.matches('[data-slot="sheet-popup"]') &&
+            layer.contains(ownerDocument.activeElement)
+          ),
+      ) ||
       answerableApproval.options?.some((option) => option.decision === decision) === false
     )
       return false;
