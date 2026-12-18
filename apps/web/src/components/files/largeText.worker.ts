@@ -94,6 +94,14 @@ async function page(index: number) {
   reply({ type: "page", index, rows });
 }
 
+function decodeUtf16Chunk(decoder: TextDecoder, bytes?: Uint8Array<ArrayBuffer>) {
+  try {
+    return decoder.decode(bytes, { stream: bytes !== undefined });
+  } catch {
+    throw new PreviewError({ code: "text-not-utf8" });
+  }
+}
+
 // The row index scans single-byte delimiters. Transcode UTF-16 before CSV detection
 // and indexing, keeping the original byte count for transfer limits and completeness.
 async function* textChunks(
@@ -123,14 +131,14 @@ async function* textChunks(
     downloaded += chunk.length;
     if (downloaded > limit) throw new PreviewError({ code: "document-too-large" });
     if (decoder) {
-      const text = decoder.decode(chunk, { stream: true });
+      const text = decodeUtf16Chunk(decoder, chunk);
       if (text) yield encoder.encode(text);
     } else if (chunk.length) yield chunk;
     const next = await reader.read();
     if (next.done) break;
     chunk = next.value;
   }
-  decoder?.decode();
+  if (decoder) decodeUtf16Chunk(decoder);
 }
 
 async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {

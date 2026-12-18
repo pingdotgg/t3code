@@ -71,7 +71,7 @@ export function filePreviewKind(
   const office = officePreviewKind(file);
   if (office) {
     if (richDocuments) return office;
-    return mime.startsWith("text/") || mime === "application/json" ? "text" : "unsupported";
+    return office === "ipynb" || mime.startsWith("text/") ? "text" : "unsupported";
   }
   const binary = binaryPreviewKind(file);
   if (binary) return binary;

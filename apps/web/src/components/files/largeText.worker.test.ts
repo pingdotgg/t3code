@@ -113,6 +113,20 @@ it("indexes UTF-16 CSV rows across split code units and checks the original down
   }
 });
 
+it.each([
+  ["unpaired surrogate", [0xff, 0xfe, 0, 0xdc]],
+  ["incomplete final code unit", [0xfe, 0xff, 0]],
+] as const)("reports a preview error for UTF-16 with an %s", async (_, bytes) => {
+  vi.stubGlobal("fetch", async () => new Response(new Uint8Array(bytes)));
+  try {
+    await expect(openWorker({ src: "/broken.txt", delimiter: null })).rejects.toThrow(
+      "text-not-utf8",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("shows a CP949 CSV as Korean instead of GB18030 Chinese", async () => {
   // "배정번호,건조 1존 OP\n102410,75.6648\n" encoded as CP949.
   const cp949 = new Uint8Array([
