@@ -19,6 +19,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { foldLatinDiacritics } from "@t3tools/shared/path";
+import { graphemeCutIndex } from "@t3tools/shared/String";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -70,9 +71,12 @@ function selectionTarget(
 // About what a 12 pt line holds in a phone-width row; wider rows rarely need it.
 const SUBTITLE_MAX_CHARS = 40;
 function middleEllipsis(text: string): string {
-  if (text.length <= SUBTITLE_MAX_CHARS) return text;
-  const head = Math.ceil((SUBTITLE_MAX_CHARS - 1) / 2);
-  return `${text.slice(0, head)}…${text.slice(text.length - (SUBTITLE_MAX_CHARS - 1 - head))}`;
+  const characters = Array.from(text);
+  if (characters.length <= SUBTITLE_MAX_CHARS) return text;
+  const head = graphemeCutIndex(characters, Math.ceil((SUBTITLE_MAX_CHARS - 1) / 2));
+  let tail = characters.length - Math.floor((SUBTITLE_MAX_CHARS - 1) / 2);
+  while (graphemeCutIndex(characters, tail) !== tail) tail += 1;
+  return `${characters.slice(0, head).join("")}…${characters.slice(tail).join("")}`;
 }
 
 function PickerRow(props: {

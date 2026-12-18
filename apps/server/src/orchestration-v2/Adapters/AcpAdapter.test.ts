@@ -6,6 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
   EnvironmentId,
+  McpServerName,
   type ModelSelection,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
@@ -59,6 +60,7 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -528,7 +530,7 @@ describe("acpToolCallDiffPatch", () => {
         { type: "diff", path: "/repo/a.ts", oldText: "a\nb\nc\n", newText: "a\nB\nc\n" },
         { type: "diff", path: "/repo/same.ts", oldText: "x\n", newText: "x\n" },
       ]),
-      "--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\n--- /repo/a.ts\n+++ /repo/a.ts\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n",
+      'diff --git "a//repo/new.txt" "b//repo/new.txt"\nnew file mode 100644\n--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\ndiff --git "a//repo/a.ts" "b//repo/a.ts"\n--- /repo/a.ts\n+++ /repo/a.ts\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n',
     );
     assert.equal(
       acpToolCallDiffPatch([
@@ -543,7 +545,7 @@ describe("acpToolCallDiffPatch", () => {
         { type: "diff", path: "/repo/new.txt", oldText: null, newText: "hello\n" },
         patch("modify", "/repo/a.ts", "@@ -1 +1 @@\n-a\n+A\n"),
       ]),
-      'diff --git "a//repo/new.txt" "b//repo/new.txt"\n--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\ndiff --git "a//repo/a.ts" "b//repo/a.ts"\n--- "a//repo/a.ts"\n+++ "b//repo/a.ts"\n@@ -1 +1 @@\n-a\n+A\n',
+      'diff --git "a//repo/new.txt" "b//repo/new.txt"\nnew file mode 100644\n--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\ndiff --git "a//repo/a.ts" "b//repo/a.ts"\n--- "a//repo/a.ts"\n+++ "b//repo/a.ts"\n@@ -1 +1 @@\n-a\n+A\n',
     );
   });
 });
@@ -2565,6 +2567,13 @@ describe("AcpAdapter", () => {
               u.term("standalone-terminal", { exitStatus: { exitCode: 0 } }),
               u.state("requires_action"),
               u.state("running"),
+              u.done("ambiguous-diff", {
+                kind: "edit",
+                locations: [{ path: "/workspace/existing.ts" }, { path: "/workspace/added.ts" }],
+                content: [
+                  { type: "diff", path: "/workspace/added.ts", oldText: null, newText: "new" },
+                ],
+              }),
               u.done("structured-diff", {
                 title: "Edit files",
                 kind: "edit",
@@ -2640,6 +2649,17 @@ describe("AcpAdapter", () => {
                 rawInput: { command: "cat probe.txt" },
                 rawOutput: { commandLine: "cat probe.txt", exitCode: 0, combinedOutput: "after\n" },
               }),
+              u.done("codex-shell-streams", {
+                title: "Run npm test",
+                kind: "execute",
+                rawInput: { command: "npm test" },
+                rawOutput: {
+                  stdout: "compiled 3 files\n",
+                  stderr: "error TS2304: Cannot find name 'x'\n",
+                  aggregated_output: "compiled 3 files\nerror TS2304: Cannot find name 'x'\n",
+                  exit_code: 2,
+                },
+              }),
               u.done("antigravity-web-search", {
                 title: "Web search",
                 kind: "search",
@@ -2661,6 +2681,16 @@ describe("AcpAdapter", () => {
               }),
               u.tcc("antigravity-web-search-streamed", " (updated)"),
               u.done("antigravity-web-search-streamed"),
+              u.done("content-shell", {
+                title: "Run false",
+                kind: "execute",
+                status: "failed",
+                rawInput: { command: "false" },
+                rawOutput: { exit_code: 1 },
+                content: [
+                  { type: "content", content: { type: "text", text: "boom: permission denied" } },
+                ],
+              }),
               u.compact("compact-1", "in_progress"),
               {
                 sessionUpdate: "compaction_summary_chunk",
@@ -2710,8 +2740,13 @@ describe("AcpAdapter", () => {
       const cmds = items.flatMap((i) =>
         i.type === "command_execution" ? [[i.input, i.output]] : [],
       );
+      assert.deepInclude(cmds, ["false", "boom: permission denied"]);
       assert.deepInclude(cmds, ["printf proof", "proof"]);
       assert.deepInclude(cmds, ["cat probe.txt", "after\n"]);
+      assert.deepInclude(cmds, [
+        "npm test",
+        "compiled 3 files\nerror TS2304: Cannot find name 'x'\n",
+      ]);
       assert.isTrue(items.some((i) => i.title === "Action required" && i.status === "waiting"));
       assert.isTrue(
         items.some(
@@ -2721,6 +2756,12 @@ describe("AcpAdapter", () => {
             i.changes[0]?.oldPath === "/workspace/old.ts",
         ),
       );
+
+      const ambiguous = items.find(
+        (item) => item.type === "file_change" && item.fileName === "/workspace/existing.ts",
+      );
+      assert.ok(ambiguous?.type === "file_change");
+      assert.isUndefined(ambiguous.operation);
 
       for (const [id, , expected] of readCases) {
         const i = items.findLast(
@@ -2804,6 +2845,7 @@ describe("AcpAdapter", () => {
       assert.deepEqual(fetchItem?.type === "web_search" ? fetchItem.results : null, [
         { url: "https://t3.codes", snippet: "T3 Code page" },
       ]);
+      assert.equal(fetchItem?.title, "Fetch: https://t3.codes");
 
       const completedCompaction = items.find(
         (i) =>
@@ -2953,6 +2995,20 @@ describe("AcpAdapter", () => {
         nonResumable.thread.currentProviderThread().nativeThreadRef?.nativeId,
         "fresh-session",
       );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("passes the flavor's idle timeout to the session runtime", () =>
+    Effect.gen(function* () {
+      const defaults = yield* openAcpHarness();
+      assert.isUndefined(defaults.harness.session.idleTimeoutMs);
+
+      const configured = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-idle-timeout"),
+        threadId: ThreadId.make("thread-acp-idle-timeout"),
+        flavor: { idleTimeoutMs: 30 * 60_000 },
+      });
+      assert.equal(configured.harness.session.idleTimeoutMs, 30 * 60_000);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -5083,5 +5139,75 @@ describe("AcpAdapter", () => {
         yield* acp.thread.turn("Start native turn 4", { appContext: ctx("Note D") });
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("looks up each stdio MCP command once per session open, not for terminal env", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-mcp-paths");
+      const threadId = ThreadId.make("thread-acp-mcp-paths");
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("env-acp-mcp-paths"),
+        threadId,
+        providerSessionId: "mcp-session-acp-mcp-paths",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer paths-token",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("srv-1"),
+              transport: { type: "stdio", command: "srv1-bin", args: [], env: [] },
+            },
+            {
+              name: McpServerName.make("srv-missing"),
+              transport: { type: "stdio", command: "missing-bin", args: [], env: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "two-stdio-servers",
+        },
+      });
+      let lookups = 0;
+      const opened = yield* openAcpHarness({
+        instanceId,
+        threadId,
+        clientTerminals: {},
+      }).pipe(
+        Effect.provideService(SpawnExecutableResolution, (command) => {
+          lookups += 1;
+          return command === "missing-bin" ? undefined : `/resolved/${command}`;
+        }),
+      );
+
+      assert.equal(lookups, 2);
+      assert.deepEqual(
+        opened.runtimeInputs[0]?.mcpServers?.flatMap((server) =>
+          "command" in server && server.name !== "t3-code" ? [server.command] : [],
+        ),
+        ["/resolved/srv1-bin", "missing-bin"],
+      );
+      const controller = opened.controller();
+      const terminal = yield* controller.createTerminal({
+        sessionId: SESSION_ID,
+        command: process.execPath,
+        args: [
+          "-e",
+          "process.stdout.write(`${process.env.T3CODE_THREAD_ID}|${process.env.T3_ACP_MCP_AUTHORIZATION}`)",
+        ],
+      });
+      yield* controller.terminalWaitForExit({
+        sessionId: SESSION_ID,
+        terminalId: terminal.terminalId,
+      });
+      assert.equal(
+        (yield* controller.terminalOutput({
+          sessionId: SESSION_ID,
+          terminalId: terminal.terminalId,
+        })).output,
+        `${threadId}|Bearer paths-token`,
+      );
+    }).pipe(Effect.provide(layerTest)),
   );
 });

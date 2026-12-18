@@ -28,6 +28,15 @@ describe("collectThreadFindRanges", () => {
     ]);
   });
 
+  it("walks nested token siblings across comments but stops at ignored content", () => {
+    const container = row(
+      "<pre><code><span>con<!--gap--><i>st</i></span> <span>n</span> = 1; " +
+        "<span>con</span><span data-thread-find-ignore>skip</span>st n</code></pre>",
+    );
+    const matches = collectThreadFindRanges(container, "const n");
+    expect(matches.map((match) => match.range.toString())).toEqual(["const n"]);
+  });
+
   it("highlights the matched text after a CRLF line break in a text node", () => {
     const container = row('<span class="whitespace-pre-wrap"></span>');
     // React sets text directly, so the CRLF reaches the DOM as two code units.
