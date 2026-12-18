@@ -158,7 +158,6 @@ export function checkpointStoreTestLayer(
     hasCheckpointRef: () => Effect.succeed(false),
     copyCheckpointRef: () => Effect.succeed(false),
     isCheckpointRefUnchanged: () => Effect.succeed(false),
-    copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
     restoreCheckpoint: unused("CheckpointStore.restoreCheckpoint"),
     diffCheckpoints: unused("CheckpointStore.diffCheckpoints"),
     listAuthoredPaths: () => Effect.succeed(null),

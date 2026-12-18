@@ -511,13 +511,13 @@ export const layer: Layer.Layer<
 
     // What this process knows of each repository scope's folder as of a run ordinal. With
     // `cleanHead` the folder matched that commit exactly, and no snapshot ref need exist until a
-    // turn changes it; null means the ordinal's ref holds its state. Unknown after a restart.
+    // turn changes it; null means the ref of `refOrdinal` (an earlier one when the turns since
+    // left it alone) holds its state. Unknown after a restart.
     const repositoryStates = new Map<
       CheckpointScopeId,
       {
         readonly ordinal: number;
         readonly cleanHead: string | null;
-        /** Ordinal whose Git ref holds this folder's state when `cleanHead === null`. */
         readonly refOrdinal?: number;
         /** Epoch seconds. */
         readonly seenAt: number;
@@ -1171,71 +1171,64 @@ export const layer: Layer.Layer<
             .resolveCleanHead(cwd)
             .pipe(Effect.orElseSucceed(() => null));
           const stored = repositoryStates.get(id);
-          const known =
-            stored !== undefined &&
-            (stored.ordinal === baselineOrdinal || stored.ordinal === input.ordinalWithinScope)
-              ? stored
-              : undefined;
+          const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;
-          const sourceOrdinal =
-            known !== undefined &&
-            known.cleanHead === null &&
-            known.refOrdinal !== undefined &&
-            known.refOrdinal <= baselineOrdinal
-              ? known.refOrdinal
+          // Uncommitted work left alone keeps the ref that first held it, so an untouched turn
+          // writes no ref. A retried turn finds the same pointer at its own ordinal.
+          const refOrdinal =
+            stored !== undefined &&
+            (stored.ordinal === baselineOrdinal || stored.ordinal === input.ordinalWithinScope) &&
+            stored.refOrdinal !== undefined &&
+            stored.refOrdinal < baselineOrdinal
+              ? stored.refOrdinal
               : baselineOrdinal;
-          const unchanged = {
-            changed: false as const,
-            cleanHead,
-            refOrdinal: sourceOrdinal,
-            baselineCopyFailed: false as const,
-          };
+          const unchanged = { changed: false as const, cleanHead, refOrdinal };
           if (cleanHead !== null && cleanAtStart === cleanHead) return unchanged;
           const baselineRef = yield* checkpointRefFor({
             scopeId: id,
             ordinalWithinScope: baselineOrdinal,
           });
           const sourceRef =
-            sourceOrdinal === baselineOrdinal
+            refOrdinal === baselineOrdinal
               ? baselineRef
-              : yield* checkpointRefFor({
-                  scopeId: id,
-                  ordinalWithinScope: sourceOrdinal,
-                });
-          // Uncommitted work the turn left alone keeps its existing snapshot ref without
-          // rewriting and fsyncing a new Git ref on every untouched turn.
-          if (cleanHead === null && cleanAtStart === null) {
-            const refUnchanged = yield* checkpointStore
+              : yield* checkpointRefFor({ scopeId: id, ordinalWithinScope: refOrdinal });
+          if (
+            cleanHead === null &&
+            cleanAtStart === null &&
+            (yield* checkpointStore
               .isCheckpointRefUnchanged({
                 cwd,
                 checkpointRef: sourceRef,
                 ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
               })
+              .pipe(Effect.orElseSucceed(() => false)))
+          ) {
+            return unchanged;
+          }
+          const changed = {
+            changed: true as const,
+            cleanHead,
+            refOrdinal: input.ordinalWithinScope,
+            baselineMissing: false,
+          };
+          // The turn changed it, so the turn's diff needs the baseline under its own ordinal.
+          if (sourceRef !== baselineRef) {
+            const copied = yield* checkpointStore
+              .copyCheckpointRef({
+                cwd,
+                fromCheckpointRef: sourceRef,
+                toCheckpointRef: baselineRef,
+              })
               .pipe(Effect.orElseSucceed(() => false));
-            if (refUnchanged) {
-              return unchanged;
+            if (!copied) {
+              yield* Effect.logWarning("orchestration V2 repository baseline copy failed", {
+                scopeId: id,
+                fromCheckpointRef: sourceRef,
+                toCheckpointRef: baselineRef,
+              });
+              return { ...changed, baselineMissing: true };
             }
-            if (
-              sourceOrdinal === baselineOrdinal &&
-              (yield* checkpointStore
-                .copyCheckpointRefIfUnchanged({
-                  cwd,
-                  fromCheckpointRef: baselineRef,
-                  toCheckpointRef: yield* checkpointRefFor({
-                    scopeId: id,
-                    ordinalWithinScope: input.ordinalWithinScope,
-                  }),
-                  ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-                })
-                .pipe(Effect.orElseSucceed(() => false)))
-            ) {
-              return {
-                changed: false as const,
-                cleanHead,
-                refOrdinal: input.ordinalWithinScope,
-                baselineCopyFailed: false as const,
-              };
-            }
+            return changed;
           }
           const baselineExists = yield* checkpointStore
             .hasCheckpointRef({ cwd, checkpointRef: baselineRef })
@@ -1251,43 +1244,12 @@ export const layer: Layer.Layer<
                   seenAt: known.seenAt,
                 })
                 .pipe(Effect.ignore);
-            } else if (
-              known !== undefined &&
-              cleanAtStart === null &&
-              sourceOrdinal !== baselineOrdinal
-            ) {
-              // Materialize the lazy dirty baseline ref now that this turn changed the folder.
-              const copied = yield* checkpointStore
-                .copyCheckpointRef({
-                  cwd,
-                  fromCheckpointRef: sourceRef,
-                  toCheckpointRef: baselineRef,
-                })
-                .pipe(Effect.orElseSucceed(() => false));
-              if (!copied) {
-                yield* Effect.logWarning("orchestration V2 lazy repository baseline copy failed", {
-                  scopeId: id,
-                  fromCheckpointRef: sourceRef,
-                  toCheckpointRef: baselineRef,
-                });
-                return {
-                  changed: true as const,
-                  cleanHead,
-                  refOrdinal: input.ordinalWithinScope,
-                  baselineCopyFailed: true as const,
-                };
-              }
             } else if (cleanHead !== null) {
               // How the turn started is unknown and nothing is uncommitted: nothing to show.
               return unchanged;
             }
           }
-          return {
-            changed: true as const,
-            cleanHead,
-            refOrdinal: input.ordinalWithinScope,
-            baselineCopyFailed: false as const,
-          };
+          return changed;
         }),
       );
       const settled = {
@@ -1307,7 +1269,7 @@ export const layer: Layer.Layer<
             nodeId: input.nodeId,
             capturedAt: input.baselineCapturedAt,
           });
-      if (start.baselineCopyFailed) {
+      if (start.baselineMissing) {
         repositoryStates.delete(id);
         return yield* Effect.gen(function* () {
           const checkpointId = yield* checkpointIdForScopeOrdinal(idAllocator, {

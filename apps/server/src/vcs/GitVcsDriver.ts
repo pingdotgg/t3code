@@ -2540,6 +2540,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       function* (input) {
         const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
         const from = input.checkpointRef;
+        // A checkpoint's first parent is the HEAD it was captured on; one without has no kept index.
         const resolved = yield* execute({
           operation,
           cwd: input.cwd,
@@ -2555,21 +2556,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ],
           allowNonZeroExit: true,
         });
+        // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
         const lines = resolved.stdout.split("\n");
         if (resolved.exitCode !== 0 || lines.length !== 7) return false;
-        const [gitCommonDir = "", topLevel = "", prefix = "", _commit = "", tree = "", head = ""] =
-          lines;
+        const [gitCommonDir = "", topLevel = "", prefix = "", , tree = "", head = ""] = lines;
+        // A capture keeps no index for an ignored folder; one left from before must not be read.
         if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
-        const hasSubmodules = yield* fileSystem
-          .exists(path.join(topLevel, ".gitmodules"))
-          .pipe(Effect.orElseSucceed(() => true));
-        if (hasSubmodules && (yield* listSubmodules(input.cwd)).length > 0) return false;
-        return yield* captureIndexes.unchanged({
-          location: captureIndexes.locate({
-            gitCommonDir,
-            checkpointRef: from,
-            cwd: input.cwd,
-          }),
+        const unchanged = yield* captureIndexes.unchanged({
+          location: captureIndexes.locate({ gitCommonDir, checkpointRef: from, cwd: input.cwd }),
           fingerprint: Effect.gen(function* () {
             const config = yield* readCaptureConfig(input.cwd);
             return yield* captureIndexes.fingerprint({
@@ -2588,83 +2582,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           tree,
           indexConfig,
         });
+        if (!unchanged) return false;
+        // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
+        const hasSubmodules = yield* fileSystem
+          .exists(path.join(topLevel, ".gitmodules"))
+          .pipe(Effect.orElseSucceed(() => true));
+        if (hasSubmodules) {
+          for (const cwd of yield* listSubmodules(input.cwd)) {
+            if (!(yield* checkpoints.isCheckpointRefUnchanged({ cwd, checkpointRef: from }))) {
+              return false;
+            }
+          }
+        }
+        return true;
       },
     ),
-
-    copyCheckpointRefIfUnchanged: Effect.fn(
-      "GitVcsDriver.checkpoints.copyCheckpointRefIfUnchanged",
-    )(function* (input) {
-      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
-      const from = input.fromCheckpointRef;
-      // A checkpoint's first parent is the HEAD it was captured on; one without has no kept index.
-      const resolved = yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [
-          "rev-parse",
-          "--path-format=absolute",
-          "--git-common-dir",
-          "--show-toplevel",
-          "--show-prefix",
-          `${from}^{commit}`,
-          `${from}^{tree}`,
-          `${from}^1`,
-        ],
-        allowNonZeroExit: true,
-      });
-      // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
-      const lines = resolved.stdout.split("\n");
-      if (resolved.exitCode !== 0 || lines.length !== 7) return false;
-      const [gitCommonDir = "", topLevel = "", prefix = "", commit = "", tree = "", head = ""] =
-        lines;
-      // A capture keeps no index for an ignored folder; one left from before must not be read.
-      if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
-      const unchanged = yield* captureIndexes.unchanged({
-        location: captureIndexes.locate({
-          gitCommonDir,
-          checkpointRef: input.toCheckpointRef,
-          cwd: input.cwd,
-        }),
-        fingerprint: Effect.gen(function* () {
-          const config = yield* readCaptureConfig(input.cwd);
-          return yield* captureIndexes.fingerprint({
-            cwd: input.cwd,
-            config: `${config.exitCode}\0${config.stdout}`,
-            gitCommonDir,
-            topLevel,
-            prefix,
-            hostEnv: yield* HostProcess.Environment,
-          });
-        }),
-        topLevel,
-        prefix,
-        excludePaths: input.excludePaths ?? [],
-        head,
-        tree,
-        indexConfig,
-      });
-      if (!unchanged) return false;
-      // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
-      const hasSubmodules = yield* fileSystem
-        .exists(path.join(topLevel, ".gitmodules"))
-        .pipe(Effect.orElseSucceed(() => true));
-      if (hasSubmodules) {
-        for (const cwd of yield* listSubmodules(input.cwd)) {
-          const copied = yield* checkpoints.copyCheckpointRefIfUnchanged({
-            cwd,
-            fromCheckpointRef: from,
-            toCheckpointRef: input.toCheckpointRef,
-          });
-          if (!copied) return false;
-        }
-      }
-      yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit],
-      });
-      return true;
-    }),
 
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
