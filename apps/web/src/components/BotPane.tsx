@@ -6,7 +6,13 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EditorId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, FolderCogIcon, SettingsIcon, XIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  FolderCogIcon,
+  PictureInPicture2Icon,
+  SettingsIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -17,6 +23,7 @@ import {
 } from "../botPane";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { isElectron } from "../env";
+import { openFloatingBot } from "../floatingBotStore";
 import { updateClientSettings } from "../hooks/useSettings";
 import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -282,12 +289,7 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
         <FolderCogIcon aria-hidden className="@max-xs:hidden" />
         <span className="text-sm">{gt`Bot folder`}</span>
       </SharedTooltipTrigger>
-      <div
-        className={cn(
-          "ml-auto flex shrink-0 items-center gap-1 sm:gap-2",
-          !showOpenInPicker && "md:hidden",
-        )}
-      >
+      <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
         {showOpenInPicker ? (
           <OpenInPicker
             environmentId={environmentId}
@@ -297,6 +299,20 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
             displayMode="header"
           />
         ) : null}
+        <SharedTooltipTrigger
+          label={gt`Open floating bot`}
+          side="bottom"
+          render={
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={gt`Open floating bot`}
+              onClick={() => void openFloatingBot({ expanded: true })}
+            />
+          }
+        >
+          <PictureInPicture2Icon />
+        </SharedTooltipTrigger>
         <DialogPrimitive.Close
           aria-label={gt`Close bot`}
           render={<Button size="icon-sm" variant="ghost" className="md:hidden" />}

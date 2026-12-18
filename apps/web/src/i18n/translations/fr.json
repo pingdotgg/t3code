@@ -10995,6 +10995,7 @@
   "de15a761c845d969": "Résultat précédent",
   "0a64b8e3c2f85eed": "Résultat suivant",
   "a5c773ea160bd33a": "Fermer la recherche",
+  "c127faa5c8961600": "Bot flottant",
   "4a4f474fd09e90fd": ["Déplacement vers ", ["machine"]],
   "735861fe5a3126ac": ["Se poursuit sur ", ["machine"]],
   "54636ba8f7b5d514": "Ce fil a été déplacé ici via un lien limité",
@@ -24068,6 +24069,7 @@
   "f04c4d1ccf64a7ea": "Impossible de démarrer le bot",
   "ac9a3a5bd81cec7d": "Cette machine n’a aucun modèle pour l’exécuter. Configurez un fournisseur dans les paramètres.",
   "8d7f717587d4fea0": "Ouvrir le bot",
+  "2597cecadb560d01": "Afficher/masquer le bot flottant",
   "37754749d1cd7e94": "Bot : afficher/masquer",
   "e1a3bba97825de41": "Le bot ne peut pas utiliser ce dossier. Saisissez un chemin complet en dehors du dossier Aucun projet.",
   "b183aca91a8e39de": "Dossier dans lequel le bot travaille, sur n’importe quel disque. Laissez vide pour utiliser le dossier T3 home.",
@@ -24077,6 +24079,12 @@
   "39e168c4c0b8e593": ["Fermer le bot (", ["shortcut"], ")"],
   "03bc8a7318d5c286": "Gérer les environnements",
   "8e0d3ef2d381d5f3": "Dossier du bot",
+  "92d0116ab65daf49": "Ouvrir le bot flottant",
   "5b5f682b62b57c11": "Rétablir le dossier par défaut du bot",
-  "0cbf3fb2f9d45aad": "Bot"
+  "0cbf3fb2f9d45aad": "Bot",
+  "7ff9a4be9317c341": "Développer la conversation",
+  "389f18ef58024376": "Détacher le bot flottant",
+  "7601c05ae2edca6d": "Épingler le bot flottant",
+  "3a9ec588a975d8c6": "Ouvrir dans la fenêtre principale",
+  "b441b8b74dd52b7f": "Réduire en capsule compacte"
 }

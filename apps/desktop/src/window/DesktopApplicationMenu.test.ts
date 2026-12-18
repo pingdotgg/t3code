@@ -114,6 +114,10 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
     allowThreadPopout: () => Effect.void,
     revealThreadPopout: () => Effect.void,
     threadPopout: () => Effect.succeedNone,
+    allowFloatingBot: () => Effect.void,
+    showFloatingBot: Effect.succeed("none"),
+    hideFloatingBot: Effect.void,
+    setFloatingBotShortcut: () => Effect.succeed(true),
     zoomMain: (direction) =>
       Deferred.succeed(selectedAction, `zoom-${direction}`).pipe(Effect.asVoid),
     runMainContentsCommand: (command) =>

@@ -10761,6 +10761,7 @@
   "de15a761c845d969": "Previous match",
   "0a64b8e3c2f85eed": "Next match",
   "a5c773ea160bd33a": "Close find",
+  "c127faa5c8961600": "Floating bot",
   "4a4f474fd09e90fd": ["Moving to ", ["machine"]],
   "735861fe5a3126ac": ["Continues on ", ["machine"]],
   "54636ba8f7b5d514": "This thread was moved here over a limited link",
@@ -23658,6 +23659,7 @@
   "f04c4d1ccf64a7ea": "Could not start the bot",
   "ac9a3a5bd81cec7d": "This machine has no model to run it. Set up a provider in Settings.",
   "8d7f717587d4fea0": "Open bot",
+  "2597cecadb560d01": "Toggle floating bot",
   "37754749d1cd7e94": "Bot: Toggle",
   "e1a3bba97825de41": "The bot cannot use this folder. Enter a full path outside the No project folder.",
   "b183aca91a8e39de": "Folder the bot works in, on any drive. Leave empty to use the T3 home folder.",
@@ -23667,6 +23669,12 @@
   "39e168c4c0b8e593": ["Close bot (", ["shortcut"], ")"],
   "03bc8a7318d5c286": "Manage environments",
   "8e0d3ef2d381d5f3": "Bot folder",
+  "92d0116ab65daf49": "Open floating bot",
   "5b5f682b62b57c11": "Reset bot folder to default",
-  "0cbf3fb2f9d45aad": "Bot"
+  "0cbf3fb2f9d45aad": "Bot",
+  "7ff9a4be9317c341": "Expand conversation",
+  "389f18ef58024376": "Unpin floating bot",
+  "7601c05ae2edca6d": "Pin floating bot",
+  "3a9ec588a975d8c6": "Open in main window",
+  "b441b8b74dd52b7f": "Collapse to compact pill"
 }

@@ -10958,6 +10958,7 @@
   "de15a761c845d969": "Resultado anterior",
   "0a64b8e3c2f85eed": "Próximo resultado",
   "a5c773ea160bd33a": "Fechar a localização",
+  "c127faa5c8961600": "Bot flutuante",
   "4a4f474fd09e90fd": ["Movendo para ", ["machine"]],
   "735861fe5a3126ac": ["Continua em ", ["machine"]],
   "54636ba8f7b5d514": "Esta conversa foi movida para cá por um vínculo limitado",
@@ -23969,6 +23970,7 @@
   "f04c4d1ccf64a7ea": "Não foi possível iniciar o bot",
   "ac9a3a5bd81cec7d": "Esta máquina não tem nenhum modelo para executá-lo. Configure um provedor em Configurações.",
   "8d7f717587d4fea0": "Abrir o bot",
+  "2597cecadb560d01": "Alternar bot flutuante",
   "37754749d1cd7e94": "Bot: mostrar ou ocultar",
   "e1a3bba97825de41": "O bot não pode usar esta pasta. Digite um caminho completo fora da pasta Nenhum projeto.",
   "b183aca91a8e39de": "Pasta onde o bot trabalha, em qualquer unidade. Deixe vazio para usar a pasta T3 home.",
@@ -23978,6 +23980,12 @@
   "39e168c4c0b8e593": ["Fechar o bot (", ["shortcut"], ")"],
   "03bc8a7318d5c286": "Gerenciar ambientes",
   "8e0d3ef2d381d5f3": "Pasta do bot",
+  "92d0116ab65daf49": "Abrir bot flutuante",
   "5b5f682b62b57c11": "Restaurar a pasta padrão do bot",
-  "0cbf3fb2f9d45aad": "Bot"
+  "0cbf3fb2f9d45aad": "Bot",
+  "7ff9a4be9317c341": "Expandir conversa",
+  "389f18ef58024376": "Desafixar bot flutuante",
+  "7601c05ae2edca6d": "Fixar bot flutuante",
+  "3a9ec588a975d8c6": "Abrir na janela principal",
+  "b441b8b74dd52b7f": "Recolher para cápsula compacta"
 }

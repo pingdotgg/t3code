@@ -154,6 +154,27 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
+  allowFloatingBot: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_FLOATING_BOT_CHANNEL, name),
+  showFloatingBot: () => ipcRenderer.invoke(IpcChannels.SHOW_FLOATING_BOT_CHANNEL),
+  hideFloatingBot: () => ipcRenderer.invoke(IpcChannels.HIDE_FLOATING_BOT_CHANNEL),
+  setFloatingBotFrame: (frame) =>
+    ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_FRAME_CHANNEL, frame),
+  setFloatingBotIgnoreMouseEvents: (ignore) =>
+    ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL, ignore),
+  moveFloatingBotBy: (deltaX, deltaY) =>
+    ipcRenderer.send(IpcChannels.MOVE_FLOATING_BOT_BY_CHANNEL, { deltaX, deltaY }),
+  setFloatingBotShortcut: (accelerator) =>
+    ipcRenderer.invoke(IpcChannels.SET_FLOATING_BOT_SHORTCUT_CHANNEL, accelerator),
+  onFloatingBotToggle: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(IpcChannels.FLOATING_BOT_TOGGLE_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.FLOATING_BOT_TOGGLE_CHANNEL, handler);
+  },
+  onFloatingBotBlur: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(IpcChannels.FLOATING_BOT_BLUR_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.FLOATING_BOT_BLUR_CHANNEL, handler);
+  },
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);

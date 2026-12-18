@@ -10918,6 +10918,7 @@
   "de15a761c845d969": "Coincidencia anterior",
   "0a64b8e3c2f85eed": "Coincidencia siguiente",
   "a5c773ea160bd33a": "Cerrar búsqueda",
+  "c127faa5c8961600": "Bot flotante",
   "4a4f474fd09e90fd": ["Moviendo a ", ["machine"]],
   "735861fe5a3126ac": ["Continúa en ", ["machine"]],
   "54636ba8f7b5d514": "Este hilo se movió aquí a través de un vínculo limitado",
@@ -23960,6 +23961,7 @@
   "f04c4d1ccf64a7ea": "No se pudo iniciar el bot",
   "ac9a3a5bd81cec7d": "Esta máquina no tiene ningún modelo para ejecutarlo. Configura un proveedor en Ajustes.",
   "8d7f717587d4fea0": "Abrir el bot",
+  "2597cecadb560d01": "Alternar bot flotante",
   "37754749d1cd7e94": "Bot: mostrar u ocultar",
   "e1a3bba97825de41": "El bot no puede usar esta carpeta. Escribe una ruta completa fuera de la carpeta de Sin proyecto.",
   "b183aca91a8e39de": "Carpeta donde trabaja el bot, en cualquier unidad. Déjalo vacío para usar la carpeta de inicio de T3.",
@@ -23969,6 +23971,12 @@
   "39e168c4c0b8e593": ["Cerrar el bot (", ["shortcut"], ")"],
   "03bc8a7318d5c286": "Gestionar entornos",
   "8e0d3ef2d381d5f3": "Carpeta del bot",
+  "92d0116ab65daf49": "Abrir bot flotante",
   "5b5f682b62b57c11": "Restablecer la carpeta predeterminada del bot",
-  "0cbf3fb2f9d45aad": "Bot"
+  "0cbf3fb2f9d45aad": "Bot",
+  "7ff9a4be9317c341": "Expandir conversación",
+  "389f18ef58024376": "Desfijar bot flotante",
+  "7601c05ae2edca6d": "Fijar bot flotante",
+  "3a9ec588a975d8c6": "Abrir en la ventana principal",
+  "b441b8b74dd52b7f": "Contraer a cápsula compacta"
 }

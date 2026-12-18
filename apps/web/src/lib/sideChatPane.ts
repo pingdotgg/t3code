@@ -15,6 +15,7 @@ import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import type { useNavigate } from "@tanstack/react-router";
 
 import { closeBotPane, isBotPaneOpen } from "../botPane";
+import { closeFloatingBot, useFloatingBotStore } from "../floatingBotStore";
 import { getClientSettings } from "../hooks/useSettings";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
 import { isElementOfAnyWindow } from "./ownerWindow";
@@ -63,7 +64,8 @@ export function resolveThreadOpenRoute(
 function hasThreadPanel(panelRef: ScopedThreadRef | null): panelRef is ScopedThreadRef {
   if (panelRef === null) return false;
   const host = rightPanelHostRef(panelRef);
-  return !isThreadPoppedOut(host) && !(isBotPaneOpen() && isBotThreadId(host.threadId));
+  const botOverlayOpen = isBotPaneOpen() || useFloatingBotStore.getState().open;
+  return !isThreadPoppedOut(host) && !(botOverlayOpen && isBotThreadId(host.threadId));
 }
 
 /**
@@ -100,6 +102,7 @@ export function openSideThread(input: {
   } else {
     // Closing here also reveals a thread that is already open behind the bot pane.
     if (isBotPaneOpen()) closeBotPane();
+    if (useFloatingBotStore.getState().open) closeFloatingBot();
     input.navigate(threadRef);
   }
   return target;
@@ -126,6 +129,7 @@ export function openLinkedThreadRead(input: {
     return;
   }
   if (isBotPaneOpen()) closeBotPane();
+  if (useFloatingBotStore.getState().open) closeFloatingBot();
   void input.navigate({
     to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
     params: linkedThreadRouteParams(target),

@@ -15,6 +15,7 @@ import { msg } from "gt-i18n";
 import {
   type DatabaseMigrationProgress,
   type DesktopSnapShotEvent,
+  type FloatingBotNativeGlassKind,
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
 
@@ -31,8 +32,13 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
+  FLOATING_BOT_BLUR_CHANNEL,
+  FLOATING_BOT_TOGGLE_CHANNEL,
   MENU_ACTION_CHANNEL,
+  MOVE_FLOATING_BOT_BY_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
+  SET_FLOATING_BOT_FRAME_CHANNEL,
+  SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
   SYSTEM_RESUME_CHANNEL,
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
@@ -57,6 +63,16 @@ import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
+import {
+  attachFloatingBotNativeGlass,
+  clampFloatingBotPosition,
+  computeFloatingBotPanelBounds,
+  DEFAULT_FLOATING_BOT_ACCELERATOR,
+  FLOATING_BOT_PANEL_HEIGHT,
+  parseFloatingBotGlassFrame,
+  type FloatingBotNativeGlass,
+  type FloatingBotPoint,
+} from "./FloatingBotGlass.ts";
 
 const WINDOWS_TITLEBAR_HEIGHT = 40;
 
@@ -163,6 +179,10 @@ export class DesktopWindow extends Context.Service<
     readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
     /** The open thread pop-out window that was admitted under `name`. */
     readonly threadPopout: (name: string) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
+    readonly allowFloatingBot: (name: string) => Effect.Effect<void>;
+    readonly showFloatingBot: Effect.Effect<FloatingBotNativeGlassKind>;
+    readonly hideFloatingBot: Effect.Effect<void>;
+    readonly setFloatingBotShortcut: (accelerator: string | null) => Effect.Effect<boolean>;
     readonly runMainContentsCommand: (command: MainWindowContentsCommand) => Effect.Effect<void>;
     readonly syncAppearance: Effect.Effect<void>;
   }
@@ -439,8 +459,83 @@ export const make = Effect.gen(function* () {
   // process and state. One IPC call from the app's top frame buys one window with that name.
   const allowedThreadPopoutNames = new Set<string>();
   const threadPopouts = new Map<string, Electron.BrowserWindow>();
+  let allowedFloatingBotName: string | null = null;
+  let floatingBotWindow: Electron.BrowserWindow | null = null;
+  let floatingBotGlass: FloatingBotNativeGlass | null = null;
+  let floatingBotGlassReady: Promise<FloatingBotNativeGlass> | null = null;
+  const floatingBotOffsetByDisplay = new Map<number, FloatingBotPoint>();
+  let registeredFloatingBotAccelerator: string | null = null;
+  let floatingBotShortcutConfigured = false;
+  let pendingFloatingBotToggle = false;
   // The theme as of the last sync, for the title bar of a pop-out opened after it.
   let shouldUseDarkColors = false;
+
+  const readElectronGlobalShortcut = (): Electron.GlobalShortcut | null => {
+    try {
+      return Object.prototype.hasOwnProperty.call(Electron, "globalShortcut")
+        ? Electron.globalShortcut
+        : null;
+    } catch {
+      return null;
+    }
+  };
+  const readElectronIpcMain = (): Electron.IpcMain | null => {
+    try {
+      return Object.prototype.hasOwnProperty.call(Electron, "ipcMain") ? Electron.ipcMain : null;
+    } catch {
+      return null;
+    }
+  };
+  const readElectronApp = (): Electron.App | null => {
+    try {
+      return Object.prototype.hasOwnProperty.call(Electron, "app") ? Electron.app : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const unregisterFloatingBotShortcut = () => {
+    const globalShortcut = readElectronGlobalShortcut();
+    if (
+      registeredFloatingBotAccelerator !== null &&
+      typeof globalShortcut?.unregister === "function"
+    ) {
+      try {
+        globalShortcut.unregister(registeredFloatingBotAccelerator);
+      } catch {
+        // Ignore teardown races when the app is exiting.
+      }
+      registeredFloatingBotAccelerator = null;
+    }
+  };
+  readElectronApp()?.once?.("will-quit", unregisterFloatingBotShortcut);
+
+  const registerFloatingBotShortcut = (accelerator: string | null): boolean => {
+    unregisterFloatingBotShortcut();
+    const trimmed = accelerator?.trim() ?? "";
+    if (trimmed === "") return true;
+    const globalShortcut = readElectronGlobalShortcut();
+    if (typeof globalShortcut?.register !== "function") return false;
+    try {
+      const registered = globalShortcut.register(trimmed, () => {
+        void runFork(
+          Effect.gen(function* () {
+            const main = yield* electronWindow.main;
+            if (Option.isSome(main) && !main.value.isDestroyed()) {
+              main.value.webContents.send(FLOATING_BOT_TOGGLE_CHANNEL);
+              return;
+            }
+            pendingFloatingBotToggle = true;
+            yield* ensureMain;
+          }),
+        );
+      });
+      if (registered) registeredFloatingBotAccelerator = trimmed;
+      return registered;
+    } catch {
+      return false;
+    }
+  };
 
   const dismissConnectingSplash = Effect.gen(function* () {
     const splash = yield* Ref.getAndSet(splashWindowRef, Option.none());
@@ -473,6 +568,9 @@ export const make = Effect.gen(function* () {
     for (const popout of threadPopouts.values()) {
       popout.webContents.setZoomLevel(webContents.getZoomLevel());
       if (environment.platform === "darwin") syncMacosWindowButtons(popout);
+    }
+    if (floatingBotWindow && !floatingBotWindow.isDestroyed()) {
+      floatingBotWindow.webContents.setZoomLevel(webContents.getZoomLevel());
     }
     // App zoom propagates to guests; restore each preview's own zoom.
     yield* previewManager.reapplyZoom();
@@ -825,6 +923,35 @@ export const make = Effect.gen(function* () {
       return { action: "deny" } as const;
     };
     window.webContents.setWindowOpenHandler((details) => {
+      if (details.url === "about:blank" && details.frameName === allowedFloatingBotName) {
+        allowedFloatingBotName = null;
+        const display = Electron.screen.getDisplayNearestPoint(
+          Electron.screen.getCursorScreenPoint(),
+        );
+        const bounds = computeFloatingBotPanelBounds(
+          display.workArea,
+          floatingBotOffsetByDisplay.get(display.id),
+        );
+        return {
+          action: "allow",
+          overrideBrowserWindowOptions: {
+            ...bounds,
+            show: false,
+            frame: false,
+            transparent: true,
+            hasShadow: false,
+            resizable: false,
+            minimizable: false,
+            maximizable: false,
+            fullscreenable: false,
+            skipTaskbar: true,
+            alwaysOnTop: true,
+            backgroundColor: "#00000000",
+            ...(environment.platform === "darwin" ? { type: "panel" as const } : {}),
+            ...(environment.platform === "win32" ? { backgroundMaterial: "acrylic" as const } : {}),
+          },
+        };
+      }
       if (details.url !== "about:blank" || !allowedThreadPopoutNames.delete(details.frameName)) {
         return openWebLink(details);
       }
@@ -898,12 +1025,68 @@ export const make = Effect.gen(function* () {
         for (const popout of threadPopouts.values()) {
           concealPendingQuitWindow(popout);
         }
+        if (floatingBotWindow && !floatingBotWindow.isDestroyed()) {
+          concealPendingQuitWindow(floatingBotWindow);
+        }
       },
       quit: () => {
         void runPromise(electronApp.quit);
       },
     });
     window.webContents.on("did-create-window", (popout, { frameName }) => {
+      if (frameName.startsWith("t3-floating-bot:")) {
+        if (floatingBotWindow && !floatingBotWindow.isDestroyed() && floatingBotWindow !== popout) {
+          floatingBotWindow.destroy();
+        }
+        floatingBotWindow = popout;
+        floatingBotGlass?.dispose();
+        floatingBotGlass = null;
+        holdBackgroundThrottlingOff(window.webContents, "floating-bot", true);
+        popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
+        if (environment.platform === "darwin") {
+          popout.setVisibleOnAllWorkspaces(true, {
+            visibleOnFullScreen: true,
+            skipTransformProcessType: true,
+          });
+        }
+        popout.setAlwaysOnTop(true, "floating");
+        const glassPromise = attachFloatingBotNativeGlass(popout, environment.platform).then(
+          (glass) => {
+            if (floatingBotWindow === popout && !popout.isDestroyed()) {
+              floatingBotGlass = glass;
+            } else {
+              glass.dispose();
+            }
+            return glass;
+          },
+        );
+        floatingBotGlassReady = glassPromise;
+        popout.on("blur", () => {
+          if (!window.isDestroyed()) {
+            window.webContents.send(FLOATING_BOT_BLUR_CHANNEL);
+          }
+        });
+        popout.webContents.setWindowOpenHandler(openWebLink);
+        popout.webContents.on("before-input-event", quitShortcutHandler);
+        popout.webContents.on("will-navigate", (event, url) => {
+          event.preventDefault();
+          if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
+            void runPromise(electronShell.openExternal(url));
+          }
+        });
+        popout.once("closed", () => {
+          if (floatingBotWindow === popout) {
+            floatingBotWindow = null;
+            floatingBotGlass?.dispose();
+            floatingBotGlass = null;
+            floatingBotGlassReady = null;
+          }
+          if (!window.isDestroyed()) {
+            holdBackgroundThrottlingOff(window.webContents, "floating-bot", false);
+          }
+        });
+        return;
+      }
       threadPopouts.set(frameName, popout);
       // The app runs in this window's page. A covered or minimized page stops its frames,
       // timers and resize observers, which would freeze every pop-out it draws.
@@ -949,7 +1132,59 @@ export const make = Effect.gen(function* () {
     // A pop-out is empty once the page that draws it reloads, crashes or closes.
     const closeThreadPopouts = () => {
       for (const popout of threadPopouts.values()) popout.destroy();
+      if (floatingBotWindow && !floatingBotWindow.isDestroyed()) {
+        floatingBotWindow.destroy();
+      }
     };
+    const onFloatingBotFrame = (event: Electron.IpcMainEvent, raw: unknown) => {
+      if (event.sender.id !== window.webContents.id) return;
+      if (!floatingBotWindow || floatingBotWindow.isDestroyed() || !floatingBotGlass) return;
+      const frame = parseFloatingBotGlassFrame(raw);
+      if (frame === null) return;
+      const contentHeight = floatingBotWindow.getContentSize()[1] ?? FLOATING_BOT_PANEL_HEIGHT;
+      floatingBotGlass.updateFrame(frame, contentHeight);
+    };
+    const onFloatingBotIgnoreMouse = (event: Electron.IpcMainEvent, ignore: unknown) => {
+      if (event.sender.id !== window.webContents.id || typeof ignore !== "boolean") return;
+      if (!floatingBotWindow || floatingBotWindow.isDestroyed()) return;
+      if (ignore) floatingBotWindow.setIgnoreMouseEvents(true, { forward: true });
+      else floatingBotWindow.setIgnoreMouseEvents(false);
+    };
+    const onFloatingBotMoveBy = (event: Electron.IpcMainEvent, raw: unknown) => {
+      if (event.sender.id !== window.webContents.id || typeof raw !== "object" || raw === null) {
+        return;
+      }
+      if (!floatingBotWindow || floatingBotWindow.isDestroyed()) return;
+      const { deltaX, deltaY } = raw as { deltaX?: unknown; deltaY?: unknown };
+      if (
+        typeof deltaX !== "number" ||
+        !Number.isFinite(deltaX) ||
+        typeof deltaY !== "number" ||
+        !Number.isFinite(deltaY)
+      ) {
+        return;
+      }
+      const current = floatingBotWindow.getBounds();
+      const targetCenter = {
+        x: Math.round(current.x + deltaX + current.width / 2),
+        y: Math.round(current.y + deltaY + current.height / 2),
+      };
+      const display = Electron.screen.getDisplayNearestPoint(targetCenter);
+      const clamped = clampFloatingBotPosition(
+        { x: current.x + deltaX, y: current.y + deltaY },
+        { width: current.width, height: current.height },
+        display.workArea,
+      );
+      floatingBotWindow.setPosition(clamped.x, clamped.y, false);
+      floatingBotOffsetByDisplay.set(display.id, {
+        x: clamped.x - display.workArea.x,
+        y: clamped.y - display.workArea.y,
+      });
+    };
+    const ipcMain = readElectronIpcMain();
+    ipcMain?.on?.(SET_FLOATING_BOT_FRAME_CHANNEL, onFloatingBotFrame);
+    ipcMain?.on?.(SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL, onFloatingBotIgnoreMouse);
+    ipcMain?.on?.(MOVE_FLOATING_BOT_BY_CHANNEL, onFloatingBotMoveBy);
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
     const altMenuTap =
@@ -1202,7 +1437,15 @@ export const make = Effect.gen(function* () {
     bindFirstRevealTrigger(revealSubscribers, () => {
       rendererReady = true;
       void runPromise(revealWhenReady);
+      if (pendingFloatingBotToggle && !window.isDestroyed()) {
+        pendingFloatingBotToggle = false;
+        window.webContents.send(FLOATING_BOT_TOGGLE_CHANNEL);
+      }
     });
+    if (!floatingBotShortcutConfigured) {
+      floatingBotShortcutConfigured = true;
+      registerFloatingBotShortcut(DEFAULT_FLOATING_BOT_ACCELERATOR);
+    }
 
     // Desktop IPC only answers the main window, so register it before its renderer can call in.
     yield* electronWindow.setMain(window);
@@ -1226,6 +1469,9 @@ export const make = Effect.gen(function* () {
 
     window.on("closed", () => {
       closeThreadPopouts();
+      ipcMain?.removeListener?.(SET_FLOATING_BOT_FRAME_CHANNEL, onFloatingBotFrame);
+      ipcMain?.removeListener?.(SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL, onFloatingBotIgnoreMouse);
+      ipcMain?.removeListener?.(MOVE_FLOATING_BOT_BY_CHANNEL, onFloatingBotMoveBy);
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
@@ -1460,6 +1706,61 @@ export const make = Effect.gen(function* () {
       const popout = yield* Effect.sync(() => threadPopouts.get(name));
       return Option.filter(Option.fromNullishOr(popout), (open) => !open.isDestroyed());
     }),
+    allowFloatingBot: Effect.fn("desktop.window.allowFloatingBot")(function* (name) {
+      yield* Effect.sync(() => {
+        allowedFloatingBotName = name;
+      });
+    }),
+    showFloatingBot: Effect.gen(function* () {
+      const panel = floatingBotWindow;
+      if (!panel || panel.isDestroyed()) return "none" as FloatingBotNativeGlassKind;
+      const ready = floatingBotGlassReady;
+      const glass = floatingBotGlass ?? (ready ? yield* Effect.promise(() => ready) : null);
+      if (panel.isDestroyed()) return "none" as FloatingBotNativeGlassKind;
+      yield* Effect.sync(() => {
+        const display = Electron.screen.getDisplayNearestPoint(
+          Electron.screen.getCursorScreenPoint(),
+        );
+        const targetBounds = computeFloatingBotPanelBounds(
+          display.workArea,
+          floatingBotOffsetByDisplay.get(display.id),
+        );
+        const current = panel.getBounds();
+        if (
+          current.x !== targetBounds.x ||
+          current.y !== targetBounds.y ||
+          current.width !== targetBounds.width ||
+          current.height !== targetBounds.height
+        ) {
+          panel.setBounds(targetBounds, false);
+        }
+        panel.setIgnoreMouseEvents(false);
+        if (environment.platform === "darwin" && glass !== null && glass.kind !== "none") {
+          panel.showInactive();
+          glass.activateNonActivating();
+        } else {
+          panel.show();
+          panel.focus();
+        }
+      });
+      return glass?.kind ?? "none";
+    }).pipe(Effect.withSpan("desktop.window.showFloatingBot")),
+    hideFloatingBot: Effect.sync(() => {
+      const panel = floatingBotWindow;
+      if (!panel || panel.isDestroyed()) return;
+      if (environment.platform === "darwin") {
+        floatingBotGlass?.orderOut();
+      }
+      panel.hide();
+    }).pipe(Effect.withSpan("desktop.window.hideFloatingBot")),
+    setFloatingBotShortcut: Effect.fn("desktop.window.setFloatingBotShortcut")(
+      function* (accelerator) {
+        return yield* Effect.sync(() => {
+          floatingBotShortcutConfigured = true;
+          return registerFloatingBotShortcut(accelerator);
+        });
+      },
+    ),
     runMainContentsCommand: Effect.fn("desktop.window.runMainContentsCommand")(function* (command) {
       yield* Effect.annotateCurrentSpan({ command });
       // A focused OAuth popup must not receive the app's Reload command.

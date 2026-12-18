@@ -2923,3 +2923,112 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Pre-warmed floating bot NSPanel stays transparent so native macOS Liquid Glass shines through. */
+html[data-floating-bot-window="true"],
+html[data-floating-bot-window="true"] body {
+  background: transparent !important;
+  overflow: hidden;
+}
+
+@layer components {
+  .floating-bot-glass {
+    --floating-bot-rim-top: rgb(255 255 255 / 72%);
+    --floating-bot-rim-bottom: rgb(0 0 0 / 10%);
+    --floating-bot-inner-glow: rgb(255 255 255 / 34%);
+    border-radius: var(--floating-bot-radius, 20px);
+    background:
+      linear-gradient(
+        155deg,
+        var(--floating-bot-inner-glow) 0%,
+        transparent 44%,
+        rgb(255 255 255 / 8%) 100%
+      ),
+      color-mix(in srgb, var(--background) 62%, transparent);
+    -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 1.8))
+      saturate(calc(var(--glass-saturation) * 1.45)) brightness(1.04);
+    backdrop-filter: blur(calc(var(--glass-blur) * 1.8))
+      saturate(calc(var(--glass-saturation) * 1.45)) brightness(1.04);
+    border: 1px solid color-mix(in srgb, var(--contrast-foreground) 12%, rgb(255 255 255 / 55%));
+    box-shadow:
+      inset 0 1px 0.5px 0 var(--floating-bot-rim-top),
+      inset 0 -1px 0.5px 0 var(--floating-bot-rim-bottom),
+      var(--bot-pane-shadow);
+
+    @variant dark {
+      --floating-bot-rim-top: rgb(255 255 255 / 32%);
+      --floating-bot-rim-bottom: rgb(255 255 255 / 8%);
+      --floating-bot-inner-glow: rgb(255 255 255 / 7%);
+      background:
+        linear-gradient(
+          155deg,
+          var(--floating-bot-inner-glow) 0%,
+          transparent 44%,
+          rgb(255 255 255 / 2%) 100%
+        ),
+        color-mix(in srgb, var(--card) 58%, transparent);
+      border-color: rgb(255 255 255 / 18%);
+    }
+
+    /* Native NSGlassEffectView / NSVisualEffectView already renders optical desktop blur & shadow. */
+    &[data-native-glass="liquid"],
+    &[data-native-glass="vibrancy"] {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      background:
+        linear-gradient(
+          155deg,
+          var(--floating-bot-inner-glow) 0%,
+          transparent 46%,
+          rgb(255 255 255 / 4%) 100%
+        ),
+        color-mix(in srgb, var(--background) 24%, transparent);
+      box-shadow:
+        inset 0 1px 0.5px 0 var(--floating-bot-rim-top),
+        inset 0 -1px 0.5px 0 var(--floating-bot-rim-bottom);
+
+      @variant dark {
+        background:
+          linear-gradient(
+            155deg,
+            var(--floating-bot-inner-glow) 0%,
+            transparent 46%,
+            rgb(255 255 255 / 2%) 100%
+          ),
+          color-mix(in srgb, var(--card) 22%, transparent);
+      }
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+      background: var(--background);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+
+    @media (prefers-contrast: more) {
+      background: var(--background);
+      border-color: var(--contrast-foreground);
+    }
+  }
+
+  /* Keep ChatView's canvas transparent inside the Liquid Glass card without altering buttons/popups. */
+  [data-floating-bot-chat-root] > [data-side-chat-pane] > div,
+  [data-floating-bot-chat-root] [data-workspace-area="conversation"] {
+    background-color: transparent !important;
+  }
+
+  [data-floating-bot-chat-root] .messages-timeline-scroll {
+    opacity: var(--floating-bot-timeline-opacity, 1);
+    padding-inline-start: 0.75rem !important;
+    padding-inline-end: 0.75rem !important;
+  }
+
+  [data-floating-bot-chat-root] .chat-composer-lane {
+    padding-inline-start: 0.75rem !important;
+    padding-inline-end: 0.75rem !important;
+  }
+
+  [data-floating-bot-chat-root] [data-slot="composer-shell"] {
+    --chat-composer-glass-surface: color-mix(in srgb, var(--card) 68%, transparent);
+  }
+}
