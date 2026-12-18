@@ -276,7 +276,10 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     providers: {
       codex: { driver: "codex" },
       claude: { driver: "claudeAgent" },
-      antigravity: { driver: "antigravity" },
+      antigravity: {
+        driver: "antigravity",
+        capabilities: { turns: { supportsNativeGoals: true } },
+      },
     },
   });
   const { codex, claude, antigravity } = story.providers;
@@ -308,6 +311,27 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       );
     },
   );
+
+  it.effect("[#59390] keeps /goal first and defers history after switching to Antigravity", () => {
+    const t = Thread.ref("antigravity-goal-handoff");
+    const model = { instanceId: ProviderInstanceId.make("antigravity"), model: "neon" };
+    return story(
+      Story.runningTurn(t, "Review the release plan"),
+      Story.emit(Provider.assistantMessage(t, "Ship the cache fix first.")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.switchProvider(t, model)),
+      Story.when(Thread.send(t, "/goal ship the cache fix")),
+      Story.call(codex.unloadThread, { threadId: t }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t, "/goal ship the cache fix", { provider: antigravity }),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "What changed?")),
+      Story.turnStarts(t, /Ship the cache fix first\.[\s\S]*What changed\?$/, {
+        provider: antigravity,
+      }),
+      Story.emit(Provider.turnCompleted(t)),
+    );
+  });
 
   it.effect(
     "[PR #40670] preserves handoff context on the next turn when the first switched turn fails",
