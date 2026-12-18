@@ -1119,6 +1119,8 @@ describe("DocumentText", () => {
           `<w:styles ${w}>` +
           '<w:style w:type="character" w:styleId="Superscript"><w:name w:val="Superscript"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
           '<w:style w:type="character" w:styleId="Subscript"><w:name w:val="Subscript"/><w:rPr><w:vertAlign w:val="subscript"/></w:rPr></w:style>' +
+          // A style without an ID cannot be referenced, so it raises nothing.
+          '<w:style w:type="character"><w:name w:val="Raised"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
           '<w:style w:type="character" w:styleId="Emphasis"><w:name w:val="Emphasis"/><w:rPr><w:i/></w:rPr></w:style>' +
           "</w:styles>",
         "word/document.xml":
@@ -1128,7 +1130,7 @@ describe("DocumentText", () => {
           `${plain(", 10")}${run("Superscript", "4", '<w:vertAlign w:val="baseline"/>')}` +
           `${plain(" and 10")}${run("Subscript", "5", '<w:vertAlign w:val="superscript"/>')}` +
           // Letters and styles that do not raise stay as written.
-          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}</w:p>` +
+          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}${plain(" and ")}${plain("123")}</w:p>` +
           // Runs in a text box sit inside the drawing run that holds the box.
           '<w:p><w:r><w:drawing><wps:wsp xmlns:wps="urn:wps"><wps:txbx><w:txbxContent>' +
           `<w:p>${plain("CO")}${run("Subscript", "2")}</w:p>` +
@@ -1138,7 +1140,7 @@ describe("DocumentText", () => {
       const path = NodePath.join(config.attachmentsDir, "character-style-scripts.docx");
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
-      expect(extracted).toBe("H₂O and x², 104 and 10⁵ and th 6\nCO₂");
+      expect(extracted).toBe("H₂O and x², 104 and 10⁵ and th 6 and 123\nCO₂");
     }).pipe(Effect.provide(layer)),
   );
 

@@ -2005,21 +2005,27 @@ function wordVanish(attrs: XmlNode["attrs"] | undefined): boolean | undefined {
 
 /** A character style can raise or lower a run, as LibreOffice's Superscript and Subscript do. */
 function applyWordStyleScripts(root: XmlNode, styles: XmlNode) {
-  const scripts = new Map<string | undefined, "superscript" | "subscript">();
+  const scripts = new Map<string, "superscript" | "subscript">();
   for (const style of all(styles, "style")) {
+    const id = style.attrs.styleId;
     const script = childNamed(childNamed(style, "rPr"), "vertAlign")?.attrs.val;
-    if (style.attrs.type === "character" && (script === "superscript" || script === "subscript"))
-      scripts.set(style.attrs.styleId, script);
+    if (
+      id &&
+      style.attrs.type === "character" &&
+      (script === "superscript" || script === "subscript")
+    )
+      scripts.set(id, script);
   }
   if (scripts.size) applyWordRunStyleScripts(root, scripts);
 }
 
 function applyWordRunStyleScripts(
   node: XmlNode,
-  scripts: ReadonlyMap<string | undefined, "superscript" | "subscript">,
+  scripts: ReadonlyMap<string, "superscript" | "subscript">,
 ) {
   const properties = node.name === "r" ? childNamed(node, "rPr") : undefined;
-  const style = scripts.get(childNamed(properties, "rStyle")?.attrs.val);
+  const styleId = childNamed(properties, "rStyle")?.attrs.val;
+  const style = styleId ? scripts.get(styleId) : undefined;
   // A run with its own vertAlign was already read, and that value wins.
   const script = style && !childNamed(properties, "vertAlign") ? style : undefined;
   for (const child of children(node)) {
