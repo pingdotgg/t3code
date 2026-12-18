@@ -1,6 +1,6 @@
 # Desktop control (beta)
 
-Let your agents use your Mac like a person at the keyboard. They look at the screen, then click, type, scroll, drag, press shortcuts and open apps, using their own cursor. They can also draw on your screen, such as arrows, circles, highlights and labels, to show you where things are. They don't ask before each action.
+Let your agents use your Mac like a person at the keyboard. They look at the screen, then click, type, scroll, drag along any path, hold keys, press shortcuts (including macOS ones such as Spotlight and Mission Control, with the keys you've set) and open apps, using their own cursor. They can also draw on your screen, such as arrows, lines, circles, highlights, panels and labels in any size, to show you where things are or write an answer where you're looking. They don't ask before each action, though they can point at a spot and pause first so you can stop them.
 
 ## Turn it on
 

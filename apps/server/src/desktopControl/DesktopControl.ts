@@ -42,7 +42,13 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { type DesktopCommand, type Ink, parseCommands, type Point } from "./Commands.ts";
+import {
+  type DesktopCommand,
+  type Ink,
+  type MouseButton,
+  parseCommands,
+  type Point,
+} from "./Commands.ts";
 
 /** Claude downscales images past this long edge, so larger frames only cost bytes. */
 const MAX_IMAGE_EDGE = 1568;
@@ -58,6 +64,15 @@ const HelperMark = Schema.Struct({
   text: Schema.optional(Schema.String),
   color: Schema.optional(Schema.String),
   background: Schema.optional(Schema.String),
+  name: Schema.optional(Schema.String),
+  start: Schema.optional(Schema.Number),
+  end: Schema.optional(Schema.Number),
+  stroke: Schema.optional(Schema.Number),
+  size: Schema.optional(Schema.Number),
+  font: Schema.optional(Schema.String),
+  bold: Schema.optional(Schema.Boolean),
+  wrap: Schema.optional(Schema.Number),
+  corner: Schema.optional(Schema.Number),
 });
 const StopReason = Schema.Literals(["escape", "button", "shortcut"]);
 export type StopReason = typeof StopReason.Type;
@@ -106,14 +121,20 @@ export type HelperActOutput = typeof HelperActOutput.Type;
 
 /** One step as the helper runs it: everything in global display points. */
 export type HelperStep =
-  | Exclude<DesktopCommand, { readonly kind: "ink" | "scroll" | "click" | "move" }>
+  | Exclude<DesktopCommand, { readonly kind: "ink" | "scroll" | "click" | "move" | "confirm" }>
   | {
       readonly kind: "click";
       readonly at: Point;
-      readonly button: "left" | "right";
+      readonly button: MouseButton;
       readonly count: 1 | 2;
     }
-  | { readonly kind: "move"; readonly at: Point }
+  | { readonly kind: "move"; readonly at: Point; readonly ms?: number }
+  | {
+      readonly kind: "confirm";
+      readonly seconds: number;
+      readonly at: Point;
+      readonly label: string;
+    }
   | {
       readonly kind: "scroll";
       readonly at: Point | undefined;
@@ -130,6 +151,15 @@ export type HelperStep =
       readonly text?: string;
       readonly color?: string;
       readonly background?: string;
+      readonly name?: string;
+      readonly start?: number;
+      readonly end?: number;
+      readonly stroke?: number;
+      readonly size?: number;
+      readonly font?: string;
+      readonly bold?: boolean;
+      readonly wrap?: number;
+      readonly corner?: number;
     };
 
 export interface CaptureOptions {
@@ -348,11 +378,16 @@ const imageSize = (display: { readonly width: number; readonly height: number })
 
 const DETAILS: Readonly<Record<string, string>> = {
   "no-such-app": "No app by that name. Use the name shown in the Dock or the Applications folder.",
-  "no-such-mark": "No mark with that id is on screen.",
+  "no-such-mark": "No mark with that id or name is on screen.",
+  "hotkey-off":
+    "That system shortcut is turned off or has no keys. The user can set it in System Settings > Keyboard > Keyboard Shortcuts; press its keys directly instead.",
 };
 
 const usesInput = (command: DesktopCommand) =>
-  command.kind !== "ink" && command.kind !== "clear" && command.kind !== "pill";
+  command.kind !== "ink" &&
+  command.kind !== "clear" &&
+  command.kind !== "pill" &&
+  command.kind !== "confirm";
 
 const describedOf = (command: DesktopCommand) =>
   (command.kind === "click" || command.kind === "move") && "description" in command.at
@@ -600,6 +635,16 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           ...(mark.text === undefined ? {} : { text: mark.text }),
           ...(mark.color === undefined ? {} : { color: mark.color }),
           ...(mark.background === undefined ? {} : { background: mark.background }),
+          ...(mark.name === undefined ? {} : { name: mark.name }),
+          ...(mark.start === undefined ? {} : { start: mark.start }),
+          ...(mark.end === undefined ? {} : { end: mark.end }),
+          ...(mark.font === undefined ? {} : { font: mark.font }),
+          ...(mark.bold === undefined ? {} : { bold: mark.bold }),
+          ...Object.fromEntries(
+            (["stroke", "size", "wrap", "corner"] as const).flatMap((key) =>
+              mark[key] === undefined ? [] : [[key, Math.round(mark[key] * scale)]],
+            ),
+          ),
         },
       ];
     });
@@ -756,6 +801,59 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       y: Math.floor((p.y - display.y) * size.scale),
     });
     const toPoints = (pixels: number) => pixels / size.scale;
+    const inkStep = (ink: Ink): HelperStep => {
+      const sized = (value: number | undefined) =>
+        value === undefined ? undefined : toPoints(value);
+      const options = Object.fromEntries(
+        Object.entries({
+          color: ink.color,
+          background: ink.background,
+          name: ink.name,
+          font: ink.font,
+          bold: ink.bold,
+          stroke: sized(ink.stroke),
+          size: sized(ink.size),
+          wrap: sized(ink.wrap),
+          corner: sized(ink.corner),
+        }).filter(([, value]) => value !== undefined),
+      );
+      const step = { kind: "ink" as const, shape: ink.shape, ...options };
+      switch (ink.shape) {
+        case "point":
+          return {
+            ...step,
+            points: [toGlobal(ink.at)],
+            ...(ink.text === undefined ? {} : { text: ink.text }),
+          };
+        case "text":
+        case "label":
+          return { ...step, points: [toGlobal(ink.at)], text: ink.text };
+        case "circle":
+          return { ...step, points: [toGlobal(ink.at)], radius: toPoints(ink.radius) };
+        case "arc":
+          return {
+            ...step,
+            points: [toGlobal(ink.at)],
+            radius: toPoints(ink.radius),
+            start: ink.start,
+            end: ink.end,
+          };
+        case "arrow":
+        case "line":
+          return { ...step, points: [toGlobal(ink.from), toGlobal(ink.to)] };
+        case "polyline":
+          return { ...step, points: ink.points.map(toGlobal) };
+        case "highlight":
+        case "rect":
+        case "platter":
+          return {
+            ...step,
+            points: [toGlobal(ink.at)],
+            width: toPoints(ink.width),
+            height: toPoints(ink.height),
+          };
+      }
+    };
     const stepOf = (command: DesktopCommand, found: Point | undefined): HelperStep => {
       switch (command.kind) {
         case "click":
@@ -775,56 +873,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
             dy: vertical ? sign * command.amount : 0,
           };
         }
-        case "ink": {
-          const ink = command.ink;
-          const paint = {
-            ...(ink.color === undefined ? {} : { color: ink.color }),
-            ...(ink.background === undefined ? {} : { background: ink.background }),
-          };
-          switch (ink.shape) {
-            case "point":
-              return {
-                kind: "ink",
-                shape: "point",
-                points: [toGlobal(ink.at)],
-                ...(ink.text === undefined ? {} : { text: ink.text }),
-                ...paint,
-              };
-            case "text":
-              return {
-                kind: "ink",
-                shape: "text",
-                points: [toGlobal(ink.at)],
-                text: ink.text,
-                ...paint,
-              };
-            case "circle":
-              return {
-                kind: "ink",
-                shape: "circle",
-                points: [toGlobal(ink.at)],
-                radius: toPoints(ink.radius),
-                ...paint,
-              };
-            case "arrow":
-              return {
-                kind: "ink",
-                shape: "arrow",
-                points: [toGlobal(ink.from), toGlobal(ink.to)],
-                ...paint,
-              };
-            case "highlight":
-              return {
-                kind: "ink",
-                shape: "highlight",
-                points: [toGlobal(ink.at)],
-                width: toPoints(ink.width),
-                height: toPoints(ink.height),
-                ...paint,
-              };
-          }
-        }
-        // falls through: every ink shape returns above
+        case "confirm":
+          return { ...command, at: toGlobal(command.at) };
+        case "ink":
+          return inkStep(command.ink);
         default:
           return command;
       }

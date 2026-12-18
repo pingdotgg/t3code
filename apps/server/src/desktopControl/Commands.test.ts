@@ -144,6 +144,132 @@ describe("parseCommands", () => {
     }
   });
 
+  it("parses the drawing and input commands Skydive gives its agent", () => {
+    const result = parseCommands(
+      [
+        "middle-click 5 6",
+        "move 10 20 400",
+        "hold mouse",
+        "hold cmd+shift",
+        "hold ctrl+a",
+        "release",
+        "hotkey spotlight",
+        "hotkey Mission-Control",
+        'confirm 1.5 100 200 "Send"',
+        "confirm 2 100 200",
+        "sleep 250",
+        "line 1 2 3 4 red width 6",
+        "polyline 10 10 50 40 90 10 teal id path",
+        "arc 100 100 40 0 180",
+        "rect 10 20 300 40 width 2",
+        "platter 10 20 300 120 tint #101116 radius 20 id card",
+        'label 30 40 "Lunch is\\nat noon" white size 28 font "Avenir Next" bold wrap 260 id answer',
+        'label 30 40 "Hi" on yellow',
+        "clear answer",
+        "clear all",
+      ].join("\n"),
+      bounds,
+    );
+    expect(result.ok && result.lines.map((line) => line.command)).toEqual([
+      { kind: "click", at: { x: 5, y: 6 }, button: "middle", count: 1 },
+      { kind: "move", at: { x: 10, y: 20 }, ms: 400 },
+      { kind: "hold", button: "left", flags: 0 },
+      { kind: "hold", flags: 0x100000 | 0x20000 },
+      { kind: "hold", keyCode: 0, flags: 0x40000 },
+      { kind: "release" },
+      { kind: "hotkey", name: "spotlight", id: 64 },
+      { kind: "hotkey", name: "mission_control", id: 32 },
+      { kind: "confirm", seconds: 1.5, at: { x: 100, y: 200 }, label: "Send" },
+      { kind: "confirm", seconds: 2, at: { x: 100, y: 200 }, label: "Continue" },
+      { kind: "wait", seconds: 0.25 },
+      {
+        kind: "ink",
+        ink: {
+          shape: "line",
+          from: { x: 1, y: 2 },
+          to: { x: 3, y: 4 },
+          color: "#ff3b30",
+          stroke: 6,
+        },
+      },
+      {
+        kind: "ink",
+        ink: {
+          shape: "polyline",
+          points: [
+            { x: 10, y: 10 },
+            { x: 50, y: 40 },
+            { x: 90, y: 10 },
+          ],
+          color: "#30b0c7",
+          name: "path",
+        },
+      },
+      {
+        kind: "ink",
+        ink: { shape: "arc", at: { x: 100, y: 100 }, radius: 40, start: 0, end: 180 },
+      },
+      {
+        kind: "ink",
+        ink: { shape: "rect", at: { x: 10, y: 20 }, width: 300, height: 40, stroke: 2 },
+      },
+      {
+        kind: "ink",
+        ink: {
+          shape: "platter",
+          at: { x: 10, y: 20 },
+          width: 300,
+          height: 120,
+          background: "#101116",
+          corner: 20,
+          name: "card",
+        },
+      },
+      {
+        kind: "ink",
+        ink: {
+          shape: "label",
+          at: { x: 30, y: 40 },
+          text: "Lunch is\nat noon",
+          color: "#ffffff",
+          size: 28,
+          font: "Avenir Next",
+          bold: true,
+          wrap: 260,
+          name: "answer",
+        },
+      },
+      {
+        kind: "ink",
+        ink: { shape: "label", at: { x: 30, y: 40 }, text: "Hi", background: "#ffcc00" },
+      },
+      { kind: "clear", id: undefined, name: "answer" },
+      { kind: "clear", id: undefined },
+    ]);
+    for (const bad of [
+      "hold",
+      "hold banana",
+      "release now",
+      "hotkey open_everything",
+      "confirm 0 1 1",
+      'confirm 1 1 1 ""',
+      "sleep -5",
+      "move 1 1 -3",
+      "press cmd",
+      "polyline 1 1",
+      "polyline 1 1 2",
+      "arc 1 1 5 90 90",
+      "line 1 1 2 2 tint red",
+      "platter 1 1 5 5 on red",
+      'label 1 1 "a" size 0',
+      'label 1 1 "a" font',
+      "circle 1 1 5 id 9lives",
+      "clear #x",
+    ]) {
+      expect(parseCommands(bad, bounds).ok, bad).toBe(false);
+    }
+  });
+
   it("rejects the whole batch at the first bad line, by its line number", () => {
     expect(parseCommands("click 1 1\n\nclick 1000 5\nclick 2 2", bounds)).toEqual({
       ok: false,
@@ -162,7 +288,6 @@ describe("parseCommands", () => {
       "point 10 20 Save",
       "text 5 6",
       "circle 1 1 0",
-      "clear all",
       'open ""',
       "launch Safari",
       "",

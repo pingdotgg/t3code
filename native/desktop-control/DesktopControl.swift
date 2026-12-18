@@ -364,18 +364,101 @@ struct Mark {
   /// "#rrggbb" as asked for; nil is the default.
   let color: String?
   let background: String?
+  /// The agent's name for it; a new mark with the same name replaces it.
+  let name: String?
+  /// An arc's ends, in degrees clockwise from 3 o'clock.
+  let start: Double?
+  let end: Double?
+  let stroke: Double?
+  let fontSize: Double?
+  let font: String?
+  let bold: Bool
+  let wrap: Double?
+  let corner: Double?
+  /// It draws in over this long from when it was added, as if by hand.
+  let born: CFTimeInterval
+  let duration: CFTimeInterval
+
+  init(id: Int, step: [String: Any], points: [CGPoint]) {
+    self.id = id
+    self.points = points
+    shape = step["shape"] as? String ?? ""
+    radius = step["radius"] as? Double ?? 0
+    size = CGSize(width: step["width"] as? Double ?? 0, height: step["height"] as? Double ?? 0)
+    text = step["text"] as? String
+    color = step["color"] as? String
+    background = step["background"] as? String
+    name = step["name"] as? String
+    start = step["start"] as? Double
+    end = step["end"] as? Double
+    stroke = step["stroke"] as? Double
+    fontSize = step["size"] as? Double
+    font = step["font"] as? String
+    bold = step["bold"] as? Bool ?? false
+    wrap = step["wrap"] as? Double
+    corner = step["corner"] as? Double
+    born = CACurrentMediaTime()
+    duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Mark.drawTime(
+      shape: shape, points: points, radius: radius, size: size, text: text, start: start, end: end)
+  }
+
+  /// About as long as a quick hand takes: strokes at 1400 points a second, words at 70 letters.
+  private static func drawTime(
+    shape: String, points: [CGPoint], radius: Double, size: CGSize, text: String?, start: Double?, end: Double?
+  ) -> CFTimeInterval {
+    let length: Double =
+      switch shape {
+      case "line", "arrow", "polyline": pathLength(points)
+      case "circle": 2 * .pi * radius
+      case "arc": abs((end ?? 0) - (start ?? 0)) / 180 * .pi * radius
+      case "rect", "highlight": 2 * (size.width + size.height)
+      default: 0
+      }
+    if length > 0 { return min(0.7, max(0.18, length / 1400)) }
+    if let text, !text.isEmpty { return min(1.2, max(0.15, Double(text.count) / 70)) }
+    return 0.18
+  }
+
+  func progress(at now: CFTimeInterval) -> Double {
+    duration <= 0 ? 1 : min(1, max(0, (now - born) / duration))
+  }
 
   var json: [String: Any] {
     var out: [String: Any] = [
       "id": id, "shape": shape, "points": points.map { ["x": $0.x, "y": $0.y] },
     ]
-    if shape == "circle" { out["radius"] = radius }
-    if shape == "highlight" { out["width"] = size.width; out["height"] = size.height }
-    if let text { out["text"] = text }
-    if let color { out["color"] = color }
-    if let background { out["background"] = background }
+    if shape == "circle" || shape == "arc" { out["radius"] = radius }
+    if ["highlight", "rect", "platter"].contains(shape) { out["width"] = size.width; out["height"] = size.height }
+    let optional: [String: Any?] = [
+      "text": text, "color": color, "background": background, "name": name, "start": start, "end": end,
+      "stroke": stroke, "size": fontSize, "font": font, "bold": bold ? true : nil, "wrap": wrap, "corner": corner,
+    ]
+    for (key, value) in optional { if let value { out[key] = value } }
     return out
   }
+}
+
+func pathLength(_ points: [CGPoint]) -> Double {
+  zip(points, points.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }
+}
+
+/// The first `t` of a path's length.
+func partialPath(_ points: [CGPoint], _ t: Double) -> [CGPoint] {
+  guard t < 1, points.count > 1 else { return points }
+  var left = pathLength(points) * t
+  var out = [points[0]]
+  for (a, b) in zip(points, points.dropFirst()) {
+    let step = hypot(b.x - a.x, b.y - a.y)
+    if left >= step {
+      out.append(b)
+      left -= step
+      continue
+    }
+    let f = step == 0 ? 0 : left / step
+    out.append(CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f))
+    break
+  }
+  return out
 }
 
 // TruHub's mark blue, #4d8eff.
@@ -413,44 +496,91 @@ final class InkView: NSView {
   override var isFlipped: Bool { true }
 
   override func draw(_ dirtyRect: NSRect) {
-    for mark in marks { draw(mark) }
+    let now = CACurrentMediaTime()
+    for mark in marks { draw(mark, mark.progress(at: now)) }
   }
 
   private func local(_ p: CGPoint) -> NSPoint { NSPoint(x: p.x - origin.x, y: p.y - origin.y) }
 
-  private func draw(_ mark: Mark) {
+  private func stroke(_ points: [CGPoint], width: CGFloat, closed: Bool = false) {
+    guard let first = points.first else { return }
+    let path = NSBezierPath()
+    path.move(to: local(first))
+    for p in points.dropFirst() { path.line(to: local(p)) }
+    if closed { path.close() }
+    path.lineWidth = width
+    path.lineCapStyle = .round
+    path.lineJoinStyle = .round
+    path.stroke()
+  }
+
+  private func draw(_ mark: Mark, _ t: Double) {
     let ink = color(hex: mark.color) ?? inkColor
     ink.setStroke()
     ink.setFill()
+    let width = CGFloat(mark.stroke ?? 4)
     switch mark.shape {
-    case "circle":
+    case "circle", "arc":
       let c = local(mark.points[0])
-      let path = NSBezierPath(
-        ovalIn: NSRect(x: c.x - mark.radius, y: c.y - mark.radius, width: mark.radius * 2, height: mark.radius * 2))
-      path.lineWidth = 4
+      let from = (mark.start ?? -90) * .pi / 180
+      let to = (mark.end ?? 270) * .pi / 180
+      let path = NSBezierPath()
+      let steps = max(8, Int(abs(to - from) * mark.radius / 4))
+      for i in 0...steps {
+        let a = from + (to - from) * t * Double(i) / Double(steps)
+        let p = NSPoint(x: c.x + mark.radius * cos(a), y: c.y + mark.radius * sin(a))
+        if i == 0 { path.move(to: p) } else { path.line(to: p) }
+      }
+      path.lineWidth = width
+      path.lineCapStyle = .round
       path.stroke()
+    case "line", "polyline":
+      stroke(partialPath(mark.points, t), width: width)
     case "arrow":
+      stroke(partialPath(mark.points, t), width: width)
+      guard t >= 1 else { break }
       let a = local(mark.points[0])
       let b = local(mark.points[1])
       let path = NSBezierPath()
-      path.move(to: a)
-      path.line(to: b)
       let angle = atan2(b.y - a.y, b.x - a.x)
+      let head = 18 * max(1, width / 4)
       for side in [2.6, -2.6] {
         path.move(to: b)
-        path.line(to: NSPoint(x: b.x + 18 * cos(angle + side), y: b.y + 18 * sin(angle + side)))
+        path.line(to: NSPoint(x: b.x + head * cos(angle + side), y: b.y + head * sin(angle + side)))
       }
-      path.lineWidth = 4
+      path.lineWidth = width
       path.lineCapStyle = .round
       path.stroke()
-    case "highlight":
-      let o = local(mark.points[0])
-      let rect = NSRect(origin: o, size: mark.size)
-      ink.withAlphaComponent(0.18).setFill()
-      NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
-      let border = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
-      border.lineWidth = 3
-      border.stroke()
+    case "rect", "highlight":
+      let o = mark.points[0]
+      let corners = [
+        o, CGPoint(x: o.x + mark.size.width, y: o.y), CGPoint(x: o.x + mark.size.width, y: o.y + mark.size.height),
+        CGPoint(x: o.x, y: o.y + mark.size.height), o,
+      ]
+      if mark.shape == "highlight" {
+        ink.withAlphaComponent(0.18 * t).setFill()
+        NSBezierPath(roundedRect: NSRect(origin: local(o), size: mark.size), xRadius: 6, yRadius: 6).fill()
+        ink.setStroke()
+      }
+      if t >= 1 && mark.shape == "highlight" {
+        let border = NSBezierPath(roundedRect: NSRect(origin: local(o), size: mark.size), xRadius: 6, yRadius: 6)
+        border.lineWidth = CGFloat(mark.stroke ?? 3)
+        border.stroke()
+      } else {
+        stroke(partialPath(corners, t), width: CGFloat(mark.stroke ?? (mark.shape == "highlight" ? 3 : 4)))
+      }
+    case "platter":
+      let rect = NSRect(origin: local(mark.points[0]), size: mark.size)
+      let r = CGFloat(mark.corner ?? 14)
+      let shape = NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r)
+      (color(hex: mark.background) ?? srgb(0x101116, 0.88)).withAlphaComponent(
+        (color(hex: mark.background) == nil ? 0.88 : 1) * t
+      ).setFill()
+      shape.fill()
+      srgb(0xFFFFFF, 0.14 * t).setStroke()
+      let rim = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: r, yRadius: r)
+      rim.lineWidth = 1
+      rim.stroke()
     case "point":
       let c = local(mark.points[0])
       NSBezierPath(ovalIn: NSRect(x: c.x - 6, y: c.y - 6, width: 12, height: 12)).fill()
@@ -459,10 +589,10 @@ final class InkView: NSView {
       ring.stroke()
       if let text = mark.text {
         let box = color(hex: mark.background) ?? ink
-        label(text, at: NSPoint(x: c.x + 18, y: c.y - 14), box: box, words: contrasting(box))
+        label(typed(text, t), at: NSPoint(x: c.x + 18, y: c.y - 14), box: box, words: contrasting(box))
       }
     case "text":
-      guard let text = mark.text else { break }
+      guard let text = mark.text.map({ typed($0, t) }), !text.isEmpty else { break }
       let box = color(hex: mark.background)
       let words = color(hex: mark.color)
       switch (words, box) {
@@ -470,9 +600,48 @@ final class InkView: NSView {
       case (let words?, nil): label(text, at: local(mark.points[0]), box: nil, words: words)
       case (_, let box?): label(text, at: local(mark.points[0]), box: box, words: words ?? contrasting(box))
       }
+    case "label":
+      guard let text = mark.text.map({ typed($0, t) }), !text.isEmpty else { break }
+      richLabel(text, mark: mark, at: local(mark.points[0]))
     default:
       break
     }
+  }
+
+  private func typed(_ text: String, _ t: Double) -> String {
+    t >= 1 ? text : String(text.prefix(Int((Double(text.count) * t).rounded(.up))))
+  }
+
+  /// Words in any size and font: white with a soft shadow unless coloured, in a box with "on".
+  private func richLabel(_ text: String, mark: Mark, at topLeft: NSPoint) {
+    let size = CGFloat(mark.fontSize ?? 15)
+    var font = mark.font.flatMap { NSFont(name: $0, size: size) } ?? NSFont.systemFont(ofSize: size, weight: mark.bold ? .bold : .medium)
+    if mark.bold && mark.font != nil { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
+    let box = color(hex: mark.background)
+    let words = color(hex: mark.color) ?? (box.map(contrasting) ?? .white)
+    var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: words]
+    if box == nil {
+      let shadow = NSShadow()
+      shadow.shadowColor = contrasting(words).withAlphaComponent(0.75)
+      shadow.shadowBlurRadius = 3
+      shadow.shadowOffset = .zero
+      attributes[.shadow] = shadow
+    }
+    let string = NSAttributedString(string: text, attributes: attributes)
+    let limit = mark.wrap.map { CGFloat($0) } ?? 10_000
+    let bounds = string.boundingRect(
+      with: NSSize(width: limit, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading])
+    let pad: (x: CGFloat, y: CGFloat) = box == nil ? (0, 0) : (size * 0.55, size * 0.3)
+    if let box {
+      box.setFill()
+      NSBezierPath(
+        roundedRect: NSRect(x: topLeft.x, y: topLeft.y, width: ceil(bounds.width) + pad.x * 2, height: ceil(bounds.height) + pad.y * 2),
+        xRadius: min(10, size * 0.45), yRadius: min(10, size * 0.45)
+      ).fill()
+    }
+    string.draw(
+      with: NSRect(x: topLeft.x + pad.x, y: topLeft.y + pad.y, width: limit, height: ceil(bounds.height) + 2),
+      options: [.usesLineFragmentOrigin, .usesFontLeading])
   }
 }
 
@@ -870,24 +1039,40 @@ final class Overlay {
     if let cursorTip, cursorShown { placeCursor(at: cursorTip) }
   }
 
-  func add(
-    shape: String, points: [CGPoint], radius: Double, size: CGSize, text: String?, color: String?,
-    background: String?
-  ) -> Int {
-    let mark = Mark(
-      id: nextId, shape: shape, points: points, radius: radius, size: size, text: text, color: color,
-      background: background)
+  func add(_ step: [String: Any], points: [CGPoint]) -> Int {
+    let mark = Mark(id: nextId, step: step, points: points)
     nextId += 1
-    marks.append(mark)
+    if let name = mark.name, let index = marks.firstIndex(where: { $0.name == name }) {
+      marks[index] = mark
+    } else {
+      marks.append(mark)
+    }
     redrawInk()
+    animate()
     return mark.id
   }
 
-  func clear(id: Int?) -> Bool {
+  func clear(id: Int?, name: String? = nil) -> Bool {
     let before = marks.count
-    marks.removeAll { id == nil || $0.id == id }
+    marks.removeAll { (id == nil && name == nil) || $0.id == id || (name != nil && $0.name == name) }
     redrawInk()
-    return id == nil || marks.count < before
+    return (id == nil && name == nil) || marks.count < before
+  }
+
+  private var drawing: Timer?
+
+  /// Redraws while a new mark draws in, then stops.
+  private func animate() {
+    guard drawing == nil else { return }
+    drawing = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+      guard let self else { return }
+      let now = CACurrentMediaTime()
+      for entry in inkPanels { entry.view.needsDisplay = true }
+      if marks.allSatisfy({ $0.progress(at: now) >= 1 }) {
+        drawing?.invalidate()
+        drawing = nil
+      }
+    }
   }
 
   private func redrawInk() {
@@ -1003,7 +1188,7 @@ let menuBar = MenuBar()
 /// Two to four words for the pill.
 func status(for step: [String: Any]) -> String {
   switch step["kind"] as? String ?? "" {
-  case "click": "Clicking"
+  case "click": step["button"] as? String == "middle" ? "Middle-clicking" : "Clicking"
   case "move": "Moving"
   case "drag": "Dragging"
   case "scroll": "Scrolling"
@@ -1014,6 +1199,10 @@ func status(for step: [String: Any]) -> String {
   case "ink": "Drawing"
   case "clear": "Clearing ink"
   case "pill": "Moving the pill"
+  case "hold": "Holding \(step["button"] != nil ? "the mouse" : "keys")"
+  case "release": "Letting go"
+  case "hotkey": "Pressing a shortcut"
+  case "confirm": "\((step["label"] as? String ?? "Continue").prefix(24))?"
   default: "Working"
   }
 }
@@ -1058,16 +1247,104 @@ func moveDuration(_ distance: Double) -> Double {
   distance < 1 ? 0 : log1p(distance / 100) * 600 / log(7) / 5200
 }
 
-func glide(to target: CGPoint, caption: String?, dragging button: CGMouseButton? = nil) throws {
+/// What `hold` keeps down until `release` or the end of the batch. Request thread only.
+final class Held {
+  var button: CGMouseButton?
+  var keys: [CGKeyCode] = []
+  var flags: UInt64 = 0
+  var isEmpty: Bool { button == nil && keys.isEmpty && flags == 0 }
+}
+
+let held = Held()
+let modifierKeys: [(flag: UInt64, key: CGKeyCode)] = [
+  (0x100000, 55), (0x20000, 56), (0x40000, 59), (0x80000, 58), (0x800000, 63),
+]
+
+func mouseTypes(_ button: CGMouseButton) -> (down: CGEventType, up: CGEventType, dragged: CGEventType) {
+  switch button {
+  case .left: (.leftMouseDown, .leftMouseUp, .leftMouseDragged)
+  case .right: (.rightMouseDown, .rightMouseUp, .rightMouseDragged)
+  default: (.otherMouseDown, .otherMouseUp, .otherMouseDragged)
+  }
+}
+
+func hold(button: CGMouseButton?, keyCode: CGKeyCode?, flags: UInt64) {
+  if let button {
+    if held.button != nil { return }
+    held.button = button
+    let p = pointerLocation()
+    DispatchQueue.main.async { overlay.cursorView.gripping(true) }
+    let event = CGEvent(mouseEventSource: eventSource, mouseType: mouseTypes(button).down, mouseCursorPosition: p, mouseButton: button)
+    event?.flags = CGEventFlags(rawValue: held.flags)
+    post(event)
+    return
+  }
+  for (flag, key) in modifierKeys where flags & flag != 0 && held.flags & flag == 0 {
+    held.flags |= flag
+    let event = CGEvent(keyboardEventSource: eventSource, virtualKey: key, keyDown: true)
+    event?.flags = CGEventFlags(rawValue: held.flags)
+    postKey(event)
+  }
+  if let keyCode, !held.keys.contains(keyCode) {
+    held.keys.append(keyCode)
+    let event = CGEvent(keyboardEventSource: eventSource, virtualKey: keyCode, keyDown: true)
+    event?.flags = CGEventFlags(rawValue: held.flags)
+    postKey(event)
+  }
+}
+
+func releaseHeld() {
+  for key in held.keys.reversed() {
+    let event = CGEvent(keyboardEventSource: eventSource, virtualKey: key, keyDown: false)
+    event?.flags = CGEventFlags(rawValue: held.flags)
+    postKey(event)
+  }
+  held.keys = []
+  if let button = held.button {
+    held.button = nil
+    let event = CGEvent(
+      mouseEventSource: eventSource, mouseType: mouseTypes(button).up, mouseCursorPosition: pointerLocation(),
+      mouseButton: button)
+    event?.flags = CGEventFlags(rawValue: held.flags)
+    post(event)
+    DispatchQueue.main.async { overlay.cursorView.gripping(false) }
+  }
+  for (flag, key) in modifierKeys.reversed() where held.flags & flag != 0 {
+    held.flags &= ~flag
+    let event = CGEvent(keyboardEventSource: eventSource, virtualKey: key, keyDown: false)
+    event?.flags = CGEventFlags(rawValue: held.flags)
+    postKey(event)
+  }
+}
+
+/// macOS's system shortcuts, as the user has them set; nil when one is off or has no keys.
+let systemShortcut: (Int32) -> (key: CGKeyCode, flags: UInt64)? = {
+  typealias Value = @convention(c) (
+    Int32, UnsafeMutablePointer<UInt16>, UnsafeMutablePointer<UInt16>, UnsafeMutablePointer<UInt32>
+  ) -> Int32
+  typealias Enabled = @convention(c) (Int32) -> Bool
+  let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
+  guard let valueSymbol = dlsym(skyLight, "CGSGetSymbolicHotKeyValue"),
+    let enabledSymbol = dlsym(skyLight, "CGSIsSymbolicHotKeyEnabled")
+  else { return { _ in nil } }
+  let value = unsafeBitCast(valueSymbol, to: Value.self)
+  let enabled = unsafeBitCast(enabledSymbol, to: Enabled.self)
+  return { id in
+    var character: UInt16 = 0
+    var code: UInt16 = 0
+    var modifiers: UInt32 = 0
+    guard enabled(id), value(id, &character, &code, &modifiers) == 0, code != 0xFFFF else { return nil }
+    return (CGKeyCode(code), UInt64(modifiers))
+  }
+}()
+
+func glide(
+  to target: CGPoint, caption: String?, dragging: CGMouseButton? = nil, duration chosen: Double? = nil
+) throws {
+  let button = dragging ?? held.button
   let start = pointerLocation()
-  let duration = moveDuration(hypot(target.x - start.x, target.y - start.y))
-  let type: CGEventType =
-    switch button {
-    case .left: .leftMouseDragged
-    case .right: .rightMouseDragged
-    case .some: .otherMouseDragged
-    case nil: .mouseMoved
-    }
+  let duration = chosen ?? moveDuration(hypot(target.x - start.x, target.y - start.y))
+  let type: CGEventType = button.map { mouseTypes($0).dragged } ?? .mouseMoved
   let begun = Date()
   var done = false
   onMain { overlay.placeCursor(at: start, caption: caption, keepCaption: false) }
@@ -1079,7 +1356,9 @@ func glide(to target: CGPoint, caption: String?, dragging button: CGMouseButton?
     let s = smoothstep(t)
     let p = CGPoint(x: start.x + (target.x - start.x) * s, y: start.y + (target.y - start.y) * s)
     if button == nil { pointer.warp(p) }
-    post(CGEvent(mouseEventSource: eventSource, mouseType: type, mouseCursorPosition: p, mouseButton: button ?? .left))
+    let event = CGEvent(mouseEventSource: eventSource, mouseType: type, mouseCursorPosition: p, mouseButton: button ?? .left)
+    if held.flags != 0 { event?.flags = CGEventFlags(rawValue: held.flags) }
+    post(event)
     DispatchQueue.main.async { overlay.placeCursor(at: p) }
     pointer.renew()
     if !done { Thread.sleep(forTimeInterval: 0.008) }
@@ -1089,8 +1368,7 @@ func glide(to target: CGPoint, caption: String?, dragging button: CGMouseButton?
 
 func click(at p: CGPoint, button: CGMouseButton, count: Int) throws {
   try glide(to: p, caption: nil)
-  let (down, up): (CGEventType, CGEventType) =
-    button == .right ? (.rightMouseDown, .rightMouseUp) : (.leftMouseDown, .leftMouseUp)
+  let (down, up, _) = mouseTypes(button)
   for state in 1...count {
     for type in [down, up] {
       let pressed = type == down
@@ -1099,6 +1377,7 @@ func click(at p: CGPoint, button: CGMouseButton, count: Int) throws {
       }
       let event = CGEvent(mouseEventSource: eventSource, mouseType: type, mouseCursorPosition: p, mouseButton: button)
       event?.setIntegerValueField(.mouseEventClickState, value: Int64(state))
+      if held.flags != 0 { event?.flags = CGEventFlags(rawValue: held.flags) }
       post(event)
       Thread.sleep(forTimeInterval: state < count && !pressed ? 0.07 : 0.01)
     }
@@ -1140,7 +1419,7 @@ func type(_ text: String) throws {
 func press(keyCode: CGKeyCode, flags: UInt64) {
   for down in [true, false] {
     let event = CGEvent(keyboardEventSource: eventSource, virtualKey: keyCode, keyDown: down)
-    event?.flags = CGEventFlags(rawValue: flags)
+    event?.flags = CGEventFlags(rawValue: flags | held.flags)
     postKey(event)
     Thread.sleep(forTimeInterval: 0.01)
   }
@@ -1218,11 +1497,16 @@ func run(step: [String: Any]) throws -> [String: Any] {
   switch kind {
   case "click":
     guard let at = point(step["at"]) else { return ["status": "failed", "detail": "bad-step"] }
-    try click(
-      at: at, button: step["button"] as? String == "right" ? .right : .left, count: step["count"] as? Int ?? 1)
+    let button: CGMouseButton =
+      switch step["button"] as? String {
+      case "right": .right
+      case "middle": .center
+      default: .left
+      }
+    try click(at: at, button: button, count: step["count"] as? Int ?? 1)
   case "move":
     guard let at = point(step["at"]) else { return ["status": "failed", "detail": "bad-step"] }
-    try glide(to: at, caption: step["caption"] as? String)
+    try glide(to: at, caption: step["caption"] as? String, duration: (step["ms"] as? Double).map { $0 / 1000 })
   case "drag":
     guard let from = point(step["from"]), let to = point(step["to"]) else {
       return ["status": "failed", "detail": "bad-step"]
@@ -1240,20 +1524,37 @@ func run(step: [String: Any]) throws -> [String: Any] {
     try pause(step["seconds"] as? Double ?? 0)
   case "ink":
     let points = (step["points"] as? [Any] ?? []).compactMap(point)
-    let id = onMain {
-      overlay.add(
-        shape: step["shape"] as? String ?? "", points: points, radius: step["radius"] as? Double ?? 0,
-        size: CGSize(width: step["width"] as? Double ?? 0, height: step["height"] as? Double ?? 0),
-        text: step["text"] as? String, color: step["color"] as? String,
-        background: step["background"] as? String)
-    }
+    let id = onMain { overlay.add(step, points: points) }
     return done(id)
+  case "hold":
+    let button: CGMouseButton? =
+      switch step["button"] as? String {
+      case "left": .left
+      case "right": .right
+      case "middle": .center
+      default: nil
+      }
+    hold(button: button, keyCode: (step["keyCode"] as? Int).map { CGKeyCode($0) }, flags: UInt64(step["flags"] as? Int ?? 0))
+  case "release":
+    releaseHeld()
+  case "hotkey":
+    guard let shortcut = systemShortcut(Int32(step["id"] as? Int ?? 0)) else {
+      return ["status": "failed", "detail": "hotkey-off"]
+    }
+    press(keyCode: shortcut.key, flags: shortcut.flags)
+  case "confirm":
+    guard let at = point(step["at"]) else { return ["status": "failed", "detail": "bad-step"] }
+    let label = step["label"] as? String ?? "Continue"
+    let id = onMain { overlay.add(["shape": "point", "text": label, "name": "confirm"], points: [at]) }
+    defer { _ = onMain { overlay.clear(id: id) } }
+    try pause(step["seconds"] as? Double ?? 1)
   case "pill":
     let at = point(step["at"])
     onMain { launcher.place(at: at) }
   case "clear":
     let id = step["id"] as? Int
-    if !onMain({ overlay.clear(id: id) }) { return ["status": "failed", "detail": "no-such-mark"] }
+    let name = step["name"] as? String
+    if !onMain({ overlay.clear(id: id, name: name) }) { return ["status": "failed", "detail": "no-such-mark"] }
   default:
     return ["status": "failed", "detail": "bad-step"]
   }
@@ -1263,9 +1564,13 @@ func run(step: [String: Any]) throws -> [String: Any] {
 func act(_ steps: [[String: Any]]) -> [String: Any] {
   // A stop ends the batch it lands in; the server refuses the stopped turn's later requests.
   stopSignal.clear()
-  let usesPointer = steps.contains { ["click", "move", "drag", "scroll"].contains($0["kind"] as? String ?? "") }
+  let usesPointer = steps.contains {
+    ["click", "move", "drag", "scroll", "hold", "release"].contains($0["kind"] as? String ?? "")
+  }
   if usesPointer { pointer.take() }
   defer { if usesPointer { pointer.release() } }
+  // As Skydive does at the end of a reply: nothing stays held past the batch.
+  defer { if !held.isEmpty { releaseHeld() } }
   var results: [[String: Any]] = []
   func stopped() -> [String: Any] { ["results": results, "stopped": stopSignal.current ?? "button"] }
   for step in steps {
