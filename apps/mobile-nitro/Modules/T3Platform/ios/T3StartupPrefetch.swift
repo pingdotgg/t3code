@@ -29,6 +29,7 @@ final class T3PreconnectedWebSocket: @unchecked Sendable {
   private let lock = NSLock()
   private var isOpened = false
   private var isCompleted = false
+  private var isAttached = false
   private var completedError: Error?
   private weak var owner: HybridT3WebSocket?
   private var timeoutWorkItem: DispatchWorkItem?
@@ -46,8 +47,9 @@ final class T3PreconnectedWebSocket: @unchecked Sendable {
     let timeout = DispatchWorkItem { [weak self] in
       guard let self else { return }
       let shouldCancel: Bool = self.lock.withLock {
-        guard self.owner == nil, !self.isCompleted else { return false }
+        guard !self.isAttached, !self.isCompleted else { return false }
         self.isCompleted = true
+        self.timeoutWorkItem = nil
         return true
       }
       if shouldCancel {
@@ -61,11 +63,27 @@ final class T3PreconnectedWebSocket: @unchecked Sendable {
     self.task.resume()
   }
 
+  deinit {
+    let (timeout, shouldCancel): (DispatchWorkItem?, Bool) = lock.withLock {
+      let pendingTimeout = timeoutWorkItem
+      timeoutWorkItem = nil
+      guard !isAttached, !isCompleted else { return (pendingTimeout, false) }
+      isCompleted = true
+      return (pendingTimeout, true)
+    }
+    timeout?.cancel()
+    if shouldCancel {
+      task.cancel(with: .goingAway, reason: nil)
+      session.invalidateAndCancel()
+    }
+  }
+
   func attach(owner: HybridT3WebSocket) -> (opened: Bool, completed: Bool, error: Error?)? {
     return lock.withLock {
-      guard self.owner == nil, !self.isCompleted else { return nil }
+      guard !self.isAttached, !self.isCompleted else { return nil }
       self.timeoutWorkItem?.cancel()
       self.timeoutWorkItem = nil
+      self.isAttached = true
       self.owner = owner
       return (self.isOpened, self.isCompleted, self.completedError)
     }
