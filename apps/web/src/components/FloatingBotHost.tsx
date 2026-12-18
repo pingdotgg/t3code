@@ -975,7 +975,7 @@ function FloatingBotAirFloatShell({
         ) : (
           <>
             <FloatingBotFeed
-              key={threadKey}
+              key={`feed:${threadKey}`}
               threadRef={threadRef}
               open={open}
               desktopPanel={desktopPanel}
@@ -1006,7 +1006,7 @@ function FloatingBotAirFloatShell({
             ) : null}
             <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
             <FloatingBotComposer
-              key={threadKey}
+              key={`composer:${threadKey}`}
               threadRef={threadRef}
               status={status}
               textareaRef={textareaRef}
