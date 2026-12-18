@@ -40,6 +40,7 @@ const harness = Effect.gen(function* () {
     new HttpClientError.HttpClientError({
       reason: new HttpClientError.TransportError({ request, cause: new Error("reset") }),
     });
+  const status = { current: undefined as number | undefined };
   const bodies = {
     current: (
       request: HttpClientRequest.HttpClientRequest,
@@ -49,6 +50,12 @@ const harness = Effect.gen(function* () {
   const client = HttpClient.make((request) =>
     Effect.sync(() => {
       requests.push(request);
+      if (status.current !== undefined) {
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response("denied", { status: status.current }),
+        );
+      }
       const body = bodies.current(request);
       const from = Number(/^bytes=(\d+)-$/.exec(request.headers["range"] ?? "")?.[1] ?? 0);
       const resumed = from > 0;
@@ -82,6 +89,7 @@ const harness = Effect.gen(function* () {
     stale,
     fs,
     requests,
+    status,
     bodies,
     transportFailure,
     store,
@@ -311,17 +319,8 @@ it.effect("describes transport, HTTP status, and filesystem model download failu
       SpeechModelStore.describeSpeechModelDownloadFailure(spawnPermissionDenied),
     ).toBeUndefined();
 
-    const statusClient = HttpClient.make((req) =>
-      Effect.succeed(HttpClientResponse.fromWeb(req, new Response("denied", { status: 503 }))),
-    );
-    const statusStore = yield* SpeechModelStore.SpeechModelStore.pipe(
-      Effect.provide(
-        SpeechModelStore.layer.pipe(
-          Layer.provide(Layer.succeed(HttpClient.HttpClient, statusClient)),
-        ),
-      ),
-    );
-    const statusFailure = yield* Effect.flip(statusStore.download(h.model));
+    h.status.current = 503;
+    const statusFailure = yield* Effect.flip(h.store.download(h.model));
     expect(SpeechModelStore.describeSpeechModelDownloadFailure(statusFailure)).toBe(
       "The model download server answered with HTTP 503.",
     );

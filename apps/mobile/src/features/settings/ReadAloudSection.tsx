@@ -91,7 +91,6 @@ export function ReadAloudSection() {
   const [error, setError] = useState("");
   const [key, setKey] = useState("");
   const keyRequestVersion = useRef(0);
-  const installRequestVersion = useRef(0);
   const state = useSyncExternalStore(
     readAloudController.subscribe,
     readAloudController.getSnapshot,
@@ -100,7 +99,6 @@ export function ReadAloudSection() {
     readAloudController.stop();
     if (patch.provider !== undefined || patch.environmentId !== undefined) {
       keyRequestVersion.current++;
-      installRequestVersion.current++;
       setKey("");
       setError("");
     }
@@ -183,7 +181,6 @@ export function ReadAloudSection() {
   const changeInstall = (action: "download" | "cancel" | "remove", target = selectedTarget) => {
     if (!prepared || !target) return;
     const requestKey = target.key;
-    const version = ++installRequestVersion.current;
     if (action === "download") setInstalling(requestKey);
     setError("");
     void runSpeech(
@@ -195,8 +192,7 @@ export function ReadAloudSection() {
     )
       .then(
         () => {},
-        (cause) => {
-          if (installRequestVersion.current !== version) return;
+        (cause) =>
           setError(
             isSpeechModelBusyError(cause)
               ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
@@ -204,8 +200,7 @@ export function ReadAloudSection() {
                 ? (speechModelDownloadErrorDetail(cause) ??
                   gt`Could not download the model. Check the environment’s connection and disk space.`)
                 : gt`Could not change the model. Try again.`,
-          );
-        },
+          ),
       )
       .finally(() => {
         if (action === "download")

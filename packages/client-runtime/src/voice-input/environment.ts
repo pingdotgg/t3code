@@ -573,8 +573,10 @@ export const isSpeechModelBusyError = (error: unknown) =>
   isEnvironmentRequestInvalidError(error) && error.reason === "speech_busy";
 
 /** A server-supplied reason a model download failed, when safe to show directly. */
-export const speechModelDownloadErrorDetail = (error: unknown) =>
-  isEnvironmentInternalError(error) && error.detail?.trim() ? error.detail.trim() : undefined;
+export const speechModelDownloadErrorDetail = (error: unknown) => {
+  const detail = isEnvironmentInternalError(error) ? error.detail?.trim() : undefined;
+  return detail || undefined;
+};
 
 export const downloadSpeechSynthesisModel = (prepared: PreparedConnection, modelId: string) =>
   request({
