@@ -333,7 +333,10 @@ const make = Effect.gen(function* () {
           current.root === start.root &&
           current.generation <= start.generation
             ? { ...current, generation: start.generation }
-            : initialRefreshState(epoch, start.root, start.generation),
+            : {
+                ...initialRefreshState(epoch, start.root, start.generation),
+                inFlight: current.inFlight,
+              },
         );
         if (now < state.nextAttemptAt) return;
         const relayUrl = yield* readSecret(RELAY_URL_SECRET);
@@ -390,10 +393,14 @@ const make = Effect.gen(function* () {
     issuer: string,
   ) {
     const now = (yield* DateTime.now).epochMilliseconds;
+    const epoch = yield* Ref.get(linkEpoch);
+    // A new link has not been checked yet, whatever the previous link's timers say.
     const start = yield* Ref.modify(refreshState, (current) =>
       current.inFlight ||
-      now < current.nextAttemptAt ||
-      (current.lastSuccessAt !== undefined && now - current.lastSuccessAt <= PROACTIVE_REFRESH_MS)
+      (current.epoch === epoch &&
+        (now < current.nextAttemptAt ||
+          (current.lastSuccessAt !== undefined &&
+            now - current.lastSuccessAt <= PROACTIVE_REFRESH_MS)))
         ? [false, current]
         : [true, { ...current, inFlight: true }],
     );
