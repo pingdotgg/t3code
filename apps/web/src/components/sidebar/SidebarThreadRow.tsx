@@ -1387,11 +1387,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       onTitleChange={onRenameTitleChange}
       onCommit={() => onCommitRename(threadRef, renamingTitle)}
       onCancel={onCancelRename}
-      // Align the leading edge with the title and leave an inset at the trailing edge.
+      // Preserve the title text position and leave the input frame inset at the end.
       // Stretched, so a spacer on the title's line cannot take half the field.
       className={cn(
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, true),
-        variant !== "card" && "-ms-1",
+        variant === "card" ? "-ms-1" : "-ms-2",
       )}
     />
   ) : (
