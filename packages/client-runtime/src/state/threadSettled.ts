@@ -330,6 +330,17 @@ export function snoozePresetId(setting: SnoozePresetSetting): string {
     : `at:${setting.day}:${setting.time}`;
 }
 
+// Date picks the first occurrence of a repeated local time. Once it passes, try the
+// offset after the transition and verify that it applies at the candidate instant.
+function nextSnoozeOccurrence(wake: Date, now: Date): Date {
+  if (wake > now) return wake;
+  const laterOffset = new Date(wake.getTime() + 24 * HOUR_MS).getTimezoneOffset();
+  const shift = laterOffset - wake.getTimezoneOffset();
+  if (shift <= 0) return wake;
+  const later = new Date(wake.getTime() + shift * 60_000);
+  return later.getTimezoneOffset() === laterOffset ? later : wake;
+}
+
 export function resolveSnoozePreset(
   setting: SnoozePresetSetting,
   now: Date,
@@ -349,6 +360,7 @@ export function resolveSnoozePreset(
       Number(setting.time.slice(0, 2)),
       Number(setting.time.slice(3)),
     );
+    wake = nextSnoozeOccurrence(wake, now);
     // A today option whose time has passed is left out until tomorrow.
     if (wake.getTime() <= now.getTime()) return null;
   }
@@ -475,6 +487,7 @@ export function resolveCustomSnooze(input: CustomSnoozeInput, now: Date): string
     wake = new Date(`${input.date}T${input.time}:00`);
     // Reject rolled-over dates and nonexistent local times during DST changes.
     if (localSnoozeDate(wake) !== input.date || localSnoozeTime(wake) !== input.time) return null;
+    wake = nextSnoozeOccurrence(wake, now);
   }
   return Number.isFinite(wake.getTime()) && wake.getTime() > now.getTime()
     ? wake.toISOString()

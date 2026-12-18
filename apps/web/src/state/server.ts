@@ -205,14 +205,48 @@ export const themeServerSettingsAtom = Atom.make(
   (get): ServerSettings => get(themeServerConfigAtom)?.settings ?? DEFAULT_SERVER_SETTINGS,
 ).pipe(Atom.withLabel("web-theme-server-settings"));
 
+function sameProviderMaps(
+  left: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
+  right: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [environmentId, providers] of left) {
+    if (right.get(environmentId) !== providers) return false;
+  }
+  return true;
+}
+
+const environmentProvidersIgnoringCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): ReadonlyArray<ServerProvider> | null => {
+    const providers = get(serverEnvironment.providersValueAtom(environmentId));
+    if (providers === null) return null;
+    return reuseProvidersIgnoringCheckedAt(
+      Option.getOrNull(get.self<ReadonlyArray<ServerProvider> | null>()),
+      providers,
+    );
+  }).pipe(Atom.withLabel(`web-environment-providers-ignoring-checked-at:${environmentId}`)),
+);
+
 export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): ReadonlyArray<ServerProvider> =>
-    reuseProvidersIgnoringCheckedAt(
-      Option.getOrNull(get.self<ReadonlyArray<ServerProvider>>()),
-      get(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
-    ),
+  Atom.make(
+    (get): ReadonlyArray<ServerProvider> =>
+      get(environmentProvidersIgnoringCheckedAtAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
   ).pipe(Atom.withLabel(`web-providers-ignoring-checked-at:${environmentId}`)),
 );
+
+export const providersByEnvironmentIgnoringCheckedAtAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, ReadonlyArray<ServerProvider>>();
+  for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
+    const providers = get(environmentProvidersIgnoringCheckedAtAtom(environmentId));
+    if (providers !== null) {
+      next.set(environmentId, providers);
+    }
+  }
+  const previous = Option.getOrNull(
+    get.self<ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>>(),
+  );
+  return previous !== null && sameProviderMaps(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-providers-by-environment-ignoring-checked-at"));
 
 export function latestProviderCheckedAt(
   providers: ReadonlyArray<Pick<ServerProvider, "checkedAt">>,
