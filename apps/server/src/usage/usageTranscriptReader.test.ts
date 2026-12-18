@@ -98,6 +98,23 @@ describe("compressed transcripts", () => {
     assert.isAbove(listed.files.find((file) => file.path === compressed)?.size ?? 0, 0);
   });
 
+  it("discovers transcripts inside a symlinked project directory", async () => {
+    const root = NodePath.join(dir, "projects");
+    const moved = NodePath.join(dir, "elsewhere", "-moved-project");
+    await NodeFSP.mkdir(NodePath.join(root, "-real-project"), { recursive: true });
+    await NodeFSP.mkdir(moved, { recursive: true });
+    const real = NodePath.join(root, "-real-project", "a.jsonl");
+    await NodeFSP.writeFile(real, claudeLine(1, 5));
+    await NodeFSP.writeFile(NodePath.join(moved, "b.jsonl"), claudeLine(2, 7));
+    await NodeFSP.symlink(moved, NodePath.join(root, "-moved-project"), "dir");
+
+    const listed = await listTranscriptFiles(root, 0);
+    assert.deepStrictEqual(listed.files.map((file) => NodePath.relative(root, file.path)).sort(), [
+      NodePath.join("-moved-project", "b.jsonl"),
+      NodePath.join("-real-project", "a.jsonl"),
+    ]);
+  });
+
   it.each([{ parser: "native", streamingThresholdBytes: undefined }])(
     "matches plain Codex records and unfinished tails through long lines ($parser)",
     async ({ streamingThresholdBytes }) => {
