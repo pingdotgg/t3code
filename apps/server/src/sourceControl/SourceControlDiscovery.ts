@@ -136,36 +136,38 @@ export const make = Effect.gen(function* () {
       );
   };
 
-  return SourceControlDiscovery.of({
-    discover: Effect.andThen(
-      refreshPath,
-      Effect.all(
-        {
-          versionControlSystems: Effect.all(
-            VCS_PROBES.map((entry) =>
-              Effect.flatMap(isExecutableOnPath(entry.executable), (found) =>
-                found
-                  ? probe(entry)
-                  : Effect.succeed({
-                      kind: entry.kind,
-                      label: entry.label,
-                      executable: entry.executable,
-                      implemented: entry.implemented,
-                      status: "missing" as const,
-                      version: Option.none<string>(),
-                      installHint: entry.installHint,
-                      detail: Option.none<string>(),
-                    }),
-              ),
-            ) as ReadonlyArray<Effect.Effect<VcsDiscoveryItem>>,
-            { concurrency: "unbounded" },
-          ),
-          sourceControlProviders: sourceControlProviders.discover,
-        },
-        { concurrency: "unbounded" },
-      ),
+  // Clients open settings together after a reconnect; concurrent requests share one in-flight
+  // scan, and a scan requested after it finishes runs fresh so a rescan sees new installs.
+  const discover = yield* Effect.andThen(
+    refreshPath,
+    Effect.all(
+      {
+        versionControlSystems: Effect.all(
+          VCS_PROBES.map((entry) =>
+            Effect.flatMap(isExecutableOnPath(entry.executable), (found) =>
+              found
+                ? probe(entry)
+                : Effect.succeed({
+                    kind: entry.kind,
+                    label: entry.label,
+                    executable: entry.executable,
+                    implemented: entry.implemented,
+                    status: "missing" as const,
+                    version: Option.none<string>(),
+                    installHint: entry.installHint,
+                    detail: Option.none<string>(),
+                  }),
+            ),
+          ) as ReadonlyArray<Effect.Effect<VcsDiscoveryItem>>,
+          { concurrency: "unbounded" },
+        ),
+        sourceControlProviders: sourceControlProviders.discover,
+      },
+      { concurrency: "unbounded" },
     ),
-  });
+  ).pipe(Effect.cachedWithTTL(Duration.zero));
+
+  return SourceControlDiscovery.of({ discover });
 });
 
 export const layer = Layer.effect(SourceControlDiscovery, make);

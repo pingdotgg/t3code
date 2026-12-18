@@ -23,6 +23,8 @@ import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.
 
 const kind = SourceControlProviderKind.make;
 
+let authProbes = 0;
+
 // Serves both the host's runs and the server's own VCS probes, whose inputs share these fields.
 const run = (
   input: Pick<
@@ -42,6 +44,7 @@ const run = (
         )
       : Effect.succeed(TestSourceControlHost.processOutput(`${input.command} version test\n`));
   }
+  if (input.args[0] === "auth") authProbes++;
   return Effect.succeed(
     TestSourceControlHost.processOutput(`signed in as ${input.command}-user\n`),
   );
@@ -133,6 +136,26 @@ it.effect("reports every hosting integration in registry order with its sign-in"
         ["jj", "available"],
       ],
     );
+  }).pipe(
+    Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery))),
+    Effect.provideService(SpawnExecutableResolution, onPath),
+  ),
+);
+
+it.effect("concurrent clients share one scan and a later rescan probes again", () =>
+  Effect.gen(function* () {
+    const discovery = yield* SourceControlDiscovery.SourceControlDiscovery;
+    authProbes = 0;
+    yield* discovery.discover;
+    const perScan = authProbes;
+
+    yield* Effect.all(
+      Array.from({ length: 4 }, () => discovery.discover),
+      {
+        concurrency: "unbounded",
+      },
+    );
+    assert.strictEqual(authProbes, 2 * perScan);
   }).pipe(
     Effect.provide(SourceControlDiscovery.layer.pipe(Layer.provide(layerDiscovery))),
     Effect.provideService(SpawnExecutableResolution, onPath),
