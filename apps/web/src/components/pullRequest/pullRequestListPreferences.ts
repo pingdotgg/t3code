@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
+  PULL_REQUEST_LIST_PROJECT_LIMIT,
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListState,
@@ -19,11 +20,16 @@ export const PullRequestListSort = Schema.Literals([
 ]);
 export type PullRequestListSort = typeof PullRequestListSort.Type;
 
+export const PullRequestProjectScopes = Schema.Array(
+  Schema.Struct({ environmentId: EnvironmentId, projectId: ProjectId }),
+).check(Schema.isMaxLength(PULL_REQUEST_LIST_PROJECT_LIMIT));
+
 export interface PullRequestListPreferences {
   readonly involvement: PullRequestInvolvement;
   readonly state: PullRequestListState;
   readonly environmentId?: EnvironmentId | undefined;
   readonly projectId?: ProjectId | undefined;
+  readonly projectScopes?: typeof PullRequestProjectScopes.Type | undefined;
   readonly host?: string | undefined;
   readonly q?: string | undefined;
   readonly draft?: "only" | "hide" | undefined;
@@ -54,6 +60,7 @@ export const PullRequestListPreferencesSchema = Schema.Struct({
   state: PullRequestListState,
   environmentId: Schema.optional(EnvironmentId),
   projectId: Schema.optional(ProjectId),
+  projectScopes: Schema.optional(PullRequestProjectScopes),
   host: Schema.optional(BoundedPreference),
   q: Schema.optional(BoundedPreference),
   draft: PullRequestListFilters.fields.draft,
@@ -83,7 +90,16 @@ export function pullRequestListPreferences(
     involvement: search.involvement,
     state: search.state,
     ...(search.environmentId ? { environmentId: search.environmentId } : {}),
-    ...(search.projectId ? { projectId: search.projectId } : {}),
+    ...(search.projectScopes?.length
+      ? {
+          projectScopes: search.projectScopes.map(({ environmentId, projectId }) => ({
+            environmentId,
+            projectId,
+          })),
+        }
+      : search.projectId
+        ? { projectId: search.projectId }
+        : {}),
     ...(search.host ? { host: boundPullRequestFilterText(search.host) } : {}),
     ...(search.q ? { q: boundPullRequestFilterText(search.q) } : {}),
     ...(search.draft ? { draft: search.draft } : {}),

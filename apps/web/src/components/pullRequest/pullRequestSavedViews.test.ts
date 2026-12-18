@@ -26,12 +26,20 @@ describe("saved PR views", () => {
   it("replaces all filters while preserving the selected PR", () => {
     const current = {
       ...preferences,
+      projectScopes: [
+        { projectId: ProjectId.make("api"), environmentId: EnvironmentId.make("remote") },
+        { projectId: ProjectId.make("web"), environmentId: EnvironmentId.make("remote") },
+      ],
       repository: "org/repo",
       number: 42,
       selectedHost: "github.com",
       selectedEnvironmentId: EnvironmentId.make("other"),
       selectedProjectId: ProjectId.make("other"),
     };
+    expect(pullRequestListPreferences(current).projectScopes).toEqual(current.projectScopes);
+    expect(pullRequestSavedViewPatch(pullRequestListPreferences(current)).projectScopes).toEqual(
+      current.projectScopes,
+    );
     const restored = {
       ...current,
       ...pullRequestSavedViewPatch({ involvement: "all", state: "merged" }),
