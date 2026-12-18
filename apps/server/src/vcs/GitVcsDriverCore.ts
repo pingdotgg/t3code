@@ -4490,11 +4490,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const INDEX_REFRESH_SLOW_READ_MS = 200;
   // Once an index is refreshed, repeating copy + `update-index --refresh` while `.git/index` is
-  // unchanged is a no-op unless a slow clean filter re-hashes a newly touched file.
-  const refreshedIndexKeys = new Map<string, string>();
-  const recordRefreshedIndexKey = (indexPath: string, key: string) => {
+  // unchanged is a no-op unless a slow clean filter re-hashes a newly touched file. Waiting for
+  // the next whole second avoids whole-second ctime ambiguity on builds that ignore ctime nsec.
+  const refreshedIndexKeys = new Map<
+    string,
+    { readonly key: string; readonly recordedAtSec: number }
+  >();
+  const recordRefreshedIndexKey = (indexPath: string, key: string, recordedAtSec: number) => {
     refreshedIndexKeys.delete(indexPath);
-    refreshedIndexKeys.set(indexPath, key);
+    refreshedIndexKeys.set(indexPath, { key, recordedAtSec });
     if (refreshedIndexKeys.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
       const oldestKey = refreshedIndexKeys.keys().next().value;
       if (oldestKey !== undefined) refreshedIndexKeys.delete(oldestKey);
@@ -4510,10 +4514,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     env: NodeJS.ProcessEnv | undefined,
     mayReuse: boolean,
   ) {
+    const nowSec = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+    const cachedRefresh = mayReuse ? refreshedIndexKeys.get(indexPath) : undefined;
     const skipped =
-      mayReuse &&
+      cachedRefresh !== undefined &&
+      nowSec > cachedRefresh.recordedAtSec &&
       (yield* Effect.try({
-        try: () => refreshedIndexKeys.get(indexPath) === indexFileStamp(indexPath).key,
+        try: () => cachedRefresh.key === indexFileStamp(indexPath).key,
         catch: () => false,
       }).pipe(Effect.orElseSucceed(() => false)));
     if (skipped) return true;
@@ -4577,8 +4584,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             try: () => indexFileStamp(copyPath),
             catch: saveFailed,
           });
+          const recordedAtSec = Math.floor((yield* Clock.currentTimeMillis) / 1000);
           if (refreshed.key === copied.key) {
-            recordRefreshedIndexKey(indexPath, original.key);
+            recordRefreshedIndexKey(indexPath, original.key, recordedAtSec);
             return;
           }
           // A size change can mean Git dropped an extension.
@@ -4588,7 +4596,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             { concurrency: 2 },
           );
           if (Buffer.from(refreshedBytes).equals(currentBytes)) {
-            recordRefreshedIndexKey(indexPath, original.key);
+            recordRefreshedIndexKey(indexPath, original.key, recordedAtSec);
             return;
           }
           yield* Effect.try({
@@ -4600,7 +4608,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 // Rename the file Git wrote to keep its timestamp and avoid a shared inode.
                 if (indexFileStamp(indexPath).key === original.key) {
                   NodeFS.renameSync(copyPath, indexPath);
-                  recordRefreshedIndexKey(indexPath, indexFileStamp(indexPath).key);
+                  recordRefreshedIndexKey(indexPath, indexFileStamp(indexPath).key, recordedAtSec);
                 }
               } finally {
                 NodeFS.rmSync(lockPath, { force: true });

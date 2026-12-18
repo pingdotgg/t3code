@@ -6016,6 +6016,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         );
 
         yield* driver.statusDetailsLocal(cwd);
+        yield* TestClock.adjust("1 second");
         yield* driver.statusDetailsLocal(cwd);
         assert.strictEqual(refreshes, 1);
 
@@ -6026,6 +6027,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         // A slow clean filter can re-hash a touched file on every read until a refresh saves it,
         // even past the status timeout.
+        yield* TestClock.adjust("1 second");
         stalledStatus = true;
         const fiber = yield* driver.statusDetailsLocal(cwd).pipe(Effect.exit, Effect.forkScoped);
         yield* Deferred.await(reading);
@@ -6092,12 +6094,46 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["commit", "-m", "add binary file"]);
 
           yield* driver.statusDetailsLocal(cwd);
+          yield* TestClock.adjust("1 second");
           yield* fileSystem.utimes(file, 1_600_000_100, 1_600_000_100);
           const status = yield* driver.statusDetailsLocal(cwd);
 
           assert.isFalse(status.hasWorkingTreeChanges);
           assert.deepStrictEqual(status.workingTree.files, []);
         }),
+    );
+
+    it.effect("keeps refreshing within the same whole second to avoid ctime ambiguity", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const file = (yield* Path.Path).join(cwd, "tracked.txt");
+        yield* git(cwd, ["config", "core.trustctime", "true"]);
+        yield* git(cwd, ["config", "core.checkStat", "default"]);
+        yield* writeTextFile(cwd, "tracked.txt", "original\n");
+        yield* fileSystem.utimes(file, 1_600_000_000, 1_600_000_000);
+        yield* git(cwd, ["add", "tracked.txt"]);
+        yield* git(cwd, ["commit", "-m", "add tracked file"]);
+
+        yield* driver.statusDetailsLocal(cwd);
+        yield* fileSystem.utimes(file, 1_600_000_100, 1_600_000_100);
+        yield* driver.statusDetailsLocal(cwd);
+
+        NodeFS.writeFileSync(file, "modified\n");
+        yield* fileSystem.utimes(file, 1_600_000_000, 1_600_000_000);
+        const status = yield* driver.statusDetailsLocal(cwd);
+
+        assert.deepStrictEqual(
+          status.workingTree.files.map(({ path, insertions, deletions }) => ({
+            path,
+            insertions,
+            deletions,
+          })),
+          [{ path: "tracked.txt", insertions: 1, deletions: 1 }],
+        );
+      }),
     );
 
     it.effect("gives status and the numstat their full timeout after a slow index refresh", () =>
