@@ -238,6 +238,67 @@ const decodeBody = Schema.decodeUnknownSync(
 );
 
 describe("GitHubIssueTracker", () => {
+  it.effect("reads issues as the account chosen for the owner", () =>
+    Effect.gen(function* () {
+      const tokens: string[] = [];
+      const layer = GitHubRest.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            GitHubQuota.layer,
+            SourceControlRateLimit.layer,
+            Layer.mock(GitHubCredentials.GitHubCredentials)({
+              saved: () => Effect.succeedNone,
+              get: (host, repository) =>
+                Effect.succeed(
+                  repository === "acme/web" || repository === "acme"
+                    ? {
+                        host,
+                        token: Redacted.make("owner-account"),
+                        source: "gh" as const,
+                        fingerprint: "owner",
+                        ruled: true,
+                      }
+                    : {
+                        host,
+                        token: Redacted.make("default-account"),
+                        source: "gh" as const,
+                        fingerprint: "default",
+                      },
+                ),
+            }),
+            Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
+              enabled: false,
+              token: () => Effect.succeedNone,
+              invalidate: () => Effect.void,
+            }),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) => {
+                tokens.push(request.headers.authorization ?? "");
+                return Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    new Response(DETAIL_RESPONSE, {
+                      headers: { "content-type": "application/json" },
+                    }),
+                  ),
+                );
+              }),
+            ),
+          ),
+        ),
+      );
+      const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(layer));
+      const target = { cwd: "/w", host: "github.com", scope: "acme/web" };
+      yield* api
+        .listIssues({ ...target, state: "open", involvement: "all", sort: "updated", limit: 10 })
+        .pipe(Effect.exit);
+      yield* api.getIssue({ ...target, key: "42" }).pipe(Effect.exit);
+      expect(tokens.length).toBeGreaterThan(0);
+      expect(new Set(tokens)).toEqual(new Set(["Bearer owner-account"]));
+    }),
+  );
+
   it.effect("reads only the fields needed to link a GitHub issue and rejects missing issues", () =>
     Effect.gen(function* () {
       const requests: unknown[] = [];
