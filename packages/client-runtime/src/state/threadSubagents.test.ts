@@ -376,6 +376,41 @@ describe("deriveThreadSubagentsOverview", () => {
     expect(paged.totalCount).toBe(42);
   });
 
+  it("leaves out a delegated child whose thread was archived", () => {
+    const archivedId = ThreadId.make("child-archived");
+    const keptId = ThreadId.make("child-kept");
+    const runs = [run("run-1", "completed")];
+    const subagents = [
+      subagent({ id: "archived", childThreadId: archivedId, status: "completed" }),
+      subagent({ id: "kept", childThreadId: keptId, status: "completed" }),
+    ];
+    const childShell = (id: ThreadId, archivedAt: DateTime.Utc | null) => ({
+      id,
+      status: "idle",
+      activityRunStatus: null,
+      archivedAt,
+      lineage: {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "subagent",
+      },
+      updatedAt: at("2026-06-20T00:00:10.000Z"),
+      createdAt: at("2026-06-20T00:00:00.000Z"),
+    });
+    const shells = [
+      childShell(archivedId, at("2026-06-20T00:01:00.000Z")),
+      childShell(keptId, null),
+    ] as unknown as ReadonlyArray<OrchestrationV2ThreadShell>;
+
+    const overview = deriveThreadSubagentsOverview({
+      currentThreadId: parentId,
+      projection: { runs, subagents },
+      shells,
+    });
+    expect(overview.rows.map((row) => row.childThreadId)).toEqual([keptId]);
+    expect(overview.totalCount).toBe(1);
+  });
+
   it("keeps a settled earlier-turn ancestor in primaryRows when a nested grandchild is active", () => {
     const oldChildId = ThreadId.make("child-old");
     const liveGrandchildId = ThreadId.make("grandchild-live");
