@@ -4449,7 +4449,7 @@
   "159ddd0d146a0f22": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos. Haz clic para dejar de seguir.",
   "1cbc8b5db51b4c77": "Fusionar",
   "42a0f0ef4edc30ba": "Comprobando",
-  "569a381999eae568": "{seconds}s",
+  "569a381999eae568": "{seconds} s",
   "7409fc1d159d36f4": "Actualizar",
   "e9b78e21b995846f": "Comprobar",
   "b4517ca8ba31ef76": "Uso de la suscripción",
@@ -11145,11 +11145,42 @@
   "5a15598cf35f21d5": "Cuenta oculta",
   "fc3bfdc366686e4b": "Alternar visibilidad de la cuenta de control de versiones: {account}",
   "4f3c3b40b25cac07": "Alternar visibilidad de la cuenta de control de versiones",
+  "0013f3b084afe69b": "Cuenta {number}",
+  "7e93979b8ae08e42": "Quitar anulación de {name}",
   "9a45e39fc525861b": "Ocultar cuentas de {label}",
   "7a41204a0c474da6": "Mostrar cuentas de {label}",
   "08bef4c99734eb67": "Usar {label} en {host}",
   "ac84c037d4bef01d": "Cuenta de {label} para {host}",
-  "0013f3b084afe69b": "Cuenta {number}",
+  "de81492d0ed87b4d": "Cuenta de {label} para {owner} en {host}",
+  "3298555b9da2bb9e": "Cuenta de {label} para {repository} en {host}",
+  "acd62b9f0eceeb0d": "Cuenta de {label} para {repository}",
+  "1637e0632f4a8e6e": "Cuenta de {label} · {environment}",
+  "d346daa1bd35bb57": "Cuenta de {label}",
+  "a688983921167383": "{variable} está definido en el servidor, así que anula esta elección hasta que se quite.",
+  "9c5dc146d34e279f": "El inicio de sesión elegido ya no está activo, así que se usa la cuenta predeterminada.",
+  "f25050be3f2befdf": "El inicio de sesión con el que se leen y escriben las pull requests de {repository}. Predeterminado sigue al propietario {owner} en la configuración de Control de versiones.",
+  "ee6b90e6f14ca6b5": [
+    "Predeterminada (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
+  "affaa9baf4210546": "Predeterminada",
+  "aa109d785937637c": [
+    "Este inicio de sesión ya no está activo, así que ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " usa la cuenta predeterminada."
+  ],
+  "1c62629150f90c20": "Todos los repositorios de este propietario",
+  "d474542c17ada902": "Añadir anulación",
+  "8c55d525001ecbb6": "Propietarios de repositorios",
+  "4e15e440ba9dc3f5": "Repositorios",
   "01bc6ecd8046472b": [
     "Inicia sesión con",
     " ",
@@ -11187,6 +11218,7 @@
     ", o desactiva un host."
   ],
   "9e8b725de0072098": "Sesión iniciada como",
+  "a53fb5c2c4ea1862": "Cuenta predeterminada",
   "25d2d58cd2a8f103": [
     "Cuenta activa de ",
     {
@@ -11258,6 +11290,8 @@
       ]
     }
   ],
+  "db7510b9fd01d062": "Anulaciones",
+  "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
   "216ea20c7b110871": [
     {
       "i": 1,
@@ -11266,6 +11300,7 @@
     },
     " está definido en el servidor, así que anula la cuenta elegida aquí hasta que se quite."
   ],
+  "4e1b110c75783939": "Quitar anulación",
   "b53527a02b031077": "La API del portapapeles no está disponible al copiar el código de inicio de sesión.",
   "a9a5c6fe0166c0e3": "No se pudo copiar el código de inicio de sesión al portapapeles.",
   "f18f93cf2941bfc3": "Cuenta de GitHub con sesión iniciada",

@@ -11157,11 +11157,42 @@
   "5a15598cf35f21d5": "Hidden account",
   "fc3bfdc366686e4b": "Toggle source control account visibility: {account}",
   "4f3c3b40b25cac07": "Toggle source control account visibility",
+  "0013f3b084afe69b": "Account {number}",
+  "7e93979b8ae08e42": "Remove override for {name}",
   "9a45e39fc525861b": "Hide {label} accounts",
   "7a41204a0c474da6": "Reveal {label} accounts",
   "08bef4c99734eb67": "Use {label} on {host}",
   "ac84c037d4bef01d": "{label} account for {host}",
-  "0013f3b084afe69b": "Account {number}",
+  "de81492d0ed87b4d": "{label} account for {owner} on {host}",
+  "3298555b9da2bb9e": "{label} account for {repository} on {host}",
+  "acd62b9f0eceeb0d": "{label} account for {repository}",
+  "1637e0632f4a8e6e": "{label} account · {environment}",
+  "d346daa1bd35bb57": "{label} account",
+  "a688983921167383": "{variable} is set on the server, so it overrides this choice until it is unset.",
+  "9c5dc146d34e279f": "The chosen login is no longer signed in, so the default account is used.",
+  "f25050be3f2befdf": "The login pull requests in {repository} are read and written as. Default follows the {owner} owner in Source control settings.",
+  "ee6b90e6f14ca6b5": [
+    "Default (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
+  "affaa9baf4210546": "Default",
+  "aa109d785937637c": [
+    "This login is no longer signed in, so ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " uses the default account."
+  ],
+  "1c62629150f90c20": "All of this owner's repositories",
+  "d474542c17ada902": "Add override",
+  "8c55d525001ecbb6": "Repository owners",
+  "4e15e440ba9dc3f5": "Repositories",
   "01bc6ecd8046472b": [
     "Sign in with",
     " ",
@@ -11199,6 +11230,7 @@
     " host uses, or turn a host off."
   ],
   "9e8b725de0072098": "Signed in as",
+  "a53fb5c2c4ea1862": "Default account",
   "25d2d58cd2a8f103": [
     "Active ",
     {
@@ -11272,6 +11304,8 @@
       ]
     }
   ],
+  "db7510b9fd01d062": "Overrides",
+  "4b0d04596075e4c8": "Every repository uses the default account. Add an override to use another login for one owner or repository.",
   "216ea20c7b110871": [
     {
       "i": 1,
@@ -11280,6 +11314,7 @@
     },
     " is set on the server, so it overrides the account chosen here until it is unset."
   ],
+  "4e1b110c75783939": "Clear override",
   "b53527a02b031077": "Clipboard API is unavailable while copying sign-in code.",
   "a9a5c6fe0166c0e3": "Failed to copy sign-in code to the clipboard.",
   "f18f93cf2941bfc3": "Signed-in GitHub account",

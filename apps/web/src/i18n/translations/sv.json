@@ -11155,11 +11155,42 @@
   "5a15598cf35f21d5": "Dolt konto",
   "fc3bfdc366686e4b": "Växla synlighet för versionshanteringskonton: {account}",
   "4f3c3b40b25cac07": "Växla synlighet för versionshanteringskonton",
+  "0013f3b084afe69b": "Konto {number}",
+  "7e93979b8ae08e42": "Ta bort åsidosättning för {name}",
   "9a45e39fc525861b": "Dölj {label}-konton",
   "7a41204a0c474da6": "Visa {label}-konton",
   "08bef4c99734eb67": "Använd {label} på {host}",
   "ac84c037d4bef01d": "{label}-konto för {host}",
-  "0013f3b084afe69b": "Konto {number}",
+  "de81492d0ed87b4d": "{label}-konto för {owner} på {host}",
+  "3298555b9da2bb9e": "{label}-konto för {repository} på {host}",
+  "acd62b9f0eceeb0d": "{label}-konto för {repository}",
+  "1637e0632f4a8e6e": "{label}-konto · {environment}",
+  "d346daa1bd35bb57": "{label}-konto",
+  "a688983921167383": "{variable} är satt på servern, så den åsidosätter det här valet tills den tas bort.",
+  "9c5dc146d34e279f": "Den valda inloggningen är inte längre inloggad, så standardkontot används.",
+  "f25050be3f2befdf": "Inloggningen som pull requests i {repository} läses och skrivs som. Standard följer ägaren {owner} i inställningarna för versionshantering.",
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
+  "affaa9baf4210546": "Standard",
+  "aa109d785937637c": [
+    "Den här inloggningen är inte längre inloggad, så ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " använder standardkontot."
+  ],
+  "1c62629150f90c20": "Alla repon som ägaren har",
+  "d474542c17ada902": "Lägg till åsidosättning",
+  "8c55d525001ecbb6": "Ägare av repon",
+  "4e15e440ba9dc3f5": "Repon",
   "01bc6ecd8046472b": [
     "Logga in med",
     " ",
@@ -11197,6 +11228,7 @@
     "-värd använder, eller stäng av en värd."
   ],
   "9e8b725de0072098": "Inloggad som",
+  "a53fb5c2c4ea1862": "Standardkonto",
   "25d2d58cd2a8f103": [
     "Aktivt ",
     {
@@ -11270,6 +11302,8 @@
       ]
     }
   ],
+  "db7510b9fd01d062": "Åsidosättningar",
+  "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
   "216ea20c7b110871": [
     {
       "i": 1,
@@ -11278,6 +11312,7 @@
     },
     " är angiven på servern, så den åsidosätter kontot som valts här tills den tas bort."
   ],
+  "4e1b110c75783939": "Ta bort åsidosättning",
   "b53527a02b031077": "Urklipps-API:t är inte tillgängligt vid kopiering av inloggningskoden.",
   "a9a5c6fe0166c0e3": "Kunde inte kopiera inloggningskoden till urklipp.",
   "f18f93cf2941bfc3": "Inloggat GitHub-konto",

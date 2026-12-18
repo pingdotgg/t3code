@@ -11148,11 +11148,42 @@
   "5a15598cf35f21d5": "Ausgeblendetes Konto",
   "fc3bfdc366686e4b": "Sichtbarkeit des Versionskontrollkontos umschalten: {account}",
   "4f3c3b40b25cac07": "Sichtbarkeit des Versionskontrollkontos umschalten",
+  "0013f3b084afe69b": "Konto {number}",
+  "7e93979b8ae08e42": "Überschreibung entfernen für {name}",
   "9a45e39fc525861b": "{label}-Konten ausblenden",
   "7a41204a0c474da6": "{label}-Konten einblenden",
   "08bef4c99734eb67": "{label} auf {host} verwenden",
   "ac84c037d4bef01d": "{label}-Konto für {host}",
-  "0013f3b084afe69b": "Konto {number}",
+  "de81492d0ed87b4d": "{label} Konto für {owner} auf {host}",
+  "3298555b9da2bb9e": "{label} Konto für {repository} auf {host}",
+  "acd62b9f0eceeb0d": "{label} Konto für {repository}",
+  "1637e0632f4a8e6e": "{label} Konto · {environment}",
+  "d346daa1bd35bb57": "{label} Konto",
+  "a688983921167383": "{variable} ist auf dem Server gesetzt und überschreibt diese Auswahl, bis es entfernt wird.",
+  "9c5dc146d34e279f": "Die gewählte Anmeldung ist nicht mehr angemeldet, daher wird das Standardkonto verwendet.",
+  "f25050be3f2befdf": "Die Anmeldung, mit der Pull Requests in {repository} gelesen und geschrieben werden. Standard folgt dem Besitzer {owner} in den Versionskontrolle-Einstellungen.",
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
+  "affaa9baf4210546": "Standard",
+  "aa109d785937637c": [
+    "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " das Standardkonto."
+  ],
+  "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
+  "d474542c17ada902": "Überschreibung hinzufügen",
+  "8c55d525001ecbb6": "Repository-Besitzer",
+  "4e15e440ba9dc3f5": "Repositorys",
   "01bc6ecd8046472b": [
     "Melde dich mit",
     " ",
@@ -11190,6 +11221,7 @@
     "-Host verwendet, oder schalte einen Host aus."
   ],
   "9e8b725de0072098": "Angemeldet als",
+  "a53fb5c2c4ea1862": "Standardkonto",
   "25d2d58cd2a8f103": [
     "Aktives ",
     {
@@ -11263,6 +11295,8 @@
       ]
     }
   ],
+  "db7510b9fd01d062": "Überschreibungen",
+  "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "216ea20c7b110871": [
     {
       "i": 1,
@@ -11271,6 +11305,7 @@
     },
     " ist auf dem Server gesetzt und überschreibt daher das hier gewählte Konto, bis es entfernt wird."
   ],
+  "4e1b110c75783939": "Überschreibung entfernen",
   "b53527a02b031077": "Die Zwischenablage-API ist beim Kopieren des Anmeldecodes nicht verfügbar.",
   "a9a5c6fe0166c0e3": "Der Anmeldecode konnte nicht in die Zwischenablage kopiert werden.",
   "f18f93cf2941bfc3": "Angemeldetes GitHub-Konto",

@@ -10052,7 +10052,7 @@
   "12213bee093a9859": "Rótulo",
   "02bca2d9c90e5f1e": "{value}s",
   "af22f973466903c3": "{value}min",
-  "401ba3f2391d8742": "{value}h",
+  "401ba3f2391d8742": "{value} h",
   "7c1d2050b1191c1b": "Amostragem sob demanda",
   "d2b0987f8c907e13": "Amostragem a cada {ms} ms",
   "4a3d538e12caed70": "{count, plural, one {Amostragem a cada {seconds} segundo} other {Amostragem a cada {seconds} segundos}}",
@@ -11147,11 +11147,42 @@
   "5a15598cf35f21d5": "Conta oculta",
   "fc3bfdc366686e4b": "Alternar visibilidade da conta de controle de versão: {account}",
   "4f3c3b40b25cac07": "Alternar visibilidade da conta de controle de versão",
+  "0013f3b084afe69b": "Conta {number}",
+  "7e93979b8ae08e42": "Remover substituição de {name}",
   "9a45e39fc525861b": "Ocultar contas do {label}",
   "7a41204a0c474da6": "Mostrar contas do {label}",
   "08bef4c99734eb67": "Usar {label} em {host}",
   "ac84c037d4bef01d": "Conta do {label} para {host}",
-  "0013f3b084afe69b": "Conta {number}",
+  "de81492d0ed87b4d": "Conta do {label} para {owner} em {host}",
+  "3298555b9da2bb9e": "Conta do {label} para {repository} em {host}",
+  "acd62b9f0eceeb0d": "Conta do {label} para {repository}",
+  "1637e0632f4a8e6e": "Conta do {label} · {environment}",
+  "d346daa1bd35bb57": "Conta do {label}",
+  "a688983921167383": "{variable} está definido no servidor, então substitui esta escolha até ser removido.",
+  "9c5dc146d34e279f": "O login escolhido não está mais conectado, então a conta padrão é usada.",
+  "f25050be3f2befdf": "O login usado para ler e escrever pull requests em {repository}. Padrão segue o proprietário {owner} nas configurações de Controle de versão.",
+  "ee6b90e6f14ca6b5": [
+    "Padrão (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
+  "affaa9baf4210546": "Padrão",
+  "aa109d785937637c": [
+    "Este login não está mais conectado, então ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " usa a conta padrão."
+  ],
+  "1c62629150f90c20": "Todos os repositórios deste proprietário",
+  "d474542c17ada902": "Adicionar substituição",
+  "8c55d525001ecbb6": "Proprietários de repositórios",
+  "4e15e440ba9dc3f5": "Repositórios",
   "01bc6ecd8046472b": [
     "Entre com",
     " ",
@@ -11189,6 +11220,7 @@
     " usa ou desative um host."
   ],
   "9e8b725de0072098": "Conectado como",
+  "a53fb5c2c4ea1862": "Conta padrão",
   "25d2d58cd2a8f103": [
     "Conta ",
     {
@@ -11262,6 +11294,8 @@
       ]
     }
   ],
+  "db7510b9fd01d062": "Substituições",
+  "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
   "216ea20c7b110871": [
     {
       "i": 1,
@@ -11270,6 +11304,7 @@
     },
     " está definido no servidor, então substitui a conta escolhida aqui até ser removido."
   ],
+  "4e1b110c75783939": "Remover substituição",
   "b53527a02b031077": "A API da área de transferência não está disponível ao copiar o código de login.",
   "a9a5c6fe0166c0e3": "Falha ao copiar o código de login para a área de transferência.",
   "f18f93cf2941bfc3": "Conta do GitHub conectada",

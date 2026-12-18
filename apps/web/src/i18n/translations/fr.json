@@ -11147,11 +11147,42 @@
   "5a15598cf35f21d5": "Compte masqué",
   "fc3bfdc366686e4b": "Afficher ou masquer le compte de gestion de versions: {account}",
   "4f3c3b40b25cac07": "Afficher ou masquer le compte de gestion de versions",
+  "0013f3b084afe69b": "Compte {number}",
+  "7e93979b8ae08e42": "Supprimer le remplacement pour {name}",
   "9a45e39fc525861b": "Masquer les comptes {label}",
   "7a41204a0c474da6": "Afficher les comptes {label}",
   "08bef4c99734eb67": "Utiliser {label} sur {host}",
   "ac84c037d4bef01d": "Compte {label} pour {host}",
-  "0013f3b084afe69b": "Compte {number}",
+  "de81492d0ed87b4d": "Compte {label} pour {owner} sur {host}",
+  "3298555b9da2bb9e": "Compte {label} pour {repository} sur {host}",
+  "acd62b9f0eceeb0d": "Compte {label} pour {repository}",
+  "1637e0632f4a8e6e": "Compte {label} · {environment}",
+  "d346daa1bd35bb57": "Compte {label}",
+  "a688983921167383": "{variable} est défini sur le serveur et remplace ce choix tant qu’il n’est pas supprimé.",
+  "9c5dc146d34e279f": "L’identifiant choisi n’est plus connecté, le compte par défaut est donc utilisé.",
+  "f25050be3f2befdf": "L’identifiant avec lequel les pull requests de {repository} sont lues et écrites. Par défaut suit le propriétaire {owner} dans les réglages de Gestion de versions.",
+  "ee6b90e6f14ca6b5": [
+    "Par défaut (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
+  "affaa9baf4210546": "Par défaut",
+  "aa109d785937637c": [
+    "Cet identifiant n’est plus connecté, ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " utilise donc le compte par défaut."
+  ],
+  "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
+  "d474542c17ada902": "Ajouter un remplacement",
+  "8c55d525001ecbb6": "Propriétaires de dépôts",
+  "4e15e440ba9dc3f5": "Dépôts",
   "01bc6ecd8046472b": [
     "Connectez-vous avec",
     " ",
@@ -11189,6 +11220,7 @@
     ", ou désactivez un hôte."
   ],
   "9e8b725de0072098": "Connecté en tant que",
+  "a53fb5c2c4ea1862": "Compte par défaut",
   "25d2d58cd2a8f103": [
     "Compte ",
     {
@@ -11262,6 +11294,8 @@
       ]
     }
   ],
+  "db7510b9fd01d062": "Remplacements",
+  "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
   "216ea20c7b110871": [
     {
       "i": 1,
@@ -11270,6 +11304,7 @@
     },
     " est défini sur le serveur et remplace donc le compte choisi ici jusqu’à ce qu’il soit retiré."
   ],
+  "4e1b110c75783939": "Supprimer le remplacement",
   "b53527a02b031077": "L’API Presse-papiers n’est pas disponible pour copier le code de connexion.",
   "a9a5c6fe0166c0e3": "Impossible de copier le code de connexion dans le presse-papiers.",
   "f18f93cf2941bfc3": "Compte GitHub connecté",
