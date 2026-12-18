@@ -284,24 +284,6 @@ export interface BeatProps {
   readonly copy: WrappedCopy;
 }
 
-export function filterMonthLabels(
-  monthStarts: readonly (readonly [number, string])[],
-  pitch: number,
-  portrait: boolean,
-): readonly (readonly [number, string])[] {
-  const out: (readonly [number, string])[] = [];
-  const minSpacing = portrait ? 42 : 46;
-  let lastX = -Infinity;
-  for (const entry of monthStarts) {
-    const x = Math.round(entry[0] * pitch);
-    if (x - lastX >= minSpacing) {
-      out.push(entry);
-      lastX = x;
-    }
-  }
-  return out;
-}
-
 const TRUNK_START = [-0.02, 0.07, -0.02, 0.15, 0.24, -0.02, 0.11, -0.02] as const;
 const TRUNK_END = [1.02, 0.94, 1.02, 0.87, 1.02, 0.8, 0.96, 1.02] as const;
 const GROUP_JITTER = [0, 0.02, -0.015, 0.028, 0.01, -0.02, 0.014, -0.01] as const;

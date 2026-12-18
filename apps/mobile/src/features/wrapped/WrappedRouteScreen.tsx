@@ -290,6 +290,20 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
   );
 }
 
+interface WrappedWebViewMessage {
+  readonly type?: string;
+  readonly dataUrl?: string;
+  readonly filename?: string;
+}
+
+function parseWrappedWebViewMessage(raw: string): WrappedWebViewMessage | null {
+  try {
+    return JSON.parse(raw) as WrappedWebViewMessage;
+  } catch {
+    return null;
+  }
+}
+
 function WrappedWebViewStage({
   model,
   topInset,
@@ -321,22 +335,15 @@ function WrappedWebViewStage({
   }, [model, topInset, bottomInset]);
 
   const handleMessage = (event: WebViewMessageEvent) => {
-    try {
-      const payload = JSON.parse(event.nativeEvent.data) as {
-        readonly type?: string;
-        readonly dataUrl?: string;
-        readonly filename?: string;
-      };
-      if (payload.type === "close") {
-        onClose();
-      } else if (payload.type === "share-png" && payload.dataUrl) {
-        void sharePngDataUrl(
-          payload.dataUrl,
-          payload.filename ?? `t3-code-wrapped-${WRAPPED_YEAR}.png`,
-        );
-      }
-    } catch {
-      // Ignore malformed messages from WebView.
+    const payload = parseWrappedWebViewMessage(event.nativeEvent.data);
+    if (!payload) return;
+    if (payload.type === "close") {
+      onClose();
+    } else if (payload.type === "share-png" && payload.dataUrl) {
+      void sharePngDataUrl(
+        payload.dataUrl,
+        payload.filename ?? `t3-code-wrapped-${WRAPPED_YEAR}.png`,
+      );
     }
   };
 

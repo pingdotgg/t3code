@@ -769,6 +769,55 @@ it.effect.each(["an existing"] as const)(
     ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("resolves repository paths when Git takes more than five seconds to start", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const started = yield* Deferred.make<void>();
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const handle = yield* delegate.spawn(command);
+          if (
+            !ChildProcess.isStandardCommand(command) ||
+            !command.args.includes("--git-common-dir") ||
+            !command.args.includes("--show-toplevel")
+          ) {
+            return handle;
+          }
+          return ChildProcessSpawner.makeHandle({
+            ...handle,
+            exitCode: Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Effect.sleep("6 seconds")),
+              Effect.andThen(handle.exitCode),
+            ),
+          });
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      yield* writeTextFile(cwd, "new.txt", "new\n");
+      const preview = yield* driver
+        .getReviewDiffPreview({
+          cwd,
+          file: { path: "new.txt", previousPath: null, sourceKind: "working-tree" },
+        })
+        .pipe(Effect.forkChild);
+
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("6 seconds");
+      assert.deepStrictEqual(
+        (yield* Fiber.join(preview)).sources
+          .find((source) => source.kind === "working-tree")
+          ?.files?.map((file) => file.path),
+        ["new.txt"],
+      );
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each(["on a branch", "detached", "unborn"] as const)(
   "reuses the cached repository layout for review requests when %s",
   (state) =>
@@ -1657,6 +1706,22 @@ it.effect("finds a Greek branch when the uppercase query prefix ends in sigma", 
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
+it.effect("matches an ASCII query against accented and differently cased branches", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["branch", "Feature/Cafe-menu"]);
+    yield* git(cwd, ["branch", "feature/café"]);
+    yield* git(cwd, ["branch", "other"]);
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const list = yield* driver.listRefs({ cwd, refresh: true, query: "FEATURE/CAFE" });
+    assert.sameMembers(
+      list.refs.map((ref) => ref.name),
+      ["Feature/Cafe-menu", "feature/café"],
+    );
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
 it.effect("lists external worktrees and branches even within the ref snapshot refresh window", () =>
   Effect.gen(function* () {
     const cwd = yield* makeTmpDir();
@@ -1690,6 +1755,35 @@ it.effect("lists external worktrees and branches even within the ref snapshot re
       madeOutside.refs.map((ref) => [ref.name, ref.worktreePath]),
       [["made-outside", null]],
     );
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect("lists a branch being rebased or bisected with its detached worktree", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    const path = yield* Path.Path;
+    const rebasing = path.join(cwd, "rebasing");
+    const bisecting = path.join(cwd, "bisecting");
+    yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["worktree", "add", "-b", "rebasing", rebasing]);
+    yield* git(cwd, ["worktree", "add", "-b", "bisecting", bisecting]);
+    // The exec step fails, so the rebase stops with HEAD detached.
+    yield* git(rebasing, ["rebase", "--exec", "false", "--root"]).pipe(Effect.ignore);
+    yield* git(bisecting, ["commit", "--allow-empty", "-m", "one"]);
+    yield* git(bisecting, ["commit", "--allow-empty", "-m", "two"]);
+    yield* git(bisecting, ["bisect", "start", "HEAD", "HEAD~2"]);
+
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    // The branch toolbar confirms a claim by reading inside the claimed worktree.
+    for (const readCwd of [cwd, rebasing, bisecting]) {
+      const refs = yield* driver.listRefs({ cwd: readCwd, refresh: true });
+      assert.deepStrictEqual(
+        ["rebasing", "bisecting"].map(
+          (name) => refs.refs.find((ref) => ref.name === name)?.worktreePath,
+        ),
+        [rebasing, bisecting],
+      );
+    }
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
@@ -5078,6 +5172,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ]);
           assert.include(dirty.diff, "-before");
           assert.include(dirty.diff, "+after!");
+          // A clean refresh at an older mtime must not hide an edit restoring that mtime.
+          yield* writeTextFile(cwd, "tracked.txt", "before\n");
+          yield* fileSystem.utimes(filePath, timestamp - 1, timestamp - 1);
+          yield* driver.getReviewDiffPreview({ cwd });
+          yield* writeTextFile(cwd, "tracked.txt", "edited\n");
+          yield* fileSystem.utimes(filePath, timestamp - 1, timestamp - 1);
+          const edited = yield* driver.getReviewDiffPreview({ cwd });
+          assert.include(
+            edited.sources.find((source) => source.kind === "working-tree")!.diff,
+            "+edited",
+          );
           assert.deepStrictEqual(yield* fileSystem.readFile(indexPath), originalIndex);
           assert.deepStrictEqual((yield* fileSystem.stat(indexPath)).mtime, originalIndexMtime);
         }),
@@ -5559,6 +5664,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           },
           { path: "new.txt", previousPath: null, changeType: "new", additions: 1, deletions: 0 },
         ]);
+
+        // Reads reuse a refreshed copy of the index, which staging must replace.
+        yield* git(cwd, ["add", "new.txt"]);
+        yield* writeTextFile(cwd, "later.txt", "later\n");
+        const staged = yield* driver.getReviewDiffPreview({ cwd, baseRef: initialBranch });
+        assert.deepStrictEqual(
+          sourceFiles(staged, "branch-range")?.map((file) => file.path),
+          ["README.md", "later.txt", "new.txt"],
+        );
       }),
     );
 
@@ -6359,6 +6473,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("distinguishes actual branches named like Git's porcelain markers", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const branch = () =>
+          driver
+            .statusDetailsLocal(cwd, { includeDivergence: false, includeNumstat: false })
+            .pipe(Effect.map((status) => status.branch));
+
+        assert.equal(yield* branch(), initialBranch);
+        for (const name of ["(detached)", "(unknown)"]) {
+          yield* git(cwd, ["switch", "-c", name]);
+          assert.equal(yield* branch(), name);
+        }
+        yield* git(cwd, ["switch", "--detach"]);
+        assert.equal(yield* branch(), null);
+        // This is the HEAD Git writes before a clone has checked out a branch.
+        yield* writeTextFile(cwd, ".git/HEAD", "ref: refs/heads/.invalid\n");
+        assert.equal(yield* branch(), null);
+      }),
+    );
+
     it.effect("reports status on unborn HEAD without failing or dropping its upstream", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -6615,11 +6752,30 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["fetch", "origin"]);
         const initial = yield* snapshot;
         assert.isNotNull(initial);
+        const traced = yield* snapshot.pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...(yield* HostProcess.Environment),
+            GIT_TRACE: "1",
+            GIT_TRACE_SETUP: "1",
+            GIT_TRACE_PERFORMANCE: "1",
+            GIT_TRACE_REFS: "1",
+            GIT_TRACE_BARE: "1",
+            GIT_TRACE2: "1",
+            GIT_TRACE2_BRIEF: "1",
+            GIT_TRACE2_PERF: "1",
+            GIT_TRACE2_PERF_BRIEF: "1",
+            GIT_TRACE2_EVENT: "1",
+          }),
+        );
+        assert.equal(traced, initial);
+        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/turn", "HEAD"]);
+        assert.equal(yield* snapshot, initial);
         yield* git(cwd, ["fetch", "origin"]);
         assert.equal(yield* snapshot, initial);
 
         yield* git(cwd, ["branch", "same-commit"]);
         const beforeCheckout = yield* snapshot;
+        assert.notEqual(beforeCheckout, initial);
         const refsBeforeCheckout = yield* git(cwd, ["show-ref", "--head"]);
         yield* git(cwd, ["checkout", "same-commit"]);
         assert.equal(yield* git(cwd, ["show-ref", "--head"]), refsBeforeCheckout);
@@ -7113,47 +7269,59 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       },
     );
 
-    it.effect("makes background upstream status fetches non-interactive", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        const tempDir = yield* makeTmpDir("git-vcs-driver-ssh-env-");
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        const fileSystem = yield* FileSystem.FileSystem;
-        const pathService = yield* Path.Path;
-        const sshLogPath = pathService.join(tempDir, "ssh-env.txt");
-        const sshWrapperPath = yield* pathService.fromFileUrl(
-          new URL("./testing/GitVcsDriverCore.fixture.sh", import.meta.url),
-        );
-        // Git runs GIT_SSH_COMMAND through sh, so the checkout path needs shell quoting.
-        const shellQuotedSshWrapperPath = `'${sshWrapperPath.replaceAll("'", `'\\''`)}'`;
+    it.effect.each([false, true])(
+      "makes background and workspace fetches non-interactive (preserve askpass: %s)",
+      (preserveAskpass) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const tempDir = yield* makeTmpDir("git-vcs-driver-ssh-env-");
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const fileSystem = yield* FileSystem.FileSystem;
+          const pathService = yield* Path.Path;
+          const sshLogPath = pathService.join(tempDir, "ssh-env.txt");
+          const sshWrapperPath = yield* pathService.fromFileUrl(
+            new URL("./testing/GitVcsDriverCore.fixture.sh", import.meta.url),
+          );
+          // Git runs GIT_SSH_COMMAND through sh, so the checkout path needs shell quoting.
+          const shellQuotedSshWrapperPath = `'${sshWrapperPath.replaceAll("'", `'\\''`)}'`;
 
-        yield* git(cwd, ["remote", "add", "origin", "ssh://example.invalid/repo.git"]);
-        yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
-        yield* git(cwd, ["branch", "--set-upstream-to", `origin/${initialBranch}`]);
+          yield* git(cwd, ["remote", "add", "origin", "ssh://example.invalid/repo.git"]);
+          yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+          yield* git(cwd, ["branch", "--set-upstream-to", `origin/${initialBranch}`]);
 
-        yield* Effect.gen(function* () {
-          yield* (yield* GitVcsDriver.GitVcsDriver).statusDetails(cwd);
+          yield* Effect.gen(function* () {
+            const driver = yield* GitVcsDriver.GitVcsDriver;
+            const expected = [
+              "GCM_INTERACTIVE=never",
+              `GIT_ASKPASS=${preserveAskpass ? "git-askpass" : ""}`,
+              "GIT_TERMINAL_PROMPT=0",
+              "SSH_ASKPASS=",
+              "SSH_ASKPASS_REQUIRE=never",
+            ];
+            const readLog = fileSystem
+              .readFileString(sshLogPath)
+              .pipe(Effect.map((log) => log.trim().split(/\r?\n/)));
 
-          assert.deepEqual((yield* fileSystem.readFileString(sshLogPath)).trim().split(/\r?\n/), [
-            "GCM_INTERACTIVE=never",
-            "GIT_ASKPASS=",
-            "GIT_TERMINAL_PROMPT=0",
-            "SSH_ASKPASS=",
-            "SSH_ASKPASS_REQUIRE=never",
-          ]);
-        }).pipe(
-          Effect.provideService(HostProcess.Environment, {
-            ...(yield* HostProcess.Environment),
-            GIT_SSH_COMMAND: shellQuotedSshWrapperPath,
-            GCM_INTERACTIVE: "always",
-            GIT_ASKPASS: "git-askpass",
-            GIT_TERMINAL_PROMPT: "1",
-            SSH_ASKPASS: "ssh-askpass",
-            SSH_ASKPASS_REQUIRE: "force",
-            T3_TEST_SSH_ASKPASS_LOG: sshLogPath,
-          }),
-        );
-      }),
+            yield* driver.statusDetails(cwd);
+            assert.deepEqual(yield* readLog, expected);
+            yield* fileSystem.remove(sshLogPath);
+
+            yield* Effect.result(driver.fetchRemote({ cwd, remoteName: "origin" }));
+            assert.deepEqual(yield* readLog, expected);
+          }).pipe(
+            Effect.provideService(HostProcess.Environment, {
+              ...(yield* HostProcess.Environment),
+              GIT_SSH_COMMAND: shellQuotedSshWrapperPath,
+              GCM_INTERACTIVE: "always",
+              GIT_ASKPASS: "git-askpass",
+              GIT_TERMINAL_PROMPT: "1",
+              SSH_ASKPASS: "ssh-askpass",
+              SSH_ASKPASS_REQUIRE: "force",
+              T3_TEST_SSH_ASKPASS_LOG: sshLogPath,
+              T3CODE_GIT_PRESERVE_ASKPASS: preserveAskpass ? "1" : "0",
+            }),
+          );
+        }),
     );
 
     it.effect("reuses the no-upstream fallback ahead count for default-branch delta", () =>
@@ -7253,6 +7421,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(remoteOnly.refs.length, 1);
         assert.equal(remoteOnly.refs[0]?.name, `origin/${initialBranch}`);
         assert.equal(remoteOnly.refs[0]?.isRemote, true);
+
+        const localOnly = yield* driver.listRefs({
+          cwd,
+          includeMatchingRemoteRefs: true,
+          refKind: "local",
+        });
+        assert.deepEqual(
+          localOnly.refs.map((ref) => ref.isRemote),
+          localOnly.refs.map(() => false),
+        );
+        assert.equal(localOnly.totalCount, complete.refs.filter((ref) => !ref.isRemote).length);
 
         const tracked = complete.refs.find((ref) => ref.name === "feature/a");
         assert.ok(tracked);
@@ -9249,6 +9428,38 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const status = yield* git(cwd, ["status", "--porcelain"]);
         assert.include(status, "?? selected1.txt");
       }),
+    );
+
+    // Windows file names cannot hold a carriage return.
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "refuses to commit a conflicted file whose name holds a carriage return",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const file = "a\rb.txt";
+          yield* writeTextFile(cwd, file, "base\n");
+          yield* git(cwd, ["add", file]);
+          yield* git(cwd, ["commit", "-m", "Add file"]);
+          yield* writeTextFile(cwd, file, "stashed version\n");
+          yield* git(cwd, ["stash"]);
+          yield* writeTextFile(cwd, file, "committed version\n");
+          yield* git(cwd, ["commit", "-am", "Change file"]);
+          const pop = yield* driver.execute({
+            operation: "test.stashPop",
+            cwd,
+            args: ["stash", "pop"],
+            allowNonZeroExit: true,
+          });
+          assert.equal(pop.exitCode, 1);
+
+          const error = yield* driver.prepareCommitContext(cwd).pipe(Effect.flip);
+          assert.equal(
+            error.detail,
+            `Cannot commit with unresolved merge conflicts in ${file}. Resolve them, then commit.`,
+          );
+        }),
     );
 
     it.effect("keeps other files conflicted through a selected-file commit", () =>

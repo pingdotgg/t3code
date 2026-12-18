@@ -14,6 +14,7 @@ import {
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
+import type { ForkLatest } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
@@ -80,6 +81,7 @@ import {
   useComposerPullRequestSearch,
   useThreadSearch,
 } from "../../state/queries";
+import { threadOpens } from "../../state/threadOpens";
 import type { ModelOption } from "../../lib/modelOptions";
 import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
@@ -140,12 +142,14 @@ export function buildComposerSlashCommandItems(
     readonly offersUsageLimits?: boolean;
     /** T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live. */
     readonly offersFreshSession?: boolean;
+    readonly offersFork?: boolean;
     readonly offersSideChat?: boolean;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
   },
   resolve: MessageResolver = mSource,
 ): ComposerCommandItem[] {
   const query = input.query.toLowerCase();
+  const nfcQuery = query.normalize("NFC");
   const items: ComposerCommandItem[] = "model".includes(query)
     ? [
         {
@@ -158,8 +162,7 @@ export function buildComposerSlashCommandItems(
       ]
     : [];
 
-  // Providers expand commands only at the start of a message. T3 commands
-  // change local state and do not have this restriction, except `/clear`.
+  // Only the model picker works inside a message.
   if (!input.atMessageStart) return items;
   if (input.offersSideChat) {
     for (const [command, description] of [
@@ -176,6 +179,15 @@ export function buildComposerSlashCommandItems(
       });
     }
   }
+  if (input.offersFork && "fork".includes(query)) {
+    items.push({
+      id: "cmd:fork",
+      type: "slash-command",
+      command: "fork",
+      label: "/fork",
+      description: resolve(msg("Fork from the last response")),
+    });
+  }
   if (input.offersFreshSession && "clear".includes(query)) {
     items.push({
       id: "cmd:clear",
@@ -186,7 +198,9 @@ export function buildComposerSlashCommandItems(
     });
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
-    if (!command.name.toLowerCase().includes(query)) continue;
+    const name = command.name.toLowerCase();
+    if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
+    if (name === "fork") continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
@@ -299,6 +313,7 @@ export function useComposerCommandMenu({
   modelOptions,
   modelProviders,
   onFreshSession,
+  onForkLatest,
   offersSideChat = false,
 }: {
   readonly draftMessage: string;
@@ -327,6 +342,7 @@ export function useComposerCommandMenu({
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
+  readonly onForkLatest?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
 }) {
   const gt = useGT();
@@ -435,6 +451,7 @@ export function useComposerCommandMenu({
           hasThread,
           hasCompactableConversation,
           offersUsageLimits,
+          offersFork: onForkLatest !== undefined,
           offersFreshSession: onFreshSession !== undefined,
           offersSideChat,
           selectedProviderStatus: selectedProviderStatus
@@ -565,6 +582,7 @@ export function useComposerCommandMenu({
               excludeThreadId: currentThreadId,
               query: trigger.query,
               now,
+              threadOpens,
             },
             messages,
           )
@@ -804,18 +822,26 @@ export function useComposerCommandMenu({
       return;
     }
 
-    const clearTriggerThen = (action: () => void) => {
+    const clearTrigger = () => {
       const cleared = replaceTextRange(text, active.rangeStart, active.rangeEnd, "");
       setSelection({ start: cleared.cursor, end: cleared.cursor });
       onChangeDraftMessage(cleared.text);
-      action();
+      return true;
     };
     if (item.type === "slash-command" && item.command === "model") {
-      clearTriggerThen(onOpenModelPicker);
+      clearTrigger();
+      onOpenModelPicker();
+      return;
+    }
+    if (item.type === "slash-command" && item.command === "fork" && onForkLatest) {
+      void onForkLatest(
+        () => !!ownerKey && getComposerDraftSnapshot(ownerKey).text === text && clearTrigger(),
+      );
       return;
     }
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {
-      clearTriggerThen(onFreshSession);
+      clearTrigger();
+      onFreshSession();
       return;
     }
     if (
@@ -823,7 +849,8 @@ export function useComposerCommandMenu({
       item.command.name === USAGE_LIMITS_COMMAND.name &&
       onUsageLimits
     ) {
-      clearTriggerThen(onUsageLimits);
+      clearTrigger();
+      onUsageLimits();
       return;
     }
 

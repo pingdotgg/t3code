@@ -26,6 +26,7 @@ import {
 } from "./deviceStreamSession";
 import type { DeviceHardwareButton, DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 import { observeResize } from "~/lib/observeResize";
+import { isPressMove } from "~/lib/pressPointer";
 
 const NO_SESSION_ATOM = Atom.make<DeviceStreamSession | null>(null).pipe(
   Atom.withLabel("device-stream:none"),
@@ -209,7 +210,12 @@ export function DeviceStreamView(props: {
   );
   const axElements = AsyncResult.getOrElse(axResult, () => NO_AX_ELEMENTS);
 
-  const activePointer = useRef<{ id: number; x: number; y: number } | null>(null);
+  const activePointer = useRef<{
+    pointerId: number;
+    pointerType: string;
+    x: number;
+    y: number;
+  } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pointer ownership when its device input connection disconnects or is replaced
   useEffect(() => {
     if (!client || !inputState.connected) return;
@@ -226,7 +232,7 @@ export function DeviceStreamView(props: {
 
   const endPointer = (event: React.PointerEvent<HTMLElement>) => {
     const pointer = activePointer.current;
-    if (pointer?.id !== event.pointerId) return;
+    if (pointer?.pointerId !== event.pointerId) return;
     activePointer.current = null;
     const { x, y } = event.type === "lostpointercapture" ? pointer : normalizedPoint(event);
     client?.sendTouch("end", x, y);
@@ -365,13 +371,19 @@ export function DeviceStreamView(props: {
             event.currentTarget.setPointerCapture(event.pointerId);
             (event.currentTarget.parentElement as HTMLElement | null)?.focus();
             const { x, y } = normalizedPoint(event);
-            activePointer.current = { id: event.pointerId, x, y };
+            activePointer.current = {
+              pointerId: event.pointerId,
+              pointerType: event.pointerType,
+              x,
+              y,
+            };
             client?.sendTouch("begin", x, y);
           }}
           onPointerMove={(event) => {
-            if (activePointer.current?.id !== event.pointerId) return;
+            const pointer = activePointer.current;
+            if (!pointer || !isPressMove(pointer, event)) return;
             const { x, y } = normalizedPoint(event);
-            activePointer.current = { id: event.pointerId, x, y };
+            activePointer.current = { ...pointer, x, y };
             client?.sendTouch("move", x, y);
           }}
           onPointerUp={endPointer}

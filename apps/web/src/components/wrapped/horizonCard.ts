@@ -134,13 +134,6 @@ export function formatMinuteLabel(minute: number | null, fallbackHour: number): 
   return `${h12}:${String(mins).padStart(2, "0")} ${suffix}`;
 }
 
-export function formatDateWithYear(day: string | null, year: number): string {
-  if (!day) return String(year);
-  const short = formatWrappedShortDate(day);
-  const parsedYear = day.slice(0, 4);
-  return /^\d{4}$/.test(parsedYear) ? `${short}, ${parsedYear}` : `${short}, ${year}`;
-}
-
 export function formatDateRangeShort(
   firstDay: string | null,
   lastDay: string | null,

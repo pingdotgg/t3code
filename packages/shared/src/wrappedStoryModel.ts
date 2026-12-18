@@ -362,17 +362,6 @@ export function formatWrappedShortDate(day: string | null): string {
   }).format(parsed);
 }
 
-export function formatWrappedLongDate(day: string | null): string {
-  if (!day) return "";
-  const parsed = Date.parse(`${day}T12:00:00Z`);
-  if (!Number.isFinite(parsed)) return day;
-  return new Intl.DateTimeFormat("en-US", {
-    month: "long",
-    day: "numeric",
-    timeZone: "UTC",
-  }).format(parsed);
-}
-
 export function formatWrappedStreakSpan(start: string, end: string): string {
   if (start.slice(0, 7) === end.slice(0, 7)) {
     const endDay = Number.parseInt(end.slice(8, 10), 10);

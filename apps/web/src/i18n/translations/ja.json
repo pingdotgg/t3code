@@ -2426,7 +2426,15 @@
   "fa8574804caba656": [["step"], " でスリープ中"],
   "2f83677044ff3a39": [["pool"], " を待機中"],
   "9857884318f5d36c": [["run"], " を実行"],
-  "b587ba15d20394a8": [["count"], " 件の実行が進行中"],
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件の実行が進行中"]
+      }
+    ]
+  ],
   "6826ad7049c1da32": "待機中",
   "3f4c4394275ba960": [["step"], " を待機中"],
   "96e261ec462ae465": "完了",
@@ -2853,6 +2861,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["「", ["name"], "」は添付ファイルの上限 ", ["size"], " を超えています。"],
+  "b4761d662bed1fc9": "最後の応答からフォークできません。",
   "7a852a806bf97a90": "このアカウントでは T3 Connect 経由でその環境に到達できませんでした。",
   "2cab5cc58b8bf952": "デバイスツールのバージョンはまだ確認されていません。",
   "faf9a54c3da0cfa0": "デバイスハブ",
@@ -3622,11 +3631,19 @@
   "9993eae2878cea04": "コンテキストを圧縮しています",
   "652d49a870f94e28": ["コンテキストを圧縮しました (", ["before"], " → ", ["after"], " トークン)"],
   "16c02d4e869171fd": "コンテキストを圧縮しました",
+  "5ef0f0c490befdec": ["拒否 · ", ["label"]],
+  "dd7a0e610bf902ea": ["停止 · ", ["label"]],
+  "9853fc48123a72bc": ["失敗 · ", ["label"]],
   "72161971be7a78f6": "コマンドを実行中",
   "0ab0a23e9ef2d537": "失敗したコマンド",
   "f1a5c9265c6696b0": "拒否されたコマンド",
   "0e2fac3a29f00795": "停止したコマンド",
   "88a050751d858e0e": "コマンドを実行しました",
+  "07376fb60aafbb40": ["拒否 · ", ["path"]],
+  "fab434b13ad60559": ["停止 · ", ["path"]],
+  "ab679a5ba95bf9b2": [["label"], " を作成できませんでした"],
+  "ff98175d9ea0ed3b": [["label"], " を編集できませんでした"],
+  "2c35be7a859941f0": [["label"], " を作成中"],
   "c86bded629290a45": [
     [
       "count",
@@ -3702,7 +3719,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], "、", ["second"]],
-  "b3b574a4fc90cc14": [["items"], "、", ["last"]],
   "645318050ff9cf71": "思考",
   "fa44b4c161a9e427": ["思考 (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -6360,6 +6376,7 @@
   "c239ef746faef305": "他のアプリで T3 Code を使用 (MCP)",
   "c4a57796810f295b": "ワークフローを開く",
   "cb786d50180baabf": "使用量を開く",
+  "f870e34a14ad3a3c": "Open Wrapped 2026",
   "43bf8f748f083289": "次のワークスペース領域にフォーカス",
   "b67bb846c01caafa": "前のワークスペース領域にフォーカス",
   "534ca1f3a56c84db": "設定を開く",
@@ -7552,6 +7569,7 @@
   "58be89b53188dea6": "このスレッドの会話履歴が完全に消去されます。",
   "2713f967f437f01d": "スレッドを削除できませんでした",
   "2a75a0477e58f02c": ["プロジェクト: ", ["projects"]],
+  "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "プロジェクトを検索",
   "c5411f9b4e5753a8": "プロジェクトを検索...",
   "a39800db88f2d5c6": [["project"], " のプロジェクト設定"],
@@ -8937,10 +8955,13 @@
   "d3287679a6193a80": "実行中",
   "2188eee8f81b0f51": "サブエージェントを開く",
   "b90e87f4b7125237": "詳細",
-  "16dc67f5429d8bae": "バックグラウンドの作業",
+  "d95c0ec500affcbd": "非表示",
+  "a3a757da09429992": "バックグラウンドの作業",
   "cd4d7b3556bc9fdf": "貼り付けた画像のコピーがまだ完了していません。少し待ってからもう一度貼り付けてください。",
   "3a630343c380cc91": "質問への回答にターミナルの出力は追加できません。",
   "f18898795b277134": "先に質問に回答するか閉じてから、チャットに追加してください。",
+  "f375755981ab2e2b": "送信前にキー名の重複を解消してください。",
+  "32137d14e14a2f21": "送信前に保留中のキーを保護または削除してください。",
   "8178a60ae9696668": "質問への回答でファイルを送信するには、このサーバーを更新してください",
   "ed9c6eb7c5321dcf": "中断されたファイルをもう一度添付するか、削除してください",
   "9c1fd8d1616cfe23": "中断されたファイルをもう一度添付するか、削除してください",
@@ -8962,6 +8983,8 @@
   "bbe74fb72b580e54": "フォルダーを追加できません",
   "3d8f1885a3a44cc6": "フォルダーを参照できるのは、このコンピューターで実行中のサーバーのみです",
   "06b27eebdd3f33be": "フォルダーの選択を開けませんでした",
+  "107939c6a1f8b95e": "この回答には選択が必要です。回答後に下書きで貼り付けたキーを確認してください。",
+  "ceb38970ff933095": "一部のキーを保護できませんでした。もう一度お試しください。",
   "e09777ac514010b6": "スレッドのコンテキストを読み込んでいます…",
   "479375e8d537cea3": [
     [
@@ -8993,6 +9016,8 @@
   "dda50387fe076103": "スレッドを開始するには上でプロジェクトを選択してください",
   "94722bcbd8fb621e": "メッセージを送信するには設定でプロバイダーを有効にしてください",
   "aa043d5d3cbc027c": "提案されたプロンプトを使用",
+  "6f4555929091e289": "キーを保護",
+  "c26bcadea290b1d5": ["すべて保護（", ["count"], "）"],
   "f8f53a7be3e36bb7": [
     {
       "i": 1,
@@ -9650,9 +9675,6 @@
     " トークン"
   ],
   "5e304d3afa0b58f1": "軌道修正で中断",
-  "4e3942af3dfcf2dc": "ミニマップをシステム音声と同期",
-  "73b77a70fe8f8de2": "ミニマップの表示中は、通話や通知を含むこのデバイスのすべての音声に自動で反応します。開始時に画面へのアクセスが必要です。映像の取得はすぐに停止します。音声はこのデバイス内でのみ処理され、保存されません。",
-  "823d3d690f50920d": "システム音声との同期を開始できませんでした。画面とシステム音声へのアクセス権限を確認してください。",
   "a060187e70ab99ff": "新しいモデル",
   "9c02cb24883723b8": "新規",
   "6be60e9733a1cef6": "お気に入りから削除",
@@ -9734,6 +9756,11 @@
   "c49793ad30124210": "パネルを最大化",
   "624adfca6a962529": ["パネルのサイズを戻す (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["パネルを最大化 (", ["shortcut"], ")"],
+  "e899a947a2091ee6": "キー名",
+  "0754bbb9be3c7dbc": "そのまま貼り付け",
+  "9b20df3e21a3d401": "名前を変更",
+  "8cbef9d49220e19b": "キー名が重複しています",
+  "8322e484448eb9c1": "既存のキーを置き換える",
   "6235ffd3f9e6e53e": "プランをコピーする際にクリップボード API を利用できませんでした。",
   "b2087513c8c98673": "プランをクリップボードにコピーできませんでした。",
   "4ec45d8f95fdcfe2": "プランをコピーできませんでした",
@@ -9870,6 +9897,7 @@
   "9d4dd7d1d3c2c1bf": "Issue を利用できません",
   "c9036646186708d6": "Issue を参照するには、この環境の T3 Code サーバーを更新してください。",
   "d11234c744676a1e": [["label"], "を表示"],
+  "fe7cbb7c366db384": "キーの全文が下書きに表示され、送信するとチャット履歴にも残ります。",
   "993dcd04611f9571": "安全に保存",
   "c4e024a0269050de": ["サイドチャット「", ["title"], "」を削除しますか？"],
   "a64b88f40d61fcbb": "会話履歴が完全に消去されます。",
@@ -10029,7 +10057,6 @@
   "a249c54a2e2de3b4": "CPU",
   "15166c1be00d83be": "利用不可",
   "9086c514bf648d6b": [["count"], " 個の CPU"],
-  "84abaaf04253aea5": "処理が空き CPU またはディスクを待っているため、エージェントの動作が遅くなっています。",
   "74e11fa4858279e7": "メモリ",
   "1c528b5b00db717f": [["available"], " 使用可能"],
   "2a38ecc77815d9a8": "システムがメモリを解放する間、エージェントが待たされ続けています。",
@@ -10852,6 +10879,8 @@
   "8adb8d5bf0dd8021": "マシンの負荷",
   "65ffeb57c792abf4": "系譜とサイドチャット",
   "be81ceabbb653b72": [["label"], " を編集中"],
+  "0f8f5455c3cd666f": [["label"], " を作成しました"],
+  "e33b2780c2056117": [["label"], " を編集しました"],
   "42f51f3ddf0d05fa": ["Web で ", ["label"], " を検索中"],
   "d5e49858274cf431": [["label"], " を検索中"],
   "d68b45e475008816": [["text"], " 続きはスレッドで。"],
@@ -10954,6 +10983,7 @@
   "9b9e4718603d7ee4": "このスレッドの応答モデルを切り替え",
   "7622fc5f36567f48": "新しいサイドチャットで別の質問をする",
   "fc03ea4f0b8998b7": "/side と同じ",
+  "18617c48ad63b6fb": "最後の応答からフォーク",
   "cdba0f49a3696806": "新しいセッションを開始します。以前のメッセージは表示されたままです",
   "5b64e8bec77304dd": "プロバイダーのコマンドを実行",
   "e9be2b28ba668425": [["scope"], " のスキル"],
@@ -11033,6 +11063,7 @@
   "742ce4cd7cd769fd": "一部の添付ファイルは復元されませんでした",
   "6ca648b265e746d8": "退避した項目が戻る可能性があります",
   "989a6088ad746efc": "ブラウザーのストレージが削除を拒否したため、再読み込み後にこのプロンプトが再表示される可能性があります。",
+  "fca93266dde179b4": "下書きを退避する前に、保留中のキーを保護または削除してください。",
   "b345a9b725d6628f": "チップが確定したら、もう一度退避してください。",
   "eb62502ae9bd9efb": "貼り付けた画像をまだ圧縮しています。",
   "007822d7fd32df98": "圧縮が終わったら、もう一度退避してください。",
@@ -11847,6 +11878,7 @@
   "56d3f4a265db57b9": "更新しています…",
   "17b6d4a362afabc4": "ファイルを更新",
   "3e7ac644de5ef747": "ファイルを検索",
+  "fa7de5b27d4622aa": "新しいタブで開く",
   "c505637f45050dc1": "プレビューを開く",
   "9b06e8601b5b3727": "メンションをコピー",
   "b0e67819483ba238": "メンションをコピーできませんでした",
@@ -12172,6 +12204,7 @@
   "df5572b5037fcc00": "このリンクは終了しました",
   "b9c414af6d2a3ed0": "所有者がこのスレッドの共有を停止しました。",
   "f6edcb17e2af24fe": "あなたの名前",
+  "04251538afa1eaf4": "所有者",
   "f5506b73a24c8877": "あなた",
   "9133aab202ae40be": ["モデル: ", ["model"]],
   "d850daf1b6b2ef12": "添付ファイル",
@@ -13197,6 +13230,12 @@
     },
     "のアクティビティを読み込めませんでした"
   ],
+  "8ee720af9d54a762": "プレビューを表示できません",
+  "21143872c444ccc5": "成果物を読み込めませんでした",
+  "8a1f9bbe21d7c3c8": "前へ",
+  "5eb8c8980296dbfb": "次へ",
+  "c317fa79a76d4963": "ソース",
+  "552a619e54d5a384": "このリビジョンに成果物はありません",
   "92bb23bf0e906311": ["このブランチは ", ["baseBranch"], " より古くなっています。"],
   "03183bdbc98d63e5": [
     [
@@ -13537,6 +13576,7 @@
   "024ec064a9f0b185": "ガイド",
   "74e3163daa24f352": "タイムライン",
   "260d3f90ee2189e8": "コード",
+  "fbbc0fcfaa7c13a2": "成果物",
   "2b93a48530141456": "チェックアウトコマンドをコピーできませんでした",
   "3024842038c65a19": [
     [
@@ -15056,8 +15096,11 @@
   "8945d4f46f6f548f": "推論レベルの表示をデフォルトにリセット",
   "ed11c79aa6b8865d": "推論レベルの表示",
   "09e3374ce6e149d0": "文字 (デフォルト)",
+  "45b09710cf223ed7": "検出したメールアドレス、IP アドレス、API キーを画面上で隠します。一部の情報は表示されたままになる場合があります。送信やコピーするテキストは変わりません。",
   "b39959839820cb3f": "メッセージと Markdown のプレビューで、$x^2$ や \\[x^2\\] などの LaTeX 数式を組版します。入力欄では TeX のソースを編集できるままです。",
   "fbf55f7b88a7ed01": "数式のレンダリングをデフォルトにリセット",
+  "a81738c75c1f0847": "配信モード",
+  "2b918a120ee107fa": "ストリーミング 画面共有 プライバシー 機密情報",
   "742e09370bcf1022": "数式をレンダリング",
   "d63c0bde4186681f": "パネルの開閉の速さを設定します。",
   "a7bf434e6b31c8fd": "パネルのアニメーション時間",
@@ -15444,6 +15487,25 @@
     "新しいターミナルでは ",
     ["path"],
     " にある別の t3 が先に実行されます。T3 Code の t3 を使うには、それを削除してください。"
+  ],
+  "fa6555b0b7d0ae5c": [
+    "WSL (",
+    ["distro"],
+    ") のどのターミナルからでも、T3 Code の CLI を `t3` として実行できるようにします。"
+  ],
+  "985671631c3dd1db": [
+    "WSL (",
+    ["distro"],
+    ") の ",
+    ["path"],
+    " にインストールしました。使うには新しい WSL ターミナルを開いてください。"
+  ],
+  "b5de56eab5cea1d8": [
+    "WSL (",
+    ["distro"],
+    ") の ",
+    ["path"],
+    " にインストールしましたが、まだ PATH に含まれていません。`t3` を実行するには、そのフォルダーを PATH に追加してください。"
   ],
   "003d296d65c98d09": "T3 Code の CLI を、どのターミナルからでも `t3` として実行できるようにします。",
   "497204e7b2dfae2d": [
@@ -20557,6 +20619,7 @@
   "2fbd421139ce3c29": "戻る",
   "c4828c33d09ed09c": "進む",
   "18600b36873c0a35": "T3 Code ホーム",
+  "5afc832c2b411877": "Wrapped 2026",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -20581,11 +20644,14 @@
   "c153f5c952ec25fd": [["count"], " 台のマシンに対応が必要です"],
   "dbf65348c52b51c2": [["count"], " 台のマシンでメモリが不足しています"],
   "a7bebb258ce00a08": [["count"], " 台のマシンでディスクの空き容量がほとんどありません"],
+  "5941295d99a5750d": [["count"], " 台のマシンでディスク I/O 待ちが発生しています"],
   "363c45212a7c270b": [["count"], " 台のマシンが過負荷です"],
   "a5f1381358ff85c4": "メモリ不足",
   "17cd422cc04c96ad": [["name"], " のメモリが不足しています"],
   "73c1c19ec2b2398d": "ディスク容量がほぼありません",
   "ac73cf5a2fe2e009": [["name"], " のディスク容量がほぼありません"],
+  "761dcc4ab9495a43": "ディスク I/O 待ち",
+  "7a223883fd320bba": [["name"], " でディスク I/O 待ちが発生しています"],
   "d931ea4a823c5243": "マシンが過負荷です",
   "20de429f218cecde": [["name"], " が過負荷です"],
   "cc68f10e6c5a1150": "システムがメモリを解放する間、エージェントが待たされ続けるため、応答しなくなる可能性があります。最も大きいエージェントを停止すると、他のエージェントが楽になります。",
@@ -20595,8 +20661,8 @@
     ["free"],
     " です。いっぱいになるとエージェントは失敗します。不要になったワークツリーを削除してください。"
   ],
-  "79c1175191d93fb9": "ほとんどの時間、処理が空き CPU を待っているため、エージェントとビルドの動作が遅くなっています。",
-  "a6932d527b6e3772": "ほとんどの時間、処理がディスクの読み書きを待っているため、エージェントの動作が遅くなっています。",
+  "a2ef71d438eccb33": "一部のタスクが CPU の空きを待っています。",
+  "17fa2f20e4ca5c3f": "一部のタスクがディスクの読み書きの完了を待っています。",
   "3bcac46e6636e88c": [["count"], " コア"],
   "c49a17fe2c9e1346": "通知を閉じる",
   "4845d80ee1fe19a3": "解消するまで",
@@ -21306,6 +21372,7 @@
       }
     ]
   ],
+  "6595ad358d877e28": "環境を絞り込む",
   "05df841368f3c7ec": "一部の環境で使用量を報告できませんでした",
   "d66fb5526257009b": "スキャン中…",
   "9e0cde6ba449c59f": "準備完了",
@@ -21900,6 +21967,763 @@
   ],
   "5ea573fd09e96d35": "TOP PR",
   "085dc5748ce3f10d": "DEEPEST THREAD",
+  "793cbfe40ed347c3": [
+    "of API work,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "$",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "blended per merged PR across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
+  ],
+  "53f1cde973cd866b": [
+    "of API work,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "$",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "per prompt across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
+  ],
+  "3bbf79d2260dc97f": [
+    "of API work, for",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
+  ],
+  "6f9e5d18bf858ea4": [
+    "tokens processed ·",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "cache hit rate"
+  ],
+  "50e5f5ae4af7b85a": [
+    "tokens processed across",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "prompts."
+  ],
+  "5e3b5edcee8a5a7e": [
+    "prompts sent across",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "threads."
+  ],
+  "e4edfa2802407a1c": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "saved by cache"
+  ],
+  "d64527b78e5b618d": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "never billed · ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "% cache"
+  ],
+  "7575f288e5ef5059": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "never billed · ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "% cache hits"
+  ],
+  "7c6a9829a5edf628": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens processed · BYO sub"
+  ],
+  "438913543b464370": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "served from prompt cache"
+  ],
+  "675a93222d6d5596": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "threads ·",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "subagents in parallel."
+  ],
+  "fd677f8560e96966": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " threads"
+      ]
+    },
+    " ",
+    "·",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": [
+        {
+          "i": 4,
+          "v": "v"
+        },
+        " subagents"
+      ]
+    },
+    " ",
+    "running in parallel"
+  ],
+  "57501fa823a1a366": "Subagents spawned all year",
+  "340e830efd4af47a": "Most from a single prompt",
+  "b1a10c2f5d147cbc": [
+    "of agent work in ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one hour"
+    },
+    ", a full workday in 60 minutes (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "3640e4b987f56e5d": [
+    "of agent work in ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one hour"
+    },
+    ", a full workday in 60 minutes."
+  ],
+  "3e93ea0e9d27d3a6": [
+    "of agent work compressed into ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one hour"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "a0f4a01b0dea6eb5": [
+    "of agent work compressed into ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one 60-minute hour"
+    },
+    "."
+  ],
+  "6052393b13f21707": "AGENT TIME ALL YEAR",
+  "1769ce5ff35f915a": "PARALLELISM",
+  "9165be401b962343": [
+    "Longest solo run ·",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "of a day"
+  ],
+  "0bace9dccb575fd0": "Median prompt time",
+  "e0da46cce788c287": [
+    "You passed work across providers",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " times"
+      ]
+    },
+    " ",
+    "(",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ")."
+  ],
+  "7bebcfe847b6b2d7": "Autonomy",
+  "3257c9f6cf909406": "PR merged this year.",
+  "0ffd4d97ac9a53db": [
+    "PRs merged this year (~",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/week)."
+  ],
+  "3aa0a1810d399916": "PRs merged this year.",
+  "e06cda182ed8ca68": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "+",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": [
+        "−",
+        {
+          "i": 4,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "lines."
+  ],
+  "2038baef6a58224a": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "deleted more code than they added."
+  ],
+  "584f1d4cc4c06c57": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "agent actions per prompt."
+  ],
+  "12c2182dab027aa8": [
+    "lines added,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "−",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "deleted."
+  ],
+  "1ecc6600d166a73e": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "for every prompt."
+  ],
+  "4e214a7ea58b8773": [
+    "agent runs across ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "1"
+    },
+    " thread."
+  ],
+  "8cb144b6f7591d73": [
+    "agent runs across",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "threads."
+  ],
+  "14b02799ac52c2eb": [["name"], ": ready"],
+  "9182216541e2b1e0": [["name"], ": still loading"],
+  "18c244507f0e3256": [["name"], ": not available"],
+  "f1a1d5bbe0c78854": "Code",
+  "ab13c5c335b86656": [
+    "Wrapped ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c404674ac931b4cd": "Connecting…",
+  "f36ba05ac763cde3": "Connect via T3 Connect",
+  "99893256bc171fd8": "Code Wrapped",
+  "1787dd2b8d4ac56f": "Connect devices",
+  "c9c21cfe629d90e3": "Pulling data…",
+  "f82c97d018455f9f": "Start Wrapped",
+  "28de21c5967a60ff": "No prompts",
+  "fe8402d57690f680": "yet.",
+  "aed763efb0a6d555": "New thread",
+  "7b8cd686db0b862c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " day"],
+        "other": [["formatted"], " days"]
+      }
+    ]
+  ],
+  "fa1d044cfa2effef": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " thread"],
+        "other": [["formatted"], " threads"]
+      }
+    ]
+  ],
+  "a8e582926c060b3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " subagent"],
+        "other": [["formatted"], " subagents"]
+      }
+    ]
+  ],
+  "af5df4482c837fb2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " prompt"],
+        "other": [["formatted"], " prompts"]
+      }
+    ]
+  ],
+  "76849f77dcd74b79": "Before",
+  "e5c030bda7493a5c": "Class of",
+  "0fe76928984ddf63": "Beta.",
+  "8dcd5584e397cd16": "Alpha.",
+  "c10135774247a3fc": "Early Bird",
+  "ad1c20d8a752b41c": "Morning Person",
+  "f441b552836f6ec6": "Afternoon Ace",
+  "ceb4242ee7f60206": "Sunset Coder",
+  "3d64c0d0d873ab15": "Night Owl",
+  "d1865d9bb397fb7e": "Free Spirit",
+  "c666e8470a905208": "The Orchestrator",
+  "0e66b2fb89d364c1": "The Mobile Commander",
+  "74abd30a30eeb683": "The Polyglot",
+  "ccfad578e71de7fd": "The Solo Shipper",
+  "8a5878bc4a9bfd00": "The Night Owl",
+  "50348003f50fc4fa": "The Early Bird",
+  "9752e9a402cb3438": "The Sunset Shipper",
+  "8117266f67f515b6": "The Builder",
+  "1408f1f4f6b0e987": "You don't prompt one agent. You run a fleet.",
+  "0370e3dd407c07e7": "You ship and steer from your phone like it's a cockpit.",
+  "493ce86bbd590531": "Right model for every job, handed off cleanly.",
+  "1c9ef8d1162a0724": "Focused threads, fast merges, zero wasted motion.",
+  "9cd0e006cbaa08fb": "Your best code ships while everyone else sleeps.",
+  "543bae80c8a21392": "Up before standup, PRs already waiting.",
+  "a761e7b51234dff7": "Golden hour is your shipping hour.",
+  "64d29515e6b22609": "Steady, relentless progress all year.",
+  "1279628537023cc1": ".",
+  "22eea5d4330d36d6": "No favorite hour. You prompt around the clock.",
+  "c7a89b2968c9a569": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " agent"],
+        "other": [["formatted"], " agents"]
+      }
+    ]
+  ],
+  "a13794e9d4276db3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " pull request"],
+        "other": [["formatted"], " pull requests"]
+      }
+    ]
+  ],
+  "b4cd0298809c0bfc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " command"],
+        "other": [["formatted"], " commands"]
+      }
+    ]
+  ],
+  "b92d66889a7b8bc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " edit"],
+        "other": [["formatted"], " edits"]
+      }
+    ]
+  ],
+  "da9df67e20d80789": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " search"],
+        "other": [["formatted"], " searches"]
+      }
+    ]
+  ],
+  "188a6d239e86929b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " tool"],
+        "other": [["formatted"], " tools"]
+      }
+    ]
+  ],
+  "02f9351bafd1b5c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " run"],
+        "other": [["formatted"], " runs"]
+      }
+    ]
+  ],
+  "8bc53ecb65e679b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " thread at once"],
+        "other": [["formatted"], " threads at once"]
+      }
+    ]
+  ],
+  "beb3cab2623bc251": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], "× handoff"],
+        "other": [["formatted"], "× handoffs"]
+      }
+    ]
+  ],
+  "11e5b3f6b91ff8f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "thread",
+        "other": "threads"
+      }
+    ]
+  ],
+  "00206b6e8a67534b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "prompt",
+        "other": "prompts"
+      }
+    ]
+  ],
+  "7ade99271fdc8029": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "PR merged",
+        "other": "PRs merged"
+      }
+    ]
+  ],
+  "269d72b910ec85d4": "lines",
+  "7eb2e275ef60f487": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "provider handoff",
+        "other": "provider handoffs"
+      }
+    ]
+  ],
+  "790c36e77ba59822": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "agent at a time.",
+        "other": "agents at once."
+      }
+    ]
+  ],
+  "174cbe6ea44d745b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Peak agent",
+        "other": "Peak agents"
+      }
+    ]
+  ],
+  "f4db17bebe1a5c6c": "Connect usage",
+  "87a60ab4fc9c58ae": [["cost"], " API value"],
+  "ec23f43ac3f2e157": "Fresh tokens",
+  "276a7264380ad90b": [["amount"], " uncached footprint"],
+  "40a41cd7d613ae27": "Full token footprint",
+  "a94b2baaa9025704": "BYO subscription",
+  "1628bd36235631f4": "worked autonomously.",
+  "5b610dd2841be3ca": "24-hour days",
+  "72ef40cc4235e7e9": "40-hour workweeks",
+  "ef1be3b69e7ef258": "Longest solo run",
+  "64127954d66f7da9": "Uninterrupted",
+  "7e7bb820a7aae93f": "Stop pressed",
+  "28d16dab7afc30c8": "Peak",
+  "4a9d094778715a8e": ["Peak · ", ["label"]],
+  "23bd6743eba1e267": "No model data.",
+  "e97fa2d9b3f2fcab": "Provider handoffs",
+  "a4f7a35ce8b7c16d": "actions taken by your agents.",
+  "67df94c700e5ffca": "1 prompt",
+  "5e2ea4bfa6a2f7ec": [["pct"], "% merge rate · ", ["ratio"], "× actions/prompt"],
+  "32c51408e08d595e": [["pct"], "% merge rate"],
+  "a453091af40341d5": [["ratio"], "× actions/prompt"],
+  "c8f628c10dd40f1c": "Play",
+  "434e56cd74e98446": "Pause",
+  "3a715cdd915d06c5": "Replay",
+  "41ed7e9c1180fbb8": "Hide $",
+  "f10839f789a22ef5": "Copy",
+  "7b82ecc522028dbb": "Copy Image",
+  "83e7877f7d52c59f": "Save",
+  "d5148430be3f85e7": "Save PNG",
+  "26dd8ea75515ee06": "Card frame",
+  "4bd649d50a5475c7": "Dark",
+  "a9d328cedab978fc": "Light",
+  "29d6df5bced2c82b": ["T3 Code Wrapped ", ["year"], " share card"],
+  "30d546152b8e1653": "API-EQUIVALENT VALUE",
+  "a51749cea1fd951f": "WHAT YOU SHIPPED",
+  "12929abfeb7731d4": ["Top project · ", ["name"]],
+  "1d946db9c6290a28": [["saved"], " cached"],
+  "b38b43f1109c4dd2": "BYO value",
+  "6a83f4049e3871c7": [["month"], " peak · ", ["detail"]],
+  "e084bda583ef7e10": "TOKENS PROCESSED",
+  "f1058f927cf9dea0": "PROMPTS SENT",
+  "ae76361885fb1ab2": [["pct"], "% FRESH"],
+  "ad6a086c9ecb501b": [["pct"], "% CACHED"],
+  "dda894b1e18da09c": [["count"], " THREADS"],
+  "50d38d0f650b4d51": [["count"], " RUNS"],
+  "46703a6896878207": [["count"], " threads started"],
+  "c950071a5893b663": [["tokens"], " tokens processed"],
+  "0eec6a9ab4ea405b": "tokens processed",
+  "b09e333b84d74571": [["amount"], " saved"],
+  "443d5c52dc005bbd": [["pct"], "% cache · ", ["amount"], " saved · BYO sub"],
+  "b30a2247ae0ed7af": [["perPr"], "/PR · ", ["amount"], " saved · BYO"],
+  "ed3c177e45fe3bf5": [["perPrompt"], "/prompt · ", ["amount"], " saved · BYO"],
+  "67e21fb1996aee93": [["tokens"], " tokens · BYO sub"],
+  "b7f0a1f7adf3e8a0": [["pct"], "% prompt cache hit rate · BYO sub"],
+  "444bf9a81cb8dce2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["BYO subscription · ", ["formatted"], " day"],
+        "other": ["BYO subscription · ", ["formatted"], " days"]
+      }
+    ]
+  ],
+  "854d4919bc102ea9": [["pct"], "% of tokens"],
+  "906e997a1aabac48": [["pct"], "% of prompts"],
+  "12ec22e19f277bed": "No model data",
+  "f4e3b1aa090bfdb7": [["duration"], " solo · ", ["stops"], "×"],
+  "20b9cec73faace70": [["duration"], " longest solo"],
+  "ecb636198e9c551f": [["duration"], " peak hr · ", ["stops"], "×"],
+  "a46c3cf64c8b35ae": [["duration"], " peak hr · ", ["ratio"], "× parallel"],
+  "b6b669fc364e18e1": ["· ", ["peak"], " peak"],
   "7196a691b6f6f9c1": [
     "プライマリ環境へのリクエストが ",
     ["operation"],
@@ -22211,6 +23035,9 @@
   "dad537d19fd2b20d": [["total"], " 中 ", ["free"], " 空き"],
   "5e392fe6184a9cfd": [["percent"], "% 使用中"],
   "41301931ddd142c7": [["total"], " 中 ", ["used"], " 使用中、空き ", ["free"]],
+  "1e8399e4f616e26d": "ディスク I/O",
+  "e8b1eff0331c7115": "待ち時間が長い",
+  "4c87b38125336ea7": "待ち時間がやや長い",
   "8c4d63afc3ec27fc": "ディスク空き容量が少なくなっています",
   "efe351f7ec99eea8": "この応答を読み上げられませんでした。",
   "15dd6ee655517763": "読み上げを再開できませんでした。",
@@ -22712,730 +23539,55 @@
     }
   ],
   "1d39176684bf17b3": "スキルの指示を挿入できませんでした。読み取り可能な完全なローカルスキルファイルを選択してください。",
+  "c626556267b04869": "音声入力は送信されませんでした。元の下書きのキーを安全に保存するか削除してから、もう一度送信してください。",
   "215ec8bfe5df602c": "スキルの指示をまだこのメッセージに挿入しています。",
   "3f03e263cdc77407": "下書きに表示されたら、もう一度送信してください。",
-  "f870e34a14ad3a3c": "Wrapped 2026 を開く",
-  "5afc832c2b411877": "Wrapped 2026",
-  "f1a1d5bbe0c78854": "Code",
-  "ab13c5c335b86656": [
-    "Wrapped ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+  "1774ab1bf4f8947d": "パネル幅の共有",
+  "0a29678f5952bd2d": "右 サイド パネル 差分 変更 ブラウザー リサイズ サイズ すべて 各 スレッド panel width",
+  "b782e83d7a9d58a7": "すべてのスレッドで同じ右パネルの幅を使用します。オフにすると、スレッドごとに独自の幅を保持します。",
+  "73002d07c97d5cdf": "パネル幅の共有をデフォルトにリセット",
+  "7617d40445b3d64c": "すべてのスレッドで同じ右パネルの幅を使用する",
+  "ecc1823f3b7b99dc": [["owner"], " の ", ["label"], " アカウント（", ["host"], "）"],
+  "371d90deafc56de4": [["repository"], " の ", ["label"], " アカウント（", ["host"], "）"],
+  "54603e12d94d2b7d": [["label"], " アカウント · ", ["environment"]],
+  "d9d03bb9f1e156ab": [["label"], " アカウント"],
+  "639231705b9eebf8": "選択したログインはサインインしていないため、デフォルトのアカウントを使用します。",
+  "cdea84304882e4b6": [
+    ["repository"],
+    " のプルリクエストを読み書きするログインです。デフォルトはソース管理設定の ",
+    ["owner"],
+    " オーナーの設定に従います。"
   ],
-  "c404674ac931b4cd": "Connecting…",
-  "f36ba05ac763cde3": "Connect via T3 Connect",
-  "99893256bc171fd8": "Code Wrapped",
-  "1787dd2b8d4ac56f": "デバイスを接続",
-  "c9c21cfe629d90e3": "データ取得中…",
-  "f82c97d018455f9f": "Wrapped を開始",
-  "28de21c5967a60ff": "プロンプトなし",
-  "fe8402d57690f680": "まだありません。",
-  "aed763efb0a6d555": "新しいスレッド",
-  "14b02799ac52c2eb": [["name"], "：準備完了"],
-  "9182216541e2b1e0": [["name"], "：読み込み中"],
-  "18c244507f0e3256": [["name"], "：利用できません"],
-  "793cbfe40ed347c3": [
-    "of API work,",
-    " ",
+  "a21254b9f28477f8": [["repository"], " の ", ["label"], " アカウント"],
+  "ee6b90e6f14ca6b5": [
+    "デフォルト（",
     {
-      "t": "b",
-      "i": 1,
-      "c": [
-        "$",
-        {
-          "i": 2,
-          "v": "v"
-        }
-      ]
+      "t": "RedactedLogin",
+      "i": 1
     },
-    " ",
-    "blended per merged PR across",
-    " ",
-    {
-      "t": "b",
-      "i": 3,
-      "c": {
-        "i": 4,
-        "v": "v"
-      }
-    },
-    " ",
-    "tokens."
+    "）"
   ],
-  "53f1cde973cd866b": [
-    "of API work,",
-    " ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": [
-        "$",
-        {
-          "i": 2,
-          "v": "v"
-        }
-      ]
-    },
-    " ",
-    "per prompt across",
-    " ",
-    {
-      "t": "b",
-      "i": 3,
-      "c": {
-        "i": 4,
-        "v": "v"
-      }
-    },
-    " ",
-    "tokens."
-  ],
-  "3bbf79d2260dc97f": [
-    "相当の API 利用、",
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " トークン分。"
-  ],
-  "6f9e5d18bf858ea4": [
-    "トークンを処理 · キャッシュヒット率 ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    }
-  ],
-  "50e5f5ae4af7b85a": [
-    "トークンを処理、プロンプト ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " 件。"
-  ],
-  "5e3b5edcee8a5a7e": [
-    "件のプロンプトを送信、スレッド ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " 件。"
-  ],
-  "e4edfa2802407a1c": [
-    "キャッシュで ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " 節約"
-  ],
-  "d64527b78e5b618d": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " は請求なし · キャッシュ ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    "%"
-  ],
-  "7575f288e5ef5059": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " は請求なし · キャッシュヒット ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    "%"
-  ],
-  "7c6a9829a5edf628": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " トークンを処理 · 自前のサブスク"
-  ],
-  "438913543b464370": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " はプロンプトキャッシュから"
-  ],
-  "675a93222d6d5596": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "threads ·",
-    " ",
-    {
-      "t": "b",
-      "i": 3,
-      "c": {
-        "i": 4,
-        "v": "v"
-      }
-    },
-    " ",
-    "subagents in parallel."
-  ],
-  "fd677f8560e96966": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        " threads"
-      ]
-    },
-    " ",
-    "·",
-    " ",
-    {
-      "t": "b",
-      "i": 3,
-      "c": [
-        {
-          "i": 4,
-          "v": "v"
-        },
-        " subagents"
-      ]
-    },
-    " ",
-    "running in parallel"
-  ],
-  "57501fa823a1a366": "Subagents spawned all year",
-  "340e830efd4af47a": "Most from a single prompt",
-  "b1a10c2f5d147cbc": [
-    "of agent work in ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "one hour"
-    },
-    ", a full workday in 60 minutes (",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ")."
-  ],
-  "3640e4b987f56e5d": [
-    "of agent work in ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "one hour"
-    },
-    ", a full workday in 60 minutes."
-  ],
-  "3e93ea0e9d27d3a6": [
-    "of agent work compressed into ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "one hour"
-    },
-    " (",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ")."
-  ],
-  "a0f4a01b0dea6eb5": [
-    "of agent work compressed into ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "one 60-minute hour"
-    },
-    "."
-  ],
-  "6052393b13f21707": "AGENT TIME ALL YEAR",
-  "1769ce5ff35f915a": "PARALLELISM",
-  "9165be401b962343": [
-    "最長の単独稼働 · 1 日の ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    }
-  ],
-  "0bace9dccb575fd0": "Median prompt time",
-  "e0da46cce788c287": [
-    "You passed work across providers",
-    " ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        " times"
-      ]
-    },
-    " ",
-    "(",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    ")."
-  ],
-  "7bebcfe847b6b2d7": "Autonomy",
-  "3257c9f6cf909406": "PR merged this year.",
-  "0ffd4d97ac9a53db": [
-    "PRs merged this year (~",
+  "affaa9baf4210546": "デフォルト",
+  "9074ac3bf0bf490a": [
+    "このログインはサインインしていないため、",
     {
       "i": 1,
       "v": "v"
     },
-    "/week)."
+    " はデフォルトのアカウントを使用します。"
   ],
-  "3aa0a1810d399916": "PRs merged this year.",
-  "e06cda182ed8ca68": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": [
-        "+",
-        {
-          "i": 2,
-          "v": "v"
-        }
-      ]
-    },
-    " ",
-    "/",
-    " ",
-    {
-      "t": "b",
-      "i": 3,
-      "c": [
-        "−",
-        {
-          "i": 4,
-          "v": "v"
-        }
-      ]
-    },
-    " ",
-    "lines."
+  "4e1b110c75783939": "上書きを解除",
+  "8c55d525001ecbb6": "リポジトリのオーナー",
+  "4e15e440ba9dc3f5": "リポジトリ",
+  "3835b3c7433ed636": [
+    "サーバーで ",
+    ["variable"],
+    " が設定されているため、解除するまでこの選択より優先されます。"
   ],
-  "2038baef6a58224a": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "deleted more code than they added."
-  ],
-  "584f1d4cc4c06c57": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "agent actions per prompt."
-  ],
-  "12c2182dab027aa8": [
-    "lines added,",
-    " ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": [
-        "−",
-        {
-          "i": 2,
-          "v": "v"
-        }
-      ]
-    },
-    " ",
-    "deleted."
-  ],
-  "1ecc6600d166a73e": [
-    "プロンプト 1 件につき ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " 回。"
-  ],
-  "4e214a7ea58b8773": [
-    "回のエージェント実行、スレッド ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": "1"
-    },
-    " 件。"
-  ],
-  "8cb144b6f7591d73": [
-    "回のエージェント実行、スレッド ",
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " 件。"
-  ],
-  "7b8cd686db0b862c": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " 日間"]
-      }
-    ]
-  ],
-  "fa1d044cfa2effef": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " スレッド"]
-      }
-    ]
-  ],
-  "a8e582926c060b3c": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " サブエージェント"]
-      }
-    ]
-  ],
-  "af5df4482c837fb2": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " プロンプト"]
-      }
-    ]
-  ],
-  "76849f77dcd74b79": "それ以前",
-  "e5c030bda7493a5c": "クラス：",
-  "0fe76928984ddf63": "ベータ。",
-  "8dcd5584e397cd16": "アルファ。",
-  "c10135774247a3fc": "アーリーバード",
-  "ad1c20d8a752b41c": "朝型",
-  "f441b552836f6ec6": "午後のエース",
-  "ceb4242ee7f60206": "サンセットコーダー",
-  "3d64c0d0d873ab15": "夜型",
-  "d1865d9bb397fb7e": "自由人",
-  "c666e8470a905208": "The Orchestrator",
-  "0e66b2fb89d364c1": "The Mobile Commander",
-  "74abd30a30eeb683": "The Polyglot",
-  "ccfad578e71de7fd": "The Solo Shipper",
-  "8a5878bc4a9bfd00": "The Night Owl",
-  "50348003f50fc4fa": "The Early Bird",
-  "9752e9a402cb3438": "The Sunset Shipper",
-  "8117266f67f515b6": "The Builder",
-  "1408f1f4f6b0e987": "You don't prompt one agent. You run a fleet.",
-  "0370e3dd407c07e7": "You ship and steer from your phone like it's a cockpit.",
-  "493ce86bbd590531": "Right model for every job, handed off cleanly.",
-  "1c9ef8d1162a0724": "Focused threads, fast merges, zero wasted motion.",
-  "9cd0e006cbaa08fb": "Your best code ships while everyone else sleeps.",
-  "543bae80c8a21392": "Up before standup, PRs already waiting.",
-  "a761e7b51234dff7": "Golden hour is your shipping hour.",
-  "64d29515e6b22609": "Steady, relentless progress all year.",
-  "1279628537023cc1": "。",
-  "22eea5d4330d36d6": "お気に入りの時間帯なし。一日中プロンプトを送っています。",
-  "c7a89b2968c9a569": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " エージェント"]
-      }
-    ]
-  ],
-  "a13794e9d4276db3": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " プルリクエスト"]
-      }
-    ]
-  ],
-  "b4cd0298809c0bfc": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " コマンド"]
-      }
-    ]
-  ],
-  "b92d66889a7b8bc6": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " 編集"]
-      }
-    ]
-  ],
-  "da9df67e20d80789": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " 検索"]
-      }
-    ]
-  ],
-  "188a6d239e86929b": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " ツール"]
-      }
-    ]
-  ],
-  "02f9351bafd1b5c8": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["formatted"], " 実行"]
-      }
-    ]
-  ],
-  "8bc53ecb65e679b2": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["同時に ", ["formatted"], " スレッド"]
-      }
-    ]
-  ],
-  "beb3cab2623bc251": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["引き継ぎ ", ["formatted"], "×"]
-      }
-    ]
-  ],
-  "11e5b3f6b91ff8f1": [
-    [
-      "count",
-      "plural",
-      {
-        "other": "スレッド"
-      }
-    ]
-  ],
-  "00206b6e8a67534b": [
-    [
-      "count",
-      "plural",
-      {
-        "other": "プロンプト"
-      }
-    ]
-  ],
-  "7ade99271fdc8029": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "PR merged",
-        "other": "PRs merged"
-      }
-    ]
-  ],
-  "269d72b910ec85d4": "lines",
-  "7eb2e275ef60f487": [
-    [
-      "count",
-      "plural",
-      {
-        "other": "プロバイダー間の引き継ぎ"
-      }
-    ]
-  ],
-  "790c36e77ba59822": [
-    [
-      "count",
-      "plural",
-      {
-        "other": "エージェントが同時に稼働。"
-      }
-    ]
-  ],
-  "174cbe6ea44d745b": [
-    [
-      "count",
-      "plural",
-      {
-        "other": "ピーク時のエージェント"
-      }
-    ]
-  ],
-  "f4db17bebe1a5c6c": "使用量を接続",
-  "87a60ab4fc9c58ae": ["API 換算 ", ["cost"]],
-  "ec23f43ac3f2e157": "新規トークン",
-  "276a7264380ad90b": ["キャッシュなしなら ", ["amount"]],
-  "40a41cd7d613ae27": "トークン総量",
-  "a94b2baaa9025704": "自前のサブスク",
-  "1628bd36235631f4": "自律的に稼働。",
-  "5b610dd2841be3ca": "24 時間換算の日数",
-  "72ef40cc4235e7e9": "週 40 時間換算の週数",
-  "ef1be3b69e7ef258": "最長の単独稼働",
-  "64127954d66f7da9": "中断なし",
-  "7e7bb820a7aae93f": "停止を押した回数",
-  "28d16dab7afc30c8": "ピーク",
-  "4a9d094778715a8e": ["ピーク · ", ["label"]],
-  "23bd6743eba1e267": "モデルデータなし。",
-  "e97fa2d9b3f2fcab": "プロバイダー間の引き継ぎ",
-  "a4f7a35ce8b7c16d": "回のアクションをエージェントが実行。",
-  "67df94c700e5ffca": "プロンプト 1 件",
-  "5e2ea4bfa6a2f7ec": [["pct"], "% merge rate · ", ["ratio"], "× actions/prompt"],
-  "32c51408e08d595e": [["pct"], "% merge rate"],
-  "a453091af40341d5": [["ratio"], "× actions/prompt"],
-  "8a1f9bbe21d7c3c8": "前へ",
-  "5eb8c8980296dbfb": "次へ",
-  "c8f628c10dd40f1c": "再生",
-  "434e56cd74e98446": "一時停止",
-  "3a715cdd915d06c5": "もう一度見る",
-  "41ed7e9c1180fbb8": "$ を隠す",
-  "f10839f789a22ef5": "コピー",
-  "7b82ecc522028dbb": "画像をコピー",
-  "83e7877f7d52c59f": "保存",
-  "d5148430be3f85e7": "PNG を保存",
-  "26dd8ea75515ee06": "カードのフレーム",
-  "4bd649d50a5475c7": "ダーク",
-  "a9d328cedab978fc": "ライト",
-  "29d6df5bced2c82b": ["T3 Code Wrapped ", ["year"], " の共有カード"],
-  "30d546152b8e1653": "API 換算額",
-  "a51749cea1fd951f": "WHAT YOU SHIPPED",
-  "12929abfeb7731d4": ["Top project · ", ["name"]],
-  "1d946db9c6290a28": [["saved"], " cached"],
-  "b38b43f1109c4dd2": "BYO value",
-  "6a83f4049e3871c7": [["month"], " peak · ", ["detail"]],
-  "e084bda583ef7e10": "処理したトークン",
-  "f1058f927cf9dea0": "送信したプロンプト",
-  "ae76361885fb1ab2": ["新規 ", ["pct"], "%"],
-  "ad6a086c9ecb501b": ["キャッシュ ", ["pct"], "%"],
-  "dda894b1e18da09c": [["count"], " スレッド"],
-  "50d38d0f650b4d51": [["count"], " 回実行"],
-  "46703a6896878207": [["count"], " スレッドを開始"],
-  "c950071a5893b663": [["tokens"], " トークンを処理"],
-  "0eec6a9ab4ea405b": "トークンを処理",
-  "b09e333b84d74571": [["amount"], " 節約"],
-  "443d5c52dc005bbd": ["キャッシュ ", ["pct"], "% · ", ["amount"], " 節約 · 自前のサブスク"],
-  "b30a2247ae0ed7af": [["perPr"], "/PR · ", ["amount"], " saved · BYO"],
-  "ed3c177e45fe3bf5": [["perPrompt"], "/prompt · ", ["amount"], " saved · BYO"],
-  "67e21fb1996aee93": [["tokens"], " トークン · 自前のサブスク"],
-  "b7f0a1f7adf3e8a0": ["プロンプトキャッシュヒット率 ", ["pct"], "% · 自前のサブスク"],
-  "444bf9a81cb8dce2": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["自前のサブスク · ", ["formatted"], " 日間"]
-      }
-    ]
-  ],
-  "854d4919bc102ea9": ["トークンの ", ["pct"], "%"],
-  "906e997a1aabac48": ["プロンプトの ", ["pct"], "%"],
-  "12ec22e19f277bed": "モデルデータなし",
-  "f4e3b1aa090bfdb7": ["単独 ", ["duration"], " · ", ["stops"], "×"],
-  "20b9cec73faace70": ["最長単独 ", ["duration"]],
-  "ecb636198e9c551f": [["duration"], " peak hr · ", ["stops"], "×"],
-  "a46c3cf64c8b35ae": [["duration"], " peak hr · ", ["ratio"], "× parallel"],
-  "b6b669fc364e18e1": ["· ピーク ", ["peak"]]
+  "aaa9c9ba42349d8f": [["name"], " の上書きを解除"],
+  "a53fb5c2c4ea1862": "デフォルトのアカウント",
+  "db7510b9fd01d062": "上書き",
+  "4b0d04596075e4c8": "すべてのリポジトリでデフォルトのアカウントを使用します。オーナーやリポジトリごとに別のログインを使うには、上書きを追加してください。",
+  "1c62629150f90c20": "このオーナーのすべてのリポジトリ",
+  "d474542c17ada902": "上書きを追加"
 }
