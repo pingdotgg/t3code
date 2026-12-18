@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
+import { getSpeechModel } from "./model.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
 const bytes = Uint8Array.from({ length: 64 }, (_, index) => (index * 7) % 256);
@@ -241,4 +242,20 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect(yield* h.fs.exists(unrelated)).toBe(true);
     expect([...(yield* h.fs.readFile(existing))]).toEqual([...bytes]);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
+);
+
+it.effect(
+  "keeps a Whisper Large v3 Turbo file installed from the previous catalog revision ready",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      const whisper = getSpeechModel("handy-computer/whisper-large-v3-turbo-gguf");
+      expect(whisper).toBeDefined();
+      if (!whisper) return;
+      // Revision 5eaf945c shipped this file at 886381760 bytes before the catalog moved to a newer one.
+      const installed = `${h.directory}/${whisper.filename}`;
+      const file = yield* h.fs.open(installed, { flag: "w" });
+      yield* file.truncate(886_381_760);
+      expect(yield* h.store.isReady(whisper)).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(dependencies)),
 );
