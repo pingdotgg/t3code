@@ -784,7 +784,7 @@ export function IssueDetailPanel({
     : null;
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col bg-background">
+    <div className="relative flex h-full min-h-0 flex-col">
       <div className="grid min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 border-b border-border/60 pb-1">
         <div className="grid h-7 min-w-0 items-center overflow-hidden pl-4">
           <div

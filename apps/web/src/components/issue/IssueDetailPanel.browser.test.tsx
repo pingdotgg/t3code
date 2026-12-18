@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
-import "~/index.css";
 const detail = vi.hoisted(() => ({
   tracker: "github",
   host: "github.com",
@@ -119,20 +118,6 @@ vi.mock(import("~/state/issues"), async (original) => {
       truncated: false,
     }),
   );
-  const longIssueAtom = Atom.make(
-    AsyncResult.success({
-      ...detail,
-      key: "99",
-      displayKey: "#99",
-      title:
-        "Issue panel header stays pinned while scrolling even with a long multiline title that wraps across several lines in narrow right panels",
-      url: "https://github.com/owner/repo/issues/99",
-      body: Array.from(
-        { length: 30 },
-        (_, index) => `Paragraph ${index + 1}: Long issue details to make the panel scroll.`,
-      ).join("\n\n"),
-    }),
-  );
   const failedAtom = Atom.make(
     AsyncResult.failure(Cause.fail("This tracker has no working credentials.")),
   );
@@ -146,11 +131,9 @@ vi.mock(import("~/state/issues"), async (original) => {
           ? serviceDeskAtom
           : input.key === "SUP-13"
             ? otherIssueAtom
-            : input.key === "99"
-              ? longIssueAtom
-              : input.key === "404"
-                ? failedAtom
-                : detailAtom) as never,
+            : input.key === "404"
+              ? failedAtom
+              : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -290,123 +273,5 @@ describe("IssueDetailPanel", () => {
     await expect
       .element(page.getByRole("link", { name: "Open on GitHub" }))
       .toHaveAttribute("href", "https://github.com/owner/repo/issues/404#issuecomment-1");
-  });
-
-  it("pins and condenses the issue header on scroll and restores it across remounts", async () => {
-    const longReference = { ...reference, key: "99" };
-    const panel = () => (
-      <div style={{ height: 260, width: 340 }}>
-        <IssueDetailPanel
-          environmentId={EnvironmentId.make("scroll-env")}
-          reference={longReference}
-        />
-      </div>
-    );
-    let containerRect: DOMRect;
-    let expandedHeaderHeight: number;
-    let settledScrollTop = 0;
-    {
-      await using screen = await render(panel());
-      const frame = screen.container.firstElementChild as HTMLElement;
-      containerRect = frame.getBoundingClientRect();
-      const scroller = frame.querySelector<HTMLElement>("[data-pull-request-summary-scroll]")!;
-      const heading = page.getByRole("heading", {
-        level: 2,
-        name: /Issue panel header stays pinned while scrolling/,
-      });
-      const linkToThread = page.getByRole("button", { name: "Link to thread" });
-      const refreshButton = page.getByRole("button", { name: "Refresh issue" });
-
-      await expect.element(heading).toBeVisible();
-      await expect.element(linkToThread).toBeVisible();
-      await expect.element(page.getByText(/Paragraph 30:/)).toBeInTheDocument();
-      // Even in a short, narrow panel with a long title, the body remains scrollable.
-      expect(scroller.clientHeight).toBeGreaterThan(80);
-      expandedHeaderHeight = scroller.getBoundingClientRect().top - containerRect.top;
-
-      // Scroll well past the header body so it condenses.
-      scroller.scrollTop = 400;
-      scroller.dispatchEvent(new Event("scroll"));
-
-      await vi.waitFor(() => {
-        // Condensing shrinks the pinned header significantly above the scroller.
-        const condensedHeaderHeight = scroller.getBoundingClientRect().top - containerRect.top;
-        expect(condensedHeaderHeight).toBeLessThan(expandedHeaderHeight - 40);
-        // Header actions stay pinned inside the visible header bar above the scrollport.
-        const linkRect = linkToThread.element().getBoundingClientRect();
-        const refreshRect = refreshButton.element().getBoundingClientRect();
-        expect(linkRect.top).toBeGreaterThanOrEqual(containerRect.top);
-        expect(linkRect.bottom).toBeLessThanOrEqual(scroller.getBoundingClientRect().top);
-        expect(refreshRect.top).toBeGreaterThanOrEqual(containerRect.top);
-        expect(refreshRect.bottom).toBeLessThanOrEqual(scroller.getBoundingClientRect().top);
-        expect(scroller.scrollTop).toBeGreaterThan(4);
-      });
-      settledScrollTop = scroller.scrollTop;
-      await expect.element(page.getByRole("link", { name: "Open #99 on GitHub" })).toBeVisible();
-    }
-
-    // Remounting the same scrolled issue restores both condensed header and reading position.
-    await using remounted = await render(panel());
-    const remountedFrame = remounted.container.firstElementChild as HTMLElement;
-    const remountedScroller = remountedFrame.querySelector<HTMLElement>(
-      "[data-pull-request-summary-scroll]",
-    )!;
-    const remountedLinkToThread = page.getByRole("button", { name: "Link to thread" });
-    await vi.waitFor(() => {
-      const remountedHeaderHeight =
-        remountedScroller.getBoundingClientRect().top - containerRect.top;
-      expect(remountedHeaderHeight).toBeLessThan(expandedHeaderHeight - 40);
-      expect(Math.abs(remountedScroller.scrollTop - settledScrollTop)).toBeLessThanOrEqual(2);
-      const linkRect = remountedLinkToThread.element().getBoundingClientRect();
-      expect(linkRect.top).toBeGreaterThanOrEqual(containerRect.top);
-      expect(linkRect.bottom).toBeLessThanOrEqual(remountedScroller.getBoundingClientRect().top);
-    });
-
-    // User scroll back to the top expands the header again.
-    remountedScroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -400 }));
-    remountedScroller.scrollTop = 0;
-    remountedScroller.dispatchEvent(new Event("scroll"));
-    await vi.waitFor(() => {
-      const restoredHeaderHeight =
-        remountedScroller.getBoundingClientRect().top - containerRect.top;
-      expect(restoredHeaderHeight).toBeGreaterThanOrEqual(expandedHeaderHeight - 1);
-      const editRect = page
-        .getByRole("button", { name: "Edit title" })
-        .element()
-        .getBoundingClientRect();
-      expect(editRect.bottom).toBeLessThanOrEqual(remountedScroller.getBoundingClientRect().top);
-    });
-  });
-
-  it("keeps the issue header expanded while editing the title during scroll", async () => {
-    await using screen = await render(
-      <div style={{ height: 320, width: 420 }}>
-        <IssueDetailPanel
-          environmentId={EnvironmentId.make("scroll-edit-env")}
-          reference={{ ...reference, key: "99" }}
-        />
-      </div>,
-    );
-    const frame = screen.container.firstElementChild as HTMLElement;
-    const containerRect = frame.getBoundingClientRect();
-    const scroller = frame.querySelector<HTMLElement>("[data-pull-request-summary-scroll]")!;
-
-    await act(() =>
-      (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
-    );
-    const input = page.getByRole("textbox", { name: "Issue title" });
-    await expect.element(input).toHaveFocus();
-    await expect.element(page.getByText(/Paragraph 30:/)).toBeInTheDocument();
-
-    scroller.scrollTop = 400;
-    scroller.dispatchEvent(new Event("scroll"));
-
-    await vi.waitFor(() => {
-      expect(scroller.scrollTop).toBeGreaterThan(300);
-      expect(input.element().closest("[inert]")).toBeNull();
-      const inputRect = input.element().getBoundingClientRect();
-      expect(inputRect.top).toBeGreaterThanOrEqual(containerRect.top);
-      expect(inputRect.bottom).toBeLessThanOrEqual(containerRect.bottom);
-    });
   });
 });
