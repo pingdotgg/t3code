@@ -64,11 +64,12 @@ describe("tailClaudeTaskOutput", () => {
         }).pipe(Effect.forkScoped);
         assert.equal(yield* Queue.take(chunks), "start\n");
 
-        // The skip lands on the second byte of a two-byte é.
-        yield* fileSystem.writeFileString(file, `start\n${"é\n".repeat(1_000_000)}end.\n`);
+        // The skip lands on the second byte of a two-byte é, past a progress report the hub needs.
+        const report = "\u001b]9;4;1;42\u0007";
+        yield* fileSystem.writeFileString(file, `start\n${report}${"é\n".repeat(1_000_000)}end.\n`);
         const flooded = yield* Queue.take(chunks);
-        assert.isAtMost(flooded.length, 256 * 1024 + 1);
-        assert.equal(flooded.slice(0, 3), "\n\né");
+        assert.isAtMost(flooded.length, report.length + 256 * 1024 + 1);
+        assert.equal(flooded.slice(0, report.length + 3), `${report}\n\né`);
         assert.isTrue(flooded.endsWith("é\nend.\n"));
       }),
     ).pipe(Effect.provide(NodeServices.layer)),

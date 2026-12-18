@@ -1,4 +1,5 @@
 import * as Deferred from "effect/Deferred";
+import { scanOsc94Progress } from "@t3tools/shared/commandProgress";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,6 +16,10 @@ export const CLAUDE_BACKGROUND_TASK_OUTPUT_POLL_MS = 1000;
 const MAX_LOCATE_ATTEMPTS = 40;
 /** Skip ahead of fast writers; only the tail is displayed. */
 const MAX_READ_BYTES = 256 * 1024;
+/** How far back skipped output is searched for the last OSC 9;4 progress report. */
+const MAX_OSC94_SCAN_BYTES = 16 * MAX_READ_BYTES;
+/** Longer than any OSC 9;4 report, so one that straddles the cut is still read whole. */
+const OSC94_OVERLAP_BYTES = 32;
 
 /** Claude Code's per-user temp root, or none where it has no uid (Windows). */
 export function claudeTaskOutputRoot(
@@ -104,9 +109,30 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
     }
     if (size > offset) {
       const start = size - offset > MAX_READ_BYTES ? size - MAX_READ_BYTES : offset;
+      let report = "";
       const bytes = yield* Effect.scoped(
         Effect.gen(function* () {
           const handle = yield* fileSystem.open(filePath, { flag: "r" });
+          if (start > offset) {
+            // The hub reads progress reports from the raw chunks, so keep the last skipped one.
+            const latin1 = new TextDecoder("latin1");
+            const end = Math.min(size, start + OSC94_OVERLAP_BYTES);
+            let carry = "";
+            let found: ReturnType<typeof scanOsc94Progress> = undefined;
+            for (
+              let at = Math.max(offset, start - MAX_OSC94_SCAN_BYTES);
+              at < end;
+              at += MAX_READ_BYTES
+            ) {
+              yield* handle.seek(BigInt(at), "start");
+              const block = yield* handle.readAlloc(Math.min(MAX_READ_BYTES, end - at));
+              if (Option.isNone(block)) break;
+              const text = latin1.decode(block.value);
+              found = scanOsc94Progress(text, carry) ?? found;
+              carry = (carry + text).slice(-OSC94_OVERLAP_BYTES);
+            }
+            if (found !== undefined) report = `\u001b]9;4;${found.state};${found.percent}\u0007`;
+          }
           yield* handle.seek(BigInt(start), "start");
           return yield* handle.readAlloc(size - start);
         }),
@@ -122,7 +148,8 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
         }
         offset = start + bytes.value.byteLength;
         const text =
-          (skipped ? "\n" : "") + decoder.decode(bytes.value.subarray(first), { stream: true });
+          (skipped ? `${report}\n` : "") +
+          decoder.decode(bytes.value.subarray(first), { stream: true });
         if (text.length > 0) yield* input.onChunk(text);
       }
     }

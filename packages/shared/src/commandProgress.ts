@@ -22,7 +22,8 @@ type Determinate = Omit<CommandProgress, "lastLine" | "quietMs" | "recognizer" |
 /** What a long run printed once that later frames still need after it scrolls out of view. */
 export interface RememberedProgress {
   readonly pytestTotal?: number;
-  readonly ffmpegSeconds?: number;
+  /** null when ffmpeg's inputs have different lengths, so its output's length is unknown. */
+  readonly ffmpegSeconds?: number | null;
   readonly wgetBytes?: number;
   /** BuildKit steps by their `#N` id; a step's log lines carry only that id. */
   readonly dockerSteps?: ReadonlyMap<string, Determinate>;
@@ -42,8 +43,18 @@ export interface RememberedProgress {
 /** One parse result plus what the next parse needs. */
 export interface CommandProgressSample {
   readonly progress: CommandProgress | undefined;
-  /** A generic match seen once; it becomes determinate when the next frame repeats it. */
-  readonly candidate?: { readonly key: string; readonly value: number };
+  /**
+   * A generic match; it becomes determinate once a later screen repeats it. `seen` hashes the
+   * screen it came from, so reparsing the same output confirms nothing.
+   */
+  readonly candidate?: {
+    readonly key: string;
+    readonly value: number;
+    readonly seen: number;
+    readonly confirmed: boolean;
+  };
+  /** The hint's last reading, kept while that hint stays active and its line scrolls away. */
+  readonly hinted?: { readonly hint: CompiledCommandProgressHint; readonly reading: Determinate };
   readonly remembered?: RememberedProgress;
 }
 
@@ -95,6 +106,7 @@ const TERRAFORM_ACTIVITY =
   /: (?:Creating|Modifying|Destroying|Still (?:creating|modifying|destroying))\.\.\.|: (?:Creation|Modifications|Destruction) complete after /u;
 const DOCKER_LAYER =
   /^([0-9a-f]{12}): (Pulling fs layer|Waiting|Downloading|Verifying Checksum|Download complete|Extracting|Pull complete|Already exists|Preparing|Pushing|Pushed|Layer already exists)/u;
+const DOCKER_PULL_START = /^[\w.-]+: Pulling from \S+$/u;
 const DOCKER_LAYER_DONE = new Set([
   "Pull complete",
   "Already exists",
@@ -408,6 +420,7 @@ const ffmpeg: Recognizer = {
     const hit = lastMatchAt(lines, /\btime=(\d+:\d{2}:\d{2}(?:\.\d+)?)/u);
     const total = remembered.ffmpegSeconds;
     if (!hit || total === undefined) return undefined;
+    if (total === null) return found({ current: parseClock(hit[0][1]!), unit: "seconds" }, hit[1]);
     const current = Math.min(total, parseClock(hit[0][1]!));
     return found(counter(current, total, { unit: "seconds" }), hit[1]);
   },
@@ -791,7 +804,13 @@ export function compileCommandProgressHint(
           : escapeTemplateText(part),
     )
     .join("");
-  return { regex: new RegExp(source, "u"), hint };
+  // A template's words must not match inside longer words: `processed` is not `unprocessed`.
+  const before = /^[\p{L}\p{N}_]/u.test(template) ? String.raw`(?<![\p{L}\p{N}_])` : "";
+  const after =
+    /[\p{L}\p{N}_]$/u.test(template) && !template.endsWith("}")
+      ? String.raw`(?![\p{L}\p{N}_])`
+      : "";
+  return { regex: new RegExp(before + source + after, "u"), hint };
 }
 
 function hinted(
@@ -835,6 +854,28 @@ function lineHash(line: string): number {
   return hash >>> 0;
 }
 
+/**
+ * The total of the input block in view: its single duration, or null when its inputs disagree,
+ * since the output's length then depends on flags such as `-shortest`.
+ */
+function ffmpegInputSeconds(lines: ReadonlyArray<string>): number | null | undefined {
+  let start = -1;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (lines[index]!.startsWith("Input #0,")) {
+      start = index;
+      break;
+    }
+  }
+  const durations = new Set<number>();
+  for (let index = Math.max(start, 0); index < lines.length; index += 1) {
+    const match = FFMPEG_DURATION.exec(lines[index]!);
+    if (match) durations.add(parseClock(match[1]!));
+  }
+  if (durations.size === 0) return undefined;
+  if (start === -1) return [...durations].at(-1);
+  return durations.size === 1 ? [...durations][0]! : null;
+}
+
 function remember(
   lines: ReadonlyArray<string>,
   previous: RememberedProgress = {},
@@ -845,7 +886,7 @@ function remember(
   const later = (workersAt?.[1] ?? -1) > (collectedAt?.[1] ?? -1);
   const collected = later ? undefined : collectedAt?.[0];
   const workers = later ? workersAt?.[0] : undefined;
-  const duration = lastMatch(lines, FFMPEG_DURATION);
+  const ffmpegTotal = ffmpegInputSeconds(lines);
   const length = lastMatch(lines, WGET_LENGTH);
   const packages = lastMatch(lines, PNPM_PACKAGES);
   const plan = lastMatch(lines, TERRAFORM_PLAN);
@@ -861,6 +902,8 @@ function remember(
     const step = BUILDKIT_STEP.exec(line);
     const progress = step ? dockerStep(step[2]!, step[3]!, step[4]!) : undefined;
     if (step && progress) dockerSteps.set(step[1]!, progress);
+    // Each image's pull lists its own layers.
+    if (DOCKER_PULL_START.test(line)) dockerLayers.clear();
     const layer = DOCKER_LAYER.exec(line);
     if (layer) {
       dockerLayers.set(
@@ -902,7 +945,7 @@ function remember(
     : collected
       ? Number(collected[3] ?? Number(collected[1]) - Number(collected[2] ?? 0))
       : previous.pytestTotal;
-  const ffmpegSeconds = duration ? parseClock(duration[1]!) : previous.ffmpegSeconds;
+  const ffmpegSeconds = ffmpegTotal === undefined ? previous.ffmpegSeconds : ffmpegTotal;
   const wgetBytes = length ? Number(length[1]) : previous.wgetBytes;
   const pnpmPackages = packages ? Number(packages[1]) : previous.pnpmPackages;
   const terraformPlanned = plan
@@ -1001,9 +1044,17 @@ export function parseCommandProgress(
     const fraction = osc94.state === 3 ? undefined : clampFraction(osc94.percent / 100);
     return { progress: compact({ fraction, lastLine, recognizer: "osc94" }), remembered };
   }
-  const fromHint = hint === undefined ? undefined : hinted(lines, hint);
-  if (fromHint) {
-    return { progress: compact({ ...fromHint, lastLine, recognizer: "hint" }), remembered };
+  const fromHint =
+    hint === undefined
+      ? undefined
+      : (hinted(lines, hint) ??
+        (previous?.hinted?.hint === hint ? previous.hinted.reading : undefined));
+  if (hint !== undefined && fromHint) {
+    return {
+      progress: compact({ ...fromHint, lastLine, recognizer: "hint" }),
+      hinted: { hint, reading: fromHint },
+      remembered,
+    };
   }
   let latest: (Found & { readonly id: string }) | undefined;
   for (const recognizer of RECOGNIZERS) {
@@ -1020,8 +1071,11 @@ export function parseCommandProgress(
   }
   if (generic) {
     const prior = previous?.candidate;
-    const confirmed = prior?.key === generic.key && prior.value <= generic.value;
-    const candidate = { key: generic.key, value: generic.value };
+    const seen = lineHash(lines.join("\n"));
+    const confirmed =
+      prior?.key === generic.key &&
+      (prior.seen === seen ? prior.confirmed : prior.value <= generic.value);
+    const candidate = { key: generic.key, value: generic.value, seen, confirmed };
     return confirmed
       ? {
           progress: compact({ ...generic.progress, lastLine, recognizer: "generic" }),

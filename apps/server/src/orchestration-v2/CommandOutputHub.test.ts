@@ -365,6 +365,22 @@ layer("CommandOutputHub", (it) => {
         }),
       );
 
+      // Output from other commands can evict this one's progress state; reopening still reads it.
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      for (let index = 0; index < 64; index += 1) {
+        yield* hub.append({
+          threadId,
+          itemId: TurnItemId.make(`turn-item:other-${index}`),
+          chunk: "x",
+        });
+      }
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const progress = yield* subscribeFrames(threadId, "progress");
+          assert.equal((yield* takeFrame(progress)).progress?.lastLine, "[3/30] step");
+        }),
+      );
+
       // Output keeps following snapshots once no progress viewer feeds them.
       yield* writeCommandItem(threadId, { status: "running", output: steps(4) });
       yield* TestClock.adjust("1 second");

@@ -260,6 +260,17 @@ describe("parseCommandProgress", () => {
       { current: 1, total: 3, noun: "layers", recognizer: "docker" },
     ],
     [
+      "second docker pull's layers alone",
+      [
+        "latest: Pulling from library/a",
+        "a3ed95caeb02: Pull complete",
+        "5f70bf18a086: Pull complete",
+        "latest: Pulling from library/b",
+        "9b1f2c3d4e5f: Downloading",
+      ].join("\n"),
+      { current: 0, total: 1, noun: "layers", recognizer: "docker" },
+    ],
+    [
       "apt status fd",
       "pmstatus:libfoo:42.0000:Installing libfoo (amd64)",
       { fraction: 0.42, recognizer: "apt" },
@@ -437,6 +448,30 @@ describe("parseCommandProgress", () => {
       total: 30,
       recognizer: "generic",
     });
+    // Reparsing the same lines, as after a trailing newline or a rebuilt screen, is no new frame.
+    expect(parseCommandProgress("CPU 93%\n", parseCommandProgress("CPU 93%")).progress).toEqual({
+      lastLine: "CPU 93%",
+    });
+    expect(parseCommandProgress("[3/30] step\n[4/30] step\n", second).progress).toMatchObject({
+      current: 4,
+      recognizer: "generic",
+    });
+  });
+
+  it("shows ffmpeg's media time without a total when its inputs differ in length", () => {
+    const tail = [
+      "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'video.mp4':",
+      "  Duration: 00:02:00.00, start: 0.000000, bitrate: 8123 kb/s",
+      "Input #1, wav, from 'audio.wav':",
+      "  Duration: 00:10:00.00, bitrate: 1411 kb/s",
+      "frame=1440 fps=240 time=00:01:00.00 bitrate=1159.4kbits/s speed=10x",
+    ].join("\n");
+    expect(parseCommandProgress(tail).progress).toEqual({
+      current: 60,
+      unit: "seconds",
+      lastLine: "frame=1440 fps=240 time=00:01:00.00 bitrate=1159.4kbits/s speed=10x",
+      recognizer: "ffmpeg",
+    });
   });
 
   it("keeps a percent that goes backwards or changes meaning as text only", () => {
@@ -516,5 +551,20 @@ describe("compileCommandProgressHint", () => {
     const read = (line: string) => parseCommandProgress(line, undefined, undefined, hint).progress;
     expect(read("(a+)+ [3/12]")).toMatchObject({ current: 3, total: 12, recognizer: "hint" });
     expect(read(`${"a".repeat(64)} [3/12]`)?.recognizer).not.toBe("hint");
+  });
+
+  it("matches a hint's words whole and keeps its reading after the line scrolls away", () => {
+    const hint = compileCommandProgressHint({ template: "processed {done}", total: 40 });
+    if ("error" in hint) throw new Error(hint.error);
+    expect(parseCommandProgress("unprocessed 30", undefined, undefined, hint).progress).toEqual({
+      lastLine: "unprocessed 30",
+    });
+    const first = parseCommandProgress("processed 12", undefined, undefined, hint);
+    const later = ["processed 12", "a", "b", "c", "d", "e"].join("\n");
+    expect(parseCommandProgress(later, first, undefined, hint).progress).toMatchObject({
+      current: 12,
+      total: 40,
+      recognizer: "hint",
+    });
   });
 });

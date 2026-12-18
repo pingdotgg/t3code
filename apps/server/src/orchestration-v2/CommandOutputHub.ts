@@ -419,6 +419,8 @@ export const make = Effect.gen(function* () {
               }
               if (output === fed) {
                 // Reopened on output already seen: rebuild the screen, but nothing new printed.
+                // An evicted entry comes back without a quiet time, which no output started.
+                if (!progress.has(key)) setBounded(progress, key, {}, MAX_LIVE_COMMANDS);
                 setBounded(
                   snapshotTails,
                   key,
@@ -450,6 +452,7 @@ export const make = Effect.gen(function* () {
               snapshotTails.delete(key);
             }),
           );
+          let streamFed = false;
           const fromSequence = yield* eventSink.latestSequence({ threadId: target.threadId });
           yield* eventSink
             .stream({
@@ -458,12 +461,16 @@ export const make = Effect.gen(function* () {
               eventType: "turn-item.updated",
             })
             .pipe(
-              Stream.runForEach((stored) =>
-                stored.event.type === "turn-item.updated" &&
-                stored.event.payload.id === target.itemId
-                  ? feedSnapshot(stored.event.payload)
-                  : Effect.void,
-              ),
+              Stream.runForEach((stored) => {
+                if (
+                  stored.event.type !== "turn-item.updated" ||
+                  stored.event.payload.id !== target.itemId
+                ) {
+                  return Effect.void;
+                }
+                streamFed = true;
+                return feedSnapshot(stored.event.payload);
+              }),
               // Best effort: a lost stream only stops snapshot progress.
               Effect.ignoreCause,
               Effect.forkScoped,
@@ -475,7 +482,8 @@ export const make = Effect.gen(function* () {
               message: "No such command.",
             });
           }
-          yield* feedSnapshot(item);
+          // The stream may already have fed a newer snapshot than this read.
+          if (!streamFed) yield* feedSnapshot(item);
           // Runs until the client drops it: background work outlives its row's settlement.
           let sentTail: TerminalOutputScreenState | undefined;
           let sentHint: CompiledCommandProgressHint | undefined;
