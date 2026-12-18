@@ -2,7 +2,14 @@ import { useEvent } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useIsFocused } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Platform, Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
@@ -24,9 +31,12 @@ function LoadedMediaVideo(props: {
   readonly paused: boolean;
   readonly visible: boolean;
   readonly onPlaybackStart?: () => void;
+  /** Covers the player until its first frame, which arrives after signing and loading. */
+  readonly poster?: ReactNode;
 }) {
   const gt = useGT();
   const [attempt, setAttempt] = useState(0);
+  const [frameRendered, setFrameRendered] = useState(false);
   // Expo's Android player also reports completed playback as idle.
   const [loadState, setLoadState] = useState<"pending" | "complete" | "error">("pending");
   const player = useVideoPlayer(null, (player) => {
@@ -110,8 +120,14 @@ function LoadedMediaVideo(props: {
         fullscreenOptions={{ enable: true }}
         onFullscreenEnter={onFullscreenEnter}
         onFullscreenExit={onFullscreenExit}
+        onFirstFrameRender={() => setFrameRendered(true)}
         allowsPictureInPicture={false}
       />
+      {frameRendered || !props.poster ? null : (
+        <View pointerEvents="none" className="absolute inset-0">
+          {props.poster}
+        </View>
+      )}
       {loadState === "error" || (loadState === "complete" && status === "error") ? (
         <View className="absolute inset-0 items-center justify-center gap-2 bg-black px-4">
           <AppText className="text-center text-sm text-white/80">
@@ -337,6 +353,13 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const fittedFrame =
     props.fitToVideo && videoSize && bounds ? fitVideoFrame(videoSize, bounds, 480) : null;
 
+  const poster = (
+    <VideoThumbnailImage
+      cacheKey={props.thumbnailKey}
+      source={props.thumbnailVisible === false ? null : props.uri}
+      contentFit="contain"
+    />
+  );
   const frame = (
     <View
       collapsable={false}
@@ -356,6 +379,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
           paused={(props.paused ?? false) || mediaActions.sharing}
           visible={props.visible ?? true}
           onPlaybackStart={props.onPlaybackStart}
+          poster={props.expanded || props.unavailable ? undefined : poster}
         />
       ) : (
         <MediaActionsMenu media={mediaActions} inModal={props.expanded} style={{ flex: 1 }}>
@@ -379,13 +403,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             }}
             className="flex-1 items-center justify-center px-4"
           >
-            {!props.unavailable ? (
-              <VideoThumbnailImage
-                cacheKey={props.thumbnailKey}
-                source={props.thumbnailVisible === false ? null : props.uri}
-                contentFit="contain"
-              />
-            ) : null}
+            {props.unavailable ? null : poster}
             {props.unavailable ? (
               <AppText className="text-center text-sm text-white/80">{unavailableText}</AppText>
             ) : props.uri === null ? (

@@ -11,7 +11,7 @@ import { usePreviewPresentation, videoPreviewKey } from "../../lib/previewPresen
 import { fullscreenVideoClosed, fullscreenVideoOpened } from "../../lib/videoAudioSession";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { mediaVideoPreviewUri, type VideoPreviewSource } from "../../lib/videoPreviewSource";
-import { refreshAssetUrl, takeTapPlaybackAssetUrl } from "../../state/assets";
+import { refreshAssetUrl } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
 import {
   acquireAudioSession,
@@ -58,9 +58,7 @@ function NativeVideoPreview(props: {
   const resolvePlaybackUrl = useEffectEvent(async (): Promise<string> => {
     if (source.type !== "media") throw new Error(m(msg("Could not load this video.")));
     if (!("resource" in source)) return source.uri;
-    const url =
-      (await takeTapPlaybackAssetUrl(source)) ??
-      (await refreshAssetUrl(source.environmentId, source.resource).catch(() => null));
+    const url = await refreshAssetUrl(source.environmentId, source.resource).catch(() => null);
     const playbackUrl = mediaVideoPreviewUri(source, url);
     if (playbackUrl !== null) return playbackUrl;
     throw new Error(

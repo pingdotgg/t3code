@@ -340,12 +340,7 @@ import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
-import {
-  assetEnvironment,
-  startTapPlaybackAssetUrl,
-  useAssetUrl,
-  useRefreshAssetUrl,
-} from "../../state/assets";
+import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   environmentSession,
@@ -3978,9 +3973,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         typeof mediaPath === "string" &&
         readEnvironmentScope(props.environmentId, AuthFilesystemReadScope)
       ) {
-        if (media.kind === "video" && "resource" in media.source) {
-          startTapPlaybackAssetUrl(media.source);
-        }
         void executeAtomQuery(
           appAtomRegistry,
           projectEnvironment.fileMetadata({

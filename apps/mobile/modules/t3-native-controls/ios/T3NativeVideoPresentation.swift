@@ -9,6 +9,7 @@ final class T3NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
   private var itemObservation: NSKeyValueObservation?
   private var playbackObservation: NSKeyValueObservation?
   private var startupObservations: [NSKeyValueObservation] = []
+  private let startupSpinner = UIActivityIndicatorView(style: .large)
   private var backgroundObserver: NSObjectProtocol?
   private var playbackError: Error?
   private var presented = false
@@ -64,7 +65,30 @@ final class T3NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
         self.dismiss()
       }
     }
+    // AVKit shows only a black frame while the first seconds buffer.
+    controller.loadViewIfNeeded()
+    if let overlay = controller.contentOverlayView {
+      startupSpinner.color = .white
+      startupSpinner.translatesAutoresizingMaskIntoConstraints = false
+      overlay.addSubview(startupSpinner)
+      NSLayoutConstraint.activate([
+        startupSpinner.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+        startupSpinner.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+      ])
+    }
     startupObservations = [
+      player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+        let status = player.timeControlStatus
+        DispatchQueue.main.async {
+          guard let self, !self.startupObservations.isEmpty else { return }
+          if status == .waitingToPlayAtSpecifiedRate {
+            self.startupSpinner.startAnimating()
+          } else {
+            self.startupSpinner.stopAnimating()
+            if status == .playing { self.startupObservations = [] }
+          }
+        }
+      },
       item.observe(\.loadedTimeRanges) { [weak self] _, _ in
         DispatchQueue.main.async {
           guard let self else { return }
@@ -89,10 +113,6 @@ final class T3NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
   private func startBufferedPlayback() {
     guard !finished, !startupObservations.isEmpty, let player = controller.player,
       let item = player.currentItem else { return }
-    if player.timeControlStatus == .playing {
-      startupObservations = []
-      return
-    }
     guard UIApplication.shared.applicationState == .active, item.status == .readyToPlay,
       player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
       player.reasonForWaitingToPlay == .toMinimizeStalls else { return }
@@ -107,11 +127,30 @@ final class T3NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
     }
     let duration = item.duration.seconds
     guard end - start >= (duration.isFinite && duration > 0 ? min(1, duration) : 1) else { return }
+    startupSpinner.stopAnimating()
     startupObservations = []
     player.playImmediately(atRate: 1)
   }
 
   func present(from presenter: UIViewController, sources: T3PresentationSources, sourceIdentifier: String) {
+    // AVKit exposes programmatic inline-to-full-screen entry through this selector.
+    // This is the same guarded entry point used by expo-video's enterFullscreen().
+    let enterFullScreen = NSSelectorFromString("enterFullScreenAnimated:completionHandler:")
+    let source = sources.view(for: sourceIdentifier).flatMap { view in
+      view.window != nil && controller.responds(to: enterFullScreen) ? view : nil
+    }
+    // UIKit drops a presentation it cannot start without calling back, which would leave
+    // the caller waiting for a video that never opens. Checked before the audio session is taken.
+    if source == nil,
+      presenter.viewIfLoaded?.window == nil || presenter.presentedViewController != nil {
+      playbackError = NSError(
+        domain: "T3NativeVideo",
+        code: 2,
+        userInfo: [NSLocalizedDescriptionKey: "The video preview is no longer available."]
+      )
+      finish()
+      return
+    }
     let audioSession = AVAudioSession.sharedInstance()
     previousAudioSession = AudioSessionConfiguration(audioSession)
     do {
@@ -119,11 +158,7 @@ final class T3NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
     } catch {
       NSLog("T3 video audio session: %@", error.localizedDescription)
     }
-    // AVKit exposes programmatic inline-to-full-screen entry through this selector.
-    // This is the same guarded entry point used by expo-video's enterFullscreen().
-    let enterFullScreen = NSSelectorFromString("enterFullScreenAnimated:completionHandler:")
-    if let source = sources.view(for: sourceIdentifier), source.window != nil,
-      controller.responds(to: enterFullScreen) {
+    if let source {
       // AVKit owns the transition from its inline view to full screen. Using a
       // separate UIKit zoom transition prevents its native Close action from exiting.
       var responder: UIResponder? = source
@@ -139,17 +174,6 @@ final class T3NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
       controller.perform(enterFullScreen, with: true, with: nil)
       controller.player?.play()
     } else {
-      // UIKit drops a presentation it cannot start without calling back, which would leave
-      // the caller waiting for a video that never opens.
-      guard presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil else {
-        playbackError = NSError(
-          domain: "T3NativeVideo",
-          code: 2,
-          userInfo: [NSLocalizedDescriptionKey: "The video preview is no longer available."]
-        )
-        finish()
-        return
-      }
       // Loading starts with the transition instead of after it.
       let playsDuringTransition = UIApplication.shared.applicationState == .active
       presenter.present(controller, animated: true) { [self] in
@@ -216,6 +240,7 @@ final class T3NativeVideoPresentation: NSObject, AVPlayerViewControllerDelegate,
     itemObservation = nil
     playbackObservation = nil
     startupObservations = []
+    startupSpinner.removeFromSuperview()
     controller.player = nil
     if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
     backgroundObserver = nil
