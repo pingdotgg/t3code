@@ -162,6 +162,8 @@ function useProgressMeta(progress: OrchestrationV2CommandProgress) {
   const gt = useGT();
   const number = new Intl.NumberFormat(useLocale());
   const { fraction, current, total, unit, phase, noun } = progress;
+  // An agent's hint names its noun in its own words, even one a recognizer also uses.
+  const builtIn = progress.recognizer !== "hint";
   const percent = fraction === undefined ? undefined : percentText(fraction);
   if (current !== undefined && isOpenCount(progress)) {
     const done =
@@ -171,7 +173,10 @@ function useProgressMeta(progress: OrchestrationV2CommandProgress) {
           ? clockText(current)
           : number.format(current);
     if (noun && unit === "items") {
-      return openNounCount(gt, noun, current, done) ?? gt`${{ current: done }} ${{ noun }} so far`;
+      return (
+        (builtIn ? openNounCount(gt, noun, current, done) : undefined) ??
+        gt`${{ current: done }} ${{ noun }} so far`
+      );
     }
     return gt`${{ current: done }} so far`;
   }
@@ -188,7 +193,9 @@ function useProgressMeta(progress: OrchestrationV2CommandProgress) {
     default:
       if (!noun) return `${number.format(current)} / ${number.format(total)}`;
       return (
-        totalNounCount(gt, noun, total, number.format(current), number.format(total)) ??
+        (builtIn
+          ? totalNounCount(gt, noun, total, number.format(current), number.format(total))
+          : undefined) ??
         gt`${{ current: number.format(current) }} / ${{ total: number.format(total) }} ${{ noun }}`
       );
   }
