@@ -490,7 +490,9 @@ export const messageHitsQuery = (
           fts_hits AS (
             ${ftsHits}
             ORDER BY rowid DESC
-            LIMIT ${MESSAGE_CANDIDATE_LIMIT}
+            -- Two CJK characters hit far more often than a trigram. Reading as many hits as
+            -- the scan reads rows keeps every match the scan would have found.
+            LIMIT ${cjkHits === null ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_SCAN_LIMIT}
           )
           SELECT
             messages.message_id AS "messageId",

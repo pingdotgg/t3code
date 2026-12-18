@@ -1037,6 +1037,16 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
         projections.apply,
         { discard: true },
       );
+      // Newer hits the search drops after reading the index must not crowd out the ones above.
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, role, streaming, created_at, updated_at, payload_json, cjk_bigrams
+        )
+        SELECT 'cjk-crowd-' || i, 'thread:cjk-hidden', 'user', 0,
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"text":"部署"}', '部署'
+        FROM n
+      `;
       // A newer message beyond the scan window, so only the index can reach the ones above.
       yield* sql`
         INSERT INTO orchestration_v2_projection_messages (
