@@ -831,16 +831,21 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
             NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
             NodeFS.writeFileSync(path + "-v4.txt", "log₂16 = 4; H₂O; Ca2+");
+            NodeFS.writeFileSync(path + "-v5.txt", "Report\n\nchart.png");
           }
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
             NodeFS.writeFileSync(path + "-v2.txt", "106 vs 106 users");
+            NodeFS.writeFileSync(path + "-v3.txt", "Slide text\n\nphoto.png");
           }
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "xlsx")
             NodeFS.writeFileSync(path + "-v2.txt", "## Sheet: Inventory\nWest\t9");
-          if (item.ext === "ods") NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
+          if (item.ext === "ods") {
+            NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
+            NodeFS.writeFileSync(path + "-v3.txt", "Sheet text\n\nchart.png");
+          }
           if (item.ext === "pptx") {
             NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
             NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
@@ -872,7 +877,7 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v5.txt"
+              ? path + "-v6.txt"
               : item.ext === "docx"
                 ? path + "-v17.txt"
                 : item.ext === "pptx"
@@ -929,6 +934,37 @@ describe("DocumentText", () => {
       expect(extracted).toContain("Body text after figure.");
       expect(extracted).toContain("Item\tQ1");
       expect(extracted).not.toContain("[Skipped document part:");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("omits picture file names saved as descriptions from ODP text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      // LibreOffice saves a PowerPoint picture's descr, often just its file name, as svg:desc.
+      const frame = (description: string) =>
+        '<draw:frame draw:name="Picture 2"><draw:image xlink:href="Pictures/1.png"><text:p/></draw:image>' +
+        `<svg:desc>${description}</svg:desc></draw:frame>`;
+      const { local, central, end } = buildZip({
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+          '<office:body><office:presentation><draw:page draw:name="page1">' +
+          "<draw:frame><draw:text-box><text:p>Quarterly results</text:p></draw:text-box></draw:frame>" +
+          frame("photo.png") +
+          frame("Weekly deliveries rose from 22 to 31") +
+          frame("File: Proposed budget for next year") +
+          frame("/orders returns the current customer’s orders") +
+          frame("See the revised wiring diagram in diagrams/flow.png") +
+          "</draw:page></office:presentation></office:body></office:document-content>",
+      });
+      const path = NodePath.join(config.attachmentsDir, "picture-file-name.odp");
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const extracted = yield* Effect.promise(() => extractDocumentText(path, ".odp"));
+      expect(extracted).toContain("Quarterly results");
+      expect(extracted).toContain("Weekly deliveries rose from 22 to 31");
+      expect(extracted).toContain("File: Proposed budget for next year");
+      expect(extracted).toContain("/orders returns the current customer’s orders");
+      expect(extracted).toContain("See the revised wiring diagram in diagrams/flow.png");
+      expect(extracted).not.toContain("photo.png");
     }).pipe(Effect.provide(layer)),
   );
 });

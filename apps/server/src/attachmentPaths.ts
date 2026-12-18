@@ -23,15 +23,10 @@ function textSidecars(path: string): [string, ...string[]] {
   // Keep sidecars under <attachment id>.<extension>.txt for the pending-upload sweep.
   const base = path.slice(0, -extension.length) + extension;
   const v2 = `${base}-v2.txt`;
-  if (extension === ".odt")
-    return [`${base}-v5.txt`, `${base}-v4.txt`, `${base}-v3.txt`, v2, legacy];
-  if (
-    extension === ".odp" ||
-    extension === ".ods" ||
-    extension === ".ipynb" ||
-    extension === ".xlsx"
-  )
-    return [`${base}-v3.txt`, v2, legacy];
+  const v3: [string, ...string[]] = [`${base}-v3.txt`, v2, legacy];
+  if (extension === ".odt") return [`${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, ...v3];
+  if (extension === ".odp" || extension === ".ods") return [`${base}-v4.txt`, ...v3];
+  if (extension === ".ipynb" || extension === ".xlsx") return v3;
   if (
     extension === ".epub" ||
     extension === ".rtf" ||
