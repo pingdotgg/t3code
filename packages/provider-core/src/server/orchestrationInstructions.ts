@@ -32,7 +32,8 @@ Ordinary coding tasks need no T3 tools.
   } Workflow only when asked.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
 - Start a new \`delegate_task\` for each review or re-check, even when the user asks for the same model. Include the original brief and spell out each prior finding and objection.
-- Only reuse a reviewer if the user explicitly asks. Use \`t3_thread_send\` to continue their thread even after the review ends. If they have a separate worktree, send the commit or the actual diff.
+- Only reuse a reviewer when the user explicitly asks. For that reviewer, continue the \`delegate_task\` thread with \`t3_thread_send\` even after the review ends. Use the provider's own follow-up tool for native reviewers if available.
+- Give reviewers in separate worktrees the commit or diff. Before asking a remote reviewer to check an unpushed commit, run \`git show <commit>\` locally and paste the patch into the message.
 - Fix small findings yourself. If the user asks for fewer delegates or none, use \`task_cancel\` to stop the extras without replacing them.
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
 - As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
