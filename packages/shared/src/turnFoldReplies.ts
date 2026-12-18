@@ -223,11 +223,15 @@ function answerBeforeSignOff(
     if (text.length < MIN_ANSWER_LENGTH) continue;
 
     const length = replyLength(text);
+    const interim = isShortInterimNarration(text, length);
+    // A linked progress note can clear the answer threshold even after removing its URLs.
+    if (entry.phase === undefined && interim && length < text.length) continue;
+
     const eligible =
       entry.phase === undefined &&
       (workItems === 0 || text.length >= TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) &&
       length >= terminalLength * 1.5 &&
-      !isShortInterimNarration(text, length);
+      !interim;
     // A long link can make an acknowledgment look like an answer. Prefer the report
     // before it, but keep a lone linked answer that would otherwise disappear.
     if (length >= MIN_ANSWER_LENGTH || !isPlainReply(text)) {

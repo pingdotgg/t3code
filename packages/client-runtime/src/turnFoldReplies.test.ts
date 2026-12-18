@@ -92,6 +92,20 @@ describe("turnFoldReplies", () => {
         ["note"],
       );
     });
+    it("looks past a linked progress note long enough to qualify as an answer", () => {
+      const report = { ...answer, text: "The checks are complete. ".repeat(20) };
+      const link = `[report](https://example.org/${"project/".repeat(50)})`;
+      const note = {
+        ...answer,
+        id: "note",
+        text: `I'm checking the pending test results against the ${link} before I close out the run. The unit tests are complete and the browser checks are still waiting on the last background task.`,
+      };
+      const edit = { kind: "work" } as const;
+      expect(retained(report, note)).toEqual(["answer"]);
+      expect(retained(report, edit, note)).toEqual(["answer"]);
+      expect(retained(report, edit, note, edit)).toEqual([]);
+      expect(retained(report, { ...note, text: `${note.text}\n\n## Findings` })).toEqual(["note"]);
+    });
     it("keeps a long answer when one tool call separates them", () => {
       const longAnswer = { ...answer, text: `## Findings\n\n- ${answer.text}\n- ${answer.text}` };
       const edit = { kind: "work" } as const;
