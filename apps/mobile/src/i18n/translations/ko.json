@@ -7124,6 +7124,11 @@
   ],
   "0c2ec130fcde3ee4": [["host"], "에서 호환되지 않는 서버 구성을 보냈습니다."],
   "e64a058cde21bcdc": "클라이언트와 서버를 호환되는 버전으로 업데이트하세요.",
+  "a00152beb1dfb9b0": "Unsupported image type",
+  "9b2c37550a7641c3": "Upload could not start",
+  "4cbdf365af1113ef": "Upload cancelled",
+  "490be4c634be6a14": "Upload failed",
+  "e64864f32abc0e2c": "Uploaded attachment could not be verified. Retry when the server reconnects.",
   "2682ac8c9cb59733": "업로드에 실패했습니다. 탭하여 다시 시도하세요.",
   "e8e07f50232cd188": "0바이트",
   "355422b3b11276a5": [["size"], " KB"],
@@ -7592,7 +7597,13 @@
   "82aeb2358dc16045": [["groups"], " 대기 중"],
   "1bd9dfcadea4c554": [["groups"], " 실행 중"],
   "5caab9cd43475707": ["사용자 작업 대기 중 · ", ["kind"]],
-  "ece450a743ee54dc": ["사용자 작업 대기 중 · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "사용자 작업 대기 중 · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "조치 필요",
   "94d9357656f20c22": ["사용자 작업 대기 중 · ", ["tasks"]],
   "d0a56145cb89b208": "서브에이전트 대기 중",
@@ -9652,6 +9663,48 @@
   "099eef32a2cf82a1": "이미지 템플릿",
   "26916b8f5cd2d44b": "이메일 템플릿",
   "06b52c7c27f85367": "Slack 템플릿",
+  "1fa5fc7da32a345d": "Open VSX returned malformed theme details.",
+  "c2e3c3c3b63ea680": "Open VSX took too long to respond.",
+  "027f403ccd41459f": "Open VSX search is unavailable right now.",
+  "4d61476f04edf4a9": "Open VSX returned an unexpectedly large response.",
+  "2e694fc04d46f45a": "Open VSX returned an unreadable response.",
+  "84f1da06fe6a969e": "Open VSX returned an unreadable search response.",
+  "ec69f8d97868d1c4": "Open VSX theme details are unavailable.",
+  "6319cbefc79efd83": "Open VSX returned an unexpectedly large detail response.",
+  "ebae9b409a1fa046": "Open VSX returned an unexpectedly large manifest.",
+  "2d4b659296aa63ad": "Extension manifest",
+  "f6984f01415c7949": "Open VSX returned unreadable theme details.",
+  "97bc0c1adce990b6": "Open VSX theme details are unavailable right now.",
+  "b1af34ecfb358375": [["description"], " is not valid JSON."],
+  "d7c1bbca6cd628f4": "Theme path is not a safe relative package path.",
+  "ce1beeedeb1b46a6": "Theme path escapes the extension package.",
+  "9c16b6c4dda2ddbd": "That extension package has no ZIP directory.",
+  "8960d0b3fbb841c4": "That extension package has an invalid ZIP directory.",
+  "037fb626ffb2a749": "That extension package has too many files.",
+  "71a445a24349db4f": "That extension package has unsupported ZIP64 metadata.",
+  "470973131e369710": "That extension package expands beyond the safe import limit.",
+  "d433b9cbdfdd059a": "That extension package has an unsafe compression ratio.",
+  "1c56b4b9364b22d4": [["description"], " is missing from the extension package."],
+  "95745db4630ee73f": [["description"], " has unreadable size metadata."],
+  "9d8ceefbe758be27": [["description"], " is too large."],
+  "331d927b0401fd43": "Theme includes are nested too deeply.",
+  "a9fea5530c531a91": "Theme includes contain a cycle.",
+  "fecee82bdd64ccc9": "That extension references too many theme files.",
+  "91c6c1ad2a9d6a9c": "That Open VSX theme could not be downloaded.",
+  "4af9ddcb8e34d86e": "That theme extension is too large to import safely.",
+  "a70a730797ff0829": "That Open VSX extension has no readable manifest.",
+  "1c63acc81dd47294": "That Open VSX extension manifest is too large.",
+  "7f5db54c4b687546": "That extension does not contain color themes.",
+  "89d828d37f0323e9": "That extension contains too many color themes to import safely.",
+  "75c450c2fa57ab13": "That Open VSX theme has no readable checksum.",
+  "0e3160abf579fbe3": "That Open VSX checksum response is invalid.",
+  "d714ff16813afa89": "That Open VSX theme has an invalid checksum.",
+  "5567f39cde88160b": "That Open VSX theme failed its integrity check.",
+  "4d514e1225a5edba": "That Open VSX extension package could not be opened.",
+  "fa5e7cd6b78fa81f": "That extension package does not match the selected Open VSX theme.",
+  "db8f903a7fe7f4bc": "That extension package does not match its advertised license.",
+  "1e04834c2ea257b5": "One or more color themes in that extension could not be imported safely.",
+  "c6b2ce032370ce8d": "That extension has no compatible color themes.",
   "a9fc75232c0c5868": [["ms"], "ms"],
   "e52d745db2bfc09c": [["minutes"], "분 ", ["seconds"], "초"],
   "69643c4709fff61e": [["hours"], "시간 ", ["minutes"], "분 ", ["seconds"], "초"],
@@ -9798,6 +9851,31 @@
   "adc1435d48c7bf60": "HTML 페이지 렌더링",
   "badd5d18a9ce67c5": "메시지 보내기",
   "0a88f7770070aeed": ["터미널 ", ["number"]],
+  "ad2f325760285323": [
+    "The color for \"",
+    ["role"],
+    "\" must be a literal CSS color such as oklch(0.62 0.2 280)."
+  ],
+  "d5dfb268e502f3b3": "Theme colors must be objects.",
+  "dd60a46ac888eaea": ["\"", ["role"], "\" is not a supported theme color role."],
+  "8a864eb35972718e": "Add at least one color role to the theme file.",
+  "e2d0451ba6d5d4b9": ["The theme's \"", ["name"], "\" must be a literal CSS color."],
+  "3dd8c94d9649c4fd": "Theme files must contain a JSON object.",
+  "707881616f159f66": ["This theme file uses an unsupported version. Expected ", ["version"], "."],
+  "5b6419104919e4c6": "Theme files need a name (48 characters or fewer).",
+  "fca3d4d32e9d71cf": "Theme files need an appearance of \"light\" or \"dark\".",
+  "5333882d6c788a59": "Theme files need a colors object.",
+  "0e8dde6012141c76": "Theme ids may only contain lowercase letters, numbers, and hyphens.",
+  "3d51a008799623ef": ["The theme id \"", ["id"], "\" is reserved."],
+  "1b5616c4e07395de": "Theme collections need a valid id and label.",
+  "ba7d611583efec3f": ["Theme CSS must be text of ", ["max"], " characters or fewer."],
+  "2824b01c94cdc642": "Theme variants must be an object.",
+  "cae547f9f04e2b93": "Theme variants may only be named \"light\" or \"dark\".",
+  "52655ea85f8fb5ab": [
+    "Theme variants must not repeat the base appearance \"",
+    ["appearance"],
+    "\"."
+  ],
   "c6fd2848c9e031cd": ["라이선스 항목 ", ["number"], "이(가) 객체가 아닙니다."],
   "2b05c9878fcc5d2a": ["라이선스 항목 ", ["number"], "의 형식이 올바르지 않습니다."],
   "16cb762620e33d30": "오픈 소스 라이선스 매니페스트의 형식이 지원되지 않습니다.",
@@ -9894,6 +9972,9 @@
   "83f1507db48c66df": "지금 초기화됨",
   "39adbae8d6cc5a6e": [["duration"], " 후"],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "5a9071da109c45cb": "That theme file is not valid JSON.",
+  "891e0ec4c7b45484": "VS Code theme",
+  "a7bcc4ed3e4e3383": "That VS Code theme has no \"editor.background\" color, so there is nothing to build a palette from.",
   "816a5b426cba009e": "보관함",
   "16da8b4d8924a6a2": "채팅",
   "e16a5f04ad34bea6": "예약된 작업 편집",
@@ -12858,7 +12939,13 @@
   "e94e473de6830d10": "그룹",
   "a65290b28738cfdc": "그룹을 업데이트할 수 없음",
   "fd27cb192580730f": [
-    ["count", "plural", { "other": ["스레드 ", ["count"], "개를 업데이트할 수 없음"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스레드 ", ["count"], "개를 업데이트할 수 없음"]
+      }
+    ]
   ],
   "c2cb29128044e0d2": "새 그룹",
   "2cec26b48868bb17": "만들기",
@@ -12866,7 +12953,15 @@
   "3399ff8d8652ca56": "스레드는 현재 목록에 그대로 남습니다.",
   "9f93cd2411723c4a": "스레드를 길게 누르세요. ‘더 보기’ → ‘그룹에 추가’를, 이미 그룹에 있으면 ‘더 보기’ → ‘그룹’을 선택하세요. 포크와 에이전트가 시작한 스레드는 자동으로 추가됩니다. 서브에이전트는 별도로 유지됩니다.",
   "3842b7c563d94e76": "스레드를 길게 누르고 ‘더 보기’에서 ‘그룹에 추가’ 또는 ‘그룹으로 이동’을 선택하세요. ‘분류’가 있으면 그 안에 있습니다. 포크와 에이전트가 시작한 스레드는 자동으로 추가됩니다. 서브에이전트는 별도로 유지됩니다.",
-  "47cd1f3aafc890ef": [["count", "plural", { "other": ["스레드 ", ["shown"], "개"] }]],
+  "47cd1f3aafc890ef": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["스레드 ", ["shown"], "개"]
+      }
+    ]
+  ],
   "5ca008b1629ffacb": ["풀 리퀘스트: ", ["count"]],
   "3e9a8eef15d24479": "그룹의 스레드를 표시합니다.",
   "5de57696f3ecc2e5": "그룹의 스레드를 숨깁니다.",
@@ -13433,8 +13528,24 @@
   "3b2d9ef9d4799c03": "스레드 열기",
   "a4b4399b75cd2179": "끝으로 이동하는 대신 마지막으로 보낸 메시지를 맨 위에, 답변을 그 아래에 표시합니다.",
   "b7a6a8d6c37949f6": [["name"], "을(를) 다른 컴퓨터로 이동"],
-  "d181b3bad4079daa": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건을 작성함"] }]],
-  "e7c9da1231bedb7a": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건 작성 시도"] }]],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 피드백 ", ["count"], "건을 작성함"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 피드백 ", ["count"], "건 작성 시도"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -13449,8 +13560,24 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [["count", "plural", { "other": ["T3 도구 ", ["count"], "회 검색함"] }]],
-  "8da6d26f2524bdc3": [["count", "plural", { "other": ["T3 도구 검색 ", ["count"], "회 시도"] }]],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 도구 ", ["count"], "회 검색함"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 도구 검색 ", ["count"], "회 시도"]
+      }
+    ]
+  ],
   "0bbbf11cb77ddc50": [
     [
       "status",
