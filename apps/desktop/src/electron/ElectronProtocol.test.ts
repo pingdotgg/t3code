@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import {
   DESKTOP_FRONTEND_HEADER,
   DESKTOP_FRONTEND_KEY,
@@ -209,6 +210,8 @@ describe("ElectronProtocol", () => {
         const pin = publicKey.export({ format: "der", type: "spki" }).toString("base64url");
         let instance = "vite";
         const late = new TransformStream<Uint8Array, Uint8Array>();
+        const held = new TransformStream<Uint8Array, Uint8Array>();
+        let watched = () => {};
         netFetchMock.mockImplementation((url: string, init: RequestInit) => {
           const challenge = new Headers(init.headers).get(DESKTOP_FRONTEND_HEADER)!;
           const headers = new Headers({
@@ -227,6 +230,8 @@ describe("ElectronProtocol", () => {
             NodeCrypto.sign(null, proof, privateKey).toString("base64url"),
           );
           if (path === "/late.js") return Promise.resolve(new Response(late.readable, { headers }));
+          if (path === "/held.js") return Promise.resolve(new Response(held.readable, { headers }));
+          if (watch) watched();
           if (watch) {
             const valid = url.startsWith("https://dev.example.ts.net/");
             return Promise.resolve(new Response(valid ? stream.readable : "other", { headers }));
@@ -286,12 +291,36 @@ describe("ElectronProtocol", () => {
         yield* Effect.promise(() => late.writable.abort());
         assert.equal((yield* Effect.promise(() => interrupted)).status, 502);
         assert.equal(reloadMock.mock.calls.length, 2);
+        // The same, while a trust dialog for another server keeps the reconnect waiting.
+        assert.equal((yield* loadDocument).status, 200);
+        const waiting = handler!(new Request("t3code://app/held.js"));
+        const asked = yield* Deferred.make<void>();
+        const answer = yield* Deferred.make<boolean>();
+        const choosing = yield* Effect.forkChild(
+          frontend.choose({ server: "http://192.168.1.2:5733" }, () =>
+            Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(answer))),
+          ),
+        );
+        yield* Deferred.await(asked);
+        const reopened = yield* Deferred.make<void>();
+        watched = () => Deferred.doneUnsafe(reopened, Effect.void);
+        const dropped = stream.writable;
+        stream = new TransformStream<Uint8Array, Uint8Array>();
+        changed = yield* Deferred.make<void>();
+        yield* Effect.promise(() => dropped.close());
+        yield* Deferred.await(reopened);
+        yield* Effect.promise(() => held.writable.abort());
+        assert.equal((yield* Effect.promise(() => waiting)).status, 502);
+        yield* Deferred.succeed(answer, false);
+        yield* Fiber.join(choosing);
+        yield* Deferred.await(changed);
+        assert.equal(reloads, 2);
         // A Vite restart: the same checkout key answers with a new instance.
         assert.equal((yield* loadDocument).status, 200);
         instance = "vite-2";
-        assert.equal(yield* reconnect, 2);
-        assert.equal((yield* loadDocument).status, 200);
         assert.equal(yield* reconnect, 3);
+        assert.equal((yield* loadDocument).status, 200);
+        assert.equal(yield* reconnect, 4);
         assert.deepEqual((yield* settings.get).customFrontend, { server, publicKey: pin });
         const client = yield* request("/@vite/client");
         assert.include(yield* Effect.promise(() => client.text()), server + "/@vite/client");

@@ -117,18 +117,22 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => undefined),
   );
 
-  const recover = Effect.suspend(() => {
-    loadedAt = ++clock;
-    return reload;
-  });
+  // Run with the permit held: a switch or reconnect waiting for it may load a document first.
+  const recover = (restarted: boolean) =>
+    Effect.suspend(() => {
+      if (!current || (!restarted && failedAt <= loadedAt)) return Effect.void;
+      loadedAt = ++clock;
+      return reload;
+    });
   const request = () => {
     const started = ++clock;
     return (response: "document" | "failed") =>
       Effect.suspend(() => {
         if (response === "document") loadedAt = ++clock;
         else if (started > loadedAt) {
-          if (started < reconnectedAt && current) return recover.pipe(switches.withPermits(1));
           failedAt = started;
+          // A reconnect still to come sees the failure itself.
+          if (started < reconnectedAt) return recover(false).pipe(switches.withPermits(1));
         }
         return Effect.void;
       });
@@ -152,14 +156,14 @@ const make = Effect.gen(function* () {
       yield* next.watch;
       let reopened: Opened | undefined;
       while (!(reopened = yield* open(next.selection))) yield* Effect.sleep("1 second");
-      const stale = failedAt > loadedAt || instance(next.source) !== instance(reopened.source);
+      const restarted = instance(next.source) !== instance(reopened.source);
       next = reopened;
       yield* Effect.sync(() => {
         current = next.source;
         reconnectedAt = ++clock;
       }).pipe(
         Effect.andThen(notify),
-        Effect.andThen(stale ? recover : Effect.void),
+        Effect.andThen(recover(restarted)),
         switches.withPermits(1),
         Effect.onInterrupt(() => reopened.cancel),
         Effect.withSpan("desktop.customFrontend.reconnect"),

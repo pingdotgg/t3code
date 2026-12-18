@@ -52,12 +52,13 @@ const HMR_REPLAY_LIMIT = 512;
 
 // Runs in the desktop renderer in place of Vite's WebSocket; it is serialised into the
 // client, so it may only use its arguments and browser globals.
-function desktopHmrSocket(url: string, endpoint: URL, token: string) {
+export function desktopHmrSocket(url: string, endpoint: URL, token: string, silence: number) {
   // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Runs in the renderer, outside Effect.
   const session = crypto.randomUUID();
   endpoint.search = String(new URLSearchParams({ token, session }));
-  // EventSource reconnects by itself and names the last message it saw.
-  const source = new EventSource(endpoint);
+  let source: EventSource;
+  let seen = "";
+  let silent: ReturnType<typeof setTimeout>;
   const leave = () => navigator.sendBeacon(endpoint + "&close");
   let sends = Promise.resolve();
   const socket = Object.assign(new EventTarget(), {
@@ -68,7 +69,11 @@ function desktopHmrSocket(url: string, endpoint: URL, token: string) {
     send(data: string) {
       sends = sends.then(async () => {
         while (socket.readyState === 1) {
-          const sent = await fetch(endpoint, { method: "POST", body: data }).catch(() => undefined);
+          const sent = await fetch(endpoint, {
+            method: "POST",
+            body: data,
+            signal: AbortSignal.timeout(silence),
+          }).catch(() => undefined);
           if (sent) return;
           await new Promise((resolve) => setTimeout(resolve, 1000));
         }
@@ -77,23 +82,43 @@ function desktopHmrSocket(url: string, endpoint: URL, token: string) {
     close() {
       if (socket.readyState === 3) return;
       socket.readyState = 3;
+      clearTimeout(silent);
       source.close();
       leave();
       socket.dispatchEvent(new Event("close"));
     },
   });
-  source.addEventListener("open", () => {
-    if (socket.readyState !== 0) return;
-    socket.readyState = 1;
-    socket.dispatchEvent(new Event("open"));
-  });
-  source.addEventListener("message", ({ data }) =>
-    socket.dispatchEvent(new MessageEvent("message", { data })),
-  );
-  // The relay refuses a session it no longer holds; only then is the connection lost.
-  source.addEventListener("error", () => {
-    if (source.readyState === 2) socket.close();
-  });
+  // EventSource reconnects by itself after an error and names the last message it saw. A
+  // connection that stalls reports nothing, so a silent stream is replaced from that message.
+  const connect = () => {
+    const stream = new EventSource(endpoint + (seen && "&seen=" + seen));
+    const heard = () => {
+      clearTimeout(silent);
+      silent = setTimeout(() => {
+        stream.close();
+        connect();
+      }, silence);
+    };
+    stream.addEventListener("open", () => {
+      heard();
+      if (socket.readyState !== 0) return;
+      socket.readyState = 1;
+      socket.dispatchEvent(new Event("open"));
+    });
+    stream.addEventListener("ping", heard);
+    stream.addEventListener("message", ({ data, lastEventId }) => {
+      heard();
+      seen = lastEventId;
+      socket.dispatchEvent(new MessageEvent("message", { data }));
+    });
+    // The relay refuses a session it no longer holds; only then is the connection lost.
+    stream.addEventListener("error", () => {
+      if (stream.readyState === 2) socket.close();
+    });
+    heard();
+    source = stream;
+  };
+  connect();
   addEventListener("pagehide", leave);
   return socket;
 }
@@ -107,7 +132,7 @@ function resumableViteClient(code: string) {
   return code.replace(
     VITE_CLIENT_SOCKET,
     (_, url: string) =>
-      `(${desktopHmrSocket.toString()})(${url}, new URL(${JSON.stringify(DESKTOP_FRONTEND_HMR_PATH)}, import.meta.url), wsToken)`,
+      `(${desktopHmrSocket.toString()})(${url}, new URL(${JSON.stringify(DESKTOP_FRONTEND_HMR_PATH)}, import.meta.url), wsToken, ${DESKTOP_FRONTEND_HEARTBEAT_MS * 3})`,
   );
 }
 
@@ -201,7 +226,7 @@ function hmrRelay(server: ViteDevServer) {
       res.writeHead(405).end();
       return;
     }
-    const last = req.headers["last-event-id"];
+    const last = req.headers["last-event-id"] ?? query.get("seen") ?? undefined;
     const seen = Number(last ?? 0);
     let session = sessions.get(id);
     // Only a window that has seen nothing may start a session: any other would miss messages.
@@ -221,8 +246,11 @@ function hmrRelay(server: ViteDevServer) {
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.write("retry: 1000\n\n");
     for (const message of session.replay) res.write(`id: ${message.id}\ndata: ${message.data}\n\n`);
-    // Proxies between the window and Vite close a stream that stays silent.
-    const heartbeat = setInterval(() => res.write(": ping\n\n"), DESKTOP_FRONTEND_HEARTBEAT_MS);
+    // The window replaces a stream it hears nothing from, and proxies close a silent one.
+    const heartbeat = setInterval(
+      () => res.write("event: ping\ndata: 1\n\n"),
+      DESKTOP_FRONTEND_HEARTBEAT_MS,
+    );
     res.on("close", () => {
       clearInterval(heartbeat);
       if (session.stream !== res) return;
