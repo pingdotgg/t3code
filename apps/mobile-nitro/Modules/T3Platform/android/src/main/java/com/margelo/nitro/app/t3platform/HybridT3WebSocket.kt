@@ -4,8 +4,11 @@ import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
+import java.net.InetAddress
+import java.net.Socket
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -235,13 +238,35 @@ class HybridT3WebSocket private constructor(
   }
 }
 
+private object TcpNoDelaySocketFactory : SocketFactory() {
+  private val delegate = getDefault()
+
+  private fun configure(socket: Socket): Socket = socket.apply { tcpNoDelay = true }
+
+  override fun createSocket(): Socket = configure(delegate.createSocket())
+  override fun createSocket(host: String, port: Int): Socket =
+    configure(delegate.createSocket(host, port))
+  override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+    configure(delegate.createSocket(host, port, localHost, localPort))
+  override fun createSocket(host: InetAddress, port: Int): Socket =
+    configure(delegate.createSocket(host, port))
+  override fun createSocket(
+    address: InetAddress,
+    port: Int,
+    localAddress: InetAddress,
+    localPort: Int,
+  ): Socket = configure(delegate.createSocket(address, port, localAddress, localPort))
+}
+
 internal object T3AndroidNetwork {
   private val connectionPool = ConnectionPool(8, 10, TimeUnit.SECONDS)
 
   // RealWebSocket forces HTTP/1.1 and the pool only reuses connections whose protocols match,
   // so prefetch must also pin HTTP/1.1 to hand its warm socket to the WebSocket.
+  // TCP_NODELAY prevents Nagle stalls on pipelined RPC bursts and interactive terminal frames.
   val webSocketClient: OkHttpClient = OkHttpClient.Builder()
     .connectionPool(connectionPool)
+    .socketFactory(TcpNoDelaySocketFactory)
     .protocols(listOf(Protocol.HTTP_1_1))
     .pingInterval(25, TimeUnit.SECONDS)
     .readTimeout(0, TimeUnit.MILLISECONDS)
