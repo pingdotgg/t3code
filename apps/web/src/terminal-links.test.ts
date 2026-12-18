@@ -541,6 +541,26 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["a.texi:6: unknown command `foo'", "a.texi:6"],
+    ["manual.texinfo:3: @xref reference to nonexistent node `Nowhere'", "manual.texinfo:3"],
+    ["a.txi:4: unmatched `@end itemize'", "a.txi:4"],
+  ])("opens the Texinfo manual in %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("leaves a Texinfo manual name without a line message unlinked", () => {
+    expect(extractTerminalLinks("see a.texi:6 for details")).toEqual([]);
+  });
+
+  it("opens the ninja build file at its line", () => {
+    expect(
+      extractTerminalLinks("ninja: error: build.ninja:4: expected '=', got identifier"),
+    ).toEqual([{ kind: "path", text: "build.ninja:4", start: 14, end: 27 }]);
+  });
+
+  it.each([
     [
       'README.md:3 error MD022/blanks-around-headings Headings should be surrounded by blank lines [Expected: 1; Actual: 0; Above] [Context: "## H"]',
       "README.md:3",
@@ -1211,6 +1231,21 @@ describe("extractTerminalLinks", () => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["./deploy.ksh[4]: f: line 2: foo: not found", "./deploy.ksh[4]", "./deploy.ksh:4"],
+    ["/opt/app/run.ksh[12]: foo: not found", "/opt/app/run.ksh[12]", "/opt/app/run.ksh:12"],
+  ])("offers the line in ksh's bracketed location %j as the fallback", (line, text, fallback) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: fallback, end: text.length },
+      },
     ]);
   });
 
