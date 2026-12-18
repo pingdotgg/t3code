@@ -294,7 +294,10 @@ function buildStyleJson(
     },
     superscript: { FontScale: 0.75, BaselineOffsetScale: 0.35 },
     subscript: { FontScale: 0.75, BaselineOffsetScale: 0.2 },
-    highlight: { Color: bodyColor, BackgroundColor: "#fef08a" },
+    highlight: {
+      Color: bodyColor,
+      BackgroundColor: theme.appearance === "dark" ? "#713f12" : "#fef08a",
+    },
   };
   const flat: Record<string, unknown> = {
     codeBlockSyntaxColors: theme.syntax,
