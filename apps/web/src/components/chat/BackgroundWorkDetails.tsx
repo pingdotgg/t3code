@@ -25,7 +25,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { InlineButton } from "../ui/button";
 import { BackgroundWorkStatus } from "./AgentElapsed";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
-import { CommandProgressDetail } from "./CommandProgress";
+import { CommandProgressDetail, useCommandProgressStreaming } from "./CommandProgress";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useThreadNowDisclosure } from "./ThreadNow";
@@ -50,6 +50,7 @@ function buildBackgroundSections(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
   turnItems: ThreadStructure["turnItems"],
   streamsOutput: boolean,
+  streamsBackground: boolean,
   lineLabel: string | undefined,
   gt: ReturnType<typeof useGT>,
 ) {
@@ -90,7 +91,11 @@ function buildBackgroundSections(
           : kindLabel(task.kind);
       // Rostered work is still live, even when its provider settled the row at launch.
       const outputItemId =
-        streamsOutput && item?.type === "command_execution" ? item.id : undefined;
+        streamsOutput &&
+        item?.type === "command_execution" &&
+        (item.status === "running" || streamsBackground)
+          ? item.id
+          : undefined;
       const outputMode = item?.status === "running" ? undefined : ("background" as const);
       const agent = task.kind === "subagent" && item?.type === "subagent" ? item : undefined;
       const childThreadId =
@@ -181,10 +186,12 @@ export function BackgroundWorkDetailsTrigger(props: BackgroundWorkCommonProps) {
   const gt = useGT();
   const { open, setOpen, panelId } = useThreadNowDisclosure();
   const streamsOutput = useCommandOutputStreaming(props.environmentId);
+  const streamsBackground = useCommandProgressStreaming(props.environmentId);
   const sections = buildBackgroundSections(
     props.tasks,
     props.turnItems,
     streamsOutput,
+    streamsBackground,
     props.lineLabel,
     gt,
   );
@@ -232,6 +239,7 @@ function BackgroundWorkDetailsContent(
   const gt = useGT();
   const subagentsId = useId();
   const streamsOutput = useCommandOutputStreaming(props.environmentId);
+  const streamsBackground = useCommandProgressStreaming(props.environmentId);
   const parentRef = scopeThreadRef(props.environmentId, props.threadId);
   const requests = useChildThreadInputs(parentRef);
   const watches = props.tasks.filter(isPullRequestWatchTask);
@@ -239,6 +247,7 @@ function BackgroundWorkDetailsContent(
     props.tasks,
     props.turnItems,
     streamsOutput,
+    streamsBackground,
     props.lineLabel,
     gt,
   );

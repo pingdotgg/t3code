@@ -6,13 +6,15 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts";
 import { formatBytes } from "@t3tools/shared/formatBytes";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 
 import { tickTextContent } from "~/lib/tickTextContent";
 import { cn } from "~/lib/utils";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { useCommandOutputStreaming } from "./CommandOutputPanel";
+import { serverEnvironment } from "../../state/server";
 
 /** Awaited work this quiet gets a hint; dev servers and watchers never do. */
 const STALL_AFTER_MS = 2 * 60_000;
@@ -26,9 +28,21 @@ export interface CommandProgressTarget {
   readonly command: { readonly threadId: ThreadId; readonly itemId: TurnItemId } | null;
 }
 
+const commandProgressStreamingAtomFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+        .commandProgress === true,
+  ).pipe(Atom.withLabel(`web-command-progress-streaming:${environmentId}`)),
+);
+
+export function useCommandProgressStreaming(environmentId: EnvironmentId): boolean {
+  return useAtomValue(commandProgressStreamingAtomFamily(environmentId));
+}
+
 /** Parsed progress of a background command; one shared subscription per command, no output text. */
 function useCommandProgress({ environmentId, command }: CommandProgressTarget) {
-  const streams = useCommandOutputStreaming(environmentId);
+  const streams = useCommandProgressStreaming(environmentId);
   return useEnvironmentQuery<CommandProgressView, unknown>(
     command && streams
       ? orchestrationEnvironment.v2.commandProgress({
