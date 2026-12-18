@@ -178,6 +178,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   private let inputField = TerminalInputField()
   private let focusTapGesture = UITapGestureRecognizer()
   private let scrollPanGesture = UIPanGestureRecognizer()
+  private let discreteScrollGesture = UIPanGestureRecognizer()
   private let editMenuGesture = UILongPressGestureRecognizer()
   private lazy var editMenuInteraction = UIEditMenuInteraction(delegate: self)
   private var lastViewportSize: CGSize = .zero
@@ -367,8 +368,15 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     terminalViewport.addGestureRecognizer(focusTapGesture)
     scrollPanGesture.addTarget(self, action: #selector(handleViewportPan(_:)))
     scrollPanGesture.maximumNumberOfTouches = 1
+    scrollPanGesture.allowedScrollTypesMask = .continuous
     scrollPanGesture.cancelsTouchesInView = false
     terminalViewport.addGestureRecognizer(scrollPanGesture)
+    // Mouse wheels send discrete ticks that can fall below one row step, so handle them separately.
+    discreteScrollGesture.addTarget(self, action: #selector(handleDiscreteScroll(_:)))
+    discreteScrollGesture.allowedScrollTypesMask = .discrete
+    discreteScrollGesture.allowedTouchTypes = []
+    discreteScrollGesture.cancelsTouchesInView = false
+    terminalViewport.addGestureRecognizer(discreteScrollGesture)
     editMenuGesture.addTarget(self, action: #selector(handleViewportLongPress(_:)))
     terminalViewport.addGestureRecognizer(editMenuGesture)
     terminalViewport.addInteraction(editMenuInteraction)
@@ -450,6 +458,10 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     return terminalViewport.viewportText()
   }
 
+  private var verticalScrollStepPoints: CGFloat {
+    max(fontSize * Self.verticalScrollStepMultiplier, Self.minimumVerticalScrollStepPoints)
+  }
+
   @objc
   private func handleViewportPan(_ gesture: UIPanGestureRecognizer) {
     guard hasSurface else { return }
@@ -457,30 +469,55 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     switch gesture.state {
     case .began:
       pendingVerticalScrollPoints = 0
-      gesture.setTranslation(.zero, in: terminalViewport)
+      applyContinuousVerticalScroll(from: gesture)
     case .changed:
-      let translation = gesture.translation(in: terminalViewport)
-      let stepSize = max(
-        fontSize * Self.verticalScrollStepMultiplier,
-        Self.minimumVerticalScrollStepPoints
-      )
-      let totalVerticalPoints = pendingVerticalScrollPoints + translation.y
-      let verticalSteps = Int(totalVerticalPoints / stepSize)
-      pendingVerticalScrollPoints = totalVerticalPoints - (CGFloat(verticalSteps) * stepSize)
-
-      guard verticalSteps != 0 else {
-        gesture.setTranslation(.zero, in: terminalViewport)
-        return
-      }
-
-      let location = gesture.location(in: terminalViewport)
-      if let input = terminalViewport.scrollInput(rows: -verticalSteps, at: location) {
-        emitInput(input)
-      }
-      gesture.setTranslation(.zero, in: terminalViewport)
+      applyContinuousVerticalScroll(from: gesture)
+    case .ended:
+      applyContinuousVerticalScroll(from: gesture)
+      pendingVerticalScrollPoints = 0
     default:
       pendingVerticalScrollPoints = 0
       gesture.setTranslation(.zero, in: terminalViewport)
+    }
+  }
+
+  private func applyContinuousVerticalScroll(from gesture: UIPanGestureRecognizer) {
+    let translation = gesture.translation(in: terminalViewport)
+    let stepSize = verticalScrollStepPoints
+    let totalVerticalPoints = pendingVerticalScrollPoints + translation.y
+    let verticalSteps = Int(totalVerticalPoints / stepSize)
+    pendingVerticalScrollPoints = totalVerticalPoints - (CGFloat(verticalSteps) * stepSize)
+
+    let location = gesture.location(in: terminalViewport)
+    gesture.setTranslation(.zero, in: terminalViewport)
+    emitScroll(rows: -verticalSteps, at: location)
+  }
+
+  @objc
+  private func handleDiscreteScroll(_ gesture: UIPanGestureRecognizer) {
+    guard hasSurface else { return }
+
+    switch gesture.state {
+    case .began, .changed, .ended:
+      let translation = gesture.translation(in: terminalViewport)
+      let location = gesture.location(in: terminalViewport)
+      gesture.setTranslation(.zero, in: terminalViewport)
+
+      guard translation.y != 0 else { return }
+      var verticalSteps = Int(translation.y / verticalScrollStepPoints)
+      if verticalSteps == 0, abs(translation.y) >= abs(translation.x) {
+        verticalSteps = translation.y > 0 ? 1 : -1
+      }
+      emitScroll(rows: -verticalSteps, at: location)
+    default:
+      gesture.setTranslation(.zero, in: terminalViewport)
+    }
+  }
+
+  private func emitScroll(rows: Int, at location: CGPoint) {
+    guard rows != 0 else { return }
+    if let input = terminalViewport.scrollInput(rows: rows, at: location) {
+      emitInput(input)
     }
   }
 
