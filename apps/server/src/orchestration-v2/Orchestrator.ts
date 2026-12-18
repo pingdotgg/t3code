@@ -979,6 +979,10 @@ function metadataUpdateContinuation(
   };
 }
 
+const isServerSystemNotice = (
+  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+) => command.creationSource === "server" && command.notification?.source.kind === "system";
+
 // A later command for the first message would leave the new thread committed with no run,
 // and every client would show it idle until that command landed.
 function threadCreateInitialMessage(
@@ -4127,7 +4131,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
       turnItemTypes: ["user_message", "notification"],
-      turnItemStatuses: ["pending"],
+      // A provider can cancel a steered notice it never read, as Pi does when its transport closes.
+      turnItemStatuses: ["pending", "cancelled"],
       ...(runIds === undefined ? {} : { turnItemRunIds: runIds }),
     });
     // A steered system notice shows as a notification item, which does not name its message.
@@ -4157,7 +4162,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return [{ item, messageId: item.messageId }];
       }
       const notice =
-        item.type === "notification" ? noticeIds.find((n) => n.id === item.id) : undefined;
+        item.type === "notification" && (item.status === "pending" || item.status === "cancelled")
+          ? noticeIds.find((n) => n.id === item.id)
+          : undefined;
       return notice === undefined ? [] : [{ item, messageId: notice.message.id }];
     });
     if (unread.length === 0) return;
@@ -4175,15 +4182,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         run === undefined ||
         message === undefined ||
+        // A notice that is its run's own prompt was queued, not steered.
+        run.userMessageId === message.id ||
         isActiveRun(run) ||
         (yield* awaitsCheckpointCapture(run))
       ) {
         continue;
       }
       // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
-      if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
-        // Like an unread delegated wake, a server notice is not the user's to resend.
-        if (item.type !== "user_message") continue;
+      // A server notice is not the user's to resend, so it is held for the next send instead.
+      if (
+        item.type === "user_message" &&
+        (yield* projectionStore.hasRunInterruptRequest(threadId, run.id))
+      ) {
         const now = yield* DateTime.now;
         yield* writeSystemEvents([
           {
@@ -8369,7 +8380,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        (yield* stopReachedRun(command, command.threadId, source.id))
+        // Stop drops a user's unread steer; a server notice is held for the next send instead.
+        (!isServerSystemNotice(command) &&
+          (yield* stopReachedRun(command, command.threadId, source.id)))
       ) {
         yield* emit(
           events,
@@ -9378,6 +9391,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queueIsHeld = projection.runs.some(
         (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
       );
+      // A follow-up of a run Stop reached is a server notice; it must not wake the stopped thread.
+      const followsStoppedRun =
+        steerFollowUpSource !== undefined &&
+        (yield* stopReachedRun(command, command.threadId, steerFollowUpSource.id));
       // Buffered wakes need a T3 run for output the CLI already started producing.
       // Stop still holds wakes that arrive before the active run settles.
       const wakeSkipsHold =
@@ -9429,6 +9446,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
         steerFollowUpSource?.status === "cancelled" ||
+        followsStoppedRun ||
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
           !wakeSkipsHold &&

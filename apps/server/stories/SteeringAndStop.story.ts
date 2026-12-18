@@ -12,6 +12,16 @@ import * as DateTime from "effect/DateTime";
 
 describe("Spec: Steering & Completion Races", () => {
   const story = Story.make({ name: "steering-completion" });
+  // What `t3_thread_launch` with `notifyOnCompletion` dispatches when the launched thread ends.
+  const launchNotice = {
+    createdBy: "agent",
+    creationSource: "server",
+    notification: {
+      source: { kind: "system" },
+      outcome: "completed",
+      summary: "Launched thread completed",
+    },
+  } as const;
 
   it.effect(
     "promotes a steering message to the next run when completion wins during delivery",
@@ -307,17 +317,7 @@ describe("Spec: Steering & Completion Races", () => {
     const t1 = Thread.ref("launch-notice-unread");
     return story(
       Story.runningTurn(t1, "long task"),
-      Story.when(
-        Thread.queue(t1, "launched thread ended", {
-          createdBy: "agent",
-          creationSource: "server",
-          notification: {
-            source: { kind: "system" },
-            outcome: "completed",
-            summary: "Launched thread completed",
-          },
-        }),
-      ),
+      Story.when(Thread.queue(t1, "launched thread ended", launchNotice)),
       Story.call(Provider.steerTurn, { threadId: t1, text: "launched thread ended" }),
       Story.succeed(Provider.steerTurn),
       Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
@@ -325,6 +325,50 @@ describe("Spec: Steering & Completion Races", () => {
       Story.turnStarts(t1, "launched thread ended"),
     );
   });
+
+  it.effect("holds a steered server notice Stop left unread until the next send", () => {
+    const t1 = Thread.ref("launch-notice-stop");
+    return story(
+      Story.runningTurn(t1, "long task"),
+      Story.when(Thread.queue(t1, "launched thread ended", launchNotice)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "launched thread ended" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+      Story.when(Thread.stop(t1)),
+      Story.turnInterrupts(t1),
+      Story.runs(t1, ["interrupted", "queued:held"]),
+
+      // The next send releases it, as it releases any held queue; the notice runs once, after it.
+      Story.when(Thread.send(t1, "next")),
+      Story.turnStarts(t1, "next"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "launched thread ended"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["interrupted", "completed", "completed"]),
+    );
+  });
+
+  it.effect(
+    "holds a steered server notice the provider cancelled unread as its turn failed",
+    () => {
+      const t1 = Thread.ref("launch-notice-cancelled");
+      return story(
+        Story.runningTurn(t1, "long task"),
+        Story.when(Thread.queue(t1, "launched thread ended", launchNotice)),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "launched thread ended" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+        Story.emit(Provider.steerUpdated(t1, { status: "cancelled" })),
+        Story.emit(Provider.turnFailed(t1, { message: "transport closed" })),
+        Story.runs(t1, ["failed", "queued:held"]),
+
+        Story.when(Thread.resumeQueue(t1)),
+        Story.turnStarts(t1, "launched thread ended"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["failed", "completed"]),
+      );
+    },
+  );
 });
 
 describe("Spec: Thread Stop & Held Queues", () => {
