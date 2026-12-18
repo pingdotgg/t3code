@@ -11718,12 +11718,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ORDER BY n.started_at DESC, n.node_id DESC
         LIMIT 1
       )`;
+      const providerLookup = sql`CASE
+        WHEN json_extract(t.payload_json, '$.creationSource') = 'provider' THEN ${lookup}
+      END`;
       return sql`CASE
         WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
         THEN ${
           useSetGuard
-            ? sql`CASE WHEN t.thread_id IN (${runlessWorkThreadIds}) THEN CASE WHEN json_extract(t.payload_json, '$.creationSource') = 'provider' THEN ${lookup} END END`
-            : sql`CASE WHEN json_extract(t.payload_json, '$.creationSource') = 'provider' THEN ${lookup} END`
+            ? sql`CASE WHEN t.thread_id IN (${runlessWorkThreadIds}) THEN ${providerLookup} END`
+            : providerLookup
         }
       END`;
     };
@@ -11731,6 +11734,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const inheritsShellHistory = sql`json_extract(t.payload_json, '$.forkedFrom.type') IS 'run'
       AND ${indexedField("$.lineage.sideChat")} IS NOT 1`;
 
+    // Past this many targeted threads, reading the sparse live sets once beats a probe per thread.
     const WIDE_SHELL_READ_IN_FILTER_LIMIT = 64;
 
     // Cover every activity_run_status and include queued to match the covering recovery index.
@@ -11739,6 +11743,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         INDEXED BY orchestration_v2_projection_runs_recovery_idx
       WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
     `;
+    // The IN term repeats the recovery index's predicate so INDEXED BY can use it.
     const activeNonQueuedRunThreadIds = sql`
       SELECT r.thread_id FROM orchestration_v2_projection_runs r
         INDEXED BY orchestration_v2_projection_runs_recovery_idx
