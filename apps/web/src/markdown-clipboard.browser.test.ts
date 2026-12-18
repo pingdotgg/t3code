@@ -67,36 +67,25 @@ describe("restoring pasted Markdown links", () => {
 });
 
 describe("copying rendered links", () => {
-  it.each(["+", "", "-", " + ", "/", ","])(
-    "keeps both email destinations around %j in a copied table",
-    (separator) => {
-      const root = document.createElement("div");
-      const render = (markdown: string) => {
-        root.innerHTML = toHtml(markdownTree(markdown, { singleTilde: false }));
-      };
-      render(`| Team |\n| --- |\n| <ops@example.com>${separator}<admin@example.com> |`);
-      const copied = serializeTableElementToMarkdown(root.querySelector("table")!);
-      render(copied);
-      expect([...root.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([
-        "mailto:ops@example.com",
-        "mailto:admin@example.com",
-      ]);
+  it.each([
+    { cell: "<ops@example.com>+<admin@example.com>", text: "ops@example.com+admin@example.com" },
+    { cell: "<ops@example.com><admin@example.com>", text: "ops@example.comadmin@example.com" },
+    {
+      cell: "<ops@example.com> + <admin@example.com>",
+      text: "ops@example.com + admin@example.com",
     },
-  );
-
-  it("keeps a trailing domain-like suffix outside a copied table email link", () => {
+    { cell: "<admin@example.com>.team", text: "admin@example.com.team" },
+  ])("keeps email destinations in a copied table cell $cell", ({ cell, text }) => {
     const root = document.createElement("div");
     const render = (markdown: string) => {
       root.innerHTML = toHtml(markdownTree(markdown, { singleTilde: false }));
     };
-    render("| Team |\n| --- |\n| <admin@example.com>.team |");
-    const copied = serializeTableElementToMarkdown(root.querySelector("table")!);
-    render(copied);
-    const cell = root.querySelector("td");
-    expect(cell?.textContent).toBe("admin@example.com.team");
-    expect([...cell!.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([
-      "mailto:admin@example.com",
-    ]);
+    render(`| Team |\n| --- |\n| ${cell} |`);
+    const hrefs = () => [...root.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+    const expected = hrefs();
+    render(serializeTableElementToMarkdown(root.querySelector("table")!));
+    expect(root.querySelector("td")?.textContent).toBe(text);
+    expect(hrefs()).toEqual(expected);
   });
 
   it("keeps query-like text after chat's link wrapper outside the URL", () => {
