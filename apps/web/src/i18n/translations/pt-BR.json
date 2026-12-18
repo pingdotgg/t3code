@@ -23860,5 +23860,9 @@
   "8b17add48e05904e": "O agente pede aprovação",
   "7800498c2a9d0972": "Só o dono pode responder a esta solicitação.",
   "8938d69d147dbe3f": "Recusar",
-  "f26a0fc98ac9d7e7": "Aprovar"
+  "f26a0fc98ac9d7e7": "Aprovar",
+  "d72454d6d8c37c45": "O agente faz uma pergunta",
+  "1ff5ca2e6b23a6ef": ["Sua resposta para ", ["question"]],
+  "2809aeaf6482b9b8": "Sua resposta",
+  "2ce25cbd97c6d683": "Responder"
 }
