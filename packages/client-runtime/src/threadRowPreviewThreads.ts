@@ -3,6 +3,7 @@ import type { EnvironmentThreadShell } from "./state/shell.ts";
 import {
   type EnvironmentId,
   IssueTrackerKind,
+  MessageId,
   type OrchestrationV2ThreadShell,
   ProjectId,
   type ProviderInstanceId,
@@ -35,6 +36,14 @@ interface PreviewSpec {
     readonly draft: boolean;
   } | null;
   readonly issues: number;
+  readonly deliveryStatus?: {
+    readonly merged: boolean;
+    readonly deployed: boolean;
+    readonly inReview: boolean;
+    readonly awaitingCommit: boolean;
+    readonly awaitingPush: boolean;
+    readonly awaitingMerge: boolean;
+  } | null;
   readonly minutesAgo: number;
   /** Which machine the sample runs on, when the preview shows several. */
   readonly remote: boolean;
@@ -104,6 +113,14 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     branch: BRANCHES[1],
     pullRequest: { number: 18630, state: "merged", draft: false },
     issues: 1,
+    deliveryStatus: {
+      merged: true,
+      deployed: true,
+      inReview: false,
+      awaitingCommit: false,
+      awaitingPush: false,
+      awaitingMerge: false,
+    },
     minutesAgo: 35,
     remote: false,
     subagents: 0,
@@ -215,6 +232,17 @@ function randomSpecs(random: () => number): ReadonlyArray<PreviewSpec> {
             }
           : null,
       issues: random() < 0.4 ? 1 + Math.floor(random() * 3) : 0,
+      deliveryStatus:
+        random() < 0.35
+          ? {
+              merged: true,
+              deployed: random() < 0.5,
+              inReview: false,
+              awaitingCommit: false,
+              awaitingPush: false,
+              awaitingMerge: false,
+            }
+          : null,
       // A run in progress started minutes ago; anything else may be days old.
       minutesAgo: running ? 1 + Math.floor(random() * 45) : Math.floor(2 + random() * 4000),
       remote: random() < 0.4,
@@ -320,6 +348,18 @@ function previewThread(
     settledOverride: null,
     settledAt: null,
     lastVisitedAt: unseen ? at(spec.minutesAgo + 5) : at(Math.max(0, spec.minutesAgo - 1)),
+    deliveryStatus: spec.deliveryStatus
+      ? {
+          merged: spec.deliveryStatus.merged,
+          deployed: spec.deliveryStatus.deployed,
+          inReview: spec.deliveryStatus.inReview,
+          awaitingCommit: spec.deliveryStatus.awaitingCommit,
+          awaitingPush: spec.deliveryStatus.awaitingPush,
+          awaitingMerge: spec.deliveryStatus.awaitingMerge,
+          messageId: MessageId.make(`preview-message-${index}`),
+          evaluatedAt: at(spec.minutesAgo),
+        }
+      : null,
     deletedAt: null,
     pullRequests: spec.pullRequest
       ? [

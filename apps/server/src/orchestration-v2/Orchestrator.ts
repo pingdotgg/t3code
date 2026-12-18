@@ -812,6 +812,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pull-request-watch.checks-reopen":
     case "thread.pull-request.sync":
     case "thread.title.regeneration.complete":
+    case "thread.delivery-status.set":
     case "thread.workspace.move":
     case "thread.project.adopt-folder":
     case "thread.runtime-mode.set":
@@ -890,6 +891,19 @@ function pendingThreadTitleGenerationEffect(
     commandId,
     threadId,
     request: { type: "thread-title.generate", kind },
+  };
+}
+
+function pendingThreadDeliveryStatusEffect(
+  threadId: ThreadId,
+  messageId: MessageId,
+): PendingOrchestrationEffectV2 {
+  const commandId = CommandId.make(`command:thread-delivery-status:${messageId}`);
+  return {
+    id: `effect:thread-delivery-status.classify:${messageId}`,
+    commandId,
+    threadId,
+    request: { type: "thread-delivery-status.classify", messageId },
   };
 }
 
@@ -4165,6 +4179,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  const enqueueThreadDeliveryStatusClassification = Effect.fn(
+    "Orchestrator.enqueueThreadDeliveryStatusClassification",
+  )(function* (threadId: ThreadId, run: OrchestrationV2Run) {
+    if (run.status !== "completed") return;
+    const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+      messageRoles: ["assistant"],
+    });
+    if (thread.deletedAt !== null || !isListedThreadLineage(thread.lineage)) return;
+    let latestAssistant: OrchestrationV2ConversationMessage | undefined;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const candidate = messages[index];
+      if (
+        candidate !== undefined &&
+        candidate.role === "assistant" &&
+        !candidate.streaming &&
+        candidate.text.trim().length > 0
+      ) {
+        latestAssistant = candidate;
+        break;
+      }
+    }
+    if (
+      latestAssistant === undefined ||
+      latestAssistant.runId !== run.id ||
+      thread.deliveryStatus?.messageId === latestAssistant.id
+    ) {
+      return;
+    }
+    const effect = pendingThreadDeliveryStatusEffect(threadId, latestAssistant.id);
+    if (Option.isSome(yield* effectOutbox.get(effect.id))) return;
+    yield* writeSystemEvents([], [effect]);
+  });
+
   // A steer still pending after its run ended was never read: the provider marks one it read
   // completed, and one Stop dropped cancelled. It runs next, in its place among waiting messages.
   // A run completes before its turn-end checkpoint capture. Steers and queued turns advance when
@@ -5231,6 +5278,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.pull-request-watch.checks-reopen"
           | "thread.pull-request.sync"
           | "thread.title.regeneration.complete"
+          | "thread.delivery-status.set"
           | "thread.runtime-mode.set"
           | "thread.interaction-mode.set"
           | "thread.model-selection.set"
@@ -6552,6 +6600,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 updatedAt: now,
               }
             : thread;
+        case "thread.delivery-status.set":
+          return thread.deliveryStatus?.messageId === command.messageId &&
+            thread.deliveryStatus.merged === command.merged &&
+            thread.deliveryStatus.deployed === command.deployed &&
+            thread.deliveryStatus.inReview === command.inReview &&
+            thread.deliveryStatus.awaitingCommit === command.awaitingCommit &&
+            thread.deliveryStatus.awaitingPush === command.awaitingPush &&
+            thread.deliveryStatus.awaitingMerge === command.awaitingMerge
+            ? thread
+            : {
+                ...thread,
+                deliveryStatus: {
+                  merged: command.merged,
+                  deployed: command.deployed,
+                  inReview: command.inReview,
+                  awaitingCommit: command.awaitingCommit,
+                  awaitingPush: command.awaitingPush,
+                  awaitingMerge: command.awaitingMerge,
+                  messageId: command.messageId,
+                  evaluatedAt: now,
+                },
+                updatedAt: thread.updatedAt,
+              };
         case "thread.runtime-mode.set":
           return { ...thread, runtimeMode: command.runtimeMode, updatedAt: now };
         case "thread.interaction-mode.set":
@@ -6566,6 +6637,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
       }
     })();
+    if (command.type === "thread.delivery-status.set" && updatedThread === thread) {
+      return;
+    }
     if (command.type === "thread.pull-request-watch.checks-reopen") {
       if (updatedThread === thread) return;
       yield* emit(
@@ -6641,6 +6715,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.workspace.move":
         case "thread.metadata.update":
         case "thread.title.regeneration.complete":
+        case "thread.delivery-status.set":
           return "thread.metadata-updated" as const;
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
@@ -18610,6 +18685,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             effectTypes: [
               "provider-runtime.continue",
               "thread-title.generate",
+              "thread-delivery-status.classify",
               "provider-turn.start",
               "provider-turn.restart",
               "provider-thread.rollback",
@@ -18668,6 +18744,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request.watch":
       case "thread.pull-request.sync":
       case "thread.title.regeneration.complete":
+      case "thread.delivery-status.set":
       case "thread.workspace.move":
       case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
@@ -19758,6 +19835,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
           ),
         );
+        yield* threadDispatch
+          .withLock(threadId, enqueueThreadDeliveryStatusClassification(threadId, run))
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to enqueue thread delivery status classification", {
+                threadId,
+                runId: run.id,
+                cause,
+              }),
+            ),
+          );
         yield* threadDispatch
           .withLock(
             threadId,

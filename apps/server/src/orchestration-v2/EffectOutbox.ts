@@ -141,6 +141,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     ]),
   }),
   Schema.Struct({
+    type: Schema.Literal("thread-delivery-status.classify"),
+    messageId: MessageId,
+  }),
+  Schema.Struct({
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
   }),
@@ -158,6 +162,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "attachment.cleanup",
   "thread-content.purge",
   "thread-title.generate",
+  "thread-delivery-status.classify",
   "delegated-tasks.stop",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
@@ -187,6 +192,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-turn.steer": "turns",
   "provider-runtime.continue": "turns",
   "thread-title.generate": "titles",
+  "thread-delivery-status.classify": "titles",
   "checkpoint.capture": "housekeeping",
   "provider-thread.rollback": "housekeeping",
   "scheduled-tasks.cleanup": "housekeeping",
@@ -510,13 +516,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             )
             AND (
               (
-                candidate.effect_type = 'thread-title.generate'
-                AND active.effect_type = 'thread-title.generate'
+                candidate.effect_type IN ('thread-title.generate', 'thread-delivery-status.classify')
+                AND active.effect_type = candidate.effect_type
               )
               OR
               (
-                candidate.effect_type != 'thread-title.generate'
-                AND active.effect_type != 'thread-title.generate'
+                candidate.effect_type NOT IN ('thread-title.generate', 'thread-delivery-status.classify')
+                AND active.effect_type NOT IN ('thread-title.generate', 'thread-delivery-status.classify')
               )
             )
             -- A conversation-only rewind touches no files, and a capture that commits after it

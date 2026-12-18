@@ -869,6 +869,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         branch: thread.branch,
         isWorktree: Boolean(thread.worktreePath?.trim()),
         issues: thread.issues,
+        deliveryStatus: thread.deliveryStatus ?? null,
         issueAction: live?.onOpenIssues,
         pr:
           pr === null
@@ -1098,6 +1099,34 @@ function defaultThreadCard(
               {...(tone.status === null ? {} : { color: tone.status })}
             />
           )}
+          {thread.deliveryStatus?.awaitingCommit ? (
+            <Icon name="git.commit" size={12} color={theme.warning} opacity={fadeOpacity} />
+          ) : null}
+          {thread.deliveryStatus?.awaitingPush ? (
+            <Icon name="arrow.up.circle" size={12} color={theme.warning} opacity={fadeOpacity} />
+          ) : null}
+          {thread.deliveryStatus?.inReview ? (
+            <Icon name="eye" size={12} color={theme.working} opacity={fadeOpacity} />
+          ) : null}
+          {thread.deliveryStatus?.awaitingMerge ? (
+            <Icon
+              name="arrow.triangle.merge"
+              size={12}
+              color={theme.warning}
+              opacity={fadeOpacity}
+            />
+          ) : null}
+          {thread.deliveryStatus?.merged ? (
+            <Icon
+              name="arrow.triangle.merge"
+              size={12}
+              color={theme.merged}
+              opacity={fadeOpacity}
+            />
+          ) : null}
+          {thread.deliveryStatus?.deployed ? (
+            <Icon name="arrow.up.right.circle" size={12} color={theme.done} opacity={fadeOpacity} />
+          ) : null}
           {renderStatusControl({
             card,
             environmentId: thread.environmentId,

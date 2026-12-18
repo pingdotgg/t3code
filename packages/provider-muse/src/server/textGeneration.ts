@@ -33,6 +33,7 @@ import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
+  buildThreadDeliveryStatusPrompt,
   buildThreadTitlePrompt,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
 import {
@@ -397,6 +398,19 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
+  const classifyThreadDeliveryStatus: ProviderTextGeneration["classifyThreadDeliveryStatus"] =
+    Effect.fn("MuseTextGeneration.classifyThreadDeliveryStatus")(function* (input) {
+      return yield* runMuseJson({
+        operation: "classifyThreadDeliveryStatus",
+        ...buildThreadDeliveryStatusPrompt(input),
+        modelSelection: input.modelSelection,
+      }).pipe(
+        timeoutResponse({
+          operation: "classifyThreadDeliveryStatus",
+          responseTimeout: input.responseTimeout,
+        }),
+      );
+    });
   return {
     generateCommitMessage,
     generatePrContent,
@@ -404,5 +418,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    classifyThreadDeliveryStatus,
   } satisfies ProviderTextGeneration;
 });

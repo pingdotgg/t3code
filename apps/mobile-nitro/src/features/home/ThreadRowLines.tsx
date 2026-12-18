@@ -5,7 +5,12 @@ import {
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  hasAnyThreadDeliveryStatus,
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+  type ThreadDeliveryStatusFlags,
+} from "@t3tools/contracts";
 import {
   findSearchTokenRanges,
   splitSearchText,
@@ -194,6 +199,7 @@ export interface ThreadRowItemContent {
   readonly branch: string | null;
   readonly isWorktree?: boolean;
   readonly issues: ReadonlyArray<{ readonly displayKey: string }> | undefined;
+  readonly deliveryStatus?: ThreadDeliveryStatusFlags | null;
   /** Makes the linked issue badge a button; the settings preview leaves it inert. */
   readonly issueAction?: (() => void) | undefined;
   readonly pr: ThreadRowPrDisplay | null;
@@ -400,6 +406,32 @@ export function renderThreadRowToken(
         </Pressable>
       ) : (
         badge
+      );
+    }
+    case "deliveryStatus": {
+      const status = content.deliveryStatus;
+      if (!hasAnyThreadDeliveryStatus(status)) return null;
+      return (
+        <View layout={INLINE_ROW_LAYOUT}>
+          {status.awaitingCommit ? (
+            <Icon name="git.commit" size={12} color={theme.warning} opacity={opacity} />
+          ) : null}
+          {status.awaitingPush ? (
+            <Icon name="arrow.up.circle" size={12} color={theme.warning} opacity={opacity} />
+          ) : null}
+          {status.inReview ? (
+            <Icon name="eye" size={12} color={theme.working} opacity={opacity} />
+          ) : null}
+          {status.awaitingMerge ? (
+            <Icon name="arrow.triangle.merge" size={12} color={theme.warning} opacity={opacity} />
+          ) : null}
+          {status.merged ? (
+            <Icon name="arrow.triangle.merge" size={12} color={theme.merged} opacity={opacity} />
+          ) : null}
+          {status.deployed ? (
+            <Icon name="arrow.up.right.circle" size={12} color={theme.done} opacity={opacity} />
+          ) : null}
+        </View>
       );
     }
     case "agents": {

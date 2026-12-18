@@ -3875,6 +3875,12 @@
   "c0ba1ec68e4e3faf": "Polecenie",
   "d5fc26bc0e251a53": "Nic nie działa w tle.",
   "52dc93a40982a2a0": "Nie udało się zaktualizować wątku",
+  "2cf8c7d6f8692bdb": "Awaiting commit",
+  "da1a0ddf8f0d5cea": "Awaiting push",
+  "6abc1cbbf415daa8": "In review",
+  "568249b1755bec02": "Awaiting merge",
+  "9bdc0dc8141742dd": "Merged",
+  "4a95e7f899920891": "Deployed",
   "2ac326714c36ea39": "Zatrzymaj",
   "c5385a5c132bc69a": "Przestać udostępniać?",
   "cbd275d81dc7eb35": "Gość straci dostęp, a link przestanie działać.",
@@ -7893,6 +7899,7 @@
   "5f4b5c713e83e97f": "Uruchomione terminale",
   "cf8ae88059c0f90f": "Pull request",
   "aa9d6b9fc5e5238a": "Powiązane zgłoszenia",
+  "d7b3ff765acb3b58": "Delivery status",
   "f6ee86dff72ea9ff": "Dostawca",
   "bbb06b41a032f146": "Działające podagenty",
   "62d0b7045746d0a3": "Czas i status",
@@ -8856,7 +8863,13 @@
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
   "1bd9dfcadea4c554": ["Uruchomiono ", ["groups"]],
   "5caab9cd43475707": ["Czeka na ciebie · ", ["kind"]],
-  "ece450a743ee54dc": ["Czeka na ciebie · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Czeka na ciebie · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Czeka na ciebie",
   "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "d0a56145cb89b208": "Oczekiwanie na subagenta",

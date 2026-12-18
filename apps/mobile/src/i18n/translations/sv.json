@@ -3725,6 +3725,12 @@
   "c0ba1ec68e4e3faf": "Kommando",
   "d5fc26bc0e251a53": "Inget körs i bakgrunden.",
   "52dc93a40982a2a0": "Kunde inte uppdatera tråden",
+  "2cf8c7d6f8692bdb": "Awaiting commit",
+  "da1a0ddf8f0d5cea": "Awaiting push",
+  "6abc1cbbf415daa8": "In review",
+  "568249b1755bec02": "Awaiting merge",
+  "9bdc0dc8141742dd": "Merged",
+  "4a95e7f899920891": "Deployed",
   "2ac326714c36ea39": "Stoppa",
   "c5385a5c132bc69a": "Sluta dela?",
   "cbd275d81dc7eb35": "Gästen förlorar åtkomsten och länken slutar fungera.",
@@ -7127,6 +7133,7 @@
   "5f4b5c713e83e97f": "Körande terminaler",
   "cf8ae88059c0f90f": "Pull request",
   "aa9d6b9fc5e5238a": "Länkade ärenden",
+  "d7b3ff765acb3b58": "Delivery status",
   "f6ee86dff72ea9ff": "Leverantör",
   "bbb06b41a032f146": "Körande subagenter",
   "62d0b7045746d0a3": "Tid och status",
@@ -8039,7 +8046,13 @@
   "82aeb2358dc16045": ["Väntar på ", ["groups"]],
   "1bd9dfcadea4c554": ["Kör ", ["groups"]],
   "5caab9cd43475707": ["Väntar på dig · ", ["kind"]],
-  "ece450a743ee54dc": ["Väntar på dig · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Väntar på dig · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Behöver dig",
   "94d9357656f20c22": ["Väntar på dig · ", ["tasks"]],
   "d0a56145cb89b208": "Väntar på en subagent",
@@ -13550,7 +13563,14 @@
   "9f93cd2411723c4a": "Tryck länge på en tråd. Välj ”Mer” → ”Lägg till i grupp” eller ”Mer” → ”Grupp” om tråden redan ingår i en grupp. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "3842b7c563d94e76": "Tryck länge på en tråd. Öppna ”Mer” och sedan ”Organisera” om det visas. Välj ”Lägg till i grupp” eller ”Flytta till grupp”. Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " tråd"], "other": [["shown"], " trådar"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd"],
+        "other": [["shown"], " trådar"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Visar gruppens trådar.",

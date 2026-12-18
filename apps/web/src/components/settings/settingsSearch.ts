@@ -445,7 +445,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     searchTerms: [
       msg(
-        "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
+        "customize layout sidebar thread row card line branch worktree environment machine project pull request issues delivery review merged deployed commit push merge awaiting pending terminals agents hide move",
       ),
     ],
   },

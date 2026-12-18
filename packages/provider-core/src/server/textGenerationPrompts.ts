@@ -552,3 +552,57 @@ export function buildThreadTitlePrompt(input: ThreadTitlePromptInput) {
 
   return { prompt, outputSchema };
 }
+
+export interface ThreadDeliveryStatusPromptInput {
+  assistantMessage: string;
+  userMessage?: string | undefined;
+  previousStatus?: { readonly merged: boolean; readonly deployed: boolean } | undefined;
+}
+
+function preserveRecentText(text: string, maxChars: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  return `${EARLIER_CONTENT_TRUNCATION_MARKER}${trimmed.slice(-maxChars)}`;
+}
+
+export function buildThreadDeliveryStatusPrompt(input: ThreadDeliveryStatusPromptInput) {
+  const userMessage = input.userMessage?.trim();
+  const previousStatus = input.previousStatus;
+  const sections = [
+    "Classify the current delivery, review, and pending-decision status of a coding thread from its latest message.",
+    "Return only a JSON object with boolean keys: merged, deployed, inReview, awaitingCommit, awaitingPush, awaitingMerge.",
+    "Rules:",
+    "- Judge from the latest assistant message (in any language). When the assistant gives a brief confirmation reply (such as 'Done', 'All set', '완료했습니다', or '배포했습니다') to the preceding user message's request to open a PR for review, merge, or deploy, treat that confirmation as confirming that requested state.",
+    "- Set merged to true when the assistant confirms that the PR, branch, or changes have been merged/landed into the target branch (explicitly or via a brief confirmation of a merge request), OR when previousStatus.merged is true and the latest exchange did not revert, undo, or start new unmerged changes.",
+    "- Set merged to false when changes were only edited, committed, pushed, PR opened/updated, ready to merge, awaiting review/CI, merge failed, reverted, or merging was neither confirmed nor previously true.",
+    "- Set deployed to true when the assistant confirms that the changes or release have been deployed, shipped, published, or released to a target environment (explicitly or via a brief confirmation of a deploy request), OR when previousStatus.deployed is true and the latest exchange did not roll back or introduce new undeployed changes.",
+    "- Set deployed to false when deployment failed, is pending or in progress, was only built/tested locally, was rolled back, or deployment was neither confirmed nor previously true.",
+    "- inReview, awaitingCommit, awaitingPush, and awaitingMerge reflect ONLY the latest exchange (never carry them over from previousStatus).",
+    "- Set inReview to true when a PR/MR or code change is currently open and undergoing review or awaiting reviewer/bot review feedback or CI before approval (for example: 'PR #412 열었습니다. 리뷰 부탁드립니다', '리뷰 대기 중입니다', '리뷰 코멘트 반영 후 재리뷰 요청했습니다', 'AI 리뷰 진행 중입니다', 'Opened PR #412; CI checks are running and ready for review', 'Waiting on reviewer approval'). Set inReview to false when review is already finished and the assistant asks the user whether to merge (awaitingMerge), when already merged, when changes are only local with no open PR under review, or when no review is in progress.",
+    "- Set awaitingCommit to true when the latest assistant message asks or waits for the user to decide whether to commit changes (for example: '커밋할까요?', '확인 후 커밋 여부를 알려주세요', 'Should I commit these changes?', 'Ready to commit on your go-ahead', or explicitly leaving edits uncommitted pending user confirmation). Otherwise false.",
+    "- Set awaitingPush to true when the latest assistant message asks or waits for the user to decide whether to push commits or a branch to remote (for example: '푸시할까요?', '원격에 push할까요?', 'Should I push this branch?', 'Committed locally; let me know if you want me to push'). If the assistant asks for both commit and push together (e.g., '커밋하고 푸시할까요?'), set both awaitingCommit and awaitingPush to true. Otherwise false.",
+    "- Set awaitingMerge to true when the latest assistant message asks or waits for the user to decide whether to merge a PR or branch (for example: '머지할까요?', 'PR 머지 진행해도 될까요?', '확인 후 머지해 주세요', 'Ready to merge, would you like me to merge?'). Set awaitingMerge to false when already merged, when still waiting on CI/tests/reviewers rather than the user's merge decision (use inReview instead when an open PR is awaiting review), or when merging is not awaiting the user's decision.",
+    "- Do not run tools, inspect files, or check git history; decide strictly from the supplied text.",
+    ...(previousStatus === undefined
+      ? []
+      : [
+          "",
+          `Previous status: merged=${String(previousStatus.merged)}, deployed=${String(previousStatus.deployed)}`,
+        ]),
+    ...(userMessage ? ["", "Preceding user message:", preserveRecentText(userMessage, 1_000)] : []),
+    "",
+    "Latest assistant message:",
+    preserveRecentText(input.assistantMessage, 4_000),
+  ];
+
+  const outputSchema = Schema.Struct({
+    merged: Schema.Boolean,
+    deployed: Schema.Boolean,
+    inReview: Schema.Boolean,
+    awaitingCommit: Schema.Boolean,
+    awaitingPush: Schema.Boolean,
+    awaitingMerge: Schema.Boolean,
+  });
+
+  return { prompt: sections.join("\n"), outputSchema };
+}

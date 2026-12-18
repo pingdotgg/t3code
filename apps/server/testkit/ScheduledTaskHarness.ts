@@ -352,7 +352,16 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
               "ScheduledTaskHarness",
               request.operation === "generateThreadTitle"
                 ? JSON.stringify({ title: "Scheduled task" })
-                : JSON.stringify({ branch: "scheduled-branch" }),
+                : request.operation === "classifyThreadDeliveryStatus"
+                  ? JSON.stringify({
+                      merged: false,
+                      deployed: false,
+                      inReview: false,
+                      awaitingCommit: false,
+                      awaitingPush: false,
+                      awaitingMerge: false,
+                    })
+                  : JSON.stringify({ branch: "scheduled-branch" }),
             ),
           ),
         ),

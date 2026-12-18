@@ -12,6 +12,7 @@ import {
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
+  buildThreadDeliveryStatusPrompt,
   buildThreadTitlePrompt,
 } from "./textGenerationPrompts.ts";
 import {
@@ -244,6 +245,21 @@ export function fromRunner(
     });
   });
 
+  const classifyThreadDeliveryStatus: ProviderTextGeneration["classifyThreadDeliveryStatus"] =
+    Effect.fn(`${name}.classifyThreadDeliveryStatus`)(function* (input) {
+      return yield* run({
+        operation: "classifyThreadDeliveryStatus",
+        cwd: input.cwd,
+        modelSelection: input.modelSelection,
+        responseTimeout: input.responseTimeout,
+        ...buildThreadDeliveryStatusPrompt({
+          assistantMessage: input.assistantMessage,
+          userMessage: input.userMessage,
+          previousStatus: input.previousStatus,
+        }),
+      });
+    });
+
   return {
     generateCommitMessage,
     generatePrContent,
@@ -251,5 +267,6 @@ export function fromRunner(
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    classifyThreadDeliveryStatus,
   } satisfies ProviderTextGeneration;
 }

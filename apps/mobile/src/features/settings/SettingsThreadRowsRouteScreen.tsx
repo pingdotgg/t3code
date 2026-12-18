@@ -97,6 +97,14 @@ function useSampleChipContent(): ThreadRowItemContent {
     branch: "t3/mobile-workflows",
     isWorktree: true,
     issues: [{ displayKey: "#41" }, { displayKey: "#42" }],
+    deliveryStatus: {
+      merged: true,
+      deployed: true,
+      inReview: false,
+      awaitingCommit: false,
+      awaitingPush: false,
+      awaitingMerge: false,
+    },
     pr: presentThreadPr(
       {
         number: 18642,
