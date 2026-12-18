@@ -164,6 +164,8 @@ describe("orderDiffFilesForReview", () => {
       'import { z } from /* local */ "./z";',
       'const z = import(/* webpackChunkName: "z" */ "./z");',
       'const z = require(/* a */ /* b */ "./z");',
+      'router.get("/api/*", require("./z") /* fallback */);',
+      'const s = "/*"; const z = import(/* chunk */ "./z");',
     ]) {
       expect(order([file("src/a.ts", [line]), file("src/z.ts")])).toEqual(["src/z.ts", "src/a.ts"]);
     }

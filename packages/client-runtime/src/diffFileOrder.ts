@@ -104,14 +104,12 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
   return segments.join("/");
 }
 
-const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*(?:"([^"]+)"|'([^']+)')/g;
-const BLOCK_COMMENT = /\/\*(?:[^*]|\*(?!\/))*\*\//g;
-
-// Stripping only up to the last `*/` keeps this linear: an unclosed `/*` never rescans the line.
-function withoutBlockComments(line: string): string {
-  const end = line.lastIndexOf("*/") + 2;
-  return end < 2 ? line : line.slice(0, end).replace(BLOCK_COMMENT, " ") + line.slice(end);
-}
+// Up to three short block comments may sit before the path; the bounds keep each match's scan constant.
+const COMMENT_GAP = String.raw`\s*(?:\/\*(?:[^*]|\*(?!\/)){0,256}\*\/\s*){0,3}`;
+const IMPORT_SPECIFIER = new RegExp(
+  String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
+  "g",
+);
 
 function importedPaths(
   path: string,
@@ -123,7 +121,7 @@ function importedPaths(
   const imported = new Set<string>();
   const scan = (line: string) => {
     if (!line.includes('"') && !line.includes("'")) return;
-    for (const match of withoutBlockComments(line).matchAll(IMPORT_SPECIFIER)) {
+    for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
