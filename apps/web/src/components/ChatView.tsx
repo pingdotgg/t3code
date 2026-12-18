@@ -2861,43 +2861,54 @@ export default function ChatView(props: ChatViewProps) {
     setScrollToEndClearance(clearance);
   };
   const publishComposerOverlayHeightStable = useStableCallback(publishComposerOverlayHeight);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the composer overlay element before paint for a new thread or composer mount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets cached composer overlay height refs before measuring a new thread or composer mount
   useLayoutEffect(() => {
     if (!composerOverlayElement) return;
     composerTimelineInsetRef.current = 0;
     composerReservedHeightRef.current = 0;
     composerExpandedHeightRef.current = 0;
-    publishComposerOverlayHeightStable(composerOverlayElement.getBoundingClientRect().height);
   }, [
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A thread switch or a composer mount/unmount must re-measure the overlay for the new timeline.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A thread switch or a composer mount/unmount must reset cached height refs for the new timeline.
     activeThreadKey,
     composerMounted,
     composerOverlayElement,
-    publishComposerOverlayHeightStable,
   ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the composer overlay element's size before paint and publishes its height
   useLayoutEffect(() => {
     if (!composerOverlayElement) return;
 
-    const updateHeight = () => {
-      publishComposerOverlayHeightStable(composerOverlayElement.getBoundingClientRect().height);
+    const updateHeight = (entries?: readonly ResizeObserverEntry[]) => {
+      const overlayEntry = entries?.findLast((entry) => entry.target === composerOverlayElement);
+      const height =
+        overlayEntry?.borderBoxSize?.[0]?.blockSize ??
+        overlayEntry?.contentRect.height ??
+        composerOverlayElement.getBoundingClientRect().height;
+      publishComposerOverlayHeightStable(height);
     };
 
-    updateHeight();
+    if (typeof ResizeObserver === "undefined") {
+      updateHeight();
+      return;
+    }
+
     // The hero overlay fills the pane, so the composer's own growth only shows on its stack.
     const stack = isDraftHeroState
       ? composerOverlayElement.querySelector<HTMLElement>('[data-chat-composer-stack="true"]')
       : null;
+    // observeResize flushes the initial ResizeObserver box before paint, avoiding synchronous
+    // getBoundingClientRect() forced layouts inside useLayoutEffect on every thread switch.
     return observeResize(
       stack ? [composerOverlayElement, stack] : composerOverlayElement,
       updateHeight,
     );
   }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Re-subscribing after a thread switch, composer mount, or scroll-to-bottom toggle ensures observeResize delivers a fresh pre-paint measurement.
+    activeThreadKey,
+    composerMounted,
     composerOverlayElement,
     isDraftHeroState,
     publishComposerOverlayHeightStable,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The scroll-to-bottom button changes the overlay's height without resizing the observed node first.
     showScrollToBottom,
   ]);
   const readActiveThreadReferenceCopyTarget = useActiveCopyReferenceReader({
