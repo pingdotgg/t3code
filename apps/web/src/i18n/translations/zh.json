@@ -22134,7 +22134,6 @@
   "b31f9ce2c5879dc0": [["percent"], " · ", ["current"], " / ", ["total"]],
   "5d2069aa44917cb9": ["第 ", ["current"], " / ", ["total"], " 步 · ", ["phase"]],
   "f65260dd0e64193e": ["第 ", ["current"], " / ", ["total"], " 步"],
-  "a506e55c6ca5dae5": [["current"], " / ", ["total"], " 个测试"],
   "3e6e15365d2ec3c5": "命令进度",
   "710224d637ad28b7": ["剩余约 ", ["seconds"], " 秒"],
   "b20a6d61c39c70a3": ["剩余约 ", ["minutes"], " 分钟"],
@@ -22143,11 +22142,29 @@
   "78c45740060bef13": [["rate"], "/秒"],
   "e6d8af93cfe4233b": ["目前 ", ["current"]],
   "e3839d2f63269e20": ["目前 ", ["current"], " ", ["noun"]],
-  "94c15716d01b9dbf": "个对象",
-  "3c34122d53208ba6": "个增量",
-  "fa9484d630d44c0d": "个文件",
-  "1f900f92a93daeea": "个包",
-  "c305f788f1c4190e": "个副本",
-  "99637d76cf3fb8fb": "个资源",
-  "677cc33a3b58acce": "个镜像层"
+  "fa0f7f7a1cdcaa28": [["count", "plural", { "other": ["目前 ", ["current"], " 个对象"] }]],
+  "d4b093192aed3433": [["count", "plural", { "other": ["目前 ", ["current"], " 个增量"] }]],
+  "35ed3497cb3f3330": [["count", "plural", { "other": ["目前 ", ["current"], " 个文件"] }]],
+  "3dc58edb8dd4b38a": [["count", "plural", { "other": ["目前 ", ["current"], " 个包"] }]],
+  "9d3da6a922177ab1": [["count", "plural", { "other": ["目前 ", ["current"], " 个副本"] }]],
+  "6d32d95107a87539": [["count", "plural", { "other": ["目前 ", ["current"], " 个资源"] }]],
+  "711094c6de91dce1": [["count", "plural", { "other": ["目前 ", ["current"], " 个层"] }]],
+  "a16e12edd2962585": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " 个对象"] }]
+  ],
+  "6f635e9a92f7758c": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " 个增量"] }]
+  ],
+  "79c87d64d0f78d98": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " 个文件"] }]
+  ],
+  "8a91019a571d6895": [["count", "plural", { "other": [["current"], " / ", ["total"], " 个包"] }]],
+  "0af28c531af76ff5": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " 个副本"] }]
+  ],
+  "708ca72ab352c0e2": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " 个资源"] }]
+  ],
+  "271a4366249d48ff": [["count", "plural", { "other": [["current"], " / ", ["total"], " 个层"] }]],
+  "ebedf2e8c2ca85ca": [["count", "plural", { "other": [["current"], " / ", ["total"], " 个测试"] }]]
 }

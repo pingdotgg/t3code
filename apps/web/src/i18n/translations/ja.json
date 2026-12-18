@@ -22703,7 +22703,6 @@
   "b31f9ce2c5879dc0": [["percent"], " · ", ["current"], " / ", ["total"]],
   "5d2069aa44917cb9": ["ステップ ", ["current"], " / ", ["total"], " · ", ["phase"]],
   "f65260dd0e64193e": ["ステップ ", ["current"], " / ", ["total"]],
-  "a506e55c6ca5dae5": [["current"], " / ", ["total"], " 件のテスト"],
   "3e6e15365d2ec3c5": "コマンドの進行状況",
   "710224d637ad28b7": ["残り約 ", ["seconds"], " 秒"],
   "b20a6d61c39c70a3": ["残り約 ", ["minutes"], " 分"],
@@ -22712,11 +22711,37 @@
   "78c45740060bef13": [["rate"], "/秒"],
   "e6d8af93cfe4233b": ["これまで ", ["current"]],
   "e3839d2f63269e20": ["これまで ", ["current"], " ", ["noun"]],
-  "94c15716d01b9dbf": "オブジェクト",
-  "3c34122d53208ba6": "デルタ",
-  "fa9484d630d44c0d": "ファイル",
-  "1f900f92a93daeea": "パッケージ",
-  "c305f788f1c4190e": "レプリカ",
-  "99637d76cf3fb8fb": "リソース",
-  "677cc33a3b58acce": "レイヤー"
+  "fa0f7f7a1cdcaa28": [
+    ["count", "plural", { "other": ["これまで ", ["current"], " オブジェクト"] }]
+  ],
+  "d4b093192aed3433": [["count", "plural", { "other": ["これまで ", ["current"], " デルタ"] }]],
+  "35ed3497cb3f3330": [["count", "plural", { "other": ["これまで ", ["current"], " ファイル"] }]],
+  "3dc58edb8dd4b38a": [["count", "plural", { "other": ["これまで ", ["current"], " パッケージ"] }]],
+  "9d3da6a922177ab1": [["count", "plural", { "other": ["これまで ", ["current"], " レプリカ"] }]],
+  "6d32d95107a87539": [["count", "plural", { "other": ["これまで ", ["current"], " リソース"] }]],
+  "711094c6de91dce1": [["count", "plural", { "other": ["これまで ", ["current"], " レイヤー"] }]],
+  "a16e12edd2962585": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " オブジェクト"] }]
+  ],
+  "6f635e9a92f7758c": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " デルタ"] }]
+  ],
+  "79c87d64d0f78d98": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " ファイル"] }]
+  ],
+  "8a91019a571d6895": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " パッケージ"] }]
+  ],
+  "0af28c531af76ff5": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " レプリカ"] }]
+  ],
+  "708ca72ab352c0e2": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " リソース"] }]
+  ],
+  "271a4366249d48ff": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " レイヤー"] }]
+  ],
+  "ebedf2e8c2ca85ca": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " 件のテスト"] }]
+  ]
 }

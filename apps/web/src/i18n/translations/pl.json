@@ -25480,7 +25480,6 @@
   "b31f9ce2c5879dc0": [["percent"], " · ", ["current"], " z ", ["total"]],
   "5d2069aa44917cb9": ["krok ", ["current"], " / ", ["total"], " · ", ["phase"]],
   "f65260dd0e64193e": ["krok ", ["current"], " / ", ["total"]],
-  "a506e55c6ca5dae5": [["current"], " / ", ["total"], " testów"],
   "3e6e15365d2ec3c5": "Postęp polecenia",
   "710224d637ad28b7": ["pozostało ~", ["seconds"], " s"],
   "b20a6d61c39c70a3": ["pozostało ~", ["minutes"], " min"],
@@ -25489,11 +25488,184 @@
   "78c45740060bef13": [["rate"], "/s"],
   "e6d8af93cfe4233b": [["current"], " dotąd"],
   "e3839d2f63269e20": [["current"], " ", ["noun"], " dotąd"],
-  "94c15716d01b9dbf": "obiektów",
-  "3c34122d53208ba6": "delt",
-  "fa9484d630d44c0d": "plików",
-  "1f900f92a93daeea": "pakietów",
-  "c305f788f1c4190e": "replik",
-  "99637d76cf3fb8fb": "zasobów",
-  "677cc33a3b58acce": "warstw"
+  "fa0f7f7a1cdcaa28": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " obiekt dotąd"],
+        "few": [["current"], " obiekty dotąd"],
+        "many": [["current"], " obiektów dotąd"],
+        "other": [["current"], " obiektu dotąd"]
+      }
+    ]
+  ],
+  "d4b093192aed3433": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " delta dotąd"],
+        "few": [["current"], " delty dotąd"],
+        "many": [["current"], " delt dotąd"],
+        "other": [["current"], " delty dotąd"]
+      }
+    ]
+  ],
+  "35ed3497cb3f3330": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " plik dotąd"],
+        "few": [["current"], " pliki dotąd"],
+        "many": [["current"], " plików dotąd"],
+        "other": [["current"], " pliku dotąd"]
+      }
+    ]
+  ],
+  "3dc58edb8dd4b38a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " pakiet dotąd"],
+        "few": [["current"], " pakiety dotąd"],
+        "many": [["current"], " pakietów dotąd"],
+        "other": [["current"], " pakietu dotąd"]
+      }
+    ]
+  ],
+  "9d3da6a922177ab1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " replika dotąd"],
+        "few": [["current"], " repliki dotąd"],
+        "many": [["current"], " replik dotąd"],
+        "other": [["current"], " repliki dotąd"]
+      }
+    ]
+  ],
+  "6d32d95107a87539": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " zasób dotąd"],
+        "few": [["current"], " zasoby dotąd"],
+        "many": [["current"], " zasobów dotąd"],
+        "other": [["current"], " zasobu dotąd"]
+      }
+    ]
+  ],
+  "711094c6de91dce1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " warstwa dotąd"],
+        "few": [["current"], " warstwy dotąd"],
+        "many": [["current"], " warstw dotąd"],
+        "other": [["current"], " warstwy dotąd"]
+      }
+    ]
+  ],
+  "a16e12edd2962585": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " / ", ["total"], " obiekt"],
+        "few": [["current"], " / ", ["total"], " obiekty"],
+        "many": [["current"], " / ", ["total"], " obiektów"],
+        "other": [["current"], " / ", ["total"], " obiektu"]
+      }
+    ]
+  ],
+  "6f635e9a92f7758c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " / ", ["total"], " delta"],
+        "few": [["current"], " / ", ["total"], " delty"],
+        "many": [["current"], " / ", ["total"], " delt"],
+        "other": [["current"], " / ", ["total"], " delty"]
+      }
+    ]
+  ],
+  "79c87d64d0f78d98": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " / ", ["total"], " plik"],
+        "few": [["current"], " / ", ["total"], " pliki"],
+        "many": [["current"], " / ", ["total"], " plików"],
+        "other": [["current"], " / ", ["total"], " pliku"]
+      }
+    ]
+  ],
+  "8a91019a571d6895": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " / ", ["total"], " pakiet"],
+        "few": [["current"], " / ", ["total"], " pakiety"],
+        "many": [["current"], " / ", ["total"], " pakietów"],
+        "other": [["current"], " / ", ["total"], " pakietu"]
+      }
+    ]
+  ],
+  "0af28c531af76ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " / ", ["total"], " replika"],
+        "few": [["current"], " / ", ["total"], " repliki"],
+        "many": [["current"], " / ", ["total"], " replik"],
+        "other": [["current"], " / ", ["total"], " repliki"]
+      }
+    ]
+  ],
+  "708ca72ab352c0e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " / ", ["total"], " zasób"],
+        "few": [["current"], " / ", ["total"], " zasoby"],
+        "many": [["current"], " / ", ["total"], " zasobów"],
+        "other": [["current"], " / ", ["total"], " zasobu"]
+      }
+    ]
+  ],
+  "271a4366249d48ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " / ", ["total"], " warstwa"],
+        "few": [["current"], " / ", ["total"], " warstwy"],
+        "many": [["current"], " / ", ["total"], " warstw"],
+        "other": [["current"], " / ", ["total"], " warstwy"]
+      }
+    ]
+  ],
+  "ebedf2e8c2ca85ca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " / ", ["total"], " test"],
+        "few": [["current"], " / ", ["total"], " testy"],
+        "many": [["current"], " / ", ["total"], " testów"],
+        "other": [["current"], " / ", ["total"], " testu"]
+      }
+    ]
+  ]
 }

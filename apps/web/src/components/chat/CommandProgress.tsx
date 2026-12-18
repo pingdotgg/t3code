@@ -8,7 +8,7 @@ import type {
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { msg, useGT, useLocale, useMessages } from "gt-react";
+import { msg, part, plural, useGT, useLocale, useMessages } from "gt-react";
 
 import { tickTextContent } from "~/lib/tickTextContent";
 import { cn } from "~/lib/utils";
@@ -104,26 +104,64 @@ function percentText(fraction: number): string {
   return `${Math.floor(Math.round(fraction * 1000) / 10)}%`;
 }
 
-/** What the built-in recognizers count; an agent's hint names its own, in the agent's words. */
-const NOUNS = {
-  objects: msg({ context: "git objects counted in a progress line" })`objects`,
-  deltas: msg({ context: "git deltas counted in a progress line" })`deltas`,
-  files: msg({ context: "files counted in a progress line" })`files`,
-  packages: msg({ context: "packages counted in a progress line" })`packages`,
-  replicas: msg({ context: "Kubernetes replicas counted in a progress line" })`replicas`,
-  resources: msg({ context: "Terraform resources counted in a progress line" })`resources`,
-  layers: msg({ context: "image layers counted in a progress line" })`layers`,
-} as const;
+type Gt = ReturnType<typeof useGT>;
+
+/** A built-in recognizer's count so far, its noun's form chosen by `count`. */
+function openNounCount(gt: Gt, noun: string, count: number, current: string): string | undefined {
+  switch (noun) {
+    case "objects":
+      return gt`${plural({ count }, { one: part`${{ current }} object so far`, other: part`${{ current }} objects so far` })}`;
+    case "deltas":
+      return gt`${plural({ count }, { one: part`${{ current }} delta so far`, other: part`${{ current }} deltas so far` })}`;
+    case "files":
+      return gt`${plural({ count }, { one: part`${{ current }} file so far`, other: part`${{ current }} files so far` })}`;
+    case "packages":
+      return gt`${plural({ count }, { one: part`${{ current }} package so far`, other: part`${{ current }} packages so far` })}`;
+    case "replicas":
+      return gt`${plural({ count }, { one: part`${{ current }} replica so far`, other: part`${{ current }} replicas so far` })}`;
+    case "resources":
+      return gt`${plural({ count }, { one: part`${{ current }} resource so far`, other: part`${{ current }} resources so far` })}`;
+    case "layers":
+      return gt`${plural({ count }, { one: part`${{ current }} layer so far`, other: part`${{ current }} layers so far` })}`;
+    default:
+      return undefined;
+  }
+}
+
+/** A built-in recognizer's count against its total, its noun's form chosen by the total. */
+function totalNounCount(
+  gt: Gt,
+  noun: string,
+  count: number,
+  current: string,
+  total: string,
+): string | undefined {
+  switch (noun) {
+    case "objects":
+      return gt`${plural({ count }, { one: part`${{ current }} / ${{ total }} object`, other: part`${{ current }} / ${{ total }} objects` })}`;
+    case "deltas":
+      return gt`${plural({ count }, { one: part`${{ current }} / ${{ total }} delta`, other: part`${{ current }} / ${{ total }} deltas` })}`;
+    case "files":
+      return gt`${plural({ count }, { one: part`${{ current }} / ${{ total }} file`, other: part`${{ current }} / ${{ total }} files` })}`;
+    case "packages":
+      return gt`${plural({ count }, { one: part`${{ current }} / ${{ total }} package`, other: part`${{ current }} / ${{ total }} packages` })}`;
+    case "replicas":
+      return gt`${plural({ count }, { one: part`${{ current }} / ${{ total }} replica`, other: part`${{ current }} / ${{ total }} replicas` })}`;
+    case "resources":
+      return gt`${plural({ count }, { one: part`${{ current }} / ${{ total }} resource`, other: part`${{ current }} / ${{ total }} resources` })}`;
+    case "layers":
+      return gt`${plural({ count }, { one: part`${{ current }} / ${{ total }} layer`, other: part`${{ current }} / ${{ total }} layers` })}`;
+    case "tests":
+      return gt`${plural({ count }, { one: part`${{ current }} / ${{ total }} test`, other: part`${{ current }} / ${{ total }} tests` })}`;
+    default:
+      return undefined;
+  }
+}
 
 function useProgressMeta(progress: OrchestrationV2CommandProgress) {
   const gt = useGT();
-  const resolve = useMessages();
   const number = new Intl.NumberFormat(useLocale());
-  const { fraction, current, total, unit, phase } = progress;
-  const noun =
-    progress.noun !== undefined && Object.hasOwn(NOUNS, progress.noun)
-      ? resolve(NOUNS[progress.noun as keyof typeof NOUNS])
-      : progress.noun;
+  const { fraction, current, total, unit, phase, noun } = progress;
   const percent = fraction === undefined ? undefined : percentText(fraction);
   if (current !== undefined && isOpenCount(progress)) {
     const done =
@@ -132,9 +170,10 @@ function useProgressMeta(progress: OrchestrationV2CommandProgress) {
         : unit === "seconds"
           ? clockText(current)
           : number.format(current);
-    return noun && unit === "items"
-      ? gt`${{ current: done }} ${{ noun }} so far`
-      : gt`${{ current: done }} so far`;
+    if (noun && unit === "items") {
+      return openNounCount(gt, noun, current, done) ?? gt`${{ current: done }} ${{ noun }} so far`;
+    }
+    return gt`${{ current: done }} so far`;
   }
   if (current === undefined || total === undefined) return percent;
   switch (unit) {
@@ -147,12 +186,11 @@ function useProgressMeta(progress: OrchestrationV2CommandProgress) {
         ? gt`step ${{ current }} / ${{ total }} · ${{ phase }}`
         : gt`step ${{ current }} / ${{ total }}`;
     default:
-      if (noun === "tests") {
-        return gt`${{ current: number.format(current) }} / ${{ total: number.format(total) }} tests`;
-      }
-      return noun
-        ? gt`${{ current: number.format(current) }} / ${{ total: number.format(total) }} ${{ noun }}`
-        : `${number.format(current)} / ${number.format(total)}`;
+      if (!noun) return `${number.format(current)} / ${number.format(total)}`;
+      return (
+        totalNounCount(gt, noun, total, number.format(current), number.format(total)) ??
+        gt`${{ current: number.format(current) }} / ${{ total: number.format(total) }} ${{ noun }}`
+      );
   }
 }
 

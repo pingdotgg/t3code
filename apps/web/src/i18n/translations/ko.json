@@ -22522,7 +22522,6 @@
   "b31f9ce2c5879dc0": [["percent"], " · ", ["total"], " 중 ", ["current"]],
   "5d2069aa44917cb9": ["단계 ", ["current"], " / ", ["total"], " · ", ["phase"]],
   "f65260dd0e64193e": ["단계 ", ["current"], " / ", ["total"]],
-  "a506e55c6ca5dae5": [["current"], " / ", ["total"], "개 테스트"],
   "3e6e15365d2ec3c5": "명령 진행률",
   "710224d637ad28b7": ["약 ", ["seconds"], "초 남음"],
   "b20a6d61c39c70a3": ["약 ", ["minutes"], "분 남음"],
@@ -22531,11 +22530,29 @@
   "78c45740060bef13": [["rate"], "/초"],
   "e6d8af93cfe4233b": ["지금까지 ", ["current"]],
   "e3839d2f63269e20": ["지금까지 ", ["current"], " ", ["noun"]],
-  "94c15716d01b9dbf": "개체",
-  "3c34122d53208ba6": "델타",
-  "fa9484d630d44c0d": "파일",
-  "1f900f92a93daeea": "패키지",
-  "c305f788f1c4190e": "레플리카",
-  "99637d76cf3fb8fb": "리소스",
-  "677cc33a3b58acce": "레이어"
+  "fa0f7f7a1cdcaa28": [["count", "plural", { "other": ["지금까지 ", ["current"], " 개체"] }]],
+  "d4b093192aed3433": [["count", "plural", { "other": ["지금까지 ", ["current"], " 델타"] }]],
+  "35ed3497cb3f3330": [["count", "plural", { "other": ["지금까지 ", ["current"], " 파일"] }]],
+  "3dc58edb8dd4b38a": [["count", "plural", { "other": ["지금까지 ", ["current"], " 패키지"] }]],
+  "9d3da6a922177ab1": [["count", "plural", { "other": ["지금까지 ", ["current"], " 레플리카"] }]],
+  "6d32d95107a87539": [["count", "plural", { "other": ["지금까지 ", ["current"], " 리소스"] }]],
+  "711094c6de91dce1": [["count", "plural", { "other": ["지금까지 ", ["current"], " 레이어"] }]],
+  "a16e12edd2962585": [["count", "plural", { "other": [["current"], " / ", ["total"], " 개체"] }]],
+  "6f635e9a92f7758c": [["count", "plural", { "other": [["current"], " / ", ["total"], " 델타"] }]],
+  "79c87d64d0f78d98": [["count", "plural", { "other": [["current"], " / ", ["total"], " 파일"] }]],
+  "8a91019a571d6895": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " 패키지"] }]
+  ],
+  "0af28c531af76ff5": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " 레플리카"] }]
+  ],
+  "708ca72ab352c0e2": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " 리소스"] }]
+  ],
+  "271a4366249d48ff": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " 레이어"] }]
+  ],
+  "ebedf2e8c2ca85ca": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], "개 테스트"] }]
+  ]
 }
