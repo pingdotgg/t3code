@@ -115,6 +115,24 @@ describe("compressed transcripts", () => {
     ]);
   });
 
+  it("lists each linked directory once through aliases and loops", async () => {
+    const root = NodePath.join(dir, "projects");
+    const moved = NodePath.join(dir, "elsewhere", "-moved-project");
+    await NodeFSP.mkdir(root, { recursive: true });
+    await NodeFSP.mkdir(moved, { recursive: true });
+    await NodeFSP.writeFile(NodePath.join(moved, "b.jsonl"), claudeLine(2, 7));
+    await NodeFSP.symlink(moved, NodePath.join(root, "-a"), "dir");
+    await NodeFSP.symlink(moved, NodePath.join(root, "-b"), "dir");
+    await NodeFSP.symlink(root, NodePath.join(moved, "loop"), "dir");
+
+    const listed = await listTranscriptFiles(root, 0);
+    assert.deepStrictEqual(
+      listed.files.map((file) => NodePath.basename(file.path)),
+      ["b.jsonl"],
+    );
+    assert.strictEqual(listed.failedPaths, 0);
+  });
+
   it.each([{ parser: "native", streamingThresholdBytes: undefined }])(
     "matches plain Codex records and unfinished tails through long lines ($parser)",
     async ({ streamingThresholdBytes }) => {
