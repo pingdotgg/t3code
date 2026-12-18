@@ -130,6 +130,141 @@ describe("parseCommandProgress", () => {
       { fraction: 0.5, current: 5, total: 10, recognizer: "tqdm" },
     ],
     [
+      "git receiving objects",
+      "Receiving objects:  42% (420/1000), 12.34 MiB | 2.50 MiB/s",
+      { current: 420, total: 1000, noun: "objects", phase: "Receiving objects", recognizer: "git" },
+    ],
+    [
+      "git counting on the remote",
+      "remote: Counting objects:  42% (420/1000)",
+      { current: 420, total: 1000, recognizer: "git" },
+    ],
+    [
+      "cargo build",
+      "   Compiling serde v1.0.219\n    Building [===>                      ] 35/222: serde, syn",
+      { current: 35, total: 222, recognizer: "cargo" },
+    ],
+    [
+      "pip raw progress",
+      "Progress 250000 of 1000000",
+      { fraction: 0.25, current: 250_000, total: 1_000_000, unit: "bytes", recognizer: "pip" },
+    ],
+    [
+      "pip rich bar",
+      "   ━━━━━━━━━━━━━━━━━━━━╸━━━━━━━━━━━━━━━━━━━ 5.2/10.4 MB 3.1 MB/s eta 0:00:02",
+      { current: 5.2e6, total: 10.4e6, unit: "bytes", recognizer: "pip" },
+    ],
+    [
+      "ninja",
+      "[123/456] Building CXX object CMakeFiles/app.dir/main.cpp.o",
+      {
+        current: 123,
+        total: 456,
+        unit: "steps",
+        phase: "Building CXX object CMakeFiles/app.dir/main.cpp.o",
+        recognizer: "ninja",
+      },
+    ],
+    [
+      "playwright line reporter",
+      "Running 20 tests using 4 workers\n[9/20] [chromium] › tests/a.spec.ts:12:3 › opens page",
+      { current: 9, total: 20, noun: "tests", recognizer: "playwright" },
+    ],
+    [
+      "cmake makefiles",
+      "[ 42%] Building CXX object CMakeFiles/app.dir/main.cpp.o",
+      { fraction: 0.42, recognizer: "cmake" },
+    ],
+    [
+      "gradle rich console",
+      "<========-----> 63% EXECUTING [12s]",
+      { fraction: 0.63, recognizer: "gradle" },
+    ],
+    [
+      "pytest-xdist",
+      "4 workers [200 items]\n[gw0] [ 45%] PASSED tests/test_api.py::test_create",
+      { current: 90, total: 200, recognizer: "pytest" },
+    ],
+    [
+      "pytest-xdist counts",
+      "[gw2] [ 90/200] PASSED tests/test_api.py::test_get",
+      { current: 90, total: 200, recognizer: "pytest" },
+    ],
+    [
+      "kubectl rollout",
+      'Waiting for deployment "api" rollout to finish: 3 of 5 updated replicas are available...',
+      { current: 3, total: 5, noun: "replicas", recognizer: "kubectl" },
+    ],
+    [
+      "terraform apply",
+      [
+        "Plan: 3 to add, 1 to change, 0 to destroy.",
+        "aws_instance.a: Creation complete after 12s [id=i-1]",
+        "aws_instance.b: Still creating... [10s elapsed]",
+      ].join("\n"),
+      { current: 1, total: 4, noun: "resources", recognizer: "terraform" },
+    ],
+    [
+      "aws s3 bytes",
+      "Completed 5.0 MiB/10.0 MiB (2.5 MiB/s) with 1 file(s) remaining",
+      { current: 5 * MB, total: 10 * MB, unit: "bytes", recognizer: "aws" },
+    ],
+    [
+      "aws s3 files",
+      "Completed 2 file(s) with 3 file(s) remaining",
+      { current: 2, total: 5, noun: "files", recognizer: "aws" },
+    ],
+    [
+      "HandBrakeCLI",
+      "Encoding: task 1 of 2, 45.67 % (120.30 fps, avg 115.20 fps, ETA 00h02m15s)",
+      { fraction: 0.4567, recognizer: "handbrake" },
+    ],
+    [
+      "rclone",
+      "Transferred:   \t        5 MiB / 10 MiB, 50%, 1 MiB/s, ETA 5s",
+      { current: 5 * MB, total: 10 * MB, unit: "bytes", recognizer: "rclone" },
+    ],
+    [
+      "restic",
+      "[0:12] 45.00%  45 files 45.000 MiB, total 100 files 100.000 MiB, 0 errors ETA 0:15",
+      { current: 45 * MB, total: 100 * MB, unit: "bytes", recognizer: "restic" },
+    ],
+    [
+      "restic before the total",
+      "[0:03] 12 files, 3.000 MiB, 0 errors",
+      { current: 3 * MB, unit: "bytes", recognizer: "restic" },
+    ],
+    [
+      "yt-dlp",
+      "[download]  45.6% of ~  10.00MiB at    1.00MiB/s ETA 00:05",
+      { fraction: 0.456, total: 10 * MB, unit: "bytes", recognizer: "yt-dlp" },
+    ],
+    [
+      "ollama pull",
+      "pulling 8934d96d3f08:  45% ▕████████          ▏ 2.0 GB/4.5 GB   25 MB/s    1m40s",
+      { current: 2e9, total: 4.5e9, unit: "bytes", recognizer: "ollama" },
+    ],
+    [
+      "pnpm install",
+      "Packages: +423\nProgress: resolved 456, reused 300, downloaded 100, added 350",
+      { current: 350, total: 423, noun: "packages", recognizer: "pnpm" },
+    ],
+    [
+      "dd status=progress",
+      "104857600 bytes (105 MB, 100 MiB) copied, 2 s, 52.4 MB/s",
+      { current: 104_857_600, unit: "bytes", recognizer: "dd" },
+    ],
+    [
+      "docker pull layers",
+      "a3ed95caeb02: Pull complete\n5f70bf18a086: Downloading\n9b1f2c3d4e5f: Waiting",
+      { current: 1, total: 3, noun: "layers", recognizer: "docker" },
+    ],
+    [
+      "apt status fd",
+      "pmstatus:libfoo:42.0000:Installing libfoo (amd64)",
+      { fraction: 0.42, recognizer: "apt" },
+    ],
+    [
       "rsync progress2",
       "  6,000,000,000  40%   92.00MB/s    0:02:43 (xfr#512, to-chk=1200/4000)",
       { fraction: 0.4, current: 6e9, total: 15e9, unit: "bytes", recognizer: "rsync" },

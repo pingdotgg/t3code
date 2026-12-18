@@ -29,6 +29,13 @@ export interface RememberedProgress {
   /** Finished pytest progress lines already counted, so each counts once. */
   readonly pytestCounted?: ReadonlySet<string>;
   readonly pytestFailed?: number;
+  /** pnpm's `Packages: +N`, the total its `added` counter climbs to. */
+  readonly pnpmPackages?: number;
+  /** Terraform's plan total, and the completion lines of the resources applied so far. */
+  readonly terraformPlanned?: number;
+  readonly terraformDone?: ReadonlySet<string>;
+  /** Image layers by id, and whether each finished pulling or pushing. */
+  readonly dockerLayers?: ReadonlyMap<string, boolean>;
 }
 
 /** One parse result plus what the next parse needs. */
@@ -69,11 +76,26 @@ const BUILDKIT_STEP = /^#(\d+) \[(?:[\w.-]+ )?\s*(\d+)\/(\d+)\] (.+)$/u;
 const BUILDKIT_LINE = /^#(\d+) /u;
 const PYTEST_COLLECTED =
   /\bcollected (\d+) items?(?: \/ (\d+) deselected)?(?: \/ (\d+) selected)?/u;
-const PYTEST_PERCENT = /\[\s*(\d{1,3})%\]\s*$/u;
+// pytest ends each line with its percent; pytest-xdist starts with it: "[gw0] [ 45%] PASSED …".
+const PYTEST_PERCENT = /\[\s*(\d{1,3})%\]\s*$|^\[gw\d+\] \[\s*(\d{1,3})%\]/u;
+const XDIST_HEADER = /^\d+ workers \[(\d+) items?\]/u;
 // Default output: "tests/test_a.py ..F.  [ 10%]"; -q prints the dots alone.
 const PYTEST_DOTS = /^(?:\S+\s+)?([.FEsxX]+)\s+\[\s*\d{1,3}%\]\s*$/u;
 const FFMPEG_DURATION = /Duration: (\d+:\d{2}:\d{2}(?:\.\d+)?)/u;
 const WGET_LENGTH = /^Length: (\d+) /u;
+const PNPM_PACKAGES = /^Packages: \+(\d+)/u;
+const TERRAFORM_PLAN = /^Plan: (\d+) to add, (\d+) to change, (\d+) to destroy\./u;
+const TERRAFORM_DONE = /: (?:Creation|Modifications|Destruction) complete after /u;
+const TERRAFORM_ACTIVITY =
+  /: (?:Creating|Modifying|Destroying|Still (?:creating|modifying|destroying))\.\.\.|: (?:Creation|Modifications|Destruction) complete after /u;
+const DOCKER_LAYER =
+  /^([0-9a-f]{12}): (Pulling fs layer|Waiting|Downloading|Verifying Checksum|Download complete|Extracting|Pull complete|Already exists|Preparing|Pushing|Pushed|Layer already exists)/u;
+const DOCKER_LAYER_DONE = new Set([
+  "Pull complete",
+  "Already exists",
+  "Pushed",
+  "Layer already exists",
+]);
 
 // The percent may be empty (`9;4;0;`), which some tools send to clear.
 const OSC94 = /\u001b\]9;4;(\d)(?:;(\d{0,3}))?(?:\u0007|\u001b\\)/gu;
@@ -218,11 +240,21 @@ function pytestLineFailures(line: string): number {
 const pytest: Recognizer = {
   id: "pytest",
   parse: (lines, remembered) => {
+    const failed = remembered.pytestFailed ?? 0;
+    const counts = failed > 0 ? { counts: { failed } } : {};
+    // `-o console_output_style=count` under xdist: "[gw2] [ 90/200] PASSED …".
+    const counted = lastMatchAt(lines, /^\[gw\d+\] \[\s*(\d+)\/(\d+)\]/u);
     const hit = lastMatchAt(lines, PYTEST_PERCENT);
+    if (counted && (!hit || counted[1] >= hit[1])) {
+      const [match, at] = counted;
+      return found(
+        counter(Number(match[1]), Number(match[2]), { unit: "items", noun: "tests", ...counts }),
+        at,
+      );
+    }
     const total = remembered.pytestTotal;
     if (!hit || total === undefined) return undefined;
-    const failed = remembered.pytestFailed ?? 0;
-    const fraction = clampFraction(Number(hit[0][1]) / 100);
+    const fraction = clampFraction(Number(hit[0][1] ?? hit[0][2]) / 100);
     return {
       progress: {
         fraction,
@@ -230,7 +262,7 @@ const pytest: Recognizer = {
         total,
         unit: "items",
         noun: "tests",
-        ...(failed > 0 ? { counts: { failed } } : {}),
+        ...counts,
       },
       at: hit[1],
     };
@@ -248,7 +280,7 @@ const tqdm: Recognizer = {
       // Without a total, tqdm prints only the count so far: "181it [00:29, 6.50it/s]".
       const open = lastMatchAt(
         lines,
-        /(\d[\d.]*[kMGT]?)(it|B) \[[\d:]+, *[\d.]+[kMGT]?(?:it|B)\/s\]/u,
+        /(?<![\d.])(\d[\d.]*[kMGT]?)(it|B) \[[\d:]+, *[\d.]+[kMGT]?(?:it|B)\/s\]/u,
       );
       if (!open) return undefined;
       const [match, at] = open;
@@ -367,6 +399,328 @@ const ffmpeg: Recognizer = {
   },
 };
 
+// The formats below follow each tool's own source; see the tool's comment for what it prints.
+
+/** git with `--progress`: "Receiving objects:  42% (420/1000), 12.34 MiB | 2.50 MiB/s". */
+const git: Recognizer = {
+  id: "git",
+  parse: (lines) => {
+    const hit = lastMatchAt(
+      lines,
+      /^(?:remote: )?((?:Counting|Compressing|Receiving|Resolving|Updating|Writing) (objects|deltas|files)):\s+\d{1,3}% \((\d+)\/(\d+)\)/u,
+    );
+    if (!hit) return undefined;
+    const [match, at] = hit;
+    return found(
+      counter(Number(match[3]), Number(match[4]), {
+        unit: "items",
+        noun: match[2]!,
+        phase: match[1]!,
+      }),
+      at,
+    );
+  },
+};
+
+/** cargo with `CARGO_TERM_PROGRESS_WHEN=always`: "Building [===>   ] 35/222: serde, syn". */
+const cargo: Recognizer = {
+  id: "cargo",
+  parse: (lines) => {
+    const hit = lastMatchAt(lines, /^\s*Building \[[=> ]*\] (\d+)\/(\d+)/u);
+    return hit
+      ? found(counter(Number(hit[0][1]), Number(hit[0][2]), { unit: "items" }), hit[1])
+      : undefined;
+  },
+};
+
+/** pip: `--progress-bar raw` prints "Progress 512 of 1000000" (0 = unknown); Rich draws a bar. */
+const pip: Recognizer = {
+  id: "pip",
+  parse: (lines) => {
+    const raw = lastMatchAt(lines, /^Progress (\d+) of (\d+)$/u);
+    if (raw) {
+      const [match, at] = raw;
+      const current = Number(match[1]);
+      const total = Number(match[2]);
+      return {
+        progress: (total > 0 ? counter(current, total, { unit: "bytes" }) : undefined) ?? {
+          current,
+          unit: "bytes",
+        },
+        at,
+      };
+    }
+    const bar = lastMatchAt(lines, /━+\s+([\d.]+)\/([\d.]+) (kB|MB|GB)\b/u);
+    if (!bar) return undefined;
+    const [match, at] = bar;
+    const current = parseSize(`${match[1]}${match[3]}`, 1000);
+    const total = parseSize(`${match[2]}${match[3]}`, 1000);
+    return current === undefined || total === undefined
+      ? undefined
+      : found(counter(current, total, { unit: "bytes" }), at);
+  },
+};
+
+const BRACKET_COUNT = /^\[(\d+)\/(\d+)\] (.+)$/u;
+
+/** Playwright's line reporter: "[9/20] [chromium] › tests/a.spec.ts:12:3 › opens page". */
+const playwright: Recognizer = {
+  id: "playwright",
+  parse: (lines) => {
+    const hit = lastMatchAt(lines, BRACKET_COUNT);
+    if (!hit || !hit[0][3]!.includes(" › ")) return undefined;
+    const [match, at] = hit;
+    return found(counter(Number(match[1]), Number(match[2]), { unit: "items", noun: "tests" }), at);
+  },
+};
+
+/** Ninja, and CMake through it: "[123/456] Building CXX object main.cpp.o". */
+// Any log line can start with "[1/2]", so only Ninja's own build verbs are trusted at once.
+const NINJA_STEP =
+  /^\[(\d+)\/(\d+)\] ((?:Building|Linking|Generating|Compiling|Running|Copying|Creating|Scanning|Installing) .+)$/u;
+
+const ninja: Recognizer = {
+  id: "ninja",
+  parse: (lines) => {
+    const hit = lastMatchAt(lines, NINJA_STEP);
+    if (!hit) return undefined;
+    const [match, at] = hit;
+    return found(
+      counter(Number(match[1]), Number(match[2]), {
+        unit: "steps",
+        phase: match[3]!.trim().slice(0, MAX_LINE_CHARS),
+      }),
+      at,
+    );
+  },
+};
+
+/** CMake's Makefiles: "[ 42%] Building CXX object CMakeFiles/app.dir/main.cpp.o". */
+const cmake: Recognizer = {
+  id: "cmake",
+  parse: (lines) => {
+    const hit = lastMatchAt(lines, /^\[\s*(\d{1,3})%\] \S/u);
+    return hit
+      ? { progress: { fraction: clampFraction(Number(hit[0][1]) / 100) }, at: hit[1] }
+      : undefined;
+  },
+};
+
+/** Gradle with `--console=rich`: "<========-----> 63% EXECUTING [12s]". */
+const gradle: Recognizer = {
+  id: "gradle",
+  parse: (lines) => {
+    const hit = lastMatchAt(lines, /<[=\- ]{5,}> (\d{1,3})% ([A-Z]+)/u);
+    return hit
+      ? { progress: { fraction: clampFraction(Number(hit[0][1]) / 100) }, at: hit[1] }
+      : undefined;
+  },
+};
+
+/** kubectl rollout status: "… 3 out of 5 new replicas have been updated…", "3 of 5 updated replicas are available…". */
+const kubectl: Recognizer = {
+  id: "kubectl",
+  parse: (lines) => {
+    const hit = lastMatchAt(
+      lines,
+      /\b(\d+) (?:out of|of) (\d+) (?:new replicas have been updated|updated replicas are available)/u,
+    );
+    return hit
+      ? found(
+          counter(Number(hit[0][1]), Number(hit[0][2]), { unit: "items", noun: "replicas" }),
+          hit[1],
+        )
+      : undefined;
+  },
+};
+
+/** aws s3 cp/sync: "Completed 5.0 MiB/~10.0 MiB (2.5 MiB/s) with 1 file(s) remaining". */
+const aws: Recognizer = {
+  id: "aws",
+  parse: (lines) => {
+    const bytes = lastMatchAt(lines, /Completed ([\d.]+ [KMGTP]?i?B)\/~?([\d.]+ [KMGTP]?i?B) \(/u);
+    if (bytes) {
+      const [match, at] = bytes;
+      const current = parseSize(match[1]!);
+      const total = parseSize(match[2]!);
+      return current === undefined || total === undefined
+        ? undefined
+        : found(counter(current, total, { unit: "bytes" }), at);
+    }
+    const files = lastMatchAt(lines, /Completed (\d+) file\(s\) with ~?(\d+) file\(s\) remaining/u);
+    if (!files) return undefined;
+    const done = Number(files[0][1]);
+    return found(
+      counter(done, done + Number(files[0][2]), { unit: "items", noun: "files" }),
+      files[1],
+    );
+  },
+};
+
+/** HandBrakeCLI: "Encoding: task 1 of 2, 45.67 % (120.30 fps, avg 115.20 fps, ETA 00h02m15s)". */
+const handbrake: Recognizer = {
+  id: "handbrake",
+  parse: (lines) => {
+    const hit = lastMatchAt(lines, /Encoding: task \d+ of \d+, ([\d.]+) %/u);
+    return hit
+      ? { progress: { fraction: clampFraction(Number(hit[0][1]) / 100) }, at: hit[1] }
+      : undefined;
+  },
+};
+
+/** rclone with `--stats`: "Transferred:   5 MiB / 10 MiB, 50%, 1 MiB/s, ETA 5s". */
+const rclone: Recognizer = {
+  id: "rclone",
+  parse: (lines) => {
+    const hit = lastMatchAt(
+      lines,
+      /Transferred:\s+([\d.]+ [KMGTP]?i?B) \/ ([\d.]+ [KMGTP]?i?B), \d{1,3}%/u,
+    );
+    if (!hit) return undefined;
+    const current = parseSize(hit[0][1]!);
+    const total = parseSize(hit[0][2]!);
+    return current === undefined || total === undefined
+      ? undefined
+      : found(counter(current, total, { unit: "bytes" }), hit[1]);
+  },
+};
+
+/** restic backup: "[0:12] 45.00%  45 files 45.000 MiB, total 100 files 100.000 MiB, …". */
+const restic: Recognizer = {
+  id: "restic",
+  parse: (lines) => {
+    const full = lastMatchAt(
+      lines,
+      /^\[[\d:]+\] [\d.]+%\s+\d+ files ([\d.]+ [KMGTP]?i?B), total \d+ files ([\d.]+ [KMGTP]?i?B)/u,
+    );
+    if (full) {
+      const current = parseSize(full[0][1]!);
+      const total = parseSize(full[0][2]!);
+      return current === undefined || total === undefined
+        ? undefined
+        : found(counter(current, total, { unit: "bytes" }), full[1]);
+    }
+    // Before it has scanned the total: "[0:03] 12 files, 3.000 MiB, 0 errors".
+    const open = lastMatchAt(lines, /^\[[\d:]+\] \d+ files, ([\d.]+ [KMGTP]?i?B), \d+ errors/u);
+    const current = open ? parseSize(open[0][1]!) : undefined;
+    return open && current !== undefined
+      ? { progress: { current, unit: "bytes" }, at: open[1] }
+      : undefined;
+  },
+};
+
+/** yt-dlp: "[download]  45.6% of ~  10.00MiB at    1.00MiB/s ETA 00:05". */
+const ytdlp: Recognizer = {
+  id: "yt-dlp",
+  parse: (lines) => {
+    const hit = lastMatchAt(lines, /^\[download\]\s+([\d.]+)% of\s+~?\s*([\d.]+[KMGTP]?i?B)/u);
+    if (!hit) return undefined;
+    const fraction = clampFraction(Number(hit[0][1]) / 100);
+    const total = parseSize(hit[0][2]!);
+    return {
+      progress:
+        total === undefined
+          ? { fraction }
+          : { fraction, current: Math.round(fraction * total), total, unit: "bytes" },
+      at: hit[1],
+    };
+  },
+};
+
+/** ollama pull: "pulling 8934d96d3f08:  45% ▕████████          ▏ 2.0 GB/4.5 GB   25 MB/s". */
+const ollama: Recognizer = {
+  id: "ollama",
+  parse: (lines) => {
+    const hit = lastMatchAt(
+      lines,
+      /^pulling \w+:\s+\d{1,3}% ▕[^▏]{0,200}▏ ([\d.]+ [KMGT]?B)\/([\d.]+ [KMGT]?B)/u,
+    );
+    if (!hit) return undefined;
+    const current = parseSize(hit[0][1]!, 1000);
+    const total = parseSize(hit[0][2]!, 1000);
+    return current === undefined || total === undefined
+      ? undefined
+      : found(counter(current, total, { unit: "bytes" }), hit[1]);
+  },
+};
+
+/** pnpm: "Progress: resolved 456, reused 300, downloaded 100, added 350" after "Packages: +423". */
+const pnpm: Recognizer = {
+  id: "pnpm",
+  parse: (lines, remembered) => {
+    const hit = lastMatchAt(
+      lines,
+      /^Progress: resolved \d+, reused \d+, downloaded \d+, added (\d+)/u,
+    );
+    if (!hit) return undefined;
+    const added = Number(hit[0][1]);
+    const total = remembered.pnpmPackages;
+    const rest = { unit: "items", noun: "packages" } as const;
+    return {
+      progress: (total === undefined ? undefined : counter(added, total, rest)) ?? {
+        current: added,
+        ...rest,
+      },
+      at: hit[1],
+    };
+  },
+};
+
+/** Terraform/OpenTofu apply: resources completed against the plan's "Plan: 3 to add, …". */
+const terraform: Recognizer = {
+  id: "terraform",
+  parse: (lines, remembered) => {
+    const planned = remembered.terraformPlanned;
+    const hit = lastMatchAt(lines, TERRAFORM_ACTIVITY);
+    if (!hit || !planned) return undefined;
+    return found(
+      counter(remembered.terraformDone?.size ?? 0, planned, {
+        unit: "items",
+        noun: "resources",
+      }),
+      hit[1],
+    );
+  },
+};
+
+/** GNU dd `status=progress`: "104857600 bytes (105 MB, 100 MiB) copied, 2 s, 52.4 MB/s". */
+const dd: Recognizer = {
+  id: "dd",
+  parse: (lines) => {
+    const hit = lastMatchAt(lines, /^(\d+) bytes \([^)]*\) copied, [\d.]+ s, /u);
+    return hit
+      ? { progress: { current: Number(hit[0][1]), unit: "bytes" }, at: hit[1] }
+      : undefined;
+  },
+};
+
+/** docker pull/push without a TTY: one status line per layer, such as "a3ed95caeb02: Pull complete". */
+const dockerLayers: Recognizer = {
+  id: "docker",
+  parse: (lines, remembered) => {
+    const hit = lastMatchAt(lines, DOCKER_LAYER);
+    const layers = remembered.dockerLayers;
+    if (!hit || layers === undefined) return undefined;
+    let done = 0;
+    for (const finished of layers.values()) if (finished) done += 1;
+    return found(counter(done, layers.size, { unit: "items", noun: "layers" }), hit[1]);
+  },
+};
+
+/** apt: `-o APT::Status-Fd=1` prints "pmstatus:libfoo:42.0000:Installing libfoo"; a TTY draws "Progress: [ 42%]". */
+const apt: Recognizer = {
+  id: "apt",
+  parse: (lines) => {
+    const hit = lastMatchAt(lines, /^pmstatus:[^:]*:([\d.]+):|^Progress: \[\s*(\d{1,3})%\]/u);
+    return hit
+      ? {
+          progress: { fraction: clampFraction(Number(hit[0][1] ?? hit[0][2]) / 100) },
+          at: hit[1],
+        }
+      : undefined;
+  },
+};
+
 function escapeTemplateText(text: string): string {
   // Any run of whitespace matches any run, since tools pad their columns.
   return text
@@ -455,9 +809,14 @@ function remember(
   previous: RememberedProgress = {},
 ): RememberedProgress {
   const collected = lastMatch(lines, PYTEST_COLLECTED);
+  const workers = lastMatch(lines, XDIST_HEADER);
   const duration = lastMatch(lines, FFMPEG_DURATION);
   const length = lastMatch(lines, WGET_LENGTH);
+  const packages = lastMatch(lines, PNPM_PACKAGES);
+  const plan = lastMatch(lines, TERRAFORM_PLAN);
   const dockerSteps = new Map(previous.dockerSteps);
+  const terraformDone = new Set(previous.terraformDone);
+  const dockerLayers = new Map(previous.dockerLayers);
   // Evicting an old line keeps its failures in the total; only the newest lines are seen again.
   let pytestCounted = new Set(previous.pytestCounted);
   let pytestFailed = previous.pytestFailed ?? 0;
@@ -466,6 +825,14 @@ function remember(
     const step = BUILDKIT_STEP.exec(line);
     const progress = step ? dockerStep(step[2]!, step[3]!, step[4]!) : undefined;
     if (step && progress) dockerSteps.set(step[1]!, progress);
+    if (TERRAFORM_DONE.test(line)) terraformDone.add(line);
+    const layer = DOCKER_LAYER.exec(line);
+    if (layer) {
+      dockerLayers.set(
+        layer[1]!,
+        dockerLayers.get(layer[1]!) === true || DOCKER_LAYER_DONE.has(layer[2]!),
+      );
+    }
     // Everything after a `collected` line in view is in view too, so recounting from it is exact.
     if (PYTEST_COLLECTED.test(line)) {
       pytestCounted = new Set();
@@ -479,15 +846,25 @@ function remember(
       pytestFailed += failed;
     }
   }
-  const pytestTotal = collected
-    ? Number(collected[3] ?? Number(collected[1]) - Number(collected[2] ?? 0))
-    : previous.pytestTotal;
+  const pytestTotal = workers
+    ? Number(workers[1])
+    : collected
+      ? Number(collected[3] ?? Number(collected[1]) - Number(collected[2] ?? 0))
+      : previous.pytestTotal;
   const ffmpegSeconds = duration ? parseClock(duration[1]!) : previous.ffmpegSeconds;
   const wgetBytes = length ? Number(length[1]) : previous.wgetBytes;
+  const pnpmPackages = packages ? Number(packages[1]) : previous.pnpmPackages;
+  const terraformPlanned = plan
+    ? Number(plan[1]) + Number(plan[2]) + Number(plan[3])
+    : previous.terraformPlanned;
   return {
     ...(pytestTotal === undefined ? {} : { pytestTotal }),
     ...(ffmpegSeconds === undefined ? {} : { ffmpegSeconds }),
     ...(wgetBytes === undefined ? {} : { wgetBytes }),
+    ...(pnpmPackages === undefined ? {} : { pnpmPackages }),
+    ...(terraformPlanned === undefined ? {} : { terraformPlanned }),
+    ...(terraformDone.size > 0 ? { terraformDone: bounded(terraformDone) } : {}),
+    ...(dockerLayers.size > 0 ? { dockerLayers: bounded(dockerLayers) } : {}),
     ...(dockerSteps.size > 0 ? { dockerSteps: bounded(dockerSteps) } : {}),
     ...(pytestCounted.size > 0 ? { pytestCounted: bounded(pytestCounted), pytestFailed } : {}),
   };
@@ -496,13 +873,32 @@ function remember(
 /** Specific formats are trusted on the first frame; on the same line, the earlier one wins. */
 const RECOGNIZERS: ReadonlyArray<Recognizer> = [
   docker,
+  dockerLayers,
   testSummary,
   pytest,
+  playwright,
   tqdm,
   curl,
   wget,
   rsync,
   ffmpeg,
+  git,
+  cargo,
+  pip,
+  pnpm,
+  ninja,
+  cmake,
+  gradle,
+  kubectl,
+  terraform,
+  aws,
+  rclone,
+  restic,
+  ytdlp,
+  ollama,
+  handbrake,
+  dd,
+  apt,
 ];
 
 /** A count or percent on the last line; trusted only once a second frame repeats it. */

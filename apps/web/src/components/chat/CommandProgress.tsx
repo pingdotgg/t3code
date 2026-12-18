@@ -19,8 +19,36 @@ import { serverEnvironment } from "../../state/server";
 /** Awaited work that printed and then went this quiet gets a hint; waits that never print do not. */
 const STALL_AFTER_MS = 2 * 60_000;
 
-/** Recognizers named after the tool whose output they read. */
-const NAMED_SOURCES = new Set(["docker", "pytest", "tqdm", "curl", "wget", "rsync", "ffmpeg"]);
+/** Recognizers named after the tool whose output they read, as the tool spells its name. */
+const SOURCE_NAMES = new Map([
+  ...[
+    "docker",
+    "pytest",
+    "tqdm",
+    "curl",
+    "wget",
+    "rsync",
+    "ffmpeg",
+    "git",
+    "cargo",
+    "pip",
+    "pnpm",
+    "ninja",
+    "gradle",
+    "kubectl",
+    "terraform",
+    "rclone",
+    "restic",
+    "yt-dlp",
+    "ollama",
+    "dd",
+    "apt",
+  ].map((id) => [id, id] as const),
+  ["cmake", "CMake"],
+  ["playwright", "Playwright"],
+  ["aws", "AWS CLI"],
+  ["handbrake", "HandBrake"],
+]);
 
 export interface CommandProgressTarget {
   readonly environmentId: EnvironmentId;
@@ -238,7 +266,7 @@ export function CommandProgressDetail(props: {
   }
   const label = gt`Command progress`;
   const source =
-    progress.recognizer && NAMED_SOURCES.has(progress.recognizer) ? progress.recognizer : undefined;
+    progress.recognizer === undefined ? undefined : SOURCE_NAMES.get(progress.recognizer);
   const hint = stall ? <StallHint lastOutputAt={lastOutputAt} /> : null;
   if (props.layout === "row") {
     return (
