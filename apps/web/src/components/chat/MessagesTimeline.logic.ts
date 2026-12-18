@@ -1,6 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
+  createZenSteerTracker,
   selectRetainedTurnFoldAssistantIds,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
@@ -1201,8 +1202,7 @@ function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyE
   }
   if (entry.kind === "work") {
     if (entry.entry.questionAnswer !== undefined) return { kind: "question-answer" };
-    if (entry.entry.itemType === "reasoning") return { kind: "reasoning" };
-    return turnItemFoldReplyEntry(entry.entry.projectedItem?.item);
+    return turnItemFoldReplyEntry(entry.entry.projectedItem?.item, entry.entry.itemType);
   }
   return turnItemFoldReplyEntry(entry.kind === "event" ? entry.projectedItem.item : undefined);
 }
@@ -1792,21 +1792,23 @@ function workShownAsFinalAnswerOnly(
 }
 
 function deriveInFlightSteerAnswerIds(entries: ReadonlyArray<TimelineEntry>): ReadonlySet<string> {
-  const ids = new Set<string>();
-  let awaitingReply = false;
-  let candidate: string | null = null;
+  const ids = new Set<MessageId>();
+  const steer = createZenSteerTracker(ids);
   for (const entry of entries) {
-    if (entry.kind === "work" && entry.entry.itemType === "reasoning") continue;
-    const reply = entry.kind === "message" && entry.message.role === "assistant" ? entry : null;
-    if (candidate !== null && reply !== null) ids.add(candidate);
-    candidate = null;
-    if (timelineEntryIsSteer(entry)) {
-      awaitingReply = true;
-    } else if (entry.kind === "message" && entry.message.role === "user") {
-      awaitingReply = false;
-    } else if (reply !== null && awaitingReply) {
-      candidate = reply.message.id;
-      awaitingReply = false;
+    if (entry.kind === "message" && entry.message.role === "user") {
+      steer.user(timelineEntryIsSteer(entry), entry.message.runId);
+    } else if (entry.kind === "message" && entry.message.role === "assistant") {
+      const item = entry.projectedItem?.item;
+      if (item?.type !== "assistant_message" || item.delivery !== "async") {
+        steer.reply(entry.message.id, entry.message.runId);
+      }
+    } else if (entry.kind === "work") {
+      steer.activity(
+        entry.entry.projectedItem?.item.type ?? entry.entry.itemType,
+        entry.entry.runId,
+      );
+    } else {
+      steer.activity();
     }
   }
   return ids;

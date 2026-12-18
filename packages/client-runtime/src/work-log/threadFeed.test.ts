@@ -1315,6 +1315,39 @@ describe("buildThreadFeed", () => {
     ]);
   });
 
+  it("keeps the report above two background notifications and their acknowledgments", () => {
+    const at = (second: number) => `2026-06-20T00:00:0${second}.000Z`;
+    const notice = (second: number): OrchestrationV2TurnItem => ({
+      ...base(`notice-${second}`, at(second), second),
+      type: "notification",
+      source: { kind: "background_task" },
+      outcome: "completed",
+      summary: "Task finished",
+    });
+    const reply = (second: number, text: string) => ({
+      ...assistantMessage(at(second)),
+      ...base(`reply-${second}`, at(second), second),
+      messageId: MessageId.make(`message-${second}`),
+      text,
+    });
+    const feed = buildThreadFeed(
+      [
+        userMessage(),
+        reply(2, "The rollout checks passed. ".repeat(24)),
+        notice(3),
+        reply(4, "First task done."),
+        notice(5),
+        reply(6, "Both tasks done."),
+      ].map((item, index) => projected(item, index)),
+    );
+    const rows = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(
+      rows.map((row) =>
+        row.type === "activity-group" ? row.activities[0]?.projectedItem.item.id : row.id,
+      ),
+    ).toEqual(["message-user", "message-2", "notice-3", "run-fold:run-1", "notice-5", "message-6"]);
+  });
+
   it("splits a settled turn's work fold at a steer", () => {
     const steer = {
       ...userMessage("2026-06-20T00:00:04.000Z"),
@@ -2000,6 +2033,13 @@ describe("buildThreadFeed", () => {
       outcome: "completed",
       summary: "Command finished",
     };
+    expect(rows([user, steer, answer, commandNotice, final], "zen")).toEqual([
+      "user",
+      "steer",
+      "answer",
+      "command-notice",
+      "final",
+    ]);
     expect(rows([user, step, passed, commandNotice], "zen", running)).toEqual([
       "user",
       "command-notice",
@@ -2022,6 +2062,14 @@ describe("buildThreadFeed", () => {
       outcome: "completed",
       summary: "Task finished",
     };
+    const resumed = { ...say("resumed", 7), runId: nextRun.runId };
+    const done = { ...say("done", 8), runId: nextRun.runId };
+    expect(rows([user, steer, wake, resumed, done], "zen")).toEqual([
+      "user",
+      "steer",
+      "wake",
+      "done",
+    ]);
     expect(rows([user, final, wake], "zen", nextRun)).toEqual([
       "user",
       "final",

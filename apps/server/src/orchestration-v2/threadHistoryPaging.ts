@@ -387,14 +387,7 @@ function rowToTurnFoldReplyEntry(row: HistoryRow): TurnFoldReplyEntry | null {
       ...(item.delivery === "async" ? { delivery: "async" as const } : {}),
     };
   }
-  if (
-    item.type === "checkpoint" ||
-    item.type === "system_notice" ||
-    item.type === "todo_list" ||
-    isWorkspacePreparationItem(item)
-  ) {
-    return null;
-  }
+  if (isWorkspacePreparationItem(item)) return null;
   if (item.type === "user_input_request") {
     return item.hasQuestionAnswer === true || item.questionAnswer !== undefined
       ? { kind: "question-answer" }

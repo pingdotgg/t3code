@@ -3,6 +3,7 @@ import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Proj
 import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
+  createZenSteerTracker,
   selectRetainedTurnFoldAssistantIds,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
@@ -2163,36 +2164,26 @@ function zenAnswerMessageIds(
   const lastReplyByResponse = new Map<string, MessageId>();
   const keptAnswers = new Set(finalAnswerIds(feed));
   let userMessages = 0;
-  let awaitingReply = false;
-  let candidate: MessageId | null = null;
+  const steer = createZenSteerTracker(keptAnswers);
   let answeringFrom = answering ? start : feed.length;
   for (let index = start; index < feed.length; index += 1) {
     const entry = feed[index]!;
-    if (
-      entry.type === "activity-group" &&
-      entry.activities.every((activity) => activity.workEntry.itemType === "reasoning")
-    ) {
-      continue;
-    }
-    const reply =
-      entry.type === "message" && entry.message.role === "assistant" ? entry.message : null;
-    if (candidate !== null && reply !== null) keptAnswers.add(candidate);
-    candidate = null;
     if (answering && startsResponse(feed, index)) answeringFrom = index + 1;
-    if (entry.type === "message" && entry.message.role === "user") {
+    if (entry.type === "activity-group") {
+      for (const activity of entry.activities) {
+        steer.activity(activity.projectedItem.item.type, entry.runId);
+      }
+    } else if (entry.type !== "message") {
+      steer.activity();
+    } else if (entry.message.role === "user") {
       userMessages += 1;
-      awaitingReply = isSteerMessage(entry.message);
-    } else if (reply !== null) {
+      steer.user(isSteerMessage(entry.message), entry.message.runId);
+    } else {
+      const reply = entry.message;
       replies.push({ message: reply, index });
-      const isAsync =
-        reply.projectedItem?.item.type === "assistant_message" &&
-        reply.projectedItem.item.delivery === "async";
-      if (!isAsync) {
+      if (isTerminalFeedMessage(entry)) {
         lastReplyByResponse.set(reply.runId ?? `runless:${userMessages}`, reply.id);
-        if (awaitingReply) {
-          candidate = reply.id;
-          awaitingReply = false;
-        }
+        steer.reply(reply.id, reply.runId);
       }
     }
   }
