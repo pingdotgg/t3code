@@ -15421,8 +15421,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "subagents">;
     readonly cohortRunIds: ReadonlyArray<RunId>;
     readonly now: DateTime.Utc;
-    /** False leaves queued runs free to start and keeps PR watches. */
-    readonly holdQueue?: boolean;
   }) {
     const emitEvent = emit(input.events, input.command);
     const { runs, subagents } = input.projection;
@@ -15507,7 +15505,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         continue;
       }
-      if (run.queueHeld === true || input.holdQueue === false) continue;
+      if (run.queueHeld === true) continue;
       yield* emitEvent({
         type: "run.updated",
         threadId: thread.id,
@@ -15518,8 +15516,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const pullRequests = thread.pullRequests ?? [];
-    // A Stop that lets the queue run keeps the thread's PR watches, like an interrupt that lands.
-    if (input.holdQueue !== false && pullRequests.some((link) => link.watch !== undefined)) {
+    if (pullRequests.some((link) => link.watch !== undefined)) {
       const stoppedAt = DateTime.formatIso(input.now);
       yield* emitEvent({
         type: "thread.pull-request-synced",
@@ -16703,14 +16700,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
     }
-    yield* holdStoppedThread({
-      command,
-      events,
-      projection,
-      cohortRunIds: [],
-      now,
-      holdQueue: command.holdQueue !== false,
-    });
+    // A Stop that lets the queue run holds nothing, as when its interrupt lands: queued runs,
+    // buffered wakes, usage-limit auto-resume and PR watches all carry on.
+    if (command.holdQueue !== false) {
+      yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
+    }
     yield* cancelIdleOrphans({ command, events, projection });
     yield* stopDelegatedTasks;
     return undefined;
