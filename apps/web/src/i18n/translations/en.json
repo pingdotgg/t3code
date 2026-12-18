@@ -16068,6 +16068,21 @@
     ["path"],
     " runs first in a new terminal. Remove it to use T3 Code's."
   ],
+  "fa6555b0b7d0ae5c": ["Run T3 Code's CLI as `t3` from any terminal in WSL (", ["distro"], ")."],
+  "985671631c3dd1db": [
+    "Installed in WSL (",
+    ["distro"],
+    ") at ",
+    ["path"],
+    ". Open a new WSL terminal to use it."
+  ],
+  "b5de56eab5cea1d8": [
+    "Installed in WSL (",
+    ["distro"],
+    ") at ",
+    ["path"],
+    ", which is not on your PATH yet. Add its folder to your PATH to run `t3`."
+  ],
   "003d296d65c98d09": "Run T3 Code's CLI as `t3` from any terminal.",
   "497204e7b2dfae2d": ["Installed at ", ["path"], ". Open a new terminal to use it."],
   "08a21c563e58a6e1": [

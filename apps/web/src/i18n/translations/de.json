@@ -16338,6 +16338,25 @@
     ["path"],
     " wird in einem neuen Terminal zuerst ausgeführt. Entferne es, um das von T3 Code zu verwenden."
   ],
+  "fa6555b0b7d0ae5c": [
+    "Die CLI von T3 Code als `t3` in jedem Terminal in WSL (",
+    ["distro"],
+    ") ausführen."
+  ],
+  "985671631c3dd1db": [
+    "In WSL (",
+    ["distro"],
+    ") unter ",
+    ["path"],
+    " installiert. Öffne ein neues WSL-Terminal, um es zu verwenden."
+  ],
+  "b5de56eab5cea1d8": [
+    "In WSL (",
+    ["distro"],
+    ") unter ",
+    ["path"],
+    " installiert, das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `t3` auszuführen."
+  ],
   "003d296d65c98d09": "Die CLI von T3 Code als `t3` in jedem Terminal ausführen.",
   "497204e7b2dfae2d": [
     "Installiert unter ",

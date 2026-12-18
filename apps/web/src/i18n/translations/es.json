@@ -16258,6 +16258,25 @@
     ["path"],
     " se ejecuta primero en una terminal nueva. Quítalo para usar el de T3 Code."
   ],
+  "fa6555b0b7d0ae5c": [
+    "Ejecuta la CLI de T3 Code como `t3` desde cualquier terminal en WSL (",
+    ["distro"],
+    ")."
+  ],
+  "985671631c3dd1db": [
+    "Instalado en WSL (",
+    ["distro"],
+    ") en ",
+    ["path"],
+    ". Abre una terminal de WSL nueva para usarlo."
+  ],
+  "b5de56eab5cea1d8": [
+    "Instalado en WSL (",
+    ["distro"],
+    ") en ",
+    ["path"],
+    ", que aún no está en tu PATH. Añade su carpeta a tu PATH para ejecutar `t3`."
+  ],
   "003d296d65c98d09": "Ejecuta la CLI de T3 Code como `t3` desde cualquier terminal.",
   "497204e7b2dfae2d": ["Instalado en ", ["path"], ". Abre una terminal nueva para usarlo."],
   "08a21c563e58a6e1": [
