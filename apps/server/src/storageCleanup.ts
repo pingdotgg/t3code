@@ -2545,27 +2545,56 @@ const make = Effect.gen(function* () {
         } else if (stat.type === "File" && eligibleFile) {
           const modified = Option.getOrNull(stat.mtime);
           if (modified !== null && modified.getTime() < now - days * DAY_MS) {
-            const removeEligibleFile = Effect.gen(function* () {
-              const current = (yield* settingsService.getSettings).storageCleanup;
-              if (
-                (rotatedLogs ? current.logsAfterDays : current.browserArtifactsAfterDays) !== days
-              )
-                return "stop" as const;
-              // Re-check under the thread lock so a concurrent re-import cannot lose its live log.
-              if (rotatedLogs && !isRotatedLog) {
-                const currentDeletedLogs = yield* deletedThreadProviderLogs(root);
-                if (!currentDeletedLogs.has(relativePath)) return "skip" as const;
-              }
-              yield* fs.remove(target);
-              removed.files++;
-              removed.bytes += reclaimableFileBytes(stat);
-              return "removed" as const;
-            });
-            const outcome = yield* (ownerThreadIds ?? []).reduceRight(
-              (effect, threadId) => threadCommands.withLock(threadId, effect),
-              removeEligibleFile,
-            );
-            if (outcome === "stop") return;
+            let owners = ownerThreadIds ?? [];
+            while (true) {
+              const lockedOwners = owners;
+              const removeEligibleFile = Effect.gen(function* () {
+                const current = (yield* settingsService.getSettings).storageCleanup;
+                if (
+                  (rotatedLogs ? current.logsAfterDays : current.browserArtifactsAfterDays) !== days
+                )
+                  return "stop" as const;
+                // Re-check under sorted owner locks so a concurrent re-import or colliding thread keeps its live log.
+                if (rotatedLogs && !isRotatedLog) {
+                  const currentOwners = (yield* deletedThreadProviderLogs(root)).get(relativePath);
+                  if (currentOwners === undefined) return "skip" as const;
+                  if (
+                    currentOwners.length !== lockedOwners.length ||
+                    currentOwners.some((id, index) => id !== lockedOwners[index])
+                  ) {
+                    owners = currentOwners;
+                    return "retry" as const;
+                  }
+                }
+                const currentStat = yield* fs
+                  .lstat(target)
+                  .pipe(
+                    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+                  );
+                if (currentStat === null || currentStat.type !== "File") return "skip" as const;
+                const currentRealPath = yield* fs
+                  .realPath(target)
+                  .pipe(
+                    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+                  );
+                if (currentRealPath !== target) return "skip" as const;
+                const currentModified = Option.getOrNull(currentStat.mtime);
+                if (currentModified === null || currentModified.getTime() >= now - days * DAY_MS) {
+                  return "skip" as const;
+                }
+                yield* fs.remove(target);
+                removed.files++;
+                removed.bytes += reclaimableFileBytes(currentStat);
+                return "removed" as const;
+              });
+              const outcome = yield* lockedOwners.reduceRight(
+                (effect, threadId) => threadCommands.withLock(threadId, effect),
+                removeEligibleFile,
+              );
+              if (outcome === "retry") continue;
+              if (outcome === "stop") return;
+              break;
+            }
           }
         }
       }
