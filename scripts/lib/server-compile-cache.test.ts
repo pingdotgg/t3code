@@ -242,6 +242,22 @@ it.each(["app"])(
       }
       NodeFS.rmSync(prepared, { recursive: true });
       expect(consume("third-user")).toContain("was not initialized");
+
+      NodeFS.writeFileSync(
+        NodePath.join(producer, `${archive}.asar/apps/server/dist/binCli-stale.mjs`),
+        "export const answer = 41;",
+      );
+      const stale = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import {generatePreparedServerCache} from ${JSON.stringify(helper)}; await generatePreparedServerCache(${JSON.stringify(producer)});`,
+        ],
+        { encoding: "utf8" },
+      );
+      expect(stale.status).not.toBe(0);
+      expect(stale.stderr).toContain("Ambiguous bundled CLI entry");
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }
