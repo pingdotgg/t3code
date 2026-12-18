@@ -926,7 +926,7 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
   };
 }
 
-/** Bare URLs md4c would leave as text, wrapped as `<url>` like apps/mobile does. */
+/** Every bare URL written as `<url>`, so md4c links it where web does, like apps/mobile. */
 export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 
 /** The document with its inline HTML `<img>` tags as Markdown images. */
