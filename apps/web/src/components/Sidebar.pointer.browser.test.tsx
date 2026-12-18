@@ -10,6 +10,7 @@ function pointer(type: string, values: PointerEventInit = {}) {
     bubbles: true,
     cancelable: true,
     pointerId: 1,
+    pointerType: "mouse",
     clientX: 10,
     clientY: 10,
     buttons: 1,

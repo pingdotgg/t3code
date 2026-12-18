@@ -1,0 +1,49 @@
+interface Pointer {
+  readonly pointerId: number;
+  readonly pointerType: string;
+}
+
+interface Move extends Pointer {
+  readonly buttons: number;
+  readonly currentTarget?: EventTarget | null;
+}
+
+/**
+ * Whether a move belongs to the press. WSLg's X11 reports a mouse press and release as `mouse` but
+ * every move between them as a `pen` with another id, so a pressed pen move counts toward a mouse
+ * press. An element holding the press's capture also captures the pen until the press ends.
+ */
+export function isPressMove(press: Pointer, move: Move): boolean {
+  if (move.pointerId === press.pointerId) return true;
+  if (press.pointerType !== "mouse" || move.pointerType !== "pen" || (move.buttons & 1) === 0) {
+    return false;
+  }
+  const target = move.currentTarget;
+  if (
+    target instanceof Element &&
+    target.hasPointerCapture(press.pointerId) &&
+    !target.hasPointerCapture(move.pointerId)
+  ) {
+    captureUntilRelease(target, press.pointerId, move.pointerId);
+  }
+  return true;
+}
+
+function captureUntilRelease(target: Element, pressId: number, moveId: number) {
+  try {
+    target.setPointerCapture(moveId);
+  } catch {
+    return;
+  }
+  const doc = target.ownerDocument;
+  const release = (event: PointerEvent) => {
+    if (event.pointerId !== pressId) return;
+    doc.removeEventListener("pointerup", release, { capture: true });
+    doc.removeEventListener("pointercancel", release, { capture: true });
+    try {
+      target.releasePointerCapture(moveId);
+    } catch {}
+  };
+  doc.addEventListener("pointerup", release, { capture: true });
+  doc.addEventListener("pointercancel", release, { capture: true });
+}
