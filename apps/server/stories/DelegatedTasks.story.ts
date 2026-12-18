@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -37,27 +38,83 @@ describe("Spec: Delegated Completion Delivery", () => {
     );
   });
 
-  it.effect(
-    "wakes an idle parent when an async delegated child finishes and marks delivery delivered",
-    () => {
+  it.effect.each([
+    { interveningRun: false, clock: "preserves" },
+    { interveningRun: true, clock: "resets" },
+  ])(
+    "[#53893] wakes an idle parent when a delegated child finishes and $clock the clock",
+    ({ interveningRun }) => {
       const parent = Thread.ref("wake-parent");
       const child = Thread.ref("wake-child");
+      const sibling = Thread.ref("wake-sibling");
+      let originalStart: DateTime.Utc | null = null;
       return story(
         Story.runningTurn(parent, "delegate a review"),
+        Story.shell(parent, (shell) => {
+          assert.ok(shell.activityRunStartedAt);
+          originalStart = shell.activityRunStartedAt;
+        }),
         Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
         Story.turnStarts(child, /review diff/),
+        ...(interveningRun
+          ? []
+          : [
+              Story.when(
+                Thread.delegate(parent, "review tests", { as: sibling, completionWake: "always" }),
+              ),
+              ...Story.turnStarts(sibling, /review tests/),
+            ]),
 
         // Parent finishes its own turn while the child is still running.
+        Story.advance("1 second"),
         Story.emit(Provider.turnCompleted(parent)),
+        ...(interveningRun
+          ? [
+              Story.advance("1 second"),
+              Story.when(Thread.send(parent, "unrelated follow-up")),
+              ...Story.turnStarts(parent, "unrelated follow-up"),
+              Story.emit(Provider.turnCompleted(parent)),
+            ]
+          : []),
 
         // Child produces its answer and completes -> continuation worker automatically wakes parent.
+        Story.advance("1 second"),
         Story.emit(Provider.assistantMessage(child, "FOUND_BUG_42")),
         Story.emit(Provider.turnCompleted(child)),
 
         Story.turnStarts(parent, /FOUND_BUG_42/),
+        Story.shell(parent, (shell) => {
+          assert.ok(shell.latestRunStartedAt && shell.activityRunStartedAt && originalStart);
+          assert.notEqual(
+            DateTime.formatIso(shell.latestRunStartedAt),
+            DateTime.formatIso(originalStart),
+          );
+          assert.equal(
+            DateTime.formatIso(shell.activityRunStartedAt),
+            DateTime.formatIso(interveningRun ? shell.latestRunStartedAt : originalStart),
+          );
+        }),
+        Story.advance("1 second"),
         Story.emit(Provider.turnCompleted(parent)),
+        ...(interveningRun
+          ? []
+          : [
+              Story.runs(parent, ["completed", "completed"]),
+              Story.advance("1 second"),
+              Story.emit(Provider.assistantMessage(sibling, "TESTS_REVIEWED")),
+              Story.emit(Provider.turnCompleted(sibling)),
+              ...Story.turnStarts(parent, /TESTS_REVIEWED/),
+              Story.shell(parent, (shell) => {
+                assert.ok(shell.activityRunStartedAt && originalStart);
+                assert.equal(
+                  DateTime.formatIso(shell.activityRunStartedAt),
+                  DateTime.formatIso(originalStart),
+                );
+              }),
+              Story.emit(Provider.turnCompleted(parent)),
+            ]),
 
-        Story.runs(parent, ["completed", "completed"]),
+        Story.runs(parent, ["completed", "completed", "completed"]),
         Story.projection(parent, (p) => {
           const task = p.subagents[0];
           assert.isDefined(task);
@@ -67,6 +124,44 @@ describe("Spec: Delegated Completion Delivery", () => {
       );
     },
   );
+
+  it.effect("[#53893] keeps the clock across overlapping updates from an active child", () => {
+    const parent = Thread.ref("update-parent");
+    const child = Thread.ref("update-child");
+    const update = (text: string) =>
+      Thread.queue(parent, text, {
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: child,
+      });
+    let originalStart: DateTime.Utc | null = null;
+    return story(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.shell(parent, (shell) => {
+        originalStart = shell.activityRunStartedAt ?? null;
+      }),
+      Story.when(Thread.delegate(parent, "review diff", { as: child })),
+      Story.turnStarts(child, /review diff/),
+      Story.advance("1 second"),
+      Story.when(update("first update")),
+      Story.advance("1 second"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(parent, /first update/),
+      Story.advance("1 second"),
+      Story.when(update("second update")),
+      Story.advance("1 second"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(parent, /second update/),
+      Story.shell(parent, (shell) => {
+        assert.ok(shell.activityRunStartedAt && originalStart);
+        assert.equal(
+          DateTime.formatIso(shell.activityRunStartedAt),
+          DateTime.formatIso(originalStart),
+        );
+      }),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
 
   it.effect(
     "batches sibling completions into one queued wake, rewrites on partial ack, and cancels once all are acked",

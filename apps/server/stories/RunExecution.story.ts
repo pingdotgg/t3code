@@ -186,10 +186,16 @@ describe("Spec: Run Execution", () => {
           ]),
         ),
         Story.emit(Provider.turnCompleted(t1)),
+        Story.advance("1 second"),
         Story.emit(Provider.streamEnded(t1)),
         ...(awaited
           ? [
               Story.turnStarts(t1, new RegExp(taskId)),
+              // The continuation of a completed turn starts a fresh activity clock.
+              Story.projection(t1, ({ runs: [source, continuation] }) => {
+                assert.equal(continuation?.restartContinuationOfRunId, source?.id);
+                assert.isUndefined(continuation?.workStartedAt);
+              }),
               Story.emit(Provider.turnCompleted(t1)),
               Story.runs(t1, ["completed", "completed"]),
             ]

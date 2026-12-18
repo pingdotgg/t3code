@@ -209,15 +209,27 @@ export const Thread = {
     }),
   }),
 
-  queue: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({
-    _tag: "CommandBuilder",
-    label: `queue ${quote(text)}`,
-    threadId,
-    build: (ctx, tid) =>
+  queue: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => {
+    const base = { _tag: "CommandBuilder", label: `queue ${quote(text)}`, threadId } as const;
+    const build = (ctx: CommandContext, tid: ThreadId, sender = options.senderThreadId) =>
       Effect.succeed(
-        dispatchMessage(ctx, tid, "queue", text, { type: "queue_after_active" }, options),
-      ),
-  }),
+        dispatchMessage(
+          ctx,
+          tid,
+          "queue",
+          text,
+          { type: "queue_after_active" },
+          {
+            ...options,
+            ...(sender === undefined ? {} : { senderThreadId: sender }),
+          },
+        ),
+      );
+    // A sender given as a story alias resolves like `peerId`, e.g. a delegated child.
+    return options.senderThreadId === undefined
+      ? { ...base, build: (ctx, tid) => build(ctx, tid) }
+      : { ...base, peerId: options.senderThreadId, build };
+  },
 
   steer: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({
     _tag: "CommandBuilder",
