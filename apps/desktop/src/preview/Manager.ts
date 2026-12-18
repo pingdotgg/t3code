@@ -2218,6 +2218,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     wc: Electron.WebContents,
   ) {
     const webContentsId = wc.id;
+    // Electron's <webview> forwards every guest console message through this process to the
+    // app page, which never reads them; a page logging in a loop exhausts this process's memory.
+    yield* attempt({ operation: "prepareWebview.dropConsoleForwarding", webContentsId }, () =>
+      wc.removeAllListeners("console-message"),
+    ).pipe(Effect.ignore);
     // A guest can start playing before registration associates it with a visible tab.
     yield* attempt({ operation: "prepareWebview.muteAudio", webContentsId }, () =>
       wc.setAudioMuted(true),
