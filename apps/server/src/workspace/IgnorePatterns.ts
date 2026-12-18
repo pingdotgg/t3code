@@ -23,13 +23,10 @@ interface Pattern {
 
 export type IgnoreDecision = "ignored" | "included";
 
-const utf8 = new TextEncoder();
-
 // Git wildcards consume UTF-8 bytes, including inside character classes.
-const globBytes = (value: string) =>
-  Array.from(utf8.encode(value), (byte) => String.fromCharCode(byte));
+const globBytes = (value: string) => Buffer.from(value).toString("latin1");
 
-function parseClass(chars: ReadonlyArray<string>, start: number) {
+function parseClass(chars: string, start: number) {
   let index = start + 1;
   const negated = chars[index] === "!" || chars[index] === "^";
   if (negated) index += 1;
@@ -136,7 +133,7 @@ function parseLine(rawLine: string): Pattern | undefined {
  * States are token positions. A `folders` token that has consumed part of a segment is `~position`
  * instead: it may only finish after the next `/`, so an inner globstar never matches `xbar` as `bar`.
  */
-function matches(tokens: ReadonlyArray<Token>, path: ReadonlyArray<string>): boolean {
+function matches(tokens: ReadonlyArray<Token>, path: string): boolean {
   let states = new Set<number>();
   const add = (set: Set<number>, position: number) => {
     // Wildcards also match nothing, so reaching one reaches the token after it.
@@ -195,7 +192,7 @@ export function parseIgnoreFile(contents: string): IgnoreFile {
   const patterns = contents.split("\n").flatMap((line) => parseLine(line) ?? []);
   return {
     decide: (relativePath, isFolder) => {
-      let path: ReadonlyArray<string> | undefined;
+      let path: string | undefined;
       for (let index = patterns.length - 1; index >= 0; index -= 1) {
         const pattern = patterns[index]!;
         if (pattern.folderOnly && !isFolder) continue;
