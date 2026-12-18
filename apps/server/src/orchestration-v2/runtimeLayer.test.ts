@@ -3751,6 +3751,167 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect.each(["settled", "snoozed", "runtime-request", "secret-request"] as const)(
+    "drops a stale restart continuation as a metadata no-op when %s",
+    (blocker) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make(`runtime-layer-restart-blocked-${blocker}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`restart-blocked-${blocker}-create`),
+          threadId,
+          projectId: ProjectId.make("restart-project"),
+          title: "Restart blocked",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: "/tmp/runtime-layer-restart-blocked",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`restart-blocked-${blocker}-user-message`),
+          threadId,
+          messageId: MessageId.make(`restart-blocked-${blocker}-user-message`),
+          text: "Original work",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const original = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        yield* eventSink.commitCommand({
+          commandId: CommandId.make(`restart-blocked-${blocker}-reconcile`),
+          threadId,
+          commandType: "provider-runtime.reconcile",
+          acceptedAt: now,
+          events: [
+            {
+              id: EventId.make(`restart-blocked-${blocker}-run`),
+              type: "run.updated",
+              threadId,
+              runId: original.id,
+              occurredAt: now,
+              payload: { ...original, status: "cancelled", completedAt: now },
+            },
+          ],
+          effects: [],
+        });
+
+        if (blocker === "settled") {
+          yield* orchestrator.dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make(`restart-blocked-${blocker}-apply`),
+            threadId,
+          });
+        } else if (blocker === "snoozed") {
+          yield* orchestrator.dispatch({
+            type: "thread.snooze",
+            commandId: CommandId.make(`restart-blocked-${blocker}-apply`),
+            threadId,
+            snoozedUntil: "2099-07-25T09:00:00.000Z",
+          });
+        } else if (blocker === "runtime-request") {
+          const requestId = RuntimeRequestId.make(`restart-blocked-${blocker}-request`);
+          const nodeId = NodeId.make(`restart-blocked-${blocker}-node`);
+          yield* eventSink.write({
+            commandId: CommandId.make(`restart-blocked-${blocker}-apply`),
+            events: [
+              {
+                id: EventId.make(`restart-blocked-${blocker}-node-event`),
+                type: "node.updated",
+                threadId,
+                nodeId,
+                occurredAt: now,
+                payload: {
+                  id: nodeId,
+                  threadId,
+                  runId: original.id,
+                  parentNodeId: null,
+                  rootNodeId: nodeId,
+                  kind: "user_input_request",
+                  status: "waiting",
+                  countsForRun: false,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  runtimeRequestId: requestId,
+                  checkpointScopeId: null,
+                  startedAt: now,
+                  completedAt: null,
+                },
+              },
+              {
+                id: EventId.make(`restart-blocked-${blocker}-request-event`),
+                type: "runtime-request.updated",
+                threadId,
+                nodeId,
+                occurredAt: now,
+                payload: {
+                  id: requestId,
+                  nodeId,
+                  providerTurnId: null,
+                  nativeRequestRef: null,
+                  kind: "user_input",
+                  status: "pending",
+                  responseCapability: {
+                    type: "live",
+                    providerSessionId: ProviderSessionId.make(`restart-blocked-${blocker}-session`),
+                  },
+                  createdAt: now,
+                  resolvedAt: null,
+                },
+              },
+            ],
+          });
+        } else {
+          yield* orchestrator.dispatch({
+            type: "secret_request.record",
+            commandId: CommandId.make(`restart-blocked-${blocker}-apply`),
+            threadId,
+            runId: original.id,
+            nodeId: original.rootNodeId!,
+            turnItemId: TurnItemId.make(`restart-blocked-${blocker}-secret`),
+            label: "API key",
+            reason: "Needed to continue.",
+            secretStatus: "pending",
+          });
+        }
+
+        const result = yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "server",
+          commandId: CommandId.make(`restart-blocked-${blocker}-continuation`),
+          threadId,
+          messageId: MessageId.make(`restart-blocked-${blocker}-continuation`),
+          text: "Continue where you left off.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          restartContinuationOfRunId: original.id,
+        });
+        assert.isFalse(result.storedEvents.some(({ event }) => event.type === "run.created"));
+        assert.isTrue(
+          result.storedEvents.some(({ event }) => event.type === "thread.metadata-updated"),
+        );
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(projection.runs, 1);
+        if (blocker === "settled") {
+          assert.equal(projection.thread.settledOverride, "settled");
+        }
+        if (blocker === "snoozed") {
+          assert.isNotNull(projection.thread.snoozedUntil);
+        }
+      }),
+  );
+
   it.effect("settles a thread its own agent settled once the turn completes", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
