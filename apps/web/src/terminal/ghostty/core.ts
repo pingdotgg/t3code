@@ -1192,11 +1192,12 @@ export class GhosttyTerminalCore {
     if (this.scrollbar) {
       this.runtime.free(this.scrollbar, this.runtime.layout("GhosttyTerminalScrollbar").size);
     }
-    if (this.scrollRequest)
+    if (this.scrollRequest) {
       this.runtime.free(
         this.scrollRequest,
         this.runtime.layout("GhosttyTerminalScrollViewport").size,
       );
+    }
     if (this.scratch) this.runtime.free(this.scratch, 16);
     if (this.codepointBuffer) this.runtime.free(this.codepointBuffer, CODEPOINT_BUFFER_BYTES);
     if (this.graphemes) this.runtime.free(this.graphemes, this.graphemeCapacity);
