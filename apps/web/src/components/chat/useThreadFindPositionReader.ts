@@ -99,7 +99,8 @@ export function useThreadFindPositionReader({
         contentInsetEndAdjustment,
       );
     };
-    return attachThreadFindTimeline({ threadKey, readPosition: read, navigate });
+    const view = timelineViewportElement?.ownerDocument.defaultView ?? undefined;
+    return attachThreadFindTimeline({ threadKey, view, readPosition: read, navigate });
   }, [
     contentInsetEndAdjustment,
     m,

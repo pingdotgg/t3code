@@ -57,9 +57,11 @@ describe("floatingBotSpring", () => {
       reducedMotion: false,
     });
     expect(pill.topClip).toBe(FLOATING_BOT_SHEET_HEIGHT - 164);
+    expect(pill.timelineTopClip).toBe(pill.topClip);
     expect(pill.cornerRadius).toBe(26);
     expect(pill.pillHeaderOpacity).toBe(1);
     expect(pill.sheetHeaderOpacity).toBe(0);
+    expect(pill.chevronRotationDeg).toBe(0);
     expect(pill.nativeFrame).toEqual({
       x: FLOATING_BOT_CARD_INSET_X,
       y: FLOATING_BOT_PANEL_HEIGHT - FLOATING_BOT_CARD_BOTTOM_INSET - 164,
@@ -78,9 +80,11 @@ describe("floatingBotSpring", () => {
       reducedMotion: false,
     });
     expect(sheet.topClip).toBe(0);
+    expect(sheet.timelineTopClip).toBe(0);
     expect(sheet.cornerRadius).toBe(20);
     expect(sheet.pillHeaderOpacity).toBe(0);
     expect(sheet.sheetHeaderOpacity).toBe(1);
+    expect(sheet.chevronRotationDeg).toBe(180);
     expect(sheet.nativeFrame).toEqual({
       x: FLOATING_BOT_CARD_INSET_X,
       y: FLOATING_BOT_PANEL_HEIGHT - FLOATING_BOT_CARD_BOTTOM_INSET - FLOATING_BOT_SHEET_HEIGHT,
@@ -90,6 +94,21 @@ describe("floatingBotSpring", () => {
       opacity: 1,
       isDark: false,
     });
+  });
+
+  it("keeps header content visible and clips the timeline flush with topClip across the entire morph", () => {
+    for (let step = 0; step <= 20; step++) {
+      const morph = step / 20;
+      const visuals = computeFloatingBotVisuals({
+        open: 1,
+        morph,
+        pillHeight: 168,
+        isDark: false,
+        reducedMotion: false,
+      });
+      expect(Math.max(visuals.pillHeaderOpacity, visuals.sheetHeaderOpacity)).toBeGreaterThan(0.2);
+      expect(visuals.timelineTopClip).toBe(visuals.topClip);
+    }
   });
 
   it("converts resolved bot.toggle keybindings to Electron globalShortcut accelerators", () => {

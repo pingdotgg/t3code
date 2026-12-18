@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { use } from "react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -17,7 +18,7 @@ import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { configuredHostedAppUrl } from "../../hostedPairing";
 import { useThreadRefs } from "../../state/entities";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
-import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { SideThreadPanelContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openLinkedThreadRead } from "../../lib/sideChatPane";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -54,7 +55,8 @@ export function MarkdownThreadLink(props: {
   const messages = useMessages();
   const navigate = useNavigate();
   const trigger = useSideThreadTrigger();
-  const panelRef = props.threadRef ?? null;
+  const hasSideThreadPanel = use(SideThreadPanelContext);
+  const panelRef = hasSideThreadPanel ? (props.threadRef ?? null) : null;
   const candidates = threadLinkCandidates(props.link, props.environmentId);
   const writtenRef = candidates[0]!;
   const written = useThreadLinkShellSummary(writtenRef);

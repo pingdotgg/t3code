@@ -2970,11 +2970,12 @@ html[data-floating-bot-window="true"] body {
       border-color: rgb(255 255 255 / 18%);
     }
 
-    /* Native NSGlassEffectView / NSVisualEffectView already renders optical desktop blur & shadow. */
+    /* Native NSGlassEffectView / NSVisualEffectView already renders optical desktop blur & rim. */
     &[data-native-glass="liquid"],
     &[data-native-glass="vibrancy"] {
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
+      border-color: transparent;
       background:
         linear-gradient(
           155deg,
@@ -2983,9 +2984,7 @@ html[data-floating-bot-window="true"] body {
           rgb(255 255 255 / 4%) 100%
         ),
         color-mix(in srgb, var(--background) 24%, transparent);
-      box-shadow:
-        inset 0 1px 0.5px 0 var(--floating-bot-rim-top),
-        inset 0 -1px 0.5px 0 var(--floating-bot-rim-bottom);
+      box-shadow: none;
 
       @variant dark {
         background:
@@ -3003,11 +3002,42 @@ html[data-floating-bot-window="true"] body {
       background: var(--background);
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
+
+      @variant dark {
+        background: var(--card);
+      }
+
+      &[data-native-glass="liquid"],
+      &[data-native-glass="vibrancy"] {
+        background: var(--background);
+        border-color: var(--border);
+
+        @variant dark {
+          background: var(--card);
+          border-color: var(--border);
+        }
+      }
     }
 
     @media (prefers-contrast: more) {
       background: var(--background);
       border-color: var(--contrast-foreground);
+
+      @variant dark {
+        background: var(--card);
+        border-color: var(--contrast-foreground);
+      }
+
+      &[data-native-glass="liquid"],
+      &[data-native-glass="vibrancy"] {
+        background: var(--background);
+        border-color: var(--contrast-foreground);
+
+        @variant dark {
+          background: var(--card);
+          border-color: var(--contrast-foreground);
+        }
+      }
     }
   }
 
@@ -3017,8 +3047,16 @@ html[data-floating-bot-window="true"] body {
     background-color: transparent !important;
   }
 
+  /* Clip the conversation, banner, and find-bar lanes flush with the moving header's bottom edge so text never bleeds behind it. */
+  [data-floating-bot-chat-root] [data-workspace-area="conversation"],
+  [data-floating-bot-chat-root] .chat-banner-lane,
+  [data-floating-bot-chat-root] [data-thread-find-bar] {
+    clip-path: inset(var(--floating-bot-timeline-top-clip, 0px) 0px 0px 0px);
+    opacity: var(--floating-bot-timeline-opacity, 0);
+    pointer-events: var(--floating-bot-timeline-pointer-events, none);
+  }
+
   [data-floating-bot-chat-root] .messages-timeline-scroll {
-    opacity: var(--floating-bot-timeline-opacity, 1);
     padding-inline-start: 0.75rem !important;
     padding-inline-end: 0.75rem !important;
   }
@@ -3026,6 +3064,11 @@ html[data-floating-bot-window="true"] body {
   [data-floating-bot-chat-root] .chat-composer-lane {
     padding-inline-start: 0.75rem !important;
     padding-inline-end: 0.75rem !important;
+  }
+
+  /* Cap Pill editor growth before it collides with the 44px Pill header; scroll internally instead. */
+  [data-slot="floating-bot-card"][data-expanded="false"] .composer-tiptap {
+    max-height: 7rem !important;
   }
 
   [data-floating-bot-chat-root] [data-slot="composer-shell"] {

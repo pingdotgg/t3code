@@ -9,9 +9,10 @@ export const FLOATING_BOT_CARD_WIDTH = 456;
 export const FLOATING_BOT_CARD_INSET_X = 20;
 export const FLOATING_BOT_CARD_BOTTOM_INSET = 24;
 export const FLOATING_BOT_SHEET_HEIGHT = 580;
-const FLOATING_BOT_MIN_PILL_HEIGHT = 152;
-const FLOATING_BOT_MAX_PILL_HEIGHT = 248;
-export const FLOATING_BOT_DEFAULT_PILL_HEIGHT = 164;
+const FLOATING_BOT_HEADER_HEIGHT = 44;
+const FLOATING_BOT_MIN_PILL_HEIGHT = 156;
+const FLOATING_BOT_MAX_PILL_HEIGHT = 256;
+export const FLOATING_BOT_DEFAULT_PILL_HEIGHT = 168;
 
 export interface SpringState {
   x: number;
@@ -72,15 +73,20 @@ export interface FloatingBotVisuals {
   readonly cornerRadius: number;
   readonly pillHeaderOpacity: number;
   readonly sheetHeaderOpacity: number;
+  readonly chevronRotationDeg: number;
   readonly timelineOpacity: number;
+  readonly timelineTopClip: number;
   readonly nativeFrame: FloatingBotGlassFrame;
 }
 
-export function clampFloatingBotPillHeight(composerHeight: number): number {
+export function clampFloatingBotPillHeight(composerOverlayHeight: number): number {
   return Math.round(
     Math.min(
       FLOATING_BOT_MAX_PILL_HEIGHT,
-      Math.max(FLOATING_BOT_MIN_PILL_HEIGHT, composerHeight + 52),
+      Math.max(
+        FLOATING_BOT_MIN_PILL_HEIGHT,
+        composerOverlayHeight + FLOATING_BOT_HEADER_HEIGHT + 6,
+      ),
     ),
   );
 }
@@ -124,9 +130,11 @@ export function computeFloatingBotVisuals(input: {
     scale,
     opacity,
     cornerRadius,
-    pillHeaderOpacity: Math.max(0, Math.min(1, 1 - clampedMorph * 2.4)),
-    sheetHeaderOpacity: Math.max(0, Math.min(1, (clampedMorph - 0.18) * 1.45)),
-    timelineOpacity: Math.max(0, Math.min(1, (clampedMorph - 0.08) * 1.35)),
+    pillHeaderOpacity: Math.max(0, Math.min(1, 1 - clampedMorph * 2.1)),
+    sheetHeaderOpacity: Math.max(0, Math.min(1, (clampedMorph - 0.22) * 1.9)),
+    chevronRotationDeg: clampedMorph * 180,
+    timelineOpacity: Math.max(0, Math.min(1, (clampedMorph - 0.08) * 1.45)),
+    timelineTopClip: topClip,
     nativeFrame: {
       x: nativeX,
       y: nativeY,

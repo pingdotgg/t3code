@@ -15,6 +15,7 @@ import { msg } from "gt-i18n";
 import {
   type DatabaseMigrationProgress,
   type DesktopSnapShotEvent,
+  type FloatingBotGlassFrame,
   type FloatingBotNativeGlassKind,
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
@@ -35,8 +36,8 @@ import {
   FLOATING_BOT_BLUR_CHANNEL,
   FLOATING_BOT_TOGGLE_CHANNEL,
   MENU_ACTION_CHANNEL,
-  MOVE_FLOATING_BOT_BY_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
+  SET_FLOATING_BOT_DRAG_CHANNEL,
   SET_FLOATING_BOT_FRAME_CHANNEL,
   SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -65,13 +66,15 @@ import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 import {
   attachFloatingBotNativeGlass,
-  clampFloatingBotPosition,
+  computeFloatingBotDraggedPosition,
   computeFloatingBotPanelBounds,
   DEFAULT_FLOATING_BOT_ACCELERATOR,
   FLOATING_BOT_PANEL_HEIGHT,
+  isPointInsideFloatingBotFrame,
   parseFloatingBotGlassFrame,
   type FloatingBotNativeGlass,
   type FloatingBotPoint,
+  type FloatingBotRect,
 } from "./FloatingBotGlass.ts";
 
 const WINDOWS_TITLEBAR_HEIGHT = 40;
@@ -464,6 +467,104 @@ export const make = Effect.gen(function* () {
   let floatingBotGlass: FloatingBotNativeGlass | null = null;
   let floatingBotGlassReady: Promise<FloatingBotNativeGlass> | null = null;
   const floatingBotOffsetByDisplay = new Map<number, FloatingBotPoint>();
+  let lastFloatingBotFrame: FloatingBotGlassFrame | null = null;
+  let floatingBotIgnoreMouse = false;
+  let floatingBotVisibilityGeneration = 0;
+  let floatingBotDragFiber: Fiber.Fiber<void, never> | null = null;
+  let floatingBotHoverWatchFiber: Fiber.Fiber<void, never> | null = null;
+  let floatingBotDragAnchor: {
+    readonly startCursor: FloatingBotPoint;
+    readonly startBounds: FloatingBotRect;
+    lastX: number;
+    lastY: number;
+  } | null = null;
+  const stopFloatingBotDrag = () => {
+    if (floatingBotDragFiber !== null) {
+      const fiber = floatingBotDragFiber;
+      floatingBotDragFiber = null;
+      runFork(Fiber.interrupt(fiber));
+    }
+    floatingBotDragAnchor = null;
+  };
+  const stopFloatingBotHoverWatch = () => {
+    if (floatingBotHoverWatchFiber !== null) {
+      const fiber = floatingBotHoverWatchFiber;
+      floatingBotHoverWatchFiber = null;
+      runFork(Fiber.interrupt(fiber));
+    }
+  };
+  const startFloatingBotHoverWatch = () => {
+    if (floatingBotHoverWatchFiber !== null) return;
+    // Un-ignore directly in the main process when the cursor approaches the card or leaves the
+    // panel bounds, avoiding a 2-hop async IPC click-drop race on transparent areas.
+    let selfFiber: Fiber.Fiber<void, never> | null = null;
+    const fiber = runFork(
+      Effect.sync(() => {
+        const panel = floatingBotWindow;
+        if (!panel || panel.isDestroyed() || !floatingBotIgnoreMouse || !panel.isVisible()) {
+          return false;
+        }
+        const cursor = Electron.screen.getCursorScreenPoint();
+        const bounds = panel.getBounds();
+        const outsidePanel =
+          cursor.x < bounds.x ||
+          cursor.x > bounds.x + bounds.width ||
+          cursor.y < bounds.y ||
+          cursor.y > bounds.y + bounds.height;
+        const nearCard =
+          lastFloatingBotFrame !== null &&
+          isPointInsideFloatingBotFrame(cursor, bounds, lastFloatingBotFrame, 24);
+        if (outsidePanel || nearCard) {
+          floatingBotIgnoreMouse = false;
+          panel.setIgnoreMouseEvents(false);
+          return false;
+        }
+        return true;
+      }).pipe(
+        Effect.repeat({
+          while: (keepWatching) => keepWatching,
+          schedule: Schedule.spaced("16 millis"),
+        }),
+        Effect.asVoid,
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (selfFiber !== null && floatingBotHoverWatchFiber === selfFiber) {
+              floatingBotHoverWatchFiber = null;
+            }
+          }),
+        ),
+      ),
+    );
+    selfFiber = fiber;
+    if (floatingBotIgnoreMouse) floatingBotHoverWatchFiber = fiber;
+  };
+  const syncFloatingBotDragPosition = () => {
+    const panel = floatingBotWindow;
+    const anchor = floatingBotDragAnchor;
+    if (!panel || panel.isDestroyed() || anchor === null) return;
+    const cursor = Electron.screen.getCursorScreenPoint();
+    const display = Electron.screen.getDisplayNearestPoint(cursor);
+    const allWorkAreas = Electron.screen.getAllDisplays().map((item) => item.workArea);
+    const clamped = computeFloatingBotDraggedPosition(
+      anchor.startCursor,
+      cursor,
+      anchor.startBounds,
+      display.workArea,
+      allWorkAreas,
+      lastFloatingBotFrame?.y ?? 0,
+    );
+    if (clamped.x !== anchor.lastX || clamped.y !== anchor.lastY) {
+      anchor.lastX = clamped.x;
+      anchor.lastY = clamped.y;
+      panel.setPosition(clamped.x, clamped.y, false);
+    }
+    // Persist the actual post-WindowServer bounds so OS menu-bar clamping never leaves stale negative offsets.
+    const actualBounds = panel.getBounds();
+    floatingBotOffsetByDisplay.set(display.id, {
+      x: actualBounds.x - display.workArea.x,
+      y: actualBounds.y - display.workArea.y,
+    });
+  };
   let registeredFloatingBotAccelerator: string | null = null;
   let floatingBotShortcutConfigured = false;
   let pendingFloatingBotToggle = false;
@@ -569,8 +670,9 @@ export const make = Effect.gen(function* () {
       popout.webContents.setZoomLevel(webContents.getZoomLevel());
       if (environment.platform === "darwin") syncMacosWindowButtons(popout);
     }
+    // Chromium propagates host zoom across same-origin popups; keep the fixed HUD panel at 100%.
     if (floatingBotWindow && !floatingBotWindow.isDestroyed()) {
-      floatingBotWindow.webContents.setZoomLevel(webContents.getZoomLevel());
+      floatingBotWindow.webContents.setZoomLevel(0);
     }
     // App zoom propagates to guests; restore each preview's own zoom.
     yield* previewManager.reapplyZoom();
@@ -1035,6 +1137,10 @@ export const make = Effect.gen(function* () {
     });
     window.webContents.on("did-create-window", (popout, { frameName }) => {
       if (frameName.startsWith("t3-floating-bot:")) {
+        stopFloatingBotDrag();
+        stopFloatingBotHoverWatch();
+        floatingBotIgnoreMouse = false;
+        lastFloatingBotFrame = null;
         if (floatingBotWindow && !floatingBotWindow.isDestroyed() && floatingBotWindow !== popout) {
           floatingBotWindow.destroy();
         }
@@ -1042,7 +1148,12 @@ export const make = Effect.gen(function* () {
         floatingBotGlass?.dispose();
         floatingBotGlass = null;
         holdBackgroundThrottlingOff(window.webContents, "floating-bot", true);
-        popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
+        // Fixed HUD panel stays at 100% zoom so CSS geometry matches DIP native glass & hit-testing.
+        popout.webContents.setZoomLevel(0);
+        void popout.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
+        popout.webContents.on("zoom-changed", () => {
+          if (!popout.isDestroyed()) popout.webContents.setZoomLevel(0);
+        });
         if (environment.platform === "darwin") {
           popout.setVisibleOnAllWorkspaces(true, {
             visibleOnFullScreen: true,
@@ -1062,6 +1173,10 @@ export const make = Effect.gen(function* () {
         );
         floatingBotGlassReady = glassPromise;
         popout.on("blur", () => {
+          if (floatingBotDragFiber !== null) {
+            if (floatingBotGlass?.isPrimaryMouseButtonDown() === true) return;
+            stopFloatingBotDrag();
+          }
           if (!window.isDestroyed()) {
             window.webContents.send(FLOATING_BOT_BLUR_CHANNEL);
           }
@@ -1076,6 +1191,10 @@ export const make = Effect.gen(function* () {
         });
         popout.once("closed", () => {
           if (floatingBotWindow === popout) {
+            stopFloatingBotDrag();
+            stopFloatingBotHoverWatch();
+            floatingBotIgnoreMouse = false;
+            lastFloatingBotFrame = null;
             floatingBotWindow = null;
             floatingBotGlass?.dispose();
             floatingBotGlass = null;
@@ -1138,53 +1257,131 @@ export const make = Effect.gen(function* () {
     };
     const onFloatingBotFrame = (event: Electron.IpcMainEvent, raw: unknown) => {
       if (event.sender.id !== window.webContents.id) return;
-      if (!floatingBotWindow || floatingBotWindow.isDestroyed() || !floatingBotGlass) return;
+      if (!floatingBotWindow || floatingBotWindow.isDestroyed()) return;
       const frame = parseFloatingBotGlassFrame(raw);
       if (frame === null) return;
-      const contentHeight = floatingBotWindow.getContentSize()[1] ?? FLOATING_BOT_PANEL_HEIGHT;
-      floatingBotGlass.updateFrame(frame, contentHeight);
+      lastFloatingBotFrame = frame;
+      if (floatingBotGlass) {
+        const contentHeight = floatingBotWindow.getContentSize()[1] ?? FLOATING_BOT_PANEL_HEIGHT;
+        floatingBotGlass.updateFrame(frame, contentHeight);
+      }
+      if (floatingBotDragFiber === null && frame.opacity > 0.05) {
+        const bounds = floatingBotWindow.getBounds();
+        const visibleCardRect = {
+          x: Math.round(bounds.x + frame.x),
+          y: Math.round(bounds.y + frame.y),
+          width: Math.max(1, Math.round(frame.width)),
+          height: Math.max(1, Math.round(frame.height)),
+        };
+        const display = Electron.screen.getDisplayMatching(visibleCardRect);
+        if (bounds.y + frame.y < display.workArea.y) {
+          const nudgedY = Math.round(display.workArea.y - frame.y);
+          floatingBotWindow.setPosition(bounds.x, nudgedY, false);
+          const actual = floatingBotWindow.getBounds();
+          floatingBotOffsetByDisplay.set(display.id, {
+            x: actual.x - display.workArea.x,
+            y: actual.y - display.workArea.y,
+          });
+        }
+      }
+      if (floatingBotIgnoreMouse && floatingBotDragFiber === null) {
+        const cursor = Electron.screen.getCursorScreenPoint();
+        if (isPointInsideFloatingBotFrame(cursor, floatingBotWindow.getBounds(), frame, 24)) {
+          floatingBotIgnoreMouse = false;
+          floatingBotWindow.setIgnoreMouseEvents(false);
+          stopFloatingBotHoverWatch();
+        }
+      }
     };
     const onFloatingBotIgnoreMouse = (event: Electron.IpcMainEvent, ignore: unknown) => {
       if (event.sender.id !== window.webContents.id || typeof ignore !== "boolean") return;
       if (!floatingBotWindow || floatingBotWindow.isDestroyed()) return;
-      if (ignore) floatingBotWindow.setIgnoreMouseEvents(true, { forward: true });
-      else floatingBotWindow.setIgnoreMouseEvents(false);
+      let nextIgnore = ignore;
+      if (nextIgnore && floatingBotDragFiber !== null) return;
+      if (nextIgnore && lastFloatingBotFrame !== null) {
+        const cursor = Electron.screen.getCursorScreenPoint();
+        if (
+          isPointInsideFloatingBotFrame(
+            cursor,
+            floatingBotWindow.getBounds(),
+            lastFloatingBotFrame,
+            24,
+          )
+        ) {
+          nextIgnore = false;
+        }
+      }
+      if (nextIgnore === floatingBotIgnoreMouse) return;
+      floatingBotIgnoreMouse = nextIgnore;
+      if (nextIgnore) {
+        floatingBotWindow.setIgnoreMouseEvents(true, { forward: true });
+        startFloatingBotHoverWatch();
+      } else {
+        stopFloatingBotHoverWatch();
+        floatingBotWindow.setIgnoreMouseEvents(false);
+      }
     };
-    const onFloatingBotMoveBy = (event: Electron.IpcMainEvent, raw: unknown) => {
-      if (event.sender.id !== window.webContents.id || typeof raw !== "object" || raw === null) {
+    const onFloatingBotDrag = (event: Electron.IpcMainEvent, active: unknown) => {
+      if (event.sender.id !== window.webContents.id || typeof active !== "boolean") return;
+      if (!active) {
+        syncFloatingBotDragPosition();
+        stopFloatingBotDrag();
         return;
       }
-      if (!floatingBotWindow || floatingBotWindow.isDestroyed()) return;
-      const { deltaX, deltaY } = raw as { deltaX?: unknown; deltaY?: unknown };
-      if (
-        typeof deltaX !== "number" ||
-        !Number.isFinite(deltaX) ||
-        typeof deltaY !== "number" ||
-        !Number.isFinite(deltaY)
-      ) {
-        return;
-      }
-      const current = floatingBotWindow.getBounds();
-      const targetCenter = {
-        x: Math.round(current.x + deltaX + current.width / 2),
-        y: Math.round(current.y + deltaY + current.height / 2),
+      const panel = floatingBotWindow;
+      if (!panel || panel.isDestroyed()) return;
+      stopFloatingBotDrag();
+      stopFloatingBotHoverWatch();
+      floatingBotIgnoreMouse = false;
+      panel.setIgnoreMouseEvents(false);
+      const startCursor = Electron.screen.getCursorScreenPoint();
+      const startBounds = panel.getBounds();
+      floatingBotDragAnchor = {
+        startCursor,
+        startBounds,
+        lastX: startBounds.x,
+        lastY: startBounds.y,
       };
-      const display = Electron.screen.getDisplayNearestPoint(targetCenter);
-      const clamped = clampFloatingBotPosition(
-        { x: current.x + deltaX, y: current.y + deltaY },
-        { width: current.width, height: current.height },
-        display.workArea,
+      // Main-process 120Hz absolute OS cursor tracking eliminates Chromium event.screenX drag lag.
+      let selfFiber: Fiber.Fiber<void, never> | null = null;
+      const fiber = runFork(
+        Effect.sync(() => {
+          if (
+            !floatingBotWindow ||
+            floatingBotWindow.isDestroyed() ||
+            floatingBotDragAnchor === null
+          ) {
+            return false;
+          }
+          if (floatingBotGlass?.isPrimaryMouseButtonDown() === false) {
+            syncFloatingBotDragPosition();
+            floatingBotDragAnchor = null;
+            return false;
+          }
+          syncFloatingBotDragPosition();
+          return true;
+        }).pipe(
+          Effect.repeat({
+            while: (keepDragging) => keepDragging,
+            schedule: Schedule.spaced("8 millis"),
+          }),
+          Effect.asVoid,
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (selfFiber !== null && floatingBotDragFiber === selfFiber) {
+                floatingBotDragFiber = null;
+              }
+            }),
+          ),
+        ),
       );
-      floatingBotWindow.setPosition(clamped.x, clamped.y, false);
-      floatingBotOffsetByDisplay.set(display.id, {
-        x: clamped.x - display.workArea.x,
-        y: clamped.y - display.workArea.y,
-      });
+      selfFiber = fiber;
+      if (floatingBotDragAnchor !== null) floatingBotDragFiber = fiber;
     };
     const ipcMain = readElectronIpcMain();
     ipcMain?.on?.(SET_FLOATING_BOT_FRAME_CHANNEL, onFloatingBotFrame);
     ipcMain?.on?.(SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL, onFloatingBotIgnoreMouse);
-    ipcMain?.on?.(MOVE_FLOATING_BOT_BY_CHANNEL, onFloatingBotMoveBy);
+    ipcMain?.on?.(SET_FLOATING_BOT_DRAG_CHANNEL, onFloatingBotDrag);
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
     const altMenuTap =
@@ -1468,10 +1665,12 @@ export const make = Effect.gen(function* () {
     }
 
     window.on("closed", () => {
+      stopFloatingBotDrag();
+      stopFloatingBotHoverWatch();
       closeThreadPopouts();
       ipcMain?.removeListener?.(SET_FLOATING_BOT_FRAME_CHANNEL, onFloatingBotFrame);
       ipcMain?.removeListener?.(SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL, onFloatingBotIgnoreMouse);
-      ipcMain?.removeListener?.(MOVE_FLOATING_BOT_BY_CHANNEL, onFloatingBotMoveBy);
+      ipcMain?.removeListener?.(SET_FLOATING_BOT_DRAG_CHANNEL, onFloatingBotDrag);
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
@@ -1714,9 +1913,16 @@ export const make = Effect.gen(function* () {
     showFloatingBot: Effect.gen(function* () {
       const panel = floatingBotWindow;
       if (!panel || panel.isDestroyed()) return "none" as FloatingBotNativeGlassKind;
+      const generation = ++floatingBotVisibilityGeneration;
       const ready = floatingBotGlassReady;
       const glass = floatingBotGlass ?? (ready ? yield* Effect.promise(() => ready) : null);
-      if (panel.isDestroyed()) return "none" as FloatingBotNativeGlassKind;
+      if (
+        panel.isDestroyed() ||
+        floatingBotWindow !== panel ||
+        floatingBotVisibilityGeneration !== generation
+      ) {
+        return "none" as FloatingBotNativeGlassKind;
+      }
       yield* Effect.sync(() => {
         const display = Electron.screen.getDisplayNearestPoint(
           Electron.screen.getCursorScreenPoint(),
@@ -1734,6 +1940,8 @@ export const make = Effect.gen(function* () {
         ) {
           panel.setBounds(targetBounds, false);
         }
+        stopFloatingBotHoverWatch();
+        floatingBotIgnoreMouse = false;
         panel.setIgnoreMouseEvents(false);
         panel.show();
         panel.focus();
@@ -1741,6 +1949,10 @@ export const make = Effect.gen(function* () {
       return glass?.kind ?? "none";
     }).pipe(Effect.withSpan("desktop.window.showFloatingBot")),
     hideFloatingBot: Effect.sync(() => {
+      floatingBotVisibilityGeneration += 1;
+      stopFloatingBotDrag();
+      stopFloatingBotHoverWatch();
+      floatingBotIgnoreMouse = false;
       const panel = floatingBotWindow;
       if (!panel || panel.isDestroyed()) return;
       panel.hide();

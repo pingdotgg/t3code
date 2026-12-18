@@ -199,7 +199,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       if (!input.threadFindKey) return false;
       const query = selectedThreadFindQuery(doc, input.threadFindKey);
       if (!query) return false;
-      setThreadFindSelection(input.threadFindKey, query);
+      setThreadFindSelection(input.threadFindKey, query, doc.defaultView ?? undefined);
     }
     event.preventDefault();
     event.stopPropagation();

@@ -3336,7 +3336,7 @@ export default function ChatView(props: ChatViewProps) {
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
-      openThreadFind(activeThreadKey);
+      openThreadFind(activeThreadKey, view);
     }
   });
 
@@ -3359,7 +3359,7 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
     branchToolbarRef,
     closeThreadFind: () => {
-      if (activeThreadKey !== null) closeThreadFindIn(activeThreadKey);
+      if (activeThreadKey !== null) closeThreadFindIn(activeThreadKey, view);
       focusComposerStable();
     },
     commands: {
@@ -3384,7 +3384,7 @@ export default function ChatView(props: ChatViewProps) {
       "chat.find": () => {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
           return false;
-        openThreadFind(activeThreadKey);
+        openThreadFind(activeThreadKey, view);
       },
       "composer.cycleHost": ({ event }) => {
         if (!canChangeEnvironment) return false;
@@ -4469,7 +4469,8 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
                                 readPromptHistory={readPromptHistoryStable}
                                 forceExpandedOnMobile={
-                                  forceExpandedMobileComposer && isDraftHeroState
+                                  parentPanel?.alwaysExpandedComposer === true ||
+                                  (forceExpandedMobileComposer && isDraftHeroState)
                                 }
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null

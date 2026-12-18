@@ -52,7 +52,8 @@ export function useThreadFind({
     : "";
   const threadKey = thread ? scopedThreadKey(thread) : null;
   const isOpen = useThreadFindOpen(thread, enabled);
-  const store = threadFindStoreOf(useOwnerWindow());
+  const view = useOwnerWindow();
+  const store = threadFindStoreOf(view);
   const stored = useStore(store);
   const state = isOpen ? stored : CLOSED_THREAD_FIND;
   const trackLiveContent = isOpen && state.query.trim().length > 0;
@@ -276,11 +277,11 @@ export function useThreadFind({
       focusRequestId: state.focusRequestId,
       onRetry: remote.refresh,
       onQueryChange: (query: string) => {
-        if (threadKey !== null) setThreadFindQuery(threadKey, query);
+        if (threadKey !== null) setThreadFindQuery(threadKey, query, view);
       },
       onStep: step,
       onClose: () => {
-        if (threadKey !== null) closeThreadFindIn(threadKey);
+        if (threadKey !== null) closeThreadFindIn(threadKey, view);
       },
     },
     timelineProps: timeline,

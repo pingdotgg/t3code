@@ -1182,7 +1182,7 @@ export interface DesktopBridge {
   hideFloatingBot?: () => Promise<void>;
   setFloatingBotFrame?: (frame: FloatingBotGlassFrame) => void;
   setFloatingBotIgnoreMouseEvents?: (ignore: boolean) => void;
-  moveFloatingBotBy?: (deltaX: number, deltaY: number) => void;
+  setFloatingBotDrag?: (active: boolean) => void;
   setFloatingBotShortcut?: (accelerator: string | null) => Promise<boolean>;
   onFloatingBotToggle?: (listener: () => void) => () => void;
   onFloatingBotBlur?: (listener: () => void) => () => void;

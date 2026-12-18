@@ -124,6 +124,48 @@ describe("thread find store", () => {
     expect(threadFindStoreOf(popoutWindow).getState().query).toBe("popout");
     useThreadPopoutStore.setState({ popouts: [] });
   });
+
+  it("isolates find stores and timeline navigation when the same thread mounts in two windows", () => {
+    setup();
+    const floatingWindow = {} as Window;
+    const mainTimeline = {
+      threadKey,
+      view: globalThis.window,
+      readPosition: vi.fn(() => ({ entryId: "main-msg", occurrence: 0 })),
+      navigate: vi.fn(),
+    };
+    const floatingTimeline = {
+      threadKey,
+      view: floatingWindow,
+      readPosition: vi.fn(() => ({ entryId: "floating-msg", occurrence: 0 })),
+      navigate: vi.fn(),
+    };
+    const detachMain = attachThreadFindTimeline(mainTimeline);
+    const detachFloating = attachThreadFindTimeline(floatingTimeline);
+    try {
+      openThreadFind(threadKey, floatingWindow);
+      setThreadFindQuery(threadKey, "hello", floatingWindow);
+      expect(useThreadFindStore.getState().threadKey).toBeNull();
+      expect(threadFindStoreOf(floatingWindow).getState()).toMatchObject({
+        threadKey,
+        query: "hello",
+        start: { entryId: "floating-msg", occurrence: 0 },
+      });
+      expect(floatingTimeline.navigate).toHaveBeenCalledTimes(1);
+      expect(mainTimeline.navigate).not.toHaveBeenCalled();
+
+      closeThreadFindIn(threadKey, floatingWindow);
+      expect(threadFindStoreOf(floatingWindow).getState().threadKey).toBeNull();
+
+      // Main-window callers that omit `view` (such as CommandPalette) still target mainTimeline, never floatingTimeline.
+      openThreadFind(threadKey);
+      expect(mainTimeline.navigate).toHaveBeenCalledTimes(1);
+      expect(floatingTimeline.navigate).toHaveBeenCalledTimes(1);
+    } finally {
+      detachMain();
+      detachFloating();
+    }
+  });
 });
 
 describe("findForMessageMatch", () => {

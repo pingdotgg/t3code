@@ -1,7 +1,6 @@
 import type { FloatingBotNativeGlassKind } from "@t3tools/contracts";
 import { create } from "zustand";
 
-import { closeBotPane, useBotPaneStore } from "./botPane";
 import { isElectron } from "./env";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { botTargetAtom } from "./state/bot";
@@ -177,7 +176,6 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
 export async function openFloatingBot(options?: { readonly expanded?: boolean }): Promise<boolean> {
   const target = appAtomRegistry.get(botTargetAtom);
   if (target === null) return false;
-  closeBotPane();
   const nextExpanded = options?.expanded ?? false;
 
   if (isElectron && typeof window.desktopBridge?.showFloatingBot === "function") {
@@ -237,10 +235,3 @@ export function destroyFloatingBotSurface(): void {
     if (!surface.window.closed) surface.window.close();
   }
 }
-
-// Keep BotPane and FloatingBot mutually exclusive so the bot never mounts two live editors at once.
-useBotPaneStore.subscribe((state, previous) => {
-  if (state.open && !previous.open && useFloatingBotStore.getState().open) {
-    useFloatingBotStore.setState({ open: false });
-  }
-});
