@@ -79,6 +79,43 @@ it.each([
   },
 );
 
+const linkHtml = (markdown: string, math: boolean) => {
+  const template = document.createElement("template");
+  template.innerHTML = renderWordsHtml(markdown, false, false, math);
+  return [...template.content.querySelectorAll("a")].map((link) => link.outerHTML);
+};
+
+it.each([
+  "Edit [$verify-pr](/skills/verify-pr/SKILL.md:6) and [$fixup-external](/skills/fixup-external/SKILL.md:6).",
+  "Pay $5 for [page.ts](src/(app)/$id/page.ts).",
+  "Pay $5 for [\\_app.$id.tsx](/repo/_app.%24id.tsx).",
+  "Open [route.$org.{-$tab}.tsx](/repo/route.$org.{-$tab}.tsx).",
+  "Open [$org-$repo.ts](/repo/%24org-%24repo.ts:6).",
+  "| Skill | Route |\n| --- | --- |\n| [$deploy](/deploy/SKILL.md) | [page.ts](/r/$id/page.ts) |",
+  "Pay $5 for [routes/$id/[slug].tsx](/r/routes/$id/[slug].tsx).",
+])(
+  "skill and file links read the same with math on or off, as apps/web (#58778): %s",
+  (markdown) => {
+    const plain = linkHtml(markdown, false);
+    expect(plain.length).toBeGreaterThan(0);
+    expect(linkHtml(markdown, true)).toEqual(plain);
+    expect(markdownMathRanges(markdown)).toEqual([]);
+  },
+);
+
+it("a linked formula after a price and a dollar file link stays math, as apps/web (#58778)", () => {
+  const markdown =
+    "Pay $5 for [$org-$repo.ts](/r/$org-$repo.ts), then see [$[0,1)$](/r/$id.ts) and $[a,b](x)$.";
+  expect(markdownMathRanges(markdown).map(({ start, end }) => markdown.slice(start, end))).toEqual([
+    "$[0,1)$",
+    "$[a,b](x)$",
+  ]);
+  const template = document.createElement("template");
+  template.innerHTML = renderWordsHtml(markdown);
+  expect(template.content.querySelector("a")?.textContent).toBe("$org-$repo.ts");
+  expect(template.content.querySelectorAll("svg")).toHaveLength(2);
+});
+
 it("an editable task after a dollar file link keeps its place in the message", () => {
   const markdown = "- [ ] [$id.ts](/r/$id.ts) then $y$\n- [ ] next";
   const template = document.createElement("template");

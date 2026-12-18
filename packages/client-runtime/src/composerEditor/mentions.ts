@@ -1,4 +1,5 @@
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -17,6 +18,11 @@ export type ComposerPromptSegment =
   | {
       type: "mention";
       path: string;
+      source: string;
+    }
+  | {
+      type: "secret";
+      name: string;
       source: string;
     }
   | {
@@ -85,7 +91,10 @@ function forEachMentionMatch(
 }
 
 // Like `$skill`, a typed reference waits for whitespace so `gpt-6` cannot chip while typing `gpt-6.1`.
-function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerInlineToken>) {
+function collectModelTokens(
+  text: string,
+  inlineTokens: ReadonlyArray<{ start: number; end: number }>,
+) {
   const mentions = collectComposerModelMentions(text).filter((mention) =>
     /\s/.test(text[mention.end] ?? ""),
   );
@@ -98,8 +107,28 @@ function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerIn
     .map((mention) => ({ ...mention, type: "model" as const }));
 }
 
+function withPastedSecretFiles(text: string, tokens: ReadonlyArray<ComposerInlineToken>) {
+  const files = pastedSecretReferenceFiles(text);
+  if (files.length === 0) return tokens;
+  return [
+    ...tokens.filter(
+      (token) => !files.some((file) => token.start < file.end && token.end > file.start),
+    ),
+    ...files.map((file) => ({
+      type: "secret" as const,
+      value: file.name,
+      source: text.slice(file.start, file.end),
+      start: file.start,
+      end: file.end,
+    })),
+  ].sort((left, right) => left.start - right.start);
+}
+
 export function collectComposerPromptInlineTokens(text: string) {
-  const inlineTokens = collectComposerInlineTokens(text, { findMath: markdownMathRanges });
+  const inlineTokens = withPastedSecretFiles(
+    text,
+    collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
+  );
   const models = collectModelTokens(text, inlineTokens);
   const tokens =
     models.length === 0
@@ -163,7 +192,7 @@ function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegmen
         source: match.source,
       });
     } else {
-      segments.push({ type: "skill", name: match.value, source: match.source });
+      segments.push({ type: match.type, name: match.value, source: match.source });
     }
 
     cursor = match.end;

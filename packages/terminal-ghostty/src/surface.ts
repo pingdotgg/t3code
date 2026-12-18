@@ -354,7 +354,10 @@ export function isTerminalCopyShortcut(
     return event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey;
   }
   if (!keys.has("c")) return false;
-  return isMacPlatform(platform) ? event.metaKey : event.ctrlKey;
+  if (event.altKey) return false;
+  return isMacPlatform(platform)
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
 }
 
 /** Primes native and Electron menu copy from the focused textarea; canvas has no DOM selection. */
@@ -395,13 +398,13 @@ function isTerminalPasteShortcut(
 ) {
   const keys = resolveEventKeys(event);
   if (keys.has("insert") && !isMacPlatform(platform)) {
-    return event.shiftKey && !event.ctrlKey && !event.metaKey;
+    return event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
   }
   if (!keys.has("v")) return false;
   if (isMacPlatform(platform)) return event.metaKey;
   // Windows terminals paste on Ctrl+V; Linux terminals keep it for the shell's ^V.
   if (isWindowsPlatform(platform)) return event.ctrlKey && !event.altKey && !event.metaKey;
-  return event.ctrlKey && event.shiftKey;
+  return event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey;
 }
 
 // X11/Wayland expects middle-click paste; macOS and Windows use it for autoscroll.
@@ -523,10 +526,11 @@ function ghosttyMouseButton(button: number): number | null {
       return 3;
     case 2:
       return 2;
+    // X11 reserves buttons 4–7 for scrolling; browser Back/Forward are 8 and 9.
     case 3:
-      return 4;
+      return 8;
     case 4:
-      return 5;
+      return 9;
     default:
       return null;
   }
@@ -631,7 +635,11 @@ export class GhosttyTerminalSurface {
   private snapshot: GhosttySnapshot | null = null;
   // Scrollback search reads the entire terminal. Selection and scrolling do
   // not change screen coordinates, but output and reflow do.
-  private findCache: { query: string; matches: readonly TerminalFindMatch[] } | null = null;
+  private findCache: {
+    query: string;
+    matches: readonly TerminalFindMatch[];
+    source: { text: string; start: { x: number; y: number } } | null;
+  } | null = null;
   private frame = 0;
   private synchronizedRenderTimer: number | null = null;
   private cursorTimer: number | null = null;
@@ -649,6 +657,7 @@ export class GhosttyTerminalSurface {
   private originY = CONTENT_PADDING;
   private mountHeight = 0;
   private selectionEnd: { x: number; y: number } | null = null;
+  private selectionPressCell: { x: number; y: number } | null = null;
   private selectionAnchorScreen: { x: number; y: number } | null = null;
   private selectionMode: "cell" | "word" | "line" = "cell";
   private selectionBase: {
@@ -670,6 +679,7 @@ export class GhosttyTerminalSurface {
     clickCount: number;
   } | null = null;
   private hoveredLink: TerminalLinkWithRange | null = null;
+  private explicitHoverRange: TerminalLinkWithRange | null = null;
   private hoverPointer: { x: number; y: number } | null = null;
   private linkHoverCandidate: TerminalLinkWithRange | null = null;
   private linkHoverTimer: number | null = null;
@@ -1173,27 +1183,35 @@ export class GhosttyTerminalSurface {
   /** Matches in the scrollback and screen, top to bottom. A match does not span a soft wrap. */
   findMatches(query: string): readonly TerminalFindMatch[] {
     if (this.findCache?.query === query) return this.findCache.matches;
+    let source = this.findCache?.source;
     this.findCache = null;
     if (query.length === 0) return [];
-    const previous = this.core.selectionRange();
-    const all = this.core.selectAll();
-    const text = all ? this.core.selectionText({ unwrap: false }) : "";
-    if (previous) {
-      this.core.setSelection({ ...previous.start, tag: 2 }, { ...previous.end, tag: 2 });
-    } else {
-      this.core.clearSelection();
+    if (!source) {
+      const previous = this.core.selectionRange();
+      const all = this.core.selectAll();
+      const text = all ? this.core.selectionText({ unwrap: false }) : "";
+      if (previous) {
+        this.core.setSelection({ ...previous.start, tag: 2 }, { ...previous.end, tag: 2 });
+      } else {
+        this.core.clearSelection();
+      }
+      if (!all) return [];
+      source = { text, start: all.start };
     }
-    if (!all) return [];
+    const { text, start } = source;
     const matches: TerminalFindMatch[] = [];
     text.split(/\r?\n/).forEach((line, offset) => {
       // Ghostty's select-all starts after the first row's leading blanks; reveal reads the whole row.
-      const row = offset === 0 ? " ".repeat(all.start.x) + line : line;
+      const row = offset === 0 ? " ".repeat(start.x) + line : line;
       const count = countThreadSearchOccurrences(row, query);
       for (let index = 0; index < count; index += 1) {
-        matches.push({ row: all.start.y + offset, index });
+        matches.push({ row: start.y + offset, index });
       }
     });
-    this.findCache = { query, matches };
+    // Bound retained scrollback while typing; reflow and output already invalidate the cache.
+    // An empty read can be a formatter allocation failure, so retry it on the next query.
+    const keep = text.length > 0 && text.length <= 1_048_576;
+    this.findCache = { query, matches, source: keep ? source : null };
     return matches;
   }
 
@@ -1380,25 +1398,38 @@ export class GhosttyTerminalSurface {
       this.pasteShortcutGesture = gesture;
       const clipboard = this.view.navigator.clipboard;
       if (typeof clipboard?.readText === "function") {
-        // Keep native paste available if the read is denied. The token drops
-        // a late read; the gesture drops a native duplicate when the read wins.
+        // Firefox and Safari lack clipboard-read permission and prompt even when
+        // native paste arrives later. Only permission-aware browsers use the fallback.
         const token = ++this.pasteShortcutToken;
-        void clipboard.readText().then(
-          (text) => {
-            if (this.disposed || this.pasteShortcutToken !== token) return;
-            this.pasteShortcutToken += 1;
-            if (text.length === 0) return;
-            if (this.pasteShortcutGesture === gesture) gesture.readText = text;
-            this.options.onData(this.core.encodePaste(text));
-          },
-          () => {},
-        );
+        this.view.setTimeout(async () => {
+          try {
+            const permission = await this.view.navigator.permissions.query({
+              name: "clipboard-read" as PermissionName,
+            });
+            if (permission.state === "denied") return;
+          } catch {
+            return;
+          }
+          if (this.disposed || this.pasteShortcutToken !== token) return;
+          void clipboard.readText().then(
+            (text) => {
+              if (this.disposed || this.pasteShortcutToken !== token) return;
+              this.pasteShortcutToken += 1;
+              if (text.length === 0) return;
+              if (this.pasteShortcutGesture === gesture) gesture.readText = text;
+              this.options.onData(this.core.encodePaste(text));
+            },
+            () => {},
+          );
+        }, 0);
       }
       return;
     }
     this.clearPrimedCopy();
     const data = this.core.encodeKey(event);
     if (data.length === 0) return;
+    // Don't insert delayed clipboard text into the prompt after an interrupt.
+    if (data === "\x03") this.cancelPendingPaste();
     this.encodedKeyCodes.add(event.code);
     event.preventDefault();
     event.stopPropagation();
@@ -1660,6 +1691,7 @@ export class GhosttyTerminalSurface {
   private beginSelection(event: { clientX: number; clientY: number }, clickCount: number): void {
     const cell = this.cellAt(event.clientX, event.clientY);
     this.selectionMoved = false;
+    this.selectionPressCell = cell;
     this.selectionMode = clickCount >= 3 ? "line" : clickCount === 2 ? "word" : "cell";
     const range =
       this.selectionMode === "line"
@@ -1734,7 +1766,8 @@ export class GhosttyTerminalSurface {
     const anyEventTracking = this.synchronizeMouseTrackingState();
     if (
       this.mouseReportingPointerId === event.pointerId ||
-      shouldReportTerminalMouse(anyEventTracking, event)
+      (!this.canvas.hasPointerCapture(event.pointerId) &&
+        shouldReportTerminalMouse(anyEventTracking, event))
     ) {
       event.preventDefault();
       this.hoverPointer = { x: event.clientX, y: event.clientY };
@@ -1753,8 +1786,17 @@ export class GhosttyTerminalSurface {
     const bounds = this.canvas.getBoundingClientRect();
     const top = Math.max(bounds.top, 0) + CONTENT_PADDING;
     const bottom = Math.min(bounds.bottom, this.view.innerHeight) - CONTENT_PADDING;
-    this.setSelectionAutoscroll(terminalSelectionAutoscrollRows(event.clientY, top, bottom));
+    const autoscrollRows = terminalSelectionAutoscrollRows(event.clientY, top, bottom);
+    this.setSelectionAutoscroll(autoscrollRows);
     const cell = this.cellAt(event.clientX, event.clientY);
+    // Jitter inside the pressed cell keeps a double-click able to become a triple-click.
+    if (
+      autoscrollRows !== 0 ||
+      cell.x !== this.selectionPressCell?.x ||
+      cell.y !== this.selectionPressCell.y
+    ) {
+      this.selectionClickSequence = null;
+    }
     if (cell.x === this.selectionEnd?.x && cell.y === this.selectionEnd.y) return;
     this.extendSelectionTo(event.clientX, event.clientY);
   };
@@ -1834,7 +1876,7 @@ export class GhosttyTerminalSurface {
 
   private refreshHoveredLink(): void {
     const pointer = this.hoverPointer;
-    const link = pointer ? this.findLinkAt(pointer.x, pointer.y) : null;
+    const link = pointer ? this.findLinkAt(pointer.x, pointer.y, true) : null;
     this.updateLinkHover(link);
     this.setHoveredLink(link && this.activatableLink(link));
   }
@@ -2340,6 +2382,7 @@ export class GhosttyTerminalSurface {
         ? this.snapshot.cursorY
         : null;
     if (this.scrollbarDirty) {
+      this.explicitHoverRange = null;
       this.scrollbarDirty = false;
       this.updateScrollbar();
     }
@@ -2474,7 +2517,11 @@ export class GhosttyTerminalSurface {
     return allowValidation && this.options.validateLink ? link : this.activatableLink(link);
   }
 
-  private findLinkAt(clientX: number, clientY: number): TerminalLinkWithRange | null {
+  private findLinkAt(
+    clientX: number,
+    clientY: number,
+    hover = false,
+  ): TerminalLinkWithRange | null {
     if (!this.snapshot) return null;
     const cell = terminalGridCellAt({
       bounds: this.canvas.getBoundingClientRect(),
@@ -2489,6 +2536,17 @@ export class GhosttyTerminalSurface {
     if (!cell) return null;
     const explicitHyperlink = this.core.hyperlinkAt(cell.x, cell.y);
     if (explicitHyperlink) {
+      // Wheel, resize and output dirty the viewport until its next paint.
+      // Clicks and activation checks always read the full range.
+      const cacheable = hover && !this.scrollbarDirty;
+      const cached = cacheable ? this.explicitHoverRange : null;
+      if (cached?.text === explicitHyperlink) {
+        const { start, end } = cached.range;
+        const index = cell.y * this.cols + cell.x;
+        if (start.y * this.cols + start.x <= index && index <= end.y * this.cols + end.x) {
+          return cached;
+        }
+      }
       const start = { ...cell };
       const end = { ...cell };
       while (true) {
@@ -2513,10 +2571,9 @@ export class GhosttyTerminalSurface {
         end.x = next.x;
         end.y = next.y;
       }
-      return {
-        text: explicitHyperlink,
-        range: { start, end },
-      };
+      const link = { text: explicitHyperlink, range: { start, end } };
+      if (cacheable) this.explicitHoverRange = link;
+      return link;
     }
     return terminalLinkAtPositionWithRange(
       this.snapshot.rowData,
@@ -2543,6 +2600,8 @@ export class GhosttyTerminalSurface {
       cellWidth: this.metrics.width,
       cellHeight: this.metrics.height,
       paddingLeft: CONTENT_PADDING,
+      cols: this.cols,
+      rows: this.rows,
       paddingRight: CONTENT_PADDING,
       paddingTop: this.originY,
       paddingBottom: Math.max(0, bounds.height - this.originY - this.rows * this.metrics.height),
@@ -2572,8 +2631,8 @@ export class GhosttyTerminalSurface {
     if ((buttons & 1) !== 0) return 1;
     if ((buttons & 4) !== 0) return 3;
     if ((buttons & 2) !== 0) return 2;
-    if ((buttons & 8) !== 0) return 4;
-    if ((buttons & 16) !== 0) return 5;
+    if ((buttons & 8) !== 0) return 8;
+    if ((buttons & 16) !== 0) return 9;
     return null;
   }
 }

@@ -492,6 +492,7 @@ export function usePendingThreadRequests(input: {
         );
         return;
       }
+      if (questionDrafts.some(({ target }) => notifyIfDraftWorkPending(target, m))) return;
       const result = await respondToThreadUserInput({
         environmentId,
         input: {

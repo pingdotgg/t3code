@@ -686,6 +686,8 @@ describe("PreviewManager", () => {
           navigationHistory: {
             canGoBack: () => true,
             canGoForward: () => true,
+            getActiveIndex: () => 1,
+            getEntryAtIndex: () => ({ url: "http://localhost:5173/" }),
             goBack: navigated,
             goForward: navigated,
           },
@@ -742,11 +744,14 @@ describe("PreviewManager", () => {
         const goBack = vi.fn();
         const goForward = vi.fn();
         const send = vi.fn();
-        let canGoBack = false;
+        // Electron counts the webview's initial about:blank as a back entry.
+        let firstEntryUrl = "about:blank";
         Object.assign(preview.webContents, {
           navigationHistory: {
-            canGoBack: () => canGoBack,
+            canGoBack: () => true,
             canGoForward: () => true,
+            getActiveIndex: () => 1,
+            getEntryAtIndex: (index: number) => (index === 0 ? { url: firstEntryUrl } : undefined),
             goBack,
             goForward,
           },
@@ -771,7 +776,7 @@ describe("PreviewManager", () => {
         expect(press("mouseUp", "back")).toHaveBeenCalledOnce();
         expect(goBack).not.toHaveBeenCalled();
 
-        canGoBack = true;
+        firstEntryUrl = "http://localhost:5173/";
         expect(press("mouseDown", "back")).toHaveBeenCalledOnce();
         expect(goBack).not.toHaveBeenCalled();
         expect(press("mouseUp", "back")).toHaveBeenCalledOnce();

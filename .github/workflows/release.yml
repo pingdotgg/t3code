@@ -465,21 +465,22 @@ jobs:
         with:
           install-args: --filter=t3code-relay...
 
-      # The deployed stack's outputs, read from Alchemy's state store without
-      # planning or applying. Select the backend explicitly to avoid loading
-      # the stack's unrelated provider credentials; suppress informational logs
-      # and strip the credential-refresh progress prefix before parsing JSON.
-      # Redacted values are persisted as
-      # {"__redacted__": "<value>"}; the token is masked before it is written.
+      # The client config the prod deploy published, read from Alchemy's state store
+      # without planning or applying. Its tokens ship in every client build, so the
+      # PublishClientConfig record holds no secret and is never sealed: reading it needs
+      # no AWS access, unlike the stack output. Select the backend explicitly to avoid
+      # loading the stack's provider credentials; suppress informational logs and strip
+      # the credential-refresh progress prefix before parsing JSON. The token is masked
+      # before it is written.
       - name: Read production relay tracing config
         shell: bash
         working-directory: infra/relay
         run: |
           set -euo pipefail
-          output="$(npx alchemy state read T3CodeRelay/prod/output --backend cloudflare --log-level error --no-input | sed -n '/^{/,$p')"
+          output="$(npx alchemy state read T3CodeRelay/prod/PublishClientConfig --backend cloudflare --log-level error --no-input | sed -n '/^{/,$p')"
           field() {
-            jq -er --arg key "$1" '.[$key] | if type == "object" then .__redacted__ else . end | select(. != null and . != "")' <<<"$output" \
-              || { echo "Relay stack output is missing $1" >&2; exit 1; }
+            jq -er --arg key "$1" '.input[$key] | select(type == "string" and . != "")' <<<"$output" \
+              || { echo "Relay client config is missing $1" >&2; exit 1; }
           }
           url="$(field clientTracingUrl)"
           dataset="$(field clientTracingDataset)"

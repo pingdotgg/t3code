@@ -57,7 +57,7 @@ import {
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import {
   absoluteFilePathMatches,
-  escapeFileLinkDollars,
+  literalFileLinkLabel,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
@@ -217,58 +217,69 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
       wordsRenderToHtml(source, { math: true, texDelimiters: true, sourcePositions: true }),
     );
   try {
-    const escaped = escapeFileLinkDollars(text, (links) =>
-      wordsMathRanges(render(text), utf16Offsets(text), links),
-    );
-    if (escaped === null) return wordsMathRanges(render(text), utf16Offsets(text));
-    const offsetOf = utf16Offsets(escaped.source);
-    return wordsMathRanges(render(escaped.source), (byte) => escaped.toOriginal(offsetOf(byte)));
+    const offsetOf = utf16Offsets(text);
+    return wordsMathRanges(literalFileLinks(render(text), text, offsetOf), offsetOf);
   } catch {
     return [];
   }
 }
 
-/**
- * apps/web wordsHast's mathRanges over Words' HTML: its formulas, as source offsets, and each
- * link's start into `linkStarts`, which `escapeFileLinkDollars` reads.
- */
+/** apps/web wordsHast's markdownMathRanges over Words' HTML: its formulas, as source offsets. */
 function wordsMathRanges(
   html: string,
   offsetOf: (byte: number) => number,
-  linkStarts?: Set<number>,
 ): Array<{ start: number; end: number }> {
   const template = document.createElement("template");
   template.innerHTML = html;
   const ranges: Array<{ start: number; end: number }> = [];
-  for (const element of template.content.querySelectorAll(
-    "a[data-sourcepos], svg[data-sourcepos]",
-  )) {
+  for (const element of template.content.querySelectorAll("svg[data-sourcepos]")) {
     const [start, end] = (element.getAttribute("data-sourcepos") ?? "")
       .split("-")
       .map((byte) => offsetOf(Number(byte)));
     if (start === undefined || end === undefined) continue;
-    if (element.tagName === "A") linkStarts?.add(start);
-    else if (!element.parentElement?.closest("svg")) ranges.push({ start, end });
+    if (!element.parentElement?.closest("svg")) ranges.push({ start, end });
   }
   return ranges;
 }
 
 /**
- * Words' positions in `escaped.source` as UTF-8 bytes of the authored Markdown, which editable
- * task lists read.
+ * apps/web wordsHast's file-link pass: a link whose label names its `$` file shows that label as
+ * written, not the math Words read inside it.
  */
-function originalSourcePositions(
-  html: string,
-  markdown: string,
-  offsetOf: (byte: number) => number,
-): string {
-  const encoder = new TextEncoder();
-  const byteOf = (offset: number) => encoder.encode(markdown.slice(0, offset)).length;
-  return html.replace(
-    SOURCEPOS_ATTRIBUTE,
-    (_, start: string, end: string) =>
-      ` data-sourcepos="${byteOf(offsetOf(Number(start)))}-${byteOf(offsetOf(Number(end)))}"`,
-  );
+function literalFileLinks(html: string, markdown: string, offsetOf: (byte: number) => number) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  let changed = false;
+  for (const anchor of template.content.querySelectorAll("a[href]")) {
+    const href = anchor.getAttribute("href") ?? "";
+    const children = [...anchor.childNodes].map((node) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        return { type: "text" as const, value: node.textContent ?? "" };
+      }
+      const [start, end] = ((node as Element).getAttribute?.("data-sourcepos") ?? "")
+        .split("-")
+        .map((byte) => offsetOf(Number(byte)));
+      return {
+        type: "element" as const,
+        tagName: node.nodeName.toLowerCase(),
+        properties: {},
+        children: [],
+        ...(start === undefined || end === undefined || Number.isNaN(start) || Number.isNaN(end)
+          ? {}
+          : {
+              position: {
+                start: { line: 0, column: 0, offset: start },
+                end: { line: 0, column: 0, offset: end },
+              },
+            }),
+      };
+    });
+    const label = literalFileLinkLabel(markdown, href, children);
+    if (label === null) continue;
+    anchor.textContent = label;
+    changed = true;
+  }
+  return changed ? template.innerHTML : html;
 }
 
 /**
@@ -295,8 +306,6 @@ export function markdownHtmlComments(markdown: string): Array<{ start: number; e
     return [{ start, end: close < 0 ? markdown.length : close + 3 }];
   });
 }
-
-const SOURCEPOS_ATTRIBUTE = / data-sourcepos="(\d+)-(\d+)"/g;
 
 // Copy and paste ask Words where a bare URL ends: a trailing "?" stays outside, but "?q" joins it.
 setBareLinkMeasure((text) => {
@@ -461,13 +470,7 @@ function renderUncachedWordsHtml(
         : {}),
     };
     const render = (source: string) => decoder.decode(wordsRenderToHtml(source, options));
-    // A file link whose name has a dollar is written with `&#36;`, so math can't take it apart.
-    const escaped = options.math
-      ? escapeFileLinkDollars(markdown, (links) =>
-          wordsMathRanges(render(markdown), utf16Offsets(markdown), links),
-        )
-      : null;
-    const source = escaped?.source ?? markdown;
+    const source = markdown;
     const insight = openInsights ? insightSource(source, render) : null;
     const probeSource = preview || userMessage ? null : rawBreakProbeSource(source);
     const probe =
@@ -481,9 +484,10 @@ function renderUncachedWordsHtml(
       insight?.marker ?? null,
       probe,
     );
-    const sourceOffset = insight?.toOriginal ?? utf16Offsets(source);
-    const offsetOf =
-      escaped === null ? sourceOffset : (byte: number) => escaped.toOriginal(sourceOffset(byte));
+    const offsetOf = insight?.toOriginal ?? utf16Offsets(source);
+    if (options.math && markdown.includes("$")) {
+      rawHtml = literalFileLinks(rawHtml, markdown, offsetOf);
+    }
     if (directives) rawHtml = codexDirectivesHtml(rawHtml, markdown, offsetOf);
     if (!userMessage) {
       const renderEscaped = (text: string) =>
@@ -500,9 +504,6 @@ function renderUncachedWordsHtml(
       );
     } else if (directives) {
       rawHtml = mathSourceOffsets(rawHtml, offsetOf, sourcePositions);
-    }
-    if (escaped !== null && sourcePositions) {
-      rawHtml = originalSourcePositions(rawHtml, markdown, offsetOf);
     }
     rawHtml = fileLinksPastSanitizer(rawHtml);
     return DOMPurify.sanitize(userMessage ? rawHtml : preserveBareAnchorPlaceholders(rawHtml), {
