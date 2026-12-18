@@ -1849,7 +1849,7 @@ describe("AcpRegistryAdapterV2", () => {
               ? [event.turnItem]
               : [],
           );
-          const expected = new Set([promptText(ordinal), "Continue the review."]);
+          const expected = new Set(["test prompt", "Continue the review."]);
           assert.deepEqual(new Set(messages.map((message) => message.text)), expected);
           assert.equal(new Set(messages.map((message) => message.id)).size, 3);
           assert.equal(new Set(items.map((item) => item.id)).size, 3);
