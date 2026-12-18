@@ -31,7 +31,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
+import { htmlRenderFromToolItem, toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -2202,6 +2202,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
               (statusReads += 1),
               ok({
                 "my.server_with_underscores": { status: "connected" },
+                "t3-code-0123456789abcdef": { status: "connected" },
                 ambiguous: { status: "connected" },
                 ambiguous_server: { status: "connected" },
                 code: { status: "connected" },
@@ -2211,7 +2212,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           },
         },
       });
-      yield* b.thread.startTurn("hello");
+      yield* b.thread.startTurn("hello", {
+        runtimePolicy: policyOf("approval-required", { cwd: "/workspace" }),
+      });
+      const proxy = "t3-code-0123456789abcdef_tool_call";
+      const proxyInput = { name: "html_render", arguments: { title: "Diagram" } };
+      const htmlRender = { attachmentId: "page", title: "Diagram", height: 320 };
       yield* b.push(
         ...(["running", "completed", "error"] as const).map((status) =>
           ev.tool(
@@ -2235,6 +2241,23 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           ),
         ),
         ev.doneTool("ambig", "ambiguous_server_edit_document", {}, "", "Ambiguous tool"),
+        ev.tool(
+          "call-proxy",
+          proxy,
+          { status: "running", input: proxyInput, time: { start: 1 } },
+          "root",
+          "asst-msg",
+        ),
+        {
+          type: "permission.asked",
+          properties: {
+            ...ev.perm("proxy-permission", "root", { messageID: "asst-msg", callID: "call-proxy" })
+              .properties,
+            permission: proxy,
+            patterns: ["*"],
+          },
+        },
+        ev.doneTool("proxy", proxy, proxyInput, JSON.stringify({ htmlRender })),
         ev.doneTool("code", "code_search", { query: "needle" }, "done", "Native code_search"),
         ev.doneTool("patch", "apply_patch", { filePath: "local.ts" }, "done", "Native apply_patch"),
         ev.compacted(),
@@ -2262,6 +2285,17 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       ]);
       assert.equal(dyn[3]?.toolName, "ambiguous_server_edit_document");
       assert.isUndefined(dyn[3]?.toolSource);
+      assert.deepInclude(
+        all.find((i) => i.type === "approval_request"),
+        {
+          title: "t3-code.html_render",
+          prompt: "t3-code.html_render",
+        },
+      );
+      assert.equal(dyn[4]?.toolName, "t3-code.html_render");
+      assert.deepEqual(dyn[4]?.input, { title: "Diagram" });
+      assert.isUndefined(dyn[4]?.toolSource);
+      assert.deepEqual(htmlRenderFromToolItem(dyn[5]!), htmlRender);
       assert.equal(statusReads, 1);
     }),
   );

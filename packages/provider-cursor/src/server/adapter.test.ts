@@ -510,13 +510,26 @@ describe("CursorAdapter", () => {
   it.effect("marks failed turns as promptDropped only when Cursor did not checkpoint the run", () =>
     Effect.gen(function* () {
       const checkpointedRuns = new Set<string>();
+      const messages: string[] = [];
+      const cancelled = yield* Deferred.make<void>();
       const { harness, thread } = yield* openCursorHarness({
         model: "gemini-4-neon",
         agentId: "native-cursor-dropped",
         runCheckpointed: (runId) =>
           Effect.succeed(runId !== undefined && checkpointedRuns.has(runId)),
-        onSend: ({ agentId, runId }) =>
-          Effect.succeed({
+        onSend: ({ input, agentId, runId }) => {
+          messages.push(typeof input.message === "string" ? input.message : input.message.text);
+          if (messages.length === 1) {
+            return Effect.succeed({
+              agentId,
+              runId,
+              cancel: Deferred.succeed(cancelled, undefined),
+              wait: Deferred.await(cancelled).pipe(
+                Effect.as(cursorRunResult("cancelled", { id: runId })),
+              ),
+            });
+          }
+          return Effect.succeed({
             agentId,
             runId,
             cancel: Effect.void,
@@ -529,24 +542,35 @@ describe("CursorAdapter", () => {
                 },
               }),
             ),
-          }),
+          });
+        },
       });
+      yield* seedMcpSession(thread.threadId, { capabilities: ["device", "preview"] });
       const runFailed = Effect.fn("CursorDropped.runFailed")(function* () {
         const { turn, terminal } = yield* thread.turn("Resume");
         const providerTurn = harness.providerTurns().find((t) => t.runAttemptId === turn.attemptId);
         return { terminal, providerTurn };
       });
 
+      const interrupted = yield* thread.startTurn("Original request");
+      yield* interrupted.interrupt();
       const uncheckpointed = yield* runFailed();
+      assert.include(messages[1]!, "Original request");
+      assert.include(messages[1]!, "tool_call({ name, arguments })");
       assert.equal(uncheckpointed.terminal.status, "failed");
       assert.equal(uncheckpointed.terminal.promptDropped, true);
       assert.equal(uncheckpointed.providerTurn?.promptDropped, true);
 
-      checkpointedRuns.add("native-cursor-run-2");
+      checkpointedRuns.add("native-cursor-run-3");
       const checkpointed = yield* runFailed();
+      assert.equal(messages[2], messages[0]!.replace("Original request", "Resume"));
       assert.equal(checkpointed.terminal.status, "failed");
       assert.isUndefined(checkpointed.terminal.promptDropped);
       assert.isUndefined(checkpointed.providerTurn?.promptDropped);
+      yield* runFailed();
+      yield* runFailed();
+      assert.equal(messages[4], messages[3]);
+      assert.notInclude(messages[4]!, "tool_call(");
 
       // After a restart no turn ends to report it, so the next turn start asks instead.
       const kept = (nativeTurnId: string) =>
@@ -554,8 +578,8 @@ describe("CursorAdapter", () => {
           providerThread: thread.currentProviderThread(),
           nativeTurnId,
         });
-      assert.isFalse(yield* kept("native-cursor-run-1"));
-      assert.isTrue(yield* kept("native-cursor-run-2"));
+      assert.isFalse(yield* kept("native-cursor-run-2"));
+      assert.isTrue(yield* kept("native-cursor-run-3"));
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
@@ -836,6 +860,7 @@ describe("CursorAdapter", () => {
     Effect.gen(function* () {
       const sentMessages: Array<string> = [];
       const resumedRuns: Array<number> = [];
+      const resumeServers: unknown[] = [];
       // Cursor keeps a cancelled run in the conversation only once it saved a checkpoint.
       const checkpointedRuns = new Set<string>();
       const runEnds: Array<Deferred.Deferred<"finished" | "cancelled">> = [];
@@ -846,7 +871,10 @@ describe("CursorAdapter", () => {
         runCheckpointed: (runId) =>
           Effect.succeed(checkpointedRuns.has(runId ?? `native-cursor-run-${sentMessages.length}`)),
         onSend: Effect.fn("CursorCarry.onSend")(function* ({ input, emitDelta, agentId, runId }) {
-          if (input.resume === true) resumedRuns.push(sentMessages.length + 1);
+          if (input.resume === true) {
+            resumedRuns.push(sentMessages.length + 1);
+            resumeServers.push(input.options?.mcpServers?.["t3-code"]);
+          }
           sentMessages.push(typeof input.message === "string" ? input.message : input.message.text);
           const ended = yield* Deferred.make<"finished" | "cancelled">();
           runEnds.push(ended);
@@ -945,7 +973,10 @@ describe("CursorAdapter", () => {
       // Stopped after a checkpoint: Cursor's own ResumeAction continues it, with no message.
       checkpointedRuns.add("native-cursor-run-4");
       yield* interruptRunning(4);
+      yield* seedMcpSession(thread.threadId);
       yield* resume(5);
+      assert.nestedProperty(resumeServers[0], "headers.Authorization");
+      assert.notNestedProperty(resumeServers[0], "headers.t3-tool-exposure");
       assert.deepEqual(resumedRuns, [5]);
       assert.strictEqual(sentMessages[4], "");
 
@@ -957,11 +988,13 @@ describe("CursorAdapter", () => {
       yield* interruptRunning(6);
       yield* thread.startTurn("Make it shorter.", { runOrdinal: 7 });
       assert.notInclude(sentMessages[6]!, "Now a cow.");
+      assert.include(sentMessages[6]!, "tool_call({ name, arguments })");
 
       // Turn ending without a Stop resumes from checkpoint and stays resumable if stopped.
       checkpointedRuns.add("native-cursor-run-7");
       yield* finishRun(6, 7);
       yield* resume(8);
+      assert.nestedPropertyVal(resumeServers.at(-1), "headers.t3-tool-exposure", "deferred-proxy");
       yield* interruptRunning(8);
       yield* resume(9);
       assert.deepEqual(resumedRuns, [5, 6, 8, 9]);
@@ -1840,7 +1873,10 @@ describe("CursorAdapter", () => {
       "t3-code": {
         type: "http",
         url: "http://127.0.0.1:43123/mcp",
-        headers: { Authorization: "Bearer secret-cursor-mcp-token" },
+        headers: {
+          Authorization: "Bearer secret-cursor-mcp-token",
+          "t3-tool-exposure": "deferred-proxy",
+        },
       },
     });
     const options = makeCursorAgentOptions({

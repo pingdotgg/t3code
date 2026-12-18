@@ -23,6 +23,7 @@ import type { MuseSettings } from "../settings.ts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { trackAgentProcess, AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import { unwrapT3ToolCallProxy } from "@t3tools/shared/t3McpToolPresentation";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -38,7 +39,10 @@ import * as Stream from "effect/Stream";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { T3_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T3_CODE_DEFERRED_PROXY_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import {
@@ -1115,7 +1119,27 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
        * may end long before the child asks, and T3 keeps a runless request on the
        * thread until Muse settles it.
        */
-      const publishRequest = Effect.fnUntraced(function* (native: PendingRequest["native"]) {
+      const publishRequest = Effect.fnUntraced(function* (incoming: PendingRequest["native"]) {
+        const proxy =
+          incoming.type === "approval"
+            ? unwrapT3ToolCallProxy({
+                toolName: incoming.value.toolName,
+                args: incoming.value.rawArgs,
+              })
+            : undefined;
+        // Muse remembers the outer tool_call, which would authorize every proxied T3 tool.
+        const native =
+          proxy && incoming.type === "approval"
+            ? {
+                ...incoming,
+                value: {
+                  ...incoming.value,
+                  availableChoices: incoming.value.availableChoices.filter(
+                    (choice) => choice.scope === "once",
+                  ),
+                },
+              }
+            : incoming;
         const child = native.type === "approval" && native.value.subagentOrigin !== undefined;
         const turn = child ? undefined : active;
         if (
@@ -1219,7 +1243,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                   native.value.subject.path ??
                   native.value.subject.host ??
                   native.value.subject.target ??
-                  native.value.toolName ??
+                  (previous?.item.type === "approval_request" ? previous.item.prompt : undefined) ??
+                  (proxy ? `t3-code.${proxy.toolName}` : native.value.toolName) ??
                   "Muse requests permission",
                 options: museApprovalOptions(native.value),
               }
@@ -1270,20 +1295,22 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       ) {
         switch (method) {
           case "approval/requested":
-          case "approval/updated":
-            if (
-              method === "approval/updated" &&
-              ![...pending.values()].some(
-                (entry) =>
-                  entry.native.type === "approval" &&
-                  entry.native.value.approvalId === params.approvalId,
-              )
-            )
-              return;
+          case "approval/updated": {
+            const previous =
+              method === "approval/updated"
+                ? [...pending.values()].find(
+                    (entry) =>
+                      entry.native.type === "approval" &&
+                      entry.native.value.approvalId === params.approvalId,
+                  )?.native
+                : undefined;
+            if (method === "approval/updated" && !previous) return;
+            // Updates refresh the requirement and choices but omit the tool name and arguments.
             return yield* publishRequest({
               type: "approval",
-              value: yield* decode(MuseApproval, params),
+              value: yield* decode(MuseApproval, { ...previous?.value, ...params }),
             });
+          }
           case "userInput/requested":
             return yield* publishRequest({
               type: "question",
@@ -1903,7 +1930,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                     transport: "streamableHttp",
                     mode: "optional",
                     url: mcpSession.endpoint,
-                    headers: { Authorization: mcpSession.authorizationHeader },
+                    headers: {
+                      Authorization: mcpSession.authorizationHeader,
+                      [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred-proxy",
+                    },
                   },
                 },
               }
@@ -2165,7 +2195,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                         reasoningEffort: effort,
                         runtimePolicy: turnInput.runtimePolicy,
                       }) +
-                      (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : ""),
+                      (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
+                      (hasT3Mcp ? `\n${T3_CODE_DEFERRED_PROXY_INSTRUCTIONS}\n` : ""),
                   },
                   ...parts,
                 ],

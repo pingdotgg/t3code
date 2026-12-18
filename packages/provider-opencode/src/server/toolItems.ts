@@ -1,8 +1,13 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import {
+  resolveT3McpToolId,
+  T3_MCP_TOOL_CALL_PROXY,
+  unwrapT3ToolCallProxy,
+} from "@t3tools/shared/t3McpToolPresentation";
 import {
   commandDescription,
   formatReadToolLabel,
@@ -213,12 +218,21 @@ function openCodeCodeModeToolCalls(
   return toolCalls.flatMap((call: unknown, index) => {
     if (typeof call !== "object" || call === null) return [];
     const { tool, status, input } = call as Record<string, unknown>;
-    return tool === `${mcpServerName}.${toolName}` &&
-      status === "completed" &&
-      typeof input === "object" &&
-      input !== null
-      ? [{ index, input: input as Record<string, unknown> }]
-      : [];
+    if (status !== "completed" || typeof input !== "object" || input === null) return [];
+    if (tool === `${mcpServerName}.${toolName}`) {
+      return [{ index, input: input as Record<string, unknown> }];
+    }
+    if (tool === `${mcpServerName}.${T3_MCP_TOOL_CALL_PROXY}`) {
+      const unwrapped = unwrapT3ToolCallProxy({
+        serverName: mcpServerName,
+        toolName: T3_MCP_TOOL_CALL_PROXY,
+        args: input,
+      });
+      if (unwrapped?.toolName === toolName) {
+        return [{ index, input: unwrapped.args }];
+      }
+    }
+    return [];
   });
 }
 
@@ -349,10 +363,30 @@ export function openCodeToolTurnItem(
     readonly input: Record<string, unknown>;
     readonly output: string | undefined;
     readonly completedMetadata: unknown;
+    readonly matchingMcpServers?: ReadonlyArray<string> | undefined;
     readonly files?: ReadonlyArray<{ readonly uri: string; readonly mime: string }> | undefined;
   },
 ): OrchestrationV2TurnItem {
-  const { input, output } = tool;
+  const { input, output, matchingMcpServers } = tool;
+  const serverName = matchingMcpServers?.length === 1 ? matchingMcpServers[0] : undefined;
+  const toolName = serverName === undefined ? tool.name : tool.name.slice(serverName.length + 1);
+  const proxy = unwrapT3ToolCallProxy({ serverName, toolName, args: input });
+  if (proxy || matchingMcpServers?.length) {
+    return {
+      ...base,
+      type: "dynamic_tool",
+      ...mcpToolPresentation({
+        serverName: proxy ? "t3-code" : serverName,
+        toolName: proxy?.toolName ?? toolName,
+        title: base.title === tool.name ? undefined : base.title,
+      }),
+      toolName: proxy ? `t3-code.${proxy.toolName}` : tool.name,
+      input: proxy?.args ?? input,
+      ...(output === undefined && !tool.files?.length
+        ? {}
+        : { output: openCodeToolOutput(output, tool.files) }),
+    };
+  }
   switch (openCodeToolProjectionKind(tool.name)) {
     case "command_execution": {
       const exitCode = recordNumber(tool.completedMetadata, "exit", "exitCode");

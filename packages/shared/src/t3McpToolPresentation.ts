@@ -554,6 +554,57 @@ export function isT3McpServerName(server: string): boolean {
   return T3_MCP_SERVER_ALIASES.has(server.toLowerCase());
 }
 
+export const T3_MCP_TOOL_CALL_PROXY = "tool_call";
+
+const T3_MCP_QUALIFIED_TOOL = /^(?:mcp[-_]{1,2})?t3[-_ ]?code(?:-[a-f0-9]+)?(?:__|[-_.:/ ])(.+)$/i;
+const T3_MCP_HASHED_SERVER_NAME = /^t3[-_ ]?code(?:-[a-f0-9]+)?$/i;
+
+function proxyArgs(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+  }
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** Unwraps T3's `deferred-proxy` `tool_call({ name, arguments })` into its inner tool and args. */
+export function unwrapT3ToolCallProxy(input: {
+  readonly toolName: string | undefined;
+  readonly serverName?: string | undefined;
+  readonly args: unknown;
+}): { readonly toolName: string; readonly args: Record<string, unknown> } | undefined {
+  const toolName = input.toolName?.trim();
+  if (!toolName) return undefined;
+  const isProxy =
+    input.serverName !== undefined
+      ? (isT3McpServerName(input.serverName) || T3_MCP_HASHED_SERVER_NAME.test(input.serverName)) &&
+        toolName.toLowerCase() === T3_MCP_TOOL_CALL_PROXY
+      : T3_MCP_QUALIFIED_TOOL.exec(normalizeT3McpToolLabel(toolName))?.[1]?.toLowerCase() ===
+        T3_MCP_TOOL_CALL_PROXY;
+  if (!isProxy) return undefined;
+  const raw = proxyArgs(input.args);
+  const innerRaw =
+    typeof raw?.name === "string" ? raw : (proxyArgs(raw?.arguments) ?? proxyArgs(raw?.tool_input));
+  const name = typeof innerRaw?.name === "string" ? innerRaw.name.trim() : "";
+  const delegated = T3_MCP_QUALIFIED_TOOL.exec(name)?.[1] ?? name;
+  if (
+    delegated.length === 0 ||
+    delegated === T3_MCP_TOOL_CALL_PROXY ||
+    delegated === "tool_search"
+  ) {
+    return undefined;
+  }
+  return {
+    toolName: delegated,
+    args: proxyArgs(innerRaw?.arguments) ?? {},
+  };
+}
+
 export function resolveT3McpToolId(toolName: string | null | undefined): string | null {
   const name = toolName == null ? null : resolveT3McpToolName(toolName);
   return name !== null && Object.hasOwn(T3_MCP_TOOLS, name) ? name : null;
