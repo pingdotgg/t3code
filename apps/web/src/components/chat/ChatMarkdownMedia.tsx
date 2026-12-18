@@ -30,6 +30,7 @@ import { DRIVE_COLON } from "../../markdown-clipboard";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
+import { SelectionQuoteButton } from "./SelectionQuoteButton";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { markdownImageGallery, markdownImageItems } from "./markdownImageGallery";
@@ -279,23 +280,36 @@ export function ChatMarkdownImage(props: {
   if (settled) {
     return (
       <MediaActions source={props.actionsSource}>
-        <img
-          {...props.imageProps}
-          ref={markLoadedIfComplete}
-          src={src}
-          alt={props.alt}
-          data-markdown-copy={props.copyMarkdown}
-          decoding="async"
-          loading="lazy"
-          className={cn(
-            CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME,
-            props.className,
-            props.onImageExpand && "cursor-zoom-in",
-          )}
-          style={props.style}
-          {...expandableMarkdownImageProps(props.onImageExpand, props.alt, m)}
-          {...imageEvents(src)}
-        />
+        <span
+          className={props.standalone ? "group/image relative inline-block max-w-full" : undefined}
+        >
+          <img
+            {...props.imageProps}
+            ref={markLoadedIfComplete}
+            src={src}
+            alt={props.alt}
+            data-markdown-copy={props.copyMarkdown}
+            decoding="async"
+            loading="lazy"
+            className={cn(
+              CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME,
+              props.className,
+              props.onImageExpand && "cursor-zoom-in",
+            )}
+            style={props.style}
+            {...expandableMarkdownImageProps(props.onImageExpand, props.alt, m)}
+            {...imageEvents(src)}
+          />
+          {props.standalone ? (
+            <SelectionQuoteButton
+              attachment={{
+                name: props.alt.trim() || props.actionsSource.name,
+                url: src,
+              }}
+              className="absolute end-1 top-1 opacity-0 transition-opacity focus-visible:opacity-100 group-hover/image:opacity-100"
+            />
+          ) : null}
+        </span>
       </MediaActions>
     );
   }

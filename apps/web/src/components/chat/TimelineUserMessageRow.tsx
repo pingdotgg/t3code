@@ -53,6 +53,7 @@ import {
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { AssistantCitationSource } from "./AssistantCitationSource";
+import { SelectionQuoteButton } from "./SelectionQuoteButton";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
@@ -1264,6 +1265,9 @@ function UserTimelineRow({
                           >
                             <DownloadIcon />
                           </SharedTooltipTrigger>
+                          <SelectionQuoteButton
+                            attachment={{ name: label, url: file.previewUrl ?? null }}
+                          />
                         </div>
                       );
                     }
