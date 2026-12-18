@@ -145,6 +145,9 @@ export const HZ_CSS = `
 .hz-card svg{width:100%;height:100%}
 .hz-card-sheen{position:absolute;inset:0;pointer-events:none;background:radial-gradient(520px circle at var(--px,30%) var(--py,0%),rgba(255,255,255,.07),transparent 62%)}
 .hz-ctl-row{position:absolute;display:flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box}
+.hz-ctl-row-card{justify-content:space-between;padding:0 !important}
+.hz-ctl-row-card .hz-ctl{flex:1 1 0;min-width:0}
+.hz-ctl-row-card .hz-themes{flex:0 0 auto}
 .hz-root .hz-ctl{height:38px;padding:0 13px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:12.5px;font-weight:500;letter-spacing:-.005em;white-space:nowrap;color:rgba(245,246,248,.9);background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -12px rgba(0,0,0,.7);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);transition:background-color 160ms ease,transform 160ms ease}
 .hz-root .hz-ctl:hover{background:rgba(38,40,48,.72)}
 .hz-root .hz-ctl:active{transform:scale(.97)}
@@ -245,7 +248,8 @@ export function finaleLayout(v: Omit<Vp, "hy">) {
         : clamp(16, h * 0.032, 34);
   const headH = portrait ? 30 : Math.max(clamp(14, w * 0.0125, 19), 28);
   const top = Math.round(headTop + headH + gap);
-  const bottom = Math.round(transportBottom + TBTN + gap + (bar ? 0 : CTL_H + 14));
+  const ctlGap = 12;
+  const bottom = Math.round(transportBottom + 44 + ctlGap + (bar ? 0 : CTL_H + ctlGap));
   const side = portrait ? 16 : m;
   const aspect = portrait ? CARD_ASPECT.port : CARD_ASPECT.land;
   const cw = Math.max(120, Math.floor(Math.min(w - 2 * side, (h - top - bottom) * aspect)));
@@ -878,9 +882,9 @@ export function FinaleStage<T extends string>({
         </>
       ) : (
         <div
-          className="hz-ctl-row hz-fade"
+          className="hz-ctl-row hz-ctl-row-card hz-fade"
           data-testid="hz-ctl-row"
-          style={{ left: 0, width: w, top: cy + ch + 10, ...d(620) }}
+          style={{ left: cx, width: cw, top: cy + ch + 12, ...d(620) }}
         >
           {hideBtn}
           {finishBtn}

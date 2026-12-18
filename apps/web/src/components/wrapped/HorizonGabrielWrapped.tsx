@@ -438,7 +438,15 @@ function CoverBeat({ model, vp }: BeatProps) {
         className="hz-abs hz-mono hz-fade"
         style={
           portrait
-            ? { left: m, top: Math.min(hy + depth + 20, h - 108), ...d(620) }
+            ? {
+                left: m,
+                right: m,
+                top: Math.min(hy + depth + 16, h - 134),
+                display: "flex",
+                flexDirection: "column",
+                gap: 6,
+                ...d(620),
+              }
             : {
                 right: m,
                 bottom: h - hy + 16,
@@ -450,8 +458,16 @@ function CoverBeat({ model, vp }: BeatProps) {
               }
         }
       >
-        {!portrait && model.environmentLabels.length > 0 ? (
-          <div style={{ color: "rgba(244,239,230,0.7)" }}>{model.environmentLabels.join(", ")}</div>
+        {model.environmentLabels.length > 0 ? (
+          <div
+            style={{
+              color: "rgba(244,239,230,0.7)",
+              lineHeight: 1.4,
+              whiteSpace: portrait ? "normal" : "nowrap",
+            }}
+          >
+            {Array.from(new Set(model.environmentLabels)).join(", ")}
+          </div>
         ) : null}
         <b>{rangeStr}</b>
       </div>
@@ -674,14 +690,14 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
           </div>
         ) : null}
 
-        {notablePrs.length > 0 ? (
+        {!portrait && notablePrs.length > 0 ? (
           <div
             className="hz-fade"
             style={{
               display: "flex",
               flexDirection: "column",
-              gap: portrait ? 6 : 8,
-              paddingTop: runnerUps.length > 0 ? (portrait ? 6 : 8) : 0,
+              gap: 8,
+              paddingTop: runnerUps.length > 0 ? 8 : 0,
               ...d(780),
             }}
           >
@@ -694,7 +710,7 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
                   justifyContent: "space-between",
                   alignItems: "baseline",
                   gap: 16,
-                  fontSize: portrait ? "10.5px" : "clamp(12px, 1.05cqw, 15px)",
+                  fontSize: "clamp(12px, 1.05cqw, 15px)",
                   color: "rgba(14,16,21,0.72)",
                 }}
               >
@@ -709,7 +725,7 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
                   <b style={{ color: COBALT }}>
                     {pr.number !== null ? `#${pr.number}` : <T>TOP PR</T>}
                   </b>{" "}
-                  · {truncateLabel(pr.title, portrait ? 30 : 68)}
+                  · {truncateLabel(pr.title, 68)}
                 </span>
                 {pr.linesAdded > 0 || pr.linesDeleted > 0 ? (
                   <span style={{ flexShrink: 0, color: "#0E1015", fontWeight: 600 }}>
@@ -719,7 +735,7 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
               </div>
             ))}
           </div>
-        ) : model.deepestThread ? (
+        ) : !portrait && model.deepestThread ? (
           <div
             className="hz-mono hz-fade"
             style={{
@@ -727,8 +743,8 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
               justifyContent: "space-between",
               alignItems: "baseline",
               gap: 16,
-              paddingTop: runnerUps.length > 0 ? (portrait ? 6 : 8) : 0,
-              fontSize: portrait ? "10.5px" : "clamp(12px, 1.05cqw, 15px)",
+              paddingTop: runnerUps.length > 0 ? 8 : 0,
+              fontSize: "clamp(12px, 1.05cqw, 15px)",
               color: "rgba(14,16,21,0.72)",
               ...d(780),
             }}
@@ -744,7 +760,7 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
               <b style={{ color: COBALT }}>
                 <T>DEEPEST THREAD</T>
               </b>{" "}
-              · {truncateLabel(model.deepestThread.title, portrait ? 28 : 56)}
+              · {truncateLabel(model.deepestThread.title, 56)}
             </span>
             <span style={{ flexShrink: 0, color: "#0E1015", fontWeight: 600 }}>
               {model.deepestThread.runs.toLocaleString("en-US")} runs
@@ -2760,6 +2776,7 @@ function Chrome({
         <button
           type="button"
           className="hz-tbtn"
+          style={isLast ? { minWidth: 118 } : undefined}
           aria-label={copy.previous}
           tabIndex={tab}
           disabled={isFirst}
@@ -2830,6 +2847,7 @@ function Chrome({
           <button
             type="button"
             className="hz-tbtn"
+            style={{ minWidth: 118 }}
             aria-label={copy.replay}
             tabIndex={tab}
             onMouseDown={(e) => e.preventDefault()}
