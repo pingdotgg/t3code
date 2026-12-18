@@ -1671,20 +1671,21 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
 
     // Synchronous lstat is several times faster than queueing each call on the thread pool, and
     // every warmup search pays for this scan; it runs in short slices so other work still gets in.
-    const oversized: Array<string> = [];
+    const excludes: Array<string> = [];
+    let length = 0;
     let sliceEnd = performance.now() + GIT_GREP_STAT_SLICE_MS;
     for (const relativePath of relativePaths) {
       if (performance.now() > sliceEnd) {
         yield* Effect.yieldNow;
         sliceEnd = performance.now() + GIT_GREP_STAT_SLICE_MS;
       }
-      if (isOversizedForGitGrep(path.join(cwd, relativePath))) oversized.push(relativePath);
+      if (!isOversizedForGitGrep(path.join(cwd, relativePath))) continue;
+      const exclude = `:(exclude,literal)${relativePath}`;
+      length += exclude.length + (excludes.length === 0 ? 0 : 1);
+      if (length > GIT_GREP_MAX_EXCLUDE_CHARS) return Option.none<ReadonlyArray<string>>();
+      excludes.push(exclude);
     }
-
-    const excludes = oversized.map((relativePath) => `:(exclude,literal)${relativePath}`);
-    return excludes.join(" ").length > GIT_GREP_MAX_EXCLUDE_CHARS
-      ? Option.none<ReadonlyArray<string>>()
-      : Option.some<ReadonlyArray<string>>(excludes);
+    return Option.some<ReadonlyArray<string>>(excludes);
   });
 
   // Like ripgrep and fff, a `.ignore` re-include overrules Git's ignore rules, which git grep's
