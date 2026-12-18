@@ -27,6 +27,7 @@ import {
   EMBER_THEME,
   GROVE_THEME,
   IRIS_THEME,
+  INTENT_THEME,
   OCEAN_THEME,
 } from "../../themePalette";
 import {
@@ -62,6 +63,7 @@ const MAINTAINER_THEMES: ReadonlyArray<ThemeDefinition> = [
   OCEAN_THEME,
   EMBER_THEME,
   IRIS_THEME,
+  INTENT_THEME,
 ];
 
 function collectionVariantLabels(themes: ReadonlyArray<ThemeDefinition>): ReadonlyArray<string> {
