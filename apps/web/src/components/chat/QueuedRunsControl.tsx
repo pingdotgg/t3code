@@ -35,6 +35,7 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   Clock3Icon,
+  GripVerticalIcon,
   MessagesSquareIcon,
   PencilIcon,
   XIcon,
@@ -135,6 +136,8 @@ export function QueuedRunsControl({
   const [showAll, setShowAll] = useState(false);
   const queueListId = useId();
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
+  const [draggedRunId, setDraggedRunId] = useState<RunId | null>(null);
+  const [dropTarget, setDropTarget] = useState<RunId | null>(null);
   const steerInFlightRef = useRef(false);
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
   const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
@@ -287,6 +290,14 @@ export function QueuedRunsControl({
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;
   const visibleItems = collapsible && !showAll ? items.slice(0, QUEUE_VISIBLE_ROWS - 1) : items;
 
+  const endDrag = () => {
+    setDraggedRunId(null);
+    setDropTarget(null);
+  };
+  const canDrag = props.canOperateThread && busyRunId === null && props.editingRunId === null;
+  const from =
+    canDrag && draggedRunId ? queued.findIndex(({ run }) => run.id === draggedRunId) : -1;
+
   const move = async (runId: RunId, beforeRunId: RunId | null, expand: boolean) => {
     if (expand) setShowAll(true);
     setBusyRunId(runId);
@@ -337,6 +348,8 @@ export function QueuedRunsControl({
                 ),
               );
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
+          const to = item.serverIndex;
+          const canDrop = from >= 0 && to !== null && from !== to;
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
@@ -348,7 +361,27 @@ export function QueuedRunsControl({
               aria-posinset={position + 1}
               aria-setsize={items.length}
               aria-current={isEditing ? "true" : undefined}
-              className="group/queued flex w-full flex-col items-end gap-1"
+              onDragOver={(event) => {
+                if (!canDrop) return;
+                event.preventDefault();
+                setDropTarget(item.runId);
+              }}
+              onDragLeave={() => setDropTarget(null)}
+              onDrop={(event) => {
+                if (!canDrop || !draggedRunId) return;
+                event.preventDefault();
+                endDrag();
+                const before = queued[to + (from < to ? 1 : 0)]?.run.id ?? null;
+                void move(draggedRunId, before, false);
+              }}
+              className={cn(
+                "group/queued flex w-full flex-col items-end gap-1",
+                canDrop &&
+                  dropTarget === item.runId && [
+                    "relative after:absolute after:inset-x-0 after:h-0.5 after:bg-primary",
+                    from < to ? "after:-bottom-1.5" : "after:-top-1.5",
+                  ],
+              )}
             >
               <QueuedMessage
                 environmentId={props.environmentId}
@@ -365,6 +398,20 @@ export function QueuedRunsControl({
                 queued.length > 1 &&
                 !isEditing ? (
                   <span className="flex opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
+                    {canDrag ? (
+                      <span
+                        draggable
+                        aria-hidden="true"
+                        className="flex size-6 cursor-grab items-center justify-center"
+                        onDragStart={(event) => {
+                          event.dataTransfer.effectAllowed = "move";
+                          setDraggedRunId(item.runId);
+                        }}
+                        onDragEnd={endDrag}
+                      >
+                        <GripVerticalIcon className="size-3.5" />
+                      </span>
+                    ) : null}
                     {queuedRunMoves(queued, item.serverIndex, messages).map(
                       ({ id, title, beforeRunId }) => (
                         <SharedTooltipTrigger
