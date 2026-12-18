@@ -9,6 +9,7 @@ import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
+  UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@t3tools/client-runtime/source-control-clients";
 import { AppRoute } from "../../routes.ts";
 import type {
@@ -27,6 +28,7 @@ import {
   SavePullRequestReviewSummary,
 } from "./pullRequestReviewDrafts.ts";
 import { pullRequestCompletionScope, type DetailTab } from "./pullRequestRef.ts";
+import { PullRequestArtifactsTab } from "./PullRequestArtifactsTab.ts";
 import {
   addSelectionToAgentHandoff,
   pullRequestReferenceChip,
@@ -196,7 +198,21 @@ const TABS: ReadonlyArray<{ readonly value: DetailTab; readonly label: Marked }>
   { value: "guide", label: msg({ context: "pull request tab" })`Guide` },
   { value: "timeline", label: msg({ context: "pull request tab" })`Timeline` },
   { value: "code", label: msg({ context: "pull request tab" })`Code` },
+  { value: "artifacts", label: msg({ context: "pull request tab" })`Artifacts` },
 ];
+
+/** apps/web's pullRequestTabUsesActivity: every tab but Guide and Artifacts shows the activity. */
+const tabUsesActivity = (tab: DetailTab) => tab !== "guide" && tab !== "artifacts";
+
+/** The host's artifacts page for the pull request, where its host and the server offer one. */
+const artifactsUrlOf = (detail: {
+  readonly provider: SourceControlProviderKind;
+  readonly url: string;
+  readonly capabilities: { readonly artifacts?: boolean | undefined };
+}) =>
+  detail.capabilities.artifacts === true
+    ? (sourceControlClients.get(detail.provider).changeRequestArtifactsUrl?.(detail.url) ?? null)
+    : null;
 
 const reload = (reference: PullRequestDetailPanelProps["reference"], dropHostCache: boolean) =>
   ReloadPullRequest.make({ reference, dropHostCache });
@@ -305,7 +321,7 @@ function revealPatch(model: PullRequestDetailPanelModel, seq: number, url: strin
   return {
     tab,
     codeCommit: tab === "code" ? pullRequestLinkCommit(url) : model.codeCommit,
-    activityWanted: model.activityWanted || tab !== "guide",
+    activityWanted: model.activityWanted || tabUsesActivity(tab),
     collapsedSections:
       anchor?.kind === "checks"
         ? model.collapsedSections.filter((id) => id !== "checks")
@@ -369,7 +385,7 @@ export const PullRequestDetailPanel = Html.component({
         threadPicker: null,
         unseenHeadSha: null,
         tab: $.props.initialTab ?? "summary",
-        activityWanted: ($.props.initialTab ?? "summary") !== "guide",
+        activityWanted: tabUsesActivity($.props.initialTab ?? "summary"),
         notice: null,
         writeError: null,
         pending: null,
@@ -785,7 +801,7 @@ export const PullRequestDetailPanel = Html.component({
         const step = $.evolve({
           tab,
           codeCommit: null,
-          activityWanted: (wanted) => wanted || tab !== "guide",
+          activityWanted: (wanted) => wanted || tabUsesActivity(tab),
         });
         return tab === $.model.tab ? step : step.emit(Events.ChangedTab({ tab }));
       },
@@ -809,7 +825,7 @@ export const PullRequestDetailPanel = Html.component({
       },
       // apps/web's handleTabIntent: a tab that shows the activity reads it ahead of the press.
       PointedAtTab: ($, { tab }) =>
-        tab !== null && (tab === "guide" || $.model.activityWanted)
+        tab !== null && (!tabUsesActivity(tab) || $.model.activityWanted)
           ? $
           : $.run(
               PrefetchPullRequestActivity.make({
@@ -1462,7 +1478,7 @@ export const PullRequestDetailPanel = Html.component({
           ? PullRequestDetailGhost(h, {
               seed: h.props.seed ?? null,
               number: h.props.reference.number,
-              tabs: TABS.filter((tab) => tab.value !== "guide").map((tab) => ({
+              tabs: TABS.filter((tab) => tabUsesActivity(tab.value)).map((tab) => ({
                 value: tab.value,
                 label: m(tab.label),
               })),
@@ -1508,7 +1524,11 @@ export const PullRequestDetailPanel = Html.component({
         completionScope: pullRequestCompletionScope(detail.capabilities, h.props.reference),
       };
       // An unavailable tab falls back without overwriting the saved choice, as in apps/web.
-      const tab = model.tab === "guide" && !loaded.guidesEnabled ? "summary" : model.tab;
+      const artifactsUrl = artifactsUrlOf(detail);
+      const tabAvailable = (value: DetailTab) =>
+        (value !== "guide" || loaded.guidesEnabled) &&
+        (value !== "artifacts" || artifactsUrl !== null);
+      const tab = tabAvailable(model.tab) ? model.tab : "summary";
       const checks = checksSummary(detail.checks, m);
       // apps/web's approvalCount: current approvals, only with every verdict in hand.
       const approvalCount =
@@ -1526,16 +1546,17 @@ export const PullRequestDetailPanel = Html.component({
             key: "detail-tabs",
             label: m(msg("Pull request tabs")),
             value: tab,
-            options: TABS.filter((tab) => tab.value !== "guide" || loaded.guidesEnabled).map(
-              (tab) => ({ value: tab.value, label: m(tab.label) }),
-            ),
+            options: TABS.filter((tab) => tabAvailable(tab.value)).map((tab) => ({
+              value: tab.value,
+              label: m(tab.label),
+            })),
             onChange: (tab) => Msg.SelectedTab({ tab }),
             onIntent: (tab) => Msg.PointedAtTab({ tab }),
           }),
           tab === "summary"
             ? h.span
                 .class(
-                  "ml-auto flex h-4 min-w-0 flex-1 flex-wrap content-start items-center justify-end gap-x-1.5 overflow-hidden text-xs text-muted-foreground",
+                  "ml-auto flex h-4 min-w-4 flex-1 flex-wrap content-start items-center justify-end gap-x-1.5 overflow-hidden text-xs text-muted-foreground",
                 )
                 .attr("aria-label", m(msg`Checks: ${{ summary: checks.summary }}`))
                 .children(
@@ -1747,9 +1768,33 @@ export const PullRequestDetailPanel = Html.component({
                                     ? Msg.RequestedFinishReviewFromGuide()
                                     : Msg.SelectedTab({ tab: "code" }),
                         })
-                      : tab === "summary"
-                        ? SummaryTab(h, state, loaded, h.props.theme, m, h.props.reference)
-                        : TimelineTab(h, state, loaded, h.props.theme, m),
+                      : tab === "artifacts" && artifactsUrl !== null
+                        ? PullRequestArtifactsTab(h, {
+                            key: `artifacts:${detail.repository}#${detail.number}:${detail.headSha ?? ""}`,
+                            props: {
+                              reference: h.props.reference,
+                              headSha: detail.headSha ?? null,
+                              url: artifactsUrl,
+                              openLabel:
+                                sourceControlClients.get(detail.provider) ===
+                                UNKNOWN_SOURCE_CONTROL_CLIENT
+                                  ? m(msg("Open on host"))
+                                  : m(
+                                      msg`Open on ${{ host: sourceControlClients.get(detail.provider).label }}`,
+                                    ),
+                              theme: h.props.theme,
+                              detail: {
+                                provider: detail.provider,
+                                url: detail.url,
+                                repository: detail.repository,
+                                workspaceRoot: detail.workspaceRoot,
+                              },
+                              refreshToken: model.codeRefresh ?? 0,
+                            },
+                          })
+                        : tab === "summary"
+                          ? SummaryTab(h, state, loaded, h.props.theme, m, h.props.reference)
+                          : TimelineTab(h, state, loaded, h.props.theme, m),
                   ),
               );
 

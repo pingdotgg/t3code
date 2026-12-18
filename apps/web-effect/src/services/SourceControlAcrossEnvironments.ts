@@ -629,6 +629,7 @@ const make = Effect.gen(function* () {
     pullRequestFilterOptions: byEnvironment((api) => api.pullRequestFilterOptions),
     pullRequestDetail: byEnvironment((api) => api.pullRequestDetail),
     pullRequestActivity: byEnvironment((api) => api.pullRequestActivity),
+    pullRequestArtifacts: byEnvironment((api) => api.pullRequestArtifacts),
     pullRequestDiff: byEnvironment((api) => api.pullRequestDiff),
     pullRequestFilesViewed: byEnvironment((api) => api.pullRequestFilesViewed),
     pullRequestDiffFileContents: byEnvironment((api) => api.pullRequestDiffFileContents),
