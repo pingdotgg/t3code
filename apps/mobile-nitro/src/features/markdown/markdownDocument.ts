@@ -12,6 +12,7 @@ import {
   parseMarkdownFileLink,
   visitMarkdownLines,
 } from "@t3tools/shared/markdownLinks";
+import { markdownWithNativeAutolinks as wrapNativeAutolinks } from "@t3tools/shared/markdownNativeAutolinks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
 const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
@@ -924,6 +925,9 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
     aliases,
   };
 }
+
+/** Bare URLs md4c would leave as text, wrapped as `<url>` like apps/mobile does. */
+export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 
 /** The document with its inline HTML `<img>` tags as Markdown images. */
 export const markdownWithHtmlImages = cached((markdown: string): string =>

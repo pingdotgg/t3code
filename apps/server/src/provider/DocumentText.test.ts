@@ -98,8 +98,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v10.txt", "Price: $5\n5678\n1234");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v12.txt");
-        expect(NodeFS.readFileSync(path + "-v12.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v13.txt");
+        expect(NodeFS.readFileSync(path + "-v13.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v10.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -616,17 +616,21 @@ describe("DocumentText", () => {
               '<workbook><sheets><sheet name="Inventory_x000A_West&#x9;9" r:id="a"/><sheet name="Flags" r:id="b"/></sheets></workbook>',
             "xl/_rels/workbook.xml.rels":
               '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
-            "xl/sharedStrings.xml": "<sst><si><t>Lantern</t></si></sst>",
+            "xl/sharedStrings.xml":
+              "<sst><si><t>Lantern</t></si>" +
+              '<si><r><rPr><sz val="10"/></rPr><t xml:space="preserve">Cells (×10</t></r><r><rPr><vertAlign val="superscript"/><sz val="10"/></rPr><t xml:space="preserve">6</t></r><r><rPr><sz val="10"/></rPr><t xml:space="preserve">) vs 106</t></r></si>' +
+              '<si><r><t>H</t></r><r><rPr><vertAlign val="subscript"/></rPr><t>2</t></r><r><t>O, 1</t></r><r><rPr><vertAlign val="superscript"/></rPr><t>st</t></r></si></sst>',
             "xl/styles.xml":
               '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy-mm-dd&#xA;&#x9;hh:mm"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>',
             "xl/worksheets/a.xml":
-              '<worksheet><row><c t="s"><v>0</v></c><c><f>SUM(11,22)</f><v>33</v></c></row></worksheet>',
+              '<worksheet><row><c t="s"><v>0</v></c><c><f>SUM(11,22)</f><v>33</v></c></row>' +
+              '<row><c t="s"><v>1</v></c><c t="s"><v>2</v></c></row></worksheet>',
             "xl/worksheets/b.xml":
               '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row>' +
               '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
           },
           expected: [
-            "## Sheet: Inventory West 9\nLantern\t33",
+            "## Sheet: Inventory West 9\nLantern\t33\nCells (×10⁶) vs 106\tH₂O, 1st",
             "## Sheet: Flags",
             "true\tfalse",
             "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
@@ -771,6 +775,9 @@ describe("DocumentText", () => {
               "<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mn>234</mn></munderover><mi>i</mi>" +
               "<mo>+</mo><munder><mo>∏</mo><mi>k</mi></munder><mover><mi>x</mi><mo>→</mo></mover>" +
               '<mo>+</mo><mover accent="TRUE"><mo>∫</mo><mo>¯</mo></mover></math>.</p>' +
+              '<p>Functions: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+              '<msub><mrow><mi mathvariant="normal">log</mi><mo>&#8289;</mo></mrow><mn>2</mn></msub><mi>n</mi><mo>+</mo>' +
+              '<msup><mrow><mi mathvariant="normal">sin</mi><mo>&#8289;</mo></mrow><mn>2</mn></msup><mi>x</mi></math>.</p>' +
               '<p>Terms: <math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>x</mi><msup><mi>i</mi><mn>2</mn></msup></msub></math>.</p>' +
               "</body></html>",
             "OEBPS/a.xhtml":
@@ -801,6 +808,7 @@ describe("DocumentText", () => {
             "Side: root[3](125).",
             "Sequence: a_(i+1)=a_i+1.",
             "Series: ∑_(i=1)^234 i+∏_k x→+∫¯.",
+            "Functions: log\u2061_2 n+sin\u2061^2 x.",
             "Terms: x_i^2+x_(i^2).",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
@@ -872,8 +880,10 @@ describe("DocumentText", () => {
           }
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
-          if (item.ext === "xlsx")
+          if (item.ext === "xlsx") {
             NodeFS.writeFileSync(path + "-v2.txt", "## Sheet: Inventory\nWest\t9");
+            NodeFS.writeFileSync(path + "-v3.txt", "Cells (×106) vs 106\tH2O, 1st");
+          }
           if (item.ext === "ods") {
             NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
             NodeFS.writeFileSync(path + "-v3.txt", "Sheet text\n\nchart.png");
@@ -909,6 +919,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v8.txt", "1 2, 1, 2");
             NodeFS.writeFileSync(path + "-v9.txt", "Changes: −42,−4207.");
             NodeFS.writeFileSync(path + "-v11.txt", "Series: ∑i=1234i+∏kx→.");
+            NodeFS.writeFileSync(path + "-v12.txt", "Functions: (log\u2061)_2 n+(sin\u2061)^2 x.");
           }
           const sidecar =
             item.ext === "odt"
@@ -918,7 +929,7 @@ describe("DocumentText", () => {
                 : item.ext === "pptx"
                   ? path + "-v19.txt"
                   : item.ext === "epub"
-                    ? path + "-v12.txt"
+                    ? path + "-v13.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
