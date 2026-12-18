@@ -238,8 +238,16 @@ const layerService = (input: {
   readonly environment?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
   readonly museUsageHome?: MuseUsageHome.MuseUsageHome["Service"];
-}) =>
-  layerCursorUsageAccounts(CursorAccountReader.layer).pipe(
+  readonly wrapFileSystem?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem;
+}) => {
+  const nodeServices =
+    input.wrapFileSystem === undefined
+      ? NodeServices.layer
+      : Layer.effect(
+          FileSystem.FileSystem,
+          Effect.map(FileSystem.FileSystem, input.wrapFileSystem),
+        ).pipe(Layer.provideMerge(NodeServices.layer));
+  return layerCursorUsageAccounts(CursorAccountReader.layer).pipe(
     Layer.provideMerge(AntigravityUsage.layer),
     Layer.provideMerge(
       Layer.succeed(
@@ -261,7 +269,7 @@ const layerService = (input: {
     Layer.provideMerge(
       ServerConfig.layerTest(process.cwd(), NodePath.join(input.home, input.prefix)),
     ),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provideMerge(Layer.mergeAll(nodeServices, NodeCrypto.layer)),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, input.platform ?? "linux")),
     Layer.provideMerge(Layer.succeed(HostProcess.Hostname, "usage-test-host")),
     Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, input.home)),
@@ -295,6 +303,7 @@ const layerService = (input: {
       }),
     ),
   );
+};
 
 function totalOutputTokens(summary: { buckets: readonly { totals: { outputTokens: number } }[] }) {
   return summary.buckets.reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0);
@@ -3848,6 +3857,109 @@ describe("UsageService", () => {
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-service-revision-test", home, settings })),
+        );
+      }),
+  );
+
+  it.effect(
+    "evicts idle scan caches from memory, reloads on demand, and preserves unpersisted dirty entries",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, home, settings } = yield* setup;
+        const prefix = "usage-service-idle-eviction-test";
+        const stateDir = NodePath.join(home, prefix, "userdata");
+        const conversations = NodePath.join(
+          stateDir,
+          "providers",
+          "antigravity",
+          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+          "antigravity-acp",
+          "conversations",
+        );
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+          await writeAntigravityStep(conversations);
+        });
+
+        let scanCacheReads = 0;
+        let antigravityCacheReads = 0;
+        let failScanCacheWrites = false;
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const initial = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(initial), 12);
+          yield* service.awaitPersisted;
+          assert.strictEqual(scanCacheReads, 1);
+          assert.strictEqual(antigravityCacheReads, 1);
+
+          // Active reads reset the idle timer and stay warm in memory without reloading disk caches.
+          yield* TestClock.adjust(Duration.minutes(4));
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 12);
+          yield* TestClock.adjust(Duration.minutes(4));
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 12);
+          assert.strictEqual(scanCacheReads, 1);
+          assert.strictEqual(antigravityCacheReads, 1);
+
+          // Once persisted and idle past 5 minutes, both scan caches evict from memory.
+          yield* service.awaitPersisted;
+          yield* TestClock.adjust(Duration.minutes(6));
+
+          // Deleting the transcript proves the post-eviction reload restores saved usage from disk.
+          yield* Effect.promise(() => NodeFSP.unlink(transcript));
+          const provisional = yield* service.readSummary({ ...WINDOW, provisional: true });
+          assert.strictEqual(totalOutputTokens(provisional), 12);
+          assert.strictEqual(
+            provisional.sources.find((source) => source.fingerprint.provider === "claude")
+              ?.refreshing,
+            true,
+          );
+
+          const reloaded = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(reloaded), 12);
+          assert.strictEqual(scanCacheReads, 2);
+          assert.strictEqual(antigravityCacheReads, 2);
+
+          // Unpersisted dirty cache entries are never evicted until a disk write succeeds.
+          failScanCacheWrites = true;
+          const secondTranscript = NodePath.join(NodePath.dirname(transcript), "session-2.jsonl");
+          yield* Effect.promise(() => NodeFSP.writeFile(secondTranscript, claudeLine(2, 9)));
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 21);
+          yield* service.awaitPersisted;
+          yield* Effect.promise(() => NodeFSP.unlink(secondTranscript));
+          yield* TestClock.adjust(Duration.minutes(6));
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 21);
+          assert.strictEqual(scanCacheReads, 2);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix,
+              home,
+              settings: withDefaultInstances(settings, "antigravity"),
+              wrapFileSystem: (fs) => ({
+                ...fs,
+                readFileString: (filePath, encoding) => {
+                  if (NodePath.basename(filePath) === "usage-scan-cache-v21.json") {
+                    scanCacheReads += 1;
+                  } else if (NodePath.basename(filePath) === "usage-antigravity-cache-v1.json") {
+                    antigravityCacheReads += 1;
+                  }
+                  return fs.readFileString(filePath, encoding);
+                },
+                rename: (oldPath, newPath) => {
+                  if (
+                    failScanCacheWrites &&
+                    NodePath.basename(newPath).startsWith("usage-scan-cache-v21.json")
+                  ) {
+                    return Effect.die(new Error("simulated scan cache write failure"));
+                  }
+                  return fs.rename(oldPath, newPath);
+                },
+              }),
+            }),
+          ),
         );
       }),
   );
