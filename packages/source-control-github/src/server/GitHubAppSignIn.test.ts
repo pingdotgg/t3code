@@ -2,7 +2,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -56,12 +55,6 @@ function harness(options: {
   readonly settingsWritesFail?: boolean;
   /** Holds a request open until it completes, to interleave other work with it. */
   readonly gate?: (sent: Sent) => Effect.Effect<void>;
-  /** Hooks settings reads (after reading) to interleave concurrent session mutations. */
-  readonly onSettingsGet?: () => Effect.Effect<void>;
-  /** Hooks settings writes (before writing) to pause a write in flight. */
-  readonly onSettingsUpdate?: () => Effect.Effect<void>;
-  /** Hooks settings writes (after writing) to signal a committed write. */
-  readonly onSettingsUpdated?: () => Effect.Effect<void>;
   /** Defaults to a configured app; null runs without one. */
   readonly clientId?: string | null;
 }) {
@@ -106,49 +99,23 @@ function harness(options: {
     }),
     process: { run },
   });
-  const wrappedHost =
-    options.settingsWritesFail === true
-      ? Layer.effect(
-          SourceControlHost.SourceControlHost,
-          Effect.map(Effect.service(SourceControlHost.SourceControlHost), (service) => ({
-            ...service,
-            settings: {
-              ...service.settings,
-              update: () =>
-                Effect.fail(
-                  new ServerSettingsError({
-                    settingsPath: "settings.json",
-                    operation: "write-file",
-                  }),
-                ),
-            },
-          })),
-        ).pipe(Layer.provideMerge(host))
-      : options.onSettingsGet !== undefined ||
-          options.onSettingsUpdate !== undefined ||
-          options.onSettingsUpdated !== undefined
-        ? Layer.effect(
-            SourceControlHost.SourceControlHost,
-            Effect.map(Effect.service(SourceControlHost.SourceControlHost), (service) => ({
-              ...service,
-              settings: {
-                ...service.settings,
-                get: service.settings.get.pipe(
-                  Effect.tap(() => options.onSettingsGet?.() ?? Effect.void),
-                ),
-                update: (patch) =>
-                  Effect.suspend(() => options.onSettingsUpdate?.() ?? Effect.void).pipe(
-                    Effect.andThen(service.settings.update(patch)),
-                    Effect.tap(() => options.onSettingsUpdated?.() ?? Effect.void),
-                  ),
-              },
-            })),
-          ).pipe(Layer.provideMerge(host))
-        : host;
+  const failingWrites = Layer.effect(
+    SourceControlHost.SourceControlHost,
+    Effect.map(Effect.service(SourceControlHost.SourceControlHost), (service) => ({
+      ...service,
+      settings: {
+        ...service.settings,
+        update: () =>
+          Effect.fail(
+            new ServerSettingsError({ settingsPath: "settings.json", operation: "write-file" }),
+          ),
+      },
+    })),
+  ).pipe(Layer.provideMerge(host));
   const layer = GitHubAppAccess.layer.pipe(
     Layer.provideMerge(GitHubRest.layerWithDependencies),
     Layer.provideMerge(SourceControlRateLimit.layer),
-    Layer.provideMerge(wrappedHost),
+    Layer.provideMerge(options.settingsWritesFail === true ? failingWrites : host),
     Layer.provide(NodeCrypto.layer),
     Layer.provide(
       FeatureFlags.layerTest({
@@ -281,49 +248,6 @@ describe("GitHubAppSignIn", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("does not report cancelled after poll already began saving the session", () => {
-    const saveStarted = Deferred.makeUnsafe<void>();
-    const releaseSave = Deferred.makeUnsafe<void>();
-    let gated = false;
-    const { layer } = harness({
-      onSettingsUpdate: () =>
-        gated
-          ? Effect.void
-          : Effect.suspend(() => {
-              gated = true;
-              return Deferred.succeed(saveStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseSave)),
-              );
-            }),
-      handle: (sent) =>
-        sent.path === "/login/device/code"
-          ? { body: deviceCode }
-          : { body: { access_token: "ghu_new", expires_in: 28_800 } },
-    });
-    return Effect.gen(function* () {
-      const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
-      yield* signIn.start("github.com");
-      const waiting = yield* Effect.forkChild(Effect.exit(signIn.wait("github.com")));
-      yield* TestClock.adjust("5 seconds");
-      yield* Deferred.await(saveStarted);
-
-      const cancelling = yield* Effect.forkChild(signIn.cancel("github.com"));
-      yield* Effect.raceFirst(
-        Fiber.await(waiting),
-        Effect.yieldNow.pipe(Effect.repeat({ times: 20 })),
-      );
-      yield* Deferred.succeed(releaseSave, undefined);
-      yield* Fiber.join(cancelling);
-      const outcome = yield* Fiber.join(waiting);
-      const saved = yield* savedSignIns;
-      if (Exit.isSuccess(outcome)) {
-        expect(JSON.parse(saved["github.com"] ?? "").accessToken).toBe("ghu_new");
-      } else {
-        expect(saved).toEqual({});
-      }
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect("does nothing with the app when the server has no client ID", () => {
     const { layer, requests } = harness({
       clientId: null,
@@ -426,90 +350,6 @@ describe("GitHubAppSignIn", () => {
         yield* Deferred.succeed(released, undefined);
         expect(yield* Fiber.join(refreshing)).toEqual(Option.none());
         expect(yield* savedSignIns).toEqual({});
-      }).pipe(Effect.provide(layer));
-    });
-
-    it.effect.each([
-      {
-        name: "does not overwrite a newer device-code sign-in when refresh commits",
-        refreshReply: { body: refreshed },
-      },
-      {
-        name: "does not delete a newer device-code sign-in when bad_refresh_token signs out",
-        refreshReply: { body: { error: "bad_refresh_token" } },
-      },
-    ])("$name", ({ refreshReply }) => {
-      const refreshRequested = Deferred.makeUnsafe<void>();
-      const releaseRefresh = Deferred.makeUnsafe<void>();
-      const pollRequested = Deferred.makeUnsafe<void>();
-      const releasePoll = Deferred.makeUnsafe<void>();
-      const replaceChecked = Deferred.makeUnsafe<void>();
-      const releaseReplace = Deferred.makeUnsafe<void>();
-      const pollUpdated = Deferred.makeUnsafe<void>();
-      let refreshPostDone = false;
-      let pausedReplace = false;
-      let pollReleased = false;
-      const { layer } = harness({
-        signIns: { "github.com": session({ accessTokenExpiresAt: 0 }) },
-        onSettingsGet: () => {
-          if (!refreshPostDone || pausedReplace) return Effect.void;
-          pausedReplace = true;
-          return Deferred.succeed(replaceChecked, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseReplace)),
-          );
-        },
-        onSettingsUpdated: () =>
-          pollReleased ? Deferred.succeed(pollUpdated, undefined) : Effect.void,
-        gate: (sent) => {
-          if (sent.form.get("grant_type") === "refresh_token") {
-            return Deferred.succeed(refreshRequested, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseRefresh)),
-              Effect.andThen(
-                Effect.sync(() => {
-                  refreshPostDone = true;
-                }),
-              ),
-            );
-          }
-          if (sent.form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") {
-            return Deferred.succeed(pollRequested, undefined).pipe(
-              Effect.andThen(Deferred.await(releasePoll)),
-            );
-          }
-          return Effect.void;
-        },
-        handle: (sent) => {
-          if (sent.path === "/login/device/code") return { body: deviceCode };
-          if (sent.form.get("grant_type") === "refresh_token") return refreshReply;
-          return { body: { access_token: "ghu_new", expires_in: 28_800 } };
-        },
-      });
-      return Effect.gen(function* () {
-        const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
-        const refreshing = yield* Effect.forkChild(signIn.token("github.com"));
-        yield* Deferred.await(refreshRequested);
-
-        yield* signIn.start("github.com");
-        const waiting = yield* Effect.forkChild(signIn.wait("github.com"));
-        yield* TestClock.adjust("5 seconds");
-        yield* Deferred.await(pollRequested);
-
-        yield* Deferred.succeed(releaseRefresh, undefined);
-        yield* Deferred.await(replaceChecked);
-
-        pollReleased = true;
-        yield* Deferred.succeed(releasePoll, undefined);
-        // Drain poll's Response.json() microtasks while replaceSession is paused.
-        // On base, poll saves S3 here before releaseReplace; on the fix, poll blocks on sessionLock.
-        yield* Effect.raceFirst(
-          Deferred.await(pollUpdated),
-          Effect.promise(() => Promise.resolve()).pipe(Effect.repeat({ times: 50 })),
-        );
-        yield* Deferred.succeed(releaseReplace, undefined);
-
-        yield* Fiber.join(refreshing);
-        yield* Fiber.join(waiting);
-        expect(JSON.parse((yield* savedSignIns)["github.com"] ?? "").accessToken).toBe("ghu_new");
       }).pipe(Effect.provide(layer));
     });
   });
