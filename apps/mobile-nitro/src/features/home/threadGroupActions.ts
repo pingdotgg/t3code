@@ -3,7 +3,6 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
-  listedThreadGroups,
   threadGroupEditTargets,
   threadGroupName,
 } from "@t3tools/client-runtime/state/thread-groups";
@@ -116,9 +115,12 @@ export async function addThreadToNewGroup(input: Thread) {
   const name = threadGroupName(entered);
   if (name === null) return;
   // Match only offered groups so typing a name cannot silently reopen a settled group.
-  const group = listedThreadGroups(liveThreads()).find(
-    (listed) => listed.name.toLowerCase() === name.toLowerCase(),
-  ) ?? { id: randomUUID(), name };
+  const group = appAtomRegistry
+    .get(environmentThreadShells.listedThreadGroupsAtom)
+    .find((listed) => listed.name.toLowerCase() === name.toLowerCase()) ?? {
+    id: randomUUID(),
+    name,
+  };
   if (thread.group?.id === group.id) return;
   impactHaptic();
   await setThreadGroups([{ thread, group }]);

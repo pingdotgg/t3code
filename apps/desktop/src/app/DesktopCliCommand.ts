@@ -51,6 +51,182 @@ const pathEntries = (value: string | undefined, separator: string) =>
 const sameWindowsPath = (left: string, right: string) =>
   left.replace(/[\\/]+$/, "").toLowerCase() === right.replace(/[\\/]+$/, "").toLowerCase();
 
+const HKEY_CURRENT_USER = -0x7fffffff;
+const REG_SZ = 1;
+const REG_EXPAND_SZ = 2;
+const ERROR_FILE_NOT_FOUND = 2;
+const RRF_NOEXPAND = 0x10000000;
+const RRF_RT_PATH_STRING = 0x6; // REG_SZ | REG_EXPAND_SZ
+const KEY_QUERY_VALUE = 0x0001;
+const KEY_SET_VALUE = 0x0002;
+
+export interface WindowsUserPathStoreService {
+  readonly read: () => Promise<string>;
+  readonly write: (value: string) => Promise<void>;
+}
+
+const callAsync = (fn: { async: (...args: Array<unknown>) => void }, ...args: Array<unknown>) =>
+  new Promise<number>((resolve, reject) => {
+    fn.async(...args, (error: Error | null, status: number) =>
+      error ? reject(error) : resolve(status),
+    );
+  });
+
+// Same contract as WINDOWS_USER_PATH_SCRIPT: keep REG_SZ/REG_EXPAND_SZ, never expand %VAR%,
+// and notify Explorer. Any unexpected status throws so the caller falls back to PowerShell.
+export function makeWindowsUserPathStore(
+  loadKoffi: () => Promise<typeof import("koffi")>,
+  subKey = "Environment",
+): WindowsUserPathStoreService {
+  const bind = async () => {
+    const koffi = await loadKoffi();
+    const advapi32 = koffi.load("advapi32.dll");
+    const user32 = koffi.load("user32.dll");
+    return {
+      getValue: advapi32.func("__stdcall", "RegGetValueW", "int32", [
+        "intptr_t",
+        "str16",
+        "str16",
+        "uint32",
+        "void *",
+        "void *",
+        "void *",
+      ]),
+      createKey: advapi32.func("__stdcall", "RegCreateKeyExW", "int32", [
+        "intptr_t",
+        "str16",
+        "uint32",
+        "str16",
+        "uint32",
+        "uint32",
+        "void *",
+        koffi.out(koffi.pointer("void *")),
+        "void *",
+      ]),
+      queryValue: advapi32.func("__stdcall", "RegQueryValueExW", "int32", [
+        "void *",
+        "str16",
+        "void *",
+        "void *",
+        "void *",
+        "void *",
+      ]),
+      setValue: advapi32.func("__stdcall", "RegSetValueExW", "int32", [
+        "void *",
+        "str16",
+        "uint32",
+        "uint32",
+        "void *",
+        "uint32",
+      ]),
+      closeKey: advapi32.func("__stdcall", "RegCloseKey", "int32", ["void *"]),
+      sendMessageTimeout: user32.func("__stdcall", "SendMessageTimeoutW", "intptr_t", [
+        "intptr_t",
+        "uint32",
+        "uintptr_t",
+        "str16",
+        "uint32",
+        "uint32",
+        koffi.out(koffi.pointer("uintptr_t")),
+      ]),
+    };
+  };
+  let bindings: ReturnType<typeof bind> | undefined;
+  const getBindings = () =>
+    (bindings ??= bind().catch((error: unknown) => {
+      bindings = undefined;
+      throw error;
+    }));
+
+  return {
+    read: async () => {
+      const { getValue } = await getBindings();
+      const data = Buffer.alloc(128 * 1024);
+      const bytes = Buffer.alloc(4);
+      bytes.writeUInt32LE(data.length);
+      const status = await callAsync(
+        getValue,
+        HKEY_CURRENT_USER,
+        subKey,
+        "Path",
+        RRF_NOEXPAND | RRF_RT_PATH_STRING,
+        null,
+        data,
+        bytes,
+      );
+      if (status === ERROR_FILE_NOT_FOUND) return "";
+      if (status !== 0) throw new Error(`RegGetValueW failed with status ${status}`);
+      const value = data.subarray(0, bytes.readUInt32LE()).toString("utf16le");
+      if (!value.endsWith("\0") || value.indexOf("\0") !== value.length - 1) {
+        throw new Error("Unexpected Windows PATH encoding");
+      }
+      return value.slice(0, -1);
+    },
+    write: async (value: string) => {
+      const { createKey, queryValue, setValue, closeKey, sendMessageTimeout } = await getBindings();
+      const handle: [unknown] = [null];
+      const createStatus = await callAsync(
+        createKey,
+        HKEY_CURRENT_USER,
+        subKey,
+        0,
+        null,
+        0,
+        KEY_QUERY_VALUE | KEY_SET_VALUE,
+        null,
+        handle,
+        null,
+      );
+      if (createStatus !== 0 || handle[0] == null) {
+        throw new Error(`RegCreateKeyExW failed with status ${createStatus}`);
+      }
+      try {
+        const type = Buffer.alloc(4);
+        const queryStatus = queryValue(handle[0], "Path", null, type, null, null) as number;
+        let kind = REG_EXPAND_SZ;
+        if (queryStatus === 0) {
+          kind = type.readUInt32LE();
+          if (kind !== REG_SZ && kind !== REG_EXPAND_SZ) {
+            throw new Error(`Windows user PATH has unexpected registry type ${kind}`);
+          }
+        } else if (queryStatus !== ERROR_FILE_NOT_FOUND) {
+          throw new Error(`RegQueryValueExW failed with status ${queryStatus}`);
+        }
+        const encoded = Buffer.from(`${value}\0`, "utf16le");
+        const setStatus = await callAsync(
+          setValue,
+          handle[0],
+          "Path",
+          0,
+          kind,
+          encoded,
+          encoded.length,
+        );
+        if (setStatus !== 0) throw new Error(`RegSetValueExW failed with status ${setStatus}`);
+      } finally {
+        closeKey(handle[0]);
+      }
+      // HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG, 5s: the PATH is already written.
+      await callAsync(
+        sendMessageTimeout,
+        0xffff,
+        0x001a,
+        0,
+        "Environment",
+        0x0002,
+        5000,
+        [0],
+      ).catch(() => undefined);
+    },
+  };
+}
+
+/** Native `HKCU\Environment\Path` access, provided by the Electron entry point. */
+export const WindowsUserPathStore = Context.Reference<WindowsUserPathStoreService | undefined>(
+  "@t3tools/desktop/app/DesktopCliCommand/WindowsUserPathStore",
+  { defaultValue: () => undefined },
+);
+
 // Preserve REG_EXPAND_SZ and %VAR% expansion; notify Explorer with WM_SETTINGCHANGE.
 // Failed reads must exit nonzero to prevent replacing PATH wholesale.
 const WINDOWS_USER_PATH_SCRIPT = `
@@ -94,6 +270,7 @@ export const make = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+  const userPathStore = yield* WindowsUserPathStore;
   const path = environment.path;
   const windows = environment.platform === "win32";
   const launcher = DesktopCliShim.launcherPath(environment);
@@ -159,13 +336,27 @@ export const make = Effect.gen(function* () {
         return stdout;
       }),
     );
+  // Native registry access first; PowerShell stays the fallback when koffi or Win32 fails.
+  const native = <A>(call: (store: WindowsUserPathStoreService) => Promise<A>) =>
+    Effect.tryPromise({
+      try: () =>
+        userPathStore === undefined
+          ? Promise.reject(new Error("No native store"))
+          : call(userPathStore),
+      catch: () => "NativeFailed" as const,
+    });
   // Explicit, so an inherited T3_SET=1 can never turn a read into a PATH write.
-  const readUserPath = powershell({ T3_SET: "0" }).pipe(
-    Effect.map((encoded) => Buffer.from(encoded.trim(), "base64").toString("utf8")),
+  const readUserPath = native((store) => store.read()).pipe(
+    Effect.catch(() =>
+      powershell({ T3_SET: "0" }).pipe(
+        Effect.map((encoded) => Buffer.from(encoded.trim(), "base64").toString("utf8")),
+      ),
+    ),
     Effect.mapError(() => fail("Could not read your PATH, so it was left unchanged.")),
   );
   const writeUserPath = (value: string) =>
-    powershell({ T3_SET: "1", T3_PATH: value }).pipe(
+    native((store) => store.write(value)).pipe(
+      Effect.catch(() => powershell({ T3_SET: "1", T3_PATH: value })),
       Effect.asVoid,
       Effect.mapError(() => fail("Could not update your PATH.")),
     );
