@@ -89,13 +89,63 @@ describe("compressed transcripts", () => {
     await NodeFSP.writeFile(NodePath.join(nested, "partial.jsonl.zst.tmp"), "ignored");
     await NodeFSP.utimes(old, 1, 1);
 
-    const listed = await listTranscriptFiles(dir, Date.parse("2026-01-01T00:00:00Z"));
+    const listed = await listTranscriptFiles([dir], Date.parse("2026-01-01T00:00:00Z"));
     assert.deepStrictEqual(
       listed.files.map((file) => file.path).sort(),
       [plain, compressed].sort(),
     );
     assert.strictEqual(listed.failedPaths, 0);
     assert.isAbove(listed.files.find((file) => file.path === compressed)?.size ?? 0, 0);
+  });
+
+  it("discovers transcripts inside a symlinked project directory", async () => {
+    const root = NodePath.join(dir, "projects");
+    const moved = NodePath.join(dir, "elsewhere", "-moved-project");
+    await NodeFSP.mkdir(NodePath.join(root, "-real-project"), { recursive: true });
+    await NodeFSP.mkdir(moved, { recursive: true });
+    const real = NodePath.join(root, "-real-project", "a.jsonl");
+    await NodeFSP.writeFile(real, claudeLine(1, 5));
+    await NodeFSP.writeFile(NodePath.join(moved, "b.jsonl"), claudeLine(2, 7));
+    await NodeFSP.symlink(moved, NodePath.join(root, "-moved-project"), "dir");
+
+    const listed = await listTranscriptFiles([root], 0);
+    assert.deepStrictEqual(listed.files.map((file) => NodePath.relative(root, file.path)).sort(), [
+      NodePath.join("-moved-project", "b.jsonl"),
+      NodePath.join("-real-project", "a.jsonl"),
+    ]);
+  });
+
+  it("lists each linked directory once through aliases and loops", async () => {
+    const root = NodePath.join(dir, "projects");
+    const moved = NodePath.join(dir, "elsewhere", "-moved-project");
+    await NodeFSP.mkdir(root, { recursive: true });
+    await NodeFSP.mkdir(moved, { recursive: true });
+    await NodeFSP.writeFile(NodePath.join(moved, "b.jsonl"), claudeLine(2, 7));
+    await NodeFSP.symlink(moved, NodePath.join(root, "-a"), "dir");
+    await NodeFSP.symlink(moved, NodePath.join(root, "-b"), "dir");
+    await NodeFSP.symlink(root, NodePath.join(moved, "loop"), "dir");
+
+    const listed = await listTranscriptFiles([root], 0);
+    assert.deepStrictEqual(
+      listed.files.map((file) => NodePath.basename(file.path)),
+      ["b.jsonl"],
+    );
+    assert.strictEqual(listed.failedPaths, 0);
+  });
+
+  it("reads a root linked from another root once, under its own path", async () => {
+    const sessions = NodePath.join(dir, "sessions");
+    const archived = NodePath.join(dir, "archived_sessions");
+    await NodeFSP.mkdir(sessions, { recursive: true });
+    await NodeFSP.mkdir(archived, { recursive: true });
+    await NodeFSP.writeFile(NodePath.join(archived, "one.jsonl"), claudeLine(1, 5));
+    await NodeFSP.symlink(archived, NodePath.join(sessions, "archive"), "dir");
+
+    const listed = await listTranscriptFiles([sessions, archived], 0);
+    assert.deepStrictEqual(
+      listed.files.map((file) => file.path),
+      [NodePath.join(archived, "one.jsonl")],
+    );
   });
 
   it.each([{ parser: "native", streamingThresholdBytes: undefined }])(
