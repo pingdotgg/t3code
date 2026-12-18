@@ -6,6 +6,7 @@ import { useState, type CSSProperties } from "react";
 
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { observeIntersection } from "../../lib/observeIntersection";
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
 import { Button } from "../ui/button";
@@ -34,6 +35,14 @@ interface MediaVideoPlayerProps {
   readonly copyMarkdown?: string | undefined;
   readonly onRetry?: (() => Promise<unknown>) | undefined;
   readonly actionsSource?: MediaActionSource | undefined;
+}
+
+/**
+ * Whether an event started inside a video player: the video, its control bar, or a menu the bar
+ * opened. Keys there are the player's, so a surrounding gallery must not act on them.
+ */
+export function isMediaVideoPlayerTarget(target: EventTarget | null): boolean {
+  return isElementOfAnyWindow(target) && target.closest("[data-media-video-player]") !== null;
 }
 
 export function MediaVideoPlayer({
@@ -152,6 +161,7 @@ export function MediaVideoPlayer({
       )}
       style={style}
       data-markdown-copy={copyMarkdown}
+      data-media-video-player
     >
       {failed && !onOpen ? (
         <span

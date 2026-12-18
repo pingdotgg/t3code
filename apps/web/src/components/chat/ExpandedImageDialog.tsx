@@ -19,7 +19,7 @@ import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import { OpenMediaLink } from "../media/OpenMediaLink";
 import { MediaActions, type MediaActionSource, useMediaActions } from "../media/MediaActions";
 import type { AttachPreviewFile } from "../media/mediaContent";
-import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
+import { isMediaVideoPlayerTarget, MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import {
   SnapShotAccessibilityData,
@@ -223,7 +223,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || isContextMenuOpen() || event.target instanceof HTMLVideoElement)
+    if (event.defaultPrevented || isContextMenuOpen() || isMediaVideoPlayerTarget(event.target))
       return;
     if (!editing && zoomableImageRef.current?.pan(event.key)) {
       event.preventDefault();
