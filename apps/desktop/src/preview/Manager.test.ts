@@ -2368,6 +2368,7 @@ describe("PreviewManager", () => {
       targets: Partial<Pick<PreviewAnnotationPayload, "elements" | "regions" | "strokes">> = {},
       emptyImage?: "viewport" | "crop",
       snapshot?: { cropRect: PreviewAnnotationRect; targetRects: PreviewAnnotationRect[] },
+      captures = 1,
     ) =>
       withManager((manager) =>
         Effect.gen(function* () {
@@ -2439,7 +2440,7 @@ describe("PreviewManager", () => {
           );
 
           const result = yield* Fiber.join(pick);
-          expect(capturePage).toHaveBeenCalledExactlyOnceWith();
+          expect(capturePage).toHaveBeenCalledTimes(captures);
           expect(result?.annotation.comment).toBe("Tighten this spacing");
           expect(result?.submission).toBe("attach");
           return { result, crop };
@@ -2463,6 +2464,25 @@ describe("PreviewManager", () => {
           height: 60,
         });
       }),
+    );
+
+    effectIt.effect(
+      "captures at submit when the selection-time snapshot had no target in view",
+      () =>
+        Effect.gen(function* () {
+          const { result, crop } = yield* captureAnnotation(
+            { x: 300, y: 300, width: 90, height: 60 },
+            { regions: [{ id: "region_1", rect: { x: 320, y: 320, width: 50, height: 20 } }] },
+            undefined,
+            {
+              cropRect: { x: 80, y: -980, width: 90, height: 60 },
+              targetRects: [{ x: 100, y: -960, width: 50, height: 20 }],
+            },
+            2,
+          );
+          expect(crop).toHaveBeenCalledExactlyOnceWith({ x: 600, y: 600, width: 180, height: 120 });
+          expect(result?.screenshotFailed).toBeUndefined();
+        }),
     );
 
     effectIt.effect("clips a partially visible selection to the captured viewport", () =>

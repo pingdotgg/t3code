@@ -2561,10 +2561,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             Effect.withSpan("PreviewManager.captureAnnotationScreenshot"),
           );
         // The guest asks for a capture whenever its targets change; a submit with the same seq
-        // uses it, so later page changes stay out of the screenshot. None means it failed.
+        // uses it, so later page changes stay out of the screenshot. Null (a failed capture or
+        // no target in view) falls back to capturing at submit.
         let snapshot: {
           readonly seq: number;
-          readonly screenshot: Promise<Option.Option<PreviewAnnotationPayload["screenshot"]>>;
+          readonly screenshot: Promise<PreviewAnnotationPayload["screenshot"]>;
         } | null = null;
         const onSnapshot = (
           _event: Electron.IpcMainInvokeEvent,
@@ -2577,7 +2578,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               normalizeCaptureRect(cropRect),
               typeof devicePixelRatio === "number" ? devicePixelRatio : 1,
               targetRects.filter(isPreviewAnnotationRect),
-            ).pipe(Effect.option),
+            ).pipe(Effect.orElseSucceed(() => null)),
           );
           snapshot = { seq, screenshot };
           return screenshot.then(() => undefined);
@@ -2604,8 +2605,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             pending === null
               ? liveScreenshot
               : Effect.promise(() => pending).pipe(
-                  Effect.flatMap(
-                    Option.match({ onNone: () => liveScreenshot, onSome: Effect.succeed }),
+                  Effect.filterOrElse(
+                    (captured) => captured !== null,
+                    () => liveScreenshot,
                   ),
                 );
           runFork(
