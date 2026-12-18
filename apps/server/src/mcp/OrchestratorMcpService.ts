@@ -75,6 +75,7 @@ import {
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
+import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -189,7 +190,7 @@ const THREAD_READ_TRUNCATED_NOTE =
 const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 // Claude Code saves MCP results over ~25k tokens to a file instead of showing them. Bytes, not
 // chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
-const THREAD_READ_RESULT_MAX_BYTES = 30_000;
+const THREAD_RESULT_MAX_BYTES = 30_000;
 
 function promptTitle(prompt: string): string {
   const line = firstLineTitle(prompt) ?? "";
@@ -1302,6 +1303,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "notification":
       return [item.summary, item.detail].filter((part) => part !== undefined).join("\n");
     case "user_message":
+      return expandAssistantCitationsForProvider(item.text);
     case "assistant_message":
     case "reasoning":
       return item.text;
@@ -1538,7 +1540,7 @@ function timelineItemWithin(
 
 /**
  * The items, read from the end the caller pages toward, whose result fits
- * THREAD_READ_RESULT_MAX_BYTES; `start` is the first kept index. Never empty for a non-empty page.
+ * THREAD_RESULT_MAX_BYTES; `start` is the first kept index. Never empty for a non-empty page.
  */
 function timelineItemsWithinBudget(
   envelope: Omit<OrchestratorMcpThreadReadResult, "items">,
@@ -1547,8 +1549,8 @@ function timelineItemsWithinBudget(
 ): { readonly items: Array<OrchestratorMcpThreadTimelineItem>; readonly start: number } {
   // An oversized envelope (say, a huge thread title) must not starve items to one char per read.
   const budget = Math.max(
-    THREAD_READ_RESULT_MAX_BYTES - jsonBytes({ ...envelope, items: [] }),
-    THREAD_READ_RESULT_MAX_BYTES / 2,
+    THREAD_RESULT_MAX_BYTES - jsonBytes({ ...envelope, items: [] }),
+    THREAD_RESULT_MAX_BYTES / 2,
   );
   const items: Array<OrchestratorMcpThreadTimelineItem> = [];
   let bytes = 0;
@@ -1565,6 +1567,28 @@ function timelineItemsWithinBudget(
   return newestFirst
     ? { items: items.toReversed(), start: inputs.length - items.length }
     : { items, start: 0 };
+}
+
+/**
+ * How many leading rows of a thread list page fit THREAD_RESULT_MAX_BYTES. Never zero for a
+ * non-empty page, so paging always moves on.
+ */
+function threadListRowsWithinBudget(
+  envelope: Omit<OrchestratorMcpThreadListResult, "threads" | "nextCursor">,
+  rows: ReadonlyArray<OrchestratorMcpThreadListItem>,
+): number {
+  // The page ends with `null` or a cursor below `total`: count the wider of the two.
+  let bytes = Math.max(
+    jsonBytes({ ...envelope, threads: [], nextCursor: null }),
+    jsonBytes({ ...envelope, threads: [], nextCursor: envelope.total }),
+  );
+  let count = 0;
+  for (const row of rows) {
+    bytes += jsonBytes(row) + (count === 0 ? 0 : 1);
+    if (count > 0 && bytes > THREAD_RESULT_MAX_BYTES) break;
+    count += 1;
+  }
+  return count;
 }
 
 const make = Effect.gen(function* () {
@@ -3368,11 +3392,7 @@ const make = Effect.gen(function* () {
         input.interactionMode,
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
-      if (
-        input.isolation === "worktree" &&
-        !isRetryOfAcceptedDelegation &&
-        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
-      ) {
+      const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
         const repositories = yield* threadLaunch
           .childWorktreeRepositories({
             projectId: parent.thread.projectId,
@@ -3386,12 +3406,25 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        if (repositories === undefined) return {};
+        // At the project root these are every repository, picked because the agent cannot name
+        // them; a parent's task folder holds ones someone chose.
+        return parent.thread.worktreePath === null
+          ? { repositories, discoveredOptional: true }
+          : { repositories };
+      });
+      if (
+        input.isolation === "worktree" &&
+        !isRetryOfAcceptedDelegation &&
+        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
+      ) {
+        const repositories = yield* childRepositories();
         // A plain project folder has no commit of its own: each repository starts from the
         // parent's branch where it has it, and `HEAD` leaves it on its default branch.
         workspaceStrategy = {
           type: "worktree",
           baseRef: parent.thread.branch ?? "HEAD",
-          ...(repositories === undefined ? {} : { repositories }),
+          ...repositories,
         };
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
@@ -3435,6 +3468,9 @@ const make = Effect.gen(function* () {
           type: "worktree",
           baseRef: branchAtBase ? branch : base.commitSha,
           startFromOrigin: false,
+          // Past its cap the launch's default selection takes no nested repository. A parent in a
+          // worktree keeps the launch default: its saved selection may name untracked folders.
+          ...(parent.thread.worktreePath === null ? yield* childRepositories() : {}),
         };
       }
       const parentNodeId = parentRun.rootNodeId;
@@ -4020,10 +4056,13 @@ const make = Effect.gen(function* () {
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       let page: ReadonlyArray<OrchestrationV2ThreadShell>;
+      // What `cursor` counts. A thread with no shell is in here and not in `page`.
+      let counted: ReadonlyArray<{ readonly id: ThreadId }>;
       let total: number;
       if (statuses === null && input.snoozed === undefined) {
         total = candidates.length;
-        page = yield* shellsOf(candidates.slice(cursor, cursor + limit));
+        counted = candidates.slice(cursor, cursor + limit);
+        page = yield* shellsOf(counted);
       } else {
         // Status and snooze state are derived from the shell.
         const filtered = (yield* shellsOf(candidates))
@@ -4033,13 +4072,22 @@ const make = Effect.gen(function* () {
           );
         total = filtered.length;
         page = filtered.slice(cursor, cursor + limit);
+        counted = page;
       }
-      const nextCursor = cursor + limit < total ? cursor + limit : null;
+      const currentThreadId = parent?.thread.id ?? null;
+      const rows = page.map((shell) => listItemFromShell(scope, shell, nowMs));
+      const kept = threadListRowsWithinBudget({ projectId, currentThreadId, total }, rows);
+      // A page cut short for size resumes at the first thread left out.
+      const leftOut = page.at(kept);
+      const resumeAt =
+        leftOut === undefined
+          ? cursor + limit
+          : cursor + counted.findIndex(({ id }) => id === leftOut.id);
       return {
         projectId,
-        currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
-        nextCursor,
+        currentThreadId,
+        threads: rows.slice(0, kept),
+        nextCursor: resumeAt < total ? resumeAt : null,
         total,
       } satisfies OrchestratorMcpThreadListResult;
     }),

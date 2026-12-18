@@ -1256,6 +1256,41 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("keeps saved Cursor Task steps without call IDs as separate child items", () =>
+    Effect.gen(function* () {
+      const { events, childThreadId } = yield* runCursorTaskTurn(
+        [],
+        [
+          { toolCall: { readToolCall: { args: { path: "one.json" }, result: { success: {} } } } },
+          { toolCall: { readToolCall: { args: { path: "two.json" }, result: { success: {} } } } },
+          { type: "toolCall", message: readTool("three.json", "{}") },
+          { type: "toolCall", message: readTool("four.json", "{}") },
+          {
+            toolCall: {
+              toolCallId: "1",
+              readToolCall: { args: { path: "five.json" }, result: { success: {} } },
+            },
+          },
+        ],
+      );
+      const itemIdsByTitle = new Map<string, string>();
+      for (const e of events) {
+        if (e.type === "turn_item.updated" && e.turnItem.threadId === childThreadId) {
+          if (e.turnItem.type === "dynamic_tool")
+            itemIdsByTitle.set(e.turnItem.title ?? "", e.turnItem.id);
+        }
+      }
+      assert.deepEqual([...itemIdsByTitle.keys()].toSorted(), [
+        "Read five.json",
+        "Read four.json",
+        "Read one.json",
+        "Read three.json",
+        "Read two.json",
+      ]);
+      assert.equal(new Set(itemIdsByTitle.values()).size, 5);
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("keeps the last 256 KiB of streamed shell output when the result carries none", () =>
     Effect.gen(function* () {
       const chunks = Array.from({ length: 3000 }, (_, index) => `${index}`.padEnd(255, ".") + "\n");

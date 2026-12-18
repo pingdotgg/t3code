@@ -1,4 +1,4 @@
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -6,18 +6,32 @@ import {
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
+const { writeCacheFile, removeCacheFiles, environmentClears } = vi.hoisted(() => ({
+  removeCacheFiles: vi.fn(async (_path: string) => {}),
+  writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
+  environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
+}));
+
+vi.mock("../connection/environmentOwnedData.ts", () => ({
+  clearWhenEnvironmentRemoved: (clear: (environmentId: string) => Promise<void> | void) =>
+    environmentClears.push(clear),
+}));
+
 vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readCacheFile: async () =>
       JSON.stringify({
         version: 1,
         drafts: {
-          "env:idle~queued-edit~run-1": { text: "Unsaved edit" },
+          "env:idle~queued-edit~run-1": {
+            text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
+          },
           "env:typing": { text: "Unsent draft" },
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
       }),
-    writeCacheFile: async () => {},
+    writeCacheFile,
+    removeCacheFiles,
   }),
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
@@ -26,9 +40,11 @@ const {
   addComposerDraftRecord,
   clearComposerDraft,
   composerDraftContext,
+  flushComposerDrafts,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
+  setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
 
@@ -66,10 +82,50 @@ it("keeps the follow-up typed while a failed send was pending", () => {
 it("returns an edit left open at quit to its thread's composer only when that is empty", async () => {
   await waitForComposerDraftsLoaded();
 
-  expect(readComposerDraft("env:idle").text).toBe("Unsaved edit");
+  // The queued message keeps its attachment, so its chip stays behind.
+  expect(readComposerDraft("env:idle").text).toBe("Unsaved edit ");
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
+});
+
+it("writes an edit at once when the app leaves the foreground", async () => {
+  setComposerDraftText("env:backgrounded", "Pasted just now");
+  await flushComposerDrafts();
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
+});
+
+it("drops a removed environment's unsent new chat, picks and files included", async () => {
+  const target = {
+    environmentId: EnvironmentId.make("removed"),
+    threadId: ThreadId.make("unsent"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  const photo = {
+    id: "photo",
+    path: "composer-attachments/photo.png",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 10,
+    kind: "image" as const,
+    width: 1,
+    height: 1,
+    thumbnailPath: "composer-attachments/thumbnail.png",
+  };
+  setNewChatTarget(target, { attachments: [photo] });
+  await flushComposerDrafts();
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:unsent");
+
+  for (const clear of environmentClears) await clear("removed");
+  await flushComposerDrafts();
+  expect(removeCacheFiles).toHaveBeenCalledWith(photo.path);
+  expect(removeCacheFiles).toHaveBeenCalledWith(photo.thumbnailPath);
+  expect(readComposerDraft("removed:unsent")).toEqual({ text: "", records: [] });
+  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:unsent");
 });
 
 it("preserves saved drafts and appends expired answers when a failed read recovers", async () => {
@@ -83,6 +139,9 @@ it("preserves saved drafts and appends expired answers when a failed read recove
   let readable = false;
   vi.useFakeTimers();
   vi.resetModules();
+  vi.doMock("../connection/environmentOwnedData.ts", () => ({
+    clearWhenEnvironmentRemoved: () => {},
+  }));
   vi.doMock("../platform/native.ts", () => ({
     t3Platform: () => ({
       readCacheFile: async () => {
@@ -92,6 +151,7 @@ it("preserves saved drafts and appends expired answers when a failed read recove
       writeCacheFile: async (_path: string, contents: string) => {
         file = contents;
       },
+      removeCacheFiles: async () => {},
     }),
   }));
   try {
@@ -130,6 +190,7 @@ it("preserves saved drafts and appends expired answers when a failed read recove
     vi.doUnmock("../features/thread/Composer.tsx");
     vi.doUnmock("./threads.ts");
     vi.doUnmock("../platform/native.ts");
+    vi.doUnmock("../connection/environmentOwnedData.ts");
     vi.useRealTimers();
   }
 });

@@ -217,7 +217,7 @@ export function isHostPath(value: string): boolean {
 // Explorer's `"C:\"` ends in a backslash, so Windows paths are matched before shell escapes are.
 const QUOTED_PATH_AT_END =
   /(?:'((?:[^']|'\\'')+)'|"([a-zA-Z]:[^"]*|\\\\[^"]*)"|"((?:[^"\\]|\\[\s\S])+)")\s*$/;
-const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=])/g;
+const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
 
@@ -252,7 +252,14 @@ export function resolvePastedPath(previous: string, next: string): string {
   const path = afterFolder ? next.slice(previous.length) : next;
   if (!isPastedFolderPath(path)) return next;
   // `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.
-  return isWindowsAbsolutePath(path) ? path : path.replace(SHELL_ESCAPE, "$1");
+  if (isWindowsAbsolutePath(path)) return path;
+  // A //host/share (or /\host/share, as Windows reads either separator) is ambiguous without the
+  // destination platform, so keep its `\,` rather than strip a possible Windows separator.
+  // Host names cannot contain a comma, which keeps the POSIX `/\,dir` escape decoding.
+  const hasNetworkShare = /^\/[/\\][^/\\,]+[/\\]+[^/\\]+(?:[/\\]|$)/.test(path);
+  return path.replace(SHELL_ESCAPE, (match, char: string) =>
+    char === "," && hasNetworkShare ? match : char,
+  );
 }
 
 export function resolveWorkspaceFilePath(path: string, workspaceRoot: string): string {

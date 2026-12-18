@@ -55,11 +55,12 @@ import {
 import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
-import { beginNewChat } from "./state/newChat.ts";
+import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
-import { startThreadOutbox } from "./state/threadOutbox.ts";
+import { onAppStateChange } from "./platform/deviceSignals.ts";
+import { flushComposerDrafts } from "./state/composerDrafts.ts";
 import { useAppearanceTypography } from "./ui/fonts.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
@@ -162,13 +163,19 @@ export function App() {
   // Restore unsent threads once navigation mounts.
   useEffect(() => {
     installAppLinks();
-    void startThreadOutbox();
+    void restoreUnsentNewChats();
+    // iOS can suspend the app before a debounced draft save runs.
+    const stopDraftFlush = onAppStateChange((state) => {
+      if (state === "active") void restoreUnsentNewChats();
+      else void flushComposerDrafts();
+    });
     const stopShortcuts = installAppShortcuts();
     const stopIntents = installAppIntents();
     const stopShares = installIncomingShareRuntime();
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
     const stopAgentRowLayout = installAgentThreadRowLayout();
     return () => {
+      stopDraftFlush();
       stopAgentRowLayout();
       stopShortcuts();
       stopIntents();
