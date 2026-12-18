@@ -105,11 +105,13 @@ export function fleetCanFollowRegistry(machines: ReadonlyArray<UpdateEverythingM
 
 /** Skip current and app-hosted servers; the latter update with the app and would relaunch mid-run.
  * Desktop-managed servers use their own feed. Each server's updater checks that it can install the
- * release before it restarts, so no registry precheck runs here. */
+ * release before it restarts, so no registry precheck runs here. Managed servers move only to
+ * `managedTargetVersion`, since their update mirror can trail the registry. */
 export function collectServerUpdateTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
   targetVersion: string,
   resolve: MessageResolver = mSource,
+  managedTargetVersion: string = targetVersion,
 ): {
   readonly targets: ServerUpdateTarget[];
   readonly skipped: SkippedMachine[];
@@ -119,9 +121,11 @@ export function collectServerUpdateTargets(
   for (const machine of machines) {
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;
+    const machineTarget =
+      config?.managedPolicy === undefined ? targetVersion : managedTargetVersion;
     if (
       config !== null &&
-      resolveVersionMismatch(config.environment.serverVersion, targetVersion) === null
+      resolveVersionMismatch(config.environment.serverVersion, machineTarget) === null
     ) {
       continue;
     }
@@ -135,7 +139,7 @@ export function collectServerUpdateTargets(
     const selfUpdate = resolveServerSelfUpdateCapability(config);
     const managedDenial = managedMachineUpdateDenial(
       config,
-      selfUpdate === "desktop-managed" ? undefined : targetVersion,
+      selfUpdate === "desktop-managed" ? undefined : machineTarget,
       resolve,
     );
     if (managedDenial !== undefined) {
@@ -155,7 +159,7 @@ export function collectServerUpdateTargets(
     // A desktop app installs its own track's newest release. Nightly builds run ahead of Stable, so a
     // Nightly host behind a Stable target has something newer; a Stable host may not.
     if (
-      serverChannel !== cliReleaseChannelOf(targetVersion) &&
+      serverChannel !== cliReleaseChannelOf(machineTarget) &&
       (selfUpdate !== "desktop-managed" || serverChannel === "stable")
     ) {
       skip(resolve(msg`on the ${{ channel: serverChannel }} channel`));
@@ -167,7 +171,7 @@ export function collectServerUpdateTargets(
       selfUpdate,
       installation: config.environment.capabilities.serverInstallation,
       desktopAppUpdate,
-      targetVersion,
+      targetVersion: machineTarget,
     };
     targets.push(target);
   }
@@ -1082,13 +1086,17 @@ export function describeUpdateEverything(
       },
       resolve,
     ) ?? resolve(msg`Update ${{ items: "" }}`);
+  const serverVersions = new Set(
+    plan.servers
+      .filter((server) => server.selfUpdate !== "desktop-managed")
+      .map((server) => server.targetVersion),
+  );
+  const [serverVersion = null] = serverVersions;
 
   return {
     summary,
-    version:
-      plan.localVersion ??
-      plan.servers.find((server) => server.selfUpdate !== "desktop-managed")?.targetVersion ??
-      null,
+    // One version can't describe servers that move to different ones.
+    version: plan.localVersion ?? (serverVersions.size === 1 ? serverVersion : null),
     providerCount,
     rows: Array.from(rows.values()),
   };

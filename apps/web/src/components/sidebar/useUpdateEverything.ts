@@ -99,24 +99,26 @@ export function useUpdateEverything(
       ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))
       : noRegistryLookupAtom,
   );
-  // A browser's app updates with the primary server, so others follow only when that one can move,
-  // and a managed peer keeps this app's version as above.
+  // A browser's app updates with the primary server, so others follow only when that one can move.
   const servedAppUpdate = useAtomValue(servedAppUpdateAtom);
-  const primaryCanMove =
-    followsRegistry &&
-    environments.some(
-      ({ entry }, index) =>
-        entry.target._tag === "PrimaryConnectionTarget" &&
-        machines[index]!.connected &&
-        machines[index]!.updateState.status !== "running",
-    );
+  const primaryCanMove = environments.some(
+    ({ entry }, index) =>
+      entry.target._tag === "PrimaryConnectionTarget" &&
+      machines[index]!.connected &&
+      machines[index]!.updateState.status !== "running",
+  );
   const targetVersion = resolveFleetTargetVersion(
     localUpdateVersion ?? (primaryCanMove ? servedAppUpdate : null) ?? APP_VERSION,
     AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
   );
   const { targets: servers, skipped } = channelSwitch
     ? collectChannelSwitchTargets(machines, channelSwitch, resolve)
-    : collectServerUpdateTargets(machines, targetVersion, resolve);
+    : collectServerUpdateTargets(
+        machines,
+        targetVersion,
+        resolve,
+        localUpdateVersion ?? APP_VERSION,
+      );
   // Track-only hosts save a setting and restart nothing, so they are neither listed nor counted.
   const moving = servers.filter((server) => server.trackOnly !== true);
   const restarts = collectRestartingMachines(machines, moving, localUpdateVersion !== null);

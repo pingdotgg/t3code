@@ -10,6 +10,7 @@ import {
   localSwitchBlockReason,
   collectServerUpdateTargets,
   describeUpdateCapsule,
+  describeUpdateEverything,
   finishMachineProviders,
   fleetCanFollowRegistry,
   machineProviderFailure,
@@ -80,27 +81,53 @@ describe("resolveFleetTargetVersion", () => {
   });
 });
 
+function managed(base: UpdateEverythingMachine): UpdateEverythingMachine {
+  return {
+    ...base,
+    serverConfig: {
+      ...base.serverConfig!,
+      managedPolicy: {
+        organization: "Example Corp",
+        lockedSettings: [],
+        limits: { updates: { mode: "auto", allowNightly: false } },
+      },
+    },
+  };
+}
+
 describe("fleetCanFollowRegistry", () => {
-  it("keeps a managed peer on this app's version when the primary has a newer release", () => {
+  it("is false when any machine is managed", () => {
     const primary = machine("primary", "1.1.0", "boot-service");
     const peer = machine("managed-peer", "1.0.0", "boot-service");
-    const managedPeer: UpdateEverythingMachine = {
-      ...peer,
-      serverConfig: {
-        ...peer.serverConfig!,
-        managedPolicy: {
-          organization: "Example Corp",
-          lockedSettings: [],
-          limits: { updates: { mode: "auto", allowNightly: false } },
-        },
-      },
-    };
     expect(fleetCanFollowRegistry([primary, peer])).toBe(true);
-    expect(fleetCanFollowRegistry([primary, managedPeer])).toBe(false);
+    expect(fleetCanFollowRegistry([primary, managed(peer)])).toBe(false);
   });
 });
 
 describe("collectServerUpdateTargets", () => {
+  it("moves the primary to the newer release while a managed peer keeps this app's version", () => {
+    const { targets, skipped } = collectServerUpdateTargets(
+      [
+        machine("primary", "1.1.0", "boot-service"),
+        managed(machine("managed-behind", "1.0.0", "boot-service")),
+        managed(machine("managed-current", "1.1.0", "boot-service")),
+      ],
+      "1.2.0",
+      undefined,
+      "1.1.0",
+    );
+    expect(targets.map((target) => [target.serverLabel, target.targetVersion])).toEqual([
+      ["primary", "1.2.0"],
+      ["managed-behind", "1.1.0"],
+    ]);
+    expect(skipped).toEqual([]);
+    const plan = { localVersion: null, localMachines: [], skipped, providerMachines: [] };
+    expect(describeUpdateEverything({ ...plan, servers: targets }).version).toBeNull();
+    expect(describeUpdateEverything({ ...plan, servers: targets.slice(0, 1) }).version).toBe(
+      "1.2.0",
+    );
+  });
+
   it("updates remote servers that can move to the target and names every skipped one", () => {
     const { targets, skipped } = collectServerUpdateTargets(
       [
