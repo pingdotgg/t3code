@@ -254,6 +254,8 @@ export interface ComposerPromptEditorProps {
   ) => void;
   onVisibleSelectionChange?: () => void;
   onCommandKeyDown?: (key: string, event: KeyboardEvent, isTaskItem?: boolean) => boolean;
+  /** Runs before the editor's own Enter handling, code blocks included, so a caller can claim it. */
+  onEnterBeforeEdit?: (event: KeyboardEvent) => boolean;
   onPageScrollKeyDown?: (key: TimelineScrollKey, repeat: boolean) => boolean;
   onPageScrollKeyUp?: (key: string) => void;
   onPageScrollRelease?: () => void;
@@ -1382,6 +1384,7 @@ function ComposerPromptEditorTiptapInner(
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
+    onEnterBeforeEdit,
     onPageScrollKeyDown,
     onPageScrollKeyUp,
     onPageScrollRelease,
@@ -1404,6 +1407,7 @@ function ComposerPromptEditorTiptapInner(
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
+    onEnterBeforeEdit,
     onPageScrollKeyDown,
     onPageScrollRelease,
     isPathQueryActive,
@@ -1941,6 +1945,21 @@ function ComposerPromptEditorTiptapInner(
               view.dispatch(tr),
             );
           }
+          if (event.key === "Enter") {
+            // On Android and iOS (iPadOS Safari included) ProseMirror replays Enter as a made-up
+            // event whose `code` is always "Enter" and that has no modifiers. Restore the real
+            // keydown's code (empty for a software keyboard) and Shift, so Shift+Enter stays a newline.
+            // A thread pop-out's keys are `KeyboardEvent`s of its own window.
+            const editorWindow = view.dom.ownerDocument.defaultView ?? window;
+            if (!(event instanceof editorWindow.KeyboardEvent)) {
+              Object.assign(event, lastKeydownRef.current);
+            }
+            if (readCallbacks().onEnterBeforeEdit?.(event)) {
+              event.preventDefault();
+              event.stopPropagation();
+              return true;
+            }
+          }
           if (
             event.key === "Enter" &&
             richText &&
@@ -1967,14 +1986,6 @@ function ComposerPromptEditorTiptapInner(
           }
           const handler = readCallbacks().onCommandKeyDown;
           if (event.key === "Enter") {
-            // On Android and iOS (iPadOS Safari included) ProseMirror replays Enter as a made-up
-            // event whose `code` is always "Enter" and that has no modifiers. Restore the real
-            // keydown's code (empty for a software keyboard) and Shift, so Shift+Enter stays a newline.
-            // A thread pop-out's keys are `KeyboardEvent`s of its own window.
-            const editorWindow = view.dom.ownerDocument.defaultView ?? window;
-            if (!(event instanceof editorWindow.KeyboardEvent)) {
-              Object.assign(event, lastKeydownRef.current);
-            }
             const instance = (view.dom as TiptapEditorHTMLElement).editor;
             const isTaskItem = richText && (instance?.isActive("taskItem") ?? false);
             const isListItem = richText && (instance?.isActive("listItem") ?? false);

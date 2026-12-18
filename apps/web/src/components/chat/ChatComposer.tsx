@@ -3030,8 +3030,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   }, [submitComposerStable]);
   // Like Claude and Codex, plain Enter while recording only finishes the recording into the
   // composer; a second Enter sends, queued until transcription settles if it is still running.
-  // Both key paths check this first: the window listener, and the editor's own key handler,
-  // which would otherwise see no send intent under a Mod+Enter send shortcut and keep recording.
+  // Every key path checks this first: the window listener, and the editor before its own Enter
+  // handling, which would otherwise keep recording in a code block or under a Mod+Enter shortcut.
   const finishDictationOnEnter = (event: KeyboardEvent) => {
     if (
       !voiceInputActive ||
@@ -3808,6 +3808,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
 
   const onComposerCommandKeyStable = useStableCallback(onComposerCommandKey);
+  const finishDictationOnEnterStable = useStableCallback(finishDictationOnEnter);
   const isPathQueryActiveStable = useStableCallback(
     () => resolveActiveComposerTrigger().trigger?.kind === "path",
   );
@@ -5176,6 +5177,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
+                    onEnterBeforeEdit={finishDictationOnEnterStable}
                     onPageScrollKeyDown={onPageScrollKeyDown}
                     onPageScrollKeyUp={onPageScrollKeyUp}
                     onPageScrollRelease={onPageScrollRelease}
