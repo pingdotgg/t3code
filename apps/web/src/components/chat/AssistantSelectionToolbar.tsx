@@ -246,16 +246,18 @@ export function AssistantSelectionToolbar({
   };
   const cite = (event: MouseEvent<HTMLButtonElement>) => {
     let { sourceAnchor } = selection;
-    // Keyboard activation reports detail 0. Keep the editor clear of a tapping finger.
+    const source = sourceAnchor.source.getBoundingClientRect();
+    const x = event.clientX - source.left;
+    const y = event.clientY - source.top;
+    const onMessage = x > 0 && x < source.width && y > 0 && y < source.height;
+    // Keyboard activation reports detail 0. Keep the editor clear of a tapping finger. Base UI
+    // hides an editor anchored off the message's row or on its edge, where this toolbar can sit.
     if (
       event.detail > 0 &&
-      !("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")
+      !("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch") &&
+      onMessage
     ) {
-      const source = sourceAnchor.source.getBoundingClientRect();
-      sourceAnchor = {
-        ...sourceAnchor,
-        clickedAt: { x: event.clientX - source.left, y: event.clientY - source.top },
-      };
+      sourceAnchor = { ...sourceAnchor, clickedAt: { x, y } };
     }
     if (tooLong || !onCite?.(selection.citation, sourceAnchor)) return false;
     view.getSelection()?.removeAllRanges();
