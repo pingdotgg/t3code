@@ -1583,6 +1583,15 @@ describe("assetResponseHeaders", () => {
 });
 
 describe("downloadContentDisposition", () => {
+  it("keeps percent escapes out of the legacy filename and literal in filename*", () => {
+    expect(downloadContentDisposition("build%20notes.txt")).toBe(
+      "attachment; filename=\"build_20notes.txt\"; filename*=UTF-8''build%2520notes.txt",
+    );
+    expect(downloadContentDisposition("50% complete.txt")).toBe(
+      'attachment; filename="50% complete.txt"',
+    );
+  });
+
   it("quotes plain names and strips quotes and control characters", () => {
     expect(downloadContentDisposition("report.pdf")).toBe('attachment; filename="report.pdf"');
     expect(downloadContentDisposition('we"ird\n.pdf')).toBe('attachment; filename="we_ird_.pdf"');

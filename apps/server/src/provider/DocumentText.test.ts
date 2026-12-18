@@ -367,6 +367,40 @@ describe("DocumentText", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps cursor-style codes out of saved notebook text and refreshes old extracts", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "cursor-shape.ipynb");
+      // TERM=xterm-256color tput Ss 2 writes ESC [ 2 SP q.
+      const cursorStyle = "\u001b[2 q";
+      const outputs = [
+        { output_type: "stream", name: "stdout", text: ["\u001b[2", " qBuild passed\n"] },
+        { output_type: "display_data", data: { "text/plain": "\u009b2 qReport ready\n" } },
+        {
+          output_type: "error",
+          ename: "ValueError",
+          evalue: "bad value",
+          traceback: [cursorStyle + "Check input"],
+        },
+        { output_type: "stream", name: "stdout", text: "\u001b[32mExisting green text\u001b[0m" },
+      ];
+      NodeFS.writeFileSync(
+        path,
+        JSON.stringify({ cells: [{ cell_type: "code", source: "build()", outputs }] }),
+      );
+      const previous = path + "-v4.txt";
+      const current = path + "-v5.txt";
+      NodeFS.writeFileSync(previous, " qBuild passed\n qReport ready\n");
+      const expected =
+        "Output:\nBuild passed\nReport ready\nValueError: bad value\nCheck input\nExisting green text";
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".ipynb"))).toContain(expected);
+      expect(yield* documents.ensure(path)).toBe(current);
+      expect(NodeFS.readFileSync(current, "utf8")).toContain(expected);
+      expect(attachmentStoragePaths(path)).toContain(previous);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("extracts Jupyter notebook cells and outputs once within limits", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
