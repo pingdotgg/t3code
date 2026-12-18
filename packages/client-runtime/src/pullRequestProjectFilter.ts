@@ -27,7 +27,14 @@ export function pullRequestFilterProjects<Project extends FilterProject>(
   projects: ReadonlyArray<Project>,
   environmentLabels: ReadonlyMap<EnvironmentId, string>,
   selectedProject?: Pick<FilterProject, "id" | "environmentId">,
+  selectedProjects: ReadonlyArray<Pick<FilterProject, "id" | "environmentId">> = [],
 ) {
+  const selectedKeys = new Set(
+    [...selectedProjects, ...(selectedProject ? [selectedProject] : [])].map((project) =>
+      JSON.stringify([project.environmentId, project.id]),
+    ),
+  );
+  const selectedRepositories = new Set<string>();
   const byRepository = new Map<string, Project>();
   for (const project of projects) {
     const repository = project.repositoryIdentity?.canonicalKey?.toLowerCase();
@@ -35,9 +42,14 @@ export function pullRequestFilterProjects<Project extends FilterProject>(
       project.environmentId,
       repository ? ["repository", repository] : ["project", project.id],
     ]);
-    const selected =
-      project.id === selectedProject?.id && project.environmentId === selectedProject.environmentId;
-    if (!byRepository.has(key) || selected) byRepository.set(key, project);
+    const projectKey = JSON.stringify([project.environmentId, project.id]);
+    if (selectedKeys.has(projectKey)) {
+      selectedRepositories.add(key);
+      byRepository.delete(key);
+      byRepository.set(projectKey, project);
+    } else if (!selectedRepositories.has(key) && !byRepository.has(key)) {
+      byRepository.set(key, project);
+    }
   }
 
   const byServer = distinguishTitles(
