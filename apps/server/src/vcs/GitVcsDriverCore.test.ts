@@ -566,6 +566,13 @@ const wslDriveDir = NodePath.join(
   `git-vcs-driver-wsl-drive-${process.pid}`,
 );
 
+// The host's own Git config may already relax the stat check; pin Git's default.
+const useFullStatCheck = (cwd: string) =>
+  Effect.gen(function* () {
+    yield* git(cwd, ["config", "core.checkStat", "default"]);
+    yield* git(cwd, ["config", "core.trustctime", "true"]);
+  });
+
 const replaceKeepingStat = (filePath: string, contents: string) => {
   NodeFS.writeFileSync(`${filePath}.copy`, contents);
   NodeFS.utimesSync(`${filePath}.copy`, 1, 1);
@@ -585,6 +592,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       );
       const cwd = yield* fs.makeTempDirectoryScoped({ directory: wslDriveDir });
       yield* initRepoWithCommit(cwd);
+      yield* useFullStatCheck(cwd);
       yield* git(cwd, ["config", "filter.probe.clean", "echo clean >> .filter-runs; cat"]);
       yield* writeTextFile(cwd, ".gitattributes", "asset.bin filter=probe\n");
       yield* writeTextFile(cwd, ".gitignore", ".filter-runs\n");
@@ -616,6 +624,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       const path = yield* Path.Path;
       const cwd = yield* makeTmpDir();
       yield* initRepoWithCommit(cwd);
+      yield* useFullStatCheck(cwd);
       yield* writeTextFile(cwd, "asset.txt", "original\n");
       const assetPath = path.join(cwd, "asset.txt");
       NodeFS.utimesSync(assetPath, 1, 1);
