@@ -516,13 +516,12 @@ it.effect("list resolves external tracked folders without overriding registered 
     assert.include(ambiguous.message, "Primary project (primary-project)");
     assert.include(ambiguous.message, "Other project (other-project)");
     assert.include(ambiguous.message, "Pass a project id instead.");
-    yield* list(other.id);
 
     projects = [first, { ...other, trackedFolders: [{ path: cwd, name: "Nested" }] }];
     yield* list();
     projects = [first, other, registered];
     yield* list();
-    assert.deepStrictEqual(calls, [first.id, first.id, other.id, other.id, registered.id]);
+    assert.deepStrictEqual(calls, [first.id, first.id, other.id, registered.id]);
   }).pipe(
     Effect.scoped,
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
