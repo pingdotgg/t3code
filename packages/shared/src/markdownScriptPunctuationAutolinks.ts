@@ -16,7 +16,7 @@ function scriptPunctuationIndex(link: Link): number {
 }
 
 /** GFM's text pass links bare URLs without positions; its tokenizer's links span their URL. */
-function isBareLink(link: Link, source: string): boolean {
+export function isBareLink(link: Link, source: string): boolean {
   const start = link.position?.start.offset;
   const end = link.position?.end.offset;
   const label = link.children[0];

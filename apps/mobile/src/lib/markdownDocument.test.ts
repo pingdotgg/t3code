@@ -41,6 +41,37 @@ describe("a leading byte-order mark", () => {
   });
 });
 
+describe("bare URLs md4c does not link", () => {
+  it.each([
+    [
+      "参考链接：https://github.com/pingdotgg/t3code",
+      "参考链接：<https://github.com/pingdotgg/t3code>",
+    ],
+    [
+      "详见 https://github.com/pingdotgg/t3code，这里有说明",
+      "详见 <https://github.com/pingdotgg/t3code>，这里有说明",
+    ],
+    [
+      "Preview: https://demo--app.example.xyz/path.",
+      "Preview: <https://demo--app.example.xyz/path>.",
+    ],
+    [
+      "| Link | Status |\n| --- | --- |\n| https://demo--app.example.xyz|live|",
+      "| Link | Status |\n| --- | --- |\n| <https://demo--app.example.xyz>|live|",
+    ],
+  ])("are wrapped for the native renderer: %s", (markdown, expected) => {
+    expect(render(markdown)).toBe(expected);
+  });
+
+  it.each([
+    "Control: see https://github.com/pingdotgg/t3code here",
+    "参考：<https://example.com>",
+    "[demo](https://demo--app.example.xyz) and `https://demo--app.example.xyz`",
+  ])("are left alone when md4c already decides them: %s", (markdown) => {
+    expect(render(markdown)).toBe(markdown);
+  });
+});
+
 describe("ruby annotations", () => {
   it("keep readings apart from their base text when the markup has no rp", () => {
     expect(render("お<ruby>茶<rt>ちゃ</rt></ruby>を<ruby>飲<rt>の</rt></ruby>みます")).toBe(
