@@ -7,6 +7,8 @@ import type {
   PullRequestStackHead,
   PullRequestActivity,
   PullRequestActor,
+  PullRequestArtifacts,
+  PullRequestArtifactsInput,
   PullRequestReferenceCandidate,
   PullRequestReferenceSigil,
   PullRequestBaseComparison,
@@ -357,6 +359,22 @@ export interface ProviderRepositoryRef {
   readonly host: string;
 }
 
+export type ProviderArtifactsInput = ProviderRepositoryRef &
+  Pick<PullRequestArtifactsInput, "number" | "page" | "headSha">;
+
+export interface ProviderArtifacts {
+  readonly items: ReadonlyArray<
+    PullRequestArtifacts["items"][number] & {
+      readonly type: string;
+      readonly updatedAt: string;
+      readonly body: string;
+      readonly truncated: boolean;
+      readonly html?: string;
+    }
+  >;
+  readonly hasNextPage: boolean;
+}
+
 export interface PullRequestProviderApi {
   readonly withVerifiedCredential?: <A, E, R>(
     /** `repository` lets a host pick the credential that can reach it. */
@@ -378,11 +396,12 @@ export interface PullRequestProviderApi {
   readonly capabilities: PullRequestCapabilities;
   /**
    * What a reader is told when this host cannot be read on the server: `missing` for no tool or
-   * credential, `unauthenticated` for one the host refused. Absent means a generic sentence.
+   * credential, `unauthenticated` for one the host refused (absent: the provider error's own
+   * detail). No `unavailableRequirement` at all means a generic sentence.
    */
   readonly unavailableRequirement?: {
     readonly missing: string;
-    readonly unauthenticated: string;
+    readonly unauthenticated?: string;
   };
   readonly mergeMessageRewrite?: (message: string) => string;
   /** Use matching checkout keys instead of `owner/name`. */
@@ -493,11 +512,23 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & { readonly includeDetails?: boolean; readonly number: number },
   ) => Effect.Effect<ProviderChangeRequestStack | null, PullRequestProviderError>;
 
+  /**
+   * Joins the change request to a native stack with the open ones its base branch chain names.
+   * Null when nothing sits below it to stack on, or the host has no native stacks.
+   */
+  readonly linkChangeRequestStack?: (
+    input: ProviderRepositoryRef & { readonly number: number },
+  ) => Effect.Effect<ProviderChangeRequestStack | null, PullRequestProviderError>;
+
   /** Conversation readers only use remarks and threads. Hosts may omit timeline metadata. */
   readonly getChangeRequestActivity: (
     input: ProviderRepositoryRef & { readonly number: number },
     mode?: "conversation" | ProviderRemarkCursor,
   ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestProviderError>;
+
+  readonly getChangeRequestArtifacts?: (
+    input: ProviderArtifactsInput,
+  ) => Effect.Effect<ProviderArtifacts, PullRequestProviderError>;
 
   readonly getReviewThreadComments?: (
     input: ProviderRepositoryRef & {

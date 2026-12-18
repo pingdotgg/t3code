@@ -22,6 +22,7 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -427,10 +428,7 @@ const dependencies = Layer.mergeAll(
     getEnvironmentId: Effect.succeed(scope.environmentId),
     getDescriptor: Effect.die("unused descriptor"),
   }),
-  Layer.succeed(PreviewBrowser.PreviewBrowser, {
-    executable: Effect.die("mock Chromium does not need an executable"),
-    installed: Effect.die("mock Chromium does not need an executable"),
-  }),
+  PreviewBrowser.layer.pipe(Layer.provide(FetchHttpClient.layer)),
   Layer.succeed(DesktopChannel.DesktopBrowserChannel, {
     available: true,
     awaitAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
@@ -891,6 +889,37 @@ it.effect("viewer navigate Stop settles", () =>
       yield* viewer.input({ type: "releaseControl" });
       yield* Fiber.join(navigation);
       yield* Fiber.join(correction);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("viewer Back does not return to the tab's initial about:blank", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const { page, sessions } = contexts[0]!;
+      let firstEntryUrl = "about:blank";
+      for (const cdp of sessions) {
+        const send = cdp.send.getMockImplementation()!;
+        cdp.send.mockImplementation(async (method, input) =>
+          method === "Page.getNavigationHistory"
+            ? {
+                currentIndex: 1,
+                entries: [{ url: firstEntryUrl }, { url: "http://localhost:5173/" }],
+              }
+            : send(method, input),
+        );
+      }
+
+      yield* viewer.input({ type: "history", delta: -1 });
+      expect(page.goBack).not.toHaveBeenCalled();
+
+      firstEntryUrl = "http://localhost:5173/start";
+      yield* viewer.input({ type: "history", delta: -1 });
+      expect(page.goBack).toHaveBeenCalledOnce();
+      yield* viewer.input({ type: "releaseControl" });
     }),
   ).pipe(Effect.provide(layer)),
 );

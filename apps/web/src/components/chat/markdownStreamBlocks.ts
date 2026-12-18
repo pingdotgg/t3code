@@ -38,8 +38,19 @@ interface StreamBlockCheckpoint {
 
 const MAX_CACHED_STREAMS = 8;
 const MAX_CACHED_PREFIX_CHARS = 512_000;
+const EMPTY_FINISHED_BLOCKS: ReadonlyArray<string> = [];
+const EMPTY_HEADING_KEYS: ReadonlySet<string> = new Set();
 const streamCheckpoints: Array<StreamBlockCheckpoint> = [];
 let cachedPrefixChars = 0;
+
+export interface MarkdownStreamBlocks {
+  /** Completed prefix blocks; keeps its array identity across ticks until another block closes. */
+  readonly finished: ReadonlyArray<string>;
+  /** Character offset where `tail` begins in the full text. */
+  readonly finishedLength: number;
+  /** The active tail block still receiving streamed text. */
+  readonly tail: string;
+}
 
 function saveStreamCheckpoint(replacedIndex: number, next: StreamBlockCheckpoint) {
   if (replacedIndex !== -1) {
@@ -79,7 +90,7 @@ function stripCodeSpans(line: string): string {
 }
 
 interface ScanResult {
-  readonly blocks: string[];
+  readonly blocks: MarkdownStreamBlocks;
   readonly checkpoint: StreamBlockCheckpoint | null;
 }
 
@@ -96,7 +107,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
     return null;
   }
 
-  const blocks = base ? [...base.finishedBlocks] : [];
+  let finishedBlocks: Array<string> | null = null;
   let blockStart = 0;
   let lineStart = 0;
   const hasFences = source.includes("```") || source.includes("~~~");
@@ -105,7 +116,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   let list: "item" | "fence" | null = null;
   let afterBlankLine = false;
   let insightIndent: string | null = null;
-  const headingKeys = base ? new Set(base.headingKeys) : new Set<string>();
+  let headingKeys: Set<string> | null = null;
   let hadFormattedHeading = base?.hadFormattedHeading ?? false;
   let checkpointStart = 0;
   let checkpointHadFormattedHeading = hadFormattedHeading;
@@ -113,6 +124,8 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   let mayHaveHtml = base?.mayHaveHtml ?? false;
   let checkpointMayHaveHtml = mayHaveHtml;
   const keysSinceCheckpoint: Array<string> = [];
+
+  const getClonedHeadingKeys = (): Set<string> | null => headingKeys;
 
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
@@ -122,7 +135,12 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
     if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(remainingSyntax)) return true;
     const key = githubHeadingSlug(headingText);
     if (!key) return false;
-    if (headingKeys.has(key)) return true;
+    if (headingKeys !== null ? headingKeys.has(key) : base?.headingKeys.has(key) === true) {
+      return true;
+    }
+    if (headingKeys === null) {
+      headingKeys = base ? new Set(base.headingKeys) : new Set();
+    }
     headingKeys.add(key);
     keysSinceCheckpoint.push(key);
     return false;
@@ -135,6 +153,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   // A code span can wrap lines, so raw HTML a line's spans seem to hide is rechecked per paragraph.
   let paragraphStart = 0;
   let paragraphHasHtml = false;
+  let previousLine = "";
   for (const line of source.split("\n")) {
     const match: RegExpExecArray | null =
       hasFences && (!fence || line.includes(fence)) ? FENCE_PATTERN.exec(line) : null;
@@ -178,14 +197,24 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         // A block starting with a BOM would treat it as the document's leading one.
         !line.startsWith("\ufeff")
       ) {
-        blocks.push(source.slice(blockStart, lineStart));
+        if (finishedBlocks === null) {
+          finishedBlocks = base ? [...base.finishedBlocks] : [];
+        }
+        finishedBlocks.push(source.slice(blockStart, lineStart));
         blockStart = lineStart;
         checkpointStart = lineStart;
         keysSinceCheckpoint.length = 0;
         checkpointHadFormattedHeading = hadFormattedHeading;
         checkpointMayHaveHtml = mayHaveHtml;
       }
-      if (headingNeedsWholeDocument(line, mayUnderline)) return null;
+      // A trailing dash below a dash item starts its sibling. Keep the whole document for
+      // possible raw HTML, whose ids can change the slugs of earlier headings.
+      const opensEmptyItem =
+        lineStart + line.length === source.length &&
+        !mayHaveHtml &&
+        /^-[ \t]*$/.test(line) &&
+        /^-(?:[ \t]|$)/.test(previousLine);
+      if (headingNeedsWholeDocument(line, mayUnderline && !opensEmptyItem)) return null;
       if (UNCLOSED_HTML_PATTERN.test(line)) {
         if (UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line))) return null;
         paragraphHasHtml = true;
@@ -220,33 +249,56 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       paragraphStart = lineStart + line.length + 1;
     }
     lineStart += line.length + 1;
+    previousLine = line;
   }
   // Raw HTML can supply its own ids, which renumber the slugs the formatted headings were given.
   if (hadFormattedHeading && mayHaveHtml) return null;
-  blocks.push(source.slice(blockStart));
+  const tail = blockStart === 0 ? source : source.slice(blockStart);
 
-  let checkpoint: StreamBlockCheckpoint | null = base;
-  if (checkpointStart > 0) {
-    for (const key of keysSinceCheckpoint) {
-      headingKeys.delete(key);
+  if (checkpointStart > 0 && finishedBlocks !== null) {
+    const clonedHeadingKeys = getClonedHeadingKeys();
+    if (clonedHeadingKeys !== null) {
+      for (const key of keysSinceCheckpoint) {
+        clonedHeadingKeys.delete(key);
+      }
     }
     const newBlockStart = startOffset + checkpointStart;
-    checkpoint = {
+    const checkpoint: StreamBlockCheckpoint = {
       prefix: text.slice(0, newBlockStart),
-      finishedBlocks: blocks.slice(0, -1),
-      headingKeys,
+      finishedBlocks,
+      headingKeys: clonedHeadingKeys ?? base?.headingKeys ?? EMPTY_HEADING_KEYS,
       hadFormattedHeading: checkpointHadFormattedHeading,
       mayHaveHtml: checkpointMayHaveHtml,
     };
+    return {
+      blocks: { finished: finishedBlocks, finishedLength: newBlockStart, tail },
+      checkpoint,
+    };
   }
-  return { blocks, checkpoint };
+  return {
+    blocks: {
+      finished: base?.finishedBlocks ?? EMPTY_FINISHED_BLOCKS,
+      finishedLength: startOffset,
+      tail,
+    },
+    checkpoint: base,
+  };
 }
 
 // The cut is only valid while the line after it still starts a new block, which streaming can undo.
 function findMatchingCheckpoint(text: string): number {
+  let bestIndex = -1;
+  let bestLength = 0;
   for (let index = streamCheckpoints.length - 1; index >= 0; index--) {
     const { prefix } = streamCheckpoints[index]!;
-    if (text.length > prefix.length && text.startsWith(prefix)) {
+    if (
+      prefix.length > bestLength &&
+      text.length > prefix.length &&
+      text.charCodeAt(0) === prefix.charCodeAt(0) &&
+      text.charCodeAt(prefix.length - 1) === prefix.charCodeAt(prefix.length - 1) &&
+      // Slice + strict equality uses V8's SIMD memcmp and avoids startsWith's scalar scan.
+      text.slice(0, prefix.length) === prefix
+    ) {
       const firstNewline = text.indexOf("\n", prefix.length);
       const firstLine = text.slice(prefix.length, firstNewline === -1 ? undefined : firstNewline);
       if (
@@ -254,19 +306,19 @@ function findMatchingCheckpoint(text: string): number {
         !continuesBlock(firstLine) &&
         !firstLine.startsWith("\ufeff")
       ) {
-        return index;
+        bestIndex = index;
+        bestLength = prefix.length;
       }
     }
   }
-  return -1;
+  return bestIndex;
 }
 
 /**
- * Cuts Markdown at blank lines that close every open block, so each piece renders exactly as it
- * would inside the whole text. Returns null when the text uses syntax that spans blocks, such as
- * headings with the same slug, whose ids are numbered across the whole text.
+ * Cuts Markdown at blank lines that close every open block, preserving a stable `finished` prefix
+ * array across streaming chunks until the next block closes.
  */
-export function splitMarkdownBlocks(text: string): string[] | null {
+export function splitMarkdownStreamBlocks(text: string): MarkdownStreamBlocks | null {
   const matchIndex = findMatchingCheckpoint(text);
   const matched = matchIndex === -1 ? null : streamCheckpoints[matchIndex]!;
   const result = scanMarkdownBlocks(text, matched);
@@ -275,4 +327,14 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     saveStreamCheckpoint(matchIndex, result.checkpoint);
   }
   return result.blocks;
+}
+
+/**
+ * Cuts Markdown at blank lines that close every open block, so each piece renders exactly as it
+ * would inside the whole text. Returns null when the text uses syntax that spans blocks, such as
+ * headings with the same slug, whose ids are numbered across the whole text.
+ */
+export function splitMarkdownBlocks(text: string): string[] | null {
+  const split = splitMarkdownStreamBlocks(text);
+  return split === null ? null : [...split.finished, split.tail];
 }

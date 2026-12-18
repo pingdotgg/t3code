@@ -78,6 +78,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -123,7 +124,7 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as ServerSettings from "./serverSettings.ts";
 
-import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
@@ -132,6 +133,7 @@ import * as EventSink from "./orchestration-v2/EventSink.ts";
 import { projectIdentitiesDigest } from "./orchestration-v2/ShellStream.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import { makeMcpTestBaseLayer } from "../testkit/McpToolkitSupport.ts";
@@ -1681,13 +1683,15 @@ it.live.each([
         markDisconnected: () => Effect.void,
         awaitInvalidation: () => Effect.never,
       }),
-      Layer.succeed(
-        AnalyticsService.AnalyticsService,
-        AnalyticsService.AnalyticsService.of({
-          record: () => Effect.succeed(false),
-          flush: Effect.void,
-          recordOwners: () => Effect.void,
-        }),
+      AnalyticsService.layer.pipe(
+        Layer.provide(
+          ManagedPolicy.layerTest({
+            schemaVersion: 1,
+            organization: "Test",
+            limits: { telemetry: false },
+          }),
+        ),
+        Layer.provide(FetchHttpClient.layer),
       ),
     ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
     const route = Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS));
@@ -2908,6 +2912,29 @@ it.effect("a git action that fails partway still refreshes the repository status
     ).pipe(Stream.runDrain, Effect.exit);
     assert.deepEqual(Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit, failure);
     assert.equal(yield* Deferred.await(refreshed), "/repo");
+  }),
+);
+
+it.effect("stopping a Git stream interrupts the push and refreshes after cleanup", () =>
+  Effect.gen(function* () {
+    const pushing = yield* Deferred.make<void>();
+    const events: string[] = [];
+    const push = Deferred.succeed(pushing, undefined).pipe(
+      Effect.andThen(Effect.never),
+      Effect.onInterrupt(() => Effect.sync(() => events.push("interrupted"))),
+    );
+    const fiber = yield* Ws.runGitStackedActionStream(
+      { actionId: "action", cwd: "/repo", action: "commit_push" },
+      {
+        gitWorkflow: { runStackedAction: () => push },
+        refreshStatus: (cwd) => Effect.sync(() => void events.push(cwd)),
+        beforeCheckout: Effect.void,
+        onSuccess: () => Effect.sync(() => void events.push("success")),
+      },
+    ).pipe(Stream.runDrain, Effect.forkChild);
+    yield* Deferred.await(pushing);
+    yield* Fiber.interrupt(fiber);
+    assert.deepEqual(events, ["interrupted", "/repo"]);
   }),
 );
 

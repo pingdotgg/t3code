@@ -1,3 +1,5 @@
+import { APP_DISPLAY_NAME } from "~/branding";
+import { useBroadcastModeEnabled } from "~/hooks/useBroadcastMode";
 import {
   GUEST_MESSAGE_MAX_LENGTH,
   GUEST_HISTORY_ROUTE,
@@ -38,7 +40,7 @@ import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
-import { markdownProseDirection } from "~/textDirection";
+import { markdownProseDirection, textDirection } from "~/textDirection";
 import { ComposerControl, ComposerControlIcon } from "../chat/ComposerControl";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { GuestMessageAttachments } from "../chat/GuestMessageAttachments";
@@ -321,10 +323,11 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
           onLoadEarlier: () => void loadEarlier(),
         };
 
+  const broadcasting = useBroadcastModeEnabled();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sets document.title to the shared thread's title
   useEffect(() => {
-    if (stream.view) document.title = stream.view.title;
-  }, [stream.view]);
+    if (stream.view) document.title = broadcasting ? APP_DISPLAY_NAME : stream.view.title;
+  }, [broadcasting, stream.view]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the guest EventSource stream and closes it on cleanup
   useEffect(() => {
@@ -465,7 +468,9 @@ function GuestThread({
   return (
     <>
       <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
-        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
+        <h1 className="min-w-0 flex-1 truncate text-sm font-medium" dir={textDirection(title)}>
+          {title}
+        </h1>
         <ExpiryLabel expiresAt={expiresAt} />
       </header>
       <HostImageUrlContext value={hostImageUrl}>
@@ -716,7 +721,9 @@ function GuestComposer({
               ) : (
                 <span className="flex min-w-0 items-center gap-2 ps-2 text-sm">
                   <PierreEntryIcon pathValue={staged.file.name} kind="file" theme={resolvedTheme} />
-                  <span className="max-w-40 truncate">{staged.file.name}</span>
+                  <span className="max-w-40 truncate" dir={textDirection(staged.file.name)}>
+                    {staged.file.name}
+                  </span>
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {formatAttachmentSize(staged.file.size, m, locale)}
                   </span>

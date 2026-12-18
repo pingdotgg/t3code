@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -41,39 +42,12 @@ import {
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import { CodexDriver, CodexHomeParentWatcher } from "./CodexDriver.ts";
-import * as CodexAdapter from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import * as CodexAdapterSupport from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProviderCredentialStore from "../ProviderCredentialStore.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
-
-const idleInstallState = {
-  driver: CodexDriver.driverKind,
-  operationId: null,
-  phase: "idle" as const,
-  downloadedBytes: 0,
-  totalBytes: null,
-  version: null,
-  installedVersion: null,
-  executablePath: null,
-  source: null,
-  canRemove: false,
-  message: null,
-};
-
-const unusedCodexInstallation = CodexInstallation.CodexInstallation.of({
-  managedDirectory: "unused-managed-installation",
-  resolve: () => Effect.die("unused"),
-  acquire: () => Effect.die("unused"),
-  compatibility: () => Effect.undefined,
-  start: Effect.die("unused"),
-  cancel: () => Effect.die("unused"),
-  state: Effect.succeed(idleInstallState),
-  changes: Stream.empty,
-  checkForUpdate: Effect.void,
-  remove: () => Effect.die("unused"),
-});
 
 const layerDeps = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-codex-driver-maintenance-",
@@ -83,13 +57,12 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(PortScanner.layerTest),
   Layer.provideMerge(
     Layer.succeed(
-      CodexAdapter.CodexAppServerClientFactory,
-      CodexAdapter.CodexAppServerClientFactory.of({
+      CodexAdapterSupport.CodexAppServerClientFactory,
+      CodexAdapterSupport.CodexAppServerClientFactory.of({
         open: () => Effect.die("Maintenance resolution must not open a Codex session"),
       }),
     ),
   ),
-  Layer.provideMerge(Layer.succeed(CodexInstallation.CodexInstallation, unusedCodexInstallation)),
   Layer.provideMerge(
     Layer.succeed(
       CodexManagedTokenBroker.CodexManagedTokenBroker,
@@ -128,6 +101,11 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 const layerTest = ProviderHostLive.layer.pipe(
+  Layer.provideMerge(
+    CodexInstallation.CodexInstallation.layer.pipe(
+      Layer.provide(Layer.succeed(HostProcess.Environment, {})),
+    ),
+  ),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(layerDeps),
 );
@@ -153,23 +131,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
   const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("restored-managed-account");
-      const credentials = new Map<string, Uint8Array>();
       const catalogTokens: Array<string | undefined> = [];
       const probeEntered = yield* Deferred.make<void>();
       const resumeProbe = yield* Deferred.make<void>();
-      const secrets = ServerSecretStore.ServerSecretStore.of({
-        get: (key) => Effect.sync(() => Option.fromUndefinedOr(credentials.get(key))),
-        set: (key, value) =>
-          Effect.sync(() => {
-            credentials.set(key, value);
-          }),
-        remove: (key) =>
-          Effect.sync(() => {
-            credentials.delete(key);
-          }),
-        create: () => Effect.die("unused"),
-        getOrCreateRandom: () => Effect.die("unused"),
-      });
       yield* Effect.gen(function* () {
         const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId);
         const json = yield* encodeCredentials({
@@ -205,12 +169,14 @@ it.layer(layerTest)("CodexDriver", (it) => {
         const serverConfig = yield* ServerConfig.ServerConfig;
         const sharedHome = path.join(serverConfig.stateDir, "shared-codex-home");
         const launches: Array<
-          Parameters<CodexAdapter.CodexAppServerClientFactoryShape["open"]>[0]
+          Parameters<CodexAdapterSupport.CodexAppServerClientFactoryShape["open"]>[0]
         > = [];
 
         let interruptedChecks = 0;
         let failAcquire = false;
         const startupChecksInterrupted = yield* Deferred.make<void>();
+        // Interrupt the initial probe and both startup auth emissions (initial idle + methods load).
+        const expectedStartupChecks = 3;
         const acquire = () =>
           Effect.suspend(() => {
             if (failAcquire)
@@ -220,10 +186,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
                   detail: "The fixture runtime is unavailable",
                 }),
               );
-            if (interruptedChecks === 2) return Effect.succeed(executable);
+            if (interruptedChecks === expectedStartupChecks) return Effect.succeed(executable);
             interruptedChecks += 1;
             return (
-              interruptedChecks === 2
+              interruptedChecks === expectedStartupChecks
                 ? Deferred.succeed(startupChecksInterrupted, undefined)
                 : Effect.void
             ).pipe(Effect.andThen(Effect.interrupt));
@@ -236,8 +202,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
           config: { ...CodexDriver.defaultConfig(), setupMode: "managed", homePath: sharedHome },
         }).pipe(
           Effect.provideService(
-            CodexAdapter.CodexAppServerClientFactory,
-            CodexAdapter.CodexAppServerClientFactory.of({
+            CodexAdapterSupport.CodexAppServerClientFactory,
+            CodexAdapterSupport.CodexAppServerClientFactory.of({
               open: (launch) =>
                 Effect.sync(() => launches.push(launch)).pipe(
                   Effect.andThen(Effect.die("The fixture stops after recording the launch")),
@@ -346,7 +312,13 @@ it.layer(layerTest)("CodexDriver", (it) => {
         const signedOutScan = yield* instance.snapshotForCwd!(serverConfig.stateDir);
         expect(signedOutScan.skills).toEqual([]);
       }).pipe(
-        Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
+        Effect.provide(
+          ServerSecretStore.layer.pipe(
+            Layer.provide(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-codex-driver-secrets-" }),
+            ),
+          ),
+        ),
         Effect.provideService(
           HttpClient.HttpClient,
           HttpClient.make((request) =>
@@ -432,16 +404,6 @@ it.layer(layerTest)("CodexDriver", (it) => {
             checkForUpdate: Effect.void,
           }),
         ),
-        Effect.provideService(
-          ServerSecretStore.ServerSecretStore,
-          ServerSecretStore.ServerSecretStore.of({
-            get: () => Effect.succeedNone,
-            set: () => Effect.void,
-            remove: () => Effect.void,
-            create: () => Effect.die("unused"),
-            getOrCreateRandom: () => Effect.die("unused"),
-          }),
-        ),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
       );
 
@@ -454,7 +416,16 @@ it.layer(layerTest)("CodexDriver", (it) => {
         canUpdate: true,
         updateCommand: null,
       });
-    }).pipe(Effect.scoped),
+    }).pipe(
+      Effect.provide(
+        ServerSecretStore.layer.pipe(
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-codex-driver-outdated-secrets-" }),
+          ),
+        ),
+      ),
+      Effect.scoped,
+    ),
   );
 
   it.effect.skipIf(windowsHost)(
@@ -503,8 +474,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-driver-" });
       const sharedHome = path.join(tempDir, "codex home");
       const shadowHome = path.join(tempDir, "codex shadow");
-      const launches: Array<Parameters<CodexAdapter.CodexAppServerClientFactoryShape["open"]>[0]> =
-        [];
+      const launches: Array<
+        Parameters<CodexAdapterSupport.CodexAppServerClientFactoryShape["open"]>[0]
+      > = [];
       const instance = yield* CodexDriver.create({
         instanceId: ProviderInstanceId.make("codex-shadow"),
         displayName: "Codex test",
@@ -518,8 +490,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
         },
       }).pipe(
         Effect.provideService(
-          CodexAdapter.CodexAppServerClientFactory,
-          CodexAdapter.CodexAppServerClientFactory.of({
+          CodexAdapterSupport.CodexAppServerClientFactory,
+          CodexAdapterSupport.CodexAppServerClientFactory.of({
             open: (launch) =>
               Effect.sync(() => launches.push(launch)).pipe(
                 Effect.andThen(Effect.die("The fixture stops after recording the launch")),
@@ -950,6 +922,131 @@ it.layer(layerTest)("CodexDriver", (it) => {
       yield* Deferred.succeed(watchRegistered, undefined);
       yield* TestClock.adjust("250 millis");
       expect(yield* Queue.take(probes)).toBe(true);
+    }),
+  );
+
+  it.effect("stops the warm app-server helper on beforeUpdate and invalidateCaches", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-helper-update-" });
+      const skillHelpers: Array<{ closed: boolean }> = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("--version")) {
+            const code = ChildProcessSpawner.ExitCode(0);
+            return ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(code),
+              exitStatus: Effect.succeed({ _tag: "Exited", code } as const),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.make(new TextEncoder().encode("codex-cli 0.156.1\n")),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+          }
+          const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+          const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+          const helper = { closed: false };
+          const close = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
+            Effect.andThen(Queue.end(output)),
+            Effect.andThen(Effect.sync(() => (helper.closed = true))),
+            Effect.asVoid,
+          );
+          yield* Effect.addFinalizer(() => close);
+          const respond = (id: unknown, result: unknown) =>
+            Queue.offer(output, new TextEncoder().encode(`${JSON.stringify({ id, result })}\n`));
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(900_000 + skillHelpers.length + 1),
+            exitCode: Deferred.await(exited),
+            exitStatus: Effect.map(Deferred.await(exited), (code) => ({ _tag: "Exited", code })),
+            isRunning: Effect.map(Deferred.isDone(exited), (done) => !done),
+            kill: () => close,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.forEach((chunk: string | Uint8Array) =>
+              Effect.forEach(
+                (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+                  .split("\n")
+                  .filter(Boolean),
+                (line) => {
+                  const frame = JSON.parse(line) as {
+                    readonly id?: number;
+                    readonly method: string;
+                    readonly params?: {
+                      readonly cwds?: ReadonlyArray<string>;
+                      readonly forceReload?: boolean;
+                    };
+                  };
+                  if (frame.id === undefined) return Effect.void;
+                  if (frame.method === "initialize") {
+                    return respond(frame.id, {
+                      codexHome,
+                      platformFamily: "unix",
+                      platformOs: "linux",
+                      userAgent: "codex/test",
+                    });
+                  }
+                  if (frame.method === "account/read") {
+                    return respond(frame.id, { account: null, requiresOpenaiAuth: false });
+                  }
+                  if (frame.method === "model/list") {
+                    return respond(frame.id, { data: [] });
+                  }
+                  if (frame.method === "skills/list") {
+                    // Only the warm helper forces a reload; the provider check spawns its own.
+                    if (frame.params?.forceReload && !skillHelpers.includes(helper)) {
+                      skillHelpers.push(helper);
+                    }
+                    return respond(frame.id, {
+                      data: (frame.params?.cwds ?? []).map((cwd) => ({
+                        cwd,
+                        errors: [],
+                        skills: [],
+                      })),
+                    });
+                  }
+                  return respond(frame.id, {});
+                },
+                { discard: true },
+              ),
+            ),
+            stdout: Stream.fromQueue(output),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          });
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-helper-update"),
+          displayName: "Codex helper update",
+          enabled: true,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), homePath: codexHome },
+        }).pipe(
+          Effect.provideService(CodexHomeParentWatcher, silentParentWatcher),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            watch: () => Stream.never,
+          }),
+        );
+
+        yield* instance.snapshotForCwd!(codexHome);
+        expect(skillHelpers.map((helper) => helper.closed)).toEqual([false]);
+        yield* instance.beforeUpdate ?? Effect.void;
+        expect(skillHelpers.map((helper) => helper.closed)).toEqual([true]);
+
+        yield* instance.snapshotForCwd!(codexHome);
+        expect(skillHelpers.map((helper) => helper.closed)).toEqual([true, false]);
+        yield* instance.invalidateCaches ?? Effect.void;
+        expect(skillHelpers.map((helper) => helper.closed)).toEqual([true, true]);
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     }),
   );
 });
