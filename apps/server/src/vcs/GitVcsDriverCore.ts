@@ -1259,6 +1259,10 @@ const decodeGitText = (bytes: Uint8Array, truncated = false): string => {
     for (const [groupIndex, lines] of groups.entries()) {
       const isTruncated = (index: number) =>
         truncated && groupIndex === groups.length - 1 && index === lines.length - 1;
+      if (lines.length === 1 && isUtf8Line(lines[0]!, isTruncated(0))) {
+        text += decodeStrictUtf8(lines[0]!, isTruncated(0));
+        continue;
+      }
       // The old and new file versions in a diff section may use different encodings.
       const isDiff = startsWithDiffFileHeader(lines[0]!);
       const sideOf = (line: Uint8Array) =>
