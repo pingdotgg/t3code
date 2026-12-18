@@ -23880,5 +23880,9 @@
   "db7510b9fd01d062": "Remplacements",
   "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
-  "d474542c17ada902": "Ajouter un remplacement"
+  "d474542c17ada902": "Ajouter un remplacement",
+  "fe50b273069d5d9e": ["Reporté jusqu’à ", ["time"]],
+  "29f20243c84c27e3": ["Reporté jusqu’à demain, ", ["time"]],
+  "e8ae623b4634dd56": ["Reporté jusqu’à ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Reporté indéfiniment"
 }

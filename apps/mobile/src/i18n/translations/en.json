@@ -14309,5 +14309,9 @@
   "1200e62a6d540c14": [["hop"], " · Not checked"],
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
-  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+  "fe50b273069d5d9e": ["Snoozed until ", ["time"]],
+  "29f20243c84c27e3": ["Snoozed until tomorrow, ", ["time"]],
+  "e8ae623b4634dd56": ["Snoozed until ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Snoozed indefinitely"
 }

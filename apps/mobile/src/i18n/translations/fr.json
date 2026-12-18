@@ -14591,5 +14591,9 @@
   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
-  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+  "fe50b273069d5d9e": ["Reporté jusqu’à ", ["time"]],
+  "29f20243c84c27e3": ["Reporté jusqu’à demain, ", ["time"]],
+  "e8ae623b4634dd56": ["Reporté jusqu’à ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Reporté indéfiniment"
 }

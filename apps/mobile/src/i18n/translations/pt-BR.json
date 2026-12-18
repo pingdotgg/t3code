@@ -14530,5 +14530,9 @@
   "1200e62a6d540c14": [["hop"], " · Não verificado"],
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
-  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+  "fe50b273069d5d9e": ["Adiada até ", ["time"]],
+  "29f20243c84c27e3": ["Adiada até amanhã, ", ["time"]],
+  "e8ae623b4634dd56": ["Adiada até ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Adiada indefinidamente"
 }

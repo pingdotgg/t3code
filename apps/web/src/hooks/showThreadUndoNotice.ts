@@ -25,11 +25,13 @@ type UndoOptions = {
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
   commit?: () => void;
+  summary?: string;
 };
 
 type UndoNotice = {
   action: UndoOptions["action"];
   count: number;
+  summary?: string;
   undo: () => Promise<void>;
 };
 
@@ -122,10 +124,10 @@ const UNDONE = {
 } satisfies Record<UndoOptions["action"], (values: { count: number }) => string | Msg>;
 
 function threadUndoNoticeSummary(
-  notice: Pick<UndoNotice, "action" | "count">,
+  notice: Pick<UndoNotice, "action" | "count" | "summary">,
   m: MessageResolver,
 ): string {
-  return m(SUMMARY[notice.action]({ count: notice.count }));
+  return notice.summary ?? m(SUMMARY[notice.action]({ count: notice.count }));
 }
 
 /** Components pass `useMessages()` so the label follows a language switch. */
@@ -197,6 +199,7 @@ function refreshNotice() {
   setNotice({
     action: latest.action,
     count: group.length,
+    ...(group.length === 1 && latest.summary !== undefined ? { summary: latest.summary } : {}),
     undo: async () => {
       const current = group.filter((entry) => liveUndos.includes(entry) && entry.claim.isCurrent());
       if (current.length === 0) return;

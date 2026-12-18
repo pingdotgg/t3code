@@ -14546,5 +14546,9 @@
   "1200e62a6d540c14": [["hop"], " · Sin comprobar"],
   "35191466396e93e0": ["+", ["percent"], " % ahora"],
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
-  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
+  "fe50b273069d5d9e": ["Pospuesto hasta ", ["time"]],
+  "29f20243c84c27e3": ["Pospuesto hasta mañana, ", ["time"]],
+  "e8ae623b4634dd56": ["Pospuesto hasta el ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Pospuesto indefinidamente"
 }

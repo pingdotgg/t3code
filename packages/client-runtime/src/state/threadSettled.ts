@@ -231,10 +231,18 @@ export interface SnoozePresetOptions {
 }
 
 // toLocaleTimeString builds a new ICU formatter per call, which is slow on Hermes.
-let timeOfDayFormat: Intl.DateTimeFormat | undefined;
+let timeOfDayFormat:
+  | { readonly timeZone: string; readonly format: Intl.DateTimeFormat }
+  | undefined;
 function snoozeTimeOfDayLabel(date: Date): string {
-  timeOfDayFormat ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-  return timeOfDayFormat.format(date);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (timeOfDayFormat?.timeZone !== timeZone) {
+    timeOfDayFormat = {
+      timeZone,
+      format: new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone }),
+    };
+  }
+  return timeOfDayFormat.format.format(date);
 }
 
 // Build the local date and time in one constructor call: advancing a Date that sits
@@ -465,6 +473,33 @@ export function snoozeWakeLabel(
     return resolve(msg`${{ hours: String(Math.ceil(minutes / 60)) }}h`);
   }
   return resolve(msg`${{ days: String(Math.ceil(minutes / (24 * 60))) }}d`);
+}
+
+export function snoozedUntilNotice(
+  snoozedUntil: string,
+  now: Date,
+  options: Pick<SnoozePresetOptions, "formatTime" | "locale"> = {},
+  resolve: M = mSource,
+): string {
+  if (isIndefiniteSnooze(snoozedUntil)) return resolve(msg("Snoozed indefinitely"));
+  const wake = new Date(snoozedUntil);
+  const time = (options.formatTime ?? snoozeTimeOfDayLabel)(wake);
+  const daysAhead = localDayNumber(wake) - localDayNumber(now);
+  if (daysAhead <= 0) return resolve(msg`Snoozed until ${{ time }}`);
+  if (daysAhead === 1) return resolve(msg`Snoozed until tomorrow, ${{ time }}`);
+  const day =
+    daysAhead < 7
+      ? wake.toLocaleDateString(options.locale, { weekday: "long" })
+      : wake.toLocaleDateString(options.locale, {
+          month: "short",
+          day: "numeric",
+          year: wake.getFullYear() === now.getFullYear() ? undefined : "numeric",
+        });
+  return resolve(msg`Snoozed until ${{ day }}, ${{ time }}`);
+}
+
+function localDayNumber(date: Date): number {
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / (24 * HOUR_MS);
 }
 
 export type CustomSnoozeInput =

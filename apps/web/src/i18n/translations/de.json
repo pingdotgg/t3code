@@ -23843,5 +23843,9 @@
   "db7510b9fd01d062": "Überschreibungen",
   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
-  "d474542c17ada902": "Überschreibung hinzufügen"
+  "d474542c17ada902": "Überschreibung hinzufügen",
+  "fe50b273069d5d9e": ["Zurückgestellt bis ", ["time"]],
+  "29f20243c84c27e3": ["Zurückgestellt bis morgen, ", ["time"]],
+  "e8ae623b4634dd56": ["Zurückgestellt bis ", ["day"], ", ", ["time"]],
+  "2d1ccdbc03164d39": "Unbegrenzt zurückgestellt"
 }

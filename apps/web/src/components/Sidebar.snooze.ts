@@ -4,6 +4,7 @@ import { mSource, msg } from "gt-react";
 import {
   pickSnoozePreset as pickSharedSnoozePreset,
   resolveSnoozePresets as resolveSharedSnoozePresets,
+  snoozedUntilNotice,
   snoozeWakeLabel,
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
@@ -52,14 +53,28 @@ export function pickSnoozePreset(
   return picked;
 }
 
-function snoozeOptions(timestampFormat: TimestampFormat, environmentId: EnvironmentId) {
+export function snoozedUntilSummary(
+  snoozedUntil: string,
+  timestampFormat: TimestampFormat,
+  resolve: MessageResolver = mSource,
+) {
+  return snoozedUntilNotice(snoozedUntil, new Date(), snoozeFormatting(timestampFormat), resolve);
+}
+
+function snoozeFormatting(timestampFormat: TimestampFormat) {
   const locale = getFormattingLocale();
+  return {
+    formatTime: (date: Date) => formatShortTimestamp(date.toISOString(), timestampFormat, locale),
+    locale,
+  };
+}
+
+function snoozeOptions(timestampFormat: TimestampFormat, environmentId: EnvironmentId) {
   const presets = appAtomRegistry.get(
     serverEnvironment.settingsValueAtom(environmentId),
   )?.snoozePresets;
   return {
     ...(presets ? { presets } : {}),
-    formatTime: (date: Date) => formatShortTimestamp(date.toISOString(), timestampFormat, locale),
-    locale,
+    ...snoozeFormatting(timestampFormat),
   };
 }
