@@ -88,6 +88,13 @@ export class ServerExtensionHost extends Context.Service<
     readonly setAvailable: (available: boolean) => Effect.Effect<boolean>;
     /** Completes when an extension starts running after startup; never without one. */
     readonly installedLater: Effect.Effect<RunningExtension>;
+    /**
+     * Tells every holder of a snapshot that what clients see changed, though the registration did
+     * not: the add-on loader's gate opened or shut (`setExtensionAvailabilityGate`). Sockets opened
+     * before then close, so their clients reconnect and read the capabilities again. Takes no lock
+     * and waits for nothing.
+     */
+    readonly announce: Effect.Effect<void>;
   }
 >()("t3/extensions/ServerExtensionHost") {}
 
@@ -797,6 +804,7 @@ export const makeHost = Effect.fnUntraced(function* (
     install,
     setAvailable,
     installedLater: Deferred.await(later),
+    announce: Ref.get(state).pipe(Effect.flatMap((current) => publish(current.running))),
   });
 });
 
@@ -808,6 +816,7 @@ const staticHost = (running: RunningExtension) =>
     install: Effect.fn("ServerExtensionHost.install")(() => Effect.succeed(false)),
     setAvailable: Effect.fn("ServerExtensionHost.setAvailable")(() => Effect.succeed(false)),
     installedLater: Effect.never,
+    announce: Effect.void,
   });
 
 /** No extension now or later: for servers and tests built without the host. */

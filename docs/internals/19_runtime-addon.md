@@ -94,9 +94,23 @@ server's and the web app's full privileges, so its integrity is the whole defenc
     host is asked off, then on, before the gate can open.
   - **Signed requests are the lease's account's.** The add-on context's signed client asks the
     credential to sign as the lease's account (`SignedHttpClient.SigningAccount`); `KevBinding`
-    refuses unless the binding it signs with, read as it signs, is that account. A binding written
-    or forgotten through `KevBinding` revokes the lease before the write returns
-    (`onAccountChange`) when it names anyone else.
+    refuses unless the binding it signs with, read as it signs, is that account. So does the
+    decision itself: the feed token, and a token asked for again on a 401, are signed only as the
+    account the check read, so an answer for anyone bound meanwhile is "unbound", never a grant.
+  - **The binding's generation.** Every write or removal of the binding (a bind, a renewal, a dead
+    renewal, `forget`) runs under one lock in `KevBinding` and moves a generation on, as does a
+    change of TruSphere's URL; `KevBinding.snapshot` reads the account with its generation, and
+    fails rather than answer while a write runs across the read. A check grants only if the
+    generation after TruSphere answered is the one it read first, and no write was told of in
+    between: a binding written meanwhile voids the answer even if it names the same account again,
+    and the next tick asks again. A renewal is stored, and a renewal TruSphere calls dead removes
+    the binding, only if no other write came since the renewal began; then the binding is read
+    again before anything is signed. A dead renewal is no binding: nothing is signed with it.
+  - **Writes are told as they happen.** Listeners (`onAccountChange`) are told before the write
+    returns, from its own result, never by reading the binding again: the account it left (None
+    for none), or "unknown" when the write failed or was cut short or the URL changed. Another
+    account, none or unknown revokes the lease at once. Nothing is read in the telling, so a
+    store that hangs never holds the write, nor an interrupt or shutdown waiting on it.
   - **Every binding read acts.** All reads go through one function: no answer within
     `BINDING_DEADLINE`, wherever it was read (a check, supply, the gate, a tick, the watch),
     revokes the lease, and so does another account. One read runs at a time; a caller while one
@@ -104,13 +118,16 @@ server's and the web app's full privileges, so its integrity is the whole defenc
     "no answer" at once.
   - **What is advertised.** The environment's capabilities read `isExtensionAvailable()`, which
     also asks the loader's gate (a live lease and a registration confirmed for it), so a host whose
-    switch off hangs before it clears its own flag still advertises nothing.
+    switch off hangs before it clears its own flag still advertises nothing. Whenever the gate
+    opens or shuts the loader announces it (`ServerExtensionHost.announce`, no lock, no wait):
+    sockets opened before then close, as for any change of the host, so a client that reconnected
+    while the host registered the add-on but before the gate opened learns that Work is on.
 - **The bound person.** Work acts as the TruSphere person bound to this server. `state.json` records
   a fingerprint of the binding the cache was granted to (`KevBinding.account`: TruSphere, relay key,
   and the Google `sub` or the email the relay attested; older bindings without either are known by
   the key alone). An expired binding counts as none. With no binding, or another one, the cache does
   not load. Access is decided again every 6 hours and within a minute of the binding changing; a binding
-  written through `KevBinding` for someone else revokes at once. Any
+  written through `KevBinding` for someone else, or another TruSphere URL, revokes at once. Any
   change of person, including to none, revokes the lease before access is asked again, and an
   answer is dropped if the binding changed while it was being asked. The binding is also polled
   apart from the checks (every minute), each read bounded: another account, or no answer in time,

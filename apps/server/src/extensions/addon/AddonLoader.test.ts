@@ -763,26 +763,42 @@ const serveChannel = (dir: string, behaviour?: ChannelBehaviour) =>
 
 type TokenAnswer = WorkUpdateToken.WorkUpdateTokenOutcome;
 
-/** TruSphere's token answers, in order; the last repeats. Counts the asks. */
+/**
+ * TruSphere's token answers, in order; the last repeats. Counts the asks. Like the real route
+ * behind `KevBinding`'s credential, it answers for the account bound as it is signed
+ * (`signing.bound`), which each answer is given, and refuses as not connected when the request
+ * must be signed as another account (`SignedHttpClient.SigningAccount`).
+ */
 const tokens = (
-  answers: ReadonlyArray<(feedUrl: string) => TokenAnswer>,
+  answers: ReadonlyArray<(feedUrl: string, account: string | undefined) => TokenAnswer>,
   feedUrl: string,
   asked?: Ref.Ref<number>,
   /** Runs as TruSphere is asked, before it answers. */
   meanwhile: () => Effect.Effect<void> = () => Effect.void,
+  /** Runs once TruSphere has answered, before the answer is returned. */
+  issued: () => Effect.Effect<void> = () => Effect.void,
 ) => {
   let index = 0;
   return Layer.succeed(
     WorkUpdateToken.WorkUpdateToken,
     WorkUpdateToken.WorkUpdateToken.of({
       issue: () =>
-        Effect.suspend(() => {
+        Effect.gen(function* () {
           const answer = answers[Math.min(index, answers.length - 1)]!;
           index += 1;
-          return (asked === undefined ? Effect.void : Ref.update(asked, (n) => n + 1)).pipe(
-            Effect.andThen(meanwhile()),
-            Effect.as(answer(feedUrl)),
-          );
+          if (asked !== undefined) yield* Ref.update(asked, (n) => n + 1);
+          yield* meanwhile();
+          const signAs = yield* SignedHttpClient.SigningAccount;
+          const bound = Option.getOrUndefined(signing.bound);
+          let result: TokenAnswer;
+          if (signAs !== undefined && signAs !== bound) {
+            result = { _tag: "Refused", problem: "not-connected", detail: "not-configured" };
+          } else {
+            signing.issuedAs.push(bound);
+            result = answer(feedUrl, bound);
+          }
+          yield* issued();
+          return result;
         }),
     }),
   );
@@ -945,6 +961,29 @@ describe("the private channel", () => {
       }),
     ),
   );
+
+  it.live("asks for a fresh token only as the account it first asked as", () =>
+    withChannelDir((dir) =>
+      Effect.gen(function* () {
+        signing.bound = Option.some("account-a");
+        signing.issuedAs = [];
+        const feedUrl = yield* serveChannel(dir, behaviour({ feed: [401] }));
+        // Another person is bound by the time the feed answers 401 and a new token is asked for.
+        const exit = yield* liveChannel(VERSION).pipe(
+          Effect.flatMap((fetch) =>
+            Effect.sync(() => (signing.bound = Option.some("account-b"))).pipe(
+              Effect.andThen(fetch("manifest.json")),
+            ),
+          ),
+          Effect.provide(Layer.merge(tokens([granted], feedUrl), FetchHttpClient.layer)),
+          Effect.provideService(SignedHttpClient.SigningAccount, "account-a"),
+          Effect.exit,
+        );
+        assert.isTrue(Exit.isFailure(exit));
+        assert.deepStrictEqual(signing.issuedAs, ["account-a"]);
+      }),
+    ),
+  );
 });
 
 // ── The loader, end to end ─────────────────────────────────────────────────────────────────────
@@ -954,9 +993,15 @@ describe("the private channel", () => {
  * `KevBinding`'s, it signs as whoever is bound when it is asked, and refuses when a request asks for
  * another account than that one.
  */
-const signing: { bound: Option.Option<string>; signedAs: Array<string> } = {
+const signing: {
+  bound: Option.Option<string>;
+  signedAs: Array<string>;
+  /** The account each feed token was issued for (see `tokens`). */
+  issuedAs: Array<string | undefined>;
+} = {
   bound: Option.none(),
   signedAs: [],
+  issuedAs: [],
 };
 const fakeCredential = Layer.succeed(
   SignedHttpClient.SignedHttpCredential,
@@ -989,11 +1034,30 @@ const hostServices = Layer.mergeAll(
   ServerSecretStore.layer,
 ).pipe(Layer.provideMerge(configLayer), Layer.provideMerge(baseServices));
 
-const binding = (account: Ref.Ref<Option.Option<string>>) =>
-  Layer.succeed(KevBinding.KevBinding, {
-    account: Ref.get(account),
+/**
+ * A binding read from `account`: each change seen is a new generation, and the credential signs as
+ * whoever it names (`signing.bound`), as `KevBinding`'s does.
+ */
+const binding = (account: Ref.Ref<Option.Option<string>>) => {
+  let last: Option.Option<string> | undefined;
+  let generation = 0;
+  const read = Ref.get(account).pipe(
+    Effect.tap((now) =>
+      Effect.sync(() => {
+        signing.bound = now;
+        if (last === undefined || Option.getOrNull(last) !== Option.getOrNull(now)) {
+          generation += 1;
+          last = now;
+        }
+      }),
+    ),
+  );
+  return Layer.succeed(KevBinding.KevBinding, {
+    account: read,
+    snapshot: Effect.map(read, (now) => ({ account: now, generation })),
     onAccountChange: () => Effect.void,
   } as unknown as KevBinding.KevBinding["Service"]);
+};
 
 const authLayer = EnvironmentAuth.layer.pipe(
   Layer.provide(ManagedPolicy.layerTest()),
@@ -1388,16 +1452,23 @@ const revocationHarness = (
     const host = yield* ServerExtensionHost.makeHost(null, noop, {
       cleanupDeadline: options.cleanupDeadline ?? "200 millis",
     });
-    let answer: (feedUrl: string) => TokenAnswer = granted;
+    let answer: (feedUrl: string, account: string | undefined) => TokenAnswer = granted;
     const account = yield* Ref.make(Option.some("account-a"));
     signing.bound = Option.some("account-a");
     signing.signedAs = [];
+    signing.issuedAs = [];
+    // Moves on with every write of the binding, as `KevBinding`'s does.
+    let generation = 0;
     // Told when the binding is written, as `KevBinding` tells them.
-    const bindingListeners = new Set<(next: Option.Option<string>) => Effect.Effect<void>>();
+    const bindingListeners = new Set<
+      (next: Option.Option<string> | "unknown") => Effect.Effect<void>
+    >();
     // Runs before each read of the binding while set.
     let onBindingRead: Effect.Effect<void> | undefined;
     // Runs as TruSphere is asked, before it answers, while set.
     let onDecision: Effect.Effect<void> | undefined;
+    // Runs once TruSphere has answered for a feed token, while set.
+    let onIssued: Effect.Effect<void> | undefined;
     const contexts: Array<ServerExtensionContext> = [];
     (globalThis as { __probeCtxs?: Array<unknown> }).__probeCtxs = contexts;
     const optional = <K extends string>(key: K, value: Duration.Input | undefined) =>
@@ -1420,12 +1491,24 @@ const revocationHarness = (
         Layer.mergeAll(
           Layer.succeed(FileSystem.FileSystem, (options.fs ?? ((fs) => fs))(realFs)),
           Layer.succeed(ServerExtensionHost.ServerExtensionHost, wrap(host)),
-          tokens([(url) => answer(url)], feedUrl, undefined, () => onDecision ?? Effect.void),
+          tokens(
+            [(url, as) => answer(url, as)],
+            feedUrl,
+            undefined,
+            () => onDecision ?? Effect.void,
+            () => onIssued ?? Effect.void,
+          ),
           Layer.succeed(KevBinding.KevBinding, {
             account: Effect.suspend(() => onBindingRead ?? Effect.void).pipe(
               Effect.andThen(Ref.get(account)),
             ),
-            onAccountChange: (listener: (next: Option.Option<string>) => Effect.Effect<void>) =>
+            snapshot: Effect.suspend(() => onBindingRead ?? Effect.void).pipe(
+              Effect.andThen(Ref.get(account)),
+              Effect.map((now) => ({ account: now, generation })),
+            ),
+            onAccountChange: (
+              listener: (next: Option.Option<string> | "unknown") => Effect.Effect<void>,
+            ) =>
               Effect.acquireRelease(
                 Effect.sync(() => void bindingListeners.add(listener)),
                 () => Effect.sync(() => void bindingListeners.delete(listener)),
@@ -1523,7 +1606,12 @@ const revocationHarness = (
       /** Writes a binding for `next` (None: forgets it) as `KevBinding` does: listeners are told. */
       writeBinding: (next: Option.Option<string>) =>
         Ref.set(account, next).pipe(
-          Effect.tap(() => Effect.sync(() => (signing.bound = next))),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              signing.bound = next;
+              generation += 2;
+            }),
+          ),
           Effect.andThen(
             Effect.suspend(() =>
               Effect.forEach([...bindingListeners], (listener) => listener(next), {
@@ -1532,6 +1620,21 @@ const revocationHarness = (
             ),
           ),
         ),
+      /** A write of the binding whose outcome is not known, as `KevBinding` tells it. */
+      writeUnknown: Effect.suspend(() => {
+        generation += 2;
+        return Effect.forEach([...bindingListeners], (listener) => listener("unknown"), {
+          discard: true,
+        });
+      }),
+      /** TruSphere's answer, by the account the token is asked for, from now on. */
+      answerBy: (by: (feedUrl: string, account: string | undefined) => TokenAnswer) => {
+        answer = by;
+      },
+      /** Runs `hook` once TruSphere answered for a feed token; undefined stops it. */
+      onIssued: (hook: Effect.Effect<void> | undefined) => {
+        onIssued = hook;
+      },
       /** Runs `hook` before every read of the binding from now on; undefined stops it. */
       onBindingRead: (hook: Effect.Effect<void> | undefined) => {
         onBindingRead = hook;
@@ -3607,5 +3710,120 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
           }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
         }).pipe(Effect.scoped, Effect.provide(hostServices)),
       ),
+  );
+  // ── Ninth round ──────────────────────────────────────────────────────────────────────────────
+
+  it.effect(
+    "a decision asked while another account was bound never grants the account bound before and after",
+    () =>
+      isolated(
+        Effect.gen(function* () {
+          const harness = yield* revocationHarness((host) => host);
+          assert.strictEqual(yield* harness.webJs, 200);
+          // From now on TruSphere refuses account A and grants account B.
+          harness.answerBy((url, account) =>
+            account === "account-b" ? granted(url) : refusedWith("disabled", 403)(),
+          );
+          // B is bound as the token is asked for; A is bound again once it is issued, before the
+          // check reads the binding a last time.
+          harness.onDecision(
+            Effect.suspend(() => {
+              harness.onDecision(undefined);
+              return harness.writeBinding(Option.some("account-b"));
+            }),
+          );
+          harness.onIssued(
+            Effect.suspend(() => {
+              harness.onIssued(undefined);
+              return harness.writeBinding(Option.some("account-a"));
+            }),
+          );
+          yield* harness.loader.recheck;
+          assert.notInclude(signing.issuedAs, "account-b", "a token was issued as B for A's check");
+          assert.strictEqual(yield* harness.webJs, 404);
+          assert.isFalse(isExtensionAvailable());
+          assert.isFalse(Option.getOrThrow(yield* harness.loader.running).available);
+        }).pipe(Effect.scoped, Effect.provide(hostServices)),
+      ),
+  );
+
+  it.effect(
+    "an answer is void if the binding changed while TruSphere was asked, even if it changed back",
+    () =>
+      isolated(
+        Effect.gen(function* () {
+          const harness = yield* revocationHarness((host) => host);
+          assert.strictEqual(yield* harness.webJs, 200);
+          // A's token is issued; then B binds and A binds again before the check reads it.
+          harness.onIssued(
+            Effect.suspend(() => {
+              harness.onIssued(undefined);
+              return harness
+                .writeBinding(Option.some("account-b"))
+                .pipe(Effect.andThen(harness.writeBinding(Option.some("account-a"))));
+            }),
+          );
+          yield* harness.loader.recheck;
+          assert.strictEqual(yield* harness.webJs, 404);
+          assert.isFalse(isExtensionAvailable());
+          // The next tick asks again, for the binding as it is now, and grants it. Its decision
+          // fetches from the local channel, which the test clock does not wait for: each change of
+          // what clients see is announced, so wait on those until Work opens (at most 3: the host
+          // off, registered again, the gate open).
+          yield* TestClock.adjust("1 minute");
+          for (let change = 0; change < 3; change += 1) {
+            const seen = yield* harness.host.snapshot;
+            if (isExtensionAvailable()) break;
+            yield* seen.changed;
+          }
+          assert.strictEqual(yield* harness.webJs, 200);
+          assert.isTrue(isExtensionAvailable());
+        }).pipe(Effect.scoped, Effect.provide(hostServices)),
+      ),
+  );
+
+  it.effect("a binding write whose outcome is unknown ends the lease at once", () =>
+    isolated(
+      Effect.gen(function* () {
+        const harness = yield* revocationHarness((host) => host);
+        assert.strictEqual(yield* harness.webJs, 200);
+        yield* harness.writeUnknown;
+        assert.strictEqual(yield* harness.webJs, 404);
+        assert.isFalse(isExtensionAvailable());
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
+  );
+
+  it.effect("a socket that connected while Work was being switched on is told when it opens", () =>
+    isolated(
+      Effect.gen(function* () {
+        const harness = yield* revocationHarness((host) => host);
+        harness.refuse();
+        yield* harness.loader.recheck;
+        yield* assertAllOff(harness);
+
+        // The host has registered the add-on again, and the gate is not open yet: a client that
+        // reconnects now (the host's change closed its socket) sees no Work.
+        let connected: ServerExtensionHost.ExtensionSnapshot | undefined;
+        harness.onBindingRead(
+          Effect.gen(function* () {
+            if (connected !== undefined) return;
+            const current = yield* harness.host.current;
+            if (Option.isSome(current.activeId) && !isExtensionAvailable()) {
+              connected = yield* harness.host.snapshot;
+            }
+          }),
+        );
+        harness.grant();
+        yield* harness.loader.recheck;
+        harness.onBindingRead(undefined);
+        assert.isDefined(connected, "no socket connected between registration and the gate");
+        assert.isTrue(isExtensionAvailable());
+        // That socket is told the extension changed, so its client reconnects and sees Work.
+        const told = yield* Effect.forkChild(connected!.changed);
+        yield* settle;
+        assert.isDefined(told.pollUnsafe(), "the socket was never told the gate opened");
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
   );
 });

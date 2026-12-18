@@ -4,12 +4,19 @@ import { schnorr } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import {
+  HttpClient,
+  HttpClientError,
+  type HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -49,6 +56,16 @@ const harness = (
   sent: Array<Sent>,
   bindReply: () => Response | "unreachable" = bound,
   relayBindReply: () => Response | "unreachable" = boundByRelay,
+  options: {
+    /** Runs as a bind route is asked, before it answers. */
+    readonly beforeBindReply?: (
+      request: HttpClientRequest.HttpClientRequest,
+    ) => Effect.Effect<void>;
+    /** The secret store KevBinding sees, in front of the real one. */
+    readonly secrets?: (
+      real: ServerSecretStore.ServerSecretStore["Service"],
+    ) => ServerSecretStore.ServerSecretStore["Service"];
+  } = {},
 ) => {
   const http = Layer.succeed(
     HttpClient.HttpClient,
@@ -58,20 +75,39 @@ const harness = (
       const relay = request.url.endsWith("/api/v1/trucode/bind-relay");
       if (!request.url.endsWith("/api/v1/kev/bind") && !relay)
         return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ ok: true })));
-      const reply = relay ? relayBindReply() : bindReply();
-      return reply === "unreachable"
-        ? Effect.fail(
-            new HttpClientError.HttpClientError({
-              reason: new HttpClientError.TransportError({ request, description: "offline" }),
-            }),
-          )
-        : Effect.succeed(HttpClientResponse.fromWeb(request, reply));
+      return (options.beforeBindReply?.(request) ?? Effect.void).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            const reply = relay ? relayBindReply() : bindReply();
+            return reply === "unreachable"
+              ? Effect.fail(
+                  new HttpClientError.HttpClientError({
+                    reason: new HttpClientError.TransportError({
+                      request,
+                      description: "offline",
+                    }),
+                  }),
+                )
+              : Effect.succeed(HttpClientResponse.fromWeb(request, reply));
+          }),
+        ),
+      );
     }),
   );
-  const secretStore = ServerSecretStore.layer.pipe(
+  const realSecretStore = ServerSecretStore.layer.pipe(
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3code-binding-test-" })),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+  const wrapSecrets = options.secrets;
+  const secretStore =
+    wrapSecrets === undefined
+      ? realSecretStore
+      : Layer.effect(
+          ServerSecretStore.ServerSecretStore,
+          Effect.gen(function* () {
+            return wrapSecrets(yield* ServerSecretStore.ServerSecretStore);
+          }),
+        ).pipe(Layer.provide(realSecretStore));
   const settings = ServerSettingsService.layerTest({ teamRelayTruSphereUrl: BASE });
   return SignedHttpClient.layer.pipe(
     Layer.provide(KevBinding.layerSignedHttpCredential),
@@ -428,7 +464,7 @@ it.effect("tells listeners the account as the binding is written or forgotten", 
     yield* Effect.gen(function* () {
       const binding = yield* KevBinding.KevBinding;
       const secrets = yield* ServerSecretStore.ServerSecretStore;
-      const told: Array<Option.Option<string>> = [];
+      const told: Array<KevBinding.AccountChange> = [];
       yield* binding.onAccountChange((account) => Effect.sync(() => void told.push(account)));
       yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
       yield* binding.bind(idToken("person-a"));
@@ -438,5 +474,192 @@ it.effect("tells listeners the account as the binding is written or forgotten", 
       yield* binding.forget;
       assert.deepStrictEqual(told, [personA, personB, Option.none()]);
     }).pipe(Effect.scoped, Effect.provide(harness(sent)));
+  }),
+);
+
+// ── Ninth round: renewals and notifications ──────────────────────────────────────────────────────
+
+const BINDING_SECRET = "kev-trusphere-binding";
+
+/** Bind answers with a new token each time: binding-1, binding-2, ... */
+const numbered = () => {
+  let issued = 0;
+  return () =>
+    Response.json({
+      success: true,
+      data: { bindingToken: `binding-${++issued}`, expiresIn: 2_592_000 },
+    });
+};
+
+it.effect(
+  "a renewal TruSphere refuses as dead forgets the binding, tells listeners, signs nothing",
+  () =>
+    Effect.gen(function* () {
+      const sent: Array<Sent> = [];
+      let reply: () => Response | "unreachable" = bound;
+      yield* Effect.gen(function* () {
+        const binding = yield* KevBinding.KevBinding;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+        yield* binding.bind(idToken("person-a"));
+        const told: Array<unknown> = [];
+        yield* binding.onAccountChange((change) => Effect.sync(() => void told.push(change)));
+        // In the renewal window, TruSphere says the binding was revoked.
+        yield* TestClock.adjust("28 days");
+        reply = () =>
+          Response.json({ success: false, code: "KEV_BINDING_REVOKED" }, { status: 401 });
+        sent.length = 0;
+        const headers = yield* binding.authorize({
+          endpoint: `${BASE}/x`,
+          body: new Uint8Array(),
+          bot: "b",
+        });
+        assert.isTrue(Option.isNone(headers), "signed with a binding TruSphere called dead");
+        assert.deepStrictEqual(told, [Option.none()]);
+        assert.isTrue(Option.isNone(yield* binding.account));
+        // Only the renewal was sent.
+        assert.isTrue(sent.every((request) => request.url.endsWith("/api/v1/kev/bind")));
+      }).pipe(Effect.scoped, Effect.provide(harness(sent, () => reply())));
+    }),
+);
+
+it.effect("a renewal that ends after another person bound never overwrites them", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    let beforeReply: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<void> = () =>
+      Effect.void;
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      yield* binding.bind(idToken("person-a"));
+      const personA = Option.getOrThrow(yield* binding.account);
+      yield* TestClock.adjust("28 days");
+      // Person B binds while A's renewal is in flight; A's renewal answers after.
+      let once = true;
+      beforeReply = (request) =>
+        request.headers["x-kev-binding"] !== undefined && once
+          ? Effect.suspend(() => {
+              once = false;
+              return Effect.asVoid(binding.bind(idToken("person-b")));
+            })
+          : Effect.void;
+      const asA = yield* binding.authorizeRequest({
+        url: `${BASE}/x`,
+        method: "GET",
+        body: undefined,
+        bot: "b",
+        account: personA,
+      });
+      assert.isTrue(Option.isNone(asA), "signed as A after B bound");
+      const now = yield* binding.account;
+      assert.isTrue(Option.isSome(now));
+      assert.notDeepEqual(now, Option.some(personA), "A's late renewal overwrote B");
+      const anyone = yield* binding.authorize({
+        endpoint: `${BASE}/x`,
+        body: new Uint8Array(),
+        bot: "b",
+      });
+      // binding-1 is A's, binding-2 B's, binding-3 A's late renewal.
+      assert.strictEqual(Option.getOrThrow(anyone)["x-kev-binding"], "binding-2");
+    }).pipe(
+      Effect.provide(
+        harness(sent, numbered(), boundByRelay, {
+          beforeBindReply: (request) => beforeReply(request),
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect(
+  "telling listeners reads nothing again, so a stalled store never holds an interrupt",
+  () =>
+    Effect.gen(function* () {
+      const sent: Array<Sent> = [];
+      const release = yield* Deferred.make<void>();
+      let stall = false;
+      const stalled = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const binding = yield* KevBinding.KevBinding;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+        const told: Array<unknown> = [];
+        yield* binding.onAccountChange((change) => Effect.sync(() => void told.push(change)));
+        // From now on a read of the binding never returns, as on a disk that hangs.
+        stall = true;
+        const binding_ = yield* Effect.forkChild(
+          binding.bindRelay(() => Effect.succeed(ATTESTATION)),
+        );
+        yield* Effect.raceFirst(Deferred.await(stalled), Fiber.await(binding_));
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(binding_));
+        const waited = yield* Effect.forkChild(
+          Fiber.await(interrupting).pipe(Effect.timeoutOption("1 minute")),
+        );
+        yield* TestClock.adjust("1 minute");
+        assert.isTrue(Option.isSome(yield* Fiber.join(waited)), "the interrupt never ended");
+        assert.strictEqual(told.length, 1);
+        assert.isTrue(Option.isSome(told[0] as Option.Option<string>));
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(release, undefined)),
+        Effect.scoped,
+        Effect.provide(
+          harness(sent, bound, boundByRelay, {
+            secrets: (real) => ({
+              ...real,
+              get: (name) =>
+                Effect.suspend(() =>
+                  stall && name === BINDING_SECRET
+                    ? Deferred.succeed(stalled, undefined).pipe(
+                        Effect.andThen(Effect.uninterruptible(Deferred.await(release))),
+                        Effect.andThen(real.get(name)),
+                      )
+                    : real.get(name),
+                ),
+            }),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect("a write whose outcome is unknown tells listeners so", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    let failWrites = false;
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      yield* binding.bind(idToken("person-a"));
+      const told: Array<unknown> = [];
+      yield* binding.onAccountChange((change) => Effect.sync(() => void told.push(change)));
+      failWrites = true;
+      yield* binding.bind(idToken("person-b"));
+      yield* binding.forget;
+      assert.deepStrictEqual(told, ["unknown", "unknown"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        harness(sent, bound, boundByRelay, {
+          secrets: (real) => ({
+            ...real,
+            // Decided as each write runs: `forget` is built once, when the service starts.
+            set: (name, value) =>
+              Effect.suspend(() =>
+                failWrites && name === BINDING_SECRET
+                  ? Effect.die(new Error("the disk failed partway"))
+                  : real.set(name, value),
+              ),
+            remove: (name) =>
+              Effect.suspend(() =>
+                failWrites && name === BINDING_SECRET
+                  ? Effect.die(new Error("the disk failed partway"))
+                  : real.remove(name),
+              ),
+          }),
+        }),
+      ),
+    );
   }),
 );
