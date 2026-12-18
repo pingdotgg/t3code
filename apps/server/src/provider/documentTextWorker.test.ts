@@ -310,6 +310,8 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
       `<eq:f>${properties}<eq:num>${numerator}</eq:num><eq:den>${denominator}</eq:den></eq:f>`;
     const power = (base: string, exponent: string) =>
       `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${exponent}</eq:sup></eq:sSup>`;
+    const prescript = (base: string, lower: string, upper: string) =>
+      `<eq:sPre><eq:sPrePr><eq:ctrlPr/></eq:sPrePr><eq:sub>${lower}</eq:sub><eq:sup>${upper}</eq:sup><eq:e>${base}</eq:e></eq:sPre>`;
     const accent = (value: string, mark?: string) =>
       `<eq:acc>${mark === undefined ? "" : `<eq:accPr><eq:chr eq:val="${mark}"/></eq:accPr>`}<eq:e>${mathRun(value)}</eq:e></eq:acc>`;
     const limit = (kind: "Low" | "Upp", base: string, value: string) =>
@@ -341,6 +343,7 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
           `<w:p><eq:oMath>${mathRun("2")}<eq:rad><eq:radPr><eq:degHide/></eq:radPr><eq:deg>${mathRun("3")}</eq:deg><eq:e>${half}</eq:e></eq:rad></eq:oMath></w:p>` +
           `<w:p><eq:oMath>${power(mathRun("10"), mathRun("3"))}${mathRun(" vs 103")}</eq:oMath></w:p>` +
           `<w:p><eq:oMath><eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t+1")}</eq:sub></eq:sSub>${mathRun("=")}<eq:sSub><eq:e>${mathRun("y")}</eq:e><eq:sub>${mathRun("t")}</eq:sub></eq:sSub>${mathRun("+1")}</eq:oMath></w:p>` +
+          `<w:p><eq:oMath>${prescript(mathRun("C"), mathRun("6"), mathRun("14"))}${mathRun(" vs ")}${prescript(mathRun("C"), mathRun("6"), mathRun("12"))}</eq:oMath></w:p>` +
           `<w:p><eq:oMath>${mathRun("x vs ")}${accent("x", "&#x307;")}${mathRun(" vs ")}${accent("x", "&#x308;")}</eq:oMath></w:p>` +
           `<w:p><eq:oMath><eq:func><eq:fName>${limit("Low", "lim", "n→∞")}</eq:fName><eq:e>${mathRun("a")}</eq:e></eq:func>${mathRun("=0")}</eq:oMath></w:p>` +
           `<w:p><eq:oMath>${mathRun("Signs: ")}${padding}${mathRun("42 vs ")}<eq:phant><eq:e>${mathRun("−")}</eq:e></eq:phant>${mathRun("42")}</eq:oMath></w:p>` +
@@ -357,7 +360,7 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
     const docxExtracted = await extractDocumentText(docxPath, ".docx");
     expect(docxExtracted).toContain("Before \nItem\tQ1");
     expect(docxExtracted).toContain(
-      "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12\n2 sqrt(1/2)\n10^3 vs 103\ny_(t+1)=y_t+1\nx vs x\u0307 vs x\u0308\nlim_(n→∞) a=0\nSigns: 42 vs −42\n∏_(i=1)^4 (i+1) vs ∑_(i=1)^4 i+1\n[[1, 23], [4, 5]]\n2(3+4) vs 23+4\nx+y=5; x−y=1\nlog₂16 = 4; 10⁻³\nCa²⁺ and SO₄²⁻",
+      "Yield 1/2; scale by (a+b)/(2c)\nAdd 2 1/2 cups\n(1/2)/3; stack (n, k)\n1/x y vs 1/xy\n12\n2 sqrt(1/2)\n10^3 vs 103\ny_(t+1)=y_t+1\n{}_6^14 C vs {}_6^12 C\nx vs x\u0307 vs x\u0308\nlim_(n→∞) a=0\nSigns: 42 vs −42\n∏_(i=1)^4 (i+1) vs ∑_(i=1)^4 i+1\n[[1, 23], [4, 5]]\n2(3+4) vs 23+4\nx+y=5; x−y=1\nlog₂16 = 4; 10⁻³\nCa²⁺ and SO₄²⁻",
     );
 
     const pptxPath = NodePath.join(folder, "math.pptx");
@@ -378,6 +381,7 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
           `<a:p><eq:oMath>${power(mathRun("2"), half)}${mathRun("x")}</eq:oMath></a:p>` +
           `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${mathRun("i")}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
           `<a:p><eq:oMath><eq:sSubSup><eq:e>${mathRun("x")}</eq:e><eq:sub>${padding}</eq:sub><eq:sup>${mathRun("2")}</eq:sup></eq:sSubSup></eq:oMath></a:p>` +
+          `<a:p><eq:oMath>${prescript(mathRun("T+U"), padding, mathRun("2j+1"))}</eq:oMath></a:p>` +
           `<a:p><eq:oMath>${accent("x+y")}${mathRun(" vs ")}${accent("x", "&#x20D7;")}</eq:oMath></a:p>` +
           `<a:p><eq:oMath>${limit("Low", "max", "x∈S")}${mathRun(" vs ")}${limit("Upp", "y", "2")}</eq:oMath></a:p>` +
           `<a:p><eq:oMath><eq:nary><eq:sub>${mathRun("0")}</eq:sub><eq:sup>${mathRun("1")}</eq:sup><eq:e>${mathRun("x")}</eq:e></eq:nary></eq:oMath></a:p>` +
@@ -395,7 +399,7 @@ it("preserves fractions in Word and PowerPoint attachments", async () => {
     );
     const pptxExtracted = await extractDocumentText(pptxPath, ".pptx");
     expect(pptxExtracted).toContain(
-      "10⁶ vs 106 requests\n10⁻³ vs 10−3\nCa²⁺\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\naccent[◌\u0302](x+y) vs x\u20D7\nmax_(x∈S) vs y^2\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\n2x=4; y=3x\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31",
+      "10⁶ vs 106 requests\n10⁻³ vs 10−3\nCa²⁺\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\n{}^(2j+1) (T+U)\naccent[◌\u0302](x+y) vs x\u20D7\nmax_(x∈S) vs y^2\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\n2x=4; y=3x\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31",
     );
     for (const absent of ["Hidden numbers", "Only decoration", "UnnamedImage.png"]) {
       expect(pptxExtracted).not.toContain(absent);
