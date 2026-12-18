@@ -124,6 +124,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   triggerKind: ComposerTriggerKind | null;
   emptyStateText?: string;
   activeItemId: string | null;
+  /** The user picked the active row, so list changes must not move it on screen. */
+  holdsActiveItem?: boolean;
   onHighlightedItemChange: (itemId: string | null) => void;
   onSelect: (item: ComposerCommandItem) => void;
 }) {
@@ -132,6 +134,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const listRef = useRef<HTMLDivElement>(null);
   const highlightScrollTopRef = useRef<number | null>(null);
   const pointerHighlightedItemIdRef = useRef<string | null>(null);
+  const scrollExtentRef = useRef<{ end: number; bottomGap: number } | null>(null);
   const previousActiveItemIdRef = useRef(props.activeItemId);
   const previousListIdRef = useRef<string | null>(null);
   const [descriptionDismissed, setDescriptionDismissed] = useState(false);
@@ -161,6 +164,24 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     highlightScrollTopRef.current =
       el?.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
   }, [props.activeItemId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a scrolled list's distance from its bottom when rows change around a picked row, so that row stays put
+  useLayoutEffect(() => {
+    const viewport = listRef.current?.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    );
+    if (!viewport) {
+      scrollExtentRef.current = null;
+      return;
+    }
+    const end = viewport.scrollHeight - viewport.clientHeight;
+    const previous = scrollExtentRef.current;
+    if (props.holdsActiveItem && previous !== null && previous.end !== end) {
+      viewport.scrollTop = end - previous.bottomGap;
+      highlightScrollTopRef.current = viewport.scrollTop;
+    }
+    scrollExtentRef.current = { end, bottomGap: end - viewport.scrollTop };
+  });
 
   // Passive so the editor has published aria-controls for the new highlight in its own layout effect.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a highlight that arrives while focus is elsewhere keeps its tooltip closed
@@ -226,6 +247,13 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
         className="flex min-h-0 w-full flex-col overflow-hidden pb-(--chat-composer-attachment-overlap) **:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-4"
         data-composer-command-drawer="true"
         onScrollCapture={(event) => {
+          if (
+            event.target instanceof HTMLElement &&
+            event.target.dataset.slot === "scroll-area-viewport"
+          ) {
+            const end = event.target.scrollHeight - event.target.clientHeight;
+            scrollExtentRef.current = { end, bottomGap: end - event.target.scrollTop };
+          }
           // Keeping the highlighted row in view must not close the tooltip it just opened.
           if (
             event.target instanceof HTMLElement &&

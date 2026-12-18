@@ -20,18 +20,19 @@ export function resolveComposerMenuActiveItemId(input: {
 }
 
 /**
- * Puts the row the user highlighted back at the index it had when they picked it, so results
- * that arrive later cannot move another row under the pointer.
+ * Puts the row the user highlighted back where it was when they picked it, so results that
+ * arrive later cannot move another row under the pointer. The menu is anchored at its bottom
+ * edge and grows upward, so the place that stays still on screen is counted from the end.
  */
 export function holdComposerMenuItemIndex<T extends { id: string }>(
   items: T[],
   highlightedItemId: string | null,
-  highlightedIndex: number,
+  highlightedIndexFromEnd: number,
 ): T[] {
   const from = items.findIndex((item) => item.id === highlightedItemId);
-  const to = Math.min(highlightedIndex, items.length - 1);
+  const to = Math.max(0, items.length - 1 - highlightedIndexFromEnd);
   const held = items[from];
-  if (held === undefined || to < 0 || from === to) return items;
+  if (held === undefined || highlightedIndexFromEnd < 0 || from === to) return items;
   const next = items.filter((_, index) => index !== from);
   next.splice(to, 0, held);
   return next;
