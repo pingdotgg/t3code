@@ -4,7 +4,7 @@ import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -219,7 +219,10 @@ export function CommentComposer(props: {
     try {
       failure = await props.onSend(body);
     } catch (cause) {
-      failure = cause instanceof Error ? cause.message || cause.name : String(cause);
+      failure =
+        cause instanceof Error && cause.message !== ""
+          ? cause.message
+          : mNow(msg("The request failed. Try again."));
     } finally {
       sendingRef.current = false;
       setSending(false);
