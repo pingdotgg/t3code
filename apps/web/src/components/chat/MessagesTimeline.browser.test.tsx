@@ -2902,3 +2902,68 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
     expect(rail.className).toContain("pointer-events-auto");
   });
 });
+
+it("renders 6px semantic emotion dots and toggles the monospace inspector for bot send_message turns", async () => {
+  const runId = RunId.make("run-bot-emotion");
+  const timelineEntries: Entry[] = [
+    message("Check status", { role: "user", runId }, "bot-user-1"),
+    {
+      id: "bot-update-1",
+      kind: "sent-message",
+      createdAt: CREATED_AT,
+      runId,
+      text: "Checking port 54551 now.",
+      botMessage: { emotion: "concerned", final: false },
+    },
+    message(
+      "All set on mbp-m4.",
+      {
+        role: "assistant",
+        runId,
+        botMessage: { emotion: "happy", final: true },
+      },
+      "bot-reply-1",
+    ),
+  ];
+
+  await using _screen = await render(
+    <div style={{ height: "420px", width: "680px" }}>
+      <MessagesTimeline {...baseProps()} timelineEntries={timelineEntries} />
+    </div>,
+    { router: false },
+  );
+
+  const dots = await vi.waitFor(() => {
+    const found = [
+      ...document.querySelectorAll<HTMLButtonElement>('[data-slot="bot-emotion-dot"]'),
+    ];
+    expect(found).toHaveLength(2);
+    return found;
+  });
+
+  expect(dots[0]!.dataset.botEmotion).toBe("concerned");
+  expect(dots[1]!.dataset.botEmotion).toBe("happy");
+  expect(document.querySelectorAll('[data-slot="bot-emotion-inspector"]')).toHaveLength(0);
+
+  await userEvent.click(dots[0]!);
+  await vi.waitFor(() => {
+    const inspectors = document.querySelectorAll('[data-slot="bot-emotion-inspector"]');
+    expect(inspectors).toHaveLength(1);
+    expect(inspectors[0]!.textContent).toContain("send_message");
+    expect(inspectors[0]!.textContent).toContain("emotion: concerned");
+    expect(inspectors[0]!.textContent).toContain("final: false");
+  });
+
+  await userEvent.click(dots[1]!);
+  await vi.waitFor(() => {
+    const inspectors = document.querySelectorAll('[data-slot="bot-emotion-inspector"]');
+    expect(inspectors).toHaveLength(2);
+    expect(inspectors[1]!.textContent).toContain("emotion: happy");
+    expect(inspectors[1]!.textContent).toContain("final: true");
+  });
+
+  await userEvent.click(dots[0]!);
+  await vi.waitFor(() => {
+    expect(document.querySelectorAll('[data-slot="bot-emotion-inspector"]')).toHaveLength(1);
+  });
+});

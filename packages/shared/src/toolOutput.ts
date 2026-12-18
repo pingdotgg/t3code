@@ -323,6 +323,25 @@ export interface BotSentMessage {
   readonly final: boolean;
 }
 
+export interface BotSentMessageMeta {
+  readonly emotion: BotEmotionLabel | undefined;
+  readonly final: boolean;
+}
+
+export function sameBotSentMessageMeta(
+  a: BotSentMessageMeta | undefined,
+  b: BotSentMessageMeta | undefined,
+): boolean {
+  return a?.emotion === b?.emotion && a?.final === b?.final;
+}
+
+export function formatBotMessageInspectorText(meta: BotSentMessageMeta): string {
+  const parts = [SEND_MESSAGE_TOOL_NAME];
+  if (meta.emotion !== undefined) parts.push(`emotion: ${meta.emotion}`);
+  parts.push(`final: ${meta.final ? "true" : "false"}`);
+  return parts.join(" · ");
+}
+
 /** A message the bot sent with `send_message`, read back from its stored result. */
 export function botMessageFromToolItem(item: {
   readonly toolName: string | null | undefined;

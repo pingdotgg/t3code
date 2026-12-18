@@ -9,6 +9,7 @@ import {
 } from "../turnFoldReplies.ts";
 import {
   botReplyCopyItemIds,
+  botReplyMetadataByAssistantItemId,
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "../state/turnItemPresentation.ts";
@@ -92,11 +93,14 @@ import { truncate } from "@t3tools/shared/String";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
+  botMessageFromToolItem,
   compactDynamicToolOutput,
   homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
-  sentMessageFromToolItem,
   mcpAppFromToolItem,
+  sameBotSentMessageMeta,
+  sentMessageFromToolItem,
+  type BotSentMessageMeta,
 } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, plural, part, type M, type Msg } from "gt-i18n";
@@ -169,6 +173,7 @@ export interface ThreadFeedMessage {
   readonly sourceThreadId: ThreadId;
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly botMessage?: BotSentMessageMeta | undefined;
   readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
 }
 
@@ -219,6 +224,7 @@ type RawThreadFeedEntry = (
       /** Citations name the tool item, as sent messages have no message id. */
       readonly itemId: TurnItemId;
       readonly text: string;
+      readonly botMessage?: BotSentMessageMeta | undefined;
     }
   | {
       readonly type: "mcp-app";
@@ -235,6 +241,7 @@ type RawThreadFeedEntry = (
 
 export type ThreadFeedEntry = ThreadFeedEntryContent & {
   readonly continuesWorkLog?: boolean;
+  readonly followsBotUpdate?: boolean;
   readonly historyEndOrdinal?: number | undefined;
 };
 
@@ -420,6 +427,7 @@ const projectedEntriesCache = new WeakMap<
   {
     readonly attemptId: RunAttemptId | null;
     readonly locale: string | undefined;
+    readonly botMessage: BotSentMessageMeta | undefined;
     readonly entries: ReadonlyArray<RawThreadFeedEntry>;
   }
 >();
@@ -2795,6 +2803,24 @@ export function deriveThreadFeedPresentation(
     }
     result[index] = continued;
   }
+  for (let index = Math.max(tailStart, 1); index < result.length; index += 1) {
+    const previous = result[index - 1]!;
+    const row = result[index]!;
+    if (
+      previous.type !== "sent-message" ||
+      previous.botMessage?.final !== false ||
+      !isFinalBotReplyFeedRow(row) ||
+      previous.runId !== feedRowRunId(row)
+    ) {
+      continue;
+    }
+    let marked = followsBotUpdateRows.get(row);
+    if (!marked) {
+      marked = { ...row, followsBotUpdate: true };
+      followsBotUpdateRows.set(row, marked);
+    }
+    result[index] = marked;
+  }
   // A run that crosses a user message made the rows before it from entries
   // after it, so a later build cannot restart there even once those entries
   // are gone. Only runs of this build's own entries can cross its restarts.
@@ -2835,6 +2861,24 @@ export function deriveThreadFeedPresentation(
 }
 
 const continuedWorkLogRows = new WeakMap<ThreadFeedEntry, ThreadFeedEntry>();
+const followsBotUpdateRows = new WeakMap<ThreadFeedEntry, ThreadFeedEntry>();
+
+function isFinalBotReplyFeedRow(row: ThreadFeedEntry): boolean {
+  return (
+    (row.type === "message" &&
+      row.message.role === "assistant" &&
+      row.message.botMessage?.final === true) ||
+    (row.type === "sent-message" && row.botMessage?.final === true)
+  );
+}
+
+function feedRowRunId(row: ThreadFeedEntry): RunId | null {
+  return row.type === "message"
+    ? row.message.runId
+    : row.type === "sent-message"
+      ? row.runId
+      : null;
+}
 
 function isWorkLogFeedRow(row: ThreadFeedEntry | undefined): boolean {
   return (
@@ -3443,6 +3487,7 @@ export function buildThreadFeed(
   }
 
   const botReplyCopies = botReplyCopyItemIds(visibleTurnItems);
+  const botReplyMeta = botReplyMetadataByAssistantItemId(visibleTurnItems);
 
   let restartIndex = -1;
   if (
@@ -3498,8 +3543,14 @@ export function buildThreadFeed(
       continue;
     }
     const attemptId = resolveAttemptId(item);
+    const botReplyMetaForRow =
+      item.type === "assistant_message" ? botReplyMeta.get(item.id) : undefined;
     const cached = projectedEntriesCache.get(row);
-    if (cached?.attemptId === attemptId && cached.locale === locale) {
+    if (
+      cached?.attemptId === attemptId &&
+      cached.locale === locale &&
+      sameBotSentMessageMeta(cached.botMessage, botReplyMetaForRow)
+    ) {
       for (const entry of cached.entries) {
         entries.push(entry);
         entryRows.push(index);
@@ -3520,7 +3571,12 @@ export function buildThreadFeed(
         runId: item.runId,
         render,
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      projectedEntriesCache.set(row, {
+        attemptId,
+        locale,
+        botMessage: undefined,
+        entries: [entry],
+      });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3538,7 +3594,12 @@ export function buildThreadFeed(
         runId: item.runId,
         widgetId: homeWidgetId,
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      projectedEntriesCache.set(row, {
+        attemptId,
+        locale,
+        botMessage: undefined,
+        entries: [entry],
+      });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3548,6 +3609,11 @@ export function buildThreadFeed(
         ? sentMessageFromToolItem(item)
         : undefined;
     if (sentMessage !== undefined) {
+      const botSent = item.type === "dynamic_tool" ? botMessageFromToolItem(item) : undefined;
+      const botMessage: BotSentMessageMeta | undefined =
+        botSent === undefined
+          ? undefined
+          : { emotion: botSent.emotion?.label, final: botSent.final };
       const entry: RawThreadFeedEntry = {
         type: "sent-message",
         id: `sent-message:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
@@ -3556,8 +3622,14 @@ export function buildThreadFeed(
         runId: item.runId,
         itemId: item.id,
         text: sentMessage,
+        ...(botMessage !== undefined ? { botMessage } : {}),
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      projectedEntriesCache.set(row, {
+        attemptId,
+        locale,
+        botMessage: undefined,
+        entries: [entry],
+      });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3590,6 +3662,7 @@ export function buildThreadFeed(
                 ...(item.idleCompaction ? { idleCompaction: item.idleCompaction } : {}),
               }
             : {}),
+          ...(botReplyMetaForRow !== undefined ? { botMessage: botReplyMetaForRow } : {}),
           visibility: row.visibility,
           sourceThreadId: row.sourceThreadId,
           createdAt,
@@ -3597,7 +3670,12 @@ export function buildThreadFeed(
           projectedItem: row,
         },
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      projectedEntriesCache.set(row, {
+        attemptId,
+        locale,
+        botMessage: botReplyMetaForRow,
+        entries: [entry],
+      });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3621,7 +3699,12 @@ export function buildThreadFeed(
         app,
       });
     }
-    projectedEntriesCache.set(row, { attemptId, locale, entries: rowEntries });
+    projectedEntriesCache.set(row, {
+      attemptId,
+      locale,
+      botMessage: undefined,
+      entries: rowEntries,
+    });
     for (const entry of rowEntries) {
       entries.push(entry);
       entryRows.push(index);

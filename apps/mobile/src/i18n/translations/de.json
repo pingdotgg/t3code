@@ -12897,6 +12897,8 @@
   "7635dd64bbbe10ec": "Automatisierung öffnen",
   "36e611becc48c0fc": "Keine Projektskripte",
   "e4cc0c9d2dab4b7a": "Dieses Projekt hat noch keine gespeicherten Skripte",
+  "cc53b5d390836046": ["Ton der Bot-Nachricht: ", ["emotion"]],
+  "4f5a45f5f3469dc0": "Details zur Bot-Nachricht",
   "ff14af278ec777a8": ["Nachricht von ", ["guestName"], " verwerfen"],
   "8f08cbfce09b2162": ["Nachricht von ", ["guestName"], " senden"],
   "fc276e57fc0e5c99": "Link konnte nicht geteilt werden",

@@ -108,6 +108,7 @@ describe("resolveBotAgentText", () => {
     expect(resolveBotAgentText(items, liveId, null)).toEqual({
       text: "설정 파일을 확인하고 있습니다.",
       hasReasoning: true,
+      emotion: null,
     });
 
     expect(
@@ -115,6 +116,7 @@ describe("resolveBotAgentText", () => {
     ).toEqual({
       text: "수정 후 검증 중입니다.",
       hasReasoning: true,
+      emotion: null,
     });
   });
 
@@ -127,6 +129,7 @@ describe("resolveBotAgentText", () => {
     expect(resolveBotAgentText(withBlankStream, "a1", "   ")).toEqual({
       text: "단축키 마이그레이션 검토",
       hasReasoning: true,
+      emotion: null,
     });
 
     const freshTurnOnlyCli = [
@@ -139,6 +142,7 @@ describe("resolveBotAgentText", () => {
     expect(resolveBotAgentText(freshTurnOnlyCli, undefined, null)).toEqual({
       text: null,
       hasReasoning: false,
+      emotion: null,
     });
 
     const steerKeepsTurn = [
@@ -150,6 +154,37 @@ describe("resolveBotAgentText", () => {
     expect(resolveBotAgentText(steerKeepsTurn, "a1", null)).toEqual({
       text: "첫 분석 결과입니다.",
       hasReasoning: false,
+      emotion: null,
+    });
+  });
+
+  it("captures the latest send_message emotion in the active turn even after a final assistant copy", () => {
+    const items: ReadonlyArray<BotTurnItemRow> = [
+      userMessage("u1"),
+      {
+        item: {
+          id: TurnItemId.make("t1"),
+          type: "dynamic_tool",
+          status: "completed",
+          toolName: "mcp__t3-code__send_message",
+          output: { sentMessage: "확인 중이에요.", emotion: { label: "thinking" }, final: false },
+        },
+      },
+      {
+        item: {
+          id: TurnItemId.make("t2"),
+          type: "dynamic_tool",
+          status: "completed",
+          toolName: "mcp__t3-code__send_message",
+          output: { sentMessage: "완료했어요!", emotion: { label: "happy" }, final: true },
+        },
+      },
+      assistantMessage("a1", "완료했어요!"),
+    ];
+    expect(resolveBotAgentText(items, "a1", null)).toEqual({
+      text: "완료했어요!",
+      hasReasoning: false,
+      emotion: "happy",
     });
   });
 });

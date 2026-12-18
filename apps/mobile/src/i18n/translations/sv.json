@@ -12744,6 +12744,8 @@
   "7635dd64bbbe10ec": "Öppna automatisering",
   "36e611becc48c0fc": "Inga projektskript",
   "e4cc0c9d2dab4b7a": "Projektet har inga sparade skript än",
+  "cc53b5d390836046": ["Ton i botmeddelande: ", ["emotion"]],
+  "4f5a45f5f3469dc0": "Detaljer om botmeddelande",
   "ff14af278ec777a8": ["Avvisa meddelande från ", ["guestName"]],
   "8f08cbfce09b2162": ["Skicka meddelande från ", ["guestName"]],
   "fc276e57fc0e5c99": "Kunde inte dela länken",

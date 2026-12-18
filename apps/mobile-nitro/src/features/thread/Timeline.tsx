@@ -47,6 +47,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   type AssistantCitation,
+  type BotEmotionLabel,
   type ChatAttachment,
   type EnvironmentId,
   isThreadMoveMessage,
@@ -58,6 +59,7 @@ import {
   type ScopedThreadRef,
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
+import { formatBotMessageInspectorText, type BotSentMessageMeta } from "@t3tools/shared/toolOutput";
 import {
   assistantCitationLabel,
   assistantCitationsToPlainText,
@@ -879,6 +881,8 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   const theme = useTheme();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
   const { message } = props.entry;
+  const botMessage = message.botMessage;
+  const [botInspectorOpen, setBotInspectorOpen] = useState(false);
   const embedWidth = useTimelineEmbedWidth();
   const views = useState(() => new Map<string, NativeView>())[0];
   const itemId = message.projectedItem?.item.id;
@@ -893,6 +897,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   if (!hasText && attachments.length === 0) return null;
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
+      {props.entry.followsBotUpdate ? <BotUpdateDivider color={theme.border} /> : null}
       {hasText ? (
         <MessageMarkdown
           threadRef={threadRef}
@@ -925,30 +930,51 @@ const AssistantMessage = memo(function AssistantMessage(props: {
         ),
       )}
       {props.showMeta ? (
-        <View layout={ASSISTANT_META_LAYOUT}>
-          <CopyButton text={message.text} size={30} />
-          {canQuote && hasText ? (
-            <Pressable
-              onPress={() =>
-                openQuoteAssistantMessageSheet({
-                  environmentId: threadRef.environmentId,
-                  threadId: threadRef.threadId,
-                  messageId: message.id,
-                  markdown: message.text,
-                  onCite: onQuote,
-                })
-              }
-              layout={COPY_LAYOUT_30}
-            >
-              <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
-            </Pressable>
-          ) : null}
-          {message.projectedItem ? (
-            <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
-          ) : null}
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.updatedAt)}
-          </Text>
+        <View>
+          <View layout={ASSISTANT_META_LAYOUT}>
+            {botMessage ? (
+              <BotEmotionDot
+                meta={botMessage}
+                expanded={botInspectorOpen}
+                onToggle={() => setBotInspectorOpen((prev) => !prev)}
+              />
+            ) : null}
+            <CopyButton text={message.text} size={30} />
+            {canQuote && hasText ? (
+              <Pressable
+                onPress={() =>
+                  openQuoteAssistantMessageSheet({
+                    environmentId: threadRef.environmentId,
+                    threadId: threadRef.threadId,
+                    messageId: message.id,
+                    markdown: message.text,
+                    onCite: onQuote,
+                  })
+                }
+                layout={COPY_LAYOUT_30}
+              >
+                <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
+              </Pressable>
+            ) : null}
+            {message.projectedItem ? (
+              <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
+            ) : null}
+            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+              {formatMessageTime(message.updatedAt)}
+            </Text>
+          </View>
+          {botMessage && botInspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
+        </View>
+      ) : botMessage ? (
+        <View>
+          <View layout={ASSISTANT_META_LAYOUT}>
+            <BotEmotionDot
+              meta={botMessage}
+              expanded={botInspectorOpen}
+              onToggle={() => setBotInspectorOpen((prev) => !prev)}
+            />
+          </View>
+          {botInspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
         </View>
       ) : null}
     </View>
@@ -2014,7 +2040,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
     case "activity-group":
       return <ActivityGroup row={props.row} entry={entry} />;
     case "sent-message":
-      return <SentMessageEntry itemId={entry.itemId} text={entry.text} />;
+      return <SentMessageEntry entry={entry} />;
     case "viewed-images":
       return <ViewedImagesEntry images={entry.images} />;
     case "html-render":
@@ -2026,28 +2052,168 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   }
 }
 
-function SentMessageEntry(props: { readonly itemId: string; readonly text: string }) {
+const BOT_UPDATE_ROW_LAYOUT = {
+  flexDirection: "row",
+  alignItems: "flex-start",
+  gap: 8,
+} as const;
+const BOT_UPDATE_BODY_LAYOUT = { flex: 1, minWidth: 0 } as const;
+const BOT_UPDATE_MUTED_STYLE = { opacity: 0.72 } as const;
+const BOT_UPDATE_DIVIDER_LAYOUT = { height: 1, marginBottom: 10 } as const;
+const BOT_DOT_PRESSABLE_LAYOUT = {
+  width: 24,
+  height: 24,
+  alignItems: "center",
+  justifyContent: "center",
+} as const;
+const BOT_UPDATE_DOT_PRESSABLE_LAYOUT = {
+  width: 20,
+  height: 20,
+  marginTop: 2,
+  alignItems: "center",
+  justifyContent: "center",
+} as const;
+const BOT_DOT_LAYOUT = { width: 6, height: 6 } as const;
+const BOT_DOT_EXPANDED_LAYOUT = { width: 8, height: 8 } as const;
+const BOT_INSPECTOR_LAYOUT = {
+  alignSelf: "flex-start",
+  marginTop: 6,
+  paddingHorizontal: 8,
+  paddingVertical: 3,
+  borderWidth: 1,
+} as const;
+
+function botEmotionColor(emotion: BotEmotionLabel | undefined, theme: Theme): string {
+  switch (emotion) {
+    case "happy":
+      return theme.done;
+    case "excited":
+      return theme.request;
+    case "thinking":
+      return theme.working;
+    case "surprised":
+      return theme.merged;
+    case "concerned":
+      return theme.warning;
+    case "sad":
+      return theme.secondary;
+    case "apologetic":
+      return theme.closed;
+    case "neutral":
+    case undefined:
+      return theme.muted;
+  }
+}
+
+function BotUpdateDivider(props: { readonly color: string }) {
+  return <View layout={BOT_UPDATE_DIVIDER_LAYOUT} style={{ background: props.color }} />;
+}
+
+function BotEmotionDot(props: {
+  readonly meta: BotSentMessageMeta;
+  readonly expanded: boolean;
+  readonly compact?: boolean;
+  readonly onToggle: () => void;
+}) {
+  const theme = useTheme();
+  const color = botEmotionColor(props.meta.emotion, theme);
+  return (
+    <Pressable
+      onPress={props.onToggle}
+      layout={props.compact ? BOT_UPDATE_DOT_PRESSABLE_LAYOUT : BOT_DOT_PRESSABLE_LAYOUT}
+    >
+      <View
+        layout={props.expanded ? BOT_DOT_EXPANDED_LAYOUT : BOT_DOT_LAYOUT}
+        style={{ background: color, cornerRadius: 999 }}
+      />
+    </Pressable>
+  );
+}
+
+function BotEmotionInspector(props: { readonly meta: BotSentMessageMeta }) {
+  const theme = useTheme();
+  return (
+    <View
+      layout={BOT_INSPECTOR_LAYOUT}
+      style={{
+        background: theme.card,
+        borderColor: theme.border,
+        cornerRadius: 6,
+      }}
+    >
+      <Text fontSize={11} color={theme.muted}>
+        {formatBotMessageInspectorText(props.meta)}
+      </Text>
+    </View>
+  );
+}
+
+function SentMessageEntry(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "sent-message" }>;
+}) {
   const theme = useTheme();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const { entry } = props;
+  const botMessage = entry.botMessage;
+
+  if (botMessage && !botMessage.final) {
+    return (
+      <View layout={SENT_MESSAGE_OUTER}>
+        <View layout={BOT_UPDATE_ROW_LAYOUT}>
+          <BotEmotionDot
+            meta={botMessage}
+            expanded={inspectorOpen}
+            compact
+            onToggle={() => setInspectorOpen((prev) => !prev)}
+          />
+          <View layout={BOT_UPDATE_BODY_LAYOUT}>
+            <View style={BOT_UPDATE_MUTED_STYLE}>
+              <MessageMarkdown
+                threadRef={threadRef}
+                workspaceRoot={workspaceRoot}
+                text={entry.text}
+              />
+            </View>
+            {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
+          </View>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={props.text} />
-      {canQuote ? (
-        <View layout={ASSISTANT_META_LAYOUT}>
-          <Pressable
-            onPress={() =>
-              openQuoteAssistantMessageSheet({
-                environmentId: threadRef.environmentId,
-                threadId: threadRef.threadId,
-                messageId: MessageId.make(props.itemId),
-                markdown: props.text,
-                onCite: onQuote,
-              })
-            }
-            layout={COPY_LAYOUT_30}
-          >
-            <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
-          </Pressable>
+      {entry.followsBotUpdate ? <BotUpdateDivider color={theme.border} /> : null}
+      <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={entry.text} />
+      {botMessage || canQuote ? (
+        <View>
+          <View layout={ASSISTANT_META_LAYOUT}>
+            {botMessage ? (
+              <BotEmotionDot
+                meta={botMessage}
+                expanded={inspectorOpen}
+                onToggle={() => setInspectorOpen((prev) => !prev)}
+              />
+            ) : null}
+            {canQuote ? (
+              <Pressable
+                onPress={() =>
+                  openQuoteAssistantMessageSheet({
+                    environmentId: threadRef.environmentId,
+                    threadId: threadRef.threadId,
+                    messageId: MessageId.make(entry.itemId),
+                    markdown: entry.text,
+                    onCite: onQuote,
+                  })
+                }
+                layout={COPY_LAYOUT_30}
+              >
+                <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
+              </Pressable>
+            ) : null}
+          </View>
+          {botMessage && inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
         </View>
       ) : null}
     </View>

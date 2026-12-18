@@ -58,6 +58,7 @@ import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { BotEmotionDotButton, BotEmotionInspector } from "./BotEmotionDot";
 import {
   WorktreePreparingHeader,
   WorktreeSetupCard,
@@ -2168,6 +2169,7 @@ const EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM = Atom.make<string | null>(null).pipe(
 
 type AssistantMessageRowProps = {
   readonly message: Extract<ThreadFeedRow, { type: "message" }>["message"];
+  readonly followsBotUpdate?: boolean;
   readonly detailRef: ScopedThreadRef | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -2198,7 +2200,9 @@ type AssistantMessageRowProps = {
 const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMessageRowProps) {
   const m = useMessages();
   const parentGallery = useContext(FilePreviewGallery);
+  const [botInspectorOpen, setBotInspectorOpen] = useState(false);
   const { message, detailRef, attachments, showAssistantMeta, failedRun, iconSubtleColor } = props;
+  const botMessage = message.botMessage;
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
     message.streaming && detailRef !== null && itemId !== undefined
@@ -2222,6 +2226,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       )}
       {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
     >
+      {props.followsBotUpdate ? <View className="mb-2.5 h-px bg-border" /> : null}
       {renderedText.trim().length > 0 ? (
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
@@ -2247,40 +2252,59 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPlaybackStart={props.onPlaybackStart}
       />
       {showAssistantMeta ? (
-        <View className="mt-1 flex-row items-center gap-1">
-          <CopyTextButton
-            accessibilityLabel={m(msg("Copy message"))}
-            text={renderedText}
-            onBeforeCopy={props.onCancelPendingWorkRowCopy}
-            tintColor={iconSubtleColor}
-            buttonSize={props.replyActionSize.button}
-            iconSize={props.replyActionSize.icon}
-          />
-          <AssistantShareButton
-            text={renderedText}
-            iconColor={iconSubtleColor}
-            buttonSize={props.replyActionSize.button}
-            iconSize={props.replyActionSize.icon}
-          />
-          {message.projectedItem ? (
-            <AssistantForkButton
-              environmentId={props.environmentId}
+        <View className="mt-1">
+          <View className="flex-row items-center gap-1">
+            {botMessage ? (
+              <BotEmotionDotButton
+                meta={botMessage}
+                expanded={botInspectorOpen}
+                onToggle={() => setBotInspectorOpen((prev) => !prev)}
+              />
+            ) : null}
+            <CopyTextButton
+              accessibilityLabel={m(msg("Copy message"))}
+              text={renderedText}
+              onBeforeCopy={props.onCancelPendingWorkRowCopy}
+              tintColor={iconSubtleColor}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+            />
+            <AssistantShareButton
+              text={renderedText}
               iconColor={iconSubtleColor}
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
-              projectedItem={message.projectedItem}
-              sourceTitle={props.threadTitle}
             />
-          ) : null}
-          <ReadAloudButton
-            id={readAloudId}
-            text={renderedText}
-            buttonSize={props.replyActionSize.button}
-            iconSize={props.replyActionSize.icon}
+            {message.projectedItem ? (
+              <AssistantForkButton
+                environmentId={props.environmentId}
+                iconColor={iconSubtleColor}
+                buttonSize={props.replyActionSize.button}
+                iconSize={props.replyActionSize.icon}
+                projectedItem={message.projectedItem}
+                sourceTitle={props.threadTitle}
+              />
+            ) : null}
+            <ReadAloudButton
+              id={readAloudId}
+              text={renderedText}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+            />
+            <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+              {props.formatMessageTime(message.updatedAt)}
+            </Text>
+          </View>
+          {botMessage && botInspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
+        </View>
+      ) : botMessage ? (
+        <View className="mt-1">
+          <BotEmotionDotButton
+            meta={botMessage}
+            expanded={botInspectorOpen}
+            onToggle={() => setBotInspectorOpen((prev) => !prev)}
           />
-          <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-            {props.formatMessageTime(message.updatedAt)}
-          </Text>
+          {botInspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
         </View>
       ) : null}
     </Animated.View>
@@ -2299,6 +2323,89 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       : parentGallery;
 
   return <FilePreviewGallery value={gallery}>{content}</FilePreviewGallery>;
+});
+
+const BotSentMessageRow = memo(function BotSentMessageRow(props: {
+  readonly entry: Extract<ThreadFeedRow, { type: "sent-message" }>;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly markdownContentWidth: number;
+  readonly markdownStyles: MarkdownStyleSet;
+  readonly markdownLinkHandlers: MarkdownLinkHandlers;
+  readonly renderMarkdownImage: MarkdownImageRenderer;
+  readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
+  readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
+}) {
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const { entry } = props;
+  const botMessage = entry.botMessage;
+  if (!botMessage) return null;
+
+  if (!botMessage.final) {
+    return (
+      <View className="mb-1 px-1">
+        <View className="flex-row items-start gap-2">
+          <BotEmotionDotButton
+            className="mt-0.5"
+            meta={botMessage}
+            expanded={inspectorOpen}
+            onToggle={() => setInspectorOpen((prev) => !prev)}
+          />
+          <View className="min-w-0 flex-1">
+            <View className="opacity-75">
+              <MarkdownImageAvailableWidthContext
+                value={Math.max(120, props.markdownContentWidth - 28)}
+              >
+                <AssistantMarkdownContent
+                  markdown={entry.text}
+                  environmentId={props.environmentId}
+                  citationSource={{
+                    threadId: props.threadId,
+                    messageId: MessageId.make(entry.itemId),
+                  }}
+                  onCiteAssistantText={props.onCiteAssistantText}
+                  markdownStyles={props.markdownStyles}
+                  linkHandlers={props.markdownLinkHandlers}
+                  onUseArtifactTemplate={props.onUseArtifactTemplate}
+                  renderImage={props.renderMarkdownImage}
+                  skills={props.skills}
+                />
+              </MarkdownImageAvailableWidthContext>
+            </View>
+            {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View className="mb-1 px-1">
+      {entry.followsBotUpdate ? <View className="mb-2.5 h-px bg-border" /> : null}
+      <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
+        <AssistantMarkdownContent
+          markdown={entry.text}
+          environmentId={props.environmentId}
+          citationSource={{ threadId: props.threadId, messageId: MessageId.make(entry.itemId) }}
+          onCiteAssistantText={props.onCiteAssistantText}
+          markdownStyles={props.markdownStyles}
+          linkHandlers={props.markdownLinkHandlers}
+          onUseArtifactTemplate={props.onUseArtifactTemplate}
+          renderImage={props.renderMarkdownImage}
+          skills={props.skills}
+        />
+      </MarkdownImageAvailableWidthContext>
+      <View className="mt-1">
+        <BotEmotionDotButton
+          meta={botMessage}
+          expanded={inspectorOpen}
+          onToggle={() => setInspectorOpen((prev) => !prev)}
+        />
+        {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
+      </View>
+    </View>
+  );
 });
 
 function renderFeedEntry(
@@ -2497,6 +2604,22 @@ function renderFeedEntry(
   if (entry.type === "home-widget") return <ThreadHomeWidgetUnsupported />;
 
   if (entry.type === "sent-message") {
+    if (entry.botMessage) {
+      return (
+        <BotSentMessageRow
+          entry={entry}
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          markdownContentWidth={props.markdownContentWidth}
+          markdownStyles={markdownStyles.assistant}
+          markdownLinkHandlers={props.markdownLinkHandlers}
+          renderMarkdownImage={props.renderMarkdownImage}
+          skills={props.skills}
+          onCiteAssistantText={props.onCiteAssistantText}
+          onUseArtifactTemplate={props.onUseArtifactTemplate}
+        />
+      );
+    }
     return (
       <View className="mb-1 px-1">
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
@@ -3113,6 +3236,7 @@ function renderFeedEntry(
     return (
       <AssistantMessageRow
         message={message}
+        followsBotUpdate={entry.followsBotUpdate}
         detailRef={props.detailRef}
         environmentId={props.environmentId}
         threadId={props.threadId}

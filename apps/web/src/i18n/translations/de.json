@@ -10730,6 +10730,8 @@
   "ec4a8e73f4673cde": "Hinweis zur Branch-Änderung schließen",
   "c186a804cc67f057": "Genehmigung öffnen",
   "f7a70ef48552c98f": "Frage öffnen",
+  "cc53b5d390836046": ["Ton der Bot-Nachricht: ", ["emotion"]],
+  "4f5a45f5f3469dc0": "Details zur Bot-Nachricht",
   "9ac6bebc42b426de": "Fortsetzen",
   "426354e32729bb5a": "Löschen",
   "0e3886b02fb92ae3": "Agent reagiert nicht auf Stopp",

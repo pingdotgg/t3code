@@ -24,10 +24,12 @@ import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
+  botMessageFromToolItem,
   homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
+  type BotSentMessageMeta,
 } from "@t3tools/shared/toolOutput";
 import {
   contextCompactionLabel,
@@ -43,6 +45,7 @@ import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-run
 import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
 import {
   botReplyCopyItemIds,
+  botReplyMetadataByAssistantItemId,
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -141,6 +144,7 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly text: string;
+      readonly botMessage?: BotSentMessageMeta | undefined;
     }
   | {
       readonly id: string;
@@ -661,6 +665,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     ),
   );
   const botReplyCopies = botReplyCopyItemIds(input.visibleTurnItems);
+  const botReplyMeta = botReplyMetadataByAssistantItemId(input.visibleTurnItems);
   for (const row of input.visibleTurnItems) {
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
@@ -733,6 +738,9 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         createdAt,
         updatedAt: DateTime.formatIso(item.updatedAt),
         ...(item.type === "user_message" ? { inputIntent: item.inputIntent } : {}),
+        ...(item.type === "assistant_message" && botReplyMeta.has(item.id)
+          ? { botMessage: botReplyMeta.get(item.id) }
+          : {}),
       };
       committedMessageIds.add(message.id);
       entries.push({
@@ -806,6 +814,11 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         ? sentMessageFromToolItem(item)
         : undefined;
     if (sentMessage !== undefined) {
+      const botSent = item.type === "dynamic_tool" ? botMessageFromToolItem(item) : undefined;
+      const botMessage: BotSentMessageMeta | undefined =
+        botSent === undefined
+          ? undefined
+          : { emotion: botSent.emotion?.label, final: botSent.final };
       entries.push({
         id: item.id,
         kind: "sent-message",
@@ -813,6 +826,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         historyOrdinal: item.ordinal,
         runId: item.runId,
         text: sentMessage,
+        ...(botMessage !== undefined ? { botMessage } : {}),
         ...attemptMetadata,
       });
       continue;
