@@ -44,6 +44,7 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
   resolveProjectSettings,
+  withoutAutoEnvMode,
 } from "@t3tools/shared/projectSettings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
@@ -548,14 +549,16 @@ const launchesThread = McpToolAccess.startsThreads(
               ),
             );
       // An outside caller that names no workspace follows the new-threads-in-a-worktree
-      // default, as the composer does.
+      // default, as the composer does. Auto, which this launch cannot gate, takes a worktree too.
       const requestedStrategy =
         workspaceStrategy === undefined &&
         caller === undefined &&
         project !== undefined &&
         projectSettings !== undefined &&
-        (projectSettings.defaultThreadEnvMode ??
-          (yield* projectFileThreadEnvMode(project.workspaceRoot))) === "worktree"
+        withoutAutoEnvMode(
+          projectSettings.defaultThreadEnvMode ??
+            (yield* projectFileThreadEnvMode(project.workspaceRoot)),
+        ) === "worktree"
           ? yield* defaultWorktreeStrategy(project.workspaceRoot)
           : workspaceStrategy;
       // An omitted startFromOrigin follows the new-worktree setting, as the composer and
