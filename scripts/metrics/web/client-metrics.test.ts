@@ -165,7 +165,7 @@ describe("analyzeTrace", () => {
               { id: 4, parent: 3, callFrame: frame("http://x/assets/app.js", 5) },
               { id: 5, parent: 4, callFrame: frame("http://x/assets/lib.js", 0) },
             ],
-            // 1 ms apart: 10 ms in the app, 10 in the library under it, an idle sample, then
+            // 1 ms apart: 10 ms in the app, 9.5 of the next 10 ms inside the task, then an idle sample and
             // 10 ms in the long task.
             samples: [...Array(10).fill(4), ...Array(10).fill(5), 1, ...Array(10).fill(3), 1],
           },
@@ -193,19 +193,19 @@ describe("analyzeTrace", () => {
       inputTaskMs: 20.5,
       forcedStyleMs: 4,
       forcedLayoutMs: 6,
-      sampledMs: 20,
+      sampledMs: 19.5,
     });
     expect(diff.selfByPackage).toEqual([
       { name: "apps/web", ms: 10 },
-      { name: "nm:@base-ui/react", ms: 10 },
+      { name: "nm:@base-ui/react", ms: 9.5 },
     ]);
     expect(diff.bySource).toEqual([
-      { name: "apps/web/src/Panel.tsx", ms: 20 },
-      { name: "nm:@base-ui/react/a.js", ms: 10 },
+      { name: "apps/web/src/Panel.tsx", ms: 19.5 },
+      { name: "nm:@base-ui/react/a.js", ms: 9.5 },
     ]);
     expect(diff.byPackage).toEqual([
-      { name: "apps/web", ms: 20 },
-      { name: "nm:@base-ui/react", ms: 10 },
+      { name: "apps/web", ms: 19.5 },
+      { name: "nm:@base-ui/react", ms: 9.5 },
     ]);
     expect(diff.longTasks).toEqual([
       { atMs: 200, ms: 60, top: [{ name: "apps/web/src/Panel.tsx", ms: 10 }] },
