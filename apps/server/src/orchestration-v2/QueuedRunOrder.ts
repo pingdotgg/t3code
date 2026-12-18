@@ -33,15 +33,18 @@ export function queuedRunsInDeliveryOrder(
   const queued = projection.runs.filter((run) => run.status === "queued");
   if (queued.length < 2) return queued;
 
+  const queuedIds = new Set(queued.map((run) => run.userMessageId));
   const laneByMessageId = new Map<MessageId, (typeof LANES)[number]>();
   for (const message of projection.messages) {
-    laneByMessageId.set(message.id, queueLane(message));
+    if (queuedIds.has(message.id)) laneByMessageId.set(message.id, queueLane(message));
   }
   queued.sort(
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
   );
+  if (queued.every((run) => (laneByMessageId.get(run.userMessageId) ?? "message") === "message"))
+    return queued;
   const lanes = LANES.map((lane) => ({
     runs: queued.filter((run) => (laneByMessageId.get(run.userMessageId) ?? "message") === lane),
     index: 0,
