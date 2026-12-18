@@ -19,6 +19,7 @@ import {
   environmentSessionGenerationAtom,
   followStreamInEnvironment,
 } from "./runtime.ts";
+import { coalesceEnvironmentAtom } from "./environmentBatch.ts";
 
 export interface EnvironmentCatalogState {
   readonly isReady: boolean;
@@ -135,16 +136,20 @@ export function createEnvironmentCatalogAtoms<R, E>(
   ).pipe(Atom.withLabel("environment-network-status-value"));
 
   const stateAtom = Atom.family((environmentId: EnvironmentIdType) =>
-    runtime.atom(
-      followStreamInEnvironment(
-        environmentId,
-        Stream.unwrap(
-          EnvironmentSupervisor.EnvironmentSupervisor.pipe(
-            Effect.map((supervisor) => SubscriptionRef.changes(supervisor.state)),
+    coalesceEnvironmentAtom(
+      environmentId,
+      runtime.atom(
+        followStreamInEnvironment(
+          environmentId,
+          Stream.unwrap(
+            EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+              Effect.map((supervisor) => SubscriptionRef.changes(supervisor.state)),
+            ),
           ),
         ),
+        { initialValue: AVAILABLE_CONNECTION_STATE },
       ),
-      { initialValue: AVAILABLE_CONNECTION_STATE },
+      (result) => AsyncResult.isSuccess(result) && result.value.phase === "connecting",
     ),
   );
 
