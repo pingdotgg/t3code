@@ -7090,8 +7090,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 decision: "accept",
               } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
             }
+            // In the checkout the user decides each command: a standing allowance could let a later
+            // writing command through unseen.
+            const inCheckout = context.input.runtimePolicy.autoWorktree === true;
             const allowance = sessionAllowance(payload.threadId, context);
-            if (allowance.has("command")) {
+            if (!inCheckout && allowance.has("command")) {
               return {
                 decision: "acceptForSession",
               } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
@@ -7142,9 +7145,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
-            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
-              allowance.add("command");
+            const remembers = resolved === "acceptForSession" || resolved === "acceptAlways";
+            if (remembers && inCheckout) {
+              return {
+                decision: "accept",
+              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
             }
+            if (remembers) allowance.add("command");
             return {
               decision: resolved === "acceptAlways" ? "acceptForSession" : resolved,
             } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
@@ -7240,10 +7247,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
             }
             const requestKind = providerRequestKindFromPermissions(payload.permissions);
-            // Write access would let a later edit land in the checkout, so no mode grants it.
+            // Write access would let a later edit land in the checkout, so no mode grants it. A
+            // read or network grant cannot widen writes, so it goes to the user as usual.
             if (
-              codexAutoWorktreeDeclines(context.input.runtimePolicy) ||
-              (context.input.runtimePolicy.autoWorktree === true && requestKind === "file-change")
+              context.input.runtimePolicy.autoWorktree === true &&
+              requestKind === "file-change"
             ) {
               return permissionsResponseFromDecision({
                 decision: "decline",
@@ -7472,8 +7480,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 payload,
               );
             }
+            const inCheckout = context.input.runtimePolicy.autoWorktree === true;
             const allowance = sessionAllowance(payload.conversationId, context);
-            if (allowance.has("command")) {
+            if (!inCheckout && allowance.has("command")) {
               return {
                 decision: "approved_for_session",
               } satisfies CodexSchema.ExecCommandApprovalResponse;
@@ -7528,9 +7537,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
-            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
-              allowance.add("command");
+            const remembers = resolved === "acceptForSession" || resolved === "acceptAlways";
+            if (remembers && inCheckout) {
+              return {
+                decision: approvalDecisionToLegacyReviewDecision("accept"),
+              } satisfies CodexSchema.ExecCommandApprovalResponse;
             }
+            if (remembers) allowance.add("command");
             return {
               decision: approvalDecisionToLegacyReviewDecision(resolved),
             } satisfies CodexSchema.ExecCommandApprovalResponse;

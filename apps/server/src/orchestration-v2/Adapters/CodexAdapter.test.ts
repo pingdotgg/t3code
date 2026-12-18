@@ -1410,6 +1410,74 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("asks about each command of a local Auto thread, without a session allowance", () =>
+    Effect.gen(function* () {
+      const replies: Array<unknown> = [];
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "auto-worktree-command-each",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              for (const itemId of ["exec-first", "exec-sed"]) {
+                replies.push(
+                  yield* controller.sendServerRequest("item/commandExecution/requestApproval", {
+                    threadId,
+                    turnId,
+                    itemId,
+                    command: itemId === "exec-sed" ? "sed -i s/a/b/ file.ts" : "make lint",
+                    startedAtMs: 0,
+                  }),
+                );
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Lint, then edit file.ts.", {
+        runtimePolicy: { runtimeMode: "approval-required", autoWorktree: true },
+      });
+      const first = yield* turn.awaitRequest();
+      yield* turn.respond({ requestId: first.id, decision: "acceptForSession" });
+      const second = yield* harness.awaitRequest(
+        (request) => request.status === "pending" && request.id !== first.id,
+      );
+      assert.equal(second.kind, "command");
+      yield* turn.respond({ requestId: second.id, decision: "decline" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(replies, [{ decision: "accept" }, { decision: "decline" }]);
+      assert.lengthOf(harness.requests(), 2);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("asks the user for a local Auto thread's read grant in full access", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openCodexHarness({
+        scenario: "auto-worktree-read-permission",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.sendServerRequest("item/permissions/requestApproval", {
+                threadId,
+                turnId,
+                itemId: "read-docs",
+                cwd: "/w",
+                startedAtMs: 0,
+                permissions: { fileSystem: { read: ["/docs"] } },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Read the docs.", {
+        runtimePolicy: { runtimeMode: "full-access", autoWorktree: true },
+      });
+      const request = yield* turn.awaitRequest();
+      assert.equal(request.kind, "file-read");
+      yield* turn.respond({ requestId: request.id, decision: "accept" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { name: "composer", options: { creationSource: "web" }, expected: "user" },
     {
