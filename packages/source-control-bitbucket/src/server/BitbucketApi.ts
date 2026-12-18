@@ -23,7 +23,7 @@ import {
   type SourceControlRepositoryCloneUrls,
   type SourceControlRepositoryVisibility,
 } from "@t3tools/contracts";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { sanitizeBranchFragment } from "@t3tools/shared/git";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { recognizeRemoteWith } from "@t3tools/source-control-core/shared/definition";
@@ -1045,25 +1045,32 @@ export const make = Effect.gen(function* () {
         ? base
         : base.pipe(HttpClientRequest.bodyText(input.body, "application/json"));
     return httpClient.execute(withAuth(withBody, credential)).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.mapError((cause) => new BitbucketRequestError({ operation: "request", cause })),
       Effect.flatMap((response) => {
         const location = response.headers.location;
-        if (
-          response.status >= 300 &&
-          response.status < 400 &&
-          location !== undefined &&
-          input.redirects < MAX_REDIRECTS
-        ) {
-          return send(
-            {
-              ...input,
-              url: new URL(location, url).toString(),
-              redirects: input.redirects + 1,
-            },
-            credential,
-          );
+        if (location === undefined || input.redirects >= MAX_REDIRECTS) {
+          return Effect.succeed(response);
         }
-        return Effect.succeed(response);
+        const status = response.status;
+        const canFollow =
+          status === 303 ||
+          status === 307 ||
+          status === 308 ||
+          ((status === 301 || status === 302) && input.method === "GET");
+        if (!canFollow) {
+          return Effect.succeed(response);
+        }
+        const nextMethod = status === 303 ? "GET" : input.method;
+        return send(
+          {
+            method: nextMethod,
+            url: new URL(location, url).toString(),
+            ...(nextMethod === "GET" || input.body === undefined ? {} : { body: input.body }),
+            redirects: input.redirects + 1,
+          },
+          credential,
+        );
       }),
     );
   };

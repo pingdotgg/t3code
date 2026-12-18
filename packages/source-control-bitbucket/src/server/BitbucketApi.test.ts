@@ -10,7 +10,13 @@ import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -851,6 +857,105 @@ it.effect("does not follow a redirect off the configured Bitbucket", () =>
     ),
   ),
 );
+
+it.effect("passes redirect: manual to FetchHttpClient so fetch does not bypass trustedUrl", () => {
+  const seenInits: Array<RequestInit | undefined> = [];
+  const fakeFetch: typeof fetch = (input, init) => {
+    seenInits.push(init);
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith("/redirect")) {
+      return Promise.resolve(
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://attacker.example/stolen" },
+        }),
+      );
+    }
+    return Promise.resolve(new Response("{}", { status: 200 }));
+  };
+  const layer = BitbucketApi.layer.pipe(
+    Layer.provide(SourceControlRateLimit.layer),
+    Layer.provide(TestSourceControlHost.layer({})),
+    Layer.provide(
+      FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fakeFetch))),
+    ),
+    Layer.provide(NodeServices.layer),
+    Layer.provide(
+      ConfigProvider.layer(
+        ConfigProvider.fromUnknown({
+          T3CODE_BITBUCKET_API_BASE_URL: "https://api.test.local/2.0",
+        }),
+      ),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+    const error = yield* Effect.flip(bitbucket.request({ method: "GET", url: "/redirect" }));
+    assert.strictEqual(error._tag, "BitbucketUntrustedUrlError");
+    assert.strictEqual(seenInits.length, 1);
+    assert.strictEqual(seenInits[0]?.redirect, "manual");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("switches POST to GET without body on 303 and refuses to replay POST on 302", () => {
+  const seen: Array<{ readonly method: string; readonly url: string; readonly bodyTag: string }> =
+    [];
+  const { layer } = makeLayer({
+    response: (request) => {
+      seen.push({ method: request.method, url: request.url, bodyTag: request.body._tag });
+      if (request.url.endsWith("/see-other")) {
+        return new Response(null, {
+          status: 303,
+          headers: { location: "https://api.test.local/2.0/target" },
+        });
+      }
+      if (request.url.endsWith("/moved")) {
+        return new Response("", {
+          status: 302,
+          headers: { location: "https://api.test.local/2.0/target" },
+        });
+      }
+      return new Response("{}", { status: 200 });
+    },
+  });
+
+  return Effect.gen(function* () {
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+
+    yield* bitbucket.request({
+      method: "POST",
+      url: "/see-other",
+      body: JSON.stringify({ title: "PR" }),
+    });
+    assert.deepStrictEqual(seen, [
+      {
+        method: "POST",
+        url: "https://api.test.local/2.0/see-other",
+        bodyTag: "Uint8Array",
+      },
+      {
+        method: "GET",
+        url: "https://api.test.local/2.0/target",
+        bodyTag: "Empty",
+      },
+    ]);
+
+    seen.length = 0;
+    const error = yield* Effect.flip(
+      bitbucket.request({
+        method: "POST",
+        url: "/moved",
+        body: JSON.stringify({ title: "PR" }),
+      }),
+    );
+    assert.strictEqual(error._tag, "BitbucketResponseError");
+    if (error._tag === "BitbucketResponseError") {
+      assert.strictEqual(error.status, 302);
+    }
+    assert.strictEqual(seen.length, 1);
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect("follows a redirect that stays on the configured Bitbucket", () =>
   Effect.gen(function* () {
