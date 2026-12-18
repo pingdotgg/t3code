@@ -8,18 +8,18 @@ import type * as Semaphore from "effect/Semaphore";
  * Loads an in-memory cache from disk on demand, sharing one load between concurrent readers,
  * and drops it once it has been idle for `idleMs` with nothing left to save.
  */
-export const makeIdleCache = Effect.fnUntraced(function* (options: {
+export const makeIdleCache = Effect.fnUntraced(function* <E = never>(options: {
   readonly idleMs: number;
   readonly isLoaded: () => boolean;
   /** Scans running or changes not yet saved: the cache must stay in memory. */
   readonly isBusy: () => boolean;
-  readonly load: Effect.Effect<void>;
+  readonly load: Effect.Effect<void, E>;
   readonly evict: () => void;
   /** Held by saves, so an eviction never interleaves with one. */
   readonly persistLock: Semaphore.Semaphore;
 }) {
   const scope = yield* Effect.scope;
-  let loading: Deferred.Deferred<void> | undefined;
+  let loading: Deferred.Deferred<void, E> | undefined;
   let timer: Fiber.Fiber<void> | undefined;
   // Bumped by every cancel, so a timer forked before it can never evict.
   let generation = 0;
@@ -64,13 +64,13 @@ export const makeIdleCache = Effect.fnUntraced(function* (options: {
   );
 
   // The load is forked so a reader that leaves cannot abandon it for the others.
-  const ensureLoaded: Effect.Effect<void> = Effect.suspend(() => {
+  const ensureLoaded: Effect.Effect<void, E> = Effect.suspend(() => {
     if (options.isLoaded()) return Effect.void;
     return Effect.uninterruptible(
       Effect.suspend(() => {
         if (options.isLoaded()) return Effect.undefined;
         if (loading !== undefined) return Effect.succeed(loading);
-        const created = Deferred.makeUnsafe<void>();
+        const created = Deferred.makeUnsafe<void, E>();
         loading = created;
         return options.load.pipe(
           Effect.onExit((exit) =>

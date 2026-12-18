@@ -3963,4 +3963,151 @@ describe("UsageService", () => {
         );
       }),
   );
+
+  it.effect(
+    "preserves persisted scan and Antigravity caches across failed post-eviction reloads",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, home, settings } = yield* setup;
+        const prefix = "usage-service-reload-failure-test";
+        const stateDir = NodePath.join(home, prefix, "userdata");
+        const conversations = NodePath.join(
+          stateDir,
+          "providers",
+          "antigravity",
+          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+          "antigravity-acp",
+          "conversations",
+        );
+        const paths = Array.from({ length: 16 }, (_, i) =>
+          NodePath.join(NodePath.dirname(transcript), `session-${i}.jsonl`),
+        );
+        yield* Effect.promise(async () => {
+          for (const [i, file] of paths.entries()) {
+            await NodeFSP.writeFile(file, claudeLine(i, 1));
+          }
+          await writeAntigravityStep(conversations);
+        });
+
+        let failFileName: string | undefined;
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 23);
+          yield* service.awaitPersisted;
+
+          // Grow one transcript so the current snapshot writes a `.changes` delta file.
+          yield* Effect.promise(() => NodeFSP.appendFile(paths[0]!, claudeLine(20, 2)));
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 25);
+          yield* service.awaitPersisted;
+
+          // Delete transcripts and evict both in-memory caches after idle timeout.
+          yield* Effect.forEach(paths, (file) => Effect.promise(() => NodeFSP.unlink(file)));
+          yield* TestClock.adjust(Duration.minutes(6));
+
+          // Non-NotFound reload failures on snapshot, `.changes`, or Antigravity cache fail closed
+          // without overwriting persisted history, and recover once reads succeed again.
+          for (const target of [
+            SCAN_CACHE_FILE_NAME,
+            `${SCAN_CACHE_FILE_NAME}.changes`,
+            "usage-antigravity-cache-v1.json",
+          ]) {
+            failFileName = target;
+            const failed = yield* Effect.exit(service.readSummary(WINDOW));
+            assert.strictEqual(Exit.isFailure(failed), true);
+            yield* service.awaitPersisted;
+          }
+
+          failFileName = undefined;
+          const recovered = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(recovered), 25);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix,
+              home,
+              settings: withDefaultInstances(settings, "antigravity"),
+              wrapFileSystem: (fs) => ({
+                ...fs,
+                readFileString: (filePath, encoding) => {
+                  if (failFileName !== undefined && NodePath.basename(filePath) === failFileName) {
+                    return fs.readFileString(stateDir, encoding);
+                  }
+                  return fs.readFileString(filePath, encoding);
+                },
+              }),
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "reports fresh readAt after Antigravity eviction under maxStaleMs and keeps original readAt on warm reuse",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { home, settings } = yield* setup;
+        const prefix = "usage-service-antigravity-readat-test";
+        const stateDir = NodePath.join(home, prefix, "userdata");
+        const conversations = NodePath.join(
+          stateDir,
+          "providers",
+          "antigravity",
+          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+          "antigravity-acp",
+          "conversations",
+        );
+        yield* Effect.promise(() => writeAntigravityStep(conversations));
+
+        const antigravityOnly = {
+          ...settings,
+          providerInstances: {
+            antigravity: withDefaultInstances(settings, "antigravity").providerInstances[
+              "antigravity"
+            ]!,
+          },
+        };
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const initial = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(initial), 7);
+          assert.strictEqual(initial.readAt, "2026-08-02T15:00:00.000Z");
+          yield* service.awaitPersisted;
+
+          // After 6 idle minutes Antigravity evicts and clears its local scan timestamp.
+          // A different window with maxStaleMs: 600_000 forces an exact scan and must report T+6m.
+          yield* TestClock.adjust(Duration.minutes(6));
+          const afterEviction = yield* service.readSummary({
+            ...WINDOW,
+            untilDay: UsageDay.make("2026-08-02"),
+            maxStaleMs: 600_000,
+          });
+          assert.strictEqual(totalOutputTokens(afterEviction), 7);
+          assert.strictEqual(afterEviction.readAt, "2026-08-02T15:06:00.000Z");
+
+          // A minute later, a genuine warm reuse must carry the T+6m scan timestamp.
+          yield* TestClock.adjust(Duration.minutes(1));
+          const warmReuse = yield* service.readSummary({
+            ...WINDOW,
+            sinceDay: UsageDay.make("2026-07-31"),
+            maxStaleMs: 600_000,
+          });
+          assert.strictEqual(totalOutputTokens(warmReuse), 7);
+          assert.strictEqual(warmReuse.readAt, "2026-08-02T15:06:00.000Z");
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix,
+              home,
+              settings: antigravityOnly,
+            }),
+          ),
+        );
+      }),
+  );
 });

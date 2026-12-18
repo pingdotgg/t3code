@@ -969,18 +969,31 @@ export const make = Effect.gen(function* () {
   const inflightScans = new Map<string, Deferred.Deferred<UsageSummary, UsageReadError>>();
 
   const loadScanCacheFromDisk = Effect.gen(function* () {
-    const readDocument = (filePath: string) =>
+    const readOptionalDocument = (filePath: string) =>
       fileSystem.readFileString(filePath).pipe(
         Effect.flatMap((raw) => decodeScanCacheFile(raw)),
         Effect.catchCause(() => Effect.succeed(null)),
       );
-    let document = yield* readDocument(scanCachePath);
+    const readCurrentDocument = (filePath: string, detail: string) =>
+      fileSystem.readFileString(filePath).pipe(
+        Effect.flatMap((raw) => decodeScanCacheFile(raw)),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+        Effect.mapError(
+          (cause) =>
+            new UsageReadError({
+              reason: "scanFailed",
+              detail,
+              cause,
+            }),
+        ),
+      );
+    let document = yield* readCurrentDocument(scanCachePath, "Usage scan cache could not be read.");
     const current = document !== null;
     let legacyPath: string | undefined;
     for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
       if (document !== null) break;
       legacyPath = path.join(config.stateDir, fileName);
-      document = yield* readDocument(legacyPath);
+      document = yield* readOptionalDocument(legacyPath);
       cacheDirty = document !== null;
     }
     if (document === null) {
@@ -991,8 +1004,11 @@ export const make = Effect.gen(function* () {
     const decoded = snapshot.files;
     let complete = snapshot.complete;
     if (current && snapshot.id !== undefined) {
+      const changes = yield* readCurrentDocument(
+        changesPath,
+        "Usage scan cache changes could not be read.",
+      );
       if (complete) base = scanCacheBase(snapshot.id, decoded);
-      const changes = yield* readDocument(changesPath);
       if (changes !== null) {
         const patch = decodeSnapshot(changes);
         if (patch.id === snapshot.id) {
@@ -1008,7 +1024,7 @@ export const make = Effect.gen(function* () {
     let legacy = current ? undefined : snapshot;
     for (const fileName of current ? LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES : []) {
       legacyPath = path.join(config.stateDir, fileName);
-      const saved = yield* readDocument(legacyPath);
+      const saved = yield* readOptionalDocument(legacyPath);
       if (saved === null) continue;
       legacy = decodeSnapshot(saved);
       // An older server sharing this directory may have saved usage this cache never held.
@@ -1593,6 +1609,7 @@ export const make = Effect.gen(function* () {
     /** Every transcript path the walk listed, in walk order, whatever its mtime. */
     readonly walked?: readonly string[];
     readonly refreshing?: true;
+    readonly reusedScannedAtMs?: number;
   }
 
   const scanTranscriptDir = Effect.fn("UsageService.scanTranscriptDir")(function* (
@@ -1750,9 +1767,6 @@ export const make = Effect.gen(function* () {
       maxStaleMs > 0 &&
       lastScanReaderFreshAtMs > 0 &&
       startedAtMs - lastScanReaderFreshAtMs <= maxStaleMs;
-    if (scanReadersCouldReuse && lastScanReaderFreshAtMs < oldestReusedScanAtMs) {
-      oldestReusedScanAtMs = lastScanReaderFreshAtMs;
-    }
 
     const scans = Effect.forEach(
       scanReaders,
@@ -1833,9 +1847,18 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
     const flattenedScanDirs = scanDirs.flat();
+    let anyScanReaderReused = false;
+    for (const source of flattenedScanDirs) {
+      if (source.reusedScannedAtMs !== undefined) {
+        anyScanReaderReused = true;
+        if (source.reusedScannedAtMs < oldestReusedScanAtMs) {
+          oldestReusedScanAtMs = source.reusedScannedAtMs;
+        }
+      }
+    }
     if (
       !scansFromMemory &&
-      !scanReadersCouldReuse &&
+      !anyScanReaderReused &&
       !flattenedScanDirs.some(
         (source) =>
           source.refreshing === true || source.status === "partial" || source.status === "failed",
@@ -1952,6 +1975,7 @@ export const make = Effect.gen(function* () {
           });
           if (markedRefreshing) {
             yield* Effect.all([ensureScanCacheLoaded, loadSavedRates], { concurrency: 2 }).pipe(
+              Effect.ignore,
               Effect.forkIn(serviceScope),
             );
             const finishedAtMs = yield* Clock.currentTimeMillis;

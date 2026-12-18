@@ -888,6 +888,7 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
               files: cachedRoot.missing && !cachedRoot.error ? null : filterFiles(cachedRoot.files),
               status: cachedRoot.error ? ("partial" as const) : ("ok" as const),
               ...(cachedRoot.error ? { message: "Some OpenCode history could not be read." } : {}),
+              reusedScannedAtMs: cachedRoot.scannedAtMs,
             };
           }
           if (fromMemory === true) {

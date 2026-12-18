@@ -72,7 +72,15 @@ const make = Effect.gen(function* () {
     isBusy: () => activeScans > 0 || cache.dirty,
     load: Effect.suspend(() => fileSystem.readFileString(cachePath)).pipe(
       Effect.flatMap((raw) => decodeCacheFile(raw)),
-      Effect.catchCause(() => Effect.succeed(null)),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+      Effect.mapError(
+        (cause) =>
+          new UsageReadError({
+            reason: "scanFailed",
+            detail: "Antigravity usage cache could not be read.",
+            cause,
+          }),
+      ),
       Effect.map((document) => {
         for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
           cache.databases.set(canonical, entry);
@@ -206,6 +214,7 @@ const make = Effect.gen(function* () {
       readonly existingDirs: ReadonlySet<string>;
     },
     markRefreshing: boolean,
+    reusedScannedAtMs?: number,
   ): ProviderUsageScan[] => {
     const scanned: ProviderUsageScan[] = [];
     for (const dir of dirs) {
@@ -223,6 +232,7 @@ const make = Effect.gen(function* () {
         status: failed ? "partial" : "ok",
         ...(failed ? { message: "Some Antigravity history could not be read." } : {}),
         ...(markRefreshing && hasRecords ? { refreshing: true as const } : {}),
+        ...(reusedScannedAtMs === undefined ? {} : { reusedScannedAtMs }),
       });
     }
     return scanned;
@@ -287,10 +297,11 @@ const make = Effect.gen(function* () {
       cache.lastScannedAtMs > 0 &&
       nowMs - cache.lastScannedAtMs <= maxStaleMs
     ) {
+      const reusedAtMs = cache.lastScannedAtMs;
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
         Effect.provideService(Path.Path, path),
       );
-      return buildScanned(dirs, cachedResult, false);
+      return buildScanned(dirs, cachedResult, false, reusedAtMs);
     }
 
     return yield* scanLock.withPermit(
@@ -303,12 +314,13 @@ const make = Effect.gen(function* () {
           cache.lastScannedAtMs > 0 &&
           insideNowMs - cache.lastScannedAtMs <= maxStaleMs
         ) {
+          const reusedAtMs = cache.lastScannedAtMs;
           const cachedResult = yield* readAntigravityUsageFromCache(
             dirs,
             windowStartMs,
             cache,
           ).pipe(Effect.provideService(Path.Path, path));
-          return buildScanned(dirs, cachedResult, false);
+          return buildScanned(dirs, cachedResult, false, reusedAtMs);
         }
         const result = yield* readAntigravityUsage(dirs, windowStartMs, cache).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
