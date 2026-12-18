@@ -410,7 +410,6 @@ describe("HtmlRender", () => {
       for (const file of [
         "page.html",
         "//attacker/share/page.html",
-        path.join(directory, "missing.html"),
         secret,
         hardLinked,
         renamed,
@@ -430,6 +429,29 @@ describe("HtmlRender", () => {
         .pipe(Effect.flip);
       expect(tooLarge).toBeInstanceOf(HtmlRender.HtmlRenderFileTooLargeError);
       expect(tooLarge.message).toBe(`${huge} is 25.1 MiB; a page must be at most 25.0 MiB.`);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("tells a missing page apart from a page that is not a full document", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const threadId = ThreadId.make("thread-html-path-missing");
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-page-" });
+      const missing = path.join(directory, "missing.html");
+      const fragment = path.join(directory, "fragment.html");
+      yield* fileSystem.writeFileString(fragment, "<p>hi</p>");
+
+      const publish = (file: string) =>
+        htmlRender
+          .publish({ localImages: true, threadId, path: file, title: "X", height: 200 })
+          .pipe(Effect.flip);
+      const missingError = yield* publish(missing);
+      const fragmentError = yield* publish(fragment);
+
+      expect(missingError.message).toMatch(/does not exist|not found/i);
+      expect(fragmentError.message).not.toMatch(/does not exist|not found/i);
     }).pipe(Effect.provide(layerTest)),
   );
 

@@ -798,11 +798,16 @@ const makeReader = Effect.fnUntraced(function* (filename: string, pool: { unavai
 
 // A checkpoint copies WAL pages into the database and syncs it. On the writer's thread every
 // write would wait for that sync, so a second connection checkpoints beside the writes.
-const CHECKPOINT_FRAMES = 1000;
-const CHECKPOINT_IDLE_MS = 100;
+const CHECKPOINT_FRAMES = 4_000;
+// Under synchronous=NORMAL, app crashes lose nothing (WAL stays in the OS page cache), while
+// power loss or a kernel panic can roll back commits since the last completed checkpoint without
+// corruption. This targets a 30 s sync attempt; a pinned reader can delay sync indefinitely.
+const CHECKPOINT_MAX_AGE_MS = 30_000;
 const CHECKPOINT_NOTIFY_MS = 50;
 // If checkpoints fall behind constant writes, the writer checkpoints itself, delaying writes only.
-const WRITER_BACKSTOP_FRAMES = 10_000;
+// Sized well above CHECKPOINT_FRAMES because PASSIVE runs during active writes leave a tail that
+// grows the WAL across passes until a quiet gap lets it reset.
+const WRITER_BACKSTOP_FRAMES = 20_000;
 
 const checkpointWorkerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
@@ -810,7 +815,8 @@ const { DatabaseSync } = require("node:sqlite");
 let db;
 let frames;
 let passive;
-let idle;
+let deadline;
+let lastAttempt = 0;
 const check = (force) => {
   if (db === undefined) {
     db = new DatabaseSync(workerData.filename);
@@ -820,22 +826,28 @@ const check = (force) => {
     frames = db.prepare("PRAGMA wal_checkpoint(NOOP)");
     passive = db.prepare("PRAGMA wal_checkpoint(PASSIVE)");
   }
-  const before = frames.get();
-  let state = before;
-  if (state.log - state.checkpointed >= workerData.frames || (force && state.log > state.checkpointed)) {
+  let state = frames.get();
+  // While a reader pins the WAL, count new frames instead of retrying on every writer reply.
+  if (state.log >= 0 && state.log < lastAttempt) lastAttempt = 0;
+  const added = state.log - Math.max(state.checkpointed, lastAttempt);
+  const attempted = added >= workerData.frames || (force && state.log > state.checkpointed);
+  if (attempted) {
+    lastAttempt = state.log;
     passive.get();
     state = frames.get();
+    if (state.log >= 0 && state.log < lastAttempt) lastAttempt = 0;
   }
-  // The WAL restarts only once every frame is checkpointed, so catch up when writes pause.
-  // A reader pinning the WAL stops progress; the next write retries instead of a timer loop.
-  const progressed = !force || state.checkpointed > before.checkpointed;
-  if (state.log > state.checkpointed && progressed) {
-    idle = setTimeout(() => run(true), workerData.idleMs);
+  const pending = state.busy || state.log > state.checkpointed;
+  if (force || attempted || !pending) {
+    clearTimeout(deadline);
+    deadline = undefined;
   }
+  // Retry even if a reader pinned frame zero and writes have stopped.
+  if (pending) deadline ??= setTimeout(() => run(true), workerData.maxAgeMs);
+  else lastAttempt = 0;
   parentPort.postMessage({ type: "checked", log: state.log, checkpointed: state.checkpointed });
 };
 const run = (force) => {
-  clearTimeout(idle);
   try {
     check(force);
   } catch (error) {
@@ -871,7 +883,11 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
     () =>
       new NodeWorkerThreads.Worker(checkpointWorkerSource, {
         eval: true,
-        workerData: { filename, frames: CHECKPOINT_FRAMES, idleMs: CHECKPOINT_IDLE_MS },
+        workerData: {
+          filename,
+          frames: CHECKPOINT_FRAMES,
+          maxAgeMs: CHECKPOINT_MAX_AGE_MS,
+        },
       }),
   );
   if (Result.isFailure(started)) {
