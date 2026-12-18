@@ -164,11 +164,28 @@ export const makeLayers = (state: FakeState) => {
       : Effect.fail(new LinearAgentHost.LinearAgentHostError({ message: state.remoteError })),
   );
   const remoteHost = Layer.succeed(LinearAgentRemoteHost.LinearAgentRemoteHost, {
-    candidates: Effect.sync(() => state.machines),
+    candidates: (ids) =>
+      Effect.sync(() => state.machines.filter((machine) => ids.includes(machine.environmentId))),
     selected: Effect.sync(() => state.machines.map((machine) => machine.environmentId)),
+    repositoryOf: (folder) =>
+      Effect.sync(() => {
+        const project = state.projects.find((candidate) => candidate.folder === folder);
+        return project?.repository == null
+          ? null
+          : {
+              key: `github.com/${project.repository}`,
+              remoteUrl: `https://github.com/${project.repository}.git`,
+              name: project.repository.split("/").at(-1) ?? project.repository,
+            };
+      }),
     launchChat: (input) =>
       Effect.suspend(() => {
-        record("remote.launchChat", { machine: input.machine.environmentId, ...input.request });
+        record("remote.launchChat", {
+          machine: input.machine.environmentId,
+          ...input.request,
+          clampedRuntimeMode: input.runtimeMode,
+          resumed: input.resumed,
+        });
         return state.remoteLaunch === "ok"
           ? Effect.succeed({ threadId: `remote-thread-${input.request.sessionId}` })
           : Effect.fail(
@@ -192,8 +209,11 @@ export const makeLayers = (state: FakeState) => {
           ),
           Effect.as({ runId: state.interruptedRun }),
         ),
-      respondApproval: (input) =>
-        Effect.sync(() => record("remote.respondApproval", { environmentId, ...input })),
+      // As the real one: an approval is given only on the machine the chat runs on.
+      respondApproval: () =>
+        Effect.fail(
+          new LinearAgentHost.LinearAgentHostError({ message: "Approve it on that machine." }),
+        ),
       respondInput: (input) =>
         Effect.sync(() => record("remote.respondInput", { environmentId, ...input })),
       openUrl: (threadId) =>

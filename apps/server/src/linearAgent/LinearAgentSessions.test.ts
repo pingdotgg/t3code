@@ -414,14 +414,12 @@ const withMachine = (state: FakeState) => {
       folder: "/x/j4code",
       repository: "acme/j4code",
       hostname: "github.com",
-      remoteUrl: "https://github.com/acme/j4code.git",
     },
   ];
 };
 
 it.effect("sends a chat to the machine with the fewest active sessions and pins it there", () => {
   const state = makeState();
-  withMachine(state);
   withMachine(state);
   return run(state, (sink) =>
     Effect.gen(function* () {
@@ -490,7 +488,10 @@ it.effect("runs the chat here when the machine ran nothing, and says so", () => 
       const session = yield* store.getSession("s-remote");
       assert.isNull(session?.environmentId);
       assert.strictEqual(session?.threadId, "thread-s-remote");
-      assert.include(texts(state).join("\n"), "Running on this machine because Workshop Mac");
+      assert.include(
+        texts(state).join("\n"),
+        "Running on the main J4 Code machine because Workshop Mac",
+      );
     }),
   );
 });
@@ -507,6 +508,56 @@ it.effect("does not start the work twice when the outcome on the machine is unkn
       yield* sink.handle(createdEvent({ sessionId: "s-remote" }));
       assert.strictEqual(calls(state, "host.launchChat").length, 1);
       assert.strictEqual((yield* store.getSession("s-remote"))?.state, "error");
+    }),
+  );
+});
+
+it.effect("launches again on the same machine after an unknown outcome, never elsewhere", () => {
+  const state = makeState();
+  withMachine(state);
+  state.remoteLaunch = "unknown";
+  return run(state, (sink) =>
+    Effect.gen(function* () {
+      const store = yield* LinearAgentStore;
+      yield* seedOrganization("org-1");
+      yield* sink.handle(createdEvent({ sessionId: "s-main" }));
+      yield* sink.handle(createdEvent({ sessionId: "s-remote" }));
+      assert.strictEqual((yield* store.getSession("s-remote"))?.environmentId, "env-w");
+      // The machine is quiet again, and this one now has fewer sessions: the pin still holds.
+      state.machines = [];
+      state.remoteLaunch = "ok";
+      yield* sink.handle(promptedEvent("s-remote", "try again"));
+      const launches = calls(state, "remote.launchChat");
+      assert.deepStrictEqual(
+        launches.map((call) => [call["machine"], call["resumed"]]),
+        [
+          ["env-w", false],
+          ["env-w", true],
+        ],
+      );
+      assert.strictEqual(launches[0]?.["clampedRuntimeMode"], "approval-required");
+      assert.strictEqual(calls(state, "host.launchChat").length, 1);
+      const session = yield* store.getSession("s-remote");
+      assert.strictEqual(session?.threadId, "remote-thread-s-remote");
+      assert.strictEqual(session?.state, "working");
+    }),
+  );
+});
+
+it.effect("stops a chat whose machine is no longer linked", () => {
+  const state = makeState();
+  withMachine(state);
+  return run(state, (sink) =>
+    Effect.gen(function* () {
+      const store = yield* LinearAgentStore;
+      yield* seedOrganization("org-1");
+      yield* sink.handle(createdEvent({ sessionId: "s-main" }));
+      yield* sink.handle(createdEvent({ sessionId: "s-remote" }));
+      state.remoteError = "env-w: not linked";
+      state.machines = [];
+      yield* sink.handle(promptedEvent("s-remote", "", "stop"));
+      assert.strictEqual((yield* store.getSession("s-remote"))?.state, "stopped");
+      assert.include(texts(state).join("\n"), "no longer linked");
     }),
   );
 });

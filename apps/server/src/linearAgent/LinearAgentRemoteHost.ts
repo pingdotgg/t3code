@@ -36,13 +36,12 @@ import {
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PublicAccess from "../publicAccess/PublicAccess.ts";
 import {
   cloneDestination,
   isCandidateLink,
   parseWorkerIds,
-  projectRepositoryKey,
-  repositoryKey,
   WORKERS_CONFIG,
   type Machine,
 } from "./LinearAgentPlacement.ts";
@@ -68,24 +67,39 @@ export class RemoteLaunchError extends Schema.TaggedError<RemoteLaunchError>()(
   },
 ) {}
 
+/** A project's repository here, which another machine finds by its key or clones. */
+export interface Repository {
+  /** The repository identity's canonical key, lower-cased: the same repository on any machine. */
+  readonly key: string;
+  readonly remoteUrl: string;
+  readonly name: string;
+}
+
 export class LinearAgentRemoteHost extends Context.Service<
   LinearAgentRemoteHost,
   {
     /**
-     * The selected machines that can take a new chat now, in the order of the setting: reachable,
-     * not expired and linked with full access. Empty, without asking any peer, when none is selected.
+     * Of `environmentIds`, the machines that can take a new chat now, in that order: reachable,
+     * not expired and linked with full access. Empty, without asking any peer, for none.
      */
-    readonly candidates: Effect.Effect<ReadonlyArray<Machine>>;
+    readonly candidates: (
+      environmentIds: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<Machine>>;
     /** The environments selected to take Linear work, as the setting holds them. */
     readonly selected: Effect.Effect<ReadonlyArray<string>>;
+    /** The repository of the folder, or null when it has none another machine could clone. */
+    readonly repositoryOf: (folder: string) => Effect.Effect<Repository | null>;
     /** Finds or clones the project there, then launches the chat in a worktree on the issue's branch. */
     readonly launchChat: (input: {
       readonly machine: Machine;
       readonly request: HostLaunchRequest;
-      /** The project here, which is matched to one there by its repository. */
+      /** The project here, whose repository is found or cloned there. */
       readonly project: HostProject;
+      readonly repository: Repository;
       /** The mode after this machine's policy clamp; the chat there never runs above it. */
       readonly runtimeMode: RuntimeMode;
+      /** An earlier launch of this session may have reached the machine: no failure is "nothing ran". */
+      readonly resumed: boolean;
     }) => Effect.Effect<{ readonly threadId: string }, RemoteLaunchError>;
     /** The actions of a session pinned to `environmentId`. */
     readonly forEnvironment: (environmentId: string) => SessionHost;
@@ -96,7 +110,8 @@ export class LinearAgentRemoteHost extends Context.Service<
   }
 >()("t3/linearAgent/LinearAgentRemoteHost") {}
 
-const RECONNECT_EVERY = "10 seconds";
+// A lost watch is retried soon, then less often while the machine stays away; the sweep still reads.
+const RECONNECT = Schedule.min([Schedule.exponential("10 seconds"), Schedule.spaced("5 minutes")]);
 const LIST_PAGE = 100;
 
 // Calls that manage projects and send messages do not depend on the chat's own mode; the link's
@@ -121,6 +136,7 @@ const make = Effect.gen(function* () {
   const relay = yield* PeerThreadRelay.PeerThreadRelay;
   const resolveBase = (yield* PublicAccess.PublicAccess).resolveUrl;
   const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  const repositories = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const projectLocks = yield* KeyedLock.make<string>();
 
   const selected: LinearAgentRemoteHost["Service"]["selected"] = store
@@ -134,27 +150,42 @@ const make = Effect.gen(function* () {
     return Option.isSome(link) ? link.value.label : null;
   });
 
-  const candidates: LinearAgentRemoteHost["Service"]["candidates"] = Effect.gen(function* () {
-    const ids = yield* selected;
+  const candidates: LinearAgentRemoteHost["Service"]["candidates"] = Effect.fn(
+    "LinearAgentRemoteHost.candidates",
+  )(function* (ids) {
     if (ids.length === 0 || links.disabled !== undefined) return [];
     const listed = yield* links.list.pipe(Effect.orElseSucceed(() => []));
-    const found = ids.flatMap((id) => {
+    return ids.flatMap((id) => {
       const link = listed.find((candidate) => candidate.environmentId === id);
       return link !== undefined && isCandidateLink(link)
         ? [{ environmentId: id, label: link.label }]
         : [];
     });
-    return found;
+  });
+
+  // The project's cached identity reads blank when cold, so it is resolved here.
+  const repositoryOf: LinearAgentRemoteHost["Service"]["repositoryOf"] = Effect.fn(
+    "LinearAgentRemoteHost.repositoryOf",
+  )(function* (folder) {
+    const identity = yield* repositories.resolve(folder);
+    if (identity === null) return null;
+    return {
+      key: identity.canonicalKey.toLowerCase(),
+      remoteUrl: identity.locator.remoteUrl,
+      name: identity.name ?? identity.canonicalKey.split("/").at(-1) ?? identity.canonicalKey,
+    };
   });
 
   /** A failure the person reading Linear can act on, naming the machine. */
   const describe = (label: string, failure: OrchestratorMcpFailure) =>
-    failure.message.includes("unreachable") ||
-    failure.message.includes("offline") ||
-    failure.message.includes("did not answer") ||
-    failure.message.includes("did not start a session")
-      ? `${label} is unreachable; try again when it is back.`
-      : `${label}: ${failure.message}`;
+    PeerMcpClient.outcomeUnknown(failure)
+      ? `${label} may have started it, but its answer did not arrive. Reply to try again: it will not start twice.`
+      : failure.message.includes("unreachable") ||
+          failure.message.includes("offline") ||
+          failure.message.includes("did not answer") ||
+          failure.message.includes("did not start a session")
+        ? `${label} is unreachable; try again when it is back.`
+        : `${label}: ${failure.message}`;
 
   const failureText = Effect.fn("LinearAgentRemoteHost.failureText")(function* (
     environmentId: string,
@@ -186,35 +217,29 @@ const make = Effect.gen(function* () {
   const ensureProject = Effect.fn("LinearAgentRemoteHost.ensureProject")(function* (
     machine: Machine,
     project: HostProject,
+    repository: Repository,
   ) {
     const environmentId = EnvironmentId.make(machine.environmentId);
-    if (project.repository === null || project.hostname === null || !project.remoteUrl) {
-      return yield* new IssueAgentHostError({
-        message: `Project ${project.name} has no repository to find or clone on ${machine.label}.`,
-      });
-    }
-    const { hostname, repository, remoteUrl } = project;
-    const key = repositoryKey(hostname, repository);
     return yield* projectLocks
       .withLock(
-        `${machine.environmentId}\n${key}`,
+        `${machine.environmentId}\n${repository.key}`,
         Effect.gen(function* () {
           const existing = (yield* listProjects(environmentId)).find(
             (candidate) =>
               candidate.deletedAt === null &&
               (candidate.archivedAt ?? null) === null &&
-              projectRepositoryKey(candidate) === key,
+              candidate.repositoryIdentity?.canonicalKey.toLowerCase() === repository.key,
           );
           if (existing !== undefined) return existing.id;
           const cloned = yield* peers.call({
             environmentId,
             tool: "t3_project_clone",
             arguments: {
-              remoteUrl,
+              remoteUrl: repository.remoteUrl,
               destinationPath: cloneDestination({
                 folder: project.folder,
                 home: NodeOS.homedir(),
-                repository,
+                name: repository.name,
               }),
             },
             limits: MANAGEMENT_LIMITS,
@@ -240,11 +265,11 @@ const make = Effect.gen(function* () {
 
   const launchChat: LinearAgentRemoteHost["Service"]["launchChat"] = Effect.fn(
     "LinearAgentRemoteHost.launchChat",
-  )(function* ({ machine, request, project, runtimeMode }) {
-    const nothingRan = (message: string) =>
-      new RemoteLaunchError({ message, outcome: "nothing-ran" });
-    const projectId = yield* ensureProject(machine, project).pipe(
-      Effect.mapError((error) => nothingRan(error.message)),
+  )(function* ({ machine, request, project, repository, runtimeMode, resumed }) {
+    const failed = (message: string, unknown: boolean) =>
+      new RemoteLaunchError({ message, outcome: resumed || unknown ? "unknown" : "nothing-ran" });
+    const projectId = yield* ensureProject(machine, project, repository).pipe(
+      Effect.mapError((error) => failed(error.message, false)),
     );
     const once = peers
       .call({
@@ -268,18 +293,15 @@ const make = Effect.gen(function* () {
         success: Launched,
       })
       .pipe(
-        Effect.mapError(
-          (failure) =>
-            new RemoteLaunchError({
-              message: describe(machine.label, failure),
-              outcome: PeerMcpClient.outcomeUnknown(failure) ? "unknown" : "nothing-ran",
-            }),
+        Effect.mapError((failure) =>
+          failed(describe(machine.label, failure), PeerMcpClient.outcomeUnknown(failure)),
         ),
       );
+    // The retry follows a request that may have arrived, so its failure cannot mean "nothing ran".
     const launched = yield* once.pipe(
       Effect.catchIf(
         (error) => error.outcome === "unknown",
-        () => once,
+        () => once.pipe(Effect.mapError((error) => failed(error.message, true))),
       ),
     );
     return { threadId: launched.threadId };
@@ -341,7 +363,8 @@ const make = Effect.gen(function* () {
         const base = yield* resolveBase;
         if (Option.isNone(base)) return null;
         // The linked view of this machine's web, which reads the thread over the link.
-        return `${base.value}/linked/${yield* environment.getEnvironmentId}/${id}/${threadId}`;
+        const segments = [yield* environment.getEnvironmentId, id, threadId];
+        return `${base.value}/linked/${segments.map(encodeURIComponent).join("/")}`;
       }),
       readThread: Effect.fn("LinearAgentRemoteHost.readThread")(
         function* (threadId, _issueIdentifier, itemsFor) {
@@ -382,7 +405,12 @@ const make = Effect.gen(function* () {
 
   const watch: LinearAgentRemoteHost["Service"]["watch"] = (id, threadId) =>
     relay
-      .subscribe({ environmentId: EnvironmentId.make(id), threadId: ThreadId.make(threadId) })
+      // Only what changed matters here: the read that follows takes the snapshot.
+      .subscribe({
+        environmentId: EnvironmentId.make(id),
+        threadId: ThreadId.make(threadId),
+        acceptCompactTurnItems: true,
+      })
       .pipe(
         Stream.map((item): HostEvent | null =>
           item.kind === "event"
@@ -394,13 +422,14 @@ const make = Effect.gen(function* () {
         ),
         Stream.filter((event): event is HostEvent => event !== null),
         // The relay ends every stream with a failure when the peer closes it, and so does a lost link.
-        Stream.retry(Schedule.spaced(RECONNECT_EVERY)),
+        Stream.retry(RECONNECT),
         Stream.catchCause(() => Stream.empty),
       );
 
   return LinearAgentRemoteHost.of({
     candidates,
     selected,
+    repositoryOf,
     launchChat,
     forEnvironment,
     watch,
@@ -408,5 +437,8 @@ const make = Effect.gen(function* () {
   });
 });
 
-/** Needs LinearAgentStore, PeerLinks, PeerMcpClient, PeerThreadRelay, PublicAccess and ServerEnvironmentIdentity. */
+/**
+ * Needs LinearAgentStore, PeerLinks, PeerMcpClient, PeerThreadRelay, PublicAccess,
+ * RepositoryIdentityResolver and ServerEnvironmentIdentity.
+ */
 export const layer = Layer.effect(LinearAgentRemoteHost, make);

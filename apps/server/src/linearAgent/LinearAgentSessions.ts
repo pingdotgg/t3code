@@ -31,7 +31,7 @@ import * as LinearAgentIngress from "./LinearAgentIngress.ts";
 import * as LinearAgentOAuth from "./LinearAgentOAuth.ts";
 import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
 import * as LinearAgentRemoteHost from "./LinearAgentRemoteHost.ts";
-import { pickMachine } from "./LinearAgentPlacement.ts";
+import { pickMachine, type Machine } from "./LinearAgentPlacement.ts";
 import {
   LinearAgentStore,
   type AttachIntent,
@@ -90,6 +90,8 @@ const isoNow = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
 /** The opening thought's mirror key. Missing on a finished session means its keys were pruned. */
 export const OPENING_KEY = "created:thought";
+/** The lock key that orders placements; session ids never take this form. */
+const PLACEMENT_LOCK = "linear-agent:placement";
 
 const routeOpen = (route: LinearAgentTeamRoute | null): route is LinearAgentTeamRoute =>
   route !== null && route.enabled && !route.accessRemoved;
@@ -339,7 +341,11 @@ const make = Effect.gen(function* () {
     yield* updateIssueStarted(session, issue);
   });
 
-  /** A chat starts on the machine with the fewest active sessions, or here when none is better. */
+  /**
+   * A chat starts on the machine with the fewest active sessions, or here when none is better.
+   * The machine is pinned before the launch, so a crash, a redelivery or a reply after a lost
+   * answer launches there again, with the same request id, rather than somewhere new.
+   */
   const launchChatPlaced = Effect.fn("LinearAgentSessions.launchChatPlaced")(function* (
     session: SessionRow,
     request: LinearAgentHost.HostLaunchRequest,
@@ -355,23 +361,52 @@ const make = Effect.gen(function* () {
       );
     // The wizard's test always runs here: it checks this machine's own setup.
     if (session.origin === "test") return yield* here();
-    const machines = yield* remote.candidates;
-    if (machines.length === 0) return yield* here();
-    const machine = pickMachine({
-      machines,
-      counts: yield* store.activeSessionCounts(session.sessionId),
-    });
-    if (machine === null) return yield* here();
+    const pinned = session.environmentId;
+    const selected = pinned === null ? yield* remote.selected : [pinned];
+    if (selected.length === 0) return yield* here();
     const project = (yield* host.listProjects).find(
       (candidate) => candidate.id === request.projectId,
     );
-    if (project === undefined) return yield* here();
+    const repository = project === undefined ? null : yield* remote.repositoryOf(project.folder);
+    if (project === undefined || repository === null) {
+      if (pinned === null) return yield* here();
+      return yield* new LinearAgentHost.LinearAgentHostError({
+        message: `Project ${project?.name ?? request.projectId} has no repository to run on another machine.`,
+      });
+    }
+
+    let machine: Machine | null;
+    if (pinned === null) {
+      // Asking the machines costs a probe each, so only the ones that could win are asked.
+      const before = yield* store.activeSessionCounts(session.sessionId);
+      const quieter = selected.filter((id) => (before.get(id) ?? 0) < (before.get(null) ?? 0));
+      const machines = yield* remote.candidates(quieter);
+      if (machines.length === 0) return yield* here();
+      // Picked and pinned in one step, so chats placed at once see each other.
+      machine = yield* locks.withLock(
+        PLACEMENT_LOCK,
+        Effect.gen(function* () {
+          const picked = pickMachine({
+            machines,
+            counts: yield* store.activeSessionCounts(session.sessionId),
+          });
+          if (picked !== null) {
+            yield* setSession(session.sessionId, { environmentId: picked.environmentId });
+          }
+          return picked;
+        }),
+      );
+      if (machine === null) return yield* here();
+    } else {
+      machine = { environmentId: pinned, label: (yield* remote.label(pinned)) ?? pinned };
+    }
+
     const runtimeMode = yield* host.resolveRuntimeMode({
       projectId: request.projectId,
       requested: request.runtimeMode,
     });
     const launched = yield* remote
-      .launchChat({ machine, request, project, runtimeMode })
+      .launchChat({ machine, request, project, repository, runtimeMode, resumed: pinned !== null })
       .pipe(Effect.result);
     if (launched._tag === "Success") {
       return {
@@ -385,13 +420,17 @@ const make = Effect.gen(function* () {
     if (launched.failure.outcome === "unknown") {
       return yield* new LinearAgentHost.LinearAgentHostError({ message: launched.failure.message });
     }
+    yield* setSession(session.sessionId, { environmentId: null });
     yield* Effect.logWarning("A machine could not start a Linear chat; running it here", {
       machine: machine.label,
       reason: launched.failure.message,
     });
     yield* outbox.activity(
       session.sessionId,
-      thought(`Running on this machine because ${machine.label} could not start it.`, true),
+      thought(
+        `Running on the main J4 Code machine because ${machine.label} could not start it.`,
+        true,
+      ),
     );
     return yield* here();
   });
@@ -801,8 +840,13 @@ const make = Effect.gen(function* () {
         yield* store.markMirrored(session.sessionId, `stopped:${stopped.success.runId}`);
         summary = "The run was interrupted.";
       } else if (stopped._tag === "Failure" && session.environmentId !== null) {
-        unreached = stopped.failure.message;
-        yield* setSession(session.sessionId, { state: session.state, pending: session.pending });
+        // A machine that is no longer linked never answers again: the session stops here.
+        if ((yield* remote.label(session.environmentId)) === null) {
+          summary = "The machine it ran on is no longer linked, so the chat may still run there.";
+        } else {
+          unreached = stopped.failure.message;
+          yield* setSession(session.sessionId, { state: session.state, pending: session.pending });
+        }
       }
     }
     yield* outbox.activity(

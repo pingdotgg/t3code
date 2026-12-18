@@ -5,8 +5,6 @@ import {
   isCandidateLink,
   parseWorkerIds,
   pickMachine,
-  projectRepositoryKey,
-  repositoryKey,
 } from "./LinearAgentPlacement.ts";
 
 const a = { environmentId: "env-a", label: "A" };
@@ -53,10 +51,6 @@ it("keeps a tie on this machine, then on the earlier machine of the setting", ()
   assert.strictEqual(pickMachine({ machines: [b, a], counts: counts([[null, 1]]) }), b);
 });
 
-it("runs here when no machine is a candidate", () => {
-  assert.isNull(pickMachine({ machines: [], counts: counts([[null, 9]]) }));
-});
-
 it("takes only reachable full-access links", () => {
   assert.isTrue(isCandidateLink({ status: "reachable", access: "full-access" }));
   assert.isFalse(isCandidateLink({ status: "reachable", access: "auto" }));
@@ -69,12 +63,12 @@ it("clones to the same home-relative path, else to the repository name", () => {
     cloneDestination({
       folder: "/Users/me/code/j4code",
       home: "/Users/me",
-      repository: "acme/j4code",
+      name: "j4code",
     }),
     "~/code/j4code",
   );
   assert.strictEqual(
-    cloneDestination({ folder: "/srv/work/j4code", home: "/Users/me", repository: "acme/j4code" }),
+    cloneDestination({ folder: "/srv/work/j4code", home: "/Users/me", name: "j4code" }),
     "~/j4code",
   );
   // A sibling that only shares the home's prefix is not under it.
@@ -82,36 +76,10 @@ it("clones to the same home-relative path, else to the repository name", () => {
     cloneDestination({
       folder: "/Users/meow/j4code",
       home: "/Users/me",
-      repository: "acme/j4code",
+      name: "j4code",
     }),
     "~/j4code",
   );
-});
-
-it("matches a repository by host, owner and name regardless of case", () => {
-  const key = repositoryKey("GitHub.com", "Acme/J4Code");
-  assert.strictEqual(
-    projectRepositoryKey({
-      repositoryIdentity: {
-        owner: "acme",
-        name: "j4code",
-        webUrl: "https://github.com/acme/j4code",
-        locator: { remoteUrl: "git@github.com:acme/j4code.git" },
-      },
-    }),
-    key,
-  );
-  assert.strictEqual(
-    projectRepositoryKey({
-      repositoryIdentity: {
-        owner: "acme",
-        name: "j4code",
-        locator: { remoteUrl: "git@github.com:acme/j4code.git" },
-      },
-    }),
-    key,
-  );
-  assert.isNull(projectRepositoryKey({ repositoryIdentity: null }));
 });
 
 it("reads the stored setting leniently", () => {

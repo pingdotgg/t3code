@@ -52,39 +52,6 @@ export const pickMachine = (input: {
   return best;
 };
 
-/** The host of a git remote, from an https/ssh URL or the `git@host:owner/name` form. */
-const hostOfRemote = (remoteUrl: string): string | null => {
-  if (URL.canParse(remoteUrl)) return new URL(remoteUrl).hostname || null;
-  const scp = /^(?:[^@/]+@)?([^:/]+):/u.exec(remoteUrl);
-  return scp?.[1] ?? null;
-};
-
-/** One repository's identity across machines, ignoring case: `host/owner/name`. */
-export const repositoryKey = (hostname: string, repository: string): string =>
-  `${hostname}/${repository}`.toLowerCase();
-
-/** The key of a project as `t3_project_list` reports it, or null without a repository. */
-export const projectRepositoryKey = (project: {
-  readonly repositoryIdentity?:
-    | {
-        readonly owner?: string | undefined;
-        readonly name?: string | undefined;
-        readonly webUrl?: string | undefined;
-        readonly locator: { readonly remoteUrl: string };
-      }
-    | null
-    | undefined;
-}): string | null => {
-  const identity = project.repositoryIdentity;
-  if (identity?.owner === undefined || identity.name === undefined) return null;
-  const web = identity.webUrl;
-  const hostname =
-    web !== undefined && URL.canParse(web)
-      ? new URL(web).hostname
-      : hostOfRemote(identity.locator.remoteUrl);
-  return hostname === null ? null : repositoryKey(hostname, `${identity.owner}/${identity.name}`);
-};
-
 /**
  * Where to clone on the other machine: the main project's folder relative to the main machine's
  * home when it lives there, so both machines lay projects out alike, else `~/<repository name>`.
@@ -92,11 +59,12 @@ export const projectRepositoryKey = (project: {
 export const cloneDestination = (input: {
   readonly folder: string;
   readonly home: string;
-  readonly repository: string;
+  /** The repository's name, without its owner. */
+  readonly name: string;
 }): string => {
   const slash = (path: string) => path.replaceAll("\\", "/").replace(/\/+$/u, "");
   const folder = slash(input.folder);
   const home = slash(input.home);
   if (home !== "" && folder.startsWith(`${home}/`)) return `~/${folder.slice(home.length + 1)}`;
-  return `~/${input.repository.split("/").at(-1) ?? input.repository}`;
+  return `~/${input.name}`;
 };

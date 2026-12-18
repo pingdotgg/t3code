@@ -99,8 +99,6 @@ export interface HostProject {
   readonly folder: string;
   readonly repository: string | null;
   readonly hostname: string | null;
-  /** The git remote's URL, which another machine clones from. */
-  readonly remoteUrl?: string | null;
 }
 
 export interface HostThreadSnapshot {
@@ -321,7 +319,6 @@ export const makeIssueAgentHost = Effect.fn("IssueAgentHost.make")(function* (
               ? `${identity.owner}/${identity.name}`
               : null,
           hostname: web === undefined ? null : URL.canParse(web) ? new URL(web).hostname : null,
-          remoteUrl: identity?.locator.remoteUrl ?? null,
         };
       }),
     ),
