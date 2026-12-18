@@ -59,8 +59,9 @@ Core wire invariants:
   ingestion. Clients take the output only for an expanded row or a background task's details
   (`background` mode streams past the row's settlement), and briefly to learn whether a lone task
   printed anything. A collapsed background row subscribes in `progress` mode, which sends parsed
-  fields and no output text, at most once a second. Never route output deltas through
-  `turn_item.updated`—a busy command would flood the event store and stall every thread.
+  fields and the last output line, not the output, at most once a second. Never route output
+  deltas through `turn_item.updated`—a busy command would flood the event store and stall every
+  thread.
 - **Incremental shell sync.** Initial shells send active navigation rows only (omitting archived
   rows, idle subagents, and older settled threads), and resumes send deltas rather than full
   snapshots.
