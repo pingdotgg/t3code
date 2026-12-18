@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -400,4 +401,47 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
       }),
     );
   });
+});
+
+// A stalled network mount (FUSE, NFS) leaves `stat` blocked in the kernel, each call holding one
+// libuv worker (4 by default) that interruption cannot free.
+const LIBUV_DEFAULT_THREADPOOL_SIZE = 4;
+
+describe("ProjectFaviconResolver on a stalled workspace", () => {
+  it.effect("never holds every libuv worker with blocked favicon probes", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir;
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const stalledFileSystem = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(FileSystem.FileSystem, (fileSystem) => ({
+          ...fileSystem,
+          stat: (target: string) =>
+            target.startsWith(`${cwd}/`)
+              ? Effect.suspend(() => {
+                  inFlight++;
+                  maxInFlight = Math.max(maxInFlight, inFlight);
+                  return Effect.never;
+                })
+              : fileSystem.stat(target),
+        })),
+      );
+      const resolverLayer = ProjectFaviconResolver.layer.pipe(
+        Layer.provide(WorkspacePaths.layer),
+        Layer.provide(T3ProjectFileLoader.layer),
+        Layer.provide(stalledFileSystem),
+      );
+
+      const fiber = yield* Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        return yield* resolver.resolvePath(cwd);
+      }).pipe(Effect.provide(resolverLayer), Effect.forkChild);
+      for (let turn = 0; turn < 100; turn++) yield* Effect.yieldNow;
+      yield* Fiber.interrupt(fiber);
+
+      expect(maxInFlight).toBeGreaterThan(0);
+      expect(maxInFlight).toBeLessThan(LIBUV_DEFAULT_THREADPOOL_SIZE);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
 });
