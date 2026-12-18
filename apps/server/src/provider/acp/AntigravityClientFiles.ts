@@ -27,11 +27,11 @@ interface VerifiedClientFileRoot {
   readonly identity: VerifiedFileIdentity;
 }
 
-function extractFileIdentity(info: FileSystem.File.Info): VerifiedFileIdentity | undefined {
+function extractFileIdentity(info: FileSystem.File.Info) {
   return Option.isSome(info.ino) ? { dev: info.dev, ino: info.ino.value } : undefined;
 }
 
-function sameFileIdentity(a: VerifiedFileIdentity, b: VerifiedFileIdentity | undefined): boolean {
+function sameFileIdentity(a: VerifiedFileIdentity, b: VerifiedFileIdentity | undefined) {
   return b !== undefined && a.dev === b.dev && a.ino === b.ino;
 }
 
@@ -214,7 +214,7 @@ const resolveGitWorktreeDirectory = Effect.fn("AntigravityClientFiles.resolveGit
       const targetIdentity = yield* statIdentity(fileSystem, realTarget, "File");
       if (!sameFileIdentity(pointer.identity, targetIdentity)) return undefined;
 
-      const root: VerifiedClientFileRoot = { path: gitDirectory, identity: gitDirIdentity };
+      const root = { path: gitDirectory, identity: gitDirIdentity };
       return (yield* isVerifiedRootIntact(fileSystem, root)) ? root : undefined;
     }
   },
