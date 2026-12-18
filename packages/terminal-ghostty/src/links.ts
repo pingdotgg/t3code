@@ -86,8 +86,8 @@ const GDB_FRAME_LOCATION_PATTERN = new RegExp(
 );
 // valgrind names a frame's source file after its function, e.g. `==12==    by 0x4018FA: main (m.c:3)`.
 const VALGRIND_FRAME_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^==\d+== +(?:at|by) 0x[\dA-F]+: .+ \()${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=\)$)`,
-  "u",
+  String.raw`^==\d+== +(?:at|by) 0x[\dA-F]+: .+ \((${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+)\)$`,
+  "du",
 );
 // psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
 const PSQL_LOCATION_PATTERN = new RegExp(
@@ -665,7 +665,10 @@ export function extractTerminalLinks(
     : null;
   const includeFile = continues ? null : INCLUDE_LOCATION_PATTERN.exec(separatedLine);
   const gdbFrameFile = continues ? null : GDB_FRAME_LOCATION_PATTERN.exec(separatedLine);
-  const valgrindFrameFile = continues ? null : VALGRIND_FRAME_LOCATION_PATTERN.exec(separatedLine);
+  const valgrindFrame = continues ? null : VALGRIND_FRAME_LOCATION_PATTERN.exec(separatedLine);
+  const valgrindFrameFile = valgrindFrame?.indices?.[1]
+    ? { 0: valgrindFrame[1] ?? "", index: valgrindFrame.indices[1][0] }
+    : null;
   const psqlFile = continues ? null : PSQL_LOCATION_PATTERN.exec(separatedLine);
   const xmllintFile = continues ? null : XMLLINT_LOCATION_PATTERN.exec(separatedLine);
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
