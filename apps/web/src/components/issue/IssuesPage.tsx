@@ -6,6 +6,7 @@ import {
   issueCursorsForHost,
   issueFilterScopes,
   issueTrackerKey,
+  leftOutEnvironmentIds,
   createIssuePageRereader,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
@@ -111,6 +112,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
 import { issueEnvironment, useIssueList } from "~/state/issues";
+import { environmentSummaries } from "~/state/presentation";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
@@ -238,7 +240,7 @@ export function IssuesPage() {
   const everyProjectHidden =
     filterProjects.length > 0 &&
     filterProjects.every((project) => hiddenProjects.has(pullRequestProjectKey(project)));
-  const targets = everyProjectHidden
+  const eligibleTargets = everyProjectHidden
     ? []
     : issueListTargets(
         capableEnvironments.map((e) => e.environmentId),
@@ -246,6 +248,12 @@ export function IssuesPage() {
         search.hideProjects,
         listInput,
       );
+  const connections = useAtomValue(environmentSummaries.environmentsAtom);
+  const targetIds = new Set(eligibleTargets.map((target) => target.environmentId));
+  const leftOut = leftOutEnvironmentIds(
+    connections.filter((connection) => targetIds.has(connection.environmentId)),
+  );
+  const targets = eligibleTargets.filter((target) => !leftOut.has(target.environmentId));
   const list = useIssueList(targets);
   // Refreshing a list still loading would cancel it and start over, losing the scopes already read.
   useLiveRefresh(
@@ -259,16 +267,21 @@ export function IssuesPage() {
     Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
   );
   const [pages, setPages] = useAtom(pagesAtom);
-  const listKey = JSON.stringify(targets);
-  const held = holdIssuePages(list.answers, pages, listKey);
-  const activeListKey = useRef<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks which listing is mounted when a continuation settles.
+  // A peer joining or leaving does not change the pages loaded for this machine.
+  const keys = new Map(
+    targets.map(({ environmentId, input }) => [environmentId, JSON.stringify(input)] as const),
+  );
+  const held = holdIssuePages(list.answers, pages, keys);
+  const activeList = useRef<{ keys: typeof keys; readAnswers: typeof list.readAnswers } | null>(
+    null,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the mounted targets and their latest answers when a continuation settles.
   useLayoutEffect(() => {
-    activeListKey.current = listKey;
+    activeList.current = { keys, readAnswers: list.readAnswers };
     return () => {
-      activeListKey.current = null;
+      activeList.current = null;
     };
-  }, [listKey]);
+  });
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
     const input = targets.find((target) => target.environmentId === environmentId)?.input;
@@ -297,9 +310,10 @@ export function IssuesPage() {
     setLoadingMore(`${environmentId} ${host}`);
     const result = await readPage(environmentId, cursors);
     setLoadingMore(null);
-    if (activeListKey.current !== listKey) return;
+    const active = activeList.current;
+    if (active?.keys.get(environmentId) !== page.list) return;
     setPages((current) =>
-      applyIssueContinuations(current, list.readAnswers(), listKey, [
+      applyIssueContinuations(current, active.readAnswers(), active.keys, [
         { environmentId, page, result, cursors },
       ]),
     );

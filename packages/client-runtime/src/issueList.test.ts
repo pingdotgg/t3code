@@ -16,6 +16,7 @@ import {
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
+  leftOutEnvironmentIds,
   rereadIssuePage,
   type HeldIssuePage,
 } from "./issueList.ts";
@@ -151,6 +152,24 @@ describe("holdIssuePages", () => {
     ).get(environmentId)!;
     expect(held.entries.map((issue) => issue.key)).toEqual(["1"]);
     expect(held.nextCursors).toEqual(cursors);
+  });
+
+  it("keeps a machine's loaded pages when another machine joins the list", () => {
+    const cursors = { "github.com acme/api": "page-2" };
+    const first = answer({ entries: [entry({ key: "3" })], nextCursors: cursors });
+    const keys = new Map([[environmentId, "open"]]);
+    const page = holdIssuePages([[environmentId, first]], new Map(), keys).get(environmentId)!;
+    const continued = continueIssuePage(page, answer({ entries: [entry({ key: "2" })] }), cursors);
+    const peer = "env-2" as EnvironmentId;
+    const held = holdIssuePages(
+      [
+        [environmentId, first],
+        [peer, answer({})],
+      ],
+      new Map([[environmentId, continued]]),
+      new Map([...keys, [peer, "open"]]),
+    ).get(environmentId)!;
+    expect(held.entries.map((issue) => issue.key)).toEqual(["3", "2"]);
   });
 
   it("reads the loaded pages again, dropping a continuation ticket closed out of an open list", async () => {
@@ -403,5 +422,33 @@ describe("groupIssues", () => {
       "https://linear.app/acme/issue/ENG-1",
       "https://linear.app/globex/issue/ENG-1",
     ]);
+  });
+});
+
+describe("leftOutEnvironmentIds", () => {
+  const laptop = {
+    environmentId: "laptop" as EnvironmentId,
+    isEnabled: true,
+    connectionState: "connecting",
+    isExpectedOffline: true,
+  };
+
+  it("leaves out an expected-offline machine next to one that can connect", () => {
+    expect(
+      leftOutEnvironmentIds([
+        laptop,
+        { environmentId: "server" as EnvironmentId, isEnabled: true, connectionState: "connected" },
+      ]),
+    ).toEqual(new Set([laptop.environmentId]));
+  });
+
+  it("keeps an expected-offline machine when the other one awaits approval", () => {
+    const pending = {
+      environmentId: "server" as EnvironmentId,
+      isEnabled: true,
+      connectionState: "reconnecting",
+      awaitingApproval: true as const,
+    };
+    expect(leftOutEnvironmentIds([laptop, pending])).toEqual(new Set());
   });
 });

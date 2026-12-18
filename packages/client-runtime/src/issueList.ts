@@ -57,6 +57,8 @@ function freshIssuePage(answer: IssueListResult, list: string): HeldIssuePage {
   };
 }
 
+type IssueListKeys = string | ReadonlyMap<EnvironmentId, string>;
+
 /**
  * Continuations are laid over the first page they continue. A new first page of the same list
  * (`list` names its filters) keeps showing the pages held, marked `rereading`, until
@@ -65,10 +67,11 @@ function freshIssuePage(answer: IssueListResult, list: string): HeldIssuePage {
 export function holdIssuePages(
   answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
   pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
-  list = "",
+  keys: IssueListKeys = "",
 ): ReadonlyMap<EnvironmentId, HeldIssuePage> {
   const next = new Map<EnvironmentId, HeldIssuePage>();
   for (const [environmentId, answer] of answers) {
+    const list = typeof keys === "string" ? keys : (keys.get(environmentId) ?? "");
     const previous = pages.get(environmentId);
     next.set(
       environmentId,
@@ -88,7 +91,7 @@ export function holdIssuePages(
 export function applyIssueContinuations(
   pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
   answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
-  list: string,
+  keys: IssueListKeys,
   continuations: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly page: HeldIssuePage;
@@ -96,7 +99,7 @@ export function applyIssueContinuations(
     readonly cursors?: IssueListCursors;
   }>,
 ): ReadonlyMap<EnvironmentId, HeldIssuePage> {
-  const held = holdIssuePages(answers, pages, list);
+  const held = holdIssuePages(answers, pages, keys);
   let updated: Map<EnvironmentId, HeldIssuePage> | undefined;
   for (const { environmentId, page, result, cursors } of continuations) {
     const current = held.get(environmentId);
@@ -339,4 +342,35 @@ export function issueFilterScopes(
     }
   }
   return scopes;
+}
+
+/**
+ * Machines a workspace should neither wait on nor report: machines that are often offline
+ * and do not answer, while another machine is connected or can connect. Next to blocked
+ * machines alone, such a machine is still the user's workspace.
+ */
+export function leftOutEnvironmentIds(
+  environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly isEnabled: boolean;
+    readonly connectionState: string;
+    readonly isExpectedOffline?: boolean;
+    readonly awaitingApproval?: true;
+  }>,
+): ReadonlySet<EnvironmentId> {
+  const active = environments.filter((environment) => environment.isEnabled);
+  const hasAlternative = active.some(
+    (environment) =>
+      !environment.isExpectedOffline &&
+      !environment.awaitingApproval &&
+      (environment.connectionState === "connected" ||
+        environment.connectionState === "connecting" ||
+        environment.connectionState === "reconnecting"),
+  );
+  if (!hasAlternative) return new Set();
+  return new Set(
+    active
+      .filter((environment) => environment.isExpectedOffline)
+      .map((environment) => environment.environmentId),
+  );
 }
