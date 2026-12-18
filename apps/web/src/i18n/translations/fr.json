@@ -12821,6 +12821,7 @@
   "df5572b5037fcc00": "Ce lien a expiré",
   "b9c414af6d2a3ed0": "Le propriétaire a arrêté de partager ce fil.",
   "f6edcb17e2af24fe": "Votre nom",
+  "04251538afa1eaf4": "Propriétaire",
   "f5506b73a24c8877": "Vous",
   "9133aab202ae40be": ["Modèle : ", ["model"]],
   "d850daf1b6b2ef12": "Fichiers joints",
@@ -23842,5 +23843,38 @@
   "0a29678f5952bd2d": "droite latéral panneau diff modifications navigateur redimensionner taille chaque tous fils",
   "b782e83d7a9d58a7": "Utilise la même largeur de panneau de droite dans chaque fil. Si désactivé, chaque fil conserve sa propre largeur.",
   "73002d07c97d5cdf": "Réinitialiser la largeur de panneau partagée à la valeur par défaut",
-  "7617d40445b3d64c": "Utiliser la même largeur de panneau de droite dans chaque fil"
+  "7617d40445b3d64c": "Utiliser la même largeur de panneau de droite dans chaque fil",
+  "ecc1823f3b7b99dc": ["Compte ", ["label"], " pour ", ["owner"], " sur ", ["host"]],
+  "371d90deafc56de4": ["Compte ", ["label"], " pour ", ["repository"], " sur ", ["host"]],
+  "54603e12d94d2b7d": ["Compte ", ["label"], " · ", ["environment"]],
+  "d9d03bb9f1e156ab": ["Compte ", ["label"]],
+  "639231705b9eebf8": "L’identifiant choisi n’est plus connecté, le compte par défaut est donc utilisé.",
+  "cdea84304882e4b6": [
+    "L’identifiant avec lequel les pull requests de ",
+    ["repository"],
+    " sont lues et écrites. Par défaut suit le propriétaire ",
+    ["owner"],
+    " dans les réglages de Gestion de versions."
+  ],
+  "a21254b9f28477f8": ["Compte ", ["label"], " pour ", ["repository"]],
+  "ee6b90e6f14ca6b5": ["Par défaut (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "affaa9baf4210546": "Par défaut",
+  "9074ac3bf0bf490a": [
+    "Cet identifiant n’est plus connecté, ",
+    { "i": 1, "v": "v" },
+    " utilise donc le compte par défaut."
+  ],
+  "4e1b110c75783939": "Supprimer le remplacement",
+  "8c55d525001ecbb6": "Propriétaires de dépôts",
+  "4e15e440ba9dc3f5": "Dépôts",
+  "3835b3c7433ed636": [
+    ["variable"],
+    " est défini sur le serveur et remplace ce choix tant qu’il n’est pas supprimé."
+  ],
+  "aaa9c9ba42349d8f": ["Supprimer le remplacement pour ", ["name"]],
+  "a53fb5c2c4ea1862": "Compte par défaut",
+  "db7510b9fd01d062": "Remplacements",
+  "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
+  "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
+  "d474542c17ada902": "Ajouter un remplacement"
 }
