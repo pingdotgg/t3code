@@ -292,6 +292,7 @@ export function terminalLinkAtPositionWithRange(
   column: number,
   folder?: string,
 ): TerminalLinkWithRange | null {
+  if (rows[rowIndex]?.cells[column]?.wide === GHOSTTY_CELL_WIDE.spacerHead) return null;
   const wrappedLine = collectWrappedTerminalLinkLine(rowIndex + 1, (index) => {
     const row = rows[index];
     if (!row) return null;
@@ -2562,6 +2563,9 @@ export class GhosttyTerminalSurface {
       originY: this.originY,
     });
     if (!cell) return null;
+    // Ghostty gives the blank cell before a wrapped wide character that character's OSC 8 link.
+    if (this.snapshot.rowData[cell.y]?.cells[cell.x]?.wide === GHOSTTY_CELL_WIDE.spacerHead)
+      return null;
     const explicitHyperlink = this.core.hyperlinkAt(cell.x, cell.y);
     if (explicitHyperlink) {
       // Wheel, resize and output dirty the viewport until its next paint.

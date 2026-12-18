@@ -46,6 +46,7 @@ vi.mock("../../state/primaryEnvironment", () => ({
 }));
 vi.mock("../../state/server", () => ({
   primaryServerProvidersAtom: mocks.primaryServerProvidersAtom,
+  primaryServerProvidersIgnoringCheckedAtAtom: mocks.primaryServerProvidersAtom,
   environmentUpdateStatesAtom: mocks.environmentUpdateStatesAtom,
   environmentProvidersListAtom: mocks.environmentProvidersListAtom,
   serverEnvironment: {

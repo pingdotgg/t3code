@@ -243,6 +243,15 @@ export const environmentProvidersListAtom = environmentAtomList(
   providersIgnoringCheckedAtAtom,
 );
 
+export const primaryServerProvidersIgnoringCheckedAtAtom = Atom.make(
+  (get): ReadonlyArray<ServerProvider> => {
+    const environmentId = get(primaryEnvironmentIdAtom);
+    return environmentId === null
+      ? EMPTY_SERVER_PROVIDERS
+      : get(providersIgnoringCheckedAtAtom(environmentId));
+  },
+).pipe(Atom.withLabel("web-primary-server-providers-ignoring-checked-at"));
+
 const environmentProviderUpdateCandidatesAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): ReadonlyArray<ProviderUpdateCandidate> =>
     reuseProviderUpdateCandidates(

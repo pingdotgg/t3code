@@ -1,4 +1,8 @@
 interface OrderableDiffFile {
+  readonly hunks?: ReadonlyArray<{
+    readonly additionLineIndex: number;
+    readonly deletionLineIndex: number;
+  }>;
   readonly additionLines: ReadonlyArray<string>;
   readonly deletionLines: ReadonlyArray<string>;
 }
@@ -105,6 +109,8 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
 }
 
 const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*(?:"([^"]+)"|'([^']+)')/g;
+const QUOTED_LINE_START = /^\s*["']/;
+const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 
 function importedPaths(
   path: string,
@@ -116,6 +122,7 @@ function importedPaths(
   const imported = new Set<string>();
   const scan = (line: string) => {
     if (!line.includes('"') && !line.includes("'")) return;
+    if (line.trimStart().startsWith("//")) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
@@ -137,9 +144,25 @@ function importedPaths(
       if (target !== undefined && target !== path) imported.add(target);
     }
   };
+  // A path on the line after `import`, `from` or `} from` belongs to it, unless a new hunk starts
+  // there and the previous line is unrelated code.
+  const scanSide = (
+    file: OrderableDiffFile,
+    lines: ReadonlyArray<string>,
+    hunkStart: "additionLineIndex" | "deletionLineIndex",
+  ) => {
+    lines.forEach((line, index) => {
+      const continuesImport =
+        index > 0 &&
+        QUOTED_LINE_START.test(line) &&
+        DANGLING_IMPORT.test(lines[index - 1]!) &&
+        !file.hunks?.some((hunk) => hunk[hunkStart] === index);
+      scan(continuesImport ? `import ${line.trimStart()}` : line);
+    });
+  };
   for (const file of files) {
-    file.additionLines.forEach(scan);
-    file.deletionLines.forEach(scan);
+    scanSide(file, file.additionLines, "additionLineIndex");
+    scanSide(file, file.deletionLines, "deletionLineIndex");
   }
   return imported;
 }
