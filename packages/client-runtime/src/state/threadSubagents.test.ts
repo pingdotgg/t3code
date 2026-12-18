@@ -436,6 +436,7 @@ describe("deriveThreadSubagentsOverview", () => {
         id: oldChildId,
         status: "idle",
         activityRunStatus: null,
+        archivedAt: null,
         lineage: {
           rootThreadId: parentId,
           parentThreadId: parentId,
@@ -448,6 +449,7 @@ describe("deriveThreadSubagentsOverview", () => {
         id: liveGrandchildId,
         status: "running",
         activityRunStatus: "running",
+        archivedAt: null,
         lineage: {
           rootThreadId: parentId,
           parentThreadId: oldChildId,
@@ -521,6 +523,7 @@ describe("deriveThreadSubagentsOverview", () => {
         id: staleChildId,
         status: "idle",
         activityRunStatus: "completed",
+        archivedAt: null,
         lineage: {
           rootThreadId: parentId,
           parentThreadId: parentId,
@@ -533,6 +536,7 @@ describe("deriveThreadSubagentsOverview", () => {
         id: workflowDescendantId,
         status: "idle",
         activityRunStatus: "completed",
+        archivedAt: null,
         lineage: {
           rootThreadId: parentId,
           parentThreadId: workflowMemberId,

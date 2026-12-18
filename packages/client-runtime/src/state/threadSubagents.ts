@@ -622,7 +622,12 @@ export function deriveThreadSubagentsOverview(input: {
   const earlierLimit = includeEarlier
     ? Math.max(0, input.earlierLimit ?? Number.POSITIVE_INFINITY)
     : 0;
-  const isHidden = (threadId: ThreadId) => input.isThreadHidden?.(threadId) === true;
+  const archivedThreadIds = new Set<ThreadId>();
+  for (const shell of input.shells) {
+    if (shell.archivedAt !== null) archivedThreadIds.add(shell.id);
+  }
+  const isHidden = (threadId: ThreadId) =>
+    archivedThreadIds.has(threadId) || input.isThreadHidden?.(threadId) === true;
   const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
   const focusRunId = resolveFocusSubagentRunId(input.projection, eligible);
 
