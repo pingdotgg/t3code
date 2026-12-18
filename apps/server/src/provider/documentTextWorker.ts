@@ -2003,6 +2003,28 @@ function wordVanish(attrs: XmlNode["attrs"] | undefined): boolean | undefined {
   if (["false", "0", "off"].includes(value)) return false;
 }
 
+/** A character style can raise or lower a run, as LibreOffice's Superscript and Subscript do. */
+function applyWordStyleScripts(root: XmlNode, styles: XmlNode) {
+  const scripts = new Map<string | undefined, "superscript" | "subscript">();
+  for (const style of all(styles, "style")) {
+    const script = childNamed(childNamed(style, "rPr"), "vertAlign")?.attrs.val;
+    if (style.attrs.type === "character" && (script === "superscript" || script === "subscript"))
+      scripts.set(style.attrs.styleId, script);
+  }
+  // A run with its own vertAlign was already read, and that value wins.
+  for (const run of scripts.size ? all(root, "r") : []) {
+    const properties = childNamed(run, "rPr");
+    const script = scripts.get(childNamed(properties, "rStyle")?.attrs.val);
+    if (!script || childNamed(properties, "vertAlign")) continue;
+    for (const node of children(run)) {
+      const value = node.name === "t" ? node.children.join("") : "";
+      const number = value.trim();
+      if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+        node.children = [value.replace(number, scriptNumber(number, script))];
+    }
+  }
+}
+
 function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
   const definitions = wordStyleChild(styles, "styles");
   const runDefaults = wordStyleChild(wordStyleChild(definitions, "docDefaults"), "rPrDefault");
@@ -3023,6 +3045,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const styles = has(stylesPath) ? read(stylesPath, "definitions") : undefined;
       const styleRunHidden = styles && wordStyleVisibility(styles);
       const doc = readText(main, styleRunHidden);
+      if (styles) applyWordStyleScripts(doc, styles);
       omitWordFieldCodes(doc);
       let notesCut = false;
       // Footnotes and endnotes live in their own parts; put each inline where it is referenced.
@@ -3033,6 +3056,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const bodies = new Map<string, string>();
         const notes = readText(notePath, styleRunHidden);
         notesCut ||= notes.truncated === true;
+        if (styles) applyWordStyleScripts(notes, styles);
         for (const note of all(notes, kind)) {
           omitWordFieldCodes(note);
           const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
