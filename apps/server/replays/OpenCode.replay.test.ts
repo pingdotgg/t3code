@@ -277,6 +277,20 @@ describe("OpenCode replay fixtures", () => {
               ],
               cursor: {},
             }),
+            out("session.get", { sessionID: BACKGROUND_PARENT }),
+            reply("session.get", {
+              data: {
+                id: BACKGROUND_PARENT,
+                projectID: "global",
+                model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+                cost: 0,
+                tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+                time: { created: 1790657049201, updated: 1790657049201 },
+                title: "spike background",
+                location: { directory: "<work>" },
+                agent: "build",
+              },
+            }),
             out("session.prompt", { sessionID: BACKGROUND_PARENT, id: "<any>", text: "<any>" }),
             reply("session.prompt", {
               data: {
