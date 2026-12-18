@@ -337,6 +337,12 @@ const RuleCopiesJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema
 const decodeRuleCopies = Schema.decodeUnknownOption(RuleCopiesJson);
 const encodeRuleCopies = Schema.encodeSync(RuleCopiesJson);
 
+const isSymlink = (fs: FileSystem.FileSystem, filePath: string) =>
+  fs.readLink(filePath).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+
 const ProfileSkillsConfigPath = Schema.Struct({ path: Schema.String });
 const ProfileSkillsConfigJson = Schema.fromJsonString(
   Schema.Struct({
@@ -349,8 +355,8 @@ const encodeProfileSkillsConfig = Schema.encodeSync(ProfileSkillsConfigJson);
 
 /**
  * agy counts each skill's configured path against its skill-list budget, so linking ~/.gemini's
- * skill folders under the long profile path evicts skills. The profile's config/skills.json
- * references the short ~/.gemini paths instead, leaving profile-owned files untouched.
+ * skill folders under the long profile path evicts skills. agy also denies reads through links
+ * that leave --gemini-dir. Referencing the global paths in skills.json avoids both problems.
  */
 const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConfig")(
   function* (input: {
@@ -374,6 +380,7 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
       );
 
     return yield* Effect.gen(function* () {
+      if (yield* isSymlink(fs, path.dirname(profileSkillsJson))) return "profile-owned" as const;
       const entries: Array<{ readonly path: string }> = [];
       for (const directory of userSkillDirectories) {
         if (yield* isType(directory, "Directory")) entries.push({ path: directory });
@@ -454,22 +461,6 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
       } else if (current !== desired) {
         yield* writeFileStringAtomically({ filePath: profileSkillsJson, contents: desired });
       }
-      for (const link of antigravityUserSkillDirectories(path, input.profileDirectory)) {
-        const isLink = yield* fs.readLink(link).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        if (isLink) {
-          yield* fs.remove(link).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Antigravity skill directory link could not be removed.", {
-                link,
-                error,
-              }),
-            ),
-          );
-        }
-      }
       return "synced" as const;
     }).pipe(
       Effect.catch((error) =>
@@ -496,12 +487,8 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   const targets = antigravityUserSkillDirectories(path, userGemini);
   const directoryType = input.platform === "win32" ? "junction" : "dir";
   for (const [link, target, type] of [
-    ...(input.linkSkillDirectories
-      ? ([
-          [links[0], targets[0], directoryType],
-          [links[1], targets[1], directoryType],
-        ] as const)
-      : []),
+    [links[0], targets[0], directoryType],
+    [links[1], targets[1], directoryType],
     [
       path.join(input.profileDirectory, "config", "rules"),
       path.join(userGemini, "config", "rules"),
@@ -520,6 +507,15 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
         )),
   ] as const) {
     yield* Effect.gen(function* () {
+      if (link === links[0] || link === links[1]) {
+        if (yield* isSymlink(fs, path.dirname(link))) return;
+        const previous = yield* fs.readLink(link).pipe(Effect.option);
+        if (Option.isSome(previous) && previous.value !== target) return;
+        if (!input.linkSkillDirectories) {
+          if (Option.isSome(previous)) yield* fs.remove(link);
+          return;
+        }
+      }
       // The harness creates these folders itself, and mkdir fails on a dangling link.
       if (!(yield* fs.exists(target))) {
         const linked = yield* fs.readLink(link).pipe(

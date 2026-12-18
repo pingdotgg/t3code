@@ -474,6 +474,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
         const configLink = path.join(profileDirectory, "config", "skills");
         const cliLink = path.join(profileDirectory, "antigravity-cli", "skills");
+        const cliSkills = path.join(userHome, ".gemini", "antigravity-cli", "skills");
         const isLink = (link: string) =>
           fs.readLink(link).pipe(
             Effect.as(true),
@@ -484,7 +485,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.makeDirectory(path.dirname(cliLink), { recursive: true });
         yield* fs.makeDirectory(path.dirname(configLink), { recursive: true });
         yield* fs.symlink(configSkills, configLink);
-        yield* fs.symlink(path.join(temporaryDirectory, "elsewhere"), cliLink);
+        yield* fs.symlink(cliSkills, cliLink);
         yield* fs.symlink(userSkillsJson, profileSkillsJson);
 
         const denied = (method: string) =>
@@ -506,7 +507,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         expect(yield* fs.readLink(configLink)).toBe(configSkills);
 
         // The fallback pass above removed the dangling cliLink; restore it to test partial cleanup.
-        yield* fs.symlink(path.join(temporaryDirectory, "elsewhere"), cliLink);
+        yield* fs.symlink(cliSkills, cliLink);
         yield* prepareAntigravityProfile({ profileDirectory, userHome }).pipe(
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
@@ -532,6 +533,12 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         });
         expect(yield* fs.readFileString(userSkillsJson)).toBe('{"entries":[{"path":"/shared"}]}');
 
+        const customSkills = path.join(temporaryDirectory, "dotfiles", "skills");
+        yield* fs.makeDirectory(customSkills, { recursive: true });
+        yield* fs.symlink(customSkills, cliLink);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readLink(cliLink)).toBe(customSkills);
+
         yield* fs.writeFileString(profileSkillsJson, '{"entries":[{"path":"/own"}]}');
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[{"path":"/own"}]}');
@@ -542,7 +549,15 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.symlink(customSkillsJson, profileSkillsJson);
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readLink(profileSkillsJson)).toBe(customSkillsJson);
+        expect(yield* fs.readLink(cliLink)).toBe(customSkills);
         expect(yield* fs.readLink(configLink)).toBe(configSkills);
+
+        const external = path.join(temporaryDirectory, "external");
+        yield* fs.makeDirectory(external);
+        yield* fs.remove(path.dirname(configLink), { recursive: true });
+        yield* fs.symlink(external, path.dirname(configLink));
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readDirectory(external)).toEqual([]);
       }),
   );
 
