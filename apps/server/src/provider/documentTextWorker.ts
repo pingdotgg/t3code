@@ -122,6 +122,8 @@ const PPTX_DRAWING_PROPERTIES = new Map([
 ]);
 const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
+// An SVG placed directly in a block container is a diagram; one inside a paragraph is inline text.
+const EPUB_SVG_DIAGRAM_PARENTS = new Set(["body", "div", "section", "article", "aside", "main"]);
 const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 const MATHML_TRUE = /^true$/i;
@@ -1561,7 +1563,9 @@ function xml(
     if (
       node.epubSvg &&
       !stack.some((ancestor) => ancestor.epubSvg) &&
-      (stack.length === 1 || stack.some((ancestor) => ancestor.name === "figure"))
+      (stack.length === 1 ||
+        stack.some((ancestor) => ancestor.name === "figure") ||
+        EPUB_SVG_DIAGRAM_PARENTS.has(stack.at(-1)?.name ?? ""))
     ) {
       // Walk the illustration once so nested SVGs share its label order.
       let hasPrevious = false;
