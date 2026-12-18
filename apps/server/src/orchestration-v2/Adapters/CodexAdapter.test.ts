@@ -265,6 +265,37 @@ describe("CodexAdapter runtime policy", () => {
     }),
   );
 
+  it.effect("runs a local Auto thread read-only, with every request coming to T3", () =>
+    Effect.gen(function* () {
+      const build = (runtimeMode: "approval-required" | "auto" | "full-access") =>
+        CodexAdapter.buildCodexTurnStartParams({
+          nativeThreadId: `native-auto-worktree-${runtimeMode}`,
+          codexInput: [{ type: "text", text: "test" }],
+          runtimePolicy: {
+            runtimeMode,
+            interactionMode: "default",
+            cwd: "/work/app",
+            autoWorktree: true,
+          },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          hasT3Mcp: false,
+        });
+
+      const fullAccess = yield* build("full-access");
+      assert.equal(fullAccess.approvalPolicy, "on-request");
+      assert.equal(fullAccess.approvalsReviewer, "user");
+      assert.deepEqual(fullAccess.sandboxPolicy, { type: "readOnly", networkAccess: true });
+      assert.include(
+        fullAccess.additionalContext?.["t3_code_auto_workspace"]?.value,
+        "t3_worktree_handoff",
+      );
+      const auto = yield* build("auto");
+      assert.equal(auto.approvalsReviewer, "user");
+      assert.deepEqual(auto.sandboxPolicy, { type: "readOnly", networkAccess: false });
+      assert.equal((yield* build("approval-required")).approvalPolicy, "untrusted");
+    }),
+  );
+
   it.effect("grants a multi-folder thread's other folders only to a writable sandbox", () =>
     Effect.gen(function* () {
       const workspace = {
@@ -1305,6 +1336,46 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.equal(request.kind, "command");
       yield* turn.respond({ requestId: request.id, decision: "accept" });
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("declines a local Auto thread's file changes and writing commands without asking", () =>
+    Effect.gen(function* () {
+      const replies: Array<unknown> = [];
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "auto-worktree-declines",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              replies.push(
+                yield* controller.sendServerRequest("item/fileChange/requestApproval", {
+                  threadId,
+                  turnId,
+                  itemId: "patch-a",
+                  startedAtMs: 0,
+                  reason: null,
+                  grantRoot: null,
+                }),
+              );
+              replies.push(
+                yield* controller.sendServerRequest("item/commandExecution/requestApproval", {
+                  threadId,
+                  turnId,
+                  itemId: "exec-sed",
+                  command: "/bin/bash -lc 'sed -i s/a/b/ file.ts'",
+                  startedAtMs: 0,
+                }),
+              );
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Edit file.ts.", {
+        runtimePolicy: { runtimeMode: "full-access", autoWorktree: true },
+      });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isEmpty(harness.requests());
+      assert.deepEqual(replies, [{ decision: "decline" }, { decision: "decline" }]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

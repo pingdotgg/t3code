@@ -203,7 +203,11 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  autoWorktreeEditRefusal,
+  buildAutoWorktreeInstructions,
+  buildWorkspaceInstructions,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
   CODEX_DRIVER_KIND,
@@ -870,9 +874,31 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   }
 }
 
+/**
+ * An Auto thread still in the project checkout runs read-only, so every file change and every
+ * writing command needs an approval, which the adapter refuses until the thread moves. Codex's
+ * own reviewer would answer those requests itself, so they come to T3.
+ */
+const codexAutoWorktreePermissions = (runtimeMode: RuntimeMode) => {
+  const defaults = codexRuntimeModeTurnDefaults(runtimeMode);
+  return {
+    approvalPolicy:
+      typeof defaults.approvalPolicy === "string" ? defaults.approvalPolicy : "on-request",
+    approvalsReviewer: "user",
+    sandboxPolicy: { type: "readOnly", networkAccess: runtimeMode === "full-access" },
+  } satisfies ReturnType<typeof codexRuntimeModeTurnDefaults>;
+};
+
+/** An Auto thread's approval Codex asks for while the thread is in the checkout and the user is not. */
+const codexAutoWorktreeDeclines = (runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy) =>
+  runtimePolicy.autoWorktree === true &&
+  (runtimePolicy.runtimeMode === "full-access" || runtimePolicy.runtimeMode === "auto");
+
 const codexTurnPermissions = Effect.fnUntraced(function* (
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
 ) {
+  if (runtimePolicy.autoWorktree === true)
+    return codexAutoWorktreePermissions(runtimePolicy.runtimeMode);
   const runtimeModeDefaults = codexRuntimeModeTurnDefaults(runtimePolicy.runtimeMode);
   const approvalPolicy =
     runtimePolicy.approvalPolicy === undefined
@@ -1029,10 +1055,25 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
         : undefined;
     // Its own entry, so the folder list reaches the model without T3 Code's MCP tools too.
     const workspaceInstructions = buildWorkspaceInstructions(input.runtimePolicy);
+    const autoWorktreeInstructions = buildAutoWorktreeInstructions(input.runtimePolicy);
     const workspaceContext =
-      workspaceInstructions === ""
+      workspaceInstructions === "" && autoWorktreeInstructions === ""
         ? undefined
-        : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
+        : {
+            ...(workspaceInstructions === ""
+              ? {}
+              : {
+                  t3_code_workspace: { kind: "application" as const, value: workspaceInstructions },
+                }),
+            ...(autoWorktreeInstructions === ""
+              ? {}
+              : {
+                  t3_code_auto_workspace: {
+                    kind: "application" as const,
+                    value: autoWorktreeInstructions,
+                  },
+                }),
+          };
     const additionalContext =
       t3Context === undefined &&
       workspaceContext === undefined &&
@@ -7031,8 +7072,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             // T3's Full access policy is granular, under which Codex still asks before commands it
             // deems dangerous. Managed-network asks enforce the user's allowlist, so they still ask.
+            // An Auto thread in the checkout asks only to write there, which waits for the move.
+            if (codexAutoWorktreeDeclines(context.input.runtimePolicy)) {
+              return {
+                decision: "decline",
+              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+            }
             if (
               context.input.runtimePolicy.runtimeMode === "full-access" &&
+              context.input.runtimePolicy.autoWorktree !== true &&
               context.input.runtimePolicy.approvalPolicy === undefined &&
               context.input.runtimePolicy.sandboxPolicy === undefined &&
               payload.networkApprovalContext == null &&
@@ -7112,6 +7160,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 payload,
               );
             }
+            // The edit would land in the shared checkout; the agent was told to move first.
+            if (context.input.runtimePolicy.autoWorktree === true) {
+              return {
+                decision: "decline",
+              } satisfies CodexSchema.FileChangeRequestApprovalResponse;
+            }
             const allowance = sessionAllowance(payload.threadId, context);
             if (allowance.has("file-change")) {
               return {
@@ -7184,6 +7238,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 `No active Codex turn context for permissions approval turn ${payload.turnId}.`,
                 payload,
               );
+            }
+            if (codexAutoWorktreeDeclines(context.input.runtimePolicy)) {
+              return permissionsResponseFromDecision({
+                decision: "decline",
+                permissions: payload.permissions,
+              });
             }
 
             const requestKind = providerRequestKindFromPermissions(payload.permissions);
@@ -7481,6 +7541,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 `No active Codex turn context for apply patch approval thread ${payload.conversationId}.`,
                 payload,
               );
+            }
+            if (context.input.runtimePolicy.autoWorktree === true) {
+              return {
+                decision: {
+                  denied: {
+                    rejection: autoWorktreeEditRefusal({
+                      handoffAvailable: true,
+                      subagent: context.subagent !== null,
+                    }),
+                  },
+                },
+              } satisfies CodexSchema.ApplyPatchApprovalResponse;
             }
             const allowance = sessionAllowance(payload.conversationId, context);
             if (allowance.has("file-change")) {

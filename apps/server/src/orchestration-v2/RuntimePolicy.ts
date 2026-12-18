@@ -162,7 +162,7 @@ export const layerFromProjectStore: Layer.Layer<
             projectId: input.thread.projectId,
             providerInstanceId: input.modelSelection.instanceId,
             cause:
-              "This thread is in Auto workspace mode and has not moved to a worktree yet. Only Claude holds back its edits until then, so switch the thread back to Claude to continue.",
+              "This thread is in Auto workspace mode and has not moved to a worktree yet, and this provider cannot hold back its edits until then. Switch the thread to a provider that offers Auto to continue.",
           });
         }
         const cwd =

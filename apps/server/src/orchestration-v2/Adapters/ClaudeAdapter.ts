@@ -262,7 +262,10 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3CodeOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  autoWorktreeEditRefusal,
+  buildRuntimeInstructions,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
   normalizeMcpText,
@@ -2726,12 +2729,10 @@ export const claudeAutoWorktreeEditGate =
     ) {
       return Promise.resolve({});
     }
-    const reason =
-      hookInput.agent_id !== undefined
-        ? "The edit did not run. This thread is in Auto workspace mode: it edits only after it moves from the project checkout to its own git worktree, and the main agent makes that move. Stop and report what you were about to change."
-        : handoffAvailable
-          ? "The edit did not run. This thread is in Auto workspace mode: it reads the project checkout and moves to its own git worktree before its first edit. Call `t3_worktree_handoff` now with a short new `branch` name and a `continuationPrompt` that says what you were about to change, then end your turn. The thread continues in the worktree. Uncommitted changes in the checkout do not move with it, so read files again there. If the handoff fails, tell the user why and do not edit files another way."
-          : "The edit did not run. This thread is in Auto workspace mode and must move to its own git worktree before it edits files, which this session cannot do. Tell the user, and do not edit files another way.";
+    const reason = autoWorktreeEditRefusal({
+      handoffAvailable,
+      subagent: hookInput.agent_id !== undefined,
+    });
     return Promise.resolve({
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
@@ -2939,7 +2940,11 @@ export function makeClaudeQueryOptions(input: {
         buildRuntimeInstructions({
           harness: "Claude Code",
           agentFeedback,
-          runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+          runtimePolicy: {
+            cwd: input.cwd,
+            workspace: input.workspace,
+            ...(input.autoWorktree === undefined ? {} : { autoWorktree: true }),
+          },
         }) +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""

@@ -261,11 +261,22 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       );
 
       // A provider without the edit gate would edit the checkout, so its turn is refused.
+      const cursor = { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2" };
       const refused = yield* policy
-        .resolve({ thread: { ...local, autoWorktree: true }, modelSelection })
+        .resolve({ thread: { ...local, autoWorktree: true }, modelSelection: cursor })
         .pipe(Effect.flip);
       assert.equal(refused._tag, "RuntimePolicyResolveError");
-      assert.include(String(refused.cause), "switch the thread back to Claude");
+      assert.include(String(refused.cause), "a provider that offers Auto");
+      assert.equal(
+        yield* policy
+          .resolve({
+            thread: { ...local, autoWorktree: true },
+            modelSelection,
+            includeWorkspace: false,
+          })
+          .pipe(Effect.map((resolved) => resolved.autoWorktree)),
+        true,
+      );
     }),
   );
 });
