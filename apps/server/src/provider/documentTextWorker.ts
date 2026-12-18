@@ -763,6 +763,14 @@ function mathmlBoolean(value: string | undefined) {
   if (/^false$/i.test(value ?? "")) return false;
 }
 
+function hasPositiveMathmlWidth(width: string | undefined) {
+  const value = width?.trim() ?? "";
+  if (/^(?:medium|(?:very){0,2}(?:thin|thick))mathspace$/.test(value)) return true;
+  // Percentages and unitless multipliers are relative to the default width of zero.
+  const length = /^\+?(\d+(?:\.\d*)?|\.\d+)(?:em|ex|rem|ch|px|in|cm|mm|pt|pc|q)$/i.exec(value);
+  return length !== null && Number(length[1]) > 0;
+}
+
 function isMathmlSpaceLike(node: XmlNode): boolean {
   if (node.hasText) return false;
   if (node.name === "mphantom") return !node.mathExpression;
@@ -1182,6 +1190,9 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    // Keep adjacent numbers distinct without inserting whitespace around operators.
+    if (extension === ".epub" && name === "mspace" && namespaceOf(tag.name, stack) === MATHML_NS)
+      node.mathExpression = hasPositiveMathmlWidth(tag.attributes.width);
     if (
       extension === ".epub" &&
       MATHML_ACCENT_NODES.has(name) &&
