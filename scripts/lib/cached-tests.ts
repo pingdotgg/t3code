@@ -76,12 +76,14 @@ export function matchesTestPath(file: string, filters: Array<string>) {
   );
 }
 
+// The request arrives as a file because Linux caps one environment string at 128 KiB, which the
+// checkout's full test list nearly fills.
 export function cachedTestTasks(
-  raw: string | undefined,
+  requestFile: string | undefined,
   root = NodePath.resolve(import.meta.dirname, "../.."),
 ): Record<string, CachedTestTask> {
-  if (!raw) return {};
-  const request: unknown = JSON.parse(raw);
+  if (!requestFile) return {};
+  const request: unknown = JSON.parse(NodeFS.readFileSync(requestFile, "utf8"));
   if (
     typeof request !== "object" ||
     request === null ||

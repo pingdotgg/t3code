@@ -288,7 +288,13 @@ export class PullRequestWatchSource extends Context.Service<
   PullRequestWatchSource,
   Pick<
     PullRequestService.PullRequestService["Service"],
-    "detail" | "activity" | "threadComments" | "watchFingerprint" | "invalidate" | "changes"
+    | "detail"
+    | "activity"
+    | "threadComments"
+    | "watchFingerprint"
+    | "invalidate"
+    | "changes"
+    | "withSharedProjectReads"
   >
 >()("t3/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSource") {}
 
@@ -997,10 +1003,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     yield* sendHeld;
   }, passes.withPermit);
 
-  const sweep = pass(undefined).pipe(
+  const sweepPass = pass(undefined).pipe(
     Effect.catchCause(logFailure("pull request watch sweep failed", {})),
     Effect.withSpan("PullRequestWatchReactor.sweep"),
   );
+  // Each watched pull request resolves its project, so one sweep reads the project list once.
+  const sweep = pullRequests.withSharedProjectReads(sweepPass);
 
   const pullRequestOf = (group: WatchGroup) => threadPullRequestKeyOf(group.targets[0]!.link);
 
@@ -1106,9 +1114,14 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         discard: true,
       });
       for (const [pullRequest, group] of wanted) {
+        if (yield* FiberMap.has(feeds, pullRequest)) continue;
         // An ended feed restarts here, so a host that refused it is asked again each sweep.
-        yield* FiberMap.run(feeds, pullRequest, { onlyIfMissing: true })(
-          pullRequests.changes(referenceOf(group)).pipe(
+        const feed = yield* pullRequests.changes(referenceOf(group));
+        yield* FiberMap.run(
+          feeds,
+          pullRequest,
+        )(
+          feed.pipe(
             // A review sends an event per comment; those landing during a read make one more.
             Stream.buffer({ capacity: 1, strategy: "sliding" }),
             Stream.runForEach(() => readOnChange(pullRequest)),
@@ -1133,11 +1146,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
     );
     yield* forkParked(
-      sweep.pipe(
-        Effect.andThen(follow),
-        Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`)),
-        Effect.asVoid,
-      ),
+      // Feeds resolve their projects inside the sweep's shared reads, before they fork.
+      pullRequests
+        .withSharedProjectReads(Effect.andThen(sweepPass, follow))
+        .pipe(Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`)), Effect.asVoid),
     );
   });
 

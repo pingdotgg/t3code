@@ -407,6 +407,9 @@ const listGitCheckouts = Effect.fn("cli.thread.listGitCheckouts")(function* (dir
   });
 });
 
+const PROJECT_ID_PATTERN =
+  /^(?:[a-z][a-z0-9-]*:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * A project id, or a path inside a project's folder (deepest project wins).
  * A path inside a git worktree resolves as the same path in the repository's
@@ -436,6 +439,10 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
       Effect.orElseSucceed(() => value),
     );
   const resolvedTarget = yield* resolveExisting(requestedPath);
+  // An unknown id would otherwise resolve as a not-yet-created path under the cwd's project.
+  if (resolvedTarget === undefined && PROJECT_ID_PATTERN.test(identifier)) {
+    return yield* new ThreadProjectNotFoundError({ identifier });
+  }
   const target = resolvedTarget ?? requestedPath;
   const roots = yield* Effect.forEach(projects, (project) =>
     Effect.map(resolveExisting(project.workspaceRoot), (resolved) => ({
@@ -1173,15 +1180,16 @@ const PendingQuestions = Schema.Struct({
 const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
 
 /**
- * The message as the question's answer, or null when it is not one. A question that takes typed
- * text gets the message as sent; a fixed choice gets the one option the message names.
+ * A fixed choice or checkbox named by the message, or the original text when custom answers
+ * are allowed. A checkbox must be sent as a list so ACP forms don't treat it as "Other".
  */
 function messageAnswer(
   question: (typeof PendingQuestions.Type)["questions"][number],
   message: string,
 ) {
   if (question.multiSelect === true && (question.minSelections ?? 1) > 1) return null;
-  if (question.allowCustomAnswer !== false) return message;
+  const allowsCustomAnswer = question.allowCustomAnswer !== false;
+  if (allowsCustomAnswer && question.multiSelect !== true) return message;
   const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
   // Provider values are exact: two options can differ only in whitespace.
   const exact = options.some(({ value }) => value === message);
@@ -1196,7 +1204,7 @@ function messageAnswer(
         ),
       ];
   const [value, ...others] = named;
-  if (value === undefined || others.length > 0) return null;
+  if (value === undefined || others.length > 0) return allowsCustomAnswer ? message : null;
   return question.multiSelect === true ? [value] : value;
 }
 
