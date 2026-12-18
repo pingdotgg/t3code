@@ -28,7 +28,7 @@ it.effect(
       yield* service.take({ id: old, discard: true });
       const preview = Option.getOrThrow(yield* Stream.runHead(service.previews));
       assert.strictEqual(preview?.id, id);
-      assert.strictEqual(preview?.preview.length, 140);
+      assert.strictEqual(preview?.preview, draft.text.trim().slice(0, 140) + "...");
       const claims = yield* Effect.all(
         [service.take({ id, discard: false }), service.take({ id, discard: false })],
         { concurrency: "unbounded" },

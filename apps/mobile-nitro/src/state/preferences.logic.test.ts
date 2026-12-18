@@ -15,8 +15,9 @@ describe("decodePreferences", () => {
     expect(DEFAULT_PREFERENCES.resizeImageAttachments).toBe(true);
     expect(decodePreferences(undefined)).toEqual(DEFAULT_PREFERENCES);
     expect(decodePreferences(JSON.stringify({})).streamingHapticsEnabled).toBe(false);
-    expect(decodePreferences("{not json")).toEqual(DEFAULT_PREFERENCES);
-    expect(decodePreferences("[1,2]")).toEqual(DEFAULT_PREFERENCES);
+    const unreadable = { ...DEFAULT_PREFERENCES, draftHandoffEnabled: false };
+    expect(decodePreferences("{not json")).toEqual(unreadable);
+    expect(decodePreferences("[1,2]")).toEqual(unreadable);
   });
 
   it("keeps valid fields and defaults invalid ones", () => {

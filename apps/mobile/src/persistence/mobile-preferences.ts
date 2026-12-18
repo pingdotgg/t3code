@@ -470,8 +470,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   ) {
     preferences.reviewDefaultSection = parsed.reviewDefaultSection;
   }
-  if (typeof parsed.draftHandoffEnabled === "boolean") {
-    preferences.draftHandoffEnabled = parsed.draftHandoffEnabled;
+  if (parsed.draftHandoffEnabled !== undefined) {
+    preferences.draftHandoffEnabled = parsed.draftHandoffEnabled === true;
   }
   if (typeof parsed.streamingHapticsEnabled === "boolean") {
     preferences.streamingHapticsEnabled = parsed.streamingHapticsEnabled;
@@ -721,6 +721,12 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       (storedPreferences === null ||
         (Option.isSome(storedJson) && fallback.updatedAt > storedJson.value.updatedAt));
 
+    // Missing preferences use defaults. A failed read may hide a saved opt-out.
+    let unreadable =
+      !databaseAvailable ||
+      fallbackResult._tag === "Failure" ||
+      (fallbackJson !== null && fallback === null) ||
+      (Option.isSome(storedJson) && storedPreferences === null);
     let parsed: Preferences | null = null;
     if (fallbackIsNewer) {
       parsed = fallback.preferences;
@@ -746,6 +752,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       const legacyJson = yield* secureStorage.getItem(PREFERENCES_KEY);
       const legacyPreferences = parsePayload(legacyJson);
       parsed = legacyPreferences;
+      if (legacyJson !== null && legacyPreferences === null) unreadable = true;
       if (legacyJson !== null && legacyPreferences !== null && databaseAvailable) {
         yield* saveJson(legacyJson);
         yield* secureStorage
@@ -760,7 +767,8 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
-    return parsed === null ? {} : sanitizePreferences(parsed);
+    const preferences = parsed === null ? {} : sanitizePreferences(parsed);
+    return unreadable ? { ...preferences, draftHandoffEnabled: false } : preferences;
   });
 
   const load = lock

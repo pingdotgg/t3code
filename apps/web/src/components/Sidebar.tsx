@@ -3799,7 +3799,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
-          {!isSearchingThreads && !showRecentSearches ? <PhoneDraftHandoffs /> : null}
+          {!isSearchingThreads && !showRecentSearches ? (
+            <PhoneDraftHandoffs environmentIds={connectedEnvironmentIds} />
+          ) : null}
           {showRecentSearches ? (
             <>
               <ul

@@ -1,4 +1,5 @@
 import type { DraftHandoff, DraftHandoffPreview } from "@t3tools/contracts";
+import { truncate } from "@t3tools/shared/String";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -41,7 +42,7 @@ const make = Effect.gen(function* () {
       FiberHandle.run(expiry, Effect.delay(take({ id, discard: true }), "10 minutes")).pipe(
         Effect.as({ id, draft }),
       ),
-    );
+    ).pipe(Effect.uninterruptible);
     return id;
   });
 
@@ -52,7 +53,7 @@ const make = Effect.gen(function* () {
         : {
             id: offer.id,
             projectId: offer.draft.projectId,
-            preview: offer.draft.text.trim().slice(0, 140),
+            preview: truncate(offer.draft.text, 140),
             instanceId: offer.draft.modelSelection.instanceId,
             model: offer.draft.modelSelection.model,
           },

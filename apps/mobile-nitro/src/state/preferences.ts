@@ -8,6 +8,7 @@ import { applyLoadedConnectionTraces, setConnectionTracesEnabled } from "./conne
 import {
   decodePreferences,
   DEFAULT_PREFERENCES,
+  UNREADABLE_PREFERENCES,
   encodePreferences,
   type Preferences,
 } from "./preferences.logic.ts";
@@ -53,13 +54,12 @@ let writes: Promise<void> = Promise.resolve();
 export function loadPreferences(): void {
   if (loaded) return;
   loaded = true;
-  let raw: string | undefined;
+  let preferences: Preferences;
   try {
-    raw = t3Platform().readCacheFileSync(PREFERENCES_FILE);
+    preferences = decodePreferences(t3Platform().readCacheFileSync(PREFERENCES_FILE));
   } catch {
-    raw = undefined;
+    preferences = UNREADABLE_PREFERENCES;
   }
-  const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);

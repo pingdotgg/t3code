@@ -430,13 +430,22 @@ function decodeUniqueKeys(value: unknown, fallback: ReadonlyArray<string>): Read
   ];
 }
 
+// A missing file has no saved choice. An unreadable one may contain an opt-out.
+export const UNREADABLE_PREFERENCES = { ...DEFAULT_PREFERENCES, draftHandoffEnabled: false };
+
 /** Reads a saved preferences file, keeping each valid field and defaulting the rest. */
 export function decodePreferences(raw: string | undefined): Preferences {
-  const parsed = raw === undefined ? Option.none() : decodeJson(raw);
-  const record =
-    Option.isSome(parsed) && typeof parsed.value === "object" && parsed.value !== null
-      ? (parsed.value as Record<string, unknown>)
-      : {};
+  if (raw === undefined) return DEFAULT_PREFERENCES;
+  const parsed = decodeJson(raw);
+  if (
+    Option.isNone(parsed) ||
+    typeof parsed.value !== "object" ||
+    parsed.value === null ||
+    Array.isArray(parsed.value)
+  ) {
+    return UNREADABLE_PREFERENCES;
+  }
+  const record = parsed.value as Record<string, unknown>;
   const rawTerminalSize = record.terminalFontSize;
   const terminalFontSize =
     typeof rawTerminalSize === "number" && Number.isFinite(rawTerminalSize)
@@ -603,10 +612,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.notificationsOnlyWhenNeeded,
       DEFAULT_PREFERENCES.notificationsOnlyWhenNeeded,
     ),
-    draftHandoffEnabled: boolOr(
-      record.draftHandoffEnabled,
-      DEFAULT_PREFERENCES.draftHandoffEnabled,
-    ),
+    draftHandoffEnabled:
+      record.draftHandoffEnabled === undefined
+        ? DEFAULT_PREFERENCES.draftHandoffEnabled
+        : record.draftHandoffEnabled === true,
     streamingHapticsEnabled: boolOr(
       record.streamingHapticsEnabled,
       DEFAULT_PREFERENCES.streamingHapticsEnabled,

@@ -6,12 +6,12 @@ import { ChevronRightIcon, SmartphoneIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useProject } from "../state/entities";
-import { environmentSummaries } from "../state/presentation";
 import { useEnvironmentQueryData } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
+import { Button } from "./ui/button";
 import { useSidebarMobile } from "./ui/sidebar";
 import { toastManager } from "./ui/toast";
 
@@ -94,22 +94,28 @@ function PhoneDraftCard({ environmentId }: { environmentId: EnvironmentId }) {
           </span>
         </span>
       </button>
-      <button
-        type="button"
-        className="absolute top-1 right-1 rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-        aria-label={gt`Dismiss`}
-        disabled={busy}
-        onClick={() => void resolve(true)}
-      >
-        <XIcon className="size-3.5" />
-      </button>
+      <div className="absolute top-1 right-1">
+        <Button
+          type="button"
+          variant="ghost-muted"
+          size="icon-xs"
+          aria-label={gt`Dismiss`}
+          disabled={busy}
+          onClick={() => void resolve(true)}
+        >
+          <XIcon />
+        </Button>
+      </div>
     </div>
   );
 }
 
-export function PhoneDraftHandoffs() {
-  const environments = useAtomValue(environmentSummaries.connectedEnvironmentIdsAtom);
-  return environments.map((environmentId) => (
+export function PhoneDraftHandoffs({
+  environmentIds,
+}: {
+  environmentIds: readonly EnvironmentId[];
+}) {
+  return environmentIds.map((environmentId) => (
     <PhoneDraftCard key={environmentId} environmentId={environmentId} />
   ));
 }

@@ -1743,6 +1743,7 @@ export function createServerEnvironmentAtoms<R, E>(
     publishDraftHandoff: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:draft-handoff:publish",
       tag: WS_METHODS.draftHandoffPublish,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
     takeDraftHandoff: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:draft-handoff:take",
