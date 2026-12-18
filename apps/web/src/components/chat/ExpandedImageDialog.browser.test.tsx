@@ -20,7 +20,14 @@ describe("ExpandedImageDialog", () => {
       Promise.withResolvers<string | undefined>(),
     ];
     let pausedCount = 0;
-    const paused = (event: { networkId?: string }) => {
+    const paused = (event: { requestId: string; networkId?: string; request: { url: string } }) => {
+      if (event.request.url.includes("/gallery-pending-probe-")) {
+        void session.send("Fetch.failRequest", {
+          requestId: event.requestId,
+          errorReason: "Aborted",
+        });
+        return;
+      }
       pausedRequests[pausedCount++]?.resolve(event.networkId);
     };
     const cancellations = new Map<string, PromiseWithResolvers<void>>();
@@ -37,6 +44,15 @@ describe("ExpandedImageDialog", () => {
     await session.send("Network.enable");
     try {
       await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/gallery-pending-*.png" }] });
+      // Fetch.enable answers before this frame's requests are routed through it, so an image
+      // requested right away can load unpaused. Render only once a probe has been paused.
+      for (let probe = 0; ; probe++) {
+        const intercepted = await fetch(`/gallery-pending-probe-${probe}.png`).then(
+          () => false,
+          () => true,
+        );
+        if (intercepted) break;
+      }
       const first = { src: "/gallery-pending-one.png", name: "one.png" };
       const images = [first, { src: "/gallery-pending-two.png", name: "two.png" }];
       // A discarded render must not keep the first slide's request alive.
