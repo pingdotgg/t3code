@@ -4488,10 +4488,33 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return { size, mtimeNs, key: `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}` };
   };
 
+  const INDEX_REFRESH_SLOW_READ_MS = 200;
+  // Once an index is refreshed, repeating copy + `update-index --refresh` while `.git/index` is
+  // unchanged is a no-op unless a slow clean filter re-hashes a newly touched file.
+  const refreshedIndexKeys = new Map<string, string>();
+  const recordRefreshedIndexKey = (indexPath: string, key: string) => {
+    refreshedIndexKeys.delete(indexPath);
+    refreshedIndexKeys.set(indexPath, key);
+    if (refreshedIndexKeys.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
+      const oldestKey = refreshedIndexKeys.keys().next().value;
+      if (oldestKey !== undefined) refreshedIndexKeys.delete(oldestKey);
+    }
+  };
+
   // Refresh a private copy so status reads can save stale stat data without holding index.lock
   // while Git re-hashes files. Hard links and byte-identical swaps can both wake the index watcher.
   let indexRefreshCopies = 0;
-  const saveIndexRefresh = (cwd: string, indexPath: string, env?: NodeJS.ProcessEnv) => {
+  const saveIndexRefresh = Effect.fn("GitVcsDriver.statusDetails.saveIndexRefresh")(function* (
+    cwd: string,
+    indexPath: string,
+    env?: NodeJS.ProcessEnv,
+  ) {
+    const skipped = yield* Effect.try({
+      try: () => refreshedIndexKeys.get(indexPath) === indexFileStamp(indexPath).key,
+      catch: () => false,
+    }).pipe(Effect.orElseSucceed(() => false));
+    if (skipped) return true;
+
     const saveFailed = (cause: unknown) =>
       new GitCommandError({
         operation: "GitVcsDriver.statusDetails.saveIndexRefresh",
@@ -4500,7 +4523,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: "Failed to save the refreshed index.",
         cause,
       });
-    return Effect.acquireUseRelease(
+    yield* Effect.acquireUseRelease(
       Effect.tryPromise({
         try: async () => {
           const original = indexFileStamp(indexPath);
@@ -4550,13 +4573,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             try: () => indexFileStamp(copyPath),
             catch: saveFailed,
           });
+          if (refreshed.key === copied.key) {
+            recordRefreshedIndexKey(indexPath, original.key);
+            return;
+          }
           // A size change can mean Git dropped an extension.
-          if (refreshed.key === copied.key || refreshed.size !== original.size) return;
+          if (refreshed.size !== original.size) return;
           const [refreshedBytes, currentBytes] = yield* Effect.all(
             [fileSystem.readFile(copyPath), fileSystem.readFile(indexPath)],
             { concurrency: 2 },
           );
-          if (Buffer.from(refreshedBytes).equals(currentBytes)) return;
+          if (Buffer.from(refreshedBytes).equals(currentBytes)) {
+            recordRefreshedIndexKey(indexPath, original.key);
+            return;
+          }
           yield* Effect.try({
             try: () => {
               const lockPath = `${indexPath}.lock`;
@@ -4564,8 +4594,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               try {
                 NodeFS.closeSync(lock);
                 // Rename the file Git wrote to keep its timestamp and avoid a shared inode.
-                if (indexFileStamp(indexPath).key === original.key)
+                if (indexFileStamp(indexPath).key === original.key) {
                   NodeFS.renameSync(copyPath, indexPath);
+                  recordRefreshedIndexKey(indexPath, indexFileStamp(indexPath).key);
+                }
               } finally {
                 NodeFS.rmSync(lockPath, { force: true });
               }
@@ -4575,28 +4607,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       ({ copyPath }) => fileSystem.remove(copyPath, { force: true }).pipe(Effect.ignore),
     ).pipe(Effect.ignore({ log: "Debug" }));
-  };
+    return false;
+  });
 
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
   ) {
     const includeDivergence = options?.includeDivergence !== false;
-    // Hidden untracked files could not be committed; `all` stays as configured.
-    const untrackedFilesHidden = untrackedFilesHiddenByConfig(
-      yield* readConfigValue(cwd, "status.showUntrackedFiles").pipe(
-        Effect.orElseSucceed(() => null),
-      ),
-    );
-    const statusArgs = [
-      ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-      "status",
-      "--porcelain=2",
-      "--branch",
-      "-z",
-      ...(untrackedFilesHidden ? ["--untracked-files=normal"] : []),
-      ...(includeDivergence ? [] : ["--no-ahead-behind"]),
-    ];
     const readPaths = (...args: string[]) =>
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.indexPath",
@@ -4612,17 +4630,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Pin the parallel diff to the commit we may compare against the merge base.
     const pinHead = options?.includeBranchChanges === true;
     const includeNumstat = pinHead || options?.includeNumstat !== false;
-    const paths = yield* readPaths(
-      "--path-format=absolute",
-      "--git-path",
-      "index",
-      "--git-common-dir",
-      "--show-toplevel",
-      ...(pinHead ? ["--verify", "--quiet", "HEAD"] : []),
+    const [showUntrackedFiles, paths] = yield* Effect.all(
+      [
+        readConfigValue(cwd, "status.showUntrackedFiles").pipe(Effect.orElseSucceed(() => null)),
+        readPaths(
+          "--path-format=absolute",
+          "--git-path",
+          "index",
+          "--git-common-dir",
+          "--show-toplevel",
+          ...(pinHead ? ["--verify", "--quiet", "HEAD"] : []),
+        ),
+      ],
+      { concurrency: "unbounded" },
     );
     if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
       return NON_REPOSITORY_STATUS_DETAILS;
     }
+    // Hidden untracked files could not be committed; `all` stays as configured.
+    const untrackedFilesHidden = untrackedFilesHiddenByConfig(showUntrackedFiles);
+    const statusArgs = [
+      ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+      "status",
+      "--porcelain=2",
+      "--branch",
+      "-z",
+      ...(untrackedFilesHidden ? ["--untracked-files=normal"] : []),
+      ...(includeDivergence ? [] : ["--no-ahead-behind"]),
+    ];
     const fields = paths.stdout.replace(/\n$/, "").split("\n");
     const pinnedHead =
       pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
@@ -4756,25 +4791,37 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     // Each reader re-hashes every stat-stale file itself, so the refresh saves the hashes first.
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
+    const resolvedIndexPath = indexPath ? path.resolve(cwd, indexPath) : undefined;
     const [[statusResult, numstatResult], [hasPrimaryRemote, defaultBranch]] =
       yield* withPrivateLfs((env) =>
         Effect.all(
           [
-            (indexPath
-              ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env)
-              : Effect.void
+            (resolvedIndexPath
+              ? saveIndexRefresh(cwd, resolvedIndexPath, env)
+              : Effect.succeed(false)
             ).pipe(
-              Effect.andThen(
-                Effect.all(
-                  [
-                    readStatus(env),
-                    (includeNumstat
-                      ? readWorkingTree(pinnedHead ?? "HEAD", env)
-                      : Effect.succeed([])
-                    ).pipe(Effect.result),
-                  ],
-                  { concurrency: "unbounded" },
-                ),
+              Effect.flatMap((skippedRefresh) =>
+                Effect.gen(function* () {
+                  const startedAt = skippedRefresh ? yield* Clock.currentTimeMillis : 0;
+                  const result = yield* Effect.all(
+                    [
+                      readStatus(env),
+                      (includeNumstat
+                        ? readWorkingTree(pinnedHead ?? "HEAD", env)
+                        : Effect.succeed([])
+                      ).pipe(Effect.result),
+                    ],
+                    { concurrency: "unbounded" },
+                  );
+                  if (
+                    skippedRefresh &&
+                    resolvedIndexPath !== undefined &&
+                    (yield* Clock.currentTimeMillis) - startedAt >= INDEX_REFRESH_SLOW_READ_MS
+                  ) {
+                    refreshedIndexKeys.delete(resolvedIndexPath);
+                  }
+                  return result;
+                }),
               ),
             ),
             (statusCacheKey
