@@ -118,6 +118,11 @@ export const PullRequestCheck = Schema.Struct({
   url: Schema.NullOr(Schema.String),
   required: Schema.optional(Schema.Boolean),
   /**
+   * Finished without meeting the host's requirement for it, such as a Forgejo required check that
+   * ended in `warning`. Nothing is running, so no watch waits on it, yet the host refuses a merge.
+   */
+  unmet: Schema.optional(Schema.Boolean),
+  /**
    * Not a check: it stands for ones the host could not list, such as workflow runs awaiting
    * approval when that read fails, so nothing waits on it or counts it as passing.
    */

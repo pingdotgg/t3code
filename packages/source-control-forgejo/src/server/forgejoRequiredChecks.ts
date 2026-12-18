@@ -175,8 +175,12 @@ export function markRequiredForgejoChecks(
     typeof matches === "function" ? [{ pattern, matches }] : [],
   );
   if (globs.length === 0) return checks;
+  // Forgejo merges only when every required check succeeded, so one that ended in `warning` (a
+  // merge queue waiting for a merge request) still blocks a direct merge.
   const marked = checks.map((check) =>
-    globs.some(({ matches }) => matches(check.name)) ? { ...check, required: true } : check,
+    globs.some(({ matches }) => matches(check.name))
+      ? { ...check, required: true, ...(check.status === "neutral" ? { unmet: true } : {}) }
+      : check,
   );
   // Forgejo keeps an unmatched required pattern pending, including wildcards.
   const missing = globs.flatMap(({ pattern, matches }) =>

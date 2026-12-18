@@ -142,19 +142,26 @@ describe("pull request primary control", () => {
 
   // regression: #59261 Forgejo merge queue check reporting `warning` offered direct merge
   it("keeps auto-merge while a required check has finished without passing", () => {
-    const checks: ReadonlyArray<PullRequestCheck> = [
-      { name: "ci/test", status: "success", description: null, url: null, required: true },
-      {
-        name: "gitea-mq",
-        status: "neutral",
-        description: "Waiting to be queued for merge",
-        url: null,
-        required: true,
-      },
-    ];
+    const ci: PullRequestCheck = {
+      name: "ci/test",
+      status: "success",
+      description: null,
+      url: null,
+      required: true,
+    };
+    const queue: PullRequestCheck = {
+      name: "gitea-mq",
+      status: "neutral",
+      description: "Waiting to be queued for merge",
+      url: null,
+      required: true,
+    };
+    const checks: ReadonlyArray<PullRequestCheck> = [ci, { ...queue, unmet: true }];
     expect(
       resolvePullRequestPrimaryControl({ ...open, checksState: pullRequestChecksState(checks) }),
     ).toBe("enable-auto-merge");
+    // GitHub accepts a required check that concluded neutral.
+    expect(pullRequestChecksState([ci, queue])).toBe("passing");
   });
 });
 
@@ -963,6 +970,21 @@ describe("the compact row's single action slot", () => {
         openDetail({ checks: [check("failure"), check("pending")] }),
       ),
     ).toBe("fix");
+  });
+
+  it("offers no merge while a required check has finished without passing", () => {
+    expect(
+      resolveThreadPanelPullRequestAction(
+        openDetail({
+          checks: [check("success"), { ...check("neutral"), required: true, unmet: true }],
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      resolveThreadPanelPullRequestAction(
+        openDetail({ checks: [check("success"), check("neutral")] }),
+      ),
+    ).toBe("merge");
   });
 });
 

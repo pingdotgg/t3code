@@ -222,6 +222,7 @@ export function PullRequestChecksPopover({
         checksState === "pending" &&
         !stale &&
         checks !== undefined &&
+        checks.some((check) => check.status === "pending") &&
         !checks.some((check) => check.status === "action-required") ? (
           <PullRequestCheckStatusIcon status="pending" />
         ) : (

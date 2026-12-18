@@ -184,6 +184,26 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
+  // regression: #59261 the queue check only succeeds after a merge is requested
+  it("reports required CI passing once while a required merge queue check stays unmet", () => {
+    const queue = { ...check("gitea-mq", "neutral"), required: true, unmet: true };
+    const ci = (status: PullRequestCheck["status"]) => ({
+      ...check("ci/test", status),
+      required: true,
+    });
+    const running = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all" }),
+      detail({ checks: [ci("pending"), queue] }),
+      noRemarks,
+    );
+    assert.deepEqual(running.changes, []);
+    const green = detail({ checks: [ci("success"), queue] });
+    const passed = evaluatePullRequestWatch(running.next, green, noRemarks);
+    assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 2, required: true }]);
+    assert.isFalse(passed.next.checksPending);
+    assert.deepEqual(evaluatePullRequestWatch(passed.next, green, noRemarks).changes, []);
+  });
+
   it.each([false])("reports CI that passes during registration once (required: %s)", (required) => {
     const green = detail({ checks: [{ ...check("test", "success"), required }] });
     for (const awaitingBaseline of ["all", "checks"] as const) {

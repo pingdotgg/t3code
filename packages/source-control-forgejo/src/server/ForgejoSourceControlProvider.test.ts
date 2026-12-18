@@ -196,6 +196,40 @@ it.effect.each([
     ),
 );
 
+// regression: #59261 a merge queue check in `warning` read as passed and offered a direct merge
+it.effect("marks a required check that ended in warning unmet without holding it pending", () =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const { checks } = yield* provider.getChangeRequest(requiredChecksInput);
+    assert.deepStrictEqual(
+      checks.map((check) => [check.name, check.status, check.required, check.unmet]),
+      [
+        ["ci/required-build", "success", true, undefined],
+        ["ci/optional-lint", "neutral", undefined, undefined],
+        ["gitea-mq", "neutral", true, true],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      requiredChecksLayer(
+        Effect.succeed({
+          name: "release/1.x",
+          protected: true,
+          enable_status_check: true,
+          status_check_contexts: ["ci/required-*", "gitea-mq"],
+        }),
+        ["ci/required-build", "ci/optional-lint", "gitea-mq"].map((context) => ({
+          context,
+          status: context === "ci/required-build" ? "success" : "warning",
+          description: null,
+          target_url: null,
+          updated_at: "2026-10-12T00:00:00Z",
+        })),
+      ),
+    ),
+  ),
+);
+
 it.effect.each([
   ["wildcard alternative", "ci/{required-*,gate}"],
   ["deeply nested braces", `${"{".repeat(1499)}xx${"}".repeat(1499)}`],

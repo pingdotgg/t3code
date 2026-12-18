@@ -337,6 +337,11 @@ export function classifyPullRequestChecks(
   return "passing";
 }
 
+// Nothing is running, yet the host refuses a direct merge until a merge is requested another way.
+export function hasUnmetRequiredCheck(checks: ReadonlyArray<PullRequestCheck>): boolean {
+  return checks.some((check) => check.unmet === true);
+}
+
 export function describePullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
   resolve: MessageResolver = mSource,
@@ -391,7 +396,7 @@ export function resolveThreadPanelPullRequestAction(
   }
   const checks = classifyPullRequestChecks(detail.checks);
   if (checks === "failing") return "fix";
-  if (checks === "pending") return null;
+  if (checks === "pending" || hasUnmetRequiredCheck(detail.checks)) return null;
   return canPerformPullRequestAction(detail, "merge") &&
     allowedPullRequestMergeMethods(detail).length > 0
     ? "merge"
