@@ -41,6 +41,7 @@ export function usePreviewPanelInlineSize(
     const row = container ?? (enabled ? host.parentElement : null) ?? null;
     // The panel's own window: a thread pop-out has its own width.
     const view = host.ownerDocument.defaultView ?? window;
+    const observeWithResizeObserver = row !== null && typeof ResizeObserver !== "undefined";
     let lastRowWidth: number | undefined;
     const updateMaxWidth = (rowWidth?: number) => {
       setMaxWidth(getPreviewPanelMaxWidth(view.innerWidth, rowWidth));
@@ -50,12 +51,12 @@ export function usePreviewPanelInlineSize(
       if (frame !== 0) return;
       frame = view.requestAnimationFrame(() => {
         frame = 0;
-        updateMaxWidth(lastRowWidth);
+        updateMaxWidth(observeWithResizeObserver ? lastRowWidth : row?.clientWidth);
       });
     };
     view.addEventListener("resize", onResize);
     let stopObserving: (() => void) | undefined;
-    if (row && typeof ResizeObserver !== "undefined") {
+    if (observeWithResizeObserver) {
       // observeResize flushes the initial ResizeObserver box before paint,
       // avoiding a synchronous clientWidth forced layout in the ref callback.
       stopObserving = observeResize(row, (entries) => {
