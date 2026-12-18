@@ -224,6 +224,7 @@ const makeHarness = Effect.fnUntraced(function* (options: HarnessOptions = {}) {
       runtimeModeLimits: () => Effect.succeed([]),
       invalidateModelCaches: () => Effect.void,
       preloadAdapter: () => Effect.void,
+      rescanWorkspace: () => Effect.void,
       refreshModelCatalog: Effect.void,
       refreshUsageLimits: () => Effect.void,
       getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
