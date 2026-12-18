@@ -3072,6 +3072,90 @@ it.each([false, true])(
   },
 );
 
+it("keeps the launching turn's long answer visible after a delegated task wakes it", () => {
+  const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+  const work = (id: string, run: string, second: number, wake = false): TimelineEntry => ({
+    kind: "work",
+    id,
+    createdAt: time(second),
+    entry: {
+      id,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      label: id,
+      tone: "info",
+      ...(wake
+        ? {
+            itemType: "notification" as const,
+            projectedItem: {
+              item: {
+                type: "notification",
+                source: { kind: "delegated_task", taskIds: ["review"] },
+                outcome: "completed",
+              },
+            } as never,
+          }
+        : {}),
+    },
+  });
+  const answer = (id: string, run: string, second: number, text = id): TimelineEntry => ({
+    kind: "message",
+    id,
+    createdAt: time(second),
+    message: {
+      id: MessageId.make(id),
+      role: "assistant",
+      text,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      updatedAt: time(second),
+      streaming: false,
+    },
+  });
+  const longAnswer = [
+    "## Findings",
+    "The orchestration is on track. The parser change is merged and the migration ran cleanly.",
+    "## Risks",
+    "The retry loop still has no upper bound, so a stuck provider can spin for a long time.",
+    "## Next steps",
+    "The delegated review is running in the background and will report back when it finishes.",
+    "## Open questions",
+    "Whether the retry cap belongs in the provider adapter or in the shared runtime is still open.",
+  ].join("\n\n");
+  const rows = deriveMessagesTimelineRows({
+    timelineEntries: [
+      work("read", "launch", 1),
+      {
+        kind: "event",
+        id: "child-review",
+        createdAt: time(2),
+        projectedItem: {
+          item: { type: "subagent", runId: "launch", subagentId: "review", status: "completed" },
+        } as never,
+      },
+      answer("long-answer", "launch", 5, longAnswer),
+      work("wake", "wake", 20, true),
+      work("check-a", "wake", 21),
+      work("check-b", "wake", 22),
+      answer("status", "wake", 25, "The review passed; nothing else to do."),
+    ],
+    latestRun: {
+      runId: RunId.make("wake"),
+      status: "completed",
+      startedAt: time(20),
+      completedAt: time(25),
+    },
+    isWorking: false,
+    activeTurnStartedAt: null,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+  const ids = rows.map((row) => row.id);
+  expect(ids).toContain("status");
+  expect(ids).toContain("long-answer");
+  expect(ids.indexOf("long-answer")).toBeLessThan(ids.indexOf("status"));
+});
+
 it("leaves the idle gap before a delegated task wakes the thread out of the worked time", () => {
   const at = (hour: number, second: number) =>
     new Date(Date.UTC(2026, 0, 1, hour, 0, second)).toISOString();

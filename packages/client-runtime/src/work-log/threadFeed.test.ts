@@ -450,6 +450,73 @@ it("folds settled subagent wakes into the response that launched them", () => {
   expect(rows.some((row) => row.id.includes("final"))).toBe(true);
 });
 
+it("keeps the launching run's long answer visible after a delegated task wakes it", () => {
+  const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
+  const inRun = (run: string, item: OrchestrationV2TurnItem) => ({
+    ...item,
+    runId: RunId.make(run),
+  });
+  const reply = (id: string, run: string, second: number, ordinal: number, text = id) =>
+    inRun(run, {
+      ...assistantMessage(at(second)),
+      ...base(id, at(second), ordinal),
+      messageId: MessageId.make(id),
+      text,
+    });
+  const check = (id: string, second: number, ordinal: number) =>
+    inRun("wake", { ...command(at(second)), ...base(id, at(second), ordinal) });
+  const longAnswer = [
+    "## Findings",
+    "The orchestration is on track. The parser change is merged and the migration ran cleanly.",
+    "## Risks",
+    "The retry loop still has no upper bound, so a stuck provider can spin for a long time.",
+    "## Next steps",
+    "The delegated review is running in the background and will report back when it finishes.",
+    "## Open questions",
+    "Whether the retry cap belongs in the provider adapter or in the shared runtime is still open.",
+  ].join("\n\n");
+  const feed = buildThreadFeed(
+    [
+      userMessage(at(1)),
+      command(at(2)),
+      {
+        ...base("child-review", at(2), 2),
+        type: "subagent",
+        subagentId: NodeId.make("review"),
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        childThreadId: ThreadId.make("thread-review"),
+        prompt: "review",
+        result: null,
+      } satisfies OrchestrationV2TurnItem,
+      reply("long-answer", "run-1", 3, 3, longAnswer),
+      inRun("wake", {
+        ...base("wake", at(10), 4),
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [NodeId.make("review")] },
+        outcome: "completed",
+        summary: "Subagent finished",
+      }),
+      check("check-a", 11, 5),
+      check("check-b", 12, 6),
+      reply("status", "wake", 13, 7, "The review passed; nothing else to do."),
+    ].map((item, index) => projected(item, index)),
+  );
+  const ids = deriveThreadFeedPresentation(
+    feed,
+    {
+      runId: RunId.make("wake"),
+      status: "completed",
+      startedAt: at(10),
+      completedAt: at(13),
+    },
+    new Set(),
+  ).map((entry) => entry.id);
+  expect(ids.some((id) => id.includes("status"))).toBe(true);
+  expect(ids.some((id) => id.includes("long-answer"))).toBe(true);
+});
+
 it.each(["/compact", "Continue"])(
   "keeps a completed compaction divider visible while other settled work folds for %s",
   (promptText) => {
