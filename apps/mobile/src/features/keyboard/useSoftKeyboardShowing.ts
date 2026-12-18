@@ -3,20 +3,23 @@ import { KeyboardController, KeyboardEvents } from "react-native-keyboard-contro
 
 // `useKeyboardState` only flips on willShow and didHide. This follows the will-events, so a
 // layout that makes room for the keyboard gives it back as soon as the keyboard starts hiding.
+// Android repairs a keyboard that changed without animating (closed under an overlay or a
+// recreated activity) with did-events alone, so those set the state too.
 let keyboardShowing = KeyboardController.isVisible();
 function subscribeKeyboardShowing(onChange: () => void) {
   keyboardShowing = KeyboardController.isVisible();
-  const willShow = KeyboardEvents.addListener("keyboardWillShow", () => {
-    keyboardShowing = true;
+  const set = (showing: boolean) => () => {
+    keyboardShowing = showing;
     onChange();
-  });
-  const willHide = KeyboardEvents.addListener("keyboardWillHide", () => {
-    keyboardShowing = false;
-    onChange();
-  });
+  };
+  const subscriptions = [
+    KeyboardEvents.addListener("keyboardWillShow", set(true)),
+    KeyboardEvents.addListener("keyboardDidShow", set(true)),
+    KeyboardEvents.addListener("keyboardWillHide", set(false)),
+    KeyboardEvents.addListener("keyboardDidHide", set(false)),
+  ];
   return () => {
-    willShow.remove();
-    willHide.remove();
+    for (const subscription of subscriptions) subscription.remove();
   };
 }
 const getKeyboardShowing = () => keyboardShowing;
