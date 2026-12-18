@@ -5,6 +5,18 @@ import { getFormattingLocale, getI18nSnapshot, persistGTLocale, subscribeI18n } 
 
 const reloadToSetting = (state: { readonly locale: string }) => persistGTLocale(state.locale);
 
+const countFormatters = new Map<string, Intl.NumberFormat>();
+
+export function formatCount(value: number, locale?: string): string {
+  const key = locale ?? "";
+  let formatter = countFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale);
+    countFormatters.set(key, formatter);
+  }
+  return formatter.format(value);
+}
+
 export function useFormattingLocale(): string | undefined {
   return useSyncExternalStore(subscribeI18n, getFormattingLocale);
 }

@@ -42,6 +42,7 @@ import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "r
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
+import { formatCount, useFormattingLocale } from "~/i18n/I18nProvider";
 import { m } from "~/i18n/messages";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
@@ -442,6 +443,7 @@ export function IssueDetailPanel({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
   const detailQuery = useEnvironmentQuery(detailAtom);
   const registry = useContext(RegistryContext);
@@ -952,7 +954,7 @@ export function IssueDetailPanel({
           key={`activity:${detail.url}`}
           title={
             detail.commentCount > 0
-              ? gt("Activity ({count})", { count: detail.commentCount })
+              ? gt("Activity ({count})", { count: formatCount(detail.commentCount, locale) })
               : gt("Activity")
           }
         >
