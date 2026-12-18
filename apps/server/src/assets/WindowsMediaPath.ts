@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Node-API add-ons need a runtime require.
+// oxlint-disable effecttsgo/node-builtin-import -- Node-API add-ons need a runtime require.
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeSea from "node:sea";

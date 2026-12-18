@@ -64,6 +64,7 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- CI has no FSLogix mount; the test models its filesystem metadata at the OS boundary.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
   return {
@@ -74,6 +75,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the Windows Node-API adapter cannot load on non-Windows test runners.
 vi.mock("./WindowsMediaPath.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof WindowsMediaPath>();
   return {
