@@ -13,14 +13,13 @@ import { describe, expect, it } from "vite-plus/test";
 import { searchThreadList } from "./threadList.ts";
 
 import {
-  claimThreadOpen,
   createThreadSearchResultsAtomFamily,
+  makeThreadOpenLedger,
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
   makeThreadSearchKey,
   nextShownOrder,
   threadSearchMatchKey,
-  threadSearchSubject,
   threadTitleMatchesQuery,
 } from "./threadSearch.ts";
 
@@ -322,13 +321,14 @@ it("keeps recent local opens while older search results fall back to server orde
     latestUserAuthoredMessageAt: null,
     opens: null,
   };
-  claimThreadOpen(envA, thread.id, 1);
-  claimThreadOpen(envA, "second", 2);
-  for (let i = 3; i <= 1_024; i++) claimThreadOpen(envA, String(i), i);
-  claimThreadOpen(envA, thread.id, 1_025);
-  claimThreadOpen(envA, "latest", 1_026);
-  expect(threadSearchSubject(thread, null).opens?.openedAt).toBe(1_025);
-  expect(threadSearchSubject({ ...thread, id: ThreadId.make("second") }, null).opens).toBeNull();
+  const ledger = makeThreadOpenLedger();
+  ledger.claim(envA, thread.id, 1);
+  ledger.claim(envA, "second", 2);
+  for (let i = 3; i <= 1_024; i++) ledger.claim(envA, String(i), i);
+  ledger.claim(envA, thread.id, 1_025);
+  ledger.claim(envA, "latest", 1_026);
+  expect(ledger.subject(thread, null).opens?.openedAt).toBe(1_025);
+  expect(ledger.subject({ ...thread, id: ThreadId.make("second") }, null).opens).toBeNull();
 });
 
 it("marks untouched automated threads and settled/pinned flags in subjects", () => {
@@ -346,17 +346,18 @@ it("marks untouched automated threads and settled/pinned flags in subjects", () 
     settledOverride: "settled" as const,
     pinnedAt: "2026-10-02T00:00:00.000Z",
   };
-  const subject = threadSearchSubject(base, "App", "Laptop");
+  const subject = makeThreadOpenLedger().subject(base, "App", "Laptop");
   expect(subject.untouchedAutomated).toBe(true);
   expect(subject.settled).toBe(true);
   expect(subject.pinned).toBe(true);
 
   // An empty brand-new thread or a human-authored thread is not marked untouched automated.
   expect(
-    threadSearchSubject({ ...base, latestUserMessageAt: null }, "App", "Laptop").untouchedAutomated,
+    makeThreadOpenLedger().subject({ ...base, latestUserMessageAt: null }, "App", "Laptop")
+      .untouchedAutomated,
   ).toBeUndefined();
   expect(
-    threadSearchSubject(
+    makeThreadOpenLedger().subject(
       { ...base, latestUserAuthoredMessageAt: "2026-10-01T00:05:00.000Z" },
       "App",
       "Laptop",

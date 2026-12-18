@@ -12,7 +12,6 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   getProviderAttachmentLimitError,
   type GuestSharePermission,
-  isProviderSendTurnSupportedImageMimeType,
   type GuestMessageId,
   type GuestShareView,
   type OrchestrationV2ProjectedTurnItem,
@@ -21,6 +20,7 @@ import {
   type OrchestrationV2TurnItem,
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
+import { imageMimeType } from "@t3tools/shared/image";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -249,7 +249,7 @@ export function guestFilesProblem(
   }
   for (const file of files) {
     const image = file.type.toLowerCase().startsWith("image/");
-    if (file.size === 0 || (image && !isProviderSendTurnSupportedImageMimeType(file.type))) {
+    if (file.size === 0 || (image && imageMimeType({ name: "", mimeType: file.type }) === null)) {
       return resolve(msg("This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP."));
     }
     if (image && file.size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
@@ -263,7 +263,7 @@ export function guestFilesProblem(
     permission === "full" &&
     getProviderAttachmentLimitError(
       files.map((file) => ({
-        type: isProviderSendTurnSupportedImageMimeType(file.type) ? "image" : "file",
+        type: imageMimeType({ name: "", mimeType: file.type }) === null ? "file" : "image",
         mimeType: file.type,
         sizeBytes: file.size,
       })),

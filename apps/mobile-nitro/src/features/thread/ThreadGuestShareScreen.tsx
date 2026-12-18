@@ -8,6 +8,7 @@ import {
   guestPermissionDescriptions,
   guestShareNotice,
 } from "@t3tools/client-runtime/state/guest-share";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -259,7 +260,9 @@ export function ThreadGuestShareScreen() {
                 {!threadLoaded
                   ? threadDeleted
                     ? m(msg("This thread was deleted."))
-                    : (threadLoadError ?? m(msg("Checking for an active link…")))
+                    : threadLoadError !== null
+                      ? threadErrorText(threadLoadError, m)
+                      : m(msg("Checking for an active link…"))
                   : activeShare !== null
                     ? activeShare.guestName !== null
                       ? m(

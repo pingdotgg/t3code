@@ -3,8 +3,10 @@ import {
   GitCommandError,
   GitManagerError,
   NonNegativeInt,
+  PositiveInt,
   type ProviderApprovalPushHooks,
   type PullRequestActivity,
+  type PullRequestDetail,
   PullRequestListCursors,
   type PullRequestRef,
   type PullRequestReviewCommentDraft,
@@ -61,6 +63,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { threadNotFound } from "../../threadAccess.ts";
 import {
   type ListThreadPullRequestsResult,
+  PullRequestArtifactSelector,
   PullRequestBranchHasNoneError,
   PullRequestCursorInvalidError,
   PullRequestForgeError,
@@ -87,6 +90,11 @@ import {
 
 const ReadCursor = Schema.Union([
   Schema.Struct({ diff: TrimmedNonEmptyString }),
+  Schema.Struct({
+    artifacts: PositiveInt,
+    artifact: Schema.optional(PullRequestArtifactSelector),
+    headSha: Schema.optional(TrimmedNonEmptyString),
+  }),
   // Null marks a list the read did not ask for.
   Schema.Struct({
     threads: Schema.NullOr(NonNegativeInt),
@@ -831,12 +839,60 @@ const make = Effect.gen(function* () {
     return { comments, moreComments: cursor !== undefined };
   });
 
+  const readArtifacts = Effect.fn("PullRequestsToolkit.readArtifacts")(function* (
+    ref: PullRequestRef,
+    detail: PullRequestDetail,
+    page: number,
+    artifact: typeof PullRequestArtifactSelector.Type | undefined,
+  ) {
+    if (
+      !detail.capabilities.artifacts ||
+      !sourceControlDefinitions.get(detail.provider).changeRequestArtifactsUrl?.(detail.url)
+    )
+      return;
+    const reports = yield* pullRequests
+      .artifacts({ ...ref, headSha: detail.headSha, page })
+      .pipe(
+        Effect.catch((error) =>
+          error.reason === "not-found" ||
+          error.reason === "provider-unsupported" ||
+          forgeFailureReason(error).reason === "forbidden"
+            ? Effect.undefined
+            : Effect.fail(forgeFailure(error)),
+        ),
+      );
+    if (!reports) return;
+    let rows = reports.items;
+    if (artifact !== undefined) {
+      const match = rows.find((item) => item.number === artifact || item.name === artifact);
+      rows = match ? [match] : [];
+    }
+    const items = rows.map(({ number, name, type, commitSha, updatedAt, body, truncated }) => ({
+      number,
+      name,
+      type,
+      commitSha,
+      updatedAt,
+      ...(artifact === undefined
+        ? {}
+        : { body, ...(truncated ? { truncated: true as const } : {}) }),
+    }));
+    return {
+      items,
+      nextCursor:
+        reports.hasNextPage && (artifact === undefined || items.length === 0)
+          ? readCursors.encode({ artifacts: page + 1, artifact, headSha: detail.headSha })
+          : null,
+    };
+  });
+
   const readSections = Effect.fn("PullRequestsToolkit.readSections")(function* (
     ref: PullRequestRef,
     cwd: string,
     sections: ReadonlyArray<PullRequestReadSection>,
     includeResolved: boolean,
     cursor: ReadCursor | undefined,
+    artifact: typeof PullRequestArtifactSelector.Type | undefined,
   ) {
     const wants = (section: PullRequestReadSection) => sections.includes(section);
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
@@ -847,6 +903,19 @@ const make = Effect.gen(function* () {
         diff: wants("diff") ? { cursor: diffCursor } : undefined,
       })
       .pipe(Effect.mapError(forgeFailure));
+    const continuation = cursor !== undefined && "artifacts" in cursor ? cursor : undefined;
+    if (continuation && continuation.headSha !== detail.headSha) {
+      return yield* new PullRequestCursorInvalidError({});
+    }
+    const artifacts =
+      wants("artifacts") || artifact !== undefined
+        ? yield* readArtifacts(
+            ref,
+            detail,
+            continuation?.artifacts ?? 1,
+            continuation?.artifact ?? artifact,
+          )
+        : undefined;
     const wantsThreads = wants("threads");
     const wantsComments = wants("comments");
     const page =
@@ -883,6 +952,7 @@ const make = Effect.gen(function* () {
       ...(activity.reviewThreadsTruncated === true ? { unresolvedThreadsTruncated: true } : {}),
       ...(wants("body") ? { body: detail.body } : {}),
       ...(wants("checks") ? { checkRuns: detail.checks } : {}),
+      ...(artifacts === undefined ? {} : { artifacts }),
       ...(Option.isSome(page)
         ? {
             conversation: {
@@ -1238,10 +1308,12 @@ const make = Effect.gen(function* () {
             ? (input.include ?? [])
             : "diff" in cursor
               ? ["diff"]
-              : [
-                  ...(cursor.threads === null ? [] : (["threads"] as const)),
-                  ...(cursor.comments === null ? [] : (["comments"] as const)),
-                ];
+              : "artifacts" in cursor
+                ? ["artifacts"]
+                : [
+                    ...(cursor.threads === null ? [] : (["threads"] as const)),
+                    ...(cursor.comments === null ? [] : (["comments"] as const)),
+                  ];
         const includeResolved =
           cursor !== undefined && "includeResolved" in cursor
             ? cursor.includeResolved
@@ -1254,6 +1326,7 @@ const make = Effect.gen(function* () {
             sections,
             includeResolved,
             cursor,
+            cursor === undefined ? input.artifact : undefined,
           )),
         };
       }),

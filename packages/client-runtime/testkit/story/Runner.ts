@@ -53,6 +53,7 @@ import { EnvironmentQueryStore } from "../../src/state/queryPersistence.ts";
 import * as ShellSnapshotLoader from "../../src/state/shellSnapshotHttp.ts";
 import * as ThreadHistoryController from "../../src/state/threadHistoryController.ts";
 import * as ThreadSnapshotLoader from "../../src/state/threadSnapshotHttp.ts";
+import * as ClientState from "../../src/state/clientState.ts";
 import {
   FakeWebSocket,
   makeFakeHost,
@@ -115,7 +116,11 @@ export type StoryRuntimeServices =
   | ThreadHistoryController.ThreadHistoryController
   | PullRequestDiffLoader.PullRequestDiffLoader
   | PullRequestRoutingPermissions
-  | SecureRandom.SecureRandom;
+  | SecureRandom.SecureRandom
+  | ClientStateServices;
+
+// The sync engines each app builds over its connections.
+type ClientStateServices = Layer.Success<ReturnType<typeof ClientState.layer>>;
 
 export interface ClientStoryState {
   readonly hosts: Map<EnvironmentId, FakeHost>;
@@ -323,15 +328,19 @@ const runStory = Effect.fn("ClientStory.run")(function* (
       layerDeterministicRandom,
       ...(options.extraLayer === undefined ? [] : [options.extraLayer]),
     );
-    const fullLayer = Layer.mergeAll(
-      ShellSnapshotLoader.layer,
-      BoundedThreadSnapshotHttp.layer,
-      ThreadHistoryController.layer,
-      PullRequestDiffLoader.layer,
-      SecureRandom.layerWebCrypto,
-    ).pipe(
+    const fullLayer = ClientState.layer().pipe(
       Layer.provideMerge(
-        ConnectionLayer.layerWithOptions(connectionOptions).pipe(Layer.provideMerge(baseDeps)),
+        Layer.mergeAll(
+          ShellSnapshotLoader.layer,
+          BoundedThreadSnapshotHttp.layer,
+          ThreadHistoryController.layer,
+          PullRequestDiffLoader.layer,
+          SecureRandom.layerWebCrypto,
+        ).pipe(
+          Layer.provideMerge(
+            ConnectionLayer.layerWithOptions(connectionOptions).pipe(Layer.provideMerge(baseDeps)),
+          ),
+        ),
       ),
     );
     const ctx = yield* Layer.buildWithScope(fullLayer, nextScope).pipe(
@@ -645,7 +654,7 @@ export const createHostStore = <T>(label: string, create: () => Effect.Effect<T>
 
 export const makeAtomRuntime = <R = never>(
   state: ClientStoryState,
-  extraLayer?: Layer.Layer<R>,
+  extraLayer?: Layer.Layer<R, never, StoryRuntimeServices>,
 ): Effect.Effect<Atom.AtomRuntime<StoryRuntimeServices | R, never>> =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock;
@@ -656,7 +665,7 @@ export const makeAtomRuntime = <R = never>(
       Layer.succeed(Scheduler.Scheduler, scheduler),
     );
     return Atom.runtime(
-      extraLayer === undefined ? base : Layer.mergeAll(base, extraLayer),
+      extraLayer === undefined ? base : extraLayer.pipe(Layer.provideMerge(base)),
     ) as Atom.AtomRuntime<StoryRuntimeServices | R, never>;
   });
 

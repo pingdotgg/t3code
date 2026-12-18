@@ -21,6 +21,7 @@ import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
 import { resolveSidebarRowAccessibility, setFileDragActive } from "../Sidebar.logic";
+import { usePendingKeyOwners } from "../chat/pendingKeys";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import {
@@ -126,7 +127,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;
   session: DraftSessionState;
   composer: ComposerThreadDraftState | null;
-  terminalLabel: string | null;
+  fallbackLabel: string | null;
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
@@ -173,8 +174,8 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     promptPreview.length > 0
       ? promptPreview
       : session.pendingEnvironmentSend?.preview.trim() ||
-        (attachmentCount === 0 && props.terminalLabel !== null
-          ? props.terminalLabel
+        (attachmentCount === 0 && props.fallbackLabel !== null
+          ? props.fallbackLabel
           : gt`${plural(
               { count: attachmentCount },
               {
@@ -330,6 +331,7 @@ export function useSidebarDrafts(
   // thread is added or removed, so thread activity never re-renders the block.
   const threadRefs = SidebarCloud.useThreadRefs();
   const knownThreadKeys = new Set(threadRefs.map(scopedThreadKey));
+  const pendingOwners = usePendingKeyOwners();
   const draftIds = useComposerDraftStore(
     useShallow((store) => {
       const listed: [string, DraftSessionState][] = [];
@@ -346,9 +348,10 @@ export function useSidebarDrafts(
         ) {
           continue;
         }
-        // Composer edits stay frozen while open; terminals come and go live.
+        // Composer edits stay frozen while open; terminals and pending keys come and go live.
         // A started first send has a row even before the draft was ever left.
         const isListed =
+          pendingOwners.has(draftKey) ||
           draftTerminalLabel(session, terminalLabels) !== null ||
           (draftKey === routeDraftId
             ? routeDraftComposer !== null || session.pendingEnvironmentSend != null
@@ -380,6 +383,8 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   ) => void;
   onFileDropDraft: (draftId: DraftId, files: File[]) => void;
 }) {
+  const pendingOwners = usePendingKeyOwners();
+  const gt = useGT();
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   const draftsByThreadKey = useComposerDraftStore(
     useShallow((store) =>
@@ -416,7 +421,10 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             draftId={draftId}
             session={session}
             composer={composer}
-            terminalLabel={draftTerminalLabel(session, props.terminalLabels)}
+            fallbackLabel={
+              draftTerminalLabel(session, props.terminalLabels) ??
+              (pendingOwners.has(draftId) ? gt`API key` : null)
+            }
             project={props.projectByKey.get(projectKey) ?? null}
             projectIconFallbacks={
               props.projectIconFallbacksByKey?.get(projectKey) ?? EMPTY_PROJECTS

@@ -182,6 +182,20 @@ const expectedUpstreamAbove51: ReadonlyArray<readonly [number, string]> = [
   [145, "SubagentResultTransferIndex"],
   [146, "EffectOutboxPruneIndex"],
   [147, "WorkflowStepThreadIndex"],
+  [148, "HomeWidgets"],
+  [149, "HomeWidgetInlineWorkOutput"],
+  [150, "ActiveThreadGroupIndex"],
+  [151, "WebhookTaskDueIndex"],
+  [152, "GuestShareLookupIndex"],
+  [153, "RunUpdatedEventIndex"],
+  [154, "WorkflowRunsByWorkflowIndex"],
+  [155, "WorkflowExpiryIndexes"],
+  [156, "WorkflowRunningStepIndex"],
+  [157, "FreshContextRunIndex"],
+  [158, "WorkflowRunsParentWaitIndex"],
+  [159, "LiveRunForkIndex"],
+  [160, "ProjectSettledThreadsIndex"],
+  [161, "TimelineHistoryReadIndexes"],
 ];
 /** Upstream migrations newer than any fork-era ledger, which a moved ledger still runs. */
 const upstreamAfterForkEra = expectedUpstreamAbove51.filter(([id]) => id > 56);

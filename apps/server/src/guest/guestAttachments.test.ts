@@ -66,3 +66,18 @@ it("allows owner-sized uploads only for full guests and still checks image signa
     expect(classifyGuestUploads([upload], "full").ok).toBe(false);
   }
 });
+
+describe("classifyGuestUploads", () => {
+  it.each(["image/jpeg", "image/jpg"])(
+    "records a JPEG labelled %s as image/jpeg",
+    (contentType) => {
+      const header = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+      expect(
+        classifyGuestUploads([{ name: "photo.jpg", contentType, sizeBytes: 4, header }]),
+      ).toEqual({
+        ok: true,
+        attachments: [{ type: "image", name: "photo.jpg", mimeType: "image/jpeg", sizeBytes: 4 }],
+      });
+    },
+  );
+});

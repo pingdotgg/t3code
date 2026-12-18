@@ -190,7 +190,9 @@ export const layer = Layer.effect(
         if (Option.isNone(project)) return yield* failed(task, "The task's project is gone.");
         // Resolved here rather than read off the project, whose identity stays empty until a
         // background lookup lands, as on the first fire after a restart.
-        const identity = yield* repositories.resolve(project.value.workspaceRoot);
+        const identity = yield* repositories
+          .resolve(project.value.workspaceRoot)
+          .pipe(Effect.mapError((cause) => failed(task, cause.message)));
         const request = cloudFireInput({
           task,
           provider,

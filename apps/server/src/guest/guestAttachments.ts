@@ -4,12 +4,12 @@ import {
   GUEST_MESSAGE_MAX_ATTACHMENTS,
   getProviderAttachmentLimitError,
   type GuestSharePermission,
-  isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { imageMimeType } from "@t3tools/shared/image";
 import { markdownDestinationHostPath } from "@t3tools/shared/markdownLinks";
 import { isAbsolutePath, isNetworkPath } from "@t3tools/shared/path";
 
@@ -136,16 +136,14 @@ export function classifyGuestUploads(
       return { ok: false, reason: "too_large" };
     }
     if (image) {
-      if (
-        !isProviderSendTurnSupportedImageMimeType(mimeType) ||
-        !matchesImageSignature(mimeType, upload.header)
-      ) {
+      const imageType = imageMimeType({ name: upload.name, mimeType });
+      if (imageType === null || !matchesImageSignature(imageType, upload.header)) {
         return { ok: false, reason: "unsupported_file" };
       }
       attachments.push({
         type: "image",
         name: safeName(upload.name, "image"),
-        mimeType,
+        mimeType: imageType,
         sizeBytes: upload.sizeBytes,
       });
       continue;

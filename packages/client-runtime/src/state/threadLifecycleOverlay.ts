@@ -16,7 +16,6 @@ import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import type { AtomCommand } from "./runtime.ts";
-import type { ShellCommandReceipt } from "./shell.ts";
 import { environmentAllowsThreadSettlement } from "./threadSettlement.ts";
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -52,11 +51,6 @@ const OFFLINE_DISPATCH_SEQUENCE = 0;
 export const OFFLINE_THREAD_LIFECYCLE_DISPATCH_RESULT = {
   sequence: OFFLINE_DISPATCH_SEQUENCE,
   offline: true as const,
-};
-
-export const OFFLINE_THREAD_LIFECYCLE_RECEIPT: ShellCommandReceipt = {
-  value: OFFLINE_THREAD_LIFECYCLE_DISPATCH_RESULT,
-  dispatched: undefined,
 };
 
 export function isOfflineThreadLifecycleDispatchResult(
@@ -236,7 +230,7 @@ export function recoverOfflineThreadLifecycle<
     readonly environmentId: EnvironmentId;
     readonly input: { readonly threadId: ThreadId };
   },
-  A extends { readonly sequence: number } | ShellCommandReceipt,
+  A extends { readonly sequence: number },
   E,
 >(
   kind: ThreadLifecycleOverlayKind,

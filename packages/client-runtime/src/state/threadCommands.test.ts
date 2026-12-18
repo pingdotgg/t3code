@@ -21,11 +21,13 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { workspaceMissingError } from "../connection/errors.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -39,8 +41,18 @@ import {
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
+import { threadKey } from "./entities.ts";
+import { runAtomCommand } from "./runtime.ts";
+import {
+  isOfflineThreadLifecycleDispatchResult,
+  setThreadLifecycleOverlay,
+  threadLifecycleOverlayAtom,
+} from "./threadLifecycleOverlay.ts";
 import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
-import * as ThreadHistoryController from "./threadHistoryController.ts";
+import * as ThreadCommandQueue from "./threadCommandQueue.ts";
+import * as EnvironmentShells from "./environmentShells.ts";
+import * as EnvironmentThreads from "./environmentThreads.ts";
+import type * as ThreadHistoryController from "./threadHistoryController.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("remote");
 const THREAD_ID = ThreadId.make("thread");
@@ -93,6 +105,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly loadEarlier?: () => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
   readonly reconcilePendingWork?: (threadId: ThreadId) => Effect.Effect<void>;
   readonly connected?: boolean;
+  readonly run?: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"];
   /** Shared between harnesses to stand in for a restart. */
   readonly storage?: { value: string | null };
   /** Another tab's writes to `storage`. */
@@ -145,52 +158,82 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
       }),
     options?.changes,
   );
-  const runtime = Atom.runtime(
-    Layer.mergeAll(
-      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
-        entries,
-        run: (
-          _environmentId: EnvironmentId,
-          effect: Effect.Effect<unknown, never, EnvironmentSupervisor.EnvironmentSupervisor>,
-        ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        followStream: (
-          _environmentId: EnvironmentId,
-          stream: Stream.Stream<unknown, never, EnvironmentSupervisor.EnvironmentSupervisor>,
-        ) =>
-          Stream.provideService(
-            stream,
-            EnvironmentSupervisor.EnvironmentSupervisor,
-            supervisor,
-          ).pipe(Stream.onStart(Deferred.succeed(connectionFollowed, undefined))),
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
-      Layer.succeed(
-        SecureRandom.SecureRandom,
-        // Distinct per call, so a resend under a fresh command id would show.
-        SecureRandom.make((size) => new Uint8Array(size).fill(++randomCalls % 256)),
-      ),
-      Layer.succeed(ThreadTriageOutboxStore, store),
-      Layer.succeed(
-        ThreadHistoryController.ThreadHistoryController,
-        ThreadHistoryController.ThreadHistoryController.of({
-          register: () => Effect.die("unused"),
-          unregister: () => Effect.void,
-          loadEarlier: () => options?.loadEarlier?.() ?? Effect.die("unused"),
-          reconcilePendingWork: (_environmentId, threadId) =>
-            options?.reconcilePendingWork?.(threadId) ?? Queue.offer(reconciled, threadId),
-        }),
-      ),
-    ),
-  );
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(SNAPSHOT),
   );
   const statusAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<EnvironmentShellStatus>(options?.connected === false ? "cached" : "live"),
   );
-  const history = Atom.family(() => Atom.make<EnvironmentShellState["commandHistory"]>(undefined));
-  const commands = createThreadEnvironmentAtoms(runtime, snapshotAtom, statusAtom, history);
+  const history = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make<EnvironmentShellState["commandHistory"]>(undefined),
+  );
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+  // The environment's shell as the tests set it through the atoms above.
+  const shellChanges = (environmentId: EnvironmentId) =>
+    AtomRegistry.toStream(
+      registry,
+      Atom.make((get) => ({
+        ...EnvironmentShells.EMPTY_SHELL_STATE,
+        snapshot: Option.fromNullishOr(get(snapshotAtom(environmentId))),
+        status: get(statusAtom(environmentId)),
+        ...Option.match(Option.fromUndefinedOr(get(history(environmentId))), {
+          onNone: () => ({}),
+          onSome: (commandHistory) => ({ commandHistory }),
+        }),
+      })),
+    );
+  const shells = EnvironmentShells.EnvironmentShells.of({
+    changes: shellChanges,
+  });
+  const runtime = Atom.runtime(
+    ThreadCommandQueue.layer.pipe(
+      Layer.provide(Layer.succeed(EnvironmentShells.EnvironmentShells, shells)),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+            entries,
+            run:
+              options?.run ??
+              ((
+                _environmentId: EnvironmentId,
+                effect: Effect.Effect<unknown, never, EnvironmentSupervisor.EnvironmentSupervisor>,
+              ) =>
+                Effect.provideService(
+                  effect,
+                  EnvironmentSupervisor.EnvironmentSupervisor,
+                  supervisor,
+                )),
+            followStream: (
+              _environmentId: EnvironmentId,
+              stream: Stream.Stream<unknown, never, EnvironmentSupervisor.EnvironmentSupervisor>,
+            ) =>
+              Stream.provideService(
+                stream,
+                EnvironmentSupervisor.EnvironmentSupervisor,
+                supervisor,
+              ).pipe(Stream.onStart(Deferred.succeed(connectionFollowed, undefined))),
+          } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            // Distinct per call, so a resend under a fresh command id would show.
+            SecureRandom.make((size) => new Uint8Array(size).fill(++randomCalls % 256)),
+          ),
+          Layer.succeed(ThreadTriageOutboxStore, store),
+          Layer.succeed(
+            EnvironmentThreads.EnvironmentThreads,
+            EnvironmentThreads.EnvironmentThreads.of({
+              changes: () => Stream.die("unused"),
+              loadEarlier: () => options?.loadEarlier?.() ?? Effect.die("unused"),
+              reconcilePendingWork: ({ threadId }) =>
+                options?.reconcilePendingWork?.(threadId) ?? Queue.offer(reconciled, threadId),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+  const commands = createThreadEnvironmentAtoms(runtime, snapshotAtom, history);
   const visibleAtom = commands.snapshotAtom(ENVIRONMENT_ID);
   registry.mount(visibleAtom);
   const pendingSyncAtom = commands.pendingSyncAtom(ENVIRONMENT_ID);
@@ -429,7 +472,12 @@ describe("remote thread lifecycle commands", () => {
         else h.registry.set(h.history(ENVIRONMENT_ID), { synchronizedSession: {} as RpcSession });
         h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live");
 
-        expect(h.registry.get(h.visibleAtom)?.threads[0]?.settledOverride).toBeNull();
+        // The queue drops the rewound update once it reads the shell change.
+        yield* waitFor(
+          h.registry,
+          h.visibleAtom,
+          (visible) => visible?.threads[0]?.settledOverride === null,
+        );
       }),
     ),
   );
@@ -645,6 +693,129 @@ describe("settle and snooze while the environment is offline", () => {
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(live);
       yield* expectNothingSent(live);
+    }),
+  );
+});
+
+class ThreadStillWorkingError extends Schema.TaggedError<ThreadStillWorkingError>()(
+  "ThreadStillWorkingError",
+  {
+    message: Schema.String,
+  },
+) {}
+
+const failingRun = <E>(error: E): EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] =>
+  (() => Effect.fail(error)) as EnvironmentRegistry.EnvironmentRegistry["Service"]["run"];
+
+describe("offline thread.settle", () => {
+  it.effect("a settle the outbox queues drops an un-settle still waiting on this device", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ connected: false });
+      const ref = { environmentId: ENVIRONMENT_ID, threadId: THREAD_ID };
+      setThreadLifecycleOverlay(harness.registry, ref, {
+        kind: "unsettled",
+        at: "2026-11-25T00:00:00.000Z",
+      });
+      const result = yield* Effect.promise(() =>
+        runAtomCommand(harness.registry, harness.commands.settle, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID },
+        }),
+      );
+
+      expect(result._tag).toBe("Success");
+      expect(harness.registry.get(threadLifecycleOverlayAtom).get(threadKey(ref))).toBeUndefined();
+      expect(harness.registry.get(harness.visibleAtom)?.threads[0]?.settledOverride).toBe(
+        "settled",
+      );
+    }),
+  );
+
+  it.effect("parks the thread locally when the environment is not registered", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        connected: false,
+        run: failingRun(
+          new EnvironmentRegistry.EnvironmentNotRegisteredError({
+            environmentId: ENVIRONMENT_ID,
+          }),
+        ),
+      });
+      const result = yield* Effect.promise(() =>
+        runAtomCommand(harness.registry, harness.commands.settle, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID },
+        }),
+      );
+
+      expect(result._tag).toBe("Success");
+      if (result._tag !== "Success") return;
+      expect(isOfflineThreadLifecycleDispatchResult(result.value)).toBe(true);
+      expect(
+        harness.registry
+          .get(threadLifecycleOverlayAtom)
+          .get(threadKey({ environmentId: ENVIRONMENT_ID, threadId: THREAD_ID }))?.kind,
+      ).toBe("settled");
+    }),
+  );
+
+  it.effect("still reports business-logic settle failures", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        connected: false,
+        run: failingRun(new ThreadStillWorkingError({ message: "Thread is still working." })),
+      });
+      const result = yield* Effect.promise(() =>
+        runAtomCommand(harness.registry, harness.commands.settle, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID },
+        }),
+      );
+
+      expect(AsyncResult.isFailure(result)).toBe(true);
+      expect(harness.registry.get(threadLifecycleOverlayAtom).size).toBe(0);
+    }),
+  );
+});
+
+describe("offline thread.delete", () => {
+  const key = threadKey({ environmentId: ENVIRONMENT_ID, threadId: THREAD_ID });
+
+  it.effect("deletes the thread on this device when the environment has no RPC session", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ connected: false });
+      const result = yield* Effect.promise(() =>
+        runAtomCommand(harness.registry, harness.commands.delete, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID },
+        }),
+      );
+
+      expect(result._tag).toBe("Success");
+      if (result._tag !== "Success") return;
+      expect(isOfflineThreadLifecycleDispatchResult(result.value)).toBe(true);
+      expect(harness.registry.get(threadLifecycleOverlayAtom).get(key)?.kind).toBe("deleted");
+      expect(harness.registry.get(harness.visibleAtom)?.threads).toEqual([]);
+    }),
+  );
+
+  it.effect("deletes the thread on this device when its workspace no longer exists", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        connected: false,
+        run: failingRun(workspaceMissingError()),
+      });
+      const result = yield* Effect.promise(() =>
+        runAtomCommand(harness.registry, harness.commands.delete, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID },
+        }),
+      );
+
+      expect(result._tag).toBe("Success");
+      if (result._tag !== "Success") return;
+      expect(isOfflineThreadLifecycleDispatchResult(result.value)).toBe(true);
+      expect(harness.registry.get(threadLifecycleOverlayAtom).get(key)?.kind).toBe("deleted");
     }),
   );
 });
