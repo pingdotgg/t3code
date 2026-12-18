@@ -1,5 +1,11 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { CheckIcon, CircleArrowUpIcon, DownloadIcon, RotateCwIcon } from "lucide-react";
+import {
+  ArrowDownIcon,
+  CheckIcon,
+  CircleArrowUpIcon,
+  DownloadIcon,
+  RotateCwIcon,
+} from "lucide-react";
 import type { AnimationEventHandler } from "react";
 
 const DOWNLOAD_PROGRESS_RADIUS = 14;
@@ -57,7 +63,7 @@ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number | 
   const progressOffset = DOWNLOAD_PROGRESS_CIRCUMFERENCE * (1 - normalizedPercent / 100);
 
   return (
-    <span className="relative grid size-8 place-items-center">
+    <span className="relative grid size-4 place-items-center">
       <svg
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 size-full -rotate-90"
@@ -69,7 +75,7 @@ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number | 
           r={DOWNLOAD_PROGRESS_RADIUS}
           fill="none"
           className="stroke-current/22"
-          strokeWidth="1.5"
+          strokeWidth="2.5"
         />
         <circle
           cx="16"
@@ -80,11 +86,11 @@ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number | 
           strokeDasharray={DOWNLOAD_PROGRESS_CIRCUMFERENCE}
           strokeDashoffset={progressOffset}
           strokeLinecap="round"
-          strokeWidth="1.5"
+          strokeWidth="2.5"
           className="transition-[stroke-dashoffset] duration-300 ease-out motion-reduce:transition-none"
         />
       </svg>
-      <DownloadIcon className="size-4" />
+      <ArrowDownIcon className="size-2.5" strokeWidth={3} />
     </span>
   );
 }
