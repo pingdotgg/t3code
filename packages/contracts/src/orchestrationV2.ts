@@ -1474,6 +1474,8 @@ export const OrchestrationV2HandoffBackgroundTask = Schema.Struct({
   description: Schema.optional(Schema.String),
   /** The turn item that started the work, when history has one. */
   itemId: Schema.optional(TurnItemId),
+  /** The end of a running command's output so far. */
+  output: Schema.optional(Schema.String),
 });
 export type OrchestrationV2HandoffBackgroundTask = typeof OrchestrationV2HandoffBackgroundTask.Type;
 

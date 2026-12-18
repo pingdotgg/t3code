@@ -111,11 +111,13 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       // The newest handoff that carries a list saw the thread last.
       activeBackgroundTasks: pending
         .findLast((handoff) => handoff.history?.activeBackgroundTasks !== undefined)
-        ?.history?.activeBackgroundTasks?.map((task) =>
-          task.description === undefined
-            ? task
-            : { ...task, description: quoteSlashCommands(task.description) },
-        ),
+        ?.history?.activeBackgroundTasks?.map((task) => ({
+          ...task,
+          ...(task.description === undefined
+            ? {}
+            : { description: quoteSlashCommands(task.description) }),
+          ...(task.output === undefined ? {} : { output: quoteSlashCommands(task.output) }),
+        })),
       omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
       omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
       budget,

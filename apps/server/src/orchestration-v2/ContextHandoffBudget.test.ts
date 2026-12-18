@@ -391,6 +391,27 @@ describe("handoff budget", () => {
       assert.include(crowded.context, `\n- ${400 - count} more not listed.`);
     });
 
+    it("keeps the end of a command's output when the tail has to shrink", () => {
+      const selected = selectHistory({
+        messages: [],
+        coverage: "runs 1-2",
+        activeBackgroundTasks: [
+          {
+            taskId: "exec-1",
+            kind: "command",
+            description: "vp run dev",
+            output: `${"building\n".repeat(60)}Listening on 18765`,
+          },
+        ],
+        budget: 900,
+      });
+      assert.match(
+        selected.context,
+        /\n- \[command\] task=exec-1: vp run dev\n {2}Output so far ends with: "….*Listening on 18765"\n/u,
+      );
+      assert.isAtMost(historyCost([], selected.context), 900);
+    });
+
     const runningCommand = (id: string, bytes: number): OrchestrationV2HistoricalMessage => ({
       ...message(id, "assistant", `Command: ${"s".repeat(bytes)}\nExit code: none yet`),
       kind: "command_execution",
@@ -1004,6 +1025,47 @@ describe("handoff delivery", () => {
         );
       }
       assert.isAtMost(historyCost([], result.context), 1_600);
+    }),
+  );
+
+  // regression: #59116 the omitted-ID list and the long heading used the room first and the task list came out empty.
+  it.effect("puts a task's ID ahead of omitted item IDs when history is waiting too", () =>
+    Effect.gen(function* () {
+      const appThreadId = ThreadId.make("0".repeat(36));
+      const deliver = (taskId: string) =>
+        deliverContextHandoffs({
+          handoffs: [
+            {
+              ...handoff,
+              strategy: "delta_since_target_last_seen",
+              history: {
+                messages: [
+                  message("u".repeat(36), "user", "Is the build still being watched?"),
+                  message("a".repeat(36), "assistant", "Yes, the monitor is running."),
+                ],
+                coverage: handoffCoverage({
+                  threadId: appThreadId,
+                  coveredRunOrdinals: { from: 2, to: 2 },
+                  items: [{ id: "u".repeat(36) }, { id: "a".repeat(36) }],
+                }),
+                omittedItems: 0,
+                activeBackgroundTasks: [
+                  { taskId, kind: "monitor", description: "watch build logs" },
+                ],
+              },
+            },
+          ],
+          providerThread: { ...providerThread, appThreadId },
+          budget: 1_200,
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+      const result = yield* deliver("monitor-a");
+      assert.include(result.context, "\n- [monitor] task=monitor-a");
+      assert.isAtMost(historyCost([], result.context), 1_200);
+      // An ID that cannot fit refuses the delivery, so the caller falls back instead of sending no list.
+      const refused = yield* deliver("m".repeat(2_000)).pipe(Effect.result);
+      assert.equal(refused._tag, "Failure");
     }),
   );
 });

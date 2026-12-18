@@ -518,6 +518,24 @@ export const ProviderEvents = {
         };
       }),
     ),
+  /** Live output of a running command. It is not persisted, so emit a recorded event after it. */
+  commandOutput: (threadId: ThreadId, input: { readonly id: string; readonly chunk: string }) =>
+    builder(
+      threadId,
+      `command ${input.id} prints ${JSON.stringify(clip(input.chunk, 28))}`,
+      (turn) =>
+        Effect.succeed({
+          events: [
+            {
+              type: "command_output.delta" as const,
+              driver: turn.driver,
+              threadId: turn.threadId,
+              itemId: TurnItemId.make(input.id),
+              chunk: input.chunk,
+            },
+          ],
+        }),
+    ),
   /** The root turn fails; `childTurnsContinue` leaves its native children running. */
   turnFailed: (
     threadId: ThreadId,

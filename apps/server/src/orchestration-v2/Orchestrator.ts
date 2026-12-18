@@ -242,6 +242,8 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
+import { HANDOFF_BACKGROUND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
@@ -1945,6 +1947,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerAdapters = yield* ProviderAdapterRegistryV2;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
+  const commandOutput = yield* CommandOutputHub.CommandOutputHub;
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2227,10 +2230,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       })
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     const turnItems = records.turnItems.filter((item) => item.runId !== replacedRun?.id);
-    const itemIdByTaskId = new Map(
-      turnItems.map((item) => [nativeTaskIdFromTurnItem(item), item.id]),
-    );
-    return derivePendingBackgroundWork({
+    const itemByTaskId = new Map(turnItems.map((item) => [nativeTaskIdFromTurnItem(item), item]));
+    const tasks = derivePendingBackgroundWork({
       latestRun:
         replacedRun === undefined
           ? projection.runs.findLast(isHandoffSourceRun)
@@ -2240,15 +2241,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       hasActiveRun: false,
       runs: projection.runs,
       pullRequests: projection.thread.pullRequests,
-    }).map((task): OrchestrationV2HandoffBackgroundTask => {
-      const itemId = itemIdByTaskId.get(task.taskId);
-      return {
-        taskId: task.taskId,
-        kind: task.kind,
-        ...(task.description === undefined ? {} : { description: task.description }),
-        ...(itemId === undefined ? {} : { itemId }),
-      };
     });
+    return yield* Effect.forEach(
+      tasks,
+      Effect.fnUntraced(function* (task) {
+        const item = itemByTaskId.get(task.taskId);
+        // A running command's row stores output at most once; what it printed since is in the hub.
+        const live = item === undefined ? undefined : yield* commandOutput.withLiveOutput(item);
+        const output =
+          live?.type === "command_execution"
+            ? live.output?.trim().slice(-HANDOFF_BACKGROUND_OUTPUT_CHARS).toWellFormed()
+            : undefined;
+        return {
+          taskId: task.taskId,
+          kind: task.kind,
+          ...(task.description === undefined ? {} : { description: task.description }),
+          ...(item === undefined ? {} : { itemId: item.id }),
+          ...(output ? { output } : {}),
+        } satisfies OrchestrationV2HandoffBackgroundTask;
+      }),
+    );
   });
 
   // Only a thread that ran on several instances can hold a session another one compacted past,
@@ -20466,6 +20478,7 @@ export const layer: Layer.Layer<
   | CheckpointServiceV2
   | FileSystem.FileSystem
   | Path.Path
+  | CommandOutputHub.CommandOutputHub
   | CommandPolicyV2
   | CommandReceiptStoreV2
   | ContextHandoffServiceV2

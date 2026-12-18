@@ -645,14 +645,21 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     () => {
       const t = Thread.ref("handoff-active-background");
       const stillRunning =
-        /still running and was not stopped by this handoff[^\n]*\n- \[monitor\] task=bg-monitor: watch build logs\n- \[command\] task=cmd:http-server[^\n]*: python3 -m http\.server 18765\n/;
+        /still running and was not stopped by this handoff[^\n]*\n- \[monitor\] task=bg-monitor: watch build logs\n- \[command\] task=cmd:http-server[^\n]*: python3 -m http\.server 0\n {2}Output so far ends with: "Serving HTTP on port 18765"\n/;
       return story(
         Story.runningTurn(t, "start dev server"),
         Story.emit(
           Provider.commandItem(t, {
             id: "cmd:http-server",
-            command: "python3 -m http.server 18765",
+            command: "python3 -m http.server 0",
             status: "running",
+          }),
+        ),
+        // The port is known only from output printed after the command started.
+        Story.emit(
+          Provider.commandOutput(t, {
+            id: "cmd:http-server",
+            chunk: "Serving HTTP on port 18765\n",
           }),
         ),
         Story.emit(
@@ -660,7 +667,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
             { taskId: "bg-monitor", kind: "monitor", description: "watch build logs" },
           ]),
         ),
-        Story.emit(Provider.assistantMessage(t, "Server is listening on 18765.")),
+        Story.emit(Provider.assistantMessage(t, "The server is up.")),
         Story.emit(Provider.turnCompleted(t)),
 
         Story.when(Thread.send(t, "what is running?", { modelSelection: claudeModel })),
