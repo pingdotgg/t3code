@@ -1177,6 +1177,7 @@ interface EnsureActiveAssistantSegmentResult {
 }
 
 interface AcpActivePrompt {
+  readonly sessionId: string;
   readonly fiber: Fiber.Fiber<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
   readonly completed: Deferred.Deferred<void>;
   /** Settles once the prompt is queued to the agent, or its call has ended without that. */
@@ -1240,6 +1241,15 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       next.delete(prompt);
       return next;
     });
+  const hasInFlightPromptForSession = (
+    prompts: ReadonlySet<AcpActivePrompt>,
+    sessionId: string,
+  ) => {
+    for (const prompt of prompts) {
+      if (prompt.sessionId === sessionId) return true;
+    }
+    return false;
+  };
   const assistantUpdatesOpenRef = yield* Ref.make(true);
   const sessionLoadGateRef = yield* Ref.make<Option.Option<SessionLoadGate>>(Option.none());
   // When replay idle makes a loaded session usable first, the agent's real
@@ -2546,7 +2556,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     const acknowledge = yield* Deferred.make<void>();
     yield* notificationSemaphore.withPermit(
       Effect.gen(function* () {
-        if ((yield* Ref.get(inFlightPromptsRef)).size === 0) {
+        const startState = yield* Ref.get(startStateRef);
+        const currentSessionId =
+          startState._tag === "Started" ? startState.result.sessionId : undefined;
+        if (
+          currentSessionId === undefined ||
+          !hasInFlightPromptForSession(yield* Ref.get(inFlightPromptsRef), currentSessionId)
+        ) {
           yield* Ref.set(assistantUpdatesOpenRef, false);
           yield* closeActiveAssistantSegment({ queue: eventQueue, assistantSegmentRef });
         }
@@ -2576,13 +2592,38 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const cancel = Effect.gen(function* () {
     const started = yield* getStartedState;
-    const activePrompts = Array.from(yield* Ref.get(inFlightPromptsRef));
+    const activePrompts = Array.from(yield* Ref.get(inFlightPromptsRef)).filter(
+      (prompt) => prompt.sessionId === started.sessionId,
+    );
     const cancelPayload = {
       sessionId: started.sessionId,
       ...(options.cancelMeta === undefined ? {} : { _meta: options.cancelMeta }),
     } satisfies EffectAcpSchema.CancelNotification;
+    const sendCancel = (ignoreSendFailure: boolean) =>
+      Effect.raceFirst(
+        ignoreSendFailure
+          ? acp.agent.cancel(cancelPayload).pipe(Effect.ignore)
+          : acp.agent.cancel(cancelPayload),
+        Deferred.await(runtimeClosed).pipe(
+          Effect.andThen(Ref.get(terminationErrorRef)),
+          Effect.flatMap((error) =>
+            Effect.fail(
+              Option.getOrElse(
+                error,
+                () =>
+                  new EffectAcpErrors.AcpTransportError({
+                    operation: "call-rpc",
+                    method: "session/cancel",
+                    detail: "The ACP runtime closed before session/cancel completed.",
+                    cause: undefined,
+                  }),
+              ),
+            ),
+          ),
+        ),
+      );
     // An agent drops a cancel that reaches it before the prompt it targets, so the cancel waits
-    // until every in-flight prompt is queued, for at most the cancel timeout.
+    // until every in-flight prompt for this session is queued, for at most the cancel timeout.
     const promptQueued =
       activePrompts.length > 0
         ? Effect.forEach(activePrompts, awaitPromptQueued, {
@@ -2593,7 +2634,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     if (options.cancelBehavior !== "wait-for-prompt") {
       if (options.interruptPromptOnCancel === false) {
         yield* promptQueued;
-        return yield* acp.agent.cancel(cancelPayload);
+        return yield* sendCancel(false);
       }
       if (activePrompts.length > 0) {
         yield* Effect.forEach(
@@ -2608,12 +2649,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         );
       }
       // Write cancel before a replacement prompt can reach the agent.
-      yield* acp.agent.cancel(cancelPayload).pipe(Effect.ignore);
+      yield* sendCancel(true);
       return;
     }
 
     yield* promptQueued;
-    yield* acp.agent.cancel(cancelPayload);
+    yield* sendCancel(false);
     if (activePrompts.length === 0) {
       return;
     }
@@ -2893,7 +2934,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                       Effect.ensuring(Deferred.succeed(queued, undefined)),
                     ),
                 ).pipe(Effect.ensuring(finishPrompt), Effect.forkIn(runtimeScope));
-                active = { fiber, completed, queued } satisfies AcpActivePrompt;
+                active = {
+                  sessionId: started.sessionId,
+                  fiber,
+                  completed,
+                  queued,
+                } satisfies AcpActivePrompt;
                 const registered = active;
                 if (!exited) {
                   yield* Ref.update(inFlightPromptsRef, (current) => {
