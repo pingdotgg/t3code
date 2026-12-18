@@ -383,6 +383,41 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
+  it.effect("finds a moved T3 Connect host when the saved tunnel no longer answers", () => {
+    const box = Story.Host.define("env-moved-relay", {
+      label: "Laptop",
+      httpBaseUrl: "https://old.example.test",
+      aliasOrigins: ["https://new.example.test"],
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "relay-moved-while-away",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+      connection: { dpopWebSocketHeaders: true },
+    })(
+      Story.Relay.linkHost(box),
+      Story.Client.registerRelay(box),
+      Story.Client.awaitConnected(box),
+      Story.Connection.seedServerConfigCache(box),
+      Auth.rememberCounts(box),
+      Story.Host.configure(box, "close the old tunnel", (host) => {
+        host.endpointBehavior().failSocketOpen = true;
+        host.endpointBehavior().httpNetworkError = true;
+      }),
+      Auth.setRelay(box, {
+        endpoint: { httpBaseUrl: "https://new.example.test", wsBaseUrl: "wss://new.example.test" },
+      }),
+      Story.Client.restart(),
+      Story.Client.awaitConnected(box),
+      Story.Connection.expectState(box, {
+        phase: "connected",
+        prepared: { httpBaseUrl: "https://new.example.test" },
+      }),
+      Auth.expectCounts(box, { relayConnectsDelta: 1 }),
+    );
+  });
+
   it.effect(
     "recovers from cached relay 401 eviction and 503 rotated tunnel refresh, and blocks wrong-envId relay connect",
     () => {

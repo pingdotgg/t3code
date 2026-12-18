@@ -150,6 +150,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
 >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
 
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
+const RELAY_RECHECK_INTERVAL_NANOS = 30_000_000_000n;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
 // A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.
@@ -159,6 +160,11 @@ const NEARBY_DESCRIPTOR_TIMEOUT_MS = 3_000;
 interface IssuedDpopToken {
   readonly token: TokenStore.RemoteDpopAccessToken;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+}
+
+interface UnreachableRelayEndpoint {
+  readonly token: TokenStore.RemoteDpopAccessToken;
+  readonly failure: ConnectionAttemptError;
 }
 
 function mapDpopSocketError(
@@ -214,7 +220,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const directTokenLocks = yield* KeyedLock.make<string>();
   const tokenOwners = new Map<
     EnvironmentId,
-    { readonly accessToken: string; readonly identity: ClientCapabilities.CloudSessionIdentity }
+    {
+      readonly accessToken: string;
+      readonly identity: ClientCapabilities.CloudSessionIdentity;
+      recheckAt?: bigint;
+    }
   >();
   const pendingTokens = new Map<
     EnvironmentId,
@@ -420,8 +430,26 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       environmentId: EnvironmentId,
       thumbprint: string,
       identity: ClientCapabilities.CloudSessionIdentity,
+      unreachable?: UnreachableRelayEndpoint,
     ) {
-      const bootstrap = yield* obtainBootstrap(environmentId, identity);
+      const bootstrap = yield* obtainBootstrap(environmentId, identity).pipe(
+        Effect.tapError((error) =>
+          unreachable && error.failureCause === "not_linked"
+            ? tokenLock.withPermits(1)(
+                removeRejectedToken(environmentId, unreachable.token.accessToken),
+              )
+            : Effect.void,
+        ),
+      );
+      // A silent tunnel may have moved. Only exchange the new bootstrap if it
+      // did. Otherwise let the supervisor retry with the original credential.
+      if (
+        unreachable &&
+        bootstrap.endpoint.httpBaseUrl === unreachable.token.endpoint.httpBaseUrl &&
+        bootstrap.endpoint.wsBaseUrl === unreachable.token.endpoint.wsBaseUrl
+      ) {
+        return yield* unreachable.failure;
+      }
       const descriptor = yield* fetchDescriptor(bootstrap.endpoint.httpBaseUrl, "relay").pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.withSpan("environment.authorization.descriptor"),
@@ -477,6 +505,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   const getDpopToken = Effect.fn("clientRuntime.connection.remote.getDpopToken")(function* (
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0],
+    unreachable?: UnreachableRelayEndpoint,
   ) {
     const session = yield* cloudSession.identity;
     if (Option.isNone(session)) {
@@ -501,6 +530,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           .get(input.expectedEnvironmentId)
           .pipe(Effect.withSpan("environment.authorization.accessToken.cache"));
         const owner = tokenOwners.get(input.expectedEnvironmentId);
+        let recheck: UnreachableRelayEndpoint | undefined;
         if (
           Option.isSome(cached) &&
           cached.value.environmentId === input.expectedEnvironmentId &&
@@ -510,14 +540,19 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           cached.value.accessToken !== input.rejectedAccessToken &&
           (owner?.accessToken !== cached.value.accessToken || owner.identity === identity)
         ) {
-          tokenOwners.set(input.expectedEnvironmentId, {
-            accessToken: cached.value.accessToken,
-            identity,
-          });
-          return {
-            issued: Effect.succeed<IssuedDpopToken>({ token: cached.value }),
-            fromCache: true,
-          };
+          if (owner?.accessToken !== cached.value.accessToken) {
+            tokenOwners.set(input.expectedEnvironmentId, {
+              accessToken: cached.value.accessToken,
+              identity,
+            });
+          }
+          if (unreachable?.token.accessToken !== cached.value.accessToken) {
+            return {
+              issued: Effect.succeed<IssuedDpopToken>({ token: cached.value }),
+              fromCache: true,
+            };
+          }
+          recheck = unreachable;
         }
         if (input.rejectedAccessToken !== undefined) {
           yield* removeRejectedToken(input.expectedEnvironmentId, input.rejectedAccessToken);
@@ -527,11 +562,18 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           return { issued: pending.issued, fromCache: false };
         }
 
+        // Repeated wakes can reset the supervisor's backoff while the phone is offline.
+        if (recheck && owner) {
+          const at = yield* Clock.monotonicTimeNanos;
+          if (owner.recheckAt !== undefined && at < owner.recheckAt) return yield* recheck.failure;
+          owner.recheckAt = at + RELAY_RECHECK_INTERVAL_NANOS;
+        }
         const id = {};
         const fiber = yield* exchangeDpopToken(
           input.expectedEnvironmentId,
           thumbprint,
           identity,
+          recheck,
         ).pipe(
           Effect.flatMap((issued) =>
             tokenLock.withPermits(1)(
@@ -900,11 +942,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         yield* assertSession(selected.identity);
         return cachedSocket.success;
       }
-      if (
-        cachedSocket.failure._tag === "RemoteEnvironmentAuthFetchError" ||
-        cachedSocket.failure._tag === "RemoteEnvironmentAuthTimeoutError" ||
-        (cachedSocket.failure._tag === "ConnectionBlockedError" && !staleRelayDescriptor)
-      ) {
+      if (cachedSocket.failure._tag === "ConnectionBlockedError" && !staleRelayDescriptor) {
         return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
       }
       // An unreachable direct address says nothing about the token, so keep
@@ -913,10 +951,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
       }
       yield* assertSession(selected.identity);
-      selected = yield* getDpopToken({
-        ...input,
-        rejectedAccessToken: selected.token.accessToken,
-      });
+      selected =
+        cachedSocket.failure._tag === "RemoteEnvironmentAuthFetchError" ||
+        cachedSocket.failure._tag === "RemoteEnvironmentAuthTimeoutError"
+          ? yield* getDpopToken(input, {
+              token: selected.token,
+              failure: mapDpopSocketError(cachedSocket.failure, connectionMethod),
+            })
+          : yield* getDpopToken({ ...input, rejectedAccessToken: selected.token.accessToken });
     }
     const socket = yield* openSocket(selected);
     if (Result.isFailure(socket)) {
