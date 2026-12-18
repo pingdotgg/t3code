@@ -338,7 +338,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
             shell: spawnCommand.shell,
             ...(!spawnCommand.shell &&
             runsGitWithoutConsole(hostPlatform, spawnCommand.command, spawnCommand.args)
-              ? { detached: true }
+              ? { detached: true, windowsHide: true }
               : {}),
           }),
     )
