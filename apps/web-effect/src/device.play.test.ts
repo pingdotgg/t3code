@@ -123,6 +123,9 @@ it.effect(
     return Effect.gen(function* () {
       vi.stubGlobal("window", {
         ...globalThis.window,
+        // The spread drops prototype methods; the right panel listens for other tabs' writes.
+        addEventListener: () => {},
+        removeEventListener: () => {},
         localStorage: {
           get length() {
             return values.size;
