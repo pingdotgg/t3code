@@ -202,7 +202,7 @@ import {
   popoutCitationLocations,
   threadPath,
 } from "../lib/markdown/citations.ts";
-import { MarkdownMentionCatalog, markdownMentionsOf } from "../lib/markdown/mentions.ts";
+import { MarkdownMentionScope } from "../lib/markdown/mentionScope.ts";
 import { MarkdownHostPaths, MarkdownServerOrigin } from "../lib/markdown/serverOrigin.ts";
 import { PreviewMedia } from "../lib/wordsMarkdown.ts";
 import { LiveEnvironmentOrigin } from "../queries/LiveEnvironmentOrigin.ts";
@@ -284,7 +284,6 @@ import {
 import { LiveEnvironmentTurnedOff } from "../queries/LiveEnvironmentTurnedOff.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
-import { LiveSkillMentions } from "../queries/LiveSkillMentions.ts";
 import { projectDefaultProviderSelection } from "../lib/projectDefaultModel.ts";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThreadInputs.ts";
@@ -2278,12 +2277,6 @@ const ThreadViewBase = Html.component({
     },
     config: {
       query: LiveServerConfig,
-      args: ({ props }) =>
-        props.onScreen === false ? undefined : { environmentId: props.environmentId },
-      restore: false,
-    },
-    skillMentions: {
-      query: LiveSkillMentions,
       args: ({ props }) =>
         props.onScreen === false ? undefined : { environmentId: props.environmentId },
       restore: false,
@@ -4780,20 +4773,19 @@ const ThreadViewBase = Html.component({
                                     key: "timeline-workspace",
                                     props: { revision: snapshot.meta.workspaceRevision },
                                     view: () =>
-                                      MarkdownMentionCatalog(h, {
+                                      MarkdownMentionScope(h, {
                                         key: "markdown-mentions",
                                         props: {
-                                          mentions: markdownMentionsOf(
-                                            Option.getOrNull(AsyncResult.value(h.queries.config)),
+                                          environmentId: h.props.environmentId,
+                                          provider:
                                             detail?.provider ?? h.props.fallbackThread?.provider,
-                                            workspaceCwd,
-                                            Option.getOrUndefined(
-                                              AsyncResult.value(h.queries.skillMentions),
-                                            ),
-                                          ),
+                                          cwd: workspaceCwd,
+                                          ...(h.props.onScreen === false
+                                            ? { onScreen: false }
+                                            : {}),
                                         },
-                                        view: () =>
-                                          ThreadTimeline(h, {
+                                        slots: {
+                                          content: ThreadTimeline(h, {
                                             props: {
                                               ...(hidden ? { onScreen: false } : {}),
                                               rows: withDispatchStartingRow(
@@ -4903,6 +4895,7 @@ const ThreadViewBase = Html.component({
                                             slots: { footer, status: syncStatus },
                                             onEmit: onTimelineEvent,
                                           }),
+                                        },
                                       }),
                                   }),
                             !hasRows && footer,
@@ -5426,7 +5419,6 @@ export const ThreadViewInEnv = ThreadViewBase.pipe(
   Component.provide([
     LiveThreadSnapshot.layer,
     LiveServerConfig.layer,
-    LiveSkillMentions.layer,
     LiveEnvironmentOrigin.layer,
     LiveClientSettings.layer,
     LiveWorktreeSetup.layer,
@@ -5449,7 +5441,6 @@ export const ThreadView = Component.provide(ThreadViewBase, {
     Layer.mergeAll(
       LiveThreadSnapshot.layer,
       LiveServerConfig.layer,
-      LiveSkillMentions.layer,
       LiveEnvironmentOrigin.layer,
       LiveClientSettings.layer,
       LiveWorktreeSetup.layer,

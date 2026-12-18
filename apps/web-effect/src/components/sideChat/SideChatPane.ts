@@ -42,7 +42,6 @@ import {
 } from "../../model.ts";
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
-import { LiveSkillMentions } from "../../queries/LiveSkillMentions.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import { LiveThreadSnapshot, liveThreadSnapshotArgs } from "../../queries/LiveThreadSnapshot.ts";
 import { UnlistedThread, unlistedThreadStates } from "../app/appRouting.ts";
@@ -105,7 +104,7 @@ import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
 import { withParentLink } from "../thread/parentLink.ts";
-import { MarkdownMentionCatalog, markdownMentionsOf } from "../../lib/markdown/mentions.ts";
+import { MarkdownMentionScope } from "../../lib/markdown/mentionScope.ts";
 
 // apps/web's SideThreadPane for a side chat: a header that names, adds and deletes it, then the
 // thread's own timeline and composer.
@@ -555,11 +554,6 @@ const SideChatPaneBase = Html.component({
     },
     config: {
       query: LiveServerConfig,
-      args: ({ props }) => ({ environmentId: props.environmentId }),
-      restore: false,
-    },
-    skillMentions: {
-      query: LiveSkillMentions,
       args: ({ props }) => ({ environmentId: props.environmentId }),
       restore: false,
     },
@@ -1276,18 +1270,15 @@ const SideChatPaneBase = Html.component({
                   // A side chat starts from its parent's context; apps/web shows no empty-state copy.
                   rows.length > 0 &&
                     // apps/web's side chat is a ChatView: its messages chip its provider's skills.
-                    MarkdownMentionCatalog(h, {
+                    MarkdownMentionScope(h, {
                       key: "markdown-mentions",
                       props: {
-                        mentions: markdownMentionsOf(
-                          Option.getOrNull(AsyncResult.value(h.queries.config)),
-                          snapshot.detail.provider,
-                          snapshot.meta.worktreePath ?? props.cwd,
-                          Option.getOrUndefined(AsyncResult.value(h.queries.skillMentions)),
-                        ),
+                        environmentId: props.environmentId,
+                        provider: snapshot.detail.provider,
+                        cwd: snapshot.meta.worktreePath ?? props.cwd,
                       },
-                      view: () =>
-                        ThreadTimeline(h, {
+                      slots: {
+                        content: ThreadTimeline(h, {
                           props: {
                             rows,
                             threadId: props.threadId,
@@ -1347,6 +1338,7 @@ const SideChatPaneBase = Html.component({
                             }
                           },
                         }),
+                      },
                     }),
                   snapshot.meta.queued.length > 0 &&
                     QueuedMessages(h, m, {
@@ -1613,7 +1605,6 @@ export const SideChatPane = SideChatPaneBase.pipe(
   Component.provide([
     LiveThreadSnapshot.layer,
     LiveServerConfig.layer,
-    LiveSkillMentions.layer,
     LiveClientSettings.layer,
     LiveShells.layer,
   ]),
