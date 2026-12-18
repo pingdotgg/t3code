@@ -52,6 +52,16 @@ const read = (
   );
 
 describe("readGtkPrimaryPasteEnabled", () => {
+  it.effect("uses GNOME's effective primary paste setting in mixed-case sessions", () =>
+    Effect.gen(function* () {
+      const spawner = spawnerWithStdout((command) =>
+        command === "gsettings" ? Stream.make(encoder.encode("false\n")) : Stream.empty,
+      );
+      assert.isFalse(yield* read(spawner, "ubuntu:Gnome"));
+      assert.isTrue(yield* read(spawner, "not-gnome"));
+    }),
+  );
+
   it.effect("is disabled only when gsettings prints false", () =>
     Effect.gen(function* () {
       assert.isFalse(yield* read(spawnerWithStdout(Stream.make(encoder.encode("false\n")))));

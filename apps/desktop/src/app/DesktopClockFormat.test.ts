@@ -34,6 +34,13 @@ const read = (stdout: string, desktop = "ubuntu:GNOME") =>
   );
 
 describe("readGnomeHourCycle", () => {
+  it.effect("matches GNOME case-insensitively as a whole session token", () =>
+    Effect.gen(function* () {
+      assert.strictEqual(yield* read("'12h'\n", "ubuntu:gnome"), "h12");
+      assert.isUndefined(yield* read("'12h'\n", "not-gnome"));
+    }),
+  );
+
   it.effect("maps GNOME's clock-format to an hour cycle", () =>
     Effect.gen(function* () {
       assert.strictEqual(yield* read("'24h'\n"), "h23");
