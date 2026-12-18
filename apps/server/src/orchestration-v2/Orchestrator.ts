@@ -2217,17 +2217,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (cause) => new OrchestratorProjectionError({ threadId: projection.thread.id, cause }),
         ),
       );
+    // Restart handoffs run while the replaced run is still marked "running". Its own items are
+    // foreground work the interrupt ends, so only earlier runs' work and provider-reported tasks
+    // are listed, and the run counts as interrupted to pass the settled-run gate.
+    const replacing = latestRun?.status === "running";
     return derivePendingBackgroundWork({
-      // Restart handoffs run while the replaced run is still marked "running", so treat it as
-      // interrupted here rather than letting the shell's settled-run gate drop active work.
       latestRun:
         latestRun === undefined
           ? null
-          : latestRun.status === "running"
+          : replacing
             ? { ...latestRun, status: "interrupted" as const }
             : latestRun,
       providerThreads: projection.providerThreads,
-      turnItems,
+      turnItems: replacing ? turnItems.filter((item) => item.runId !== latestRun.id) : turnItems,
       activeProviderThreadId: null,
       hasActiveRun: false,
       runs: projection.runs,

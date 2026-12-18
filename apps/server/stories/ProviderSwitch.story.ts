@@ -671,7 +671,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.succeed(codex.unloadThread),
         Story.turnStarts(
           t,
-          /Active background tasks still running[\s\S]*\[monitor\] watch build logs \(task=bg-monitor\)[\s\S]*\[command\] python3 -m http\.server 18765 \(task=cmd:http-server\)[\s\S]*Status: running \(still running in background\)[\s\S]*what is running\?/,
+          /Active background tasks still running[\s\S]*\[monitor\] watch build logs \(task=bg-monitor\)[\s\S]*\[command\] python3 -m http\.server 18765 \(task=cmd:http-server\)[\s\S]*Status: running at handoff \(no exit code yet\)[\s\S]*what is running\?/,
           { provider: claude, model: "claude-sonnet-4-6" },
         ),
         Story.emit(Provider.assistantMessage(t, "The HTTP server and monitor are running.")),
@@ -692,6 +692,41 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.turnStarts(
           t,
           /delta_since_target_last_seen[\s\S]*Active background tasks still running[\s\S]*\[monitor\] watch build logs \(task=bg-monitor\)[\s\S]*\[command\] python3 -m http\.server 18765 \(task=cmd:http-server\)[\s\S]*still running\?/,
+          { provider: claude, model: "claude-sonnet-4-6" },
+        ),
+        Story.emit(Provider.turnCompleted(t)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#59116] restart handoff lists earlier background work but not the replaced run's foreground tools",
+    () => {
+      const t = Thread.ref("handoff-restart-background");
+      return story(
+        Story.runningTurn(t, "start dev server"),
+        Story.emit(
+          Provider.commandItem(t, {
+            id: "cmd:http-server",
+            command: "python3 -m http.server 18765",
+            status: "running",
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(t)),
+
+        Story.when(Thread.send(t, "run the tests")),
+        Story.turnStarts(t, /run the tests/, { provider: codex }),
+        Story.emit(
+          Provider.commandItem(t, { id: "cmd:foreground", command: "vp test", status: "running" }),
+        ),
+
+        Story.when(Thread.restart(t, "switch over", { modelSelection: claudeModel })),
+        Story.turnInterrupts(t),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(
+          t,
+          /Active background tasks still running[^\n]*\n- \[command\] python3 -m http\.server 18765 \(task=cmd:http-server\)\nSelected[\s\S]*switch over/,
           { provider: claude, model: "claude-sonnet-4-6" },
         ),
         Story.emit(Provider.turnCompleted(t)),

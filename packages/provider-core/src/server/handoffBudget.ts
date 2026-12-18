@@ -174,7 +174,7 @@ export function historicalMessage(
       text = [
         `Command: ${item.input}`,
         item.exitCode === undefined && isOrchestrationV2WorkActive(item.status)
-          ? `Status: ${item.status} (still running in background)`
+          ? `Status: ${item.status} at handoff (no exit code yet)`
           : `Exit code: ${item.exitCode ?? "unknown"}`,
         item.output ?? "",
       ].join("\n");
