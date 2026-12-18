@@ -761,6 +761,9 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
       const branch = "owner/secret-branch";
       const changedFile = "src/secret-changed-file.ts";
       const sessionFile = "/Users/owner/.pi/sessions/secret-session.jsonl";
+      const repository = "acme/secret-repository";
+      const pullRequestTitle = "Secret pull request";
+      const checkName = "secret-check";
       const { orchestrator, guestShares, credential } = yield* shareThread;
       const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
       const eventSink = yield* EventSink.EventSinkV2;
@@ -776,16 +779,16 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
         strength: "strong",
       } as const;
       const files = [{ path: changedFile, kind: "modified", additions: 1, deletions: 0 }] as const;
-      const pullRequest = (title: string): ThreadPullRequestLink => ({
+      const pullRequest = (state: "open" | "merged"): ThreadPullRequestLink => ({
         host: "github.com",
-        repository: "acme/app",
+        repository,
         number: 7,
-        url: "https://github.com/acme/app/pull/7",
+        url: `https://github.com/${repository}/pull/7`,
         source: "created",
         linkedAt: DateTime.formatIso(now),
         snapshot: {
-          state: "open",
-          title,
+          state,
+          title: pullRequestTitle,
           headBranch: branch,
           baseBranch: branch,
           isDraft: false,
@@ -796,9 +799,21 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
           kind: "native",
           id: "stack:owner",
           number: 7,
-          url: "https://github.com/acme/app/pull/7",
+          url: `https://github.com/${repository}/pull/7`,
           base: branch,
           layers: [{ number: 7, headBranch: branch, state: "open" }],
+        },
+        watch: {
+          startedAt: DateTime.formatIso(now),
+          headSha: null,
+          failedChecks: [checkName],
+          passed: false,
+          passedChecks: [checkName],
+          remarksThrough: DateTime.formatIso(now),
+          remarkIds: [],
+          conflicting: false,
+          checksPending: true,
+          wakes: 0,
         },
       });
       // Every record that names the worktree, the branch, a changed file or the native session.
@@ -812,7 +827,7 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
               branch,
               worktreePath,
               movedSubagentBranches: [branch],
-              pullRequests: [pullRequest("linked")],
+              pullRequests: [pullRequest("open")],
             },
           }),
           ownerEvent(`session:${phase}`, {
@@ -887,7 +902,7 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
           }),
           ownerEvent(`pull-request:${phase}`, {
             type: "thread.pull-request-link-updated",
-            payload: pullRequest(phase),
+            payload: pullRequest(phase === "before" ? "open" : "merged"),
           }),
           subagentRecord(`subagent:${phase}`, {
             runId,
@@ -964,7 +979,15 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
       });
       const received = Array.from(yield* Stream.runCollect(events));
       const wire = JSON.stringify([received, checkpointDetail]);
-      for (const hidden of [worktreePath, branch, changedFile, sessionFile]) {
+      for (const hidden of [
+        worktreePath,
+        branch,
+        changedFile,
+        sessionFile,
+        repository,
+        pullRequestTitle,
+        checkName,
+      ]) {
         assert.notInclude(wire, hidden);
       }
 
@@ -975,7 +998,9 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
       if (snapshot?.kind !== "snapshot") return assert.fail("Expected a thread snapshot.");
       const { projection } = snapshot;
       assert.equal(projection.thread.title, "Renamed before");
-      assert.equal(projection.thread.pullRequests?.[0]?.snapshot?.state, "open");
+      const link = projection.thread.pullRequests?.[0];
+      assert.equal(link?.snapshot?.state, "open");
+      assert.equal(link?.watch?.checksPending, true);
       assert.equal(projection.providerSessions[0]?.status, "running");
       assert.isTrue(projection.providerThreads.some((row) => row.nativeThreadRef?.driver === "pi"));
       assert.equal(projection.providerTurns[0]?.status, "running");
@@ -992,6 +1017,10 @@ it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: t
           "run.updated",
         ],
       );
+      // It names the same link, so the page replaces the one it has.
+      const linkUpdate = live.find((event) => event.type === "thread.pull-request-link-updated");
+      assert.equal(linkUpdate?.payload.snapshot?.state, "merged");
+      assert.equal(linkUpdate?.payload.repository, link?.repository);
       const subagentPrompts = [
         ...projection.visibleTurnItems.map((row) => row.item),
         ...live.flatMap((event) => (event.type === "turn-item.updated" ? [event.payload] : [])),

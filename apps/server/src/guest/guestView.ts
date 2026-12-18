@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The projections are synchronous, so the digest must be too.
+import * as NodeCrypto from "node:crypto";
+
 import type {
   GuestShareView,
   GuestThreadModel,
@@ -13,17 +16,51 @@ import type {
   OrchestrationV2ThreadProjection,
   ServerProvider,
   ThreadPullRequestLink,
+  ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+
+import { threadPullRequestKeyOf } from "../sourceControl/threadPullRequests.ts";
 
 // Stands in for paths and refs the schema requires but the guest page never reads.
 const HIDDEN = ".";
 
-// The working indicator reads a link's state and watch, never its branches.
+const guestPullRequestWatch = (watch: ThreadPullRequestWatch): ThreadPullRequestWatch => ({
+  startedAt: watch.startedAt,
+  headSha: null,
+  failedChecks: [],
+  passed: watch.passed,
+  passedChecks: [],
+  remarksThrough: watch.remarksThrough,
+  remarkIds: [],
+  conflicting: watch.conflicting,
+  wakes: watch.wakes,
+  ...(watch.checksPending === undefined ? {} : { checksPending: watch.checksPending }),
+  ...(watch.until === undefined ? {} : { until: watch.until }),
+});
+
+// The working indicator reads a link's source, state and watch. A digest stands in for the
+// repository, so an update still replaces the link it belongs to.
 const guestPullRequestLink = (link: ThreadPullRequestLink): ThreadPullRequestLink => ({
-  ...link,
+  host: HIDDEN,
+  repository: NodeCrypto.hash("sha256", threadPullRequestKeyOf(link), "hex"),
+  number: link.number,
+  url: HIDDEN,
+  source: link.source,
+  linkedAt: link.linkedAt,
   snapshot:
-    link.snapshot === null ? null : { ...link.snapshot, headBranch: HIDDEN, baseBranch: HIDDEN },
+    link.snapshot === null
+      ? null
+      : {
+          state: link.snapshot.state,
+          title: HIDDEN,
+          headBranch: HIDDEN,
+          baseBranch: HIDDEN,
+          isDraft: link.snapshot.isDraft,
+          updatedAt: link.snapshot.updatedAt,
+          syncedAt: link.snapshot.syncedAt,
+        },
   stack: null,
+  ...(link.watch === undefined ? {} : { watch: guestPullRequestWatch(link.watch) }),
 });
 
 // Listed field by field, so a field added to the thread stays the owner's until it is added here.
