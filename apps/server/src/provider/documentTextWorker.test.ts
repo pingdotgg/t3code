@@ -981,3 +981,39 @@ it("keeps EPUB SVG diagram labels apart outside figures", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps MathML accents distinct from EPUB equation limits", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-epub-mathml-accents-"));
+  try {
+    const path = NodePath.join(folder, "accents.epub");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        "META-INF/container.xml":
+          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+        "book.opf":
+          '<package><manifest><item id="c1" href="c1.xhtml"/></manifest><spine><itemref idref="c1"/></spine></package>',
+        "c1.xhtml":
+          '<html xmlns="http://www.w3.org/1999/xhtml"><body>' +
+          '<p>Series: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+          "<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mn>234</mn></munderover><mi>i</mi>" +
+          "<mo>+</mo><munder><mo>∏</mo><mi>k</mi></munder><mover><mi>x</mi><mo>→</mo></mover>" +
+          "<mo>+</mo><mover><mo>∫</mo><mo>¯</mo></mover>" +
+          '<mo>+</mo><mover accent="false"><mo>∫</mo><mo accent="true">¯</mo></mover>' +
+          '<mo>+</mo><mover><mo>∫</mo><mstyle accent="false"><mo>¯</mo></mstyle></mover>' +
+          "<mo>+</mo><mover><mo>∫</mo><mo>′</mo></mover>" +
+          "<mo>+</mo><munderover><mo>∑</mo><mi>i</mi><mo>′</mo></munderover>" +
+          "<mo>+</mo><msup><mstyle><mi>x</mi></mstyle><mn>2</mn></msup>" +
+          "<mo>+</mo><munder><mstyle><mo>∫</mo></mstyle><mn>2</mn></munder>" +
+          '<mo>+</mo><mover><mo movablelimits="true">∑</mo><mo>¯</mo></mover>' +
+          '<mo>+</mo><munderover accent="TRUE"><mo>∫</mo><mn>0</mn><mo accent="false">¯</mo></munderover></math>.</p>' +
+          "</body></html>",
+      }),
+    );
+    expect(await extractDocumentText(path, ".epub")).toBe(
+      "Series: ∑_(i=1)^234 i+∏_k x→+∫¯+∫^¯+∫^(¯)+∫′+∑_i′+(x)^2+∫2+∑^¯+∫¯_0.",
+    );
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
