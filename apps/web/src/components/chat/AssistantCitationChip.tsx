@@ -56,28 +56,23 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
   };
 }
 
-// Save's center, measured from the comment popup's bottom-right corner, plus the popover's 4px
-// side offset. Anchoring there puts Save under the cursor that clicked Cite.
-const SAVE_FROM_POPUP_CORNER = { x: 35, y: 25 };
+// Send is optional and both labels are translated. Measure Save before placing it under the click.
+function saveOffset(popup: HTMLElement | null) {
+  const save = popup?.querySelector("[data-citation-save]");
+  if (!popup || !save) return null;
+  const button = save.getBoundingClientRect();
+  const bounds = popup.getBoundingClientRect();
+  return {
+    x: bounds.right - button.left - button.width / 2,
+    y: bounds.bottom - button.top - button.height / 2,
+  };
+}
 
 /** Where the comment popup attaches; its in-view check must use the same rect. */
-function resolveCommentAnchorRect({
-  source,
-  range,
-  viewport,
-  clickedAt,
-}: AssistantCitationSourceAnchor) {
+function resolveCommentAnchorRect({ source, range, clickedAt }: AssistantCitationSourceAnchor) {
   const bounds = source.getBoundingClientRect();
   if (clickedAt) {
-    const y = bounds.top + clickedAt.y;
-    // A click low on the toolbar must not push the anchor past the timeline's bottom edge.
-    const bottom = viewport.getBoundingClientRect().bottom - 1;
-    return new DOMRect(
-      bounds.left + clickedAt.x + SAVE_FROM_POPUP_CORNER.x,
-      Math.max(y, Math.min(y + SAVE_FROM_POPUP_CORNER.y, bottom)),
-      0,
-      0,
-    );
+    return new DOMRect(bounds.left + clickedAt.x, bounds.top + clickedAt.y, 0, 0);
   }
   const rects = range.getClientRects();
   const rect = rects.item(rects.length - 1) ?? range.getBoundingClientRect();
@@ -361,6 +356,24 @@ export function AssistantCitationChip({
               {...composerFloatingLayerProps}
               side={activeSourceAnchor && !activeSourceAnchor.clickedAt ? "bottom" : "top"}
               align="end"
+              alignOffset={
+                activeSourceAnchor?.clickedAt
+                  ? () => -(saveOffset(commentPopupRef.current)?.x ?? 0)
+                  : undefined
+              }
+              sideOffset={
+                activeSourceAnchor?.clickedAt
+                  ? ({ side, positioner }) => {
+                      const offset = saveOffset(commentPopupRef.current);
+                      if (!offset || side !== "top") return 4;
+                      // If the popup would shift sideways, keep the entire row clear of the pointer.
+                      const right = resolveCommentAnchorRect(activeSourceAnchor).right + offset.x;
+                      return right > view.innerWidth - 8 || right - positioner.width < 8
+                        ? 4
+                        : -offset.y;
+                    }
+                  : undefined
+              }
               anchor={popupAnchor}
               initialFocus={() => {
                 const input = commentInputRef.current;
