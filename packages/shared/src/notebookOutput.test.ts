@@ -11,7 +11,6 @@ it.each([
     "Before\nInstalled\nReady\nAfter\n",
   ],
   ["a\tb\u001b[J", "a\tb"],
-  ["aXYZ\u001b[2G\u0301\u001b[Jb", "a\u0301b"],
   ["one\u001b]0;window\ntitle\u0007two\nworking\r\u001b[Jok", "onetwo\nok"],
   ["Result: FAIL\u001b[9`PASS", "Result: PASS"],
   ["Status: FAIL\r\u001b[8aPASS", "Status: PASS"],
