@@ -349,6 +349,7 @@ export function McpConsent({
               onChange={(event) => setPairingCode(event.currentTarget.value)}
               placeholder={gt`Paste a code`}
               spellCheck={false}
+              data-broadcast-field
               value={pairingCode}
             />
             <p className="text-xs text-muted-foreground">

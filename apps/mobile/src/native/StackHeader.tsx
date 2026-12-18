@@ -168,6 +168,10 @@ function stabilizeOptionFunctions(
   return value;
 }
 
+export type ScreenOptions = NativeStackNavigationOptions & {
+  readonly headerMinimizationDisabled?: boolean;
+};
+
 /**
  * Sets the current screen's options. Inside a workspace tab slot they're kept for that slot, so
  * slots rendering the same route never overwrite each other's header.
@@ -178,10 +182,8 @@ export function useScreenOptionsWriter() {
   const routeKey = use(NavigationRouteContext)?.key;
   return useMemo(() => {
     if (setSlotOptions && routeKey !== undefined)
-      return (options: NativeStackNavigationOptions) => setSlotOptions(routeKey, options);
-    return navigation
-      ? (options: NativeStackNavigationOptions) => navigation.setOptions(options)
-      : null;
+      return (options: ScreenOptions) => setSlotOptions(routeKey, options);
+    return navigation ? (options: ScreenOptions) => navigation.setOptions(options) : null;
   }, [navigation, routeKey, setSlotOptions]);
 }
 

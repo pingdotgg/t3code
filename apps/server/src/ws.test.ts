@@ -2918,6 +2918,29 @@ it.effect("a git action that fails partway still refreshes the repository status
   }),
 );
 
+it.effect("stopping a Git stream interrupts the push and refreshes after cleanup", () =>
+  Effect.gen(function* () {
+    const pushing = yield* Deferred.make<void>();
+    const events: string[] = [];
+    const push = Deferred.succeed(pushing, undefined).pipe(
+      Effect.andThen(Effect.never),
+      Effect.onInterrupt(() => Effect.sync(() => events.push("interrupted"))),
+    );
+    const fiber = yield* Ws.runGitStackedActionStream(
+      { actionId: "action", cwd: "/repo", action: "commit_push" },
+      {
+        gitWorkflow: { runStackedAction: () => push },
+        refreshStatus: (cwd) => Effect.sync(() => void events.push(cwd)),
+        beforeCheckout: Effect.void,
+        onSuccess: () => Effect.sync(() => void events.push("success")),
+      },
+    ).pipe(Stream.runDrain, Effect.forkChild);
+    yield* Deferred.await(pushing);
+    yield* Fiber.interrupt(fiber);
+    assert.deepEqual(events, ["interrupted", "/repo"]);
+  }),
+);
+
 // Pruned history cannot be replayed: a cursor below the boundary must resync from a snapshot,
 // or, for a shell client that loads it over HTTP, be told to without the server building one.
 it.effect.each([

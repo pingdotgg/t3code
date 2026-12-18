@@ -24,7 +24,7 @@ import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useFleetUpdateButton } from "../../updates/useFleetUpdateButton";
-import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
+import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
 import { useOpenPullRequestReference } from "../../pull-requests/useOpenPullRequestReference";
 
 const SEARCH_LABELS = {
@@ -86,18 +86,14 @@ export function WorkspaceToolbar(props: {
     workspace.dispatch({ type: "search", tab: selectedTab });
     if (props.sidebar && !panes.primarySidebarVisible) togglePrimarySidebar();
   }, [workspace, selectedTab, props.sidebar, panes.primarySidebarVisible, togglePrimarySidebar]);
-  const searchHistory = useThreadSearchHistory(
-    (query) => {
-      enterSearch();
-      workspace.dispatch({ type: "query", query, tab: "threads" });
-      searchRef.current?.setText(query);
-      searchRef.current?.focus();
-    },
-    () => {
-      workspace.dispatch({ type: "query", query: "", tab: "threads" });
-      searchRef.current?.setText("");
-    },
-  );
+  const rememberSearch = useRememberThreadSearch();
+  const lastNativeQueryRef = useRef(tab.query);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes externally selected recent searches into the native UISearchBar
+  useEffect(() => {
+    if (selectedTab !== "threads" || tab.query === lastNativeQueryRef.current) return;
+    lastNativeQueryRef.current = tab.query;
+    searchRef.current?.setText(tab.query);
+  }, [selectedTab, tab.query]);
   const focusSearch = () => {
     if (!isTabActive(selectedTab)) return false;
     if (duoSearch || !NATIVE_LIQUID_GLASS_SUPPORTED) enterSearch();
@@ -105,7 +101,8 @@ export function WorkspaceToolbar(props: {
     return true;
   };
   const cancelSearch = () => {
-    if (selectedTab === "threads") searchHistory.remember(tab.query);
+    if (selectedTab === "threads") rememberSearch(tab.query);
+    lastNativeQueryRef.current = "";
     workspace.cancelSearch(selectedTab);
   };
   const searchFocused = () =>
@@ -121,13 +118,17 @@ export function WorkspaceToolbar(props: {
   const searchHostVisible = focused || settingsListOnTop || primaryColumn?.presented === true;
   const restoreSearch = () => {
     // A search cancelled while its screen was covered leaves its text in the native field.
-    if (tab.searchMode === "resting") searchRef.current?.setText("");
+    if (tab.searchMode === "resting") {
+      lastNativeQueryRef.current = "";
+      searchRef.current?.setText("");
+    }
     if (
       searchHostVisible &&
       searchVisible &&
       isTabActive(selectedTab) &&
       shouldRestoreNativeSearch(tab, duoSearch)
     ) {
+      lastNativeQueryRef.current = tab.query;
       searchRef.current?.setText(tab.query);
       // Integrated search collapses to its button when its screen reappears,
       // which would hide the query that still filters the list.
@@ -216,7 +217,7 @@ export function WorkspaceToolbar(props: {
                   onFocus: searchFocused,
                   onBlur: () => workspace.dispatch({ type: "expand", tab: selectedTab }),
                   onSearchButtonPress: () => {
-                    if (selectedTab === "threads") searchHistory.remember(tab.query);
+                    if (selectedTab === "threads") rememberSearch(tab.query);
                     if (selectedTab === "pullRequests" && openPullRequestReference(tab.query)) {
                       workspace.dispatch({ type: "query", query: "", tab: selectedTab });
                       searchRef.current?.setText("");
@@ -224,6 +225,7 @@ export function WorkspaceToolbar(props: {
                     searchRef.current?.blur();
                   },
                   onChangeText: ({ nativeEvent }) => {
+                    lastNativeQueryRef.current = nativeEvent.text;
                     workspace.dispatch({
                       type: "query",
                       query: nativeEvent.text,
@@ -255,9 +257,6 @@ export function WorkspaceToolbar(props: {
               {...fleetUpdate}
             />
           ) : null}
-          {selectedTab === "threads" && searchHistory.menu
-            ? createNativeHeaderMenu(searchHistory.menu)
-            : null}
           {nativeToolbarCompose ? composeButton : null}
           {headerComposeButton}
           {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (

@@ -56,6 +56,7 @@ import {
 } from "@t3tools/shared/composerTrigger";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -269,6 +270,7 @@ function slashItems(input: {
 }): CommandItem[] {
   const { resolve } = input;
   const query = input.trigger.query.toLowerCase();
+  const nfcQuery = query.normalize("NFC");
   const items: CommandItem[] = "model".includes(query)
     ? [
         {
@@ -307,7 +309,8 @@ function slashItems(input: {
       input.provider.driver,
     );
     for (const command of commands) {
-      if (!command.name.toLowerCase().includes(query)) continue;
+      const name = command.name.toLowerCase();
+      if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
@@ -548,14 +551,16 @@ function usePullRequestSearch(input: {
       pending,
     };
   }
-  const words = input.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = foldPullRequestCompletionSearch(input.query).split(/\s+/).filter(Boolean);
   const unique = new Map<string, (typeof listed)[number]>();
   for (const entry of listed) {
     if (
       entry.projectId === input.projectId &&
       entry.repository.toLowerCase() === repository &&
       words.every((word) =>
-        `${entry.title} ${entry.headBranch} ${entry.baseBranch}`.toLowerCase().includes(word),
+        foldPullRequestCompletionSearch(
+          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
+        ).includes(word),
       )
     ) {
       const key = threadPullRequestKeyOf(entry);
