@@ -14229,6 +14229,17 @@
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
   "20102b1884591f73": "Noch keine Agenten",
+  "af6000719e009287": "Frühere Agenten ausblenden",
+  "5936354821638c52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Frühere Agenten (", ["count"], ")"],
+        "other": ["Frühere Agenten (", ["count"], ")"]
+      }
+    ]
+  ],
   "c3a48b9bbe9004ae": "Verbrauchte Nutzung anzeigen",
   "9fb5b0ab2b41bf4d": "Nutzungsbalken von 0 % bis 100 % Verbrauch füllen, statt die verbleibende Menge zu leeren.",
   "e888395725d21116": [

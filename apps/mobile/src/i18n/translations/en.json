@@ -13959,6 +13959,17 @@
   "d26940b4c84bc412": "Could not pair directly",
   "cf60d69dc03bf548": "This route changed or was removed while pairing.",
   "20102b1884591f73": "No agents yet",
+  "af6000719e009287": "Hide earlier agents",
+  "5936354821638c52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Earlier agents (", ["count"], ")"],
+        "other": ["Earlier agents (", ["count"], ")"]
+      }
+    ]
+  ],
   "c3a48b9bbe9004ae": "Show usage consumed",
   "9fb5b0ab2b41bf4d": "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
   "e888395725d21116": [

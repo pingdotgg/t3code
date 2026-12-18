@@ -216,6 +216,8 @@ function agentSections(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentSec
   return sections;
 }
 
+const EARLIER_AGENTS_PAGE_SIZE = 20;
+
 type AgentTreeContext = {
   readonly environmentId: EnvironmentId;
   readonly reach: ReturnType<typeof useLinkedThreadReach>;
@@ -421,6 +423,9 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     threadId,
   }));
 
+  const [showEarlier, setShowEarlier] = useState(false);
+  const [earlierLimit, setEarlierLimit] = useState(EARLIER_AGENTS_PAGE_SIZE);
+
   useMountThreadFamily(threadRef, "sheet");
   const familyReadState = threadFamilyRead(
     useAtomValue(threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId)),
@@ -459,11 +464,28 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         projection: subagentsSource,
         shells: descendantShells,
         childShellsComplete: familyReadState === "settled",
+        includeEarlier: showEarlier,
+        earlierLimit,
         resolve: m,
       }),
-    [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
+    [
+      descendantShells,
+      earlierLimit,
+      familyReadState,
+      m,
+      showEarlier,
+      subagentsSource,
+      threadRef.threadId,
+    ],
   );
-  const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
+  const primarySections = useMemo(
+    () => agentSections(overview.primaryRows),
+    [overview.primaryRows],
+  );
+  const earlierSections = useMemo(
+    () => (showEarlier ? agentSections(overview.earlierRows) : []),
+    [overview.earlierRows, showEarlier],
+  );
   const reachSubagents = useMemo(
     () => [
       ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
@@ -541,6 +563,35 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     onOpen: open,
   };
   const running = overview.liveCount;
+  const renderSections = (list: ReadonlyArray<AgentSection>, keyPrefix: string) =>
+    list.map((section) =>
+      section.kind === "workflow" ? (
+        <ThreadWorkflowGroup
+          key={`${keyPrefix}:${section.node.row.key}`}
+          environmentId={threadRef.environmentId}
+          subagent={section.subagent}
+          group={section.group}
+          memberDescendants={overview.workflowMemberDescendants}
+          renderDescendants={(rows) => (
+            <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={tree} />
+          )}
+          onOpen={(childThreadId: ThreadId, title: string) =>
+            open({ environmentId: threadRef.environmentId, threadId: childThreadId }, title)
+          }
+        />
+      ) : (
+        <TreeCard key={`${keyPrefix}:${section.nodes[0]!.row.key}`}>
+          {section.nodes.map((node, index) => (
+            <View key={node.row.key}>
+              {index === 0 ? null : (
+                <View layout={{ height: 1 }} style={{ background: theme.separator }} />
+              )}
+              <AgentSubtree node={node} level={0} branch={null} tree={tree} />
+            </View>
+          ))}
+        </TreeCard>
+      ),
+    );
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -557,7 +608,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         }}
       />
       <ScrollPage gap={16} paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
-        {sections.length === 0 ? (
+        {primarySections.length === 0 && overview.earlierCount === 0 ? (
           <Text
             key="empty"
             fontSize={14}
@@ -568,34 +619,70 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             {m(msg("No agents yet"))}
           </Text>
         ) : (
-          sections.map((section) =>
-            section.kind === "workflow" ? (
-              <ThreadWorkflowGroup
-                key={section.node.row.key}
-                environmentId={threadRef.environmentId}
-                subagent={section.subagent}
-                group={section.group}
-                memberDescendants={overview.workflowMemberDescendants}
-                renderDescendants={(rows) => (
-                  <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={tree} />
-                )}
-                onOpen={(childThreadId: ThreadId, title: string) =>
-                  open({ environmentId: threadRef.environmentId, threadId: childThreadId }, title)
-                }
-              />
-            ) : (
-              <TreeCard key={section.nodes[0]!.row.key}>
-                {section.nodes.map((node, index) => (
-                  <View key={node.row.key}>
-                    {index === 0 ? null : (
-                      <View layout={{ height: 1 }} style={{ background: theme.separator }} />
-                    )}
-                    <AgentSubtree node={node} level={0} branch={null} tree={tree} />
+          <>
+            {renderSections(primarySections, "primary")}
+            {overview.earlierCount > 0 ? (
+              <TreeCard key="earlier-toggle">
+                <Pressable onPress={() => setShowEarlier((current) => !current)}>
+                  <View
+                    layout={{
+                      minHeight: 44,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      paddingLeft: 16,
+                      paddingRight: 16,
+                      paddingTop: 12,
+                      paddingBottom: 12,
+                    }}
+                  >
+                    <Text fontSize={13} fontWeight="medium" color={theme.muted}>
+                      {showEarlier
+                        ? m(msg("Hide earlier agents"))
+                        : m(
+                            msg`${plural(
+                              { count: overview.earlierCount },
+                              {
+                                one: part`Earlier agents (${{ count: overview.earlierCount }})`,
+                                other: part`Earlier agents (${{ count: overview.earlierCount }})`,
+                              },
+                            )}`,
+                          )}
+                    </Text>
+                    <Icon
+                      name={showEarlier ? "chevron.up" : "chevron.down"}
+                      size={13}
+                      color={theme.iconMuted}
+                    />
                   </View>
-                ))}
+                </Pressable>
               </TreeCard>
-            ),
-          )
+            ) : null}
+            {showEarlier ? renderSections(earlierSections, "earlier") : null}
+            {showEarlier && overview.remainingEarlierCount > 0 ? (
+              <TreeCard key="earlier-show-more">
+                <Pressable
+                  onPress={() => setEarlierLimit((current) => current + EARLIER_AGENTS_PAGE_SIZE)}
+                >
+                  <View
+                    layout={{
+                      minHeight: 44,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      paddingLeft: 16,
+                      paddingRight: 16,
+                      paddingTop: 12,
+                      paddingBottom: 12,
+                    }}
+                  >
+                    <Text fontSize={13} fontWeight="medium" color={theme.muted}>
+                      {m(msg("Show more"))}
+                    </Text>
+                  </View>
+                </Pressable>
+              </TreeCard>
+            ) : null}
+          </>
         )}
       </ScrollPage>
     </View>

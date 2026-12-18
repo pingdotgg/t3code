@@ -15286,6 +15286,17 @@
   "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
   "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
   "20102b1884591f73": "Brak agentów",
+  "af6000719e009287": "Ukryj wcześniejszych agentów",
+  "5936354821638c52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wcześniejsi agenci (", ["count"], ")"],
+        "other": ["Wcześniejsi agenci (", ["count"], ")"]
+      }
+    ]
+  ],
   "c3a48b9bbe9004ae": "Pokaż wykorzystane limity",
   "9fb5b0ab2b41bf4d": "Wypełniaj paski limitów od 0% do 100% wykorzystania zamiast zmniejszać pozostały limit.",
   "e888395725d21116": [

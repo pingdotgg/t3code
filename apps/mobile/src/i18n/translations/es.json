@@ -14192,6 +14192,17 @@
   "d26940b4c84bc412": "No se pudo emparejar directamente",
   "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
   "20102b1884591f73": "Aún no hay agentes",
+  "af6000719e009287": "Ocultar agentes anteriores",
+  "5936354821638c52": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Agentes anteriores (", ["count"], ")"],
+        "other": ["Agentes anteriores (", ["count"], ")"]
+      }
+    ]
+  ],
   "c3a48b9bbe9004ae": "Mostrar uso consumido",
   "9fb5b0ab2b41bf4d": "Llenar las barras de límites del 0 % al 100 % usado en lugar de vaciar la cuota restante.",
   "e888395725d21116": [
