@@ -716,9 +716,35 @@ export const make = Effect.gen(function* () {
     yield* logUpdaterWarning(message);
   });
 
+  const updateRestartMarkerDir = environment.path.join(environment.baseDir, "runtime");
+
+  // Record the attempt before transferring bytes. A quit or crash can skip every failure handler.
+  const recordDownloadAttempt = Effect.fn("desktop.updates.recordDownloadAttempt")(
+    function* (path: string, version: string) {
+      const previous = yield* fileSystem.readFileString(path).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeed(null),
+        ),
+      );
+      if (previous === version) return false;
+      yield* fileSystem.makeDirectory(updateRestartMarkerDir, { recursive: true });
+      yield* fileSystem.writeFileString(path, version);
+      return true;
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.catch((error) =>
+          logUpdaterWarning("Could not track the update download.", { errorTag: error._tag }).pipe(
+            Effect.as(false),
+          ),
+        ),
+      ),
+  );
+
   // A poll already checked the feed. Only explicit downloads and missing-file recovery refresh it.
   const downloadAvailableUpdate = Effect.fn("desktop.updates.downloadAvailableUpdate")(function* (
-    refresh: boolean,
+    source: "background" | "explicit",
     minimumVersion?: string,
   ) {
     const admission = yield* Effect.scoped(
@@ -751,7 +777,7 @@ export const make = Effect.gen(function* () {
     const offered = yield* Ref.get(updateStateRef);
     let state = offered;
     return yield* Effect.gen(function* () {
-      if (refresh) {
+      if (source === "explicit") {
         // electron-updater downloads what its last check found, which can be hours old.
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
         const checked = yield* runUpdaterCheck(
@@ -783,8 +809,16 @@ export const make = Effect.gen(function* () {
         yield* failDownload(`The update feed no longer offers ${minimumVersion}.`);
         return { accepted: true, completed: false };
       }
-      if (state.status !== "available") {
+      if (state.status !== "available" || state.availableVersion === null) {
         return { accepted: true, completed: false };
+      }
+      const attemptPath = environment.path.join(
+        updateRestartMarkerDir,
+        `desktop-update-download-${state.channel}`,
+      );
+      const firstAttempt = yield* recordDownloadAttempt(attemptPath, state.availableVersion);
+      if (!firstAttempt && source === "background") {
+        return { accepted: false, completed: false };
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
       yield* electronUpdater.setDisableDifferentialDownload(
@@ -792,6 +826,8 @@ export const make = Effect.gen(function* () {
       );
       yield* logUpdaterInfo("downloading update");
       yield* electronUpdater.downloadUpdate;
+      // A later launch can let electron-updater validate and reuse its completed cache entry.
+      yield* fileSystem.remove(attemptPath, { force: true }).pipe(Effect.ignore);
       return { accepted: true, completed: true };
     }).pipe(
       Effect.catchTags({
@@ -836,7 +872,6 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const updateRestartMarkerDir = environment.path.join(environment.baseDir, "runtime");
   const updateRestartMarkerPath = environment.path.join(
     updateRestartMarkerDir,
     DESKTOP_UPDATE_RESTART_MARKER_FILE,
@@ -1160,7 +1195,7 @@ export const make = Effect.gen(function* () {
         version: retainedVersion,
       });
       yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
-      const download = yield* downloadAvailableUpdate(true, retainedVersion);
+      const download = yield* downloadAvailableUpdate("explicit", retainedVersion);
       if (!download.completed) {
         return {
           accepted: download.accepted,
@@ -1192,7 +1227,7 @@ export const make = Effect.gen(function* () {
     }
     const state = yield* Ref.get(updateStateRef);
     if (state.status === "available" && state.availableVersion !== previousInstallTarget) {
-      yield* downloadAvailableUpdate(false);
+      yield* downloadAvailableUpdate("background");
     }
   });
 
@@ -1647,7 +1682,7 @@ export const make = Effect.gen(function* () {
       };
     }),
     download: Effect.gen(function* () {
-      const result = yield* downloadAvailableUpdate(true);
+      const result = yield* downloadAvailableUpdate("explicit");
       return {
         accepted: result.accepted,
         completed: result.completed,
