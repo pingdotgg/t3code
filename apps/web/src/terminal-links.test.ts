@@ -16,6 +16,19 @@ function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLi
 }
 
 describe("extractTerminalLinks", () => {
+  it("preserves complete Node frame locations in colon-named project folders", () => {
+    expect(
+      extractTerminalLinks("    at load (/tmp/queue:old/source dir/index.js:14:6)").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["/tmp/queue:old/source dir/index.js:14:6"]);
+    expect(
+      extractTerminalLinks("    at /tmp/queue:old/source dir/index.js:14:6").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["/tmp/queue:old/source dir/index.js:14:6"]);
+  });
+
   it.each([String.raw`src\index.ts:12`, String.raw`C:\Users\Jane\project\index.ts:12`])(
     "finds Windows path %s",
     (text) => {
