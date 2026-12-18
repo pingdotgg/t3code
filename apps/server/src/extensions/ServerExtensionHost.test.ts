@@ -134,11 +134,15 @@ const ADDON = { manifestSha256: "a".repeat(64), truhubVersion: "0.0.0-test" };
 /**
  * Runs `body` on the test clock, which reports each wait of one of `durations` as it begins.
  * `pass(d)` waits for a wait of `d` to begin, then moves the clock past it: a deadline passes only
- * once something is waiting on it, and no real time goes by.
+ * once something is waiting on it, and no real time goes by. `beginsAfter(d)` forgets the waits
+ * begun so far, and gives what waits for a wait of `d` that begins from then on, with no time moved.
  */
 const withDeadlines = <A, E, R>(
   durations: ReadonlyArray<Duration.Input>,
-  body: (pass: (duration: Duration.Input) => Effect.Effect<void>) => Effect.Effect<A, E, R>,
+  body: (
+    pass: (duration: Duration.Input) => Effect.Effect<void>,
+    beginsAfter: (duration: Duration.Input) => Effect.Effect<Effect.Effect<void>>,
+  ) => Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
     const testClock = yield* TestClock.testClockWith(Effect.succeed);
@@ -160,7 +164,17 @@ const withDeadlines = <A, E, R>(
         assert.strictEqual(yield* Queue.take(started), millis(duration));
         yield* TestClock.adjust(duration);
       });
-    return yield* body(pass).pipe(Effect.provideService(Clock.Clock, clock));
+    const beginsAfter = (duration: Duration.Input) =>
+      Queue.clear(started).pipe(
+        Effect.as(
+          Effect.gen(function* () {
+            while ((yield* Queue.take(started)) !== millis(duration)) {
+              // Another deadline began; keep waiting for this one.
+            }
+          }),
+        ),
+      );
+    return yield* body(pass, beginsAfter).pipe(Effect.provideService(Clock.Clock, clock));
   });
 
 /**
@@ -770,7 +784,7 @@ describe.runIf(installedExtension() === null)("a runtime add-on in the host", ()
     return Effect.gen(function* () {
       const writing = yield* Queue.unbounded<void>();
       const release = yield* Deferred.make<void>();
-      return yield* withDeadlines(["1 second"], (pass) =>
+      return yield* withDeadlines(["1 second"], (pass, beginsAfter) =>
         Effect.gen(function* () {
           const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension, {
             cleanupDeadline: "1 second",
@@ -799,16 +813,18 @@ describe.runIf(installedExtension() === null)("a runtime add-on in the host", ()
           const off = yield* Effect.forkChild(extensionHost.setAvailable(false));
           yield* pass("1 second");
           assert.isFalse(yield* Fiber.join(off));
-          // A switch on waits for the old write, and is cancelled while it waits.
+          // A switch on waits for the old write, and is cancelled while it waits: once its wait
+          // (bounded by the cleanup deadline) has begun, not after a guess at the scheduling.
+          const waits = yield* beginsAfter("1 second");
           const on = yield* Effect.forkChild(extensionHost.setAvailable(true));
-          yield* Effect.yieldNow;
+          yield* waits;
           yield* Fiber.interrupt(on);
 
-          // The old write settles. The next switch on finds the store free, at once.
+          // The old write settles. The next switch on finds the store free, with no time moved:
+          // its registration reads the settings file for real, and a deadline moved past during
+          // that read would fail it falsely. A stranded permit would leave it waiting for good.
           yield* Deferred.succeed(release, undefined);
-          const again = yield* Effect.forkChild(extensionHost.setAvailable(true));
-          assert.isTrue(yield* endsWithin(again, "500 millis"));
-          assert.isTrue(yield* Fiber.join(again));
+          assert.isTrue(yield* extensionHost.setAvailable(true));
           assert.strictEqual(registrations, 2);
         }),
       ).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));

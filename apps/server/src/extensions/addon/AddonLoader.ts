@@ -2275,7 +2275,14 @@ export const makeLoader = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       bindingWrites += 1;
       const { lease } = yield* current;
-      if (lease === null) return;
+      if (lease === null) {
+        // No lease: any write, even of the account last checked (a reconnect after a transient
+        // "unbound"), asks again at the next tick instead of at the next decision, hours away.
+        // `checkedFor` is cleared too, so no stale account can hold that check back.
+        rebound = true;
+        checkedFor = Option.none();
+        return;
+      }
       if (next === "unknown") {
         rebound = true;
         return yield* revoke("the binding was written and what it holds now is not known");

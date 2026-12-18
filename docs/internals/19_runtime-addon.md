@@ -109,7 +109,9 @@ server's and the web app's full privileges, so its integrity is the whole defenc
   - **Writes are told as they happen.** Listeners (`onAccountChange`) are told before the write
     returns, from its own result, never by reading the binding again: the account it left (None
     for none), or "unknown" when the write failed or was cut short or the URL changed. Another
-    account, none or unknown revokes the lease at once. Nothing is read in the telling, so a
+    account, none or unknown revokes the lease at once. Any write while no lease is held, even of
+    the account last checked (a reconnect after a passing "unbound"), asks again at the next tick
+    rather than at the next decision hours away. Nothing is read in the telling, so a
     store that hangs never holds the write, nor an interrupt or shutdown waiting on it.
   - **Every binding read acts.** All reads go through one function: no answer within
     `BINDING_DEADLINE`, wherever it was read (a check, supply, the gate, a tick, the watch),

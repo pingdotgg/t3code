@@ -3794,6 +3794,48 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
     ),
   );
 
+  // ── Tenth round ──────────────────────────────────────────────────────────────────────────────
+
+  it.effect(
+    "the same account binding again after a transient unbound is checked at the next tick, not in 6 hours",
+    () =>
+      isolated(
+        Effect.gen(function* () {
+          const harness = yield* revocationHarness((host) => host);
+          assert.strictEqual(yield* harness.webJs, 200);
+          // TruSphere does not know this server's account for a moment: the lease goes, and the
+          // next decision is 6 hours off.
+          harness.answerBy(refusedWith("not-connected"));
+          yield* harness.loader.recheck;
+          assert.strictEqual(yield* harness.webJs, 404);
+          assert.isFalse(isExtensionAvailable());
+
+          // The person connects again: the same account is written, with no lease held.
+          harness.grant();
+          const asked = yield* Deferred.make<void>();
+          harness.onDecision(Deferred.succeed(asked, undefined).pipe(Effect.asVoid));
+          yield* harness.writeBinding(Option.some("account-a"));
+
+          // The next tick asks TruSphere again. Its decision fetches from the local channel, which
+          // the test clock does not wait for, so the ask is awaited in real time (bounded).
+          yield* TestClock.adjust("1 minute");
+          const wasAsked = yield* Effect.raceFirst(
+            Deferred.await(asked).pipe(Effect.as(true)),
+            TestClock.withLive(Effect.sleep("5 seconds")).pipe(Effect.as(false)),
+          );
+          harness.onDecision(undefined);
+          assert.isTrue(wasAsked, "no check after the same account bound again");
+          for (let change = 0; change < 3; change += 1) {
+            const seen = yield* harness.host.snapshot;
+            if (isExtensionAvailable()) break;
+            yield* seen.changed;
+          }
+          assert.strictEqual(yield* harness.webJs, 200);
+          assert.isTrue(isExtensionAvailable());
+        }).pipe(Effect.scoped, Effect.provide(hostServices)),
+      ),
+  );
+
   it.effect("a socket that connected while Work was being switched on is told when it opens", () =>
     isolated(
       Effect.gen(function* () {
