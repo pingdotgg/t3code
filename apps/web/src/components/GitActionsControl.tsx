@@ -84,7 +84,7 @@ import {
   DialogPanel,
   DialogPopup,
   DialogTitle,
-  useHasOpened,
+  useDialogRootOpen,
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "~/components/ui/menu";
@@ -1053,8 +1053,8 @@ function CheckoutGitActionsControl({
   const [pendingDefaultBranchAction, setPendingDefaultBranchAction] =
     useState<PendingDefaultBranchAction | null>(null);
   // This control re-renders with every status change; skip its dialogs until they are first used.
-  const commitDialogMounted = useHasOpened(isCommitDialogOpen);
-  const defaultBranchDialogMounted = useHasOpened(pendingDefaultBranchAction !== null);
+  const commitDialogOpen = useDialogRootOpen(isCommitDialogOpen);
+  const defaultBranchDialogOpen = useDialogRootOpen(pendingDefaultBranchAction !== null);
   const sourceControlScope = { environmentId: activeEnvironmentId, cwd: gitCwd };
   const vcsActionState = useAtomValue(vcsActionManager.stateAtom(sourceControlScope));
   const inlineSuccessExpired = useDeadlinePassed(inlineSuccess?.expiresAtMs ?? null);
@@ -1879,9 +1879,9 @@ function CheckoutGitActionsControl({
         </Tooltip>
       ) : null}
 
-      {commitDialogMounted ? (
+      {commitDialogOpen !== null ? (
         <Dialog
-          open={isCommitDialogOpen}
+          open={commitDialogOpen}
           onOpenChange={(open) => {
             if (!open) {
               setIsCommitDialogOpen(false);
@@ -2139,9 +2139,9 @@ function CheckoutGitActionsControl({
         />
       ) : null}
 
-      {defaultBranchDialogMounted ? (
+      {defaultBranchDialogOpen !== null ? (
         <Dialog
-          open={pendingDefaultBranchAction !== null}
+          open={defaultBranchDialogOpen}
           onOpenChange={(open) => {
             if (!open) setPendingDefaultBranchAction(null);
           }}
