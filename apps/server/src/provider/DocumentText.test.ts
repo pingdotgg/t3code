@@ -874,9 +874,9 @@ describe("DocumentText", () => {
             item.ext === "odt"
               ? path + "-v5.txt"
               : item.ext === "docx"
-                ? path + "-v16.txt"
+                ? path + "-v17.txt"
                 : item.ext === "pptx"
-                  ? path + "-v15.txt"
+                  ? path + "-v16.txt"
                   : item.ext === "epub"
                     ? path + "-v12.txt"
                     : extractedTextPath(path);
