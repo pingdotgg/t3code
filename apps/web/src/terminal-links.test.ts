@@ -780,6 +780,17 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["\t", "/tmp/my app/internal/store.go:7", " +0x1d"],
+    ["        ", "/tmp/my app/internal/store.go:7", ""],
+    ["\t", "C:/Program Files/Go/src/runtime/panic.go:770", " +0x132"],
+  ])("opens the Go stack frame %j%s%s at its line", (prefix, frame, suffix) => {
+    const links = extractTerminalLinks(`${prefix}${frame}${suffix}`, "/tmp/my app/cmd/server");
+    expect(links).toEqual([
+      { kind: "path", text: frame, start: prefix.length, end: prefix.length + frame.length },
+    ]);
+  });
+
+  it.each([
     "src/app/[id]/page.tsx:3:10",
     "node_modules/.pnpm/react@18.3.1/node_modules/react/index.js:12:5",
     "main.c:1:25",
