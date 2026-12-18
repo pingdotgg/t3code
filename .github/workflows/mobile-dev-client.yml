@@ -109,7 +109,7 @@ jobs:
       always() && !cancelled() &&
       github.repository == 'pingdotgg/t3code' &&
       (github.event_name != 'workflow_dispatch' || inputs.platform == 'android') &&
-      (github.event_name != 'push' || needs.check.result != 'success' || needs.check.outputs.android_apps != '[]')
+      (needs.check.result != 'success' || needs.check.outputs.android_apps != '[]')
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 45
     strategy:
@@ -291,7 +291,7 @@ jobs:
       always() && !cancelled() &&
       github.repository == 'pingdotgg/t3code' &&
       (github.event_name != 'workflow_dispatch' || inputs.platform == 'ios') &&
-      (github.event_name != 'push' || needs.check.result != 'success' || needs.check.outputs.ios_apps != '[]')
+      (needs.check.result != 'success' || needs.check.outputs.ios_apps != '[]')
     runs-on: blacksmith-12vcpu-macos-27
     timeout-minutes: 60
     strategy:
