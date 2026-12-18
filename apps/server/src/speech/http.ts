@@ -285,9 +285,9 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "cloudKeys",
         Effect.fn("environment.voice.cloudKeys")(function* (args) {
           yield* guard(args.endpoint.identifier);
-          return yield* cloud.configured.pipe(
-            Effect.catch((error) => failEnvironmentInternal("internal_error", error)),
-          );
+          return yield* cloud
+            .configured(args.query.warm)
+            .pipe(Effect.catch((error) => failEnvironmentInternal("internal_error", error)));
         }),
       )
       .handle(

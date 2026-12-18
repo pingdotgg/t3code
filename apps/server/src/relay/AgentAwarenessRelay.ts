@@ -478,8 +478,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // Android keys alerts by phase and time. Keep each child's first alert time
   // even when a sibling's newer request temporarily takes over the parent row.
   const subagentRequests = new Map<ThreadId, WaitingChild>();
-  // Removals the relay has not confirmed. Persisted because a restart loses the hold and retry
-  // timers, and nothing else re-sends a removal; the relay would show the row until its 24 h TTL.
+  // Removals and terminal updates the relay has not confirmed. Persisted because a restart loses
+  // the hold and retry timers, and nothing else re-sends them; the relay would show a live row
+  // as running until its TTL.
   const pendingRemovals = new Set<ThreadId>(
     yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET).pipe(
       Effect.map((bytes) =>
@@ -747,8 +748,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     // Confirm tombstones over live state to avoid removing active cards.
     // Confirm completion: a run can end moments before its continuation starts, and the relay
     // alerts on every move into completed.
+    const isTerminalOrRemoved =
+      snapshot.state === null ||
+      snapshot.state.phase === "completed" ||
+      snapshot.state.phase === "failed";
     const requiresConfirmation = snapshot.state === null || snapshot.state?.phase === "completed";
-    if (snapshot.state === null && relayMayHoldRow) yield* setPendingRemoval(threadId, true);
+    if (isTerminalOrRemoved && relayMayHoldRow) yield* setPendingRemoval(threadId, true);
     if (requiresConfirmation) {
       if (snapshot.state?.phase === "completed") heldCompletions.add(threadId);
       const nowMs = (yield* DateTime.now).epochMilliseconds;

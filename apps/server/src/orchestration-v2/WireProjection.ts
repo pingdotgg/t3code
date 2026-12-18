@@ -440,6 +440,14 @@ function projectRewindCheckpoint(checkpoint: OrchestrationV2Checkpoint) {
 export function capProjectionCheckpointFilesForWire(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
+  // A fork can inherit a checkpoint through visible rows without a local checkpoint record.
+  if (
+    projection.checkpoints.length === 0 &&
+    !projection.turnItems.some((item) => item.type === "checkpoint") &&
+    !projection.visibleTurnItems.some((row) => row.item.type === "checkpoint")
+  ) {
+    return projection;
+  }
   const checkpoints = projection.checkpoints.map(projectRewindCheckpoint);
   const turnItems = projection.turnItems.map(capCheckpointItemFiles);
   const visibleTurnItems = projection.visibleTurnItems.map((row) => {

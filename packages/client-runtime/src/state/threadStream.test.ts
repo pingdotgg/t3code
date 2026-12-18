@@ -40,7 +40,7 @@ import {
   applyThreadStreamItem,
   initialThreadStreamState,
 } from "./threadStream.ts";
-import { makeEnvironmentThreadState } from "./threads.ts";
+import { makeEnvironmentThreadState } from "./environmentThreads.ts";
 
 const LATER = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
 const MESSAGE_ID = MessageId.make("msg-stream-delta");

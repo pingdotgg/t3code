@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   type ComposerEnvironmentCandidate,
   matchComposerEnvironmentItems,
@@ -56,6 +57,7 @@ import {
 } from "@t3tools/shared/composerTrigger";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -171,6 +173,8 @@ type CommandItem =
 
 /** Replaces the trigger's range of the draft with `replacement`. */
 export type ComposerMenuEdit = (trigger: ComposerTrigger, replacement: string) => void;
+/** `:skill-name`: reads the local skill file and puts its instructions in place of the trigger. */
+export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) => void;
 
 const NO_PROJECT = Atom.make(null);
 const NO_WORKTREE = Atom.make<string | null>(null);
@@ -267,6 +271,7 @@ function slashItems(input: {
 }): CommandItem[] {
   const { resolve } = input;
   const query = input.trigger.query.toLowerCase();
+  const nfcQuery = query.normalize("NFC");
   const items: CommandItem[] = "model".includes(query)
     ? [
         {
@@ -305,7 +310,8 @@ function slashItems(input: {
       input.provider.driver,
     );
     for (const command of commands) {
-      if (!command.name.toLowerCase().includes(query)) continue;
+      const name = command.name.toLowerCase();
+      if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
@@ -336,12 +342,17 @@ function slashItems(input: {
 }
 
 /** `$`: apps/mobile's skill ranking, 20 at most. */
-function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, cwd: string | null) {
+function skillItems(
+  trigger: ComposerTrigger,
+  provider: ServerProvider | null,
+  cwd: string | null,
+  expandsSkillText: boolean,
+) {
   const skills = dedupeProviderSkillsByName(
     (provider ? resolveProviderSkillsForCwd(provider, cwd) : []).filter(
       isProviderSkillUserInvocable,
     ),
-  );
+  ).filter((skill) => !expandsSkillText || !skill.path.startsWith("acp://"));
   const query = providerSkillSearchText(
     normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
   );
@@ -541,14 +552,16 @@ function usePullRequestSearch(input: {
       pending,
     };
   }
-  const words = input.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = foldPullRequestCompletionSearch(input.query).split(/\s+/).filter(Boolean);
   const unique = new Map<string, (typeof listed)[number]>();
   for (const entry of listed) {
     if (
       entry.projectId === input.projectId &&
       entry.repository.toLowerCase() === repository &&
       words.every((word) =>
-        `${entry.title} ${entry.headBranch} ${entry.baseBranch}`.toLowerCase().includes(word),
+        foldPullRequestCompletionSearch(
+          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
+        ).includes(word),
       )
     ) {
       const key = threadPullRequestKeyOf(entry);
@@ -703,7 +716,9 @@ function MenuPopover(props: {
   readonly mentionsEnvironments: boolean;
   readonly projectId: ProjectId | null;
   readonly repository: string | null;
+  readonly expandsSkillText: boolean;
   readonly onEdit: ComposerMenuEdit;
+  readonly onExpandSkill: ComposerSkillExpand;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -773,7 +788,7 @@ function MenuPopover(props: {
           resolve: m,
         })
       : trigger.kind === "skill"
-        ? skillItems(trigger, props.provider, props.cwd)
+        ? skillItems(trigger, props.provider, props.cwd, props.expandsSkillText)
         : trigger.kind === "pull-request"
           ? pullRequestSearch.entries.map((entry): CommandItem => ({
               id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
@@ -801,6 +816,7 @@ function MenuPopover(props: {
                   environmentId,
                   linkedEnvironments,
                   excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
+                  threadOpens: appThreadOpens,
                   query: trigger.query,
                   now,
                 },
@@ -877,6 +893,12 @@ function MenuPopover(props: {
       case "pull-request":
         attach(pullRequestComposerContext(item.pullRequest, randomUUID()));
         return;
+      case "skill":
+        if (props.expandsSkillText) {
+          props.onExpandSkill(trigger, item.skill.path);
+          return;
+        }
+        break;
       default:
         break;
     }
@@ -983,6 +1005,8 @@ export const ComposerCommandMenu = memo(
     readonly trigger: ComposerTrigger | null;
     /** Whether only whitespace comes before the trigger in the draft. */
     readonly atPromptStart: boolean;
+    /** Whether the trigger is `:skill-name`, which inserts a skill's text instead of invoking it. */
+    readonly expandsSkillText: boolean;
     /** Whether the composer is an existing thread's rather than a new-thread draft's. */
     readonly hasThread: boolean;
     readonly picks: ReturnType<typeof useThreadPicks>;
@@ -991,6 +1015,8 @@ export const ComposerCommandMenu = memo(
     readonly cwd: string | null;
     /** Must keep its identity across renders. */
     readonly onEdit: ComposerMenuEdit;
+    /** Must keep its identity across renders. */
+    readonly onExpandSkill: ComposerSkillExpand;
   }) {
     const { picks, local, project, cwd } = props;
     const environmentId = props.threadRef.environmentId;
@@ -1003,13 +1029,14 @@ export const ComposerCommandMenu = memo(
     useEffect(() => {
       if (!cwd || !instanceId) return;
       let unmount: (() => void) | null = null;
+      const refreshAtom = providerWorkspaceSnapshotRefresh({ environmentId, instanceId, cwd });
       const start = () => {
-        unmount = appAtomRegistry.mount(
-          providerWorkspaceSnapshotRefresh({ environmentId, instanceId, cwd }),
-        );
+        unmount = appAtomRegistry.mount(refreshAtom);
       };
       if (open) {
         start();
+        // A mount reuses the atom's last plan; opening the menu is the check that renews it.
+        appAtomRegistry.refresh(refreshAtom);
         return () => unmount?.();
       }
       const timer = setTimeout(start, WORKSPACE_REFRESH_DEFER_MS);
@@ -1034,7 +1061,9 @@ export const ComposerCommandMenu = memo(
         mentionsEnvironments={offersLinkedEnvironments(picks.config)}
         projectId={picks.config && project ? project.id : null}
         repository={project?.repositoryIdentity?.displayName ?? null}
+        expandsSkillText={props.expandsSkillText}
         onEdit={props.onEdit}
+        onExpandSkill={props.onExpandSkill}
       />
     );
   },
@@ -1050,8 +1079,10 @@ export const ComposerCommandMenu = memo(
     return (
       previous.trigger === next.trigger &&
       previous.atPromptStart === next.atPromptStart &&
+      previous.expandsSkillText === next.expandsSkillText &&
       previous.hasThread === next.hasThread &&
       previous.onEdit === next.onEdit &&
+      previous.onExpandSkill === next.onExpandSkill &&
       previous.draftKey === next.draftKey &&
       previous.picks === next.picks &&
       previous.local === next.local &&
