@@ -694,7 +694,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   message,
                 }),
               ).pipe(Effect.asVoid);
-            yield* setRunningMessage("Checking for the latest version");
+            if (drainTimeout === undefined) {
+              yield* setRunningMessage("Checking for the latest version");
+            }
 
             // Recheck ownership after acquiring the cached lock in case the executable changed.
             const fresh = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
@@ -725,7 +727,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 state: null,
               });
               yield* Ref.set(stateRecipientsRef, next);
-              yield* setRunningMessage("Checking for the latest version");
+              if (drainTimeout === undefined) {
+                yield* setRunningMessage("Checking for the latest version");
+              }
             }
 
             const resolveCandidate = Effect.gen(function* () {
@@ -858,13 +862,20 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   const cancelHandle: ActiveWaitingCancel = {
                     keys: cancelKeys,
                     cancel: Effect.fn("ProviderMaintenanceRunner.cancelWaiting")(function* () {
-                      const decision = yield* Ref.modify(phaseRef, (phase) =>
-                        phase === "waiting"
-                          ? (["cancelled_now", "cancelled"] as const)
-                          : ([phase, phase] as const),
+                      const decision = yield* Effect.uninterruptible(
+                        Ref.modify(phaseRef, (phase) =>
+                          phase === "waiting"
+                            ? (["cancelled_now", "cancelled"] as const)
+                            : ([phase, phase] as const),
+                        ).pipe(
+                          Effect.tap((next) =>
+                            next === "cancelled_now"
+                              ? Deferred.succeed(cancelSignal, undefined)
+                              : Effect.void,
+                          ),
+                        ),
                       );
                       if (decision === "cancelled_now") {
-                        yield* Deferred.succeed(cancelSignal, undefined);
                         yield* Deferred.await(cancelSettled);
                         return true;
                       }

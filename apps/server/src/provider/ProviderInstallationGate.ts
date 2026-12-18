@@ -234,6 +234,9 @@ export const make = (marker: InstallingMarker) => {
     }
 
     for (const gate of instanceGates) {
+      if (gate.activeUpdates > 0) {
+        yield* reportWaitReason("in_flight_work");
+      }
       yield* gate.turnstile.takeScoped(1);
       yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -246,6 +249,9 @@ export const make = (marker: InstallingMarker) => {
       );
     }
     for (const gate of instanceGates) {
+      if (gate.activeExecutions > 0) {
+        yield* reportWaitReason("in_flight_work");
+      }
       yield* gate.room.takeScoped(ROOM_PERMITS);
     }
 

@@ -99,7 +99,7 @@ export function SidebarProviderUpdatePill() {
     void navigate({ to: "/settings/providers" });
   };
   const displayedView = renderedView?.key === view?.key ? view : (renderedView ?? view);
-  const cancelTargets = displayedView?.cancelTargets;
+  const cancelTargets = view?.key === displayedView?.key ? view?.cancelTargets : undefined;
   const canCancel =
     cancelTargets !== undefined &&
     cancelTargets.length > 0 &&

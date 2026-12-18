@@ -457,11 +457,29 @@ export function getProviderUpdateSidebarPillView(
         },
       ];
     });
+    const waitingDrivers = new Set(waitingProviders.map((provider) => provider.driver));
+    const installingProviders = activeProviders.filter(
+      (provider) => !waitingDrivers.has(provider.driver),
+    );
+    const installingLine =
+      installingProviders.length === 0
+        ? null
+        : installingProviders.length === 1
+          ? resolve(
+              msg`${{ providers: formatProviderList(installingProviders, resolve) }} update in progress.`,
+            )
+          : resolve(
+              msg`${{ providers: formatProviderList(installingProviders, resolve) }} updates are in progress.`,
+            );
     const detail =
       activeProviders.length === 1 ? waitingMessages[0]?.message : waitingMessages[0]?.formatted;
+    const descriptionLines = [
+      ...waitingMessages.map((entry) => entry.formatted),
+      ...(installingLine ? [installingLine] : []),
+    ];
     const description =
-      waitingMessages.length > 0
-        ? waitingMessages.map((entry) => entry.formatted).join("\n")
+      descriptionLines.length > 0
+        ? descriptionLines.join("\n")
         : activeProviders.length === 1
           ? resolve(
               msg`${{ providers: formatProviderList(activeProviders, resolve) }} update in progress.`,
