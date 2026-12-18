@@ -12,15 +12,18 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -33,6 +36,7 @@ import {
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -60,6 +64,11 @@ const makeLayer = (options?: {
   readonly worktreeRestore?: Layer.Layer<ThreadWorktreeRestore>;
   readonly agentScope?: Layer.Layer<never>;
   readonly runEffectWorker?: boolean;
+  readonly onRestartContinuationPending?: (runId: RunId, pending: boolean) => Effect.Effect<void>;
+  readonly onDelegatedTaskResultPending?: (
+    threadId: ThreadId,
+    pending: boolean,
+  ) => Effect.Effect<void>;
 }) => {
   const layerDb = SqlitePersistence.layerMemory;
   const layerSettings = ServerSettings.layerTest(options?.settings);
@@ -74,13 +83,44 @@ const makeLayer = (options?: {
       ...(options?.settings === undefined ? {} : { settings: options.settings }),
     },
   );
+  const layerOrchestrator =
+    options?.onRestartContinuationPending === undefined &&
+    options?.onDelegatedTaskResultPending === undefined
+      ? layerCore
+      : Layer.effect(
+          Orchestrator.OrchestratorV2,
+          Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const onRestartCheck = options.onRestartContinuationPending;
+            const onDelegatedCheck = options.onDelegatedTaskResultPending;
+            return Orchestrator.OrchestratorV2.of({
+              ...orchestrator,
+              ...(onRestartCheck === undefined
+                ? {}
+                : {
+                    restartContinuationPending: (run) =>
+                      orchestrator
+                        .restartContinuationPending(run)
+                        .pipe(Effect.tap((pending) => onRestartCheck(run.id, pending))),
+                  }),
+              ...(onDelegatedCheck === undefined
+                ? {}
+                : {
+                    delegatedTaskResultPending: (threadId, taskId) =>
+                      orchestrator
+                        .delegatedTaskResultPending(threadId, taskId)
+                        .pipe(Effect.tap((pending) => onDelegatedCheck(threadId, pending))),
+                  }),
+            });
+          }),
+        ).pipe(Layer.provideMerge(layerCore));
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
   const layerMgmt = Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
     Layer.provide(
       options?.worktreeRestore === undefined
-        ? Layer.mergeAll(layerCore, layerReceipts, layerSettings)
+        ? Layer.mergeAll(layerOrchestrator, layerReceipts, layerSettings)
         : Layer.mergeAll(
-            layerCore,
+            layerOrchestrator,
             layerReceipts,
             layerSettings,
             LegacyV1ThreadImporter.layer.pipe(Layer.provide(Layer.mergeAll(layerCore, layerDb))),
@@ -470,6 +510,324 @@ it.effect(
       const waited = yield* Fiber.join(waiter);
       expect(waited.run?.id).toBe(firstRun.id);
       expect(waited.run?.status).toBe("completed");
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "waitForThread wakes when a restart continuation enqueued after waiting starts declines without an event",
+  () => {
+    const projectId = ProjectId.make("project:thread-management:wait-restart");
+    const threadId = ThreadId.make("thread:thread-management:wait-restart");
+    const sawPending = Deferred.makeUnsafe<void>();
+    const layer = makeLayer({
+      onRestartContinuationPending: (_runId, pending) =>
+        pending ? Deferred.succeed(sawPending, undefined).pipe(Effect.asVoid) : Effect.void,
+    });
+
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const now = yield* DateTime.now;
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("wait-restart:create"),
+        threadId,
+        projectId,
+        title: "Wait restart",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("wait-restart:first"),
+        threadId,
+        messageId: MessageId.make("wait-restart:first"),
+        text: "Run turn",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const firstRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("wait-restart:running"),
+            type: "run.updated",
+            threadId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: { ...firstRun, status: "running", startedAt: now },
+          },
+        ],
+      });
+
+      const waiter = yield* threads
+        .waitForThread({
+          projectId,
+          threadId,
+          runId: firstRun.id,
+          timeoutMs: 60_000,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("50 millis");
+      expect(waiter.pollUnsafe()).toBeUndefined();
+
+      // Provider exits: atomically mark the run failed and enqueue restart continuation.
+      const effectId = `effect:restart-continuation:${firstRun.id}`;
+      yield* outbox.enqueue([
+        {
+          id: effectId,
+          commandId: CommandId.make("wait-restart:continue"),
+          threadId,
+          request: { type: "provider-runtime.continue", sourceRunId: firstRun.id },
+        },
+      ]);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("wait-restart:failed"),
+            type: "run.updated",
+            threadId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: { ...firstRun, status: "failed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* Deferred.await(sawPending);
+      expect(waiter.pollUnsafe()).toBeUndefined();
+
+      // Continuation declines without emitting any domain event; only the outbox effect settles.
+      const workerId = "wait-restart-worker";
+      let claimed = false;
+      for (let i = 0; i < 20; i += 1) {
+        const next = yield* outbox.claimNext({ workerId });
+        if (Option.isNone(next)) break;
+        if (next.value.id === effectId) {
+          claimed = true;
+          break;
+        }
+        yield* outbox.succeed({ effectId: next.value.id, workerId });
+      }
+      expect(claimed).toBe(true);
+      expect(yield* outbox.succeed({ effectId, workerId })).toBe(true);
+      const waited = yield* Fiber.join(waiter);
+      expect(waited.timedOut).toBe(false);
+      expect(waited.run?.id).toBe(firstRun.id);
+      expect(waited.run?.status).toBe("failed");
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "waitForThread with untilDelegatedWorkSettled wakes when a later run's restart continuation declines without an event",
+  () => {
+    const projectId = ProjectId.make("project:thread-management:wait-delegated-restart");
+    const parentId = ThreadId.make("thread:thread-management:wait-delegated-restart-parent");
+    const sawPending = Deferred.makeUnsafe<void>();
+    const layer = makeLayer({
+      onRestartContinuationPending: (runId, pending) =>
+        runId === RunId.make("run:wait-del-restart:wake") && pending
+          ? Deferred.succeed(sawPending, undefined).pipe(Effect.asVoid)
+          : Effect.void,
+      onDelegatedTaskResultPending: (_threadId, pending) =>
+        pending ? Deferred.succeed(sawPending, undefined).pipe(Effect.asVoid) : Effect.void,
+    });
+
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const now = yield* DateTime.now;
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("wait-del-restart:create"),
+        threadId: parentId,
+        projectId,
+        title: "Delegated restart",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("wait-del-restart:first"),
+        threadId: parentId,
+        messageId: MessageId.make("wait-del-restart:first"),
+        text: "Delegate work",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const firstRun = (yield* orchestrator.getThreadProjection(parentId)).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("wait-del-restart:delegate"),
+        parentThreadId: parentId,
+        parentRunId: firstRun.id,
+        parentNodeId: firstRun.rootNodeId!,
+        task: "Child work",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const parentAfterDelegate = yield* orchestrator.getThreadProjection(parentId);
+      const firstMessage = parentAfterDelegate.messages[0]!;
+      const subagent = parentAfterDelegate.subagents[0]!;
+      const wakeMessageId = MessageId.make("wait-del-restart:wake-message");
+      const wakeRunId = RunId.make("run:wait-del-restart:wake");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("wait-del-restart:parent-done"),
+            type: "run.updated",
+            threadId: parentId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: { ...firstRun, status: "completed", startedAt: now, completedAt: now },
+          },
+          {
+            id: EventId.make("wait-del-restart:task-done"),
+            type: "subagent.updated",
+            threadId: parentId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: {
+              ...subagent,
+              status: "completed",
+              result: "Done",
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("wait-del-restart:wake-msg"),
+            type: "message.updated",
+            threadId: parentId,
+            runId: wakeRunId,
+            occurredAt: now,
+            payload: {
+              ...firstMessage,
+              id: wakeMessageId,
+              runId: wakeRunId,
+              text: "Child completed",
+              createdAt: now,
+              updatedAt: now,
+              delegatedCompletion: {
+                parentRunId: firstRun.id,
+                generation: 1,
+                taskIds: [subagent.id],
+              },
+            },
+          },
+          {
+            id: EventId.make("wait-del-restart:wake-running"),
+            type: "run.updated",
+            threadId: parentId,
+            runId: wakeRunId,
+            occurredAt: now,
+            payload: {
+              ...firstRun,
+              id: wakeRunId,
+              ordinal: firstRun.ordinal + 1,
+              userMessageId: wakeMessageId,
+              rootNodeId: null,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "delegated_task.completion-delivery.dispose",
+        commandId: CommandId.make("wait-del-restart:dispose"),
+        parentThreadId: parentId,
+        taskId: subagent.id,
+      });
+
+      const waiter = yield* threads
+        .waitForThread({
+          projectId,
+          threadId: parentId,
+          runId: firstRun.id,
+          untilDelegatedWorkSettled: true,
+          timeoutMs: 60_000,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("50 millis");
+      expect(waiter.pollUnsafe()).toBeUndefined();
+
+      const effectId = `effect:restart-continuation:${wakeRunId}`;
+      yield* outbox.enqueue([
+        {
+          id: effectId,
+          commandId: CommandId.make("wait-del-restart:continue"),
+          threadId: parentId,
+          request: { type: "provider-runtime.continue", sourceRunId: wakeRunId },
+        },
+      ]);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("wait-del-restart:wake-failed"),
+            type: "run.updated",
+            threadId: parentId,
+            runId: wakeRunId,
+            occurredAt: now,
+            payload: {
+              ...firstRun,
+              id: wakeRunId,
+              ordinal: firstRun.ordinal + 1,
+              userMessageId: wakeMessageId,
+              rootNodeId: null,
+              status: "failed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+        ],
+      });
+      yield* Deferred.await(sawPending);
+      expect(waiter.pollUnsafe()).toBeUndefined();
+
+      const workerId = "wait-del-restart-worker";
+      let claimed = false;
+      for (let i = 0; i < 20; i += 1) {
+        const next = yield* outbox.claimNext({ workerId });
+        if (Option.isNone(next)) break;
+        if (next.value.id === effectId) {
+          claimed = true;
+          break;
+        }
+        yield* outbox.succeed({ effectId: next.value.id, workerId });
+      }
+      expect(claimed).toBe(true);
+      expect(yield* outbox.succeed({ effectId, workerId })).toBe(true);
+      const waited = yield* Fiber.join(waiter);
+      expect(waited.timedOut).toBe(false);
+      expect(waited.resultRun?.id).toBe(wakeRunId);
+      expect(waited.resultRun?.status).toBe("failed");
     }).pipe(Effect.provide(layer));
   },
 );
