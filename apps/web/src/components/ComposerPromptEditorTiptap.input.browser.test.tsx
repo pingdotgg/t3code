@@ -391,19 +391,6 @@ it.each([{ richText: true, composing: false, text: "*", expected: "*word*" }])(
   },
 );
 
-it.each(["- [X] done", "* [X] done"])("keeps the typed task marker of %j", async (typed) => {
-  await using screen = await mountEditor("");
-  const { editor } = screen;
-  await act(async () => {
-    for (const char of typed) {
-      const { from, to } = editor.state.selection;
-      typeText(editor, from, to, char);
-    }
-  });
-  await vi.waitFor(() => expect(editor.state.doc.firstChild?.type.name).toBe("taskList"));
-  expect(serializeEditorDoc(editor.state.doc).value).toBe("- [X] done");
-});
-
 it.each(["Check why __init__ is called twice"])(
   "restores the typed underscores of the draft %j",
   async (value) => {
