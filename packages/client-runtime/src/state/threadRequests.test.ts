@@ -545,6 +545,8 @@ it("names the characters of an approval that a screen would not draw", () => {
   expect(message("a\u200Bb\u2060\u202Ec")).toBe("a<U+200B>b<U+2060U+202E>c");
   expect(message("**a\u200Bb** **c")).toBe("[a][<U+200B>][b] **c");
   expect(message("a ** b")).toBe("a ** b");
+  expect(message("*\u2060*")).toBe("**");
+  expect(message("*\u2060*a**")).toBe("[a]");
   for (const requestKind of ["command", "file-change", "file-read", "permission"] as const) {
     expect(message("**a.\u2060b**", requestKind)).toBe("**a.<U+2060>b**");
   }
@@ -584,10 +586,18 @@ it("shows the beginning and the end of approval text that passes its limit", () 
   expect(scan("\ra\rb\rcde")).toEqual(["<\\r>a<\\r>b", 1, "cde"]);
   // An end that starts where the beginning stopped leaves nothing out, so the text is whole.
   expect(scan("a\rb\rc\rd")).toEqual(["a<\\r>b<\\r>c<\\r>d", 0, ""]);
-  // An MCP elicitation reads a word joiner's neighbours and pairs `**` across the cut.
+  // An MCP elicitation reads a word joiner's neighbours, and a cut text draws no `**` bold: the
+  // hidden middle may hold markers too.
   expect(scan("abcd\u2060fghij", "mcp-elicitation")).toEqual(["abcd", 2, "hij"]);
   expect(scan("abcdefg\u2060ij", "mcp-elicitation")).toEqual(["abcde", 2, "ij"]);
-  expect(scan("**abcdefg**", "mcp-elicitation")).toEqual(["[abc]", 3, "[g]"]);
+  expect(scan("**abcdefg**", "mcp-elicitation")).toEqual(["**abc", 3, "g**"]);
+  const cut = approvalTextParts(`**${"a".repeat(100_000)}** plain **next**`, {
+    requestKind: "mcp-elicitation",
+  });
+  expect([read(cut.parts), read(cut.tail)]).toEqual([
+    `**${"a".repeat(95_998)}`,
+    `${"a".repeat(3_983)}** plain **next**`,
+  ]);
 
   // Whatever the length, the two parts are the two ends of the text and no code point is split.
   const unit = "a\u{1F469}bc\u{1F4BB}";

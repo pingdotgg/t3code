@@ -289,53 +289,63 @@ export function approvalTextParts(
     options.requestKind === "mcp-elicitation",
   );
   if (options.requestKind !== "mcp-elicitation") return scan;
-  const [parts = [], tail = []] = boldMarkedParts([scan.parts, scan.tail]);
-  return { ...scan, parts, tail };
+  // A cut may hide `**` markers, so whether a shown one opens or closes a pair is unknown.
+  if (scan.hiddenLength > 0) {
+    return { ...scan, parts: joinedParts(scan.parts), tail: joinedParts(scan.tail) };
+  }
+  return { ...scan, parts: boldMarkedParts(joinedParts(scan.parts)) };
 }
 
-/** Each of `sections` with its `**` pairs drawn bold. A pair may open in one and close in the next. */
-function boldMarkedParts(
-  sections: ReadonlyArray<ReadonlyArray<ApprovalTextPart>>,
-): ApprovalTextPart[][] {
-  let markers = 0;
-  for (const parts of sections) {
-    for (const part of parts) if (!part.named) markers += part.text.split("**").length - 1;
+/** `parts` with each run of unnamed parts, split by a dropped word joiner, joined into one. */
+function joinedParts(parts: ReadonlyArray<ApprovalTextPart>): ApprovalTextPart[] {
+  const result: ApprovalTextPart[] = [];
+  for (const part of parts) {
+    const last = result.at(-1);
+    if (!part.named && last && !last.named) {
+      result[result.length - 1] = { text: last.text + part.text };
+    } else {
+      result.push(part);
+    }
   }
+  return result;
+}
+
+/** `parts` with its `**` pairs drawn bold. */
+function boldMarkedParts(parts: ReadonlyArray<ApprovalTextPart>): ApprovalTextPart[] {
+  let markers = 0;
+  for (const part of parts) if (!part.named) markers += part.text.split("**").length - 1;
   let paired = markers - (markers % 2);
   let bold = false;
-  return sections.map((parts) => {
-    const result: ApprovalTextPart[] = [];
-    const push = (text: string, named: boolean) => {
-      if (text === "") return;
-      const last = result.at(-1);
-      // A dropped word joiner splits the text around it in two parts.
-      if (!named && last && !last.named && Boolean(last.bold) === bold) {
-        result[result.length - 1] = { ...last, text: last.text + text };
-      } else {
-        result.push({ text, ...(named && { named }), ...(bold && { bold }) });
-      }
-    };
-    for (const part of parts) {
-      if (part.named) {
-        push(part.text, true);
-        continue;
-      }
-      let text = "";
-      for (const [index, piece] of part.text.split("**").entries()) {
-        if (index > 0 && paired > 0) {
-          push(text, false);
-          text = "";
-          paired -= 1;
-          bold = !bold;
-        } else if (index > 0) {
-          text += "**";
-        }
-        text += piece;
-      }
-      push(text, false);
+  const result: ApprovalTextPart[] = [];
+  const push = (text: string, named: boolean) => {
+    if (text === "") return;
+    const last = result.at(-1);
+    if (!named && last && !last.named && Boolean(last.bold) === bold) {
+      result[result.length - 1] = { ...last, text: last.text + text };
+    } else {
+      result.push({ text, ...(named && { named }), ...(bold && { bold }) });
     }
-    return result;
-  });
+  };
+  for (const part of parts) {
+    if (part.named) {
+      push(part.text, true);
+      continue;
+    }
+    let text = "";
+    for (const [index, piece] of part.text.split("**").entries()) {
+      if (index > 0 && paired > 0) {
+        push(text, false);
+        text = "";
+        paired -= 1;
+        bold = !bold;
+      } else if (index > 0) {
+        text += "**";
+      }
+      text += piece;
+    }
+    push(text, false);
+  }
+  return result;
 }
 
 function cutApprovalText(
