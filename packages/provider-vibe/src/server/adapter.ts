@@ -304,7 +304,11 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
     const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
     const environment = withAgentDeviceEnvironment(
       // Lets tools run from the agent's shell find their T3 thread, as Claude and Codex do.
-      { ...options.environment, T3CODE_THREAD_ID: input.threadId },
+      {
+        ...options.environment,
+        ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
+        T3CODE_THREAD_ID: input.threadId,
+      },
       yield* mcpSessions.read(input.threadId),
     );
     const sessionScope = yield* Scope.Scope;
