@@ -1,3 +1,4 @@
+import { mSource } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -6,7 +7,7 @@ import { Atom } from "effect/reactivity";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { clearReviewCommentTarget } from "./reviewCommentSelection";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
 const EMPTY_REVIEW_SECTION_FILE_IDS = Object.freeze<
@@ -176,7 +177,7 @@ export function getCachedReviewParsedDiff(input: {
   readonly resolve?: MessageResolver;
   readonly locale: string;
 }): ReviewParsedDiff {
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mSource;
   if (!input.threadKey || !input.sectionId) {
     return buildReviewParsedDiff(input.diff, input.sectionId ?? "mobile-review", resolve);
   }

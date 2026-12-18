@@ -7,12 +7,12 @@ import {
   type SessionGrantInput,
 } from "@t3tools/contracts";
 import { request } from "../rpc/client.ts";
-import { detectComposerPathTrigger } from "@t3tools/shared/composerTrigger";
+import { detectComposerTrigger } from "@t3tools/shared/composerTrigger";
 import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { Atom } from "effect/reactivity";
 
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
@@ -50,7 +50,7 @@ export function resolveFilesystemReadAccess(
     readonly session: SessionGrantInput | null;
     readonly sessionError: string | null;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (input.sessionError !== null) {
     return { canReadFiles: false, isPending: false, error: input.sessionError };
@@ -147,7 +147,7 @@ export function composerBrowseEntries(
         // A space ends an `@` query, so a folder it could not list is inserted instead.
         const opens =
           kind === "directory" &&
-          detectComposerPathTrigger(`@${openQuery}`, 0, openQuery.length + 1)?.query === openQuery;
+          detectComposerTrigger(`@${openQuery}`, openQuery.length + 1)?.query === openQuery;
         return {
           name: entry.name,
           path: entry.fullPath,
@@ -157,6 +157,8 @@ export function composerBrowseEntries(
       }),
   ];
 }
+
+const BROWSE_BOUNDARY_MARKERS = [" ", "-", "_", "."];
 
 export function filterFilesystemBrowseEntries(
   entries: ReadonlyArray<FilesystemBrowseEntry>,
@@ -168,43 +170,41 @@ export function filterFilesystemBrowseEntries(
   const lowerNormalizedQuery = normalizedQuery.toLowerCase();
   const showHidden = query.startsWith(".");
   const candidates = entries.filter((entry) => showHidden || !entry.name.startsWith("."));
+  // A literal object per call: spreading shared options here dominated filtering large folders.
+  const score = (value: string, scoreQuery: string) =>
+    scoreQueryMatch({
+      value,
+      query: scoreQuery,
+      // Position penalties stay under 1000 for 255-character names, so tiers never overlap.
+      exactBase: 0,
+      prefixBase: 1000,
+      boundaryBase: 2000,
+      includesBase: 3000,
+      fuzzyBase: 4000,
+      boundaryMarkers: BROWSE_BOUNDARY_MARKERS,
+    });
+  const matches: Array<{ entry: FilesystemBrowseEntry; score: number }> = [];
+  if (lowerQuery.length > 0) {
+    for (const entry of candidates) {
+      const rawScore = score(entry.name.toLowerCase(), lowerQuery);
+      const normalizedName = entry.name.normalize("NFC");
+      const normalizedScore =
+        normalizedName === entry.name && lowerNormalizedQuery === lowerQuery
+          ? rawScore
+          : score(normalizedName.toLowerCase(), lowerNormalizedQuery);
+      const best =
+        rawScore === null
+          ? normalizedScore
+          : normalizedScore === null
+            ? rawScore
+            : Math.min(rawScore, normalizedScore);
+      if (best !== null) matches.push({ entry, score: best });
+    }
+  }
   const visibleEntries =
     lowerQuery.length === 0
       ? candidates
-      : candidates
-          .map((entry) => {
-            const options = {
-              // Position penalties stay under 1000 for 255-character names, so tiers never overlap.
-              query: lowerNormalizedQuery,
-              exactBase: 0,
-              prefixBase: 1000,
-              boundaryBase: 2000,
-              includesBase: 3000,
-              fuzzyBase: 4000,
-              boundaryMarkers: [" ", "-", "_", "."],
-            };
-            const rawScore = scoreQueryMatch({
-              ...options,
-              value: entry.name.toLowerCase(),
-              query: lowerQuery,
-            });
-            const normalizedScore = scoreQueryMatch({
-              ...options,
-              value: entry.name.normalize("NFC").toLowerCase(),
-            });
-            const score =
-              rawScore === null
-                ? normalizedScore
-                : normalizedScore === null
-                  ? rawScore
-                  : Math.min(rawScore, normalizedScore);
-            return { entry, score };
-          })
-          .filter((match): match is { entry: FilesystemBrowseEntry; score: number } => {
-            return match.score !== null;
-          })
-          .sort((left, right) => left.score - right.score)
-          .map((match) => match.entry);
+      : matches.sort((left, right) => left.score - right.score).map((match) => match.entry);
   const normalizedMatches = visibleEntries.filter(
     (entry) => entry.name.normalize("NFC") === normalizedQuery,
   );

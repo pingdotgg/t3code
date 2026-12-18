@@ -8,6 +8,21 @@ import {
 } from "./snapShot.ts";
 
 describe("accessibleWindowElementTree", () => {
+  it("reports truncated roles, action names and action lists", async () => {
+    const bounds = { x: 0, y: 0, width: 320, height: 240 };
+    const actions = Array.from({ length: 33 }, (_, i) => "choice " + i);
+    for (const props of [{ role: "x".repeat(101) }, { actions: ["x".repeat(101)] }, { actions }]) {
+      const tree = await accessibleWindowElementTree(
+        { role: "window", ...props, bounds, children: async () => [] },
+        bounds,
+        bounds,
+      );
+      expect(tree?.truncated).toBe(true);
+      expect(tree?.root.role.length).toBeLessThanOrEqual(100);
+      expect(tree?.root.actions?.length ?? 0).toBeLessThanOrEqual(32);
+    }
+  });
+
   it("maps element bounds into captured-image pixels and keeps semantic state", async () => {
     const tree = await accessibleWindowElementTree(
       {
