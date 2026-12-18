@@ -28,8 +28,14 @@ import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 // Only limits hit this recently move accounts, so turning the setting on never wakes old threads.
 const ACCOUNT_SWITCH_WINDOW_MS = 10 * 60 * 1000;
 
-function canSwitchAccount(thread: ProjectionStore.ProjectionLimitRecoveryCandidate, nowMs: number) {
+type LimitSwitchCandidate = ProjectionStore.ProjectionLimitRecoveryCandidate & {
+  readonly latestRunModel: string;
+};
+
+function canSwitchAccount(thread: LimitSwitchCandidate, nowMs: number) {
   return (
+    // A model picked since the failure is no longer the run being continued.
+    thread.latestRunModel === thread.modelSelection.model &&
     thread.status === "failed" &&
     thread.lastErrorClass === "usage_limit" &&
     thread.archivedAt === null &&
@@ -44,7 +50,7 @@ function canSwitchAccount(thread: ProjectionStore.ProjectionLimitRecoveryCandida
 
 /** Continues a thread that just hit a usage limit on another account with usage left. */
 export function limitSwitchCommand(
-  thread: ProjectionStore.ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string },
+  thread: LimitSwitchCandidate,
   input: {
     readonly providers: ReadonlyArray<ServerProvider>;
     readonly settings: ServerSettingsValue;
@@ -52,13 +58,7 @@ export function limitSwitchCommand(
     readonly excludedInstances: ReadonlySet<ProviderInstanceId>;
   },
 ) {
-  // A model picked since the failure is no longer the run being continued.
-  if (
-    !thread.latestRunId ||
-    thread.latestRunModel !== thread.modelSelection.model ||
-    !canSwitchAccount(thread, input.nowMs)
-  )
-    return null;
+  if (!thread.latestRunId || !canSwitchAccount(thread, input.nowMs)) return null;
   const selection = thread.modelSelection;
   const next = availableAccountSelection({
     selection,
