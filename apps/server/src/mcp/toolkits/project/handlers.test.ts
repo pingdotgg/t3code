@@ -32,6 +32,7 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -52,6 +53,7 @@ const clientLaunchHarness = (input: {
   readonly defaultAutoPull?: boolean;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
+  readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
@@ -117,6 +119,7 @@ const clientLaunchHarness = (input: {
           projectId,
           title: "client-target",
           workspaceRoot,
+          ...(input.trackedFolders === undefined ? {} : { trackedFolders: input.trackedFolders }),
           defaultModelSelection: projectDefaultModel,
           scripts: [],
           createdAt: "2026-01-01T00:00:00.000Z",
@@ -775,6 +778,67 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     expect((yield* launchInto(worktree)).at(-1)?.result).toMatchObject({
       code: "invalid_request",
     });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a launch binds a task folder of a project whose folder is not a repository", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-task-folder-" }),
+    );
+    const projectRoot = path.join(root, "project");
+    const repositories = ["api", "web"].map((name) => ({
+      name,
+      path: path.join(projectRoot, name),
+    }));
+    for (const repository of repositories)
+      yield* fileSystem.makeDirectory(repository.path, { recursive: true });
+
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, built, call } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "auto",
+      launched,
+      workspaceRoot: projectRoot,
+      trackedFolders: repositories,
+    });
+    const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
+    for (const repository of repositories) {
+      for (const args of [
+        ["init", "-b", "main"],
+        ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
+      ]) {
+        yield* git.execute({ operation: "test.setupRepo", cwd: repository.path, args });
+      }
+    }
+    // The task folder an earlier worktree thread of this project got.
+    const taskFolders = yield* TaskFolders.TaskFolders.pipe(Effect.provideContext(built));
+    const plan = yield* taskFolders.plan({ projectId });
+    const { taskFolder } = yield* taskFolders.create({
+      plan: plan!,
+      branch: "task",
+      projectStart: { refName: "main", baseRefName: "main" },
+      startFromOrigin: false,
+      projectCommands: "permitted",
+    });
+    expect(taskFolder.repositories).toHaveLength(2);
+
+    const launchInto = (worktreePath: string) =>
+      call("t3_thread_launch", {
+        title: "Continue",
+        projectId,
+        workspaceStrategy: { type: "existing_worktree", worktreePath },
+      });
+    const repositoryWorktree = taskFolder.repositories[0]!.worktreePath;
+    expect((yield* launchInto(taskFolder.projectPath)).at(-1)?.result).toMatchObject({
+      projectId,
+    });
+    expect((yield* launchInto(repositoryWorktree)).at(-1)?.result).toMatchObject({ projectId });
+    expect(launched.map((launch) => launch.workspaceStrategy)).toEqual([
+      { type: "existing_worktree", worktreePath: taskFolder.projectPath },
+      { type: "existing_worktree", worktreePath: repositoryWorktree },
+    ]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
