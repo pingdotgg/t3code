@@ -60,6 +60,8 @@ export interface SettingsSearchItem {
   readonly searchTerms?: ReadonlyArray<string | Msg>;
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
+  /** Shown on Windows and Linux Electron, not macOS (mac already keeps the app alive). */
+  readonly desktopNonMacOnly?: boolean;
   readonly macOnly?: boolean;
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
@@ -1580,6 +1582,18 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("machine glyph sidebar mac mini studio laptop desktop server cloud vm")],
   },
   {
+    id: "close-to-tray",
+    title: msg("Close to tray"),
+    to: "/settings/general",
+    searchTerms: [
+      msg(
+        "minimize hide system tray notification area background close button exit quit windows linux",
+      ),
+    ],
+    desktopOnly: true,
+    desktopNonMacOnly: true,
+  },
+  {
     id: "local-environment",
     title: msg("Local environment"),
     to: "/settings/connections",
@@ -1919,6 +1933,7 @@ export function settingsForThisPlatform(
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
+      (!item.desktopNonMacOnly || !isMacPlatform(platform)) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.windowsOnly || isWindowsPlatform(platform)),

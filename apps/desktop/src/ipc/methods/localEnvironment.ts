@@ -31,6 +31,26 @@ export const setLocalEnvironmentEnabled = makeIpcMethod({
   }),
 });
 
+export const getCloseToTray = makeIpcMethod({
+  channel: IpcChannels.GET_CLOSE_TO_TRAY_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.getCloseToTray")(function* () {
+    const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+    return (yield* appSettings.get).closeToTray;
+  }),
+});
+
+export const setCloseToTray = makeIpcMethod({
+  channel: IpcChannels.SET_CLOSE_TO_TRAY_CHANNEL,
+  payload: Schema.Boolean,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.setCloseToTray")(function* (enabled) {
+    const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+    yield* appSettings.setCloseToTray(enabled);
+  }),
+});
+
 // A background service sharing this app's T3 home records its environment ID in the same state dir.
 export const getHostEnvironmentId = makeIpcMethod({
   channel: IpcChannels.GET_HOST_ENVIRONMENT_ID_CHANNEL,

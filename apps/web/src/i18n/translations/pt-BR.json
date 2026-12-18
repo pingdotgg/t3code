@@ -23782,4 +23782,8 @@
   "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
   "d474542c17ada902": "Adicionar substituição"
+,
+  "3a8b8dd72caa4be6": "Quando o desktop oferece suporte, fechar a janela oculta o T3 Code na bandeja do sistema e os agentes continuam em execução. Sem bandeja, fechar ainda encerra o app. Saia do app pelo menu da bandeja.",
+  "bdec1421e8e57926": "Fechar na bandeja",
+  "bb997e2df7d25714": "minimizar ocultar bandeja do sistema área de notificação segundo plano fechar sair windows linux"
 }

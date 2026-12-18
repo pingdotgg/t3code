@@ -49,7 +49,8 @@ import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
-import { m } from "../i18n/messages.ts";
+import { m, onLocaleChange } from "../i18n/messages.ts";
+import { isLinuxSystemTrayHostAvailable } from "./LinuxSystemTrayHost.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
@@ -427,7 +428,78 @@ export const make = Effect.gen(function* () {
   const splashWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
+  const runSync = Effect.runSyncWith(context);
   const runPromise = Effect.runPromiseWith(context);
+  let tray: Electron.Tray | null = null;
+  let trayMenuWindow: Electron.BrowserWindow | null = null;
+  let trayLocaleListenerRegistered = false;
+  // Until the probe finishes, Linux close-to-tray keeps the window visible.
+  let linuxTrayHostAvailable: boolean | null = environment.platform === "linux" ? null : true;
+  if (environment.platform === "linux") {
+    void isLinuxSystemTrayHostAvailable()
+      .then((available) => {
+        linuxTrayHostAvailable = available;
+      })
+      .catch(() => {
+        linuxTrayHostAvailable = false;
+      });
+  }
+  const buildTrayContextMenu = (window: Electron.BrowserWindow) => {
+    const show = () => runFork(Effect.ignore(electronWindow.reveal(window)));
+    return Electron.Menu.buildFromTemplate([
+      { label: m(msg`Show ${{ appName: environment.displayName }}`), click: show },
+      { type: "separator" },
+      { label: m(msg("Quit")), click: () => runFork(electronApp.quit) },
+    ]);
+  };
+  const refreshTrayMenu = () => {
+    if (
+      tray === null ||
+      tray.isDestroyed() ||
+      trayMenuWindow === null ||
+      trayMenuWindow.isDestroyed()
+    ) {
+      return;
+    }
+    tray.setContextMenu(buildTrayContextMenu(trayMenuWindow));
+  };
+  const ensureTray = (window: Electron.BrowserWindow, icon: Option.Option<string>): boolean => {
+    trayMenuWindow = window;
+    if (environment.platform === "linux" && linuxTrayHostAvailable !== true) {
+      destroyTray();
+      return false;
+    }
+    const show = () => runFork(Effect.ignore(electronWindow.reveal(window)));
+    if (tray !== null && !tray.isDestroyed()) {
+      refreshTrayMenu();
+      return true;
+    }
+    // An unreadable icon would make an invisible, unreachable tray entry; skip hiding then.
+    const image = Option.match(icon, {
+      onNone: () => Electron.nativeImage.createEmpty(),
+      onSome: (path) => Electron.nativeImage.createFromPath(path),
+    });
+    if (image.isEmpty()) return false;
+    try {
+      const next = new Electron.Tray(image.resize({ width: 16, height: 16 }));
+      next.setToolTip(environment.displayName);
+      next.setContextMenu(buildTrayContextMenu(window));
+      next.on("click", show);
+      tray = next;
+    } catch {
+      return false;
+    }
+    if (!trayLocaleListenerRegistered) {
+      trayLocaleListenerRegistered = true;
+      onLocaleChange(() => refreshTrayMenu());
+    }
+    return true;
+  };
+  const destroyTray = () => {
+    if (tray !== null && !tray.isDestroyed()) tray.destroy();
+    tray = null;
+    trayMenuWindow = null;
+  };
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
@@ -1026,8 +1098,31 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
-    window.on("close", () => {
+    window.on("close", (event) => {
       runFork(flushBoundsPersist);
+      // macOS already keeps the app alive after the last window closes.
+      if (environment.platform === "darwin") return;
+      const shouldHideToTray = runSync(
+        Effect.gen(function* () {
+          if (yield* Ref.get(desktopState.quitting)) return false;
+          return (yield* desktopSettings.get).closeToTray;
+        }),
+      );
+      if (!shouldHideToTray) return;
+      if (environment.platform === "linux") {
+        if (linuxTrayHostAvailable === null) {
+          event.preventDefault();
+          return;
+        }
+        if (linuxTrayHostAvailable !== true) return;
+      }
+      const trayReady = ensureTray(
+        window,
+        environment.platform === "win32" ? iconPaths.ico : iconPaths.png,
+      );
+      if (!trayReady) return;
+      event.preventDefault();
+      window.hide();
     });
 
     if (environment.platform === "darwin") {
@@ -1225,6 +1320,7 @@ export const make = Effect.gen(function* () {
     }
 
     window.on("closed", () => {
+      destroyTray();
       closeThreadPopouts();
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();

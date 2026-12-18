@@ -23844,4 +23844,8 @@
   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
   "d474542c17ada902": "Überschreibung hinzufügen"
+,
+  "3a8b8dd72caa4be6": "Wenn die Desktop-Umgebung es unterstützt, wird T3 Code beim Schließen des Fensters in die Taskleiste ausgeblendet und Agenten laufen weiter. Ohne Taskleiste beendet Schließen die App weiterhin. Beende sie über das Taskleistenmenü.",
+  "bdec1421e8e57926": "In Taskleiste schließen",
+  "bb997e2df7d25714": "minimieren ausblenden systemleiste taskleiste infobereich hintergrund schließen beenden verlassen windows linux"
 }

@@ -23465,4 +23465,8 @@
   "4b0d04596075e4c8": "Every repository uses the default account. Add an override to use another login for one owner or repository.",
   "1c62629150f90c20": "All of this owner's repositories",
   "d474542c17ada902": "Add override"
+,
+  "3a8b8dd72caa4be6": "When the desktop supports it, closing the window hides T3 Code to the system tray and keeps agents running. Without a tray, close still quits the app. Quit from the tray menu.",
+  "bdec1421e8e57926": "Close to tray",
+  "bb997e2df7d25714": "minimize hide system tray notification area background close button exit quit windows linux"
 }
