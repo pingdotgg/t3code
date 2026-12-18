@@ -41,6 +41,20 @@ const OFFICE_MATH_NAMESPACES = new Set([
   "http://purl.oclc.org/ooxml/officeDocument/math",
 ]);
 const OFFICE_MATH_ELEMENTS = new Set([
+  "phant",
+  "phantPr",
+  "show",
+  "zeroWid",
+  "nary",
+  "naryPr",
+  "chr",
+  "subHide",
+  "supHide",
+  "d",
+  "dPr",
+  "begChr",
+  "sepChr",
+  "endChr",
   "m",
   "mr",
   "f",
@@ -94,7 +108,15 @@ const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compat
 const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
 const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
-const MATHML_EXPRESSIONS = new Set(["mfrac", "msup", "msub", "msubsup", "msqrt", "mroot"]);
+const MATHML_EXPRESSIONS = new Set([
+  "mfrac",
+  "msup",
+  "msub",
+  "msubsup",
+  "msqrt",
+  "mroot",
+  "mphantom",
+]);
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
@@ -173,7 +195,7 @@ interface XmlNode {
   pptxScript?: "superscript" | "subscript" | undefined;
   pptxScriptSign?: XmlNode;
   docxHidden?: boolean;
-  docxHiddenContent?: boolean;
+  officeHiddenContent?: boolean;
   wordPictureDescription?: string;
   wordScript?: "superscript" | "subscript";
   spaceCount?: number;
@@ -184,14 +206,18 @@ interface XmlNode {
   hasText?: boolean;
   hasTextChoice?: boolean;
   markupCompatibility?: boolean;
-  officeMath?: "element" | "noBar" | "hideDegree";
+  officeMath?: "element" | "noBar" | "hideArgument" | "zeroWidth" | "parenthesized" | "wrapped";
+  officeMathChar?: string;
   mathExpression?: boolean;
   xlsxNamespace?: string | null;
   xlsxColumnAlternateContent?: { branch?: XmlNode };
   hasSelectedChoice?: boolean;
   epubTable?: boolean;
   mathmlFirstChildSeen?: boolean;
+  mathmlTablePart?: "mtable" | "mtr" | "mtd";
+  quotedMathmlCell?: boolean;
   epubBlock?: boolean;
+  epubScript?: "superscript" | "subscript" | undefined;
   odfInlineParagraphs?: boolean;
   odfFloating?: boolean;
   odtTable?: boolean;
@@ -281,7 +307,11 @@ function omitRepeatedWordDescription(figure: XmlNode | string | undefined, capti
   const parts = [...text(figure)].filter((part) => typeof part !== "string" || part.trim());
   if (
     parts.length === 1 &&
-    picture.imageDescription === [...separateMathExpressions(text(caption))].join("").trim()
+    picture.imageDescription ===
+      [...separateMathExpressions(text(caption))]
+        .filter((part) => typeof part === "string")
+        .join("")
+        .trim()
   )
     delete picture.imageDescription;
 }
@@ -297,11 +327,60 @@ function groupMathOperand(operand: XmlNode, token: XmlNode | undefined) {
   return ["(", operand, ")"];
 }
 
-function groupOfficeMathOperand(operand: XmlNode) {
+function groupOfficeMathOperand(operand: XmlNode, role?: "naryBase") {
   const [run, otherRun] = children(operand).filter((child) => child.hasText);
+  if (!otherRun && run?.officeMath === "parenthesized") return [operand];
   const [token, otherToken] = children(run).filter((child) => child.hasText);
   const simpleToken = !otherRun && !otherToken && run?.name === "r" && token?.name === "t";
+  if (role === "naryBase" && !otherRun) {
+    // Wrappers such as m:box flatten to plain text. Only formatted expressions keep their scope.
+    if (run?.mathExpression || run?.officeMath === "wrapped") return [operand];
+    // Pandoc may put just the opening "(" in the base.
+    const [value] = token?.children ?? [];
+    const singleChar =
+      token?.children.length === 1 && typeof value === "string" && /^.$/u.test(value);
+    if (simpleToken && singleChar) return [operand];
+  }
   return groupMathOperand(operand, simpleToken ? token : undefined);
+}
+
+function formatOfficeMathDelimiter(node: XmlNode) {
+  const args: XmlNode[] = [];
+  let properties: XmlNode | undefined;
+  for (const part of node.children) {
+    if (typeof part === "string" || part.officeMath !== "element") return;
+    if (part.name === "e") args.push(part);
+    else if (part.name === "dPr" && !part.hasText && !properties) properties = part;
+    else return;
+  }
+  if (!args.length) return;
+  const chars = children(properties).filter((part) => part.officeMathChar !== undefined);
+  const character = (name: string) => chars.find((part) => part.name === name)?.officeMathChar;
+  // Missing properties use Office Math defaults. An explicit empty character omits that side.
+  const open = character("begChr") ?? "(";
+  const close = character("endChr") ?? ")";
+  const separator = character("sepChr") ?? "│";
+  if (open === "(" && close === ")") node.officeMath = "parenthesized";
+
+  // Matrices and binomials already supply their own brackets in plain text.
+  if (args.length === 1) {
+    const [only, extra] = children(args[0]).filter((part) => part.hasText);
+    if (
+      !extra &&
+      only?.officeMath === "wrapped" &&
+      only.children[0] === open &&
+      only.children.at(-1) === close
+    ) {
+      return;
+    }
+  }
+  node.children = [open];
+  for (const [index, argument] of args.entries()) {
+    if (index) node.children.push(separator);
+    node.children.push(argument);
+  }
+  node.children.push(close);
+  if (open || close || (args.length > 1 && separator)) node.hasText = true;
 }
 
 function formatOfficeMathFraction(node: XmlNode) {
@@ -315,6 +394,7 @@ function formatOfficeMathFraction(node: XmlNode) {
   }
   const properties = parts.find((child) => child.name === "fPr");
   if (children(properties).some((child) => child.officeMath === "noBar")) {
+    node.officeMath = "wrapped";
     node.children = ["(", numerator, ", ", denominator, ")"];
   } else {
     node.mathExpression = true;
@@ -347,6 +427,7 @@ function formatOfficeMathMatrix(node: XmlNode) {
   }
   matrix.push("]");
   node.mathExpression = true;
+  node.officeMath = "wrapped";
   node.children = matrix;
 }
 
@@ -360,7 +441,9 @@ function formatOfficeMathRadical(node: XmlNode) {
     if (typeof child === "string" || child.hasText) return;
   }
   const properties = parts.find((child) => child.name === "radPr");
-  const hidden = children(properties).some((child) => child.officeMath === "hideDegree");
+  const hidden = children(properties).some(
+    (child) => child.name === "degHide" && child.officeMath === "hideArgument",
+  );
   node.mathExpression = true;
   node.children =
     degree && !hidden && hasVisibleText(degree)
@@ -368,9 +451,64 @@ function formatOfficeMathRadical(node: XmlNode) {
       : ["sqrt(", base, ")"];
 }
 
+function formatOfficeMathNary(node: XmlNode) {
+  const parts = children(node).filter((child) => child.officeMath === "element");
+  const properties = parts.find((child) => child.name === "naryPr");
+  const sub = parts.find((child) => child.name === "sub");
+  const sup = parts.find((child) => child.name === "sup");
+  const base = parts.find((child) => child.name === "e");
+  if (!base || properties?.hasText) return;
+  for (const child of node.children) {
+    if (child !== properties && child !== sub && child !== sup && child !== base) return;
+  }
+
+  const settings = children(properties);
+  // Office Math defaults to an integral only when the character property is absent.
+  const operator =
+    settings.find((part) => part.name === "chr" && part.officeMathChar !== undefined)
+      ?.officeMathChar ?? "∫";
+  node.mathExpression = true;
+  node.children = operator ? [operator] : [];
+  if (operator) node.hasText = true;
+  const inline: XmlNode[] = [];
+  for (const limit of [sub, sup]) {
+    if (!limit || !hasVisibleText(limit)) continue;
+    // Word can place a nonempty hidden limit beside the operand instead of on the operator.
+    const hidden = settings.some(
+      (part) => part.name === limit.name + "Hide" && part.officeMath === "hideArgument",
+    );
+    if (hidden) inline.push(limit);
+    else node.children.push(limit === sub ? "_" : "^", ...groupOfficeMathOperand(limit));
+  }
+  if (hasVisibleText(base)) inline.push(base);
+  for (const argument of inline) {
+    if (node.children.length) node.children.push(" ");
+    node.children.push(...groupOfficeMathOperand(argument, "naryBase"));
+  }
+}
+
 // A derivative's primes already read correctly inline, even when split across runs.
 function isPrimeScript(node: XmlNode) {
-  return text(node).every((part) => typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part));
+  return text(node).every(
+    (part) =>
+      part === MATH_EXPRESSION_BOUNDARY || (typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part)),
+  );
+}
+
+function formatOfficeMathPhantom(node: XmlNode) {
+  const parts = children(node).filter((child) => child.officeMath === "element");
+  const base = parts.find((part) => part.name === "e");
+  const settings = children(parts.find((part) => part.name === "phantPr"));
+  // An Office phantom is visible unless show is explicitly off.
+  if (!base || !settings.some((part) => part.name === "show" && part.officeMath === "hideArgument"))
+    return;
+  // Keep adjacent numbers separate only when the phantom occupies width.
+  node.mathExpression =
+    base.children.length > 0 && !settings.some((part) => part.officeMath === "zeroWidth");
+  node.children = [];
+  node.hasText = false;
+  // A compatibility fallback can repeat the hidden base.
+  node.officeHiddenContent = true;
 }
 
 function formatOfficeMathScript(node: XmlNode) {
@@ -379,22 +517,99 @@ function formatOfficeMathScript(node: XmlNode) {
   const sub = parts.find((child) => child.name === "sub");
   const sup = parts.find((child) => child.name === "sup");
   if (!base || !hasVisibleText(base)) return;
-  if (node.name === "sSup" ? sub !== undefined : !sub || !hasVisibleText(sub)) return;
-  if (node.name === "sSub" ? sup !== undefined : !sup || !hasVisibleText(sup)) return;
+  if (node.name === "sSup" ? sub !== undefined : !sub) return;
+  if (node.name === "sSub" ? sup !== undefined : !sup) return;
   for (const child of node.children) {
     if (child === base || child === sub || child === sup) continue;
     if (typeof child === "string" || child.hasText) return;
   }
-  const prime = sup && isPrimeScript(sup);
-  if (prime && !sub) return;
+  // Either script can consist entirely of padding.
+  const showSub = sub && hasVisibleText(sub);
+  const showSup = sup && hasVisibleText(sup);
+  if (!showSub && !showSup) return;
+  const prime = showSup && isPrimeScript(sup);
+  if (prime && !showSub) return;
   node.mathExpression = true;
   node.children = groupOfficeMathOperand(base);
-  if (sub) node.children.push("_", ...groupOfficeMathOperand(sub));
+  if (showSub) node.children.push("_", ...groupOfficeMathOperand(sub));
   if (prime) node.children.push(sup);
-  else if (sup) node.children.push("^", ...groupOfficeMathOperand(sup));
+  else if (showSup) node.children.push("^", ...groupOfficeMathOperand(sup));
+}
+
+const EMPTY_MATHML_CELL = "[empty]";
+
+// A nested table has its own separators. Only the surrounding text can require outer quotes.
+function needsMathmlCellQuotes(cell: XmlNode, reserved: RegExp): boolean {
+  let marker: string | undefined = EMPTY_MATHML_CELL;
+  const visit = (part: XmlNode | string): boolean => {
+    if (typeof part !== "string") {
+      if (HIDDEN.has(part.name)) return false;
+      if (part.mathmlTablePart === "mtable") {
+        marker = undefined;
+        return false;
+      }
+      return part.imageDescription !== undefined
+        ? visit(part.imageDescription)
+        : part.children.some(visit);
+    }
+    // The literal "[empty]" can span several tokens. Match it without joining the cell.
+    if (marker !== undefined) {
+      const token = part.trim();
+      marker = marker.startsWith(token) ? marker.slice(token.length) : undefined;
+    }
+    return reserved.test(part);
+  };
+  return visit(cell) || marker === "";
+}
+
+// Escape the rendered parts so an outer quoted cell also doubles a nested cell's quotes.
+function* quoteMathmlCell(parts: Iterable<TextPart>): Generator<TextPart, void> {
+  const escape = (value: string) => value.slice(0, MAX_OUTPUT).replaceAll(/"+/g, "$&$&");
+  yield '"';
+  for (const part of parts) {
+    if (typeof part === "string") yield escape(part);
+    else if (typeof part === "object" && "imageDescription" in part)
+      yield { imageDescription: escape(part.imageDescription) };
+    else yield part;
+  }
+  yield '"';
+}
+
+// MathML tables also align equations and cases. Keep their original fences and stay inline.
+function formatMathmlTable(node: XmlNode, ancestors: readonly XmlNode[]) {
+  const isText = (child: XmlNode | string) => typeof child === "string" && child.trim() !== "";
+  if (!node.hasText || node.children.some(isText)) return;
+  // XHTML cells collapse whitespace and reserve tabs for the outer table's columns.
+  const inCell = ancestors.some((parent) => parent.name === "td" || parent.name === "th");
+  const separator = inCell ? ", " : "\t";
+  const parts: XmlNode["children"] = [];
+  for (const [i, row] of children(node).entries()) {
+    if (row.mathmlTablePart !== "mtr" || row.children.some(isText)) return;
+    if (i) parts.push("; ");
+    for (const [j, cell] of children(row).entries()) {
+      if (cell.mathmlTablePart !== "mtd") return;
+      if (j) parts.push(separator);
+      // A trailing tab alone would be trimmed at the end of the document.
+      parts.push(cell.hasText ? cell : EMPTY_MATHML_CELL);
+    }
+  }
+  const reserved = inCell ? /[,;"]/ : /[\t;"]/;
+  for (const part of parts)
+    if (typeof part !== "string" && needsMathmlCellQuotes(part, reserved))
+      part.quotedMathmlCell = true;
+  const nested = ancestors.some((ancestor) => ancestor.mathmlTablePart === "mtd");
+  node.mathExpression = true;
+  node.children = nested ? ["(", ...parts, ")"] : parts;
 }
 
 function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
+  if (node.name === "mphantom") {
+    // Phantom content occupies space. Keep a boundary so the digits on either side don't merge.
+    node.mathExpression = node.children.length > 0;
+    node.children = [];
+    node.hasText = false;
+    return;
+  }
   if (node.children.some((child) => typeof child === "string" && child.trim())) return;
   const operands = children(node);
   // MathML treats all children of msqrt as a single row, even without an explicit mrow.
@@ -410,9 +625,13 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
     !left ||
     !right ||
     operands.length !== (node.name === "msubsup" ? 3 : 2) ||
-    !operands.every(hasVisibleText)
+    !hasVisibleText(left)
   )
     return;
+  // In msubsup either script can be a phantom that only reserves space for its sibling.
+  const showRight = hasVisibleText(right);
+  const showUpper = upper && hasVisibleText(upper);
+  if (!showRight && !showUpper) return;
   if (node.name === "mroot") {
     node.mathExpression = true;
     node.children = ["root[", right, "](", left, ")"];
@@ -436,8 +655,9 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
       );
     };
     const operator = fraction ? "/" : node.name === "msup" ? "^" : "_";
-    node.children = [...group(left), operator, ...group(right)];
-    if (upper) node.children.push(...(isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]));
+    node.children = group(left);
+    if (showRight) node.children.push(operator, ...group(right));
+    if (showUpper) node.children.push(...(isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]));
   }
 }
 
@@ -766,16 +986,28 @@ function xml(
     }
     if (
       extension === ".epub" &&
-      node.name === "semantics" &&
+      (node.name === "semantics" ||
+        node.name === "mtable" ||
+        node.name === "mtr" ||
+        node.name === "mtd") &&
       namespaceOf(tag.name, stack) === MATHML_NS
-    )
-      node.mathmlFirstChildSeen = false;
+    ) {
+      if (node.name === "semantics") node.mathmlFirstChildSeen = false;
+      else node.mathmlTablePart = node.name;
+    }
     if (
       extension === ".epub" &&
       ["nav", "main", "details", "summary", "center"].includes(node.name) &&
       isXhtmlElement(tag.name, stack, rootTagName)
     )
       node.epubBlock = true;
+    if (
+      extension === ".epub" &&
+      (node.name === "sup" || node.name === "sub" || parent.epubScript) &&
+      isXhtmlElement(tag.name, stack, rootTagName)
+    )
+      node.epubScript =
+        node.name === "sup" ? "superscript" : node.name === "sub" ? "subscript" : parent.epubScript;
     if (
       (node.name === "AlternateContent" || node.name === "Choice") &&
       namespaceOf(tag.name, stack) === MARKUP_COMPATIBILITY_NS
@@ -1047,7 +1279,7 @@ function xml(
     }
     if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
     // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
-    if (node.docxHidden) parent.docxHiddenContent = true;
+    if (node.docxHidden) parent.officeHiddenContent = true;
     const epubRoot = extension === ".epub" ? (stack[1] ?? node).name : undefined;
     // Hidden spans may contain a nested style that explicitly makes its text visible.
     if (
@@ -1150,23 +1382,41 @@ function xml(
       namespaceOf(tag.name, [...stack, node]) === MATHML_NS
     )
       formatMathmlExpression(node, tag.attributes.linethickness);
+    if (node.mathmlTablePart === "mtable") formatMathmlTable(node, stack);
     if (office && OFFICE_MATH_ELEMENTS.has(node.name)) {
       const scope = [...stack, node];
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
-        if (node.name === "f") formatOfficeMathFraction(node);
+        const characterProperty = node.name === "chr" || node.name.endsWith("Chr");
+        if (node.name === "nary") formatOfficeMathNary(node);
+        else if (node.name === "phant") formatOfficeMathPhantom(node);
+        else if (node.name === "d") formatOfficeMathDelimiter(node);
+        else if (node.name === "f") formatOfficeMathFraction(node);
         else if (node.name === "m") formatOfficeMathMatrix(node);
         else if (node.name === "rad") formatOfficeMathRadical(node);
         else if (node.name === "sSup" || node.name === "sSub" || node.name === "sSubSup")
           formatOfficeMathScript(node);
-        else if (node.name === "type" || node.name === "degHide") {
+        else if (
+          node.name === "type" ||
+          node.name === "show" ||
+          node.name === "zeroWid" ||
+          node.name.endsWith("Hide") ||
+          characterProperty
+        ) {
           const value = Object.entries(tag.attributes).find(
             ([name]) =>
               name.endsWith(":val") && OFFICE_MATH_NAMESPACES.has(namespaceOf(name, scope) ?? ""),
           )?.[1];
-          if (node.name === "type") {
+          if (characterProperty) {
+            // ST_Char holds at most one Unicode character, even for repeated separators.
+            const [character = ""] = value ?? "";
+            node.officeMathChar = character;
+          } else if (node.name === "type") {
             if (value === "noBar") node.officeMath = "noBar";
+          } else if (node.name === "show") {
+            if (["0", "false", "off"].includes(value?.trim() ?? ""))
+              node.officeMath = "hideArgument";
           } else if (["1", "true", "on"].includes(value?.trim() ?? "1")) {
-            node.officeMath = "hideDegree";
+            node.officeMath = node.name === "zeroWid" ? "zeroWidth" : "hideArgument";
           }
         } else node.officeMath = "element";
       }
@@ -1214,9 +1464,9 @@ function xml(
       }
     }
     const hasContent = node.hasText || node.name === "noBreakHyphen";
-    if (HIDDEN.has(node.name) || (!hasContent && !node.docxHiddenContent)) return;
+    if (HIDDEN.has(node.name) || (!hasContent && !node.officeHiddenContent)) return;
     if (hasContent) parent.hasText = true;
-    if (node.docxHiddenContent) parent.docxHiddenContent = true;
+    if (node.officeHiddenContent) parent.officeHiddenContent = true;
     if (node.name === "Choice") parent.hasTextChoice = true;
     if (isCompatibilityChoice) {
       parent.hasSelectedChoice = true;
@@ -1235,6 +1485,9 @@ function xml(
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
     if (node.odfScript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+|[+−-])$/.test(value))
       value = scriptNumber(value, node.odfScript);
+    // XHTML can place the sign on either side of the digits, as in 10⁻³ and Ca²⁺.
+    if (node.epubScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value))
+      value = scriptNumber(value, node.epubScript);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
@@ -1309,8 +1562,8 @@ function scriptNumber(value: string, script: "superscript" | "subscript" = "supe
   return value
     .slice(0, MAX_OUTPUT)
     .replaceAll(/\d/g, (digit) => digits[Number(digit)]!)
-    .replace(/^[−-]/, sub ? "₋" : "⁻")
-    .replace(/^\+/, sub ? "₊" : "⁺");
+    .replaceAll(/[−-]/g, sub ? "₋" : "⁻")
+    .replaceAll("+", sub ? "₊" : "⁺");
 }
 
 function pptxFirstSlideNumber(value: string | undefined) {
@@ -1416,6 +1669,7 @@ function* text(node: XmlNode): Generator<TextPart, void> {
   } else
     for (const child of node.children) {
       if (typeof child === "string") yield child;
+      else if (child.quotedMathmlCell) yield* quoteMathmlCell(text(child));
       else yield* text(child);
     }
   if (node.mathExpression) yield MATH_EXPRESSION_BOUNDARY;
@@ -2555,28 +2809,19 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       if (notesCut) throw new Truncation("XML node limit");
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
       const odfFamily = (): OdfStyleFamily => ({ common: new Map(), automatic: new Map() });
-      const odfTextStyles: OdfTextStyles | undefined =
-        extension === ".odt" ? { text: odfFamily(), paragraph: odfFamily() } : undefined;
-      if (odfTextStyles) {
-        const namedStyles = files.get(part("styles.xml"));
-        if (namedStyles !== undefined) {
-          try {
-            xml(namedStyles, extension, undefined, odfTextStyles);
-          } catch {
-            // A partial or oversized optional styles part must not hide otherwise readable text.
-            odfTextStyles.text = odfFamily();
-            odfTextStyles.paragraph = odfFamily();
-          }
-        }
-      }
+      // Impress and Calc save raised and hidden runs with the same text styles as Writer.
+      const odfTextStyles: OdfTextStyles = { text: odfFamily(), paragraph: odfFamily() };
       // Layers are declared in styles.xml and referenced by draw:layer on each object.
       const odfHiddenLayers = extension === ".odp" ? new Set<string>() : undefined;
-      const layerStyles = odfHiddenLayers && files.get(part("styles.xml"));
-      if (odfHiddenLayers && layerStyles !== undefined) {
+      const namedStyles = files.get(part("styles.xml"));
+      if (namedStyles !== undefined) {
         try {
-          xml(layerStyles, extension, undefined, undefined, odfHiddenLayers);
+          xml(namedStyles, extension, undefined, odfTextStyles, odfHiddenLayers);
         } catch {
-          odfHiddenLayers.clear();
+          // A partial or oversized optional styles part must not hide otherwise readable text.
+          odfTextStyles.text = odfFamily();
+          odfTextStyles.paragraph = odfFamily();
+          odfHiddenLayers?.clear();
         }
       }
       const content = readText("content.xml", undefined, odfTextStyles, odfHiddenLayers);
