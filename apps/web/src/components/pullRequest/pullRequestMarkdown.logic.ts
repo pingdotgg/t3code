@@ -11,6 +11,7 @@ import {
   wordsHast,
   type MarkdownExtensions,
 } from "~/markdown/wordsHast";
+import { scriptNumber } from "~/markdown/markdownText";
 
 export type { PullRequestBodySegment };
 
@@ -101,6 +102,11 @@ function commentPreviewText(node: Nodes): string {
   )
     return "";
   const text = node.children.map(commentPreviewText).join("");
+  // Like copied text: 10<sup>6</sup> is not 106, and a linked footnote inside stays as it is.
+  if (node.type === "element" && node.children.every((child) => child.type === "text")) {
+    const scripted = scriptNumber(node.tagName, text);
+    if (scripted !== null) return scripted;
+  }
   return node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 
