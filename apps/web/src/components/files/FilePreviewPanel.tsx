@@ -87,6 +87,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -107,6 +108,7 @@ import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { registerCommands } from "~/shortcuts/dispatcher";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
@@ -1853,6 +1855,54 @@ function FilePreviewPanelContent({
       return next;
     });
   };
+  const panelRootRef = useRef<HTMLDivElement>(null);
+  const view = useOwnerWindow();
+  const toggleMarkdownPreview = () => {
+    // The header eye button owns other rendered modes; the shortcut only flips Markdown.
+    if (!canToggleRendered || renderedMode !== "markdown") return false;
+    const pressed = !rendered;
+    setRenderedPreferred(pressed);
+    setHandledReveal(
+      pressed && relativePath !== null
+        ? { path: relativePath, requestId: revealRequestId }
+        : null,
+    );
+    if (pressed) {
+      // The editor unmounts with rendered Markdown, so keep focus on a
+      // preview-owned target instead of losing it to the Files tree.
+      queueMicrotask(() => contentFocusRef.current?.focus({ preventScroll: true }));
+    }
+    return true;
+  };
+  const toggleMarkdownPreviewStable = useStableCallback(toggleMarkdownPreview);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the Markdown toggle shortcut for this panel while it shows a Markdown file
+  useEffect(() => {
+    if (!canToggleRendered || renderedMode !== "markdown") return;
+    return registerCommands(
+      {
+        "markdown.preview.toggle": (event) => {
+          // Hidden panel tabs stay mounted; only the visible panel answers.
+          if (panelRootRef.current?.getClientRects().length === 0) return false;
+          if (!toggleMarkdownPreviewStable()) return false;
+          event.preventDefault();
+          event.stopPropagation();
+        },
+      },
+      {
+        view,
+        context: () => ({ previewFocus: true }),
+        // The Files tree beside the preview answers the same command by opening a preview.
+        when: () => {
+          const focused = view.document.activeElement;
+          const root = panelRootRef.current;
+          return (
+            root?.contains(focused) === true &&
+            focused?.closest("[data-file-browser-panel]") == null
+          );
+        },
+      },
+    );
+  }, [canToggleRendered, renderedMode, toggleMarkdownPreviewStable, view]);
 
   const handleOpenInBrowser = () => {
     if (!canReadFiles || !canOperatePreview || !absolutePath || !environmentHttpBaseUrl) return;
@@ -1897,7 +1947,7 @@ function FilePreviewPanelContent({
 
   const showsHeader = breadcrumbPath !== null && breadcrumbTrail !== null;
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+    <div ref={panelRootRef} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {showsHeader ? (
         <div className={FILE_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
           <ScrollArea
@@ -2046,10 +2096,11 @@ function FilePreviewPanelContent({
         <div
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
         >
-          {mayOpenEditor ? (
+          {mayOpenEditor || (isMarkdown && renderMarkdown) ? (
             // Panel focus lands here and passes to the editor once it attaches. sr-only keeps the
             // 1px box workspace focus needs, and clips it so clicks in the file never reach it.
             // The hand-off waits a microtask: workspace focus checks that focus stayed here.
+            // Rendered Markdown has no editor, so this also anchors shortcut focus in the panel.
             <div
               ref={contentFocusRef}
               tabIndex={-1}
