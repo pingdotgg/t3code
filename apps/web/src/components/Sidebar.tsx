@@ -2662,6 +2662,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       pinnedOrder: pinnedKeys,
       pinnedKeysById,
       reorderableKeys,
+      unpinnedKeys: new Set(pinnedKeys.filter((key) => threadByKey.get(key)?.pinnedAt == null)),
       activeOrder: activeKeys,
       activeKeysById,
     });

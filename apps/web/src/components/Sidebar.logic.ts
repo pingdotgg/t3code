@@ -608,6 +608,8 @@ export function planSidebarThreadDrop(input: {
   readonly pinnedOrder: readonly string[];
   readonly pinnedKeysById: ReadonlyMap<string, string | null | undefined>;
   readonly reorderableKeys: ReadonlySet<string>;
+  /** The threads that list in Pinned with a pinned group without being pinned themselves. */
+  readonly unpinnedKeys?: ReadonlySet<string>;
   readonly activeOrder: readonly string[];
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
 }): SidebarThreadDropPlan {
@@ -675,15 +677,17 @@ export function planSidebarThreadDrop(input: {
         }
       }
       const placed = heir ? new Map([...keysById, [heir.id, heir.orderKey]]) : keysById;
-      // Pinned rows with no key list after the keyed ones, by age, and a group's keyless members
-      // list oldest first. So every keyless row straight above the drop takes a key with the
-      // thread, in the listed order: the members above it, and with a group nobody arranged, the
-      // keyless rows above that group too.
+      // Keyless pins list after keyed ones, by age. So every keyless row straight above the drop
+      // takes a key with the thread, in the listed order: the members above it and, with a group
+      // nobody arranged, the pins above that group. A key pins a thread, so an unpinned member of
+      // another group takes none: it follows that group's pins.
       const above = target.section === "pinned" && target.above?.length ? target.above : undefined;
       const at = order.indexOf(activeKey);
       let start = at;
       if (above) while (start > 0 && placed.get(order[start - 1]!) == null) start -= 1;
-      const run = order.slice(start, at + 1);
+      const run = order
+        .slice(start, at + 1)
+        .filter((id) => id === activeKey || above?.includes(id) || !input.unpinnedKeys?.has(id));
       const { before, after } = target.bounds;
       const keys = run.some((id) => !writable.has(id))
         ? null

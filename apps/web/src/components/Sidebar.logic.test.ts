@@ -844,6 +844,7 @@ describe("Working shelf (beta)", () => {
           pinOrderKey: null as string | null,
           group: group === undefined ? null : { id: group, name: group },
         });
+        // h2 is not pinned: it lists in Pinned because h1 is, and a key would pin it.
         const rows = [pin("h1", 6, "H"), pin("h2", 7, "H"), pin("g1", 3, "G"), pin("g2", 4, "G")];
         const listed = (threads: typeof rows) =>
           adjacentGroupMembers(sortPinnedThreadsByOrderKey(threads), true).map(({ id }) => id);
@@ -875,19 +876,22 @@ describe("Working shelf (beta)", () => {
           pinnedKeysById: new Map(order.map((id) => [id, null])),
           activeKeysById: new Map(),
           reorderableKeys: new Set(order),
+          unpinnedKeys: new Set(["h2"]),
         });
         const saved = new Map(
           (plan.kind === "reorder-pinned" ? plan.assignments : []).map((x) => [x.id, x.orderKey]),
         );
-        expect(
-          listed(
-            all.map((thread) => ({
-              ...thread,
-              group: thread.id === "a" ? { id: "G", name: "G" } : thread.group,
-              pinOrderKey: saved.get(thread.id) ?? null,
-            })),
-          ),
-        ).toEqual(order);
+        expect([...saved.keys()].toSorted()).toEqual(["a", "g1", "g2", "h1"]);
+        // Sorted as the sidebar does: pins by key, then each group's unpinned members after them.
+        const pinned = all
+          .filter((thread) => thread.id !== "h2")
+          .map((thread) => ({
+            ...thread,
+            group: thread.id === "a" ? { id: "G", name: "G" } : thread.group,
+            pinOrderKey: saved.get(thread.id) ?? null,
+          }));
+        placePinnedGroups(pinned, [rows[1]!]);
+        expect(listed(pinned)).toEqual(order);
       });
 
       // regression: a pinned group also lists its unpinned members, which hold no pin key. A drop
