@@ -54,7 +54,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
   });
 
   it.effect(
-    "uses the login shell's Foundry setup only when neither the launch nor the instance picks a backend",
+    "uses the login shell's Foundry setup only when neither the launch nor the instance picks an account",
     () =>
       Effect.gen(function* () {
         const print = (name: string, value: string) =>
@@ -83,7 +83,8 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         const merge = (
           host: NodeJS.ProcessEnv,
           instance?: Parameters<typeof mergeClaudeProcessEnvironment>[1],
-        ) => mergeClaudeProcessEnvironment({ homePath: "", enabled: false }, instance, host);
+          homePath = "",
+        ) => mergeClaudeProcessEnvironment({ homePath, enabled: false }, instance, host);
         const foundry = (environment: NodeJS.ProcessEnv) =>
           Object.fromEntries(
             Object.entries(environment).filter(([name]) => name.includes("FOUNDRY")),
@@ -112,6 +113,16 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
             ]),
           ),
         ).toEqual({});
+
+        expect(foundry(yield* merge(yield* hostWith({}), undefined, "~/.claude-personal"))).toEqual(
+          {},
+        );
+        for (const name of ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"]) {
+          expect(
+            foundry(yield* merge(yield* hostWith({}), [{ name, value: "own", sensitive: true }])),
+          ).toEqual({});
+          expect(foundry(yield* merge(yield* hostWith({ [name]: "inherited" })))).toEqual({});
+        }
 
         expect(
           foundry(yield* merge(yield* hostWith({ ANTHROPIC_FOUNDRY_API_KEY: "inherited-key" }))),

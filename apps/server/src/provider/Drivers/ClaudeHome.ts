@@ -67,15 +67,17 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
   "CLAUDE_AGENT_SDK_VERSION",
 ];
 
-const CLAUDE_FOUNDRY_NAMES: ReadonlyArray<string> = CLAUDE_FOUNDRY_ENV_NAMES;
-const setsClaudeBackend = (name: string) =>
-  name.startsWith("CLAUDE_CODE_USE_") || CLAUDE_FOUNDRY_NAMES.includes(name);
-// An instance that names its own key or endpoint has chosen its account.
-const CLAUDE_INSTANCE_ACCOUNT_NAMES = [
+// Names that pick the account or backend a Claude process uses.
+const CLAUDE_ACCOUNT_ENV_NAMES: ReadonlyArray<string> = [
+  ...CLAUDE_FOUNDRY_ENV_NAMES,
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_BASE_URL",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CONFIG_DIR",
 ];
+const picksClaudeAccount = (name: string) =>
+  name.startsWith("CLAUDE_CODE_USE_") || CLAUDE_ACCOUNT_ENV_NAMES.includes(name);
 
 /**
  * Base env for the Claude processes T3 Code runs, before `makeClaudeEnvironment`.
@@ -97,14 +99,13 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   const merged = yield* withVendorCliInstallPath(
     yield* mergeProviderInstanceEnvironment(instanceEnvironment, baseEnvironment),
   );
-  // The login shell's Foundry setup is a whole-group fallback. Mixed with a launch's or an
-  // instance's own backend settings it would pair one account's key with another's endpoint.
-  const backendChosen =
-    Object.keys(merged).some(setsClaudeBackend) ||
-    instanceEnvironment?.some(
-      ({ name }) => setsClaudeBackend(name) || CLAUDE_INSTANCE_ACCOUNT_NAMES.includes(name),
-    ) === true;
-  const environment = backendChosen
+  // The login shell's Foundry setup is a whole-group fallback for a Claude with no account of
+  // its own. Anywhere else it would send one account's prompts to another's backend.
+  const accountChosen =
+    config.homePath.trim().length > 0 ||
+    Object.keys(merged).some(picksClaudeAccount) ||
+    instanceEnvironment?.some(({ name }) => picksClaudeAccount(name)) === true;
+  const environment = accountChosen
     ? merged
     : { ...merged, ...loginShellClaudeFoundryEnvironment(hostEnvironment) };
   // A turned-off Claude never runs, so its settings stay unread.
