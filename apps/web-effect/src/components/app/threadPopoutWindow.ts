@@ -10,10 +10,12 @@ import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { registerPopoutRoute, routeToPopout, threadPath } from "../../lib/markdown/citations.ts";
+import { isElectron } from "../../lib/desktop.ts";
 import { registerPopoutWindow } from "../../lib/ownerWindow.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { Toast } from "../../ui/index.ts";
 import { ThreadView, ThreadViewEvents, ThreadViewInEnv } from "../ThreadView.ts";
+import { QuitHoldOverlay } from "./QuitHoldOverlay.ts";
 import { ThreadPopoutArgs, ThreadPopoutResult } from "./threadPopout.ts";
 
 // apps/web/src/threadPopoutStore.ts and ThreadPopoutHost.tsx: the window, and the thread's own root
@@ -49,6 +51,7 @@ const ThreadPopoutRoot = Html.component({
             .class("flex h-dvh min-h-0 flex-col bg-background text-foreground")
             .children(
               primary ? ThreadViewInEnv(h, { props, onEmit }) : ThreadView(h, { props, onEmit }),
+              isElectron && QuitHoldOverlay(h, {}),
             ),
         ),
     });
