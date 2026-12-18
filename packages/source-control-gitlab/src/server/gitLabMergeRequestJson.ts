@@ -512,7 +512,11 @@ export function decodePipelineStageChecksJson(
       if (job === null || job.retried === true) continue;
       // A trigger job reads as its downstream pipeline, as `decodeTriggerJobChecksJson` explains.
       const downstream = job.downstreamPipeline;
-      const status = toPipelineStatus(downstream ? downstream.status : job.status);
+      // A job in CANCELING still runs after_script. Do not settle the check until it is CANCELED.
+      const status =
+        !downstream && job.status?.trim().toLowerCase() === "canceling"
+          ? "pending"
+          : toPipelineStatus(downstream ? downstream.status : job.status);
       // Stage jobs also include external commit statuses and bridges with job-shaped URLs.
       // Only a native build has a trace and retry endpoint on the pipeline's project (possibly a fork).
       const jobId = /^gid:\/\/gitlab\/Ci::Build\/([1-9]\d*)$/.exec(job.id ?? "")?.[1];

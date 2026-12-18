@@ -2108,7 +2108,10 @@ layer("GitLabPullRequestCli.layer", (it) => {
       },
     });
 
-    function answer(graphql: Effect.Effect<ReturnType<typeof output>, GitLabCli.GitLabCliError>) {
+    function answer(
+      graphql: Effect.Effect<ReturnType<typeof output>, GitLabCli.GitLabCliError>,
+      pipelineStatus = pipeline.status,
+    ) {
       mockedExecute.mockImplementation((request) =>
         request.args[1] === "graphql"
           ? request.stdin?.includes("adminMergeRequest")
@@ -2129,7 +2132,11 @@ layer("GitLabPullRequestCli.layer", (it) => {
                   ]),
                 ),
               )
-            : Effect.succeed(output(mergeRequestJson({ head_pipeline: pipeline }))),
+            : Effect.succeed(
+                output(
+                  mergeRequestJson({ head_pipeline: { ...pipeline, status: pipelineStatus } }),
+                ),
+              ),
       );
     }
 
@@ -2177,6 +2184,55 @@ layer("GitLabPullRequestCli.layer", (it) => {
             url: "https://gitlab.com/acme/child/-/pipelines/10",
           },
         ]);
+      }),
+    );
+
+    it.effect("keeps a GitLab job pending while cancellation cleanup runs", () =>
+      Effect.gen(function* () {
+        for (const [status, allowFailure, expected] of [
+          ["CANCELING", false, "pending"],
+          ["CANCELING", true, "pending"],
+          ["CANCELED", false, "cancelled"],
+          ["CANCELED", true, "neutral"],
+        ] as const) {
+          answer(
+            Effect.succeed(
+              output(
+                JSON.stringify({
+                  data: {
+                    project: {
+                      mergeRequest: {
+                        headPipeline: {
+                          stages: {
+                            nodes: [
+                              {
+                                name: "test",
+                                jobs: {
+                                  nodes: [
+                                    {
+                                      id: "gid://gitlab/Ci::Build/3",
+                                      name: "unit",
+                                      status,
+                                      allowFailure,
+                                    },
+                                  ],
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  },
+                }),
+              ),
+            ),
+            status.toLowerCase(),
+          );
+          expect((yield* read(true)).checks.map(({ name, status }) => [name, status])).toEqual([
+            ["test / unit", expected],
+          ]);
+        }
       }),
     );
 
