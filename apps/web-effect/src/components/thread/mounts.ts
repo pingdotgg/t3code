@@ -1421,6 +1421,12 @@ export const TrackTimelineNavigation = Mount.makeStream(
               viewRoot(target) === ownRoot
                 ? target
                 : null;
+            const holdsText = (target: Element) =>
+              target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement
+                ? target.value.length > 0
+                : target instanceof HTMLElement &&
+                  target.isContentEditable &&
+                  (target.textContent ?? "").length > 0;
             const composerOverlap = () => {
               const surface = ownRoot?.querySelector("[data-chat-composer-surface]");
               if (!surface) return 0;
@@ -1457,9 +1463,11 @@ export const TrackTimelineNavigation = Mount.makeStream(
               const target = composerTarget(event.target);
               if (target === null) return;
               if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) pages.releaseActiveKey();
-              // apps/web: Home and End in the composer go to the conversation's start or end.
+              // apps/web: Home and End in an empty composer go to the conversation's start or end;
+              // in a draft they move the caret.
               if (
                 (event.key === "Home" || event.key === "End") &&
+                !holdsText(target) &&
                 !event.defaultPrevented &&
                 !event.isComposing &&
                 event.keyCode !== 229 &&

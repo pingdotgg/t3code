@@ -179,7 +179,7 @@ const HomeHost = Html.component({
   name: "ComposerHomeHost",
   model: Schema.Struct({ startRequest: Schema.Number }),
   message: HomeMessage,
-  props: Schema.Struct({ lines: Schema.Number, hasEarlier: Schema.Boolean }),
+  props: Schema.Struct({ lines: Schema.Number, hasEarlier: Schema.Boolean, draft: Schema.String }),
 }).make({
   init: () => ({ startRequest: 0 }),
   update: {
@@ -216,13 +216,24 @@ const HomeHost = Html.component({
       h.div
         .attr("data-chat-composer-surface", "true")
         .children(
-          h.div.attr("contenteditable", "true").attr("data-test-prompt", "").children("Hi"),
+          h.div
+            .attr("contenteditable", "true")
+            .attr("data-test-prompt", "")
+            .children(h.props.draft),
         ),
     ),
 });
 
-const mountHomeHost = (props: { lines: number; hasEarlier: boolean }) =>
+const mountHomeHost = ({
+  draft = "",
+  ...rest
+}: {
+  lines: number;
+  hasEarlier: boolean;
+  draft?: string;
+}) =>
   Effect.gen(function* () {
+    const props = { ...rest, draft };
     homes = 0;
     const container = yield* Effect.acquireRelease(
       Effect.sync(() => document.body.appendChild(document.createElement("div"))),
@@ -285,4 +296,17 @@ it.live(
       expect(loadable.home()).toBe(true);
       yield* Effect.promise(() => expectBrowser.poll(() => homes, { timeout: 2_000 }).toBe(1));
     }),
+);
+
+it.live("Home in a composer holding a draft stays with the prompt's caret, as apps/web", () =>
+  Effect.gen(function* () {
+    const { scroller, home } = yield* mountHomeHost({ lines: 200, hasEarlier: true, draft: "Hi" });
+    scroller.scrollTop = scroller.scrollHeight;
+    yield* nextFrame;
+    const end = scroller.scrollTop;
+    expect(home()).toBe(false);
+    yield* nextFrame;
+    expect(scroller.scrollTop).toBe(end);
+    expect(homes).toBe(0);
+  }),
 );
