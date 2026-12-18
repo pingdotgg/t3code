@@ -20,7 +20,7 @@ const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
 const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu;
 const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
 
-/** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
+/** A leading slash command. Whether it needs to stay first depends on the provider. */
 export const isSlashCommandMessage = (message: {
   readonly role: string;
   readonly text: string;
@@ -49,6 +49,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly runId?: RunId;
     readonly budget: number | Effect.Effect<number, BudgetError>;
     readonly deferInline?: boolean;
+    readonly deferIfOverBudget?: boolean;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
     readonly inject?: (
       history: ProviderAdapter.ProviderAdapterHistoricalContext,
@@ -113,7 +114,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       budget,
     });
     if (historyCost(selected.messages, selected.context) > budget) {
-      if (input.deferInline)
+      if (input.deferInline || input.deferIfOverBudget)
         return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
       return yield* new ContextHandoffBudgetError();
     }
