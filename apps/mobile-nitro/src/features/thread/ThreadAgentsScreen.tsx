@@ -1047,7 +1047,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   useEffect(() => {
     dataSource.replaceData(listItems);
   }, [dataSource, listItems]);
-  const running = overview.liveCount;
+  const running = Math.max(overview.liveCount, parentShell?.runningSubagentCount ?? 0);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>

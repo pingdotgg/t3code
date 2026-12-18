@@ -1030,10 +1030,13 @@ function RunFoldBody(props: {
   const m = useMessages();
   const { toggleFold, openAgents } = useActions();
   const { entry } = props;
+  const turnActive = entry.agents?.active ?? 0;
   const effectiveActive = !entry.expanded
-    ? Math.max(entry.agents?.active ?? 0, props.threadActiveAgentCount)
-    : 0;
-  const count = !entry.expanded ? effectiveActive || entry.agents?.total || 0 : 0;
+    ? Math.max(turnActive, props.threadActiveAgentCount)
+    : props.threadActiveAgentCount > turnActive
+      ? props.threadActiveAgentCount
+      : 0;
+  const count = !entry.expanded ? effectiveActive || entry.agents?.total || 0 : effectiveActive;
   const agentsLabel =
     effectiveActive > 0
       ? m(

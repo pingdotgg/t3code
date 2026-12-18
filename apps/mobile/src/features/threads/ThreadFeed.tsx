@@ -2361,7 +2361,12 @@ function renderFeedEntry(
 
   if (entry.type === "run-fold") {
     const familyActive = props.isLatestRunFold ? props.threadActiveAgentCount : 0;
-    const effectiveActive = !entry.expanded ? Math.max(entry.agents?.active ?? 0, familyActive) : 0;
+    const turnActive = entry.agents?.active ?? 0;
+    const effectiveActive = !entry.expanded
+      ? Math.max(turnActive, familyActive)
+      : familyActive > turnActive
+        ? familyActive
+        : 0;
     const settledCount = !entry.expanded ? (entry.agents?.total ?? 0) : 0;
     const activeCount = entry.agentsOnly
       ? Math.max(effectiveActive, familyActive)

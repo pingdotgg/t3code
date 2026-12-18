@@ -260,29 +260,20 @@ function boundMarkdownPrefix(trimmed: string): string {
     end += 1;
   }
 
+  const lastLinkStart = trimmed.lastIndexOf("](", end - 1);
+  if (lastLinkStart !== -1 && trimmed.lastIndexOf("[", lastLinkStart - 1) !== -1) {
+    const linkEnd = findBalancedLinkClose(trimmed, lastLinkStart + 2, maxEnd);
+    if (linkEnd !== -1 && linkEnd >= end) {
+      return trimmed.slice(0, linkEnd + 1);
+    }
+  }
+
   const lastOpenBracket = trimmed.lastIndexOf("[", end - 1);
   if (lastOpenBracket !== -1) {
     const closeBracket = trimmed.indexOf("]", lastOpenBracket + 1);
-    if (closeBracket === -1) {
-      const nextCloseBracket = trimmed.indexOf("]", end);
-      if (
-        nextCloseBracket !== -1 &&
-        nextCloseBracket + 1 < maxEnd &&
-        trimmed[nextCloseBracket + 1] === "("
-      ) {
-        const linkEnd = findBalancedLinkClose(trimmed, nextCloseBracket + 2, maxEnd);
-        if (linkEnd !== -1) end = linkEnd + 1;
-      }
-    } else if (
-      closeBracket + 1 >= end &&
-      closeBracket + 1 < maxEnd &&
-      trimmed[closeBracket + 1] === "("
-    ) {
+    if (closeBracket >= end && closeBracket + 1 < maxEnd && trimmed[closeBracket + 1] === "(") {
       const linkEnd = findBalancedLinkClose(trimmed, closeBracket + 2, maxEnd);
       if (linkEnd !== -1) end = linkEnd + 1;
-    } else if (closeBracket < end && trimmed[closeBracket + 1] === "(") {
-      const linkEnd = findBalancedLinkClose(trimmed, closeBracket + 2, maxEnd);
-      if (linkEnd !== -1 && linkEnd >= end) end = linkEnd + 1;
     }
   }
 

@@ -73,6 +73,9 @@ describe("subagent card text", () => {
 
     const longUrlLink = `[docs](https://example.com/${"a".repeat(4200)}) trailing`;
     expect(subagentCardPreview({ status: "completed", result: longUrlLink })).toBe("docs");
+
+    const bracketUrlLink = `[docs](https://example.com/?filter[a]=1&p=${"a".repeat(4200)}) trailing`;
+    expect(subagentCardPreview({ status: "completed", result: bracketUrlLink })).toBe("docs");
   });
 
   it("falls back when the preferred field is empty after Markdown stripping", () => {

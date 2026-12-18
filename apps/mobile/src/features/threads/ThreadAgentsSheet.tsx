@@ -505,10 +505,11 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     </View>
   );
 
-  const count = overview.liveCount;
-  const subtitle = hasLiveAgent
-    ? gt`${plural({ count }, { one: part`${{ count }} running`, other: part`${{ count }} running` })}`
-    : undefined;
+  const count = Math.max(overview.liveCount, parentShell?.runningSubagentCount ?? 0);
+  const subtitle =
+    count > 0
+      ? gt`${plural({ count }, { one: part`${{ count }} running`, other: part`${{ count }} running` })}`
+      : undefined;
 
   if (isInspector) {
     return (
