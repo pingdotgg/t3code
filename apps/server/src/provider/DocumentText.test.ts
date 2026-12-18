@@ -13,7 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 
-import { extractedTextPath } from "../attachmentPaths.ts";
+import { attachmentStoragePaths, extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
 import { extractDocumentText } from "./documentTextWorker.ts";
@@ -67,6 +67,56 @@ function buildZip(parts: Readonly<Record<string, string>>): {
 }
 
 describe("DocumentText", () => {
+  it.effect(
+    "keeps SVG illustration labels separate in extracted EPUB text and replaces stale sidecars",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const path = NodePath.join(config.attachmentsDir, "pier-map.epub");
+        const { local, central, end } = buildZip({
+          mimetype: "application/epub+zip",
+          "META-INF/container.xml":
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+          "OEBPS/book.opf":
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">pier-map</dc:identifier><dc:title>Pier map</dc:title><dc:language>en</dc:language><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata>' +
+            '<manifest><item id="ch" href="chart.xhtml" media-type="application/xhtml+xml"/><item id="map" href="map.svg" media-type="image/svg+xml"/><item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest>' +
+            '<spine><itemref idref="ch"/><itemref idref="map"/></spine></package>',
+          "OEBPS/chart.xhtml":
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:s="http://www.w3.org/2000/svg"><head><title>Routes</title></head><body>' +
+            "<p>Price: <s:svg><s:text>$</s:text></s:svg>5</p>" +
+            '<figure><s:svg viewBox="0 0 200 70"><s:svg width="90" height="40"><s:text x="12" y="25">56</s:text><s:text x="72" y="25">78</s:text></s:svg><s:svg style="display:none!important"><s:text>hidden port</s:text></s:svg><s:g><s:text x="120" y="55">90</s:text></s:g></s:svg></figure></body></html>',
+          "OEBPS/map.svg":
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 70">' +
+            '<text x="12" y="25"><tspan>1</tspan><tspan>2</tspan></text><svg x="36" y="0" width="100" height="70"><text x="12" y="25">34</text><text x="52" y="25">56</text></svg><text x="120" y="55">78</text></svg>',
+          "OEBPS/nav.xhtml":
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="chart.xhtml">Routes</a></li><li><a href="map.svg">Piers</a></li></ol></nav></body></html>',
+        });
+        NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+        const expected = "## Chapter 1\nPrice: $5\n56\n78\n90\n\n## Chapter 2\n12\n34\n56\n78";
+        const extracted = yield* Effect.promise(() => extractDocumentText(path, ".epub"));
+        expect(extracted).toBe(expected);
+        NodeFS.writeFileSync(path + "-v10.txt", "Price: $5\n5678\n1234");
+        const documents = yield* DocumentText.DocumentText;
+        expect(yield* documents.ensure(path)).toBe(path + "-v11.txt");
+        expect(NodeFS.readFileSync(path + "-v11.txt", "utf8")).toBe(expected);
+        expect(attachmentStoragePaths(path)).toEqual([
+          path,
+          path + "-v11.txt",
+          path + "-v10.txt",
+          path + "-v9.txt",
+          path + "-v8.txt",
+          path + "-v7.txt",
+          path + "-v6.txt",
+          path + "-v5.txt",
+          path + "-v4.txt",
+          path + "-v3.txt",
+          path + "-v2.txt",
+          path + ".txt",
+        ]);
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("keeps unrelated files available during extraction", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -808,7 +858,7 @@ describe("DocumentText", () => {
                 : item.ext === "pptx"
                   ? path + "-v12.txt"
                   : item.ext === "epub"
-                    ? path + "-v10.txt"
+                    ? path + "-v11.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
