@@ -47,6 +47,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   threadRuntimeIsActive,
+  type EnvironmentThreadShell,
   type ThreadRunSummary,
   type ThreadRuntimeSummary,
   type ThreadStructure,
@@ -55,7 +56,7 @@ import {
 } from "./models.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
-import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
+import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import { markedTextEnglish } from "../errors/translatable.ts";
 import type { M } from "gt-i18n";
 
@@ -154,18 +155,23 @@ function providerStartingPhase(phase: string | undefined, provider: string) {
 }
 
 /** The instances a client knows, so a run names its provider before the provider session exists. */
-export type ProviderDrivers = ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver">>;
+export type ProviderDrivers = ReadonlyArray<
+  Pick<ServerProvider, "instanceId" | "driver" | "displayName">
+>;
 
 /** A provider that has not produced output yet: its logo, and the step it reports. */
 export function presentProviderStarting(input: {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind | undefined;
+  readonly displayName?: string | undefined;
   readonly phase?: string | undefined;
 }): Pick<
   ThreadRunSummary,
   "providerStartingLabel" | "providerStartingLabelMsg" | "providerStarting"
 > {
-  const name = input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver];
+  const name =
+    input.displayName?.trim() ||
+    (input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver]);
   const label =
     name === undefined
       ? msg({ context: "a provider is launching" })`Starting`
@@ -196,11 +202,11 @@ function providerStarting(
   phase: string | undefined,
   providers: ProviderDrivers | undefined,
 ) {
+  const provider = providers?.find((candidate) => candidate.instanceId === run.providerInstanceId);
   return presentProviderStarting({
     instanceId: run.providerInstanceId,
-    driver:
-      session?.driver ??
-      providers?.find((provider) => provider.instanceId === run.providerInstanceId)?.driver,
+    driver: session?.driver ?? provider?.driver,
+    displayName: provider?.displayName,
     phase,
   });
 }
@@ -332,6 +338,7 @@ export const REASONING_EFFORT_OPTION_IDS: ReadonlyArray<string> = [
   "reasoning_effort",
   "thinking_level",
   "thought_level",
+  "thinking",
 ];
 
 export function formatModelSelectionEffort(
@@ -385,11 +392,11 @@ export function formatSubagentEffort(input: {
   if (provider.models.some((model) => model.slug === modelSlug)) {
     return formatModelSelectionEffort({ ...selection, model: modelSlug }, provider.models);
   }
-  return readSelectedEffortValue(selection);
+  return formatSelectedEffort(selection);
 }
 
-/** The raw saved effort, preferring the option the model marks as its reasoning control. */
-export function readSelectedEffortValue(
+/** Show only an explicit effort. Keep its saved value when the catalog has no label for it. */
+export function formatSelectedEffort(
   selection: ModelSelection | undefined,
   descriptors: ReadonlyArray<ProviderOptionDescriptor> = [],
 ): string | null {
@@ -399,11 +406,15 @@ export function readSelectedEffortValue(
     ),
     ...REASONING_EFFORT_OPTION_IDS,
   ];
-  return (
-    ids
-      .map((id) => getModelSelectionStringOptionValue(selection, id))
-      .find((value) => value && value !== DEFAULT_VARIANT_CHOICE_ID) ?? null
-  );
+  for (const id of ids) {
+    const value = getModelSelectionStringOptionValue(selection, id);
+    if (!value || value === DEFAULT_VARIANT_CHOICE_ID) continue;
+    const descriptor = descriptors.find((candidate) => candidate.id === id);
+    return descriptor?.type === "select"
+      ? (descriptor.options.find((option) => option.id === value)?.label ?? value)
+      : value;
+  }
+  return null;
 }
 
 const SUBAGENT_STATUS_LABELS: Record<OrchestrationV2ExecutionNode["status"], string> = {
@@ -421,7 +432,7 @@ const SUBAGENT_STATUS_LABELS: Record<OrchestrationV2ExecutionNode["status"], str
 export function formatProviderSubagentStatus(
   status: ProviderSubagentStatus | null,
   nowMs: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (status === null) return resolve(msg("Starting"));
   const label = resolve(SUBAGENT_STATUS_LABELS[status.status]);
@@ -508,13 +519,16 @@ export function deriveThreadRuntime(
 export function deriveThreadStructureRuntime(
   projection: ThreadStructure,
 ): ThreadStructureRuntime | null {
-  const latestRun = deriveLatestThreadRun(projection);
   const providerSession = projection.providerSessions.findLast(
     (session) => session.providerInstanceId === projection.thread.providerInstanceId,
   );
-  const usageLimitedRun = presentedUsageLimitRun(projection);
-  const latestRunProjection = presentedLatestRun(projection);
-  const activityRun = deriveThreadActivityRun(projection);
+  const sessionError = providerSession?.lastError ?? null;
+  const usageLimitedRun = usageLimitRunPresentedAsLatest(
+    projection.runs,
+    projection.turnItems,
+    sessionError,
+  );
+  const latestRunProjection = usageLimitedRun ?? latestUnheldRun(projection.runs);
   const liveActivityRun = latestMatchingRun(projection, (run) =>
     ACTIVITY_RUN_STATUSES.has(run.status),
   );
@@ -529,17 +543,17 @@ export function deriveThreadStructureRuntime(
     }),
   );
   // A pull request watch can hold a thread that never ran.
-  if (latestRun === null && !backgroundWorkHoldsRun) return null;
+  if (latestRunProjection === null && !backgroundWorkHoldsRun) return null;
   const activeRunId =
     latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
   const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
-  const sessionError = providerSession?.lastError ?? null;
+  const activityStatus = (liveActivityRun ?? latestRunProjection)?.status ?? "idle";
   return {
     status: usageLimitedRun
       ? "failed"
       : backgroundWorkHoldsRun && latestRunProjection?.status !== "failed"
         ? "idle"
-        : (activityRun?.status ?? "idle"),
+        : activityStatus,
     activeRunId,
     activityStartedAt:
       liveActivityRun === null
@@ -606,10 +620,11 @@ export function deriveUsageLimitNoticeRows(
   projection: ThreadStructure,
 ): UsageLimitNoticeRows | null {
   const runtime = deriveThreadStructureRuntime(projection);
-  const run = presentedLatestRun(projection);
-  if (runtime?.status !== "failed" || runtime.lastErrorClass !== "usage_limit" || run === null) {
+  if (runtime?.status !== "failed" || runtime.lastErrorClass !== "usage_limit") {
     return null;
   }
+  const run = presentedLatestRun(projection);
+  if (run === null) return null;
   const failure = latestRootProviderFailure(run, projection.turnItems);
   const itemIds = new Set<ThreadStructureTurnItem["id"]>();
   let failedProviderTurnId: ThreadStructureTurnItem["providerTurnId"] = null;
@@ -678,6 +693,19 @@ export function limitRecoveryOwnsSnooze(input: {
     recovery.resetAt === resetAt &&
     snoozedUntil != null &&
     Date.parse(snoozedUntil) === Date.parse(resetAt)
+  );
+}
+
+export function threadLimitRecoveryOwnsSnooze(thread: EnvironmentThreadShell): boolean {
+  return (
+    thread.runtime?.status === "failed" &&
+    thread.runtime.lastErrorClass === "usage_limit" &&
+    limitRecoveryOwnsSnooze({
+      runId: thread.latestRun?.runId,
+      resetAt: thread.runtime.usageLimitResetAt,
+      recovery: thread.limitRecovery,
+      snoozedUntil: thread.snoozedUntil,
+    })
   );
 }
 
@@ -805,6 +833,8 @@ export interface PendingBackgroundWorkItem {
   readonly kind: BackgroundWorkKind;
   readonly label: string;
   readonly childThreadId: ThreadId | undefined;
+  /** Only the user can finish it, such as unlocking a phone; listed first. */
+  readonly needsUserAction: boolean;
 }
 
 export interface PendingBackgroundWorkPresentation {
@@ -824,7 +854,7 @@ export function compactBackgroundWorkLabels<Label>(
     readonly kind: BackgroundWorkKind;
     readonly label: Label;
   }>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (items.length < 2) return items;
 
@@ -872,7 +902,7 @@ export function isBackgroundWorkStopPending(
 
 export function presentPendingBackgroundWork(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): PendingBackgroundWorkPresentation | null {
   if (tasks.length === 0) return null;
   const waiting = backgroundWorkHoldsCompletion(tasks);
@@ -895,11 +925,13 @@ export function presentPendingBackgroundWork(
             ? resolve(BACKGROUND_WORK_KINDS[task.kind].singular)
             : label,
         childThreadId: task.kind === "subagent" ? task.childThreadId : undefined,
+        needsUserAction: task.needsUserAction === true,
       };
     })
     // `map` returned a new array; Hermes has no `toSorted`.
     .sort(
       (left, right) =>
+        Number(right.needsUserAction) - Number(left.needsUserAction) ||
         BACKGROUND_WORK_KINDS[left.kind].order - BACKGROUND_WORK_KINDS[right.kind].order,
     );
   const [only] = items;
@@ -923,6 +955,40 @@ export function presentPendingBackgroundWork(
     title: waiting ? resolve(msg`Waiting on ${{ groups }}`) : resolve(msg`Running ${{ groups }}`),
     items,
     waiting,
+  };
+}
+
+/**
+ * Awaited work only the user can finish, such as unlocking a phone, apart from the thread's own
+ * background work. The thread reads as Input because of `userAction`, so it is shown on its own.
+ */
+export function splitPendingBackgroundWork(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  resolve: M = mSource,
+) {
+  const forUser = presentPendingBackgroundWork(
+    tasks.filter((task) => task.needsUserAction === true),
+    resolve,
+  );
+  return {
+    userAction:
+      forUser === null
+        ? null
+        : {
+            ...forUser,
+            title: resolve(
+              msg`Waiting on you · ${{
+                tasks: joinWithAnd(
+                  forUser.items.map((item) => item.label),
+                  resolve,
+                ),
+              }}`,
+            ),
+          },
+    background: presentPendingBackgroundWork(
+      tasks.filter((task) => task.needsUserAction !== true),
+      resolve,
+    ),
   };
 }
 
@@ -989,7 +1055,7 @@ function formatGoalTokens(tokens: number): string {
 export function presentProviderGoal(
   goal: OrchestrationV2ProviderGoal,
   working: boolean,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ProviderGoalPresentation {
   const usage: Array<string> = [];
   if (goal.tokensUsed !== undefined && goal.tokensUsed > 0) {

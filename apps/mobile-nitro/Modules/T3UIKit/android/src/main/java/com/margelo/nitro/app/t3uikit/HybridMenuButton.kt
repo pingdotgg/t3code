@@ -1,7 +1,5 @@
 package com.margelo.nitro.app.t3uikit
 
-import android.view.Menu
-import android.widget.PopupMenu
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
@@ -36,31 +34,22 @@ private constructor(
   }
 
   private fun showPopup() {
-    val entries = items
-    if (entries.isEmpty()) return
-    val anchor = nativeState.view
-    val popup = PopupMenu(anchor.context, anchor)
-    val menu = popup.menu
-    entries.forEachIndexed { idx, entry ->
-      val item = menu.add(Menu.NONE, idx, idx, entry.title)
-      if (entry.on) {
-        item.isCheckable = true
-        item.isChecked = true
-      }
+    val sections = filterMenuSections(items.toList())
+    val view = nativeState.view
+    val menu = T3Menu.show(view, sections, onDismiss = { feedback.open = false }) { id ->
+      onSelectListener?.callAndForget(id)
     }
-    popup.setOnMenuItemClickListener { chosen ->
-      val selected = entries.getOrNull(chosen.itemId) ?: return@setOnMenuItemClickListener false
-      onSelectListener?.callAndForget(selected.id)
-      true
-    }
-    popup.show()
+    if (menu != null) feedback.open = true
   }
+
+  private val feedback = MenuTriggerFeedback(nativeState.view)
 
   init {
     nativeState.bind(this)
     val view = nativeState.view
     view.isClickable = true
     view.isLongClickable = true
+    view.foreground = feedback.drawable
     view.setOnClickListener {
       if (opensOnLongPress) {
         onPressListener?.callAndForget()
