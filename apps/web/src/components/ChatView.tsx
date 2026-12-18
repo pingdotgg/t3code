@@ -3543,10 +3543,18 @@ export default function ChatView(props: ChatViewProps) {
       composerDraftTarget,
       setThreadError,
     });
+  const forkEnabled = Boolean(
+    activeThread &&
+    canRunThreadCommand &&
+    canOperateThread &&
+    !embedded &&
+    !activeEnvironmentUnavailable,
+  );
   const forkTargetAtom = environmentThreadDetails.latestForkTargetAtom(
-    canRunThreadCommand && canOperateThread && !embedded && !activeEnvironmentUnavailable
-      ? routeThreadDetailRef
-      : null,
+    forkEnabled ? routeThreadDetailRef : null,
+  );
+  const canStillFork = useStableCallback(
+    (draftKey: string) => forkEnabled && composerDraftTargetKey === draftKey,
   );
   const forkTarget = useAtomValue(forkTargetAtom);
   const forkLatest = useStableCallback(async (consumeCommand: () => boolean) => {
@@ -3556,7 +3564,8 @@ export default function ChatView(props: ChatViewProps) {
       threadEnvironment.loadEarlierHistory,
     );
     if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
-    if (!target) toastManager.add({ type: "info", title: messages(FORK_UNAVAILABLE) });
+    if (!target || !canStillFork(composerDraftTargetKey))
+      toastManager.add({ type: "info", title: messages(FORK_UNAVAILABLE) });
     else if (consumeCommand()) await onForkFromRunStable(target);
   });
   const onForkLatest = forkTarget ? forkLatest : undefined;

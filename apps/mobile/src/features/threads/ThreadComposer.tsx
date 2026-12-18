@@ -137,6 +137,7 @@ import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
+import { watchShownPage } from "./threadForkNavigation";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -723,6 +724,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
     if (inFlightThreadIdsRef.current.has(threadKey)) return;
     inFlightThreadIdsRef.current.add(threadKey);
+    const stillOnSourcePage = watchShownPage();
     const flushed = await inputRef.current?.flushPendingInput();
     if (
       !flushed ||
@@ -741,14 +743,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       isForkComposerCommand(draftAtSend.text)
     ) {
       inFlightThreadIdsRef.current.delete(threadKey);
+      if (!stillOnSourcePage()) return;
       if (!props.onForkLatest) {
         Dialog.alert(messages(FORK_UNAVAILABLE));
         return;
       }
       await props.onForkLatest(() => {
+        const draft = getComposerDraftSnapshot(composerDraftKey);
         if (
           !ownsActiveDraft() ||
-          getComposerDraftSnapshot(composerDraftKey).text !== draftAtSend.text
+          nativePasteSubmit.isPending() ||
+          appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
+          draft.text !== draftAtSend.text ||
+          draft.attachments.length > 0 ||
+          draft.context !== undefined
         )
           return false;
         onChangeDraftMessage("");
@@ -974,9 +982,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       return;
                     }
                     const generation = readResetGeneration();
+                    const stillOnSourcePage = watchShownPage();
                     const flushed = await inputRef.current?.flushPendingInput();
                     if (
                       !flushed ||
+                      !stillOnSourcePage() ||
                       !inputRef.current ||
                       !ownsActiveDraft() ||
                       !voiceInput.canApplySuggestion() ||

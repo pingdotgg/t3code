@@ -2630,8 +2630,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       if (item.command === "clear" || item.command === "fork") {
         const clearCommand = () => {
-          if (promptRef.current !== snapshot.value) return false;
-          const applied = applyPromptReplacementStable(trigger.rangeStart, trigger.rangeEnd, "");
+          if (
+            !composerMountedRef.current ||
+            composerDraftTargetKeyRef.current !== composerDraftTargetKey ||
+            promptRef.current !== snapshot.value
+          )
+            return false;
+          const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "");
           if (applied) setComposerHighlightedItemId(null);
           return applied;
         };

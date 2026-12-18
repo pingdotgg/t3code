@@ -32,6 +32,7 @@ import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerCont
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
+import { useNavigation } from "nitro-ui-navigation";
 import { msg } from "gt-i18n";
 
 import { showAlert } from "../../ui/uikit.ts";
@@ -84,13 +85,15 @@ export function useComposerLocalCommands(
     hasThread && handlesFork ? threadRef : null,
   );
   const forkTarget = useAtomValue(forkTargetAtom);
-  const { fork } = useForkFromRun(threadRef);
+  const navigation = useNavigation();
+  const { fork, busy } = useForkFromRun(threadRef);
   const forkLatest = async (consumeCommand: () => boolean) => {
     const target = await resolveLatestForkTarget(
       appAtomRegistry,
       forkTargetAtom,
       threadEnvironment.loadEarlierHistory,
     );
+    if (!navigation.isFocused()) return;
     if (!target) void showAlert(m(FORK_UNAVAILABLE), "");
     else if (consumeCommand()) await fork(target);
   };
@@ -118,7 +121,7 @@ export function useComposerLocalCommands(
     runtimeMode: picks.runtimeMode,
     sideChatUnavailableReason,
     handlesFork,
-    forkLatest: forkTarget ? forkLatest : undefined,
+    forkLatest: forkTarget && !busy ? forkLatest : undefined,
     offersFreshSession:
       hasThread &&
       !editingQueuedMessage &&

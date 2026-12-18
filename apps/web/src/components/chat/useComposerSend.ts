@@ -496,7 +496,13 @@ export function useComposerSend(input: ComposerSendInput) {
       countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0
     ) {
       const clearCommand = () => {
-        if (fork && promptRef.current !== promptAtSend) return false;
+        if (
+          fork &&
+          (promptRef.current !== promptAtSend ||
+            draftHasNonPromptContent(composerDraftTarget) ||
+            countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0)
+        )
+          return false;
         setComposerDraftPrompt(composerDraftTarget, "");
         if (isCurrentRouteThread()) {
           promptRef.current = "";
