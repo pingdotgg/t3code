@@ -214,6 +214,7 @@ interface XmlNode {
   pptxHidden?: boolean;
   pptxScript?: "superscript" | "subscript" | undefined;
   pptxScriptSign?: XmlNode;
+  pptxScriptDigits?: boolean;
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
@@ -997,6 +998,7 @@ function xml(
   odfTextStyles?: OdfTextStyles,
   odfHiddenLayers?: Set<string>,
   partial = false,
+  odfFormula?: (href: string) => XmlNode | undefined,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
   const office = extension === ".docx" || extension === ".pptx";
@@ -1337,16 +1339,20 @@ function xml(
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
         const value = node.children.join("");
-        if (/^[+−-]$/u.test(value)) parent.pptxScriptSign = node;
-        else if (/^[+−-]?\d+[+−-]?$/u.test(value)) {
+        // A formatting change can split the shifted sign and digits into adjacent runs, as in Fe³⁺.
+        const previous = stack.at(-2)?.children.at(-2);
+        const shifted =
+          typeof previous === "string" || previous?.pptxScript !== parent.pptxScript
+            ? undefined
+            : previous;
+        if (/^[+−-]$/u.test(value)) {
+          if (shifted?.pptxScriptDigits) node.children = [scriptNumber(value, parent.pptxScript)];
+          else parent.pptxScriptSign = node;
+        } else if (/^[+−-]?\d+[+−-]?$/u.test(value)) {
           // Preserve the printed digits without guessing whether this is a power or a note.
           node.children = [scriptNumber(value, parent.pptxScript)];
-          // A formatting change can split the shifted sign and digits into adjacent runs.
-          const previous = stack.at(-2)?.children.at(-2);
-          const sign =
-            typeof previous === "string" || previous?.pptxScript !== parent.pptxScript
-              ? undefined
-              : previous.pptxScriptSign;
+          parent.pptxScriptDigits = /\d$/u.test(value);
+          const sign = shifted?.pptxScriptSign;
           if (sign && /^\d/u.test(value))
             sign.children = [scriptNumber(sign.children.join(""), parent.pptxScript)];
         }
@@ -1570,6 +1576,25 @@ function xml(
         hasPrevious = true;
       }
     }
+    if (
+      extension === ".epub" &&
+      node.name === "a" &&
+      isXhtmlElement(tag.name, [...stack, node], rootTagName) &&
+      (odfAttribute(tag.attributes, "type", [...stack, node], EPUB_OPS_NS)
+        ?.split(/\s+/u)
+        .includes("noteref") ||
+        tag.attributes.role?.split(/\s+/u).includes("doc-noteref"))
+    ) {
+      let label = "";
+      for (const part of text(node)) {
+        if (typeof part !== "string" || !/^[\s\p{Nd}]*$/u.test(part)) {
+          label = "";
+          break;
+        }
+        label += part;
+      }
+      if (label.trim()) node.children = ["[", label.trim(), "]"];
+    }
     if (extension === ".epub" && node.name === "ruby" && stack[1]?.name === "html")
       separateRubyReadings(node);
     if (
@@ -1665,6 +1690,19 @@ function xml(
         );
       }
     }
+    if (
+      odfFormula &&
+      node.name === "object" &&
+      node.attrs.href &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
+    ) {
+      // Resolved here so notes and paragraphs around the formula see it as text.
+      const math = odfFormula(node.attrs.href);
+      if (math) {
+        node.children = [math];
+        node.hasText = true;
+      }
+    }
     const hasContent = node.hasText || node.name === "noBreakHyphen";
     if (HIDDEN.has(node.name) || (!hasContent && !node.officeHiddenContent)) return;
     if (hasContent) parent.hasText = true;
@@ -1680,7 +1718,7 @@ function xml(
       );
     }
   };
-  const text = (value: string) => {
+  const appendText = (value: string) => {
     const node = stack.at(-1)!;
     if (node.odfSpanHidden) return;
     // Keep raised and lowered numbers distinct from adjacent digits without interpreting them as powers.
@@ -1696,8 +1734,8 @@ function xml(
     if (value.trim() !== "") node.hasText = true;
   };
   parser.on("closetag", closeTag);
-  parser.on("text", text);
-  parser.on("cdata", text);
+  parser.on("text", appendText);
+  parser.on("cdata", appendText);
   try {
     parser.write(source).close();
   } catch (error) {
@@ -2001,6 +2039,44 @@ function wordVanish(attrs: XmlNode["attrs"] | undefined): boolean | undefined {
   const value = attrs.val?.trim() ?? "true";
   if (["true", "1", "on"].includes(value)) return true;
   if (["false", "0", "off"].includes(value)) return false;
+}
+
+/** A character style can raise or lower a run, as LibreOffice's Superscript and Subscript do. */
+function applyWordStyleScripts(root: XmlNode, styles: XmlNode) {
+  const scripts = new Map<string, "superscript" | "subscript">();
+  for (const style of all(styles, "style")) {
+    const id = style.attrs.styleId;
+    const script = childNamed(childNamed(style, "rPr"), "vertAlign")?.attrs.val;
+    if (
+      id &&
+      style.attrs.type === "character" &&
+      (script === "superscript" || script === "subscript")
+    )
+      scripts.set(id, script);
+  }
+  if (scripts.size) applyWordRunStyleScripts(root, scripts);
+}
+
+function applyWordRunStyleScripts(
+  node: XmlNode,
+  scripts: ReadonlyMap<string, "superscript" | "subscript">,
+) {
+  const properties = node.name === "r" ? childNamed(node, "rPr") : undefined;
+  const styleId = childNamed(properties, "rStyle")?.attrs.val;
+  const style = styleId ? scripts.get(styleId) : undefined;
+  // A run with its own vertAlign was already read, and that value wins.
+  const script = style && !childNamed(properties, "vertAlign") ? style : undefined;
+  for (const child of children(node)) {
+    if (script && child.name === "t") {
+      const value = child.children.join("");
+      const number = value.trim();
+      if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+        child.children = [value.replace(number, scriptNumber(number, script))];
+    } else {
+      // Text boxes sit inside a drawing run, so keep descending past runs.
+      applyWordRunStyleScripts(child, scripts);
+    }
+  }
 }
 
 function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
@@ -2963,11 +3039,20 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       odfTextStyles?: OdfTextStyles,
       odfHiddenLayers?: Set<string>,
       partial?: boolean,
+      odfFormula?: (href: string) => XmlNode | undefined,
     ): XmlNode => {
       try {
         const data = files.get(part(name));
         if (!data) throw new Error("Missing document part");
-        return xml(data, extension, wordStyles, odfTextStyles, odfHiddenLayers, partial);
+        return xml(
+          data,
+          extension,
+          wordStyles,
+          odfTextStyles,
+          odfHiddenLayers,
+          partial,
+          odfFormula,
+        );
       } catch (error) {
         if (error instanceof Truncation) throw error;
         skip(name);
@@ -2981,7 +3066,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       wordStyles?: WordStyleRunHidden,
       odfTextStyles?: OdfTextStyles,
       odfHiddenLayers?: Set<string>,
-    ) => read(name, wordStyles, odfTextStyles, odfHiddenLayers, true);
+      odfFormula?: (href: string) => XmlNode | undefined,
+    ) => read(name, wordStyles, odfTextStyles, odfHiddenLayers, true, odfFormula);
     const endIfCut = (tree: XmlNode) => {
       if (tree.truncated) throw new Truncation("XML node limit");
     };
@@ -3023,6 +3109,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const styles = has(stylesPath) ? read(stylesPath, "definitions") : undefined;
       const styleRunHidden = styles && wordStyleVisibility(styles);
       const doc = readText(main, styleRunHidden);
+      if (styles) applyWordStyleScripts(doc, styles);
       omitWordFieldCodes(doc);
       let notesCut = false;
       // Footnotes and endnotes live in their own parts; put each inline where it is referenced.
@@ -3033,6 +3120,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const bodies = new Map<string, string>();
         const notes = readText(notePath, styleRunHidden);
         notesCut ||= notes.truncated === true;
+        if (styles) applyWordStyleScripts(notes, styles);
         for (const note of all(notes, kind)) {
           omitWordFieldCodes(note);
           const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
@@ -3096,12 +3184,43 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           odfHiddenLayers?.clear();
         }
       }
-      const content = readText("content.xml", undefined, odfTextStyles, odfHiddenLayers);
-      if (extension === ".odt")
-        yield* paragraphs(
-          children(children(content)[0]).find((child) => child.name === "body") ?? content,
+      // Writer saves each formula as MathML in its own object folder, read like EPUB MathML.
+      const formulas = new Map<string, XmlNode | undefined>();
+      const odfFormula =
+        extension === ".odt"
+          ? (href: string) => {
+              const name = part(`${NodePath.posix.normalize(href).replace(/\/$/, "")}/content.xml`);
+              if (!formulas.has(name)) {
+                let math: XmlNode | undefined;
+                try {
+                  const formula = files.get(name);
+                  math = formula
+                    ? children(xml(formula, ".epub")).find((m) => m.name === "math")
+                    : undefined;
+                  // Linear formulas such as x still need spaces kept around them, like composite ones.
+                  if (math) math.mathExpression = true;
+                } catch {
+                  // A damaged formula part must not hide the rest of the document.
+                }
+                formulas.set(name, math);
+              }
+              return formulas.get(name);
+            }
+          : undefined;
+      const content = readText(
+        "content.xml",
+        undefined,
+        odfTextStyles,
+        odfHiddenLayers,
+        odfFormula,
+      );
+      if (extension === ".odt") {
+        yield* separateMathExpressions(
+          paragraphs(
+            children(children(content)[0]).find((child) => child.name === "body") ?? content,
+          ),
         );
-      else {
+      } else {
         let index = 0;
         for (const part of all(content, extension === ".ods" ? "table" : "page")) {
           if (extension === ".ods") {
