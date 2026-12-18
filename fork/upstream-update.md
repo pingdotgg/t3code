@@ -151,8 +151,8 @@ only commits. `main` stays as it was.
   - `RpcAuthorization.ts` and `RpcInstrumentation.ts`: the `linearAgent.*` entries.
   - `Migrations.ts`: `ensureForkSchema`, which includes `LinearAgentSchema.ts`; see "Schema rule".
   - `peer/PeerMcpClient.ts`: the exported `outcomeUnknown`, which the remote-chat launch uses to tell
-    "nothing ran" from "unknown". `AgentContextBudget.test.ts`: the `LinearAgentRemoteHost` mock.
-    Mobile `state/peerLinks.ts`: the exported `offersLinkedEnvironmentsAtom`.
+    "nothing ran" from "unknown". Mobile `state/peerLinks.ts`: the exported
+    `offersLinkedEnvironmentsAtom`.
   - Test layers (`ws.test.ts`, `AgentContextBudget.test.ts`, the wire benchmark): the Linear agent
     service mocks.
   - contracts `issue.ts`: the `linear-agent` `ThreadIssueLinkSource` literal.

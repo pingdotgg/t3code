@@ -32,15 +32,20 @@ session maps to either a thread or a pipeline run.
 - **One token holder.** Only the main host stores Linear tokens and receives the webhook. Workers
   are plain peer links, so they need no Linear setup.
 - **Sessions are pinned.** `linear_agent_sessions.environment_id` (null means this host) says where
-  a chat runs. Follow-ups, stop, answers, mirroring and open links all go there. Pinning never
-  moves, so an unreachable machine is reported in Linear instead of silently re-placing work.
+  a chat runs. It is written before the launch, under one placement lock, so chats placed at once
+  see each other and a crash, redelivery or re-prompt launches on the same machine again. Follow-ups,
+  stop, answers, mirroring and open links all go there. Pinning never moves, so an unreachable
+  machine is reported in Linear instead of silently re-placing work.
 - **Only chats move.** Pipelines and the setup test stay on the main host.
 - **Remote seam.** `LinearAgentRemoteHost` implements the same `IssueAgentHost` calls over peer MCP
   tools, and reads transcripts through `PeerThreadRelay`. A launch that ran nothing falls back to
   this host; an unknown outcome retries once with the same `clientRequestId` and never falls back,
-  so a chat cannot run twice.
-- **No issue link on worker threads.** The worker would otherwise mirror to Linear itself, with
-  tokens it does not have. The main host mirrors from the relay snapshot instead.
+  so a chat cannot run twice. The project is matched by its repository identity's canonical key,
+  resolved fresh on this host because the cached one reads blank when cold.
+- **Relay reads are whole snapshots.** Live events only mark a remote session dirty, at most once
+  per few seconds, and the following read fetches the bounded snapshot.
+- **No issue link on worker threads.** The worker has no Linear credentials, so the main host
+  counts remote sessions as linked and mirrors them from the relay snapshot.
 - **Approvals.** Peer MCP can only answer `user_input` requests, so approvals for a remote chat are
   answered on that machine.
 
