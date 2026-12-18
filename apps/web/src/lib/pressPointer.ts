@@ -8,16 +8,34 @@ interface Move extends Pointer {
   readonly currentTarget?: EventTarget | null;
 }
 
+// Pens that dispatched their own pointerdown are real contacts, never a mouse press's moves.
+const pressedPens = new Set<number>();
+
+if (typeof document !== "undefined") {
+  const lift = (event: PointerEvent) => pressedPens.delete(event.pointerId);
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.pointerType === "pen") pressedPens.add(event.pointerId);
+    },
+    { capture: true },
+  );
+  document.addEventListener("pointerup", lift, { capture: true });
+  document.addEventListener("pointercancel", lift, { capture: true });
+}
+
 /**
  * Whether a move belongs to the press. WSLg's X11 reports a mouse press and release as `mouse` but
- * every move between them as a `pen` with another id, so a pressed pen move counts toward a mouse
- * press. An element holding the press's capture also captures the pen until the press ends.
+ * every move between them as a `pen` with another id and no pointerdown of its own, so such a
+ * pressed pen move counts toward a mouse press. An element holding the press's capture also
+ * captures the pen until the press ends.
  */
 export function isPressMove(press: Pointer, move: Move): boolean {
   if (move.pointerId === press.pointerId) return true;
   if (press.pointerType !== "mouse" || move.pointerType !== "pen" || (move.buttons & 1) === 0) {
     return false;
   }
+  if (pressedPens.has(move.pointerId)) return false;
   const target = move.currentTarget;
   if (
     target instanceof Element &&

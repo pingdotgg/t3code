@@ -85,6 +85,17 @@ describe("sidebar pointer lifecycle", () => {
     expect(drag.onEnd).toHaveBeenCalledOnce();
   });
 
+  it("ignores a pen that pressed on its own while the mouse is held", () => {
+    using _environment = setup();
+    const drag = gesture();
+    const pen = { pointerId: 2, pointerType: "pen" };
+    document.dispatchEvent(pointer("pointerdown", { ...pen, clientY: 40 }));
+    document.dispatchEvent(pointer("pointermove", { ...pen, clientY: 80 }));
+    document.dispatchEvent(pointer("pointerup", { ...pen, buttons: 0, clientY: 80 }));
+
+    expect(drag.onStart).not.toHaveBeenCalled();
+  });
+
   // regression: #22058 a press that never became a drag must keep its click
   it("keeps the click when a zero-button move precedes pointerup before activation", () => {
     using _environment = setup();
