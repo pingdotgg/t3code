@@ -5,7 +5,7 @@ import {
   listIndentForTab,
   listOutdentForTab,
   nextOrderedMarkerText,
-} from "./composer-list-continuation";
+} from "@t3tools/client-runtime/composer-editor/list-continuation";
 
 function applyEdit(value: string, edit: { start: number; end: number; replacement: string }) {
   return value.slice(0, edit.start) + edit.replacement + value.slice(edit.end);
@@ -97,6 +97,19 @@ describe("composer list indentation", () => {
     const edit = listIndentForTab(value, 0, end);
     expect(edit).not.toBeNull();
     expect(applyEdit(value, edit!)).toBe("  - test\n  - test\n- test\n  - test\n    - test");
+  });
+
+  // Select All in the rich-text composer starts after the first item's marker.
+  it.each([
+    ["- a\n* [ ] b\n+\tc", 2, "  - a\n  * [ ] b\n  +\tc"],
+    ["- [ ] a\n- b\n", 6, "  - [ ] a\n  - b\n"],
+    ["Notes:\n- a\n- b\n\n- c\n- d", 0, "Notes:\n  - a\n  - b\n\n  - c\n  - d"],
+    ["-   a\n  - x\n- b\n- c", 13, "-   a\n  - x\n  - b\n  - c"],
+    ["-   a\n- b\n- c\n\n- d", 7, "-   a\n    - b\n    - c\n\n  - d"],
+  ])("indents every selected top-level bullet of %j alike", (value, start, expected) => {
+    const edit = listIndentForTab(value, start, value.length)!;
+    expect(applyEdit(value, edit)).toBe(expected);
+    expect(edit.cursorAfter).toBe(expected.length);
   });
 
   it.each([
