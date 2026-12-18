@@ -35,6 +35,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as Config from "../config.ts";
+import { CGROUP_ROOT, cgroup2MountPoint, unescapeMountField } from "../process/cgroup.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 import { readWindowsFixedDrivesNative, type WindowsFixedDrive } from "./windowsFixedDrives.ts";
@@ -368,7 +369,6 @@ function heaviestAgents(
     }));
 }
 
-const CGROUP_ROOT = "/sys/fs/cgroup";
 const MAX_REPORTED_DISKS = 16;
 // Node's default libuv threadpool has 4 workers; cap uncancelable native FS probes at 2 primary
 // (for baseDir + worktreesDir) + 1 optional so stalled mounts never starve pressure checks or `/proc` I/O.
@@ -421,9 +421,6 @@ const LINUX_IGNORED_MOUNT_PREFIXES = [
   "/var/lib/snapd",
   "/var/snap",
 ] as const;
-
-const unescapeMountField = (value: string) =>
-  value.replace(/\\([0-7]{3})/g, (_, oct: string) => String.fromCharCode(Number.parseInt(oct, 8)));
 
 const normalizePosixPath = (path: string) =>
   path.length > 1 && path.endsWith("/") ? path.replace(/\/+$/, "") : path;
@@ -668,18 +665,6 @@ function parseWindowsDrives(
 function cgroupNumber(text: string, pattern: RegExp): number | null {
   const value = pattern.exec(text)?.[1];
   return value === undefined ? null : Number(value);
-}
-
-/**
- * Where `/proc/self/mountinfo` mounts cgroup v2. systemd's hybrid layout keeps the v1 controllers
- * under `/sys/fs/cgroup` and mounts v2, the only one with per-cgroup PSI, at
- * `/sys/fs/cgroup/unified`.
- */
-function cgroup2MountPoint(mountInfo: string): string {
-  const mounts = [...mountInfo.matchAll(/^(?:\S+ ){4}(\S+) .* - cgroup2 /gm)].map((match) =>
-    unescapeMountField(match[1]!),
-  );
-  return mounts.includes(CGROUP_ROOT) ? CGROUP_ROOT : (mounts[0] ?? CGROUP_ROOT);
 }
 
 const make = Effect.fn("makeHostResources")(function* () {
