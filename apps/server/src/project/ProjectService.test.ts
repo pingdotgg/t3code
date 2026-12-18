@@ -2123,3 +2123,103 @@ it.effect(
       assert.equal(yield* service.topologyRevision, 3);
     }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
+
+it.effect(
+  "peek shell reads return cached repositoryIdentity after TTL expiry without re-enqueuing enrichment",
+  () =>
+    Effect.gen(function* () {
+      const resolveCalls: Array<string> = [];
+      const metadata = Layer.merge(
+        Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+          resolve: (workspaceRoot) =>
+            Effect.sync(() => {
+              resolveCalls.push(workspaceRoot);
+              return {
+                canonicalKey: `example.test${workspaceRoot}`,
+                locator: {
+                  source: "git-remote" as const,
+                  remoteName: "origin",
+                  remoteUrl: `https://example.test${workspaceRoot}.git`,
+                },
+                rootPath: workspaceRoot,
+              };
+            }),
+        }),
+        Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+          invalidate: () => Effect.void,
+          resolvePath: (workspaceRoot) => Effect.succeed(`${workspaceRoot}/favicon.svg`),
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ProjectService.ProjectService;
+        const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+        const completions = yield* EnrichmentCompletions;
+        const changes = yield* enrichment.subscribeChanges;
+        const projectId = ProjectId.make("shell:peek-1");
+        yield* sql`INSERT INTO projection_projects ${sql.insert([
+          {
+            project_id: projectId,
+            title: "Peek Project",
+            workspace_root: "/work/peek-1",
+            scripts_json: "[]",
+            created_at: "2026-10-01T00:00:00.000Z",
+            updated_at: "2026-10-01T00:00:00.000Z",
+            deleted_at: null,
+            auto_pull: 0,
+          },
+        ])}`;
+
+        const initial = yield* service.listShells();
+        assert.isNull(initial[0]?.repositoryIdentity);
+        const initialChange = yield* PubSub.take(changes);
+        assert.equal(initialChange.workspaceRoot, "/work/peek-1");
+        assert.isTrue(initialChange.repositoryIdentityResolved);
+        yield* Queue.take(completions);
+        assert.deepEqual(resolveCalls, ["/work/peek-1"]);
+
+        yield* TestClock.adjust("2 minutes");
+
+        const peekedList = yield* service.listShells({ enrichment: "peek" });
+        assert.equal(peekedList[0]?.repositoryIdentity?.canonicalKey, "example.test/work/peek-1");
+
+        const peekedShell = yield* service.getShell(projectId, undefined, "peek");
+        assert.equal(
+          Option.getOrThrow(peekedShell).repositoryIdentity?.canonicalKey,
+          "example.test/work/peek-1",
+        );
+
+        // Single-worker FIFO drains any work enqueued before this sentinel.
+        yield* enrichment.request("/work/peek-sentinel", { includeFavicon: false });
+        const sentinelChange = yield* PubSub.take(changes);
+        assert.equal(sentinelChange.workspaceRoot, "/work/peek-sentinel");
+        yield* Queue.take(completions);
+        assert.deepEqual(resolveCalls, ["/work/peek-1", "/work/peek-sentinel"]);
+
+        const defaultList = yield* service.listShells();
+        assert.equal(defaultList[0]?.repositoryIdentity?.canonicalKey, "example.test/work/peek-1");
+        const listRefreshChange = yield* PubSub.take(changes);
+        assert.equal(listRefreshChange.workspaceRoot, "/work/peek-1");
+        yield* Queue.take(completions);
+        assert.deepEqual(resolveCalls, ["/work/peek-1", "/work/peek-sentinel", "/work/peek-1"]);
+
+        yield* TestClock.adjust("2 minutes");
+
+        const defaultShell = yield* service.getShell(projectId);
+        assert.equal(
+          Option.getOrThrow(defaultShell).repositoryIdentity?.canonicalKey,
+          "example.test/work/peek-1",
+        );
+        const getRefreshChange = yield* PubSub.take(changes);
+        assert.equal(getRefreshChange.workspaceRoot, "/work/peek-1");
+        yield* Queue.take(completions);
+        assert.deepEqual(resolveCalls, [
+          "/work/peek-1",
+          "/work/peek-sentinel",
+          "/work/peek-1",
+          "/work/peek-1",
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(layerTestFor(metadata, false, { concurrency: 1 })));
+    }),
+);

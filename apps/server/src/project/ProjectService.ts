@@ -279,10 +279,11 @@ export class ProjectService extends Context.Service<
     readonly getShell: (
       projectId: ProjectId,
       workspaceRoot?: string,
-      repositoryLookup?: "resolve" | "refresh",
+      repositoryLookup?: "resolve" | "refresh" | "peek",
     ) => Effect.Effect<Option.Option<OrchestrationProjectShell>, ProjectOperationError>;
     readonly listShells: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
+      readonly enrichment?: "available" | "peek";
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectOperationError>;
     /** Monotonic counter bumped whenever projects or their workspace/tracked folders change. */
     readonly topologyRevision: Effect.Effect<number>;
@@ -1215,8 +1216,14 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const enrichShell = (shell: OrchestrationProjectShell) =>
-    projectEnrichment.getAvailable(shell.workspaceRoot, { includeFavicon: false }).pipe(
+  const enrichShell = (
+    shell: OrchestrationProjectShell,
+    mode: "available" | "peek" = "available",
+  ) =>
+    (mode === "peek"
+      ? projectEnrichment.peek(shell.workspaceRoot)
+      : projectEnrichment.getAvailable(shell.workspaceRoot, { includeFavicon: false })
+    ).pipe(
       Effect.map((enrichment) => ({
         ...shell,
         repositoryIdentity: enrichment.repositoryIdentity,
@@ -1235,8 +1242,10 @@ export const make = Effect.gen(function* () {
       );
     if (Option.isNone(shell)) return shell;
     const root = workspaceRoot ?? shell.value.workspaceRoot;
-    if (!repositoryLookup && root === shell.value.workspaceRoot) {
-      return Option.some(yield* enrichShell(shell.value));
+    if ((!repositoryLookup || repositoryLookup === "peek") && root === shell.value.workspaceRoot) {
+      return Option.some(
+        yield* enrichShell(shell.value, repositoryLookup === "peek" ? "peek" : "available"),
+      );
     }
     const readIdentity = projectEnrichment.readRepositoryIdentity(root);
     const repositoryIdentity = yield* (
@@ -1257,13 +1266,18 @@ export const make = Effect.gen(function* () {
     "ProjectService.listShells",
   )(function* (options) {
     const shells = yield* projects
-      .listShells(options)
+      .listShells(
+        options?.projectIds === undefined ? undefined : { projectIds: options.projectIds },
+      )
       .pipe(
         Effect.mapError(
           (cause) => new ProjectOperationError({ operation: "list-projects", cause }),
         ),
       );
-    return yield* Effect.forEach(shells, enrichShell, { concurrency: 16 });
+    const mode = options?.enrichment ?? "available";
+    return yield* Effect.forEach(shells, (shell) => enrichShell(shell, mode), {
+      concurrency: 16,
+    });
   });
 
   const listRows = projects

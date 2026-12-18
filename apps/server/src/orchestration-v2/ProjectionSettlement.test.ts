@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -626,4 +627,67 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
       [newer],
     );
   }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect(
+  "sql: delegatedOnly settlement candidate sweep filters out normal threads on active shell index",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      yield* createThread("normal-open");
+      const settledParent = yield* createThread("delegated-settled-parent", {
+        settledOverride: "settled",
+        settledAt: old,
+      });
+      const subagentChild = yield* createThread("delegated-subagent-child", {
+        lineage: {
+          parentThreadId: settledParent,
+          relationshipToParent: "subagent",
+          rootThreadId: settledParent,
+        },
+      });
+      const remoteDelegated = yield* createThread("delegated-remote", {
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("env:remote"),
+          threadId: ThreadId.make("thread:remote"),
+          title: "Remote task",
+        },
+      });
+
+      const statements: Array<string> = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (endTime, exit) => {
+            end(endTime, exit);
+            const query = span.attributes.get("db.query.text");
+            if (typeof query === "string") statements.push(query);
+          };
+          return span;
+        },
+      });
+      const candidates = yield* store
+        .getSettlementCandidates(undefined, { delegatedOnly: true })
+        .pipe(Effect.withTracer(tracer));
+
+      const candidateQueries = statements.filter((statement) =>
+        statement.includes("FROM orchestration_v2_projection_threads t"),
+      );
+      assert.lengthOf(candidateQueries, 1);
+
+      const sql = yield* SqlClient.SqlClient;
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${candidateQueries[0]!}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(plan, "orchestration_v2_projection_threads_active_shell_idx");
+      assert.notInclude(plan, "TEMP B-TREE");
+
+      assert.deepEqual(
+        new Set(candidates.map((thread) => thread.id)),
+        new Set([subagentChild, remoteDelegated]),
+      );
+    }).pipe(Effect.provide(layerSql)),
 );
