@@ -329,6 +329,23 @@ describe("handoff budget", () => {
     });
   });
 
+  it("keeps the latest reply ahead of the first instruction when both cannot fit", () => {
+    const selected = selectHistory({
+      coverage: handoff.history!.coverage,
+      budget: 64_000,
+      messages: [
+        message("item:brief", "user", "b".repeat(35_000)),
+        message("item:ack", "assistant", "Understood."),
+        message("item:ask", "user", "compare the two options"),
+        message("item:comparison", "assistant", "c".repeat(35_000)),
+      ],
+    });
+    assert.deepEqual(
+      selected.messages.map((item) => item.itemId),
+      ["item:ack", "item:ask", "item:comparison"].map((id) => TurnItemId.make(id)),
+    );
+  });
+
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
     const omitted = message("item:omitted", "assistant", "o".repeat(4_000));
     const selected = selectHistory({
@@ -918,6 +935,30 @@ describe("handoff delivery", () => {
         assert.include(compacted.context, "detailed coverage references omitted");
         assert.include(compacted.context, "Active background tasks still running");
         assert.include(compacted.context, "task=bg-0");
+
+        const singleMonitor = handoffCoverage({
+          threadId,
+          coveredRunOrdinals: { from: 1, to: 5 },
+          items: [{ id: "item:u1" }],
+          activeBackgroundTasks: [
+            { taskId: "bg-monitor", kind: "monitor", description: "watch build logs" },
+          ],
+        });
+        const tight = yield* deliverContextHandoffs({
+          handoffs: [
+            {
+              ...handoff,
+              id: ContextHandoffId.make("handoff:bg-tight"),
+              history: { ...handoff.history!, coverage: `${"r".repeat(1_500)}\n${singleMonitor}` },
+            },
+          ],
+          providerThread,
+          budget: 1_600,
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+        assert.include(tight.context, "detailed coverage references omitted");
+        assert.include(tight.context, "task=bg-monitor");
       }),
   );
 });

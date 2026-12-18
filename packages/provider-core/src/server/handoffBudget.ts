@@ -389,11 +389,11 @@ export function selectHistory(input: {
   const isInstruction = (message: OrchestrationV2HistoricalMessage) =>
     message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
   tryAdd(messages.findLastIndex(isInstruction));
-  tryAdd(messages.findIndex(isInstruction));
   for (let index = messages.length - 1; index >= 0; index--) {
     if (ACTIVE_HISTORICAL_STATUSES.has(messages[index]!.status)) tryAdd(index);
   }
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
+  tryAdd(messages.findIndex(isInstruction));
   tryAdd(messages.findLastIndex((message) => !isTurn(message)));
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
   for (let index = messages.length - 1; index >= 0; index--) {

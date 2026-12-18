@@ -75,6 +75,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           )}`,
       )
       .join("\n");
+    // Monitors have no history item to fall back on, so a compacted handoff keeps the active-task
+    // list whenever the final selection still fits the budget.
+    let coverageWithoutActiveTasks: string | null = null;
     if (historyCost([], coverage) > Math.min(4_000, budget / 2)) {
       const strategies = Array.from(new Set(pending.map((handoff) => handoff.strategy)));
       const compactCoverage = `Context handoff (${strategies.join(", ")}). ${pending.length} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.providerThread.appThreadId ?? pending[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
@@ -89,12 +92,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
           break;
         }
       }
-      const withActiveTasks =
-        activeTasks === null ? compactCoverage : `${compactCoverage}\n${activeTasks}`;
-      coverage =
-        activeTasks !== null && historyCost([], withActiveTasks) <= Math.min(4_000, budget / 2)
-          ? withActiveTasks
-          : compactCoverage;
+      if (activeTasks === null) {
+        coverage = compactCoverage;
+      } else {
+        coverage = `${compactCoverage}\n${activeTasks}`;
+        coverageWithoutActiveTasks = compactCoverage;
+      }
     }
     const seen = new Set(input.alreadyDeliveredItemIds);
     const messages = pending
@@ -119,17 +122,27 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         .map((handoff) => handoff.summaryText)
         .join("\n\n"),
     );
-    const fullCoverage =
-      oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget
-        ? `${coverage}\n${oldContext}`
-        : coverage;
-    const selected = selectHistory({
-      messages,
-      coverage: fullCoverage,
-      omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
-      omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
-      budget,
-    });
+    const selectFor = (coverage: string) =>
+      selectHistory({
+        messages,
+        coverage:
+          oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget
+            ? `${coverage}\n${oldContext}`
+            : coverage,
+        omittedItems: pending.reduce(
+          (sum, handoff) => sum + (handoff.history?.omittedItems ?? 0),
+          0,
+        ),
+        omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
+        budget,
+      });
+    let selected = selectFor(coverage);
+    if (
+      coverageWithoutActiveTasks !== null &&
+      historyCost(selected.messages, selected.context) > budget
+    ) {
+      selected = selectFor(coverageWithoutActiveTasks);
+    }
     if (historyCost(selected.messages, selected.context) > budget) {
       if (input.deferInline)
         return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
