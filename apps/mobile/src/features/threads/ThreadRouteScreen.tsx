@@ -26,6 +26,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
 } from "react";
@@ -161,7 +162,7 @@ import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./threa
 import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
 import { useStartSideChat } from "./useStartSideChat";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
-import { buildSideChatsControl } from "./sideChatsControl";
+import { buildSideChatsControl, expandedSideChatsRowStore } from "./sideChatsControl";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -1543,21 +1544,25 @@ function ThreadRouteContent(
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground = canShowActivity && tasks.some((task) => task.needsUserAction !== true);
   const canShowSideChats = canShowActivity && sideChats.length > pendingSideChats.length;
-  const [activity, setActivity] = useState<{
-    thread: string | null;
-    kind: "side-chats" | "background";
-  } | null>(null);
+  const sideChatsRowPersisted = useSyncExternalStore(
+    expandedSideChatsRowStore.subscribe,
+    () => expandedSideChatsRowStore.isExpanded(routeThreadIdentity),
+    () => false,
+  );
+  const showSideChatsRow = canShowSideChats && sideChatsRowPersisted;
+  const hideSideChatsRow = () => expandedSideChatsRowStore.setExpanded(routeThreadIdentity, false);
+  const [backgroundActivityThread, setBackgroundActivityThread] = useState<string | null>(null);
   if (
-    activity &&
-    (activity.thread !== routeThreadIdentity ||
-      (activity.kind === "side-chats" ? !canShowSideChats : !canShowBackground))
+    backgroundActivityThread !== null &&
+    (backgroundActivityThread !== routeThreadIdentity || !canShowBackground)
   ) {
-    setActivity(null);
+    setBackgroundActivityThread(null);
   }
-  const hideActivity = () => setActivity(null);
-  const toggleActivity = (kind: "side-chats" | "background") =>
-    setActivity((current) =>
-      current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
+  const showBackgroundWork = canShowBackground && backgroundActivityThread === routeThreadIdentity;
+  const hideBackgroundWork = () => setBackgroundActivityThread(null);
+  const toggleBackgroundWork = () =>
+    setBackgroundActivityThread((current) =>
+      current === routeThreadIdentity ? null : routeThreadIdentity,
     );
   const hasSubagents = useThreadHasSubagents(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
@@ -1576,8 +1581,10 @@ function ThreadRouteContent(
       id: "thread-side-chats",
       title: m(msg("Side chats")),
       icon: "bubble.left.and.bubble.right",
-      selected: activity?.kind === "side-chats",
-      onPress: () => toggleActivity("side-chats"),
+      selected: showSideChatsRow,
+      onPress: () => {
+        expandedSideChatsRowStore.toggleExpanded(routeThreadIdentity);
+      },
     });
   }
   if (canShowBackground) {
@@ -1585,8 +1592,8 @@ function ThreadRouteContent(
       id: "thread-background-work",
       title: gt`Background work`,
       icon: "terminal",
-      selected: activity?.kind === "background",
-      onPress: () => toggleActivity("background"),
+      selected: showBackgroundWork,
+      onPress: toggleBackgroundWork,
     });
   }
   const activityMenu: AppBarMenu | null = activityItems.length
@@ -1660,9 +1667,9 @@ function ThreadRouteContent(
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
-        sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
-        onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
-        onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
+        sideChats={showSideChatsRow ? sideChats : pendingSideChats}
+        onCloseSideChats={showSideChatsRow ? hideSideChatsRow : undefined}
+        onCloseBackground={showBackgroundWork ? hideBackgroundWork : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}
         syncing={syncingMessages}

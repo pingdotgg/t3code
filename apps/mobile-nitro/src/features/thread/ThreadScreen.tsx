@@ -67,7 +67,16 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -175,6 +184,7 @@ import {
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import {
   buildSideChatsControl,
+  expandedSideChatsRowStore,
   SIDE_CHATS_CONTROL_ID,
   threadHeaderTrailingButtonCount,
 } from "./sideChatsControl.logic.ts";
@@ -748,14 +758,29 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canShowBackground =
     hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
   const canShowSideChats = hasComposer && sideChats.length > pendingSideChats.length;
-  const [accessory, setAccessory] = useState<"side-chats" | "background" | null>(null);
+  const parentThreadKey = scopedThreadKey(threadRef);
+  const sideChatsRowPersisted = useSyncExternalStore(
+    expandedSideChatsRowStore.subscribe,
+    () => expandedSideChatsRowStore.isExpanded(parentThreadKey),
+    () => false,
+  );
+  const showSideChatsRow = canShowSideChats && sideChatsRowPersisted;
+  const hideSideChatsRow = useCallback(
+    () => expandedSideChatsRowStore.setExpanded(parentThreadKey, false),
+    [parentThreadKey],
+  );
+  const toggleSideChatsRow = useCallback(() => {
+    expandedSideChatsRowStore.toggleExpanded(parentThreadKey);
+  }, [parentThreadKey]);
+  const [backgroundWorkThreadKey, setBackgroundWorkThreadKey] = useState<string | null>(null);
   if (
-    (accessory === "side-chats" && !canShowSideChats) ||
-    (accessory === "background" && !canShowBackground)
+    backgroundWorkThreadKey !== null &&
+    (backgroundWorkThreadKey !== parentThreadKey || !canShowBackground)
   ) {
-    setAccessory(null);
+    setBackgroundWorkThreadKey(null);
   }
-  const hideAccessory = useCallback(() => setAccessory(null), []);
+  const showBackgroundWork = canShowBackground && backgroundWorkThreadKey === parentThreadKey;
+  const hideBackgroundWork = useCallback(() => setBackgroundWorkThreadKey(null), []);
   const activityMenuItems = [
     ...(canShowSideChats
       ? [
@@ -763,8 +788,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             id: "thread-side-chats",
             title: m(msg("Side chats")),
             icon: "bubble.left.and.bubble.right",
-            selected: accessory === "side-chats",
-            onPress: () => setAccessory(accessory === "side-chats" ? null : "side-chats"),
+            selected: showSideChatsRow,
+            onPress: toggleSideChatsRow,
           },
         ]
       : []),
@@ -774,8 +799,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             id: "thread-background-work",
             title: m(msg("Background work")),
             icon: "terminal",
-            selected: accessory === "background",
-            onPress: () => setAccessory(accessory === "background" ? null : "background"),
+            selected: showBackgroundWork,
+            onPress: () => setBackgroundWorkThreadKey(showBackgroundWork ? null : parentThreadKey),
           },
         ]
       : []),
@@ -1241,7 +1266,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         )
       : { title, subtitle };
 
-  const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
+  const sideChatsShown = showSideChatsRow ? sideChats : pendingSideChats;
   const openThreadReview = useCallback(
     () =>
       canUseInspectorColumn
@@ -1301,15 +1326,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         {sideChatsShown.length > 0 ? (
           <ThreadSideChatsRow
             sideChats={sideChatsShown}
-            onClose={accessory === "side-chats" ? hideAccessory : null}
+            onClose={showSideChatsRow ? hideSideChatsRow : null}
           />
         ) : null}
         {backgroundTasks.length > 0 ? (
           <BackgroundWorkLines
             threadRef={threadRef}
             canOperate={canOperate}
-            showBackground={accessory === "background"}
-            onClose={accessory === "background" ? hideAccessory : null}
+            showBackground={showBackgroundWork}
+            onClose={showBackgroundWork ? hideBackgroundWork : null}
           />
         ) : null}
         <ThreadInlineWorkflowCards threadRef={threadRef} />
@@ -1330,18 +1355,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       </>
     ),
     [
-      accessory,
       approval,
       backgroundTasks.length,
       canOperate,
       canUseInspectorColumn,
       environmentId,
       guestShare,
-      hideAccessory,
+      hideBackgroundWork,
+      hideSideChatsRow,
       missingWorkspace,
       openThreadReview,
       runControls.queuedCount,
       shell,
+      showBackgroundWork,
+      showSideChatsRow,
       sideChatsShown,
       threadRef,
       toggleAgentsInspector,

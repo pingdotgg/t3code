@@ -138,3 +138,56 @@ export function threadHeaderTrailingButtonCount(input: {
     input.headerActionCount + 1 + Number(input.hasTerminalMenu) + Number(input.hasSideChatsMenu)
   );
 }
+
+export interface ExpandedSideChatsRowStore {
+  readonly isExpanded: (threadKey: string | null) => boolean;
+  readonly setExpanded: (threadKey: string | null, expanded: boolean) => void;
+  readonly toggleExpanded: (threadKey: string | null) => boolean;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+export function createExpandedSideChatsRowStore(maxEntries = 100): ExpandedSideChatsRowStore {
+  const expandedKeys = new Set<string>();
+  const listeners = new Set<() => void>();
+
+  const notify = () => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  const setExpanded = (threadKey: string | null, expanded: boolean) => {
+    if (threadKey === null) return;
+    if (expanded) {
+      if (expandedKeys.has(threadKey)) return;
+      expandedKeys.add(threadKey);
+      if (expandedKeys.size > maxEntries) {
+        const oldest = expandedKeys.values().next().value;
+        if (oldest !== undefined) expandedKeys.delete(oldest);
+      }
+      notify();
+      return;
+    }
+    if (!expandedKeys.delete(threadKey)) return;
+    notify();
+  };
+
+  return {
+    isExpanded: (threadKey) => threadKey !== null && expandedKeys.has(threadKey),
+    setExpanded,
+    toggleExpanded: (threadKey) => {
+      if (threadKey === null) return false;
+      const next = !expandedKeys.has(threadKey);
+      setExpanded(threadKey, next);
+      return next;
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+export const expandedSideChatsRowStore = createExpandedSideChatsRowStore();
