@@ -7,14 +7,36 @@ interface Subscription {
   active: boolean;
 }
 
+interface Owner {
+  readonly view: Window;
+  readonly observer: ResizeObserver;
+  targets: number;
+}
+
 interface Target {
+  readonly owner: Owner;
   readonly subscriptions: Set<Subscription>;
   waiting: Set<Subscription> | null;
   last: ResizeObserverEntry | null;
 }
 
-let observer: ResizeObserver | null = null;
+const owners = new Map<Window, Owner>();
 const targets = new Map<Element, Target>();
+
+/**
+ * An observer reports when the window that made it draws a frame. An element in a pop-out is
+ * observed from that pop-out, which draws when the element changes; the main window may not.
+ */
+function ownerOf(element: Element): Owner {
+  const view = element.ownerDocument.defaultView ?? window;
+  let owner = owners.get(view);
+  if (!owner) {
+    const Observer = view === window ? ResizeObserver : view.ResizeObserver;
+    owner = { view, observer: new Observer(deliver), targets: 0 };
+    owners.set(view, owner);
+  }
+  return owner;
+}
 
 function deliver(entries: readonly ResizeObserverEntry[]) {
   const batches = new Map<Subscription, ResizeObserverEntry[]>();
@@ -61,36 +83,45 @@ export function observeResize(
   callback: ResizeCallback,
 ): () => void {
   if (typeof ResizeObserver === "undefined") return () => {};
-  const shared = (observer ??= new ResizeObserver(deliver));
   const subscription: Subscription = { callback, active: true };
   const observed: readonly Element[] = Array.isArray(elements) ? elements : [elements as Element];
   for (const element of observed) {
     const target = targets.get(element);
     if (!target) {
-      targets.set(element, { subscriptions: new Set([subscription]), waiting: null, last: null });
-      shared.observe(element);
+      const owner = ownerOf(element);
+      owner.targets += 1;
+      targets.set(element, {
+        owner,
+        subscriptions: new Set([subscription]),
+        waiting: null,
+        last: null,
+      });
+      owner.observer.observe(element);
       continue;
     }
     target.subscriptions.add(subscription);
     if (!target.last) continue;
     (target.waiting ??= new Set()).add(subscription);
-    shared.unobserve(element);
-    shared.observe(element);
+    target.owner.observer.unobserve(element);
+    target.owner.observer.observe(element);
   }
   return () => {
     if (!subscription.active) return;
     subscription.active = false;
-    const unobserved = observed.filter((element) => {
+    for (const element of observed) {
       const target = targets.get(element);
-      if (!target?.subscriptions.delete(subscription)) return false;
+      if (!target?.subscriptions.delete(subscription)) continue;
       target.waiting?.delete(subscription);
-      return target.subscriptions.size === 0 && targets.delete(element);
-    });
-    if (targets.size > 0) {
-      for (const element of unobserved) shared.unobserve(element);
-    } else {
-      observer?.disconnect();
-      observer = null;
+      if (target.subscriptions.size > 0) continue;
+      targets.delete(element);
+      const { owner } = target;
+      owner.targets -= 1;
+      if (owner.targets > 0) {
+        owner.observer.unobserve(element);
+      } else {
+        owner.observer.disconnect();
+        owners.delete(owner.view);
+      }
     }
   };
 }
