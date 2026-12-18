@@ -338,10 +338,6 @@ function omitRepeatedWordDescription(figure: XmlNode | string | undefined, capti
 }
 
 function groupMathOperand(operand: XmlNode, token: XmlNode | undefined) {
-  // Pandoc's MathML follows a function name with an invisible U+2061, as in \sin^2 x.
-  const [name, apply, other] = children(operand);
-  if (!token && operand.name === "mrow" && name?.name === "mi" && !other && apply?.name === "mo")
-    if (apply.children.join("").trim() === "\u2061") token = name;
   const [value] = token?.children ?? [];
   if (
     token?.children.length === 1 &&
@@ -789,6 +785,10 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
       while (token?.name === "mrow" && token.children.length === 1) token = children(token)[0];
       // In (x+1)^2 the base can be just the closing parenthesis.
       if (!fraction && token?.name === "mo") return [operand];
+      // Pandoc follows a function name with an invisible U+2061, as in \sin^2 x.
+      const [name, apply, other] = children(operand);
+      if (operand.name === "mrow" && name?.name === "mi" && apply?.name === "mo" && !other)
+        if (apply.children.join("").trim() === "\u2061") token = name;
       return groupMathOperand(
         operand,
         token && ["mi", "mn", "mtext"].includes(token.name) ? token : undefined,
