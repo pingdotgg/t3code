@@ -464,7 +464,7 @@ private constructor(
     toolbar.setTitleTextColor(palette.headerFg)
     toolbar.setSubtitleTextColor(palette.headerMuted)
     toolbar.navigationIcon?.mutate()?.setTint(palette.headerFg)
-    toolbar.overflowIcon?.mutate()?.setTint(palette.headerFg)
+    toolbar.overflowIcon = tintedIcon(toolbar.context, "ic_t3_more", palette.headerFg) ?: toolbar.overflowIcon
     (toolbar.parent as? View)?.setBackgroundColor(headerBg)
     for (i in 0 until toolbar.childCount) {
       val child = toolbar.getChildAt(i)

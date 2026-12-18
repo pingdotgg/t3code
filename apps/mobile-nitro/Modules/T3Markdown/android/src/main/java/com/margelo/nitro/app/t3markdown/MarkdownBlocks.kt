@@ -10,7 +10,9 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -19,12 +21,17 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.BackgroundColorSpan
+import android.util.TypedValue
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.HorizontalScrollView
+import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
@@ -296,6 +303,8 @@ internal class MarkdownCallbacks {
   var onLinkClick: ((String) -> Unit)? = null
   var onLinkLongClick: ((url: String, anchor: View, x: Float, y: Float) -> Unit)? = null
   var onImageClick: ((String) -> Unit)? = null
+  var onTextLongClick: ((view: MarkdownTextView, segment: TextSegment, style: MarkdownStyle, x: Float, y: Float) -> Unit)? =
+    null
 
   /** The tapped checkbox's index among the document's task items. */
   var onTaskClick: ((index: Int, checked: Boolean, text: String) -> Unit)? = null
@@ -766,8 +775,88 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
   private var cachedWidthMode = -1
   private var cachedPacked = 0L
 
+  private var selectionView: TextView? = null
+  private var selectionHost: MarkdownTextView? = null
+
+  init {
+    callbacks.onTextLongClick = { view, segment, style, x, y -> beginSelection(view, segment, style, x, y) }
+  }
+
+  /**
+   * Text is drawn from a shared layout, which cannot hold a selection. A long press lays a
+   * selectable `TextView` of the same text over that run, for as long as the selection lasts.
+   */
+  private fun beginSelection(host: MarkdownTextView, segment: TextSegment, style: MarkdownStyle, x: Float, y: Float) {
+    endSelection()
+    if (host.parent !== this || host.width <= 0) return
+    val view = TextView(context)
+    view.includeFontPadding = false
+    view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+    view.hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+    view.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize)
+    view.setTextColor(style.bodyColor)
+    view.setLinkTextColor(style.linkColor)
+    view.highlightColor = withAlpha(style.linkColor, 0x55)
+    view.setTextIsSelectable(true)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      view.textSelectHandleLeft?.mutate()?.let { it.setTint(style.linkColor); view.setTextSelectHandleLeft(it) }
+      view.textSelectHandleRight?.mutate()?.let { it.setTint(style.linkColor); view.setTextSelectHandleRight(it) }
+    }
+    view.setText(segment.text, TextView.BufferType.SPANNABLE)
+    view.customSelectionActionModeCallback = object : ActionMode.Callback {
+      override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean = true
+
+      override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+
+      override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean = false
+
+      override fun onDestroyActionMode(mode: ActionMode) {
+        post { if (selectionView === view && !view.hasSelection()) endSelection() }
+      }
+    }
+    selectionView = view
+    selectionHost = host
+    addViewInLayout(view, -1, generateDefaultLayoutParams(), true)
+    view.measure(
+      MeasureSpec.makeMeasureSpec(host.width, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+    )
+    view.layout(host.left, host.top, host.left + view.measuredWidth, host.top + view.measuredHeight)
+    host.covered = true
+    // The text view selects the word under its last touch on a long press, and shows the handles
+    // and the toolbar when that touch lifts. The finger still belongs to the run below, which
+    // passes the rest of the touch on.
+    val now = SystemClock.uptimeMillis()
+    val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+    view.dispatchTouchEvent(down)
+    down.recycle()
+    if (!view.performLongClick() || !view.hasSelection()) {
+      endSelection()
+      return
+    }
+    host.touchForward = view
+  }
+
+  private fun endSelection() {
+    val view = selectionView ?: return
+    selectionView = null
+    selectionHost?.let {
+      it.covered = false
+      it.touchForward = null
+    }
+    selectionHost = null
+    removeViewInLayout(view)
+    invalidate()
+  }
+
+  override fun onDetachedFromWindow() {
+    endSelection()
+    super.onDetachedFromWindow()
+  }
+
   /** `keepUnchanged` leaves a view alone whose segment reads as before, as all but the last do while streaming. */
   fun setDocument(document: RenderedDocument, style: MarkdownStyle, keepUnchanged: Boolean) {
+    endSelection()
     val next = document.segments
     val sameStyle = shownStyle === style
     shownStyle = style
@@ -883,6 +972,9 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
       widest = max(widest, child.measuredWidth + inset)
     }
     val width = if (mode == MeasureSpec.EXACTLY) available else widest
+    selectionHost?.let { host ->
+      selectionView?.measure(MeasureSpec.makeMeasureSpec(host.measuredWidth, MeasureSpec.EXACTLY), unbounded)
+    }
     if (mode != MeasureSpec.EXACTLY) {
       // A code block fills the message, however wide the text beside it made that.
       for (index in segments.indices) {
@@ -907,6 +999,8 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
       child.layout(inset, y, inset + child.measuredWidth, y + child.measuredHeight)
       y += child.measuredHeight
     }
+    val host = selectionHost ?: return
+    selectionView?.let { it.layout(host.left, host.top, host.left + it.measuredWidth, host.top + it.measuredHeight) }
   }
 
   // The bars of the quotes around a code block or a table, and across the gaps between segments;
