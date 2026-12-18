@@ -10,6 +10,9 @@ const MAX_SCROLLBACK_BYTES = 10_000_000;
 // wasm32 GhosttyTerminalSelectionFormatOptions layout at the pinned libghostty-vt revision.
 const SELECTION_FORMAT_OPTIONS_SIZE = 16;
 const PALETTE_BYTES = 256 * 3;
+// wasm32 size_t.
+const USIZE_BYTES = 4;
+const SCRATCH_BYTES = 16;
 const WRITE_BUFFER_BYTES = 4096;
 
 const RENDER_DATA = {
@@ -399,7 +402,7 @@ export class GhosttyTerminalCore {
     );
     this.mouseEvent = this.runtime.readPointer(this.mouseEventSlot);
 
-    this.scratch = this.runtime.alloc(16);
+    this.scratch = this.runtime.alloc(SCRATCH_BYTES);
     this.pointStorage = this.runtime.alloc(this.runtime.layout("GhosttyPoint").size);
     const styleSize = this.runtime.layout("GhosttyStyle").size;
     this.style = this.runtime.alloc(styleSize);
@@ -732,14 +735,20 @@ export class GhosttyTerminalCore {
   encodeFocus(focused: boolean): string {
     this.ensureActive();
     if (!this.modeEnabled(1004)) return "";
-    const written = this.runtime.call("ghostty_wasm_alloc_usize");
-    const encoded = decoder.decode(
-      this.encodeOutput(written, (output, outputSize) =>
-        this.runtime.call("ghostty_focus_encode", focused ? 0 : 1, output, outputSize, written),
-      ),
+    // Focus reports are fixed three-byte CSI sequences. Reserve the end
+    // of scratch for the wasm32 length and let Ghostty encode directly.
+    const capacity = SCRATCH_BYTES - USIZE_BYTES;
+    const written = this.scratch + capacity;
+    const result = this.runtime.call(
+      "ghostty_focus_encode",
+      focused ? 0 : 1,
+      this.scratch,
+      capacity,
+      written,
     );
-    this.runtime.call("ghostty_wasm_free_usize", written);
-    return encoded;
+    return result === GHOSTTY_SUCCESS
+      ? decoder.decode(this.runtime.bytes(this.scratch, this.runtime.readPointer(written)))
+      : "";
   }
 
   encodeMouse(input: GhosttyMouseInput): GhosttyMouseReport {
@@ -1132,7 +1141,7 @@ export class GhosttyTerminalCore {
         this.runtime.layout("GhosttyTerminalScrollViewport").size,
       );
     }
-    if (this.scratch) this.runtime.free(this.scratch, 16);
+    if (this.scratch) this.runtime.free(this.scratch, SCRATCH_BYTES);
     if (this.graphemes) this.runtime.free(this.graphemes, this.graphemeCapacity);
     for (const slot of [
       this.mouseEventSlot,
