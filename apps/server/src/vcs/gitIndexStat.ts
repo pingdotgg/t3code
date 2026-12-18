@@ -82,6 +82,51 @@ export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
   return offset === bytes.length - SHA1_BYTES ? { bytes, entries } : null;
 }
 
+/**
+ * Checks whether a SHA-1 v2/v3 index has any `assume-unchanged` or `skip-worktree` entries
+ * without spawning `git ls-files -v`. Returns `null` on unsupported index versions, conflicts,
+ * or unsafe extensions (`link`, `FSMN`, `sdir`, `UNTR`) so callers fall back to Git.
+ */
+export function indexHasFlaggedEntries(bytes: Uint8Array): boolean | null {
+  if (bytes.length < 12 + SHA1_BYTES) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (decoder.decode(bytes.subarray(0, 4)) !== "DIRC") return null;
+  const version = view.getUint32(4);
+  if (version !== 2 && version !== 3) return null;
+  const expected = NodeCrypto.createHash("sha1")
+    .update(bytes.subarray(0, bytes.length - SHA1_BYTES))
+    .digest();
+  if (!expected.equals(bytes.subarray(bytes.length - SHA1_BYTES))) return null;
+
+  const count = view.getUint32(8);
+  let offset = 12;
+  let flagged = false;
+  for (let index = 0; index < count; index++) {
+    if (offset + ENTRY_FIXED_BYTES > bytes.length - SHA1_BYTES) return null;
+    const flags = view.getUint16(offset + 60);
+    if (flags & FLAG_STAGE) return null;
+    if (flags & FLAG_ASSUME_VALID) flagged = true;
+    let nameStart = offset + ENTRY_FIXED_BYTES;
+    if (flags & FLAG_EXTENDED) {
+      if (version < 3 || nameStart + 2 > bytes.length - SHA1_BYTES) return null;
+      if (view.getUint16(nameStart) & EXTENDED_SKIP_WORKTREE) flagged = true;
+      nameStart += 2;
+    }
+    const nameLength = flags & FLAG_NAME_LENGTH;
+    const nameEnd =
+      nameLength < FLAG_NAME_LENGTH ? nameStart + nameLength : bytes.indexOf(0, nameStart);
+    if (nameEnd < 0 || nameEnd >= bytes.length - SHA1_BYTES || bytes[nameEnd] !== 0) return null;
+    offset += (nameEnd - offset + 8) & ~7;
+  }
+
+  while (offset < bytes.length - SHA1_BYTES) {
+    if (offset + 8 > bytes.length - SHA1_BYTES) return null;
+    if (UNSAFE_EXTENSIONS.has(decoder.decode(bytes.subarray(offset, offset + 4)))) return null;
+    offset += 8 + view.getUint32(offset + 4);
+  }
+  return offset === bytes.length - SHA1_BYTES ? flagged : null;
+}
+
 function kindForMode(mode: number): IndexEntryStat["kind"] {
   switch (mode & MODE_TYPE_MASK) {
     case MODE_REGULAR:
