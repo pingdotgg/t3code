@@ -702,6 +702,20 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
+  // regression: #32277 the agent reran a failed job and waited on a watch that never woke
+  it("reports a rerun that failed again between two reads", () => {
+    const failedAt = (job: number): PullRequestCheck => ({
+      ...check("lint", "failure"),
+      url: `${run(1)}/job/${job}`,
+    });
+    const first = evaluatePullRequestWatch(watch(), detail({ checks: [failedAt(1)] }), noRemarks);
+    assert.deepEqual(first.changes, [{ kind: "checks-failed", failed: [failedAt(1)] }]);
+    const again = detail({ checks: [failedAt(2)] });
+    assert.deepEqual(evaluatePullRequestWatch(first.next, again, noRemarks).changes, [
+      { kind: "checks-failed", failed: [failedAt(2)] },
+    ]);
+  });
+
   it("does not treat a failed check read as a rerun", () => {
     const failed = detail({ checks: [check("lint", "failure")] });
     const reported = evaluatePullRequestWatch(watch(), failed, noRemarks);

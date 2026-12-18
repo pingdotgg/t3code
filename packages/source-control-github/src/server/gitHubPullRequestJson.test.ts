@@ -564,6 +564,41 @@ describe("pull request detail decoding", () => {
     }
   });
 
+  // regression: #32277 a failed push run was read as pending, then passed, and never reported
+  it("does not hide a failed push run behind the pull_request run of the same check", () => {
+    const failedPush = {
+      name: "lint",
+      workflowName: "CI",
+      event: "push",
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+      startedAt: "2026-10-08T04:06:10Z",
+      completedAt: "2026-10-08T04:07:00Z",
+      detailsUrl: "https://github.com/o/r/actions/runs/1/job/1",
+    };
+    const pullRequestRun = {
+      ...failedPush,
+      event: "pull_request",
+      status: "IN_PROGRESS",
+      conclusion: null,
+      startedAt: "2026-10-08T04:06:12Z",
+      completedAt: "0001-01-01T00:00:00Z",
+      detailsUrl: "https://github.com/o/r/actions/runs/2/job/2",
+    };
+    const passed = {
+      ...pullRequestRun,
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      completedAt: "2026-10-08T04:09:00Z",
+    };
+    for (const other of [pullRequestRun, passed]) {
+      const detail = detailOf([failedPush, other].map(inWorkflow));
+      expect(detail.checks.map((check) => [check.name, check.status])).toEqual([
+        ["lint", "failure"],
+      ]);
+    }
+  });
+
   it("drops a cancelled check whose workflow run was superseded by a newer run on the head", () => {
     const superseded = {
       workflowName: "CI",
