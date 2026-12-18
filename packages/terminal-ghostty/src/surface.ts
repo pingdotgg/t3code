@@ -227,6 +227,18 @@ function terminalCellText(cell: GhosttyCell): string {
   return cell.text || " ";
 }
 
+// The core replaces a row object whenever the row changes, so text can be cached by identity.
+const accessibleRows = new WeakMap<GhosttySnapshot["rowData"][number], string>();
+
+function accessibleRowText(row: GhosttySnapshot["rowData"][number]): string {
+  const cached = accessibleRows.get(row);
+  if (cached !== undefined) return cached;
+  const text = row.cells.map((cell) => (cell.invisible ? " " : terminalCellText(cell))).join("");
+  const line = row.wrapsToNext ? text : text.trimEnd() + "\n";
+  accessibleRows.set(row, line);
+  return line;
+}
+
 function terminalRowText(row: GhosttySnapshot["rowData"][number], trimRight: boolean): string {
   const text = row.cells.map(terminalCellText).join("");
   return trimRight ? text.trimEnd() : text;
@@ -280,6 +292,7 @@ export function terminalLinkAtPositionWithRange(
   column: number,
   folder?: string,
 ): TerminalLinkWithRange | null {
+  if (rows[rowIndex]?.cells[column]?.wide === GHOSTTY_CELL_WIDE.spacerHead) return null;
   const wrappedLine = collectWrappedTerminalLinkLine(rowIndex + 1, (index) => {
     const row = rows[index];
     if (!row) return null;
@@ -732,6 +745,7 @@ export class GhosttyTerminalSurface {
     mount: HTMLElement,
     canvas: HTMLCanvasElement,
     input: HTMLTextAreaElement,
+    private readonly accessibleOutput: HTMLPreElement,
     scrollbar: HTMLDivElement,
     scrollbarThumb: HTMLDivElement,
     context: CanvasRenderingContext2D,
@@ -803,7 +817,10 @@ export class GhosttyTerminalSurface {
       input.setAttribute("aria-label", labels.input);
       scrollbar.setAttribute("aria-label", labels.scrollback);
     };
-    mount.replaceChildren(canvas, input, scrollbar);
+    // Keep output available in browse mode without announcing every streaming write.
+    const accessibleOutput = document.createElement("pre");
+    accessibleOutput.className = "sr-only";
+    mount.replaceChildren(canvas, accessibleOutput, input, scrollbar);
 
     const context = canvas.getContext("2d", { alpha: false });
     if (!context) throw new Error("Canvas 2D is unavailable");
@@ -842,6 +859,7 @@ export class GhosttyTerminalSurface {
         mount,
         canvas,
         input,
+        accessibleOutput,
         scrollbar,
         scrollbarThumb,
         context,
@@ -1295,6 +1313,7 @@ export class GhosttyTerminalSurface {
       this.scrollbar.parentElement === this.mount
     ) {
       this.canvas.remove();
+      this.accessibleOutput.remove();
       this.input.remove();
       this.scrollbar.remove();
     }
@@ -1428,8 +1447,18 @@ export class GhosttyTerminalSurface {
     this.clearPrimedCopy();
     const data = this.core.encodeKey(event);
     if (data.length === 0) return;
-    // Don't insert delayed clipboard text into the prompt after an interrupt.
-    if (data === "\x03") this.cancelPendingPaste();
+    // Don't insert delayed clipboard text into the prompt after an interrupt or EOF. Kitty
+    // keyboard mode sends these keys as CSI u sequences rather than control bytes.
+    if (
+      data === "\x03" ||
+      data === "\x04" ||
+      (event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        /^[cd]$/i.test(event.key))
+    )
+      this.cancelPendingPaste();
     this.encodedKeyCodes.add(event.code);
     event.preventDefault();
     event.stopPropagation();
@@ -2335,6 +2364,8 @@ export class GhosttyTerminalSurface {
     }
     const previousBackground = this.snapshot?.background;
     this.snapshot = this.core.snapshot();
+    const output = this.snapshot.rowData.map(accessibleRowText).join("").trimEnd();
+    if (this.accessibleOutput.textContent !== output) this.accessibleOutput.textContent = output;
     // Only a full render repaints the padding around the rows in the new default background.
     if (previousBackground && !ghosttyColorsEqual(previousBackground, this.snapshot.background)) {
       this.forceFullRender = true;
@@ -2532,6 +2563,9 @@ export class GhosttyTerminalSurface {
       originY: this.originY,
     });
     if (!cell) return null;
+    // Ghostty gives the blank cell before a wrapped wide character that character's OSC 8 link.
+    if (this.snapshot.rowData[cell.y]?.cells[cell.x]?.wide === GHOSTTY_CELL_WIDE.spacerHead)
+      return null;
     const explicitHyperlink = this.core.hyperlinkAt(cell.x, cell.y);
     if (explicitHyperlink) {
       // Wheel, resize and output dirty the viewport until its next paint.
