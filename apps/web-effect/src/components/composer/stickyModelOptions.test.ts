@@ -10,6 +10,7 @@ import { ComposerEvents, ComposerMessage, ComposerNoDeps } from "../Composer.ts"
 import { CodexFeedbackSubmissions } from "./codexFeedback.ts";
 import { HeldSendFailures } from "./heldSends.ts";
 import { DraftReviewComments } from "./reviewComments.ts";
+import { DraftPendingKeys } from "./pendingKeys.ts";
 
 const KEY = "t3code.effect.composer.stickyOptions";
 const props = {
@@ -35,6 +36,7 @@ it.effect("a picked model starts with the traits last chosen for it, as apps/web
     yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
       .shared(CodexFeedbackSubmissions, [])
       .shared(HeldSendFailures, [])
       .shared(DraftUploads, {});

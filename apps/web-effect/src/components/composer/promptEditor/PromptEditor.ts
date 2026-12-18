@@ -81,6 +81,7 @@ const PromptEditorArgs = {
     records: Schema.Array(ComposerContextRecord),
   }),
   appFormattingChords: Schema.Array(Schema.Literals(RICH_TEXT_FORMATTING_CHORDS)),
+  secretPaste: Schema.Struct({ store: Schema.Boolean, requestScope: Schema.NullOr(Schema.String) }),
   /**
    * Raised to ask for the text to send. Edits reach the composer through this mount's events, so
    * under load a key press can arrive before the last edits do; the answer follows them all.
@@ -105,6 +106,7 @@ const stateOf = (args: Args): PromptEditorState => ({
   pasteAttachLimit: args.pasteAttachLimit,
   copyContext: args.copyContext,
   appFormattingChords: args.appFormattingChords,
+  secretPaste: args.secretPaste,
 });
 
 /**

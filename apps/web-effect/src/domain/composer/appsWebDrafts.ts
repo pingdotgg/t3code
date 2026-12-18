@@ -490,6 +490,7 @@ const AppsWebStashEntry = Schema.Struct({
   attachments: Schema.optional(Schema.Unknown),
   files: Schema.optional(Schema.Unknown),
   records: Schema.optional(Schema.Unknown),
+  secretEnvironmentId: Schema.optional(EnvironmentId),
 });
 const decodeStashEntry = Schema.decodeUnknownOption(AppsWebStashEntry);
 const decodeStash = Schema.decodeUnknownOption(
@@ -517,6 +518,9 @@ export const convertAppsWebPromptStash = (raw: string): ReadonlyArray<StashEntry
                 createdAt: entry.createdAt,
                 ...convertPrompt(entry.prompt, entry.attachments, entry.files),
                 ...(hasContext(context) ? { context } : {}),
+                ...(entry.secretEnvironmentId === undefined
+                  ? {}
+                  : { secretEnvironmentId: entry.secretEnvironmentId }),
               },
             ];
           },

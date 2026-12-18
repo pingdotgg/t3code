@@ -80,6 +80,7 @@ export const makeMemory = (options?: {
         yield* Ref.update(calls, (all) => [...all, call]);
       });
       const seeded = options?.snapshots;
+      let storedSecrets = 0;
       return {
         snapshots: seeded
           ? (threadId: ThreadId) => {
@@ -190,6 +191,12 @@ export const makeMemory = (options?: {
         }),
         absoluteAssetUrl: () => Effect.fail(new Environments.RpcUnavailableError()),
         answerSecret: (input) => record({ _tag: "answerSecret", input }),
+        storePastedSecret: ({ threadId }) =>
+          record({ _tag: "storePastedSecret", threadId }).pipe(
+            Effect.map(() => ({
+              file: `/state/secrets/files/${(++storedSecrets).toString(16).padStart(32, "0")}`,
+            })),
+          ),
         answerFeedback: (input) => record({ _tag: "answerFeedback", input }),
         answerLink: (input) => record({ _tag: "answerLink", input }),
         turnItem: () => Effect.succeed(null),

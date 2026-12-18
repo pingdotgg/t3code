@@ -174,6 +174,8 @@ export type ThreadApiCall =
       readonly anchorIds: ReadonlyArray<string>;
     }
   | { readonly _tag: "answerSecret"; readonly input: SecretRequestAnswerInput }
+  /** The key itself is never recorded. */
+  | { readonly _tag: "storePastedSecret"; readonly threadId: ThreadId }
   | { readonly _tag: "answerFeedback"; readonly input: AgentFeedbackAnswerInput }
   | { readonly _tag: "answerLink"; readonly input: PeerLinkRequestAnswerInput }
   | { readonly _tag: "switchRef"; readonly cwd: string; readonly refName: string }
@@ -333,6 +335,16 @@ class AssetUrlError extends Schema.TaggedError<AssetUrlError>()("AssetUrlError",
 }
 
 /** The server refused an answer to an agent's request; client-runtime words it per request. */
+/** The server kept no pasted key. Its cause is dropped: it can quote the key. */
+export class StorePastedSecretError extends Schema.TaggedError<StorePastedSecretError>()(
+  "StorePastedSecretError",
+  {},
+) {
+  override get message(): string {
+    return "Could not secure the pasted key";
+  }
+}
+
 class RequestAnswerError extends Schema.TaggedError<RequestAnswerError>()("RequestAnswerError", {
   request: Schema.Literals(["secret", "feedback", "link"]),
   turnItemId: TurnItemId,
@@ -584,6 +596,11 @@ export class ThreadApi extends Context.Service<
     readonly answerSecret: (
       input: SecretRequestAnswerInput,
     ) => Effect.Effect<void, RequestAnswerError | Environments.ClientError>;
+    /** Keeps a key pasted into the composer in an owner-only file and answers with its path. */
+    readonly storePastedSecret: (input: {
+      readonly threadId: ThreadId;
+      readonly value: string;
+    }) => Effect.Effect<{ readonly file: string }, StorePastedSecretError>;
     readonly answerFeedback: (
       input: AgentFeedbackAnswerInput,
     ) => Effect.Effect<void, RequestAnswerError | Environments.ClientError>;
@@ -1778,6 +1795,12 @@ const make = Effect.gen(function* () {
         (client) => client[WS_METHODS.secretsAnswerRequest](input),
         (cause) =>
           new RequestAnswerError({ request: "secret", turnItemId: input.turnItemId, cause }),
+      ),
+    storePastedSecret: (input) =>
+      rpc.client.pipe(
+        Effect.flatMap((client) => client[WS_METHODS.secretsStorePasted](input)),
+        // oxlint-disable-next-line t3code/require-error-cause -- the cause can quote the pasted key
+        Effect.mapError(() => new StorePastedSecretError()),
       ),
     answerFeedback: (input) =>
       rpcCall(

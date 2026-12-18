@@ -73,6 +73,7 @@ import {
   Tooltip,
 } from "../../ui/index.ts";
 import { ThreadIcons } from "./threadIcons.ts";
+import { RegisterSecretRequestFill, secretRequestScope } from "./secretRequestFill.ts";
 import { ThreadRow } from "../../domain/thread/timeline.ts";
 
 const answerCases = {
@@ -87,6 +88,8 @@ const emptySecret = Redacted.make("");
 
 export const SecretCardMessage = UiSchema.TaggedEnum({
   UpdatedValue: { key: Schema.String, value: Secret },
+  /** A key pasted alone into the thread's composer, for the first empty secret field. */
+  PastedValue: { value: Secret },
   /** The secret provider the answer reads from, null for a typed value. */
   PickedSource: { provider: Schema.NullOr(SecretProviderId) },
   UpdatedReference: { value: Schema.String },
@@ -484,6 +487,18 @@ export const SecretRequestCard = Html.component({
     update: {
       UpdatedValue: ($, { key, value }) =>
         $.evolve({ values: (v) => ({ ...v, [key]: value }), error: null }),
+      PastedValue: ($, { value }) => {
+        const index = $.props.inputs.findIndex(
+          (input) =>
+            input.secret && Redacted.value($.model.values[input.key] ?? emptySecret) === "",
+        );
+        const input = $.props.inputs[index];
+        if (input === undefined) return $.model;
+        return $.evolve({
+          values: (current) => ({ ...current, [input.key]: value }),
+          error: null,
+        }).run(HtmlCommand.focus(SecretFieldRef.at(String(index)), () => Component.noop));
+      },
       PickedSource: ($, { provider }) => $.evolve({ provider, error: null }),
       UpdatedReference: ($, { value }) => $.evolve({ reference: value, error: null }),
       ClickedCard: ($) => {
@@ -674,6 +689,19 @@ export const SecretRequestCard = Html.component({
         .onMount(WatchCardClick({}).pipe(Mount.map(() => SecretCardMessage.ClickedCard())))
         .children(
           h.div.class("flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5").children(
+            row.environmentId !== undefined &&
+              h.span
+                .key("paste-target")
+                .class("hidden")
+                .onMount(
+                  RegisterSecretRequestFill({
+                    scope: secretRequestScope(row.environmentId, row.threadId),
+                    accepts:
+                      !busy &&
+                      source === undefined &&
+                      row.inputs.some((input) => input.secret && valueOf(input.key) === ""),
+                  }).pipe(Mount.map((value) => SecretCardMessage.PastedValue({ value }))),
+                ),
             LucideIcon(h, KeyRound)
               .attr("aria-hidden", "true")
               .attr("class", "size-4 shrink-0 text-warning"),

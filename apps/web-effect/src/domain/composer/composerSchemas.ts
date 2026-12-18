@@ -253,6 +253,8 @@ export const StashEntry = Schema.Struct({
   files: Schema.optional(Schema.Array(StoredDraftFile)),
   /** apps/web's stash entry `records`: the context its chips cite. */
   context: Schema.optional(DraftContext),
+  /** apps/web's `secretEnvironmentId`: the machine whose files its saved keys name. */
+  secretEnvironmentId: Schema.optional(EnvironmentId),
 });
 export type StashEntry = typeof StashEntry.Type;
 
