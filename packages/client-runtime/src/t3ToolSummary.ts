@@ -1246,6 +1246,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "speak-to-user": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Spoke ${{ count }} voice update`,
+                other: part`Spoke ${{ count }} voice updates`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to speak ${{ count }} voice update`,
+                other: part`Tried to speak ${{ count }} voice updates`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "send-to-user": {
       const count = selected.length;
       label = done

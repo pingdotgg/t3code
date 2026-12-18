@@ -553,6 +553,17 @@ import {
   JiraAgentWebhookChoiceInput,
 } from "./jiraAgent.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
+import {
+  VoiceAckInput,
+  VoiceAnswerConsentInput,
+  VoiceEvent,
+  VoiceReportActiveInput,
+  VoiceSetThreadStateInput,
+  VoiceSubscribeInput,
+  VoiceThreadStateInput,
+  VoiceThreadStateResult,
+  VoiceUpdatesError,
+} from "./voiceUpdates.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
   ProjectCloneActionInput,
@@ -766,6 +777,12 @@ export const WS_METHODS = {
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
   secretsAnswerRequest: "secrets.answerRequest",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
+  voiceUpdatesReportActive: "voiceUpdates.reportActive",
+  voiceUpdatesSubscribe: "voiceUpdates.subscribe",
+  voiceUpdatesGetThreadState: "voiceUpdates.getThreadState",
+  voiceUpdatesSetThreadState: "voiceUpdates.setThreadState",
+  voiceUpdatesAnswerConsent: "voiceUpdates.answerConsent",
+  voiceUpdatesAck: "voiceUpdates.ack",
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
@@ -3059,6 +3076,41 @@ const WsAgentFeedbackAnswerRequestRpc = Rpc.make(WS_METHODS.agentFeedbackAnswerR
   error: Schema.Union([AgentFeedbackRequestError, EnvironmentAuthorizationError]),
 });
 
+const VoiceUpdatesRpcError = Schema.Union([VoiceUpdatesError, EnvironmentAuthorizationError]);
+
+const WsVoiceUpdatesReportActiveRpc = Rpc.make(WS_METHODS.voiceUpdatesReportActive, {
+  payload: VoiceReportActiveInput,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsVoiceUpdatesSubscribeRpc = Rpc.make(WS_METHODS.voiceUpdatesSubscribe, {
+  payload: VoiceSubscribeInput,
+  success: VoiceEvent,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsVoiceUpdatesGetThreadStateRpc = Rpc.make(WS_METHODS.voiceUpdatesGetThreadState, {
+  payload: VoiceThreadStateInput,
+  success: VoiceThreadStateResult,
+  error: VoiceUpdatesRpcError,
+});
+
+const WsVoiceUpdatesSetThreadStateRpc = Rpc.make(WS_METHODS.voiceUpdatesSetThreadState, {
+  payload: VoiceSetThreadStateInput,
+  error: VoiceUpdatesRpcError,
+});
+
+const WsVoiceUpdatesAnswerConsentRpc = Rpc.make(WS_METHODS.voiceUpdatesAnswerConsent, {
+  payload: VoiceAnswerConsentInput,
+  error: VoiceUpdatesRpcError,
+});
+
+const WsVoiceUpdatesAckRpc = Rpc.make(WS_METHODS.voiceUpdatesAck, {
+  payload: VoiceAckInput,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsScheduledTasksListWebhookDeliveriesRpc = Rpc.make(
   WS_METHODS.scheduledTasksListWebhookDeliveries,
   {
@@ -3205,6 +3257,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksRotateWebhookTokenRpc,
   WsSecretsAnswerRequestRpc,
   WsAgentFeedbackAnswerRequestRpc,
+  WsVoiceUpdatesReportActiveRpc,
+  WsVoiceUpdatesSubscribeRpc,
+  WsVoiceUpdatesGetThreadStateRpc,
+  WsVoiceUpdatesSetThreadStateRpc,
+  WsVoiceUpdatesAnswerConsentRpc,
+  WsVoiceUpdatesAckRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsLinearAgentSubscribeStatusRpc,

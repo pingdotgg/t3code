@@ -88,6 +88,8 @@ import {
   compactDynamicToolOutput,
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
+  spokenFromToolItem,
+  type SpokenOutcome,
   mcpAppFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
@@ -201,6 +203,8 @@ type RawThreadFeedEntry = (
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly text: string;
+      /** Set for a `speak_to_user` line: what became of the audio. */
+      readonly spoken?: SpokenOutcome;
     }
   | {
       readonly type: "mcp-app";
@@ -475,6 +479,13 @@ export function isSecretRequestActivityGroup(entry: ThreadFeedActivityGroup): bo
   );
 }
 
+export function isVoiceConsentActivityGroup(entry: ThreadFeedActivityGroup): boolean {
+  return (
+    entry.activities.length === 1 &&
+    entry.activities[0]?.projectedItem.item.type === "voice_consent_request"
+  );
+}
+
 export function isFeedbackRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return (
     entry.activities.length === 1 &&
@@ -539,7 +550,8 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
     item.type === "secret_request" ||
     item.type === "feedback_request" ||
     item.type === "handoff_request" ||
-    item.type === "link_request"
+    item.type === "link_request" ||
+    item.type === "voice_consent_request"
   );
 }
 
@@ -663,6 +675,8 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       return "lock";
     case "feedback_request":
       return "message";
+    case "voice_consent_request":
+      return "message";
     case "handoff_request":
       return "computer";
     case "link_request":
@@ -745,6 +759,8 @@ function itemSummary(
       return item.label;
     case "feedback_request":
       return resolve(msg("Feedback for the T3 team"));
+    case "voice_consent_request":
+      return resolve(msg("Voice updates"));
     case "handoff_request":
       return resolve(msg("Move this thread"));
     case "link_request":
@@ -826,6 +842,8 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
       return item.reason || null;
     case "feedback_request":
       return item.preview.subject;
+    case "voice_consent_request":
+      return null;
     case "handoff_request":
       return item.acceptedLabel ?? item.label ?? null;
     case "subagent":
@@ -3330,10 +3348,14 @@ export function buildThreadFeed(
       entryRows.push(index);
       continue;
     }
+    // A spoken line shows whatever became of the audio, so it shows while the call still runs.
+    const spoken = item.type === "dynamic_tool" ? spokenFromToolItem(item) : undefined;
     const sentMessage =
-      item.type === "dynamic_tool" && item.status === "completed"
-        ? sentMessageFromToolItem(item)
-        : undefined;
+      spoken !== undefined
+        ? spoken.message
+        : item.type === "dynamic_tool" && item.status === "completed"
+          ? sentMessageFromToolItem(item)
+          : undefined;
     if (sentMessage !== undefined) {
       const entry: RawThreadFeedEntry = {
         type: "sent-message",
@@ -3342,6 +3364,7 @@ export function buildThreadFeed(
         createdAt,
         runId: item.runId,
         text: sentMessage,
+        ...(spoken === undefined ? {} : { spoken: spoken.outcome }),
       };
       projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
       entries.push(entry);
