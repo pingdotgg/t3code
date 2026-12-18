@@ -201,7 +201,7 @@ export const make = Effect.gen(function* () {
       const electronDialog = yield* ElectronDialog.ElectronDialog;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
-      const { quitting } = yield* DesktopState.DesktopState;
+      const { quitClosedWindows } = yield* DesktopState.DesktopState;
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
       let channelSwitchPromptOpen = false;
@@ -347,9 +347,9 @@ export const make = Effect.gen(function* () {
         // dev-electron.mjs tags its launches. One that lost the single-instance lock to a
         // window still running must not pull that window forward.
         if (argv?.includes(DEV_SUPERVISED_LAUNCH_FLAG)) return;
-        // Shutdown has closed every window but still holds the lock, so this launch already quit.
+        // Quit has closed every window but still holds the lock, so this launch already quit.
         // Electron starts it again once this process exits.
-        if (Ref.getUnsafe(quitting)) {
+        if (Ref.getUnsafe(quitClosedWindows)) {
           if (relaunchAfterQuit) return;
           relaunchAfterQuit = true;
           const incoming = decodeLaunchInstanceMetadata(additionalData);

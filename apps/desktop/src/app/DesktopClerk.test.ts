@@ -233,6 +233,7 @@ describe("DesktopClerk", () => {
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const relaunches: Array<unknown> = [];
     const reveal = vi.fn();
+    const revealed = Promise.withResolvers<void>();
     const electronApp = {
       on: (eventName: string, listener: (...args: unknown[]) => void) =>
         Effect.sync(() => {
@@ -241,21 +242,32 @@ describe("DesktopClerk", () => {
       relaunch: (options: unknown) => Effect.sync(() => relaunches.push(options)),
     } as unknown as ElectronApp.ElectronApp["Service"];
     const electronWindow = {
-      currentMainOrFirst: Effect.succeedNone,
-      reveal: () => Effect.sync(reveal),
+      currentMainOrFirst: Effect.succeedSome({ id: 1 }),
+      reveal: () =>
+        Effect.sync(() => {
+          reveal();
+          revealed.resolve();
+        }),
     } as unknown as ElectronWindow.ElectronWindow["Service"];
-    const launcher = { stageLabel: "Beta", execPath: "/opt/T3 Code/t3code" };
+    const launcher = { stageLabel: "Dev", execPath: "/opt/T3 Code/t3code" };
 
     return Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
       const state = yield* DesktopState.DesktopState;
       yield* clerk.configure();
+      // A restart or update install also sets quitting, but keeps the window and owns the exit.
       yield* Ref.set(state.quitting, true);
+      listeners.get("second-instance")!({}, ["t3code"], "/tmp", launcher);
+      yield* Effect.promise(() => revealed.promise);
+      assert.deepEqual(relaunches, []);
+      assert.equal(reveal.mock.calls.length, 1);
+
+      yield* Ref.set(state.quitClosedWindows, true);
       listeners.get("second-instance")!({}, ["t3code", "--flag"], "/tmp", launcher);
       listeners.get("second-instance")!({}, ["t3code", "--again"], "/tmp", launcher);
 
       assert.deepEqual(relaunches, [{ execPath: launcher.execPath, args: ["--flag"] }]);
-      assert.equal(reveal.mock.calls.length, 0);
+      assert.equal(reveal.mock.calls.length, 1);
     }).pipe(
       Effect.scoped,
       Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
