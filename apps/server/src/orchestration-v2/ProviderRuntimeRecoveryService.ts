@@ -790,6 +790,12 @@ export const make = Effect.gen(function* () {
               (candidate.inputIntent === "steer" ||
                 candidate.inputIntent === "promoted_queued_to_steer")
             ) &&
+            // A steered server notice is a notification item; it is queued the same way.
+            !(
+              candidate.type === "notification" &&
+              candidate.status === "pending" &&
+              candidate.source.kind === "system"
+            ) &&
             (candidate.status === "pending" ||
               candidate.status === "running" ||
               candidate.status === "waiting"),

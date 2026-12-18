@@ -1012,6 +1012,52 @@ describe("Regressions: Steering & Stop Safety", () => {
   });
 
   it.effect(
+    "[#59277] a launch notice waits its turn on a provider that does not report steer reads",
+    () => {
+      const noReceiptStory = Story.make({
+        name: "launch-notice-no-receipts",
+        providers: {
+          codex: {
+            driver: "codex",
+            capabilities: { turns: { activeSteeringReportsReads: false } },
+          },
+        },
+      });
+      const t1 = Thread.ref("launch-notice-no-receipts");
+      return noReceiptStory(
+        Story.runningTurn(t1, "long task"),
+        Story.when(launchNotice(t1)),
+        Story.runs(t1, ["running", "queued"]),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "launch-ended"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect("[#59277] a restart before a launch notice is steered still delivers it once", () => {
+    const restartStory = Story.make({
+      name: "launch-notice-restart",
+      continueThreadsAfterServerUpdate: true,
+    });
+    const t1 = Thread.ref("launch-notice-restart");
+    return restartStory(
+      Story.runningTurn(t1, "long task"),
+      // An earlier steer the provider never answers keeps the notice's own steer from being sent.
+      Story.when(Thread.steer(t1, "earlier")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "earlier" }),
+      Story.when(launchNotice(t1)),
+      Story.reconcile("startup", { abortInFlightCalls: true }),
+      Story.turnStarts(t1),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "launch-ended"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["cancelled", "completed", "completed"]),
+    );
+  });
+
+  it.effect(
     "[#59277] Stop holds an unread launch notice in the queue until the next message",
     () => {
       const t1 = Thread.ref("launch-notice-stopped");
