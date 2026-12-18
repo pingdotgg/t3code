@@ -500,7 +500,7 @@ const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (
 
 it.layer(
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-static-http-test-" }).pipe(
-    Layer.provideMerge(NodeServices.layer),
+    Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest)),
   ),
 )("static HTTP responses", (it) => {
   it.effect("reuses compressed manifest assets per encoding until the file is replaced", () =>
@@ -629,6 +629,7 @@ it.layer(
       );
       yield* fs.writeFileString(assetPath, assetBody);
       let reads = 0;
+      let inode = 0n;
       // Electron asar files can be statted and read even when opening a handle fails.
       const fileSystem = FileSystem.FileSystem.of({
         ...fs,
@@ -648,6 +649,11 @@ it.layer(
             if (candidate === filePath) reads += 1;
             return yield* fs.readFile(candidate);
           }),
+        // Electron's asar stat assigns a fresh inode on every call.
+        stat: (candidate) =>
+          Effect.map(fs.stat(candidate), (info) =>
+            candidate === assetPath ? { ...info, ino: Option.some(++inode) } : info,
+          ),
       });
       const request = yield* makeStaticRequest(staticDir).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),

@@ -1133,13 +1133,14 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       });
     }
 
+    const cachesEncodings = immutable && !config.devUrl && request.method === "GET";
     const withEncodingCache = (
       response: HttpServerResponse.HttpServerResponse,
-      info: FileSystem.File.Info,
+      etag: string | undefined,
+      identity: string,
     ) => {
-      const etag = validators(info).ETag;
-      if (!immutable || config.devUrl || request.method !== "GET" || !etag) return response;
-      const version = `${etag}:${Option.getOrUndefined(info.ino)}`;
+      if (!cachesEncodings || !etag) return response;
+      const version = `${etag}:${identity}`;
       let entry = cache.get(relativePath);
       if (entry?.version !== version) {
         entry = { version, encodings: new Map() };
@@ -1154,20 +1155,23 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       const fileSystem = yield* FileSystem.FileSystem;
       // Complete fallback reads before success headers; stream errors arrive too late for a 500.
       const bytes = yield* fileSystem.readFile(filePath);
-      const info = {
-        ...(yield* fileSystem.stat(filePath)),
-        size: ByteSize.bytes(bytes.byteLength),
-      };
+      const info = yield* fileSystem.stat(filePath);
+      const fallbackValidators = validators({ ...info, size: ByteSize.bytes(bytes.byteLength) });
+      // Electron's asar stat reports a new inode on every call, so the read bytes identify the version.
+      const identity = cachesEncodings
+        ? yield* (yield* Digest.Digest).digestHex(Digest.sha256, bytes)
+        : "";
       return withEncodingCache(
         HttpServerResponse.uint8Array(bytes, {
           headers: {
             "Cache-Control": cacheControl,
             ...(isHtml ? SPA_FRAME_HEADERS : {}),
-            ...validators(info),
+            ...fallbackValidators,
           },
           contentType,
         }),
-        info,
+        fallbackValidators.ETag,
+        identity,
       );
     }
     // The request scope closes the handle for GET, HEAD, 304, errors, and cancellation.
@@ -1181,7 +1185,8 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
           contentLength: Number(fileInfo.size),
         },
       ),
-      fileInfo,
+      etag,
+      String(Option.getOrUndefined(fileInfo.ino)),
     );
   },
   Effect.catchTags({
