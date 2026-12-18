@@ -784,9 +784,16 @@ function csvCell(value: string): string {
 }
 
 export function serializeTableElementToCsv(table: Element): string {
+  const rows = tableGrid(table);
+  const singleColumn = rows.every((row) => row.length === 1);
+  // A blank line is not an unambiguous record. Quote a lone empty field so it survives parsing.
   // Spanned slots stay as empty fields, so values after a span stay under their headers.
-  return tableGrid(table)
-    .map((row) => Array.from(row, (slot) => csvCell(slot?.text ?? "")).join(","))
+  return rows
+    .map((row) =>
+      singleColumn && row[0]?.text === ""
+        ? '""'
+        : Array.from(row, (slot) => csvCell(slot?.text ?? "")).join(","),
+    )
     .join("\n");
 }
 

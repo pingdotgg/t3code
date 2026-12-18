@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 
 import {
   serializeRenderedMarkdownFragment,
@@ -608,10 +609,30 @@ describe("copying a table as CSV", () => {
       [new FakeElement("INPUT", [], { type: "text" })],
     ) as unknown as Element;
 
-    expect(serializeTableElementToCsv(table)).toBe("Done\n[x]\n[ ]\n");
+    expect(serializeTableElementToCsv(table)).toBe('Done\n[x]\n[ ]\n""');
     expect(serializeTableElementToMarkdown(table)).toBe(
       "| Done |\n| --- |\n| [x] |\n| [ ] |\n|  |",
     );
+  });
+
+  it("retains empty records inside and at the end of a single-column CSV", () => {
+    const table = renderedTable(
+      [new FakeText("Status")],
+      [new FakeText("ready")],
+      [new FakeText("")],
+      [new FakeText("waiting")],
+      [new FakeText("")],
+    ) as unknown as Element;
+
+    const csv = serializeTableElementToCsv(table);
+    expect(csv).toBe('Status\nready\n""\nwaiting\n""');
+    expect(parseDelimitedPreview(csv, ",").rows).toEqual([
+      ["Status"],
+      ["ready"],
+      [""],
+      ["waiting"],
+      [""],
+    ]);
   });
 
   it("keeps repeated spaces inside inline code distinct in copied CSV", () => {
