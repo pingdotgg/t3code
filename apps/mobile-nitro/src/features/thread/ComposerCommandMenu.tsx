@@ -56,6 +56,7 @@ import {
 } from "@t3tools/shared/composerTrigger";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -550,14 +551,16 @@ function usePullRequestSearch(input: {
       pending,
     };
   }
-  const words = input.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = foldPullRequestCompletionSearch(input.query).split(/\s+/).filter(Boolean);
   const unique = new Map<string, (typeof listed)[number]>();
   for (const entry of listed) {
     if (
       entry.projectId === input.projectId &&
       entry.repository.toLowerCase() === repository &&
       words.every((word) =>
-        `${entry.title} ${entry.headBranch} ${entry.baseBranch}`.toLowerCase().includes(word),
+        foldPullRequestCompletionSearch(
+          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
+        ).includes(word),
       )
     ) {
       const key = threadPullRequestKeyOf(entry);

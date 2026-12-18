@@ -210,6 +210,8 @@ describe("attachment preview classification", () => {
     ["config.hjson", "", "text"],
     ["package.dhall", "application/octet-stream", "text"],
     ["schema.prisma", "application/octet-stream", "text"],
+    ["schema.dbml", "", "text"],
+    ["schema.dbml", "application/octet-stream", "text"],
     ["schema.dtd", "application/xml-dtd", "text"],
     ["chars.ent", "application/xml-external-parsed-entity", "text"],
     ["t3code.desktop", "application/x-desktop", "text"],
