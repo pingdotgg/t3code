@@ -788,7 +788,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const result = yield* gitCommand(vcsProcess, operation, cwd, args, {
       env: { LC_ALL: "C" },
       allowNonZeroExit: true,
-      timeoutMs: 5_000,
       maxOutputBytes,
     }).pipe(Effect.catchIf(isMissingExecutable, () => Effect.succeed(null)));
     if (result === null) return null;
@@ -3190,17 +3189,33 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     deleteCheckpointRefs: Effect.fn("GitVcsDriver.checkpoints.deleteCheckpointRefs")(
       function* (input) {
-        yield* Effect.forEach(
-          input.checkpointRefs,
-          (checkpointRef) =>
-            execute({
-              operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
-              cwd: input.cwd,
-              args: ["update-ref", "-d", checkpointRef],
-              allowNonZeroExit: true,
-            }),
-          { discard: true },
-        );
+        if (input.checkpointRefs.length === 0) return;
+        const uniqueRefs = [...new Set(input.checkpointRefs)];
+        const batchSize = 4_096;
+        for (let start = 0; start < uniqueRefs.length; start += batchSize) {
+          const chunk = uniqueRefs.slice(start, start + batchSize);
+          const batchResult = yield* execute({
+            operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
+            cwd: input.cwd,
+            args: ["update-ref", "--stdin", "-z"],
+            stdin: chunk.map((ref) => `delete ${ref}\0\0`).join(""),
+            allowNonZeroExit: true,
+          });
+          // Fall back per ref if a locked or invalid ref aborted the batch transaction.
+          if (batchResult.exitCode !== 0) {
+            yield* Effect.forEach(
+              chunk,
+              (checkpointRef) =>
+                execute({
+                  operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
+                  cwd: input.cwd,
+                  args: ["update-ref", "-d", checkpointRef],
+                  allowNonZeroExit: true,
+                }),
+              { discard: true },
+            );
+          }
+        }
         // A populated submodule may still be indexed when .gitmodules is absent from the worktree.
         const hasGitlinks = yield* execute({
           operation: "GitVcsDriver.checkpoints.hasGitlinks",
@@ -3216,7 +3231,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         if (!hasGitlinks) return;
         const submodules = yield* listSubmodules(input.cwd).pipe(Effect.orElseSucceed(() => []));
         for (const cwd of submodules) {
-          yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: input.checkpointRefs });
+          yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: uniqueRefs });
         }
       },
     ),

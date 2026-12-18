@@ -54,6 +54,9 @@ function openCodeToolProjectionKind(
   toolName: string,
 ): "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" {
   if (toolName.startsWith("mcp__") || resolveT3McpToolId(toolName) !== null) return "dynamic_tool";
+  // OpenCode 2 registers the user's MCP servers as `t3u-<digest>-<server>`, so their tool names
+  // say nothing about what the tool does.
+  if (toolName.startsWith("t3u-")) return "dynamic_tool";
   const normalized = toolName.toLowerCase();
   if (normalized === "todowrite") {
     return "dynamic_tool";
@@ -387,7 +390,7 @@ export function openCodeToolTurnItem(
         ...(diffStr === undefined ? {} : { diffStr }),
         ...(filePatches.additions === undefined ? {} : { additions: filePatches.additions }),
         ...(filePatches.deletions === undefined ? {} : { deletions: filePatches.deletions }),
-        ...(operation === undefined || changes.length > 0 ? {} : { operation }),
+        ...(operation === undefined || changes.length > 1 ? {} : { operation }),
         ...(changes.length === 0 ? {} : { changes }),
       };
     }
