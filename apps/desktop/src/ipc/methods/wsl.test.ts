@@ -186,6 +186,8 @@ describe("WSL IPC", () => {
       const enabled = yield* invokeSetWslBackendEnabled(true);
       assert.deepEqual([enabled.enabled, enabled.available], [true, true]);
       assert.deepEqual(enabled.distros, UBUNTU);
+      // The running primary is still Windows, so the CLI keeps targeting it until a relaunch.
+      assert.isFalse(yield* wsl.isAvailable);
 
       // Backend restarts read the cached availability, so a failed wsl.exe must clear it too.
       host.installed = false;

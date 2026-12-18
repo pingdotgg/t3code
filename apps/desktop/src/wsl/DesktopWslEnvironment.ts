@@ -94,7 +94,8 @@ const isDesktopWslDistroListError = Schema.is(DesktopWslDistroListError);
 export class DesktopWslEnvironment extends Context.Service<
   DesktopWslEnvironment,
   {
-    // The last checked availability; synchronous, so sync IPC can read it.
+    // Whether the running primary and the CLI may use WSL; synchronous, so sync IPC can read it.
+    // Set at startup and only lowered afterwards: a reinstall takes effect on the next launch.
     readonly isAvailable: Effect.Effect<boolean>;
     // Rechecks without running wsl.exe, which on Windows without WSL opens an install prompt.
     readonly refreshAvailability: Effect.Effect<boolean>;
@@ -1231,9 +1232,11 @@ export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
     DesktopWslEnvironment,
     DesktopWslEnvironment.of({
       isAvailable: Effect.sync(() => available),
-      refreshAvailability: Effect.sync(
-        () => (available = stub.refreshAvailability?.() ?? available),
-      ),
+      refreshAvailability: Effect.sync(() => {
+        const live = stub.refreshAvailability?.() ?? available;
+        available &&= live;
+        return live;
+      }),
       listDistros: probeDistros.pipe(Effect.orElseSucceed(() => [])),
       probeDistros,
       preWarm: Effect.fn("DesktopWslEnvironment.preWarm")(function () {
@@ -1316,7 +1319,7 @@ export const layer = Layer.effect(
     // Cached so synchronous IPC bootstrap can read it without yielding to filesystem I/O.
     const availability = yield* Ref.make(yield* checkAvailability);
     const refreshAvailability = checkAvailability.pipe(
-      Effect.tap((available) => Ref.set(availability, available)),
+      Effect.tap((available) => (available ? Effect.void : Ref.set(availability, false))),
     );
 
     const windowsToWslPath = (distro: string | null, windowsPath: string) =>
