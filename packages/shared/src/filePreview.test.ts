@@ -156,7 +156,10 @@ describe("media path parsing", () => {
 
 describe("attachment preview classification", () => {
   it.each([
+    ["unrecognized.extension", "application/octet-stream", "text"],
+    ["no-extension", "application/x-custom", "text"],
     ["example.json", "application/octet-stream", "text"],
+    ["app.example.com.har", "application/octet-stream", "text"],
     ["report.pdf", "application/pdf", "pdf"],
     ["page.HTML", "", "html"],
     ["diagram.mmd", "", "mermaid"],
@@ -195,10 +198,14 @@ describe("attachment preview classification", () => {
     ["main.tf", "", "text"],
     ["prod.tfvars", "application/octet-stream", "text"],
     ["terragrunt.hcl", "", "text"],
+    ["main.bicep", "application/octet-stream", "text"],
+    ["main.bicepparam", "", "text"],
+    ["prod.bicepparam", "application/octet-stream", "text"],
     ["user.proto", "", "text"],
     ["service.thrift", "", "text"],
     ["schema.capnp", "application/octet-stream", "text"],
     ["monster.fbs", "", "text"],
+    ["schema.graphqls", "application/octet-stream", "text"],
     ["user.avsc", "application/octet-stream", "text"],
     ["config.pbtxt", "", "text"],
     ["message.textproto", "", "text"],
@@ -207,6 +214,8 @@ describe("attachment preview classification", () => {
     ["config.hjson", "", "text"],
     ["package.dhall", "application/octet-stream", "text"],
     ["schema.prisma", "application/octet-stream", "text"],
+    ["schema.dbml", "", "text"],
+    ["schema.dbml", "application/octet-stream", "text"],
     ["schema.dtd", "application/xml-dtd", "text"],
     ["chars.ent", "application/xml-external-parsed-entity", "text"],
     ["t3code.desktop", "application/x-desktop", "text"],
@@ -222,6 +231,9 @@ describe("attachment preview classification", () => {
     ["water.gdshader", "application/x-godot-shader", "text"],
     ["project.godot", "application/x-godot-project", "text"],
     ["api.raml", "application/raml+yaml", "text"],
+    ["requests.http", "", "text"],
+    ["WebApi.http", "application/octet-stream", "text"],
+    ["requests.rest", "", "text"],
     ["install.cmd", "", "text"],
     [".gitignore", "application/octet-stream", "text"],
     [".dockerignore", "application/octet-stream", "text"],
@@ -276,8 +288,12 @@ describe("attachment preview classification", () => {
     ["Snakefile", "application/octet-stream", "text"],
     ["defs.bzl", "", "text"],
     ["flake.nix", "", "text"],
+    ["build.zig.zon", "application/octet-stream", "text"],
     ["App.csproj", "application/octet-stream", "text"],
+    ["web-app.iml", "", "text"],
     ["App.sln", "", "text"],
+    ["App.slnx", "", "text"],
+    ["Engine.vcxproj", "application/octet-stream", "text"],
     ["Module.vb", "", "text"],
     ["project.pbxproj", "application/octet-stream", "text"],
     ["Info.plist", "", "text"],
@@ -318,10 +334,8 @@ describe("attachment preview classification", () => {
     ["AUTHORS", "application/octet-stream", "text"],
     ["CONTRIBUTORS", "", "text"],
     ["CHANGELOG", "", "text"],
-    ["NOTICE.doc", "application/octet-stream", "unsupported"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
     ["report.CSV", "application/vnd.ms-excel", "text"],
-    ["report.xls", "application/vnd.ms-excel", "unsupported"],
     ["report.csv", "application/csv", "text"],
     ["image.bmp", "application/octet-stream", "image"],
     ["recording.mp3", "", "audio"],
@@ -330,9 +344,20 @@ describe("attachment preview classification", () => {
   ])("classifies %s (%s) as %s", (name, mimeType, expected) => {
     expect(filePreviewKind({ name, mimeType })).toBe(expected);
   });
+  it("recognizes UTF-16 before rejecting NUL bytes", () => {
+    expect(decodeFilePreviewText(new Uint8Array([0xff, 0xfe, 65, 0, 0x2d, 0x4e])).text).toBe("A中");
+    expect(decodeFilePreviewText(new Uint8Array([0, 65, 0, 66])).text).toBe("AB");
+  });
   it("rejects binary and invalid UTF-8 data", () => {
-    expect(() => decodeFilePreviewText(new Uint8Array([65, 0, 66]))).toThrow("binary");
-    expect(() => decodeFilePreviewText(new Uint8Array([255]))).toThrow("UTF-8");
+    expect(() => decodeFilePreviewText(new Uint8Array([1, 2, 3, 4]))).toThrow(
+      expect.objectContaining({ code: "text-binary" }),
+    );
+    expect(() => decodeFilePreviewText(new Uint8Array([65, 0, 66]))).toThrow(
+      expect.objectContaining({ code: "text-binary" }),
+    );
+    expect(() => decodeFilePreviewText(new Uint8Array([255]))).toThrow(
+      expect.objectContaining({ code: "text-not-utf8" }),
+    );
   });
   it("decodes a GBK source file instead of rejecting it", () => {
     const gbk = new Uint8Array([
@@ -368,6 +393,10 @@ describe("attachment preview classification", () => {
     ] as const) {
       expect(decodeFilePreviewText(new Uint8Array(bytes)).text).toBe(text);
     }
+  });
+  it("keeps ANSI color sequences in UTF-8 logs", () => {
+    const log = "\x1b[31mFAIL\x1b[0m\n".repeat(50);
+    expect(decodeFilePreviewText(new TextEncoder().encode(log)).text).toBe(log);
   });
   it("still prefers UTF-8 when the bytes are valid UTF-8", () => {
     expect(decodeFilePreviewText(new TextEncoder().encode("// 中文注释\n")).text).toBe(
