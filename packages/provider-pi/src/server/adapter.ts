@@ -1503,7 +1503,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const outputText = contentText(recordField(resultRecord, "content"));
         const status = completed
           ? isError
-            ? turn.interrupted || turn.nativeAborted
+            ? turn.interrupted || turn.nativeAborted || event["aborted"] === true
               ? "interrupted"
               : "failed"
             : "completed"
@@ -2668,7 +2668,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (reportedProvider && reportedModelId) {
               turn.reportedModel = `${reportedProvider}/${reportedModelId}`;
             }
-            if (recordString(message, "stopReason") === "error" && turn.failure === null) {
+            const stopReason = recordString(message, "stopReason");
+            if (stopReason === "error" || stopReason === "aborted") {
+              for (const [toolCallId, toolName] of turn.streamedToolCalls) {
+                yield* emitToolItem(
+                  turn,
+                  { toolCallId, toolName, isError: true, aborted: stopReason === "aborted" },
+                  "end",
+                );
+              }
+            }
+            if (stopReason === "error" && turn.failure === null) {
               turn.failure = makeProviderFailure({
                 message: recordString(message, "errorMessage") ?? "Pi reported a model error.",
                 class: "provider_error",
