@@ -689,17 +689,20 @@ const make = Effect.gen(function* () {
           AND m.updated_at >= ${utcStart}
           AND m.updated_at < ${utcEnd}
       `,
-      // Filter turn items by their run's requested_at so work on older threads counts in the year it ran.
+      // Uses covering index orchestration_v2_projection_turn_items_thread_type_idx(thread_id, type, status)
+      // to avoid heap-page seeks across 100k+ turn items.
       sql<KeyedCountRow>`
         SELECT ti.type AS "key", COUNT(*) AS "count"
-        FROM orchestration_v2_projection_runs r
-        INNER JOIN orchestration_v2_projection_threads t
-          ON t.thread_id = r.thread_id
+        FROM orchestration_v2_projection_threads t
         INNER JOIN orchestration_v2_projection_turn_items ti
-          ON ti.run_id = r.run_id
+          ON ti.thread_id = t.thread_id
         WHERE t.deleted_at IS NULL
-          AND r.requested_at >= ${utcStart}
-          AND r.requested_at < ${utcEnd}
+          AND t.thread_id IN (
+            SELECT DISTINCT thread_id
+            FROM orchestration_v2_projection_runs
+            WHERE requested_at >= ${utcStart}
+              AND requested_at < ${utcEnd}
+          )
         GROUP BY ti.type
       `,
       sql<KeyedCountRow>`
@@ -1305,7 +1308,52 @@ const make = Effect.gen(function* () {
     string,
     { readonly cachedAtMs: number; readonly stats: WrappedOrchestrationStats }
   >();
+  const inFlightSqlite = new Map<
+    string,
+    Effect.Effect<WrappedOrchestrationStats, WrappedReadError>
+  >();
   const SQLITE_CACHE_TTL_MS = 10 * 60_000;
+
+  const getOrComputeSqliteStats = Effect.fn("WrappedService.getOrComputeSqliteStats")(function* (
+    cacheKey: string,
+    calendar: FastYearCalendar,
+    maxStaleMs: number | undefined,
+  ) {
+    const sqliteStartMs = yield* Clock.currentTimeMillis;
+    const cached = sqliteCache.get(cacheKey);
+    const maxAgeMs =
+      maxStaleMs !== undefined ? Math.min(maxStaleMs, SQLITE_CACHE_TTL_MS) : SQLITE_CACHE_TTL_MS;
+    if (cached && maxAgeMs > 0 && sqliteStartMs - cached.cachedAtMs <= maxAgeMs) {
+      return {
+        stats: cached.stats,
+        sqliteMs: 0,
+      };
+    }
+    let pending = inFlightSqlite.get(cacheKey);
+    if (!pending) {
+      const compute = computeSqliteStats(calendar).pipe(
+        Effect.tap((stats) =>
+          Clock.currentTimeMillis.pipe(
+            Effect.map((doneMs) => {
+              sqliteCache.set(cacheKey, { cachedAtMs: doneMs, stats });
+            }),
+          ),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            inFlightSqlite.delete(cacheKey);
+          }),
+        ),
+      );
+      pending = yield* Effect.cached(compute);
+      inFlightSqlite.set(cacheKey, pending);
+    }
+    const stats = yield* pending;
+    return {
+      stats,
+      sqliteMs: Math.max(0, (yield* Clock.currentTimeMillis) - sqliteStartMs),
+    };
+  });
 
   const readSummary = Effect.fn("WrappedService.readSummary")(function* (
     input: WrappedSummaryInput,
@@ -1318,29 +1366,7 @@ const make = Effect.gen(function* () {
     const cacheKey = `${input.year}:${input.timeZone}`;
 
     const [sqliteResult, usageResult] = yield* Effect.all(
-      [
-        Effect.gen(function* () {
-          const sqliteStartMs = yield* Clock.currentTimeMillis;
-          const cached = sqliteCache.get(cacheKey);
-          const maxAgeMs =
-            input.maxStaleMs !== undefined
-              ? Math.min(input.maxStaleMs, SQLITE_CACHE_TTL_MS)
-              : SQLITE_CACHE_TTL_MS;
-          if (cached && maxAgeMs > 0 && sqliteStartMs - cached.cachedAtMs <= maxAgeMs) {
-            return {
-              stats: cached.stats,
-              sqliteMs: 0,
-            };
-          }
-          const stats = yield* computeSqliteStats(calendar);
-          sqliteCache.set(cacheKey, { cachedAtMs: sqliteStartMs, stats });
-          return {
-            stats,
-            sqliteMs: Math.max(0, (yield* Clock.currentTimeMillis) - sqliteStartMs),
-          };
-        }),
-        readUsageStats(input),
-      ],
+      [getOrComputeSqliteStats(cacheKey, calendar, input.maxStaleMs), readUsageStats(input)],
       { concurrency: 2 },
     );
 
@@ -1361,23 +1387,25 @@ const make = Effect.gen(function* () {
     } satisfies WrappedSummary;
   });
 
-  // Pre-warm current year's Wrapped summary shortly after server boot so the very first
-  // cold open of /wrapped answers in <5ms instead of waiting for cold SQLite + usage scans.
+  // Pre-warm current year's Wrapped summary 500ms after boot and keep it warm every 5 minutes
+  // so even a brand-new client cold-opening /wrapped hits a 0ms server cache.
   yield* Effect.forkScoped(
-    Effect.sleep("2 seconds").pipe(
+    Effect.sleep("500 millis").pipe(
       Effect.andThen(
-        Effect.gen(function* () {
-          const now = yield* DateTime.now;
-          const year = DateTime.toPartsUtc(now).year;
-          const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-          yield* readSummary({
-            year,
-            timeZone,
-            provisional: true,
-            awaitRefresh: false,
-            maxStaleMs: SQLITE_CACHE_TTL_MS,
-          });
-        }),
+        Effect.forever(
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            const year = DateTime.toPartsUtc(now).year;
+            const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+            yield* readSummary({
+              year,
+              timeZone,
+              provisional: true,
+              awaitRefresh: false,
+              maxStaleMs: 0,
+            });
+          }).pipe(Effect.ignore, Effect.andThen(Effect.sleep("5 minutes"))),
+        ),
       ),
       Effect.ignore,
     ),

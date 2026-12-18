@@ -29,7 +29,7 @@ import {
   type WrappedDailyUsage,
   type WrappedModelUsage,
   type WrappedProviderUsage,
-  type WrappedSummary,
+  WrappedSummary,
   type WrappedSummaryInput,
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
@@ -1190,6 +1190,22 @@ const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
       : baseUsageSummaryPersistence.save(environmentId, key, value),
 };
 
+const baseWrappedSummaryPersistence = persistQuery(WrappedSummary);
+const wrappedSummaryPersistence: QueryPersistence<WrappedSummary> = {
+  load: (environmentId, key) =>
+    baseWrappedSummaryPersistence
+      .load(environmentId, key)
+      .pipe(
+        Effect.map(
+          Option.filter((summary) => summary.contractVersion === WRAPPED_CONTRACT_VERSION),
+        ),
+      ),
+  save: (environmentId, key, value) =>
+    value.usage.status === "provisional"
+      ? Effect.void
+      : baseWrappedSummaryPersistence.save(environmentId, key, value),
+};
+
 const agentMcpServersOffWriting = new Map<EnvironmentId, ReadonlyArray<string>>();
 
 /**
@@ -1986,8 +2002,9 @@ export function createServerEnvironmentAtoms<R, E>(
     wrappedSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:wrapped-summary",
       tag: WS_METHODS.serverGetWrappedSummary,
+      persistence: wrappedSummaryPersistence,
       staleTimeMs: 5 * 60_000,
-      idleTtlMs: 10 * 60_000,
+      idleTtlMs: 30 * 60_000,
       execute: Effect.fn("serverEnvironment.wrappedSummary")(function* (
         input: WrappedSummaryInput,
         emit: (value: WrappedSummary) => Effect.Effect<void>,
