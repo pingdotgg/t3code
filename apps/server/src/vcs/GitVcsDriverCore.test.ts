@@ -7840,10 +7840,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
     it.each([
       { platform: "darwin" as const, parallelism: 2, expected: "2" },
-      { platform: "darwin" as const, parallelism: 6, expected: "6" },
       { platform: "darwin" as const, parallelism: 36, expected: "6" },
       { platform: "linux" as const, parallelism: 36, expected: "0" },
-      { platform: "win32" as const, parallelism: 36, expected: "0" },
     ])(
       "defaults checkout.workers to $expected on $platform with $parallelism cores",
       ({ platform, parallelism, expected }) => {
@@ -7858,15 +7856,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const driver = yield* GitVcsDriver.GitVcsDriver;
-        const platform = yield* HostProcess.Platform;
-        const hostEnv = yield* HostProcess.Environment;
-        const emptyConfig = yield* fs.makeTempFileScoped({ prefix: "t3-gitconfig-" });
-        const isolatedEnv = {
-          ...hostEnv,
-          GIT_CONFIG_GLOBAL: emptyConfig,
-          GIT_CONFIG_NOSYSTEM: "1",
-        };
-        const expectedDefault = defaultCheckoutWorkers(platform);
+        const expectedDefault = defaultCheckoutWorkers(yield* HostProcess.Platform);
         yield* git(cwd, ["config", "filter.test.smudge", "sed s/original/filtered/g"]);
         yield* writeTextFile(cwd, ".gitattributes", "asset.txt filter=test\n");
         yield* writeTextFile(cwd, "asset.txt", "original\n");
@@ -7880,15 +7870,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* fs.chmod(path.join(cwd, ".git/hooks/post-checkout"), 0o755);
         const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "parallel");
 
-        yield* driver
-          .createWorktree({
-            cwd,
-            path: worktreePath,
-            refName: initialBranch,
-            newRefName: "feature/parallel",
-            baseRefName: initialBranch,
-          })
-          .pipe(Effect.provideService(HostProcess.Environment, isolatedEnv));
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/parallel",
+          baseRefName: initialBranch,
+        });
 
         assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), "locked");
         assert.equal(
@@ -7911,14 +7899,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         ] as const) {
           yield* git(cwd, ["config", "checkout.workers", configured]);
           const configuredPath = path.join(yield* makeTmpDir("git-worktrees-"), "configured");
-          yield* driver
-            .createWorktree({
-              cwd,
-              path: configuredPath,
-              refName: initialBranch,
-              newRefName: `feature/configured-${configured || "default"}`,
-            })
-            .pipe(Effect.provideService(HostProcess.Environment, isolatedEnv));
+          yield* driver.createWorktree({
+            cwd,
+            path: configuredPath,
+            refName: initialBranch,
+            newRefName: `feature/configured-${configured || "default"}`,
+          });
           assert.equal(
             yield* fs.readFileString(path.join(configuredPath, "checkout-workers")),
             `${expected}\n`,

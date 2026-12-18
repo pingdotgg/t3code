@@ -130,17 +130,12 @@ const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5))
 // On macOS, APFS serializes metadata writes in the kernel; checkout.workers=0 spawns one worker
 // per logical core and saturates the host on high-core Macs or concurrent worktree checkouts.
 const MACOS_DEFAULT_CHECKOUT_WORKERS_CAP = 6;
-
 export const defaultCheckoutWorkers = (
   platform: NodeJS.Platform,
-  parallelism: number = NodeOS.availableParallelism(),
-): string => {
-  if (platform !== "darwin") return "0";
-  const cores = Number.isFinite(parallelism)
-    ? Math.floor(parallelism)
-    : MACOS_DEFAULT_CHECKOUT_WORKERS_CAP;
-  return String(Math.max(1, Math.min(cores, MACOS_DEFAULT_CHECKOUT_WORKERS_CAP)));
-};
+  parallelism = NodeOS.availableParallelism(),
+) =>
+  platform === "darwin" ? String(Math.min(parallelism, MACOS_DEFAULT_CHECKOUT_WORKERS_CAP)) : "0";
+
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
 const REF_SNAPSHOT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
@@ -1987,7 +1982,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const checkoutCache = yield* makeWorktreeCheckoutCache({
     cacheDir: worktreeCheckoutCacheDir,
     execute,
-    defaultCheckoutWorkers: defaultCheckoutWorkers(hostPlatform),
   });
 
   const executeGit = (

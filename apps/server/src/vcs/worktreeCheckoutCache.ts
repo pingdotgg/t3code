@@ -101,7 +101,6 @@ interface CacheEntry {
 export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")(function* (input: {
   readonly cacheDir: string;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
-  readonly defaultCheckoutWorkers?: string;
 }) {
   const clone = yield* CheckoutCloner.CheckoutCloner;
   if (clone === undefined) return undefined;
@@ -114,7 +113,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   const pendingBuilds = new Set<string>();
   // Bumped by `clear`, so a build that started before it does not publish its result.
   let generation = 0;
-  const { cacheDir, execute, defaultCheckoutWorkers = "0" } = input;
+  const { cacheDir, execute } = input;
 
   const completeStdout = (result: GitVcsDriver.ExecuteGitResult) =>
     result.exitCode === 0 && !result.stdoutTruncated ? result.stdout : null;
@@ -715,7 +714,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     worktreePath: string,
     // From before the worktree was checked out, so a `clear` during the checkout also counts.
     generationAtStart: number,
-    checkoutWorkers: string = defaultCheckoutWorkers,
+    checkoutWorkers: string,
   ) {
     if (!(yield* gitSupported)) return;
     const target = yield* describe(worktreePath, "HEAD");
@@ -840,11 +839,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   });
 
   /** Caches the worktree's checkout in the background, so the next worktree can clone it. */
-  const schedule = (
-    worktreePath: string,
-    generationAtStart: number,
-    checkoutWorkers: string = defaultCheckoutWorkers,
-  ) =>
+  const schedule = (worktreePath: string, generationAtStart: number, checkoutWorkers: string) =>
     Effect.suspend(() => {
       if (pendingBuilds.has(worktreePath)) return Effect.void;
       pendingBuilds.add(worktreePath);
