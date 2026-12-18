@@ -19,7 +19,7 @@ import {
   countPreparingComposerImages,
 } from "./components/chat/preparingComposerImages";
 import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composerDraftStore";
-import { formatInlineContextReference } from "./lib/composerContextReferences";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { threadContextReference } from "./lib/composerContextRecords";
 import {
   createPendingUserInputVoicePersistentDraft,

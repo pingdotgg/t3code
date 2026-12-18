@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http";
@@ -126,6 +127,17 @@ export function antigravitySessionMeta(
   return Object.keys(antigravity).length > 0 ? { antigravity } : undefined;
 }
 
+// agy 1.5.29 dropped `oauth-business`; its Google sign-in now offers Gemini Enterprise itself.
+export const antigravityAuthMethodId = (
+  authMethod: AntigravityAuthMethod,
+  initializeResult: EffectAcpSchema.InitializeResponse,
+) =>
+  authMethod === "oauth-business" &&
+  initializeResult.authMethods !== undefined &&
+  !initializeResult.authMethods.some((method) => method.id === authMethod)
+    ? "oauth-personal"
+    : authMethod;
+
 export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(function* (
   input: AntigravityAcpRuntimeInput,
 ): Effect.fn.Return<
@@ -153,7 +165,8 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
       ...withoutProfileMcp(input),
-      authMethodId: input.authMethod ?? "oauth-personal",
+      authMethodId: (initializeResult) =>
+        antigravityAuthMethodId(input.authMethod ?? "oauth-personal", initializeResult),
       authenticateEagerly: true,
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
@@ -434,6 +447,8 @@ const TEXT_FILE_EXTENSIONS = new Set([
 ]);
 const ANTIGRAVITY_MAX_TEXT_ATTACHMENT_BYTES = 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+// agy rejects a prompt whose decoded image and audio data exceeds 30 MiB (-32602).
+const ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES = 30 * 1024 * 1024;
 
 export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(function* (input: {
   readonly input: ProviderSendTurnInput["input"];
@@ -453,6 +468,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
   const text = input.input?.trim();
   if (text) blocks.push({ type: "text", text });
   let totalBytes = 0;
+  let inlineMediaBytes = 0;
 
   for (const attachment of input.attachments ?? []) {
     const isPastedText =
@@ -511,6 +527,14 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
     ) {
       continue;
     }
+    // The prompt text already lists the path, so media past agy's budget stays path-only.
+    if (
+      (image || audio) &&
+      size <= limit &&
+      inlineMediaBytes + size > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
+    ) {
+      continue;
+    }
     totalBytes += size;
     if (size > limit || totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
       return yield* EffectAcpErrors.AcpRequestError.invalidParams(
@@ -537,7 +561,12 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       ),
     );
     totalBytes += bytes.length - size;
-    if (bytes.length > limit || totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+    if (image || audio) inlineMediaBytes += bytes.length;
+    if (
+      bytes.length > limit ||
+      totalBytes > MAX_TOTAL_ATTACHMENT_BYTES ||
+      inlineMediaBytes > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
+    ) {
       return yield* EffectAcpErrors.AcpRequestError.invalidParams(
         `Attachment '${attachment.name}' changed while being read and is too large.`,
       );
@@ -683,6 +712,26 @@ const terminalProfileMcpStatuses = new Set([
   "MCP_SERVER_STATUS_DISABLED_BY_ADMIN",
 ]);
 
+const PROFILE_MCP_EARLY_POLL_DELAYS: ReadonlyArray<Duration.Duration> = [
+  Duration.millis(25),
+  Duration.millis(50),
+  Duration.millis(75),
+  Duration.millis(100),
+  Duration.millis(125),
+  Duration.millis(125),
+];
+const PROFILE_MCP_STEADY_POLL_DELAY = Duration.millis(250);
+
+// Poll shortly after session setup so fast servers do not sit through a 250ms tick,
+// while staying aligned to 250ms/500ms boundaries before settling to the 250ms cadence.
+export const antigravityProfileMcpPollSchedule = Schedule.spaced(
+  PROFILE_MCP_STEADY_POLL_DELAY,
+).pipe(
+  Schedule.modifyDelay(({ attempt, duration }) =>
+    Effect.succeed(PROFILE_MCP_EARLY_POLL_DELAYS[attempt - 1] ?? duration),
+  ),
+);
+
 // agy registers profile MCP tools asynchronously. The language server in this process knows
 // which servers have settled; the shared schema cache belongs to the whole profile.
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
@@ -720,7 +769,7 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
       Effect.orElseSucceed(() => true),
     );
     yield* settled.pipe(
-      Effect.repeat({ schedule: Schedule.spaced("250 millis"), while: (ready) => !ready }),
+      Effect.repeat({ schedule: antigravityProfileMcpPollSchedule, while: (ready) => !ready }),
       Effect.timeoutOption("10 seconds"),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),

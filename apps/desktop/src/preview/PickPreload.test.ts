@@ -123,6 +123,16 @@ it("keeps the tool while typing a tool key in the comment", () => {
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
 });
 
+it("switches tools by physical key on a non-Latin layout, but not for punctuation", () => {
+  startAnnotation();
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", code: "KeyE" }));
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "в", code: "KeyD" }));
+
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("draw");
+});
+
 it("keeps only the well-typed fields of what the page reports about an element", async () => {
   pageElementContext.mockResolvedValueOnce({
     selector: { toString: () => "#object" },
@@ -229,4 +239,74 @@ it("keeps the hover outline on the element under the pointer when the page scrol
   expect(outline.style.transform).toBe("translate(10px, 80px)");
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   element.remove();
+});
+
+it("outlines all of a hovered popup item, not just the part inside the scroll box under it", () => {
+  using _width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
+  using _height = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
+  const scroller = document.body.appendChild(document.createElement("div"));
+  scroller.style.overflowX = "auto";
+  scroller.style.overflowY = "auto";
+  scroller.getBoundingClientRect = () => new DOMRect(40, 40, 300, 160);
+  using _scrollerWidth = vi.spyOn(scroller, "clientWidth", "get").mockReturnValue(300);
+  using _scrollerHeight = vi.spyOn(scroller, "clientHeight", "get").mockReturnValue(160);
+  // A popover sits in the top layer, so the scroll box it is nested in no longer clips it.
+  const popup = scroller.appendChild(document.createElement("div"));
+  popup.setAttribute("popover", "");
+  popup.style.position = "fixed";
+  popup.showPopover();
+  // jsdom never matches `:popover-open`; Chromium does once `showPopover()` runs.
+  const matches = Element.prototype.matches;
+  using _popoverOpen = vi
+    .spyOn(popup, "matches")
+    .mockImplementation(
+      (selector: string) => selector.includes(":popover-open") || matches.call(popup, selector),
+    );
+  popup.getBoundingClientRect = () => new DOMRect(0, 0, 340, 60);
+  const item = popup.appendChild(document.createElement("label"));
+  item.getBoundingClientRect = () => new DOMRect(10, 10, 320, 40);
+  document.elementsFromPoint = () => [item, popup, scroller];
+  const shadowRoot = startAnnotation();
+
+  item.dispatchEvent(new PointerEvent("pointermove", { clientX: 20, clientY: 20, bubbles: true }));
+
+  const outlines = Array.from(shadowRoot.querySelectorAll<HTMLElement>("div")).filter(
+    (box) => box.style.display === "block" && box.style.transform.startsWith("translate("),
+  );
+  expect(outlines.map((box) => [box.style.transform, box.style.width, box.style.height])).toEqual([
+    ["translate(10px, 10px)", "320px", "40px"],
+  ]);
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  scroller.remove();
+});
+
+it("still clips a hovered item in a fixed menu to the transformed container that holds it", () => {
+  using _width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
+  using _height = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
+  // A transform makes the container the fixed menu's containing block, so it still clips the menu.
+  const container = document.body.appendChild(document.createElement("div"));
+  container.style.overflowX = "hidden";
+  container.style.overflowY = "hidden";
+  container.style.transform = "translateZ(0)";
+  container.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+  using _containerWidth = vi.spyOn(container, "clientWidth", "get").mockReturnValue(200);
+  using _containerHeight = vi.spyOn(container, "clientHeight", "get").mockReturnValue(100);
+  const menu = container.appendChild(document.createElement("div"));
+  menu.style.position = "fixed";
+  menu.getBoundingClientRect = () => new DOMRect(150, 10, 120, 40);
+  const item = menu.appendChild(document.createElement("div"));
+  item.getBoundingClientRect = () => new DOMRect(150, 10, 120, 40);
+  document.elementsFromPoint = () => [item, menu, container];
+  const shadowRoot = startAnnotation();
+
+  item.dispatchEvent(new PointerEvent("pointermove", { clientX: 175, clientY: 25, bubbles: true }));
+
+  const outlines = Array.from(shadowRoot.querySelectorAll<HTMLElement>("div")).filter(
+    (box) => box.style.display === "block" && box.style.transform.startsWith("translate("),
+  );
+  expect(outlines.map((box) => [box.style.transform, box.style.width, box.style.height])).toEqual([
+    ["translate(150px, 10px)", "50px", "40px"],
+  ]);
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  container.remove();
 });

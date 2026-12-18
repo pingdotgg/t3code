@@ -1,3 +1,9 @@
+// STOP USING SLOPPY WORKAROUNDS AND REGEX BULLSHIT TO FIX PROBLEMS HERE.
+// Use the parser properly, otherwise we'll end up writing a sloppy regex Markdown
+// parser inside our own Markdown plugins.
+
+import type { ElementContent } from "hast";
+import type { PhrasingContent } from "mdast";
 import { decodeString } from "micromark-util-decode-string";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
@@ -177,33 +183,6 @@ const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|-\d+)?|#[Ll]\d+(?
  */
 const INLINE_CODE_SEGMENT_ATOM = String.raw`(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]|${PARAM_MATCHER_ATOM})`;
 
-const inlineCodeFileLinkRegex = (drives: string) =>
-  new RegExp(
-    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN})$`,
-    "u",
-  );
-
-export const INLINE_CODE_FILE_LINK_REGEX = inlineCodeFileLinkRegex(String.raw`|[A-Za-z]:[\\/]`);
-const INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX = inlineCodeFileLinkRegex("");
-
-/** The inline code file pattern for a host. Only a host that says it cannot open drive paths
- * (`windowsDrivePaths: false`) drops `C:\x`, which there names a file on another machine. */
-export function inlineCodeFileLinkRegexFor(windowsDrivePaths: boolean | undefined): RegExp {
-  return windowsDrivePaths === false
-    ? INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX
-    : INLINE_CODE_FILE_LINK_REGEX;
-}
-
-/** Whether inline code renders as a file link under `fileLink`. That pattern stops at whitespace,
- * so the shared classifier decides paths with spaces. */
-export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
-  if (fileLink.test(code)) return true;
-  if (!/\s/.test(code) || inlineCodeFilePathCandidate(code) === null) return false;
-  return fileLink !== INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX || !isWindowsDrivePath(code);
-}
-
-const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
-
 const GENERIC_HOSTNAME_TLDS = new Set([
   "com",
   "net",
@@ -230,6 +209,41 @@ const GENERIC_HOSTNAME_TLDS = new Set([
   "store",
   "link",
 ]);
+
+// `127.0.0.1:4176` and `example.com:8080` are a host and port, as `looksLikeHostname` decides for
+// web. Spelled out per letter because the source also compiles as ICU, without inline flags.
+const INLINE_CODE_HOST_WITH_POSITION = String.raw`(?!\d+(?:\.\d+)+[:#]|[^.\s:#][^\s:#]*\.(?:${[
+  ...GENERIC_HOSTNAME_TLDS,
+]
+  .map((tld) => [...tld].map((char) => `[${char}${char.toUpperCase()}]`).join(""))
+  .join("|")})[:#])`;
+
+const inlineCodeFileLinkRegex = (drives: string) =>
+  new RegExp(
+    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${INLINE_CODE_HOST_WITH_POSITION}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN})$`,
+    "u",
+  );
+
+export const INLINE_CODE_FILE_LINK_REGEX = inlineCodeFileLinkRegex(String.raw`|[A-Za-z]:[\\/]`);
+const INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX = inlineCodeFileLinkRegex("");
+
+/** The inline code file pattern for a host. Only a host that says it cannot open drive paths
+ * (`windowsDrivePaths: false`) drops `C:\x`, which there names a file on another machine. */
+export function inlineCodeFileLinkRegexFor(windowsDrivePaths: boolean | undefined): RegExp {
+  return windowsDrivePaths === false
+    ? INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX
+    : INLINE_CODE_FILE_LINK_REGEX;
+}
+
+/** Whether inline code renders as a file link under `fileLink`. That pattern stops at whitespace,
+ * so the shared classifier decides paths with spaces. */
+export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
+  if (fileLink.test(code)) return true;
+  if (!/\s/.test(code) || inlineCodeFilePathCandidate(code) === null) return false;
+  return fileLink !== INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX || !isWindowsDrivePath(code);
+}
+
+const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
 
 const COUNTRY_HOSTNAME_TLDS = new Set([
   "uk",
@@ -313,13 +327,10 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
       splitMarkdownLinkSearchAndHash(withoutPosition).path,
     );
     if (/[&',!#%?]/.test(decodedPath)) return null;
-    const firstSegment = withoutPosition.split("/")[0] ?? withoutPosition;
+    const firstSegment = withoutPosition.split("/", 1)[0] ?? withoutPosition;
     if (looksLikeHostname(firstSegment, hasPosition)) return null;
-    const basename =
-      withoutPosition
-        .replace(/[/\\]+$/, "")
-        .split(/[\\/]/)
-        .at(-1) ?? "";
+    const path = withoutPosition.replace(/[/\\]+$/, "");
+    const basename = path.slice(nameStart(path, true));
     if (VERSION_SUFFIX_PATTERN.test(basename)) return null;
     if (!FILE_EXTENSION_PATTERN.test(basename)) {
       if (!hasPosition) return EXTENSIONLESS_FILE_NAMES.has(basename) ? candidate : null;
@@ -513,6 +524,32 @@ export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
     matchesLabelPosition(splitFilePathPosition(trimmed)) ||
     (trimmed.length > 0 && matchesLabelPosition(splitFilePathPosition(label)))
   );
+}
+
+/** Only a label that names its file takes precedence over math inside it, as in `$org-$repo.ts`. */
+export function literalFileLinkLabel(
+  source: string,
+  href: string,
+  children: ReadonlyArray<PhrasingContent | ElementContent>,
+): string | null {
+  if (!href.includes("$") && !href.includes("%24")) return null;
+  let label = "";
+  let hasMath = false;
+  for (const child of children) {
+    if (child.type === "text") {
+      label += child.value;
+      continue;
+    }
+    if (child.type !== "inlineMath" && !(child.type === "element" && child.tagName === "svg")) {
+      return null;
+    }
+    const start = child.position?.start.offset;
+    const end = child.position?.end.offset;
+    if (start === undefined || end === undefined || source[start] !== "$") return null;
+    label += decodeString(source.slice(start, end));
+    hasMath = true;
+  }
+  return hasMath && isMarkdownFileLinkLabel(label, href) ? label : null;
 }
 
 export function isRelativeFilePath(path: string): boolean {
@@ -1150,67 +1187,6 @@ export function maskMultilineCodeSpans(text: string): string {
     cursor = end;
   });
   return cursor === 0 ? text : masked + text.slice(cursor);
-}
-
-// Words and remark can pair a dollar in a filename with one in the destination or later text.
-// If a file link holds a math delimiter, escape it and the plain dollars of other intact links too.
-export function escapeFileLinkDollars(
-  text: string,
-  mathRanges: (linkStarts: Set<number>) => ReadonlyArray<{ start: number; end: number }>,
-) {
-  if (!text.includes("$") || !text.includes("](")) return null;
-  let source = "";
-  let cursor = 0;
-  // Backslash escapes in Windows destinations become path separators in Words.
-  const dollar = "&#36;";
-  const linkStarts = new Set<number>();
-  let needsEscape = false;
-  let ranges: ReadonlyArray<{ start: number; end: number }> | undefined;
-  let delimiters: Set<number> | undefined;
-  const offsets: number[] = [];
-  visitLinkTails(text, (href, from, to, start, image) => {
-    if (image) return;
-    const link = text.slice(start + 1, to);
-    const label = text.slice(start + 1, from - 1);
-    if (!link.includes("$") || label.includes("`")) return;
-    // Composer labels escape `_`, `*`, `&` and brackets in file names.
-    const shown = decodeString(label);
-    const matches = (path: string) =>
-      isMarkdownFileLinkLabel(label, path) || isMarkdownFileLinkLabel(shown, path);
-    const fileLink = matches(href) || matches(decodeString(href));
-    // A literal link inside math or raw HTML has no math delimiter of its own.
-    const formulas = (ranges ??= mathRanges(linkStarts));
-    const markers = (delimiters ??= new Set(
-      formulas.flatMap(({ start, end }) => [start, end - 1]),
-    ));
-    // Other links keep their formulas whole and give up only plain dollars.
-    const dollars = Array.from(
-      link.matchAll(/(?<!\\)(?:\\\\)*\$/g),
-      (match) => start + match.index + match[0].length,
-    ).filter(
-      (index) => fileLink || !formulas.some((range) => range.start <= index && index < range.end),
-    );
-    // Reparse can move an earlier closing dollar into a previously intact link.
-    if (dollars.some((index) => markers.has(index))) needsEscape = true;
-    else if (!linkStarts.has(start)) return;
-    for (const index of dollars) {
-      source += text.slice(cursor, index) + dollar;
-      offsets.push(source.length);
-      cursor = index + 1;
-    }
-  });
-  if (!needsEscape) return null;
-  const toOriginal = (offset: number) => {
-    let lo = 0;
-    let hi = offsets.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (offsets[mid]! <= offset) lo = mid + 1;
-      else hi = mid;
-    }
-    return offset - lo * (dollar.length - 1);
-  };
-  return { source: source + text.slice(cursor), toOriginal };
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {
