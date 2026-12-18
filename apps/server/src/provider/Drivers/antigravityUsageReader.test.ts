@@ -2,11 +2,15 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Scheduler from "effect/Scheduler";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Tracer from "effect/Tracer";
 
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
 
@@ -70,6 +74,20 @@ const TABLES =
 
 const createTables = (db: Effect.Success<ReturnType<typeof openDatabase>>) =>
   Effect.forEach(TABLES.split("; "), db.exec, { discard: true });
+
+const countResolutions = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+  let count = 0;
+  const tracer = Tracer.make({
+    span: (options) => {
+      if (options.name === "readAntigravityUsage.resolveCandidates") count += 1;
+      return new Tracer.NativeSpan(options);
+    },
+  });
+  return effect.pipe(
+    Effect.withTracer(tracer),
+    Effect.map((result) => ({ result, resolutions: count })),
+  );
+};
 
 const records = (result: Pick<Effect.Success<ReturnType<typeof readAntigravityUsage>>, "files">) =>
   result.files.flatMap((file) => file.records);
@@ -204,6 +222,15 @@ describe("readAntigravityUsage", () => {
               ]),
             ),
           ]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            4,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoText(19, "gemini-4-neon-h"),
+                ...protoBytes(4, [...protoNumber(2, 20), ...protoText(11, "response-h")]),
+              ]),
+            ),
+          ]);
         }),
       );
       const result = yield* readAntigravityUsage(dir, 0);
@@ -215,19 +242,21 @@ describe("readAntigravityUsage", () => {
           ["gemini-3.8-flash-medium", "gemini-3.8-flash"],
           ["gemini-3.5-flash-high", "gemini-3.5-flash"],
           ["gemini-3.8-flash-high", "gemini-3.8-flash"],
+          ["gemini-4-neon-h", "gemini-4-neon"],
         ],
       );
       const table = parseRateTable({
         "gemini-3.7-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
         "gemini-3.8-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
         "gemini-3.5-flash": { input_cost_per_token: 0.5e-6, output_cost_per_token: 3e-6 },
+        "gemini-4-neon": { input_cost_per_token: 2e-6, output_cost_per_token: 12e-6 },
       });
       const priced = records(result).map((record) => priceUsage(table, record));
       assert.deepStrictEqual(
         priced.map(({ costSource }) => costSource),
-        Array(4).fill("modelPriced"),
+        Array(5).fill("modelPriced"),
       );
-      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 75e-6].entries()) {
+      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 75e-6, 40e-6].entries()) {
         assert.closeTo(priced[index]!.costUsd, expected, 1e-12);
       }
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -260,8 +289,18 @@ describe("readAntigravityUsage", () => {
           }),
         );
         yield* fileSystem.writeFileString(path.join(dir, "broken.db"), "not a sqlite database");
+        // Integer 1 must stay rejected as non-blob rather than colliding with the oversized sentinel.
+        yield* seedDatabase(path.join(dir, "non-blob.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [0, 1]);
+          }),
+        );
         const result = yield* readAntigravityUsage(dir, 0);
-        assert.deepStrictEqual(result.errors, [path.join(dir, "broken.db")]);
+        assert.deepStrictEqual(result.errors, [
+          path.join(dir, "broken.db"),
+          path.join(dir, "non-blob.db"),
+        ]);
         assert.strictEqual(records(result)[0]?.model, "gemini-2.5-pro");
         assert.strictEqual(records(result)[0]?.totals.outputTokens, 5);
       }).pipe(Effect.provide(NodeServices.layer)),
@@ -342,14 +381,27 @@ describe("readAntigravityUsage", () => {
         assert.strictEqual(diskShared?.sessionId, "nested");
         assert.strictEqual(diskShared?.model, "claude-opus-4-6");
 
+        const reloadCache = (source: ReturnType<typeof makeAntigravityUsageCache>) => {
+          const next = makeAntigravityUsageCache();
+          for (const [canonical, entry] of decodeAntigravityUsageCache(
+            JSON.parse(encodeAntigravityUsageCache(source)),
+          )) {
+            next.databases.set(canonical, entry);
+          }
+          return next;
+        };
+
         const encodedPayload = JSON.parse(encodeAntigravityUsageCache(firstCache)) as {
           readonly databases: Record<string, { readonly c?: unknown[][] }>;
         };
-        const reloadedCache = makeAntigravityUsageCache();
-        const decoded = decodeAntigravityUsageCache(encodedPayload);
-        for (const [canonical, entry] of decoded) reloadedCache.databases.set(canonical, entry);
+        const reloadedCache = reloadCache(firstCache);
 
-        const fromMemoryFull = yield* readAntigravityUsageFromCache([dir], 0, reloadedCache);
+        const { result: fromMemoryFull, resolutions: provisionalFirst } = yield* countResolutions(
+          readAntigravityUsageFromCache([dir], 0, reloadedCache),
+        );
+        assert.strictEqual(provisionalFirst, 1);
+        assert.strictEqual(reloadedCache.resolved, undefined);
+        assert.strictEqual(reloadedCache.lastScannedAtMs, 0);
         const cachedShared = records(fromMemoryFull).find(
           (record) => record.dedupeKey === "antigravity:11:r-shared",
         );
@@ -380,20 +432,38 @@ describe("readAntigravityUsage", () => {
         });
         assert.isFalse(corruptedDecoded.has(corruptedKey));
 
-        const fromMemoryWindowed = yield* readAntigravityUsageFromCache(
-          [dir],
-          1780400000000,
-          reloadedCache,
-        );
+        const { result: fromMemoryWindowed, resolutions: provisionalSecond } =
+          yield* countResolutions(
+            readAntigravityUsageFromCache([dir], 1780400000000, reloadedCache),
+          );
+        assert.strictEqual(provisionalSecond, 0);
         assert.deepStrictEqual(
           records(fromMemoryWindowed).map((record) => record.dedupeKey),
           ["antigravity:11:r-2"],
         );
 
-        // Unchanged disk scan against reloaded cache keeps dirty false and reuses cached resolution.
-        const second = yield* readAntigravityUsage(dir, 0, reloadedCache);
+        // Provisional reads never publish a snapshot; the unchanged exact follow-up reuses their resolution.
+        assert.strictEqual(reloadedCache.resolved, undefined);
+        const { result: second, resolutions: exactFollowup } = yield* countResolutions(
+          readAntigravityUsage(dir, 0, reloadedCache),
+        );
+        assert.strictEqual(exactFollowup, 0);
+        assert.strictEqual(reloadedCache.provisional, undefined);
         assert.isFalse(reloadedCache.dirty);
-        assert.deepStrictEqual(records(second), records(first));
+        assert.deepStrictEqual(second.files, first.files);
+
+        // Symlinked root alias reuses provisional records while reporting the alias root and paths.
+        const aliasParent = yield* tempDir;
+        const aliasDir = path.join(aliasParent, "alias-root");
+        yield* fs.symlink(dir, aliasDir);
+        const aliasCache = reloadCache(firstCache);
+        yield* readAntigravityUsageFromCache([dir], 0, aliasCache);
+        const { result: aliasExact, resolutions: aliasResolutions } = yield* countResolutions(
+          readAntigravityUsage(aliasDir, 0, aliasCache),
+        );
+        assert.strictEqual(aliasResolutions, 0);
+        assert.strictEqual(aliasCache.provisional, undefined);
+        assert.deepStrictEqual(aliasExact.files, (yield* readAntigravityUsage(aliasDir, 0)).files);
 
         // Creating or removing an empty configured root updates cache.resolved.existingDirs on hit.
         const emptyRoot = path.join(dir, "extra-root");
@@ -415,6 +485,129 @@ describe("readAntigravityUsage", () => {
         const afterCorrupt = yield* readAntigravityUsage([dir, emptyRoot], 0, reloadedCache);
         assert.include(afterCorrupt.errors, path.join(dir, "cached-session.db"));
         assert.isFalse(reloadedCache.databases.has(path.join(dir, "cached-session.db")));
+
+        // A database removed between the provisional and exact reads forces a fresh resolution.
+        const removedCache = reloadCache(reloadedCache);
+        yield* readAntigravityUsageFromCache([dir, emptyRoot], 0, removedCache);
+        yield* fs.remove(path.join(nestedDir, "nested.db"));
+        const afterRemoval = yield* countResolutions(
+          readAntigravityUsage([dir, emptyRoot], 1780400000000, removedCache),
+        );
+        assert.strictEqual(afterRemoval.resolutions, 1);
+        assert.deepStrictEqual(
+          afterRemoval.result.files,
+          (yield* readAntigravityUsage([dir, emptyRoot], 1780400000000)).files,
+        );
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "streams metadata in bounded turns with oversized blobs, nulls, reversed idx and mid-scan interruption",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        const padding = protoBytes(2, Array(200 * 1024).fill(7));
+        const usage = (key: string, tokens: number) =>
+          protoBytes(4, [...protoNumber(2, tokens), ...protoText(11, key)]);
+        const generation = (idx: number, key: string, large: boolean) =>
+          new Uint8Array([...protoBytes(1, usage(key, 1000 + idx)), ...(large ? padding : [])]);
+        const step = (idx: number, large: boolean) =>
+          new Uint8Array([
+            ...protoBytes(9, [...protoNumber(2, 10 + idx), ...protoText(11, `s-${idx}`)]),
+            ...(large ? padding : []),
+          ]);
+        yield* seedDatabase(path.join(dir, "large.db"), (db) =>
+          Effect.gen(function* () {
+            yield* db.exec("PRAGMA journal_mode=WAL");
+            yield* createTables(db);
+            // Reverse insertion order with two consecutive oversized blobs.
+            for (const [position, idx] of Array.from(
+              { length: 500 },
+              (_, i) => 499 - i,
+            ).entries()) {
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+                idx,
+                generation(idx, `g-${idx}`, position === 40 || position === 41),
+              ]);
+            }
+            for (let idx = 0; idx < 20; idx += 1) {
+              yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+                idx === 8 ? null : idx,
+                idx >= 5 && idx <= 12 ? null : step(idx, idx === 15 || idx === 16),
+              ]);
+            }
+            // Null steps still count toward the row limit even though they consume no blob bytes.
+            yield* db.exec(`
+              WITH RECURSIVE padding(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM padding WHERE i < 1800)
+              INSERT INTO steps SELECT i+20, NULL FROM padding
+            `);
+          }),
+        );
+        // Interrupt mid-scan at the first yield and verify the scan stops cleanly without blocking subsequent reads.
+        const yielded = yield* Deferred.make<void>();
+        const interruptScheduler = new Scheduler.MixedScheduler("async", (task) => {
+          Deferred.doneUnsafe(yielded, Effect.void);
+          const timer = setImmediate(task);
+          return () => clearImmediate(timer);
+        });
+        const fiber = yield* readAntigravityUsage(dir, 0).pipe(
+          Effect.provideService(Scheduler.Scheduler, interruptScheduler),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(yielded);
+        yield* Fiber.interrupt(fiber);
+        assert.isTrue((yield* Fiber.await(fiber))._tag === "Failure");
+
+        let turns = 0;
+        const scheduler = new Scheduler.MixedScheduler("async", (task) => {
+          turns += 1;
+          const timer = setImmediate(task);
+          return () => clearImmediate(timer);
+        });
+        const result = yield* readAntigravityUsage(dir, 0).pipe(
+          Effect.provideService(Scheduler.Scheduler, scheduler),
+        );
+        assert.deepStrictEqual(result.errors, []);
+        const steps = Array.from({ length: 20 }, (_, idx) => idx).filter(
+          (idx) => idx < 5 || idx > 12,
+        );
+        const generations = Array.from({ length: 500 }, (_, idx) => `g-${idx}`);
+        assert.deepStrictEqual(
+          records(result).map((record) => record.dedupeKey),
+          [
+            ...steps.map((idx) => `antigravity:11:s-${idx}`),
+            ...generations.map((key) => `antigravity:11:${key}`),
+          ],
+        );
+        assert.strictEqual(records(result)[0]?.totals.uncachedInputTokens, 10);
+        // Expect 24 yields. Removing either row cap loses seven, and yielding per row adds hundreds.
+        assert.isAtLeast(turns, 22);
+        assert.isBelow(turns, 32);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("an empty WAL left by the reader's own read-only open keeps the cache valid", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      const file = path.join(dir, "wal-session.db");
+      yield* seedDatabase(file, (db) =>
+        Effect.gen(function* () {
+          yield* db.exec("PRAGMA journal_mode=WAL");
+          yield* createTables(db);
+        }),
+      );
+      assert.isFalse(yield* fs.exists(`${file}-wal`));
+
+      const cache = makeAntigravityUsageCache();
+      yield* readAntigravityUsage(dir, 0, cache);
+      assert.strictEqual((yield* fs.stat(`${file}-wal`)).size, 0n);
+
+      cache.dirty = false;
+      yield* readAntigravityUsage(dir, 0, cache);
+      assert.isFalse(cache.dirty);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   type IssueRef,
@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { graphemeCutIndex } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
 
 export interface WorkflowQuestionChoice {
@@ -279,7 +280,7 @@ export function defaultWorkflowRunId(groups: WorkflowRunGroups): string | null {
 }
 
 /** What starts a workflow, in words. */
-export function workflowTriggerLine(section: WorkflowSection, resolve: M = mFallback): string {
+export function workflowTriggerLine(section: WorkflowSection, resolve: M = mSource): string {
   if (section.triggers === null) return resolve(msg("No longer registered on this server"));
   if (section.invokedOnly) return resolve(msg("Runs as part of other workflows"));
   return section.triggers.length === 0
@@ -415,14 +416,31 @@ export function defaultWorkflowListTab(groups: WorkflowRunGroups): WorkflowListT
 }
 
 const CHIP_TONES = 5;
+const CHIP_WORDS = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
+
+// graphemeCutIndex walks back over a cluster on every call, so scan a bounded prefix: a chip shows at
+// most two graphemes, and real ones (ZWJ families with skin tones) stay well under this many code points.
+const CHIP_SCAN_CODE_POINTS = 32;
+
+function firstGraphemes(value: string, count: number): string {
+  const characters = [...value].slice(0, CHIP_SCAN_CODE_POINTS);
+  let end = 0;
+  for (let taken = 0; taken < count && end < characters.length; taken += 1) {
+    end += 1;
+    while (end < characters.length && graphemeCutIndex(characters, end) !== end) {
+      end += 1;
+    }
+  }
+  return characters.slice(0, end).join("");
+}
 
 /** A workflow's mark in the list: two letters and one of a few colours, the same every time. */
 export function workflowChip(name: string): { readonly letters: string; readonly tone: number } {
-  const parts = name.split(/[^\p{L}\p{N}]+/u).filter((part) => part !== "");
+  const parts = name.match(CHIP_WORDS) ?? [];
   const letters =
     parts.length > 1
-      ? `${[...parts[0]!][0]}${[...parts[1]!][0]}`
-      : [...(parts[0] ?? name)].slice(0, 2).join("");
+      ? `${firstGraphemes(parts[0]!, 1)}${firstGraphemes(parts[1]!, 1)}`
+      : firstGraphemes(parts[0] ?? name, 2);
   let hash = 0;
   for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) % 9973;
   return { letters: letters.toUpperCase(), tone: hash % CHIP_TONES };
@@ -433,7 +451,7 @@ export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 /** A run's state as the one word the thread list would use for it. */
 export function workflowRunState(
   node: WorkflowRunNode,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   readonly word: string;
   readonly tone: WorkflowRunTone;
@@ -455,8 +473,10 @@ export function workflowRunState(
         tone: "failed",
       };
     case "running":
-      return working;
     case "waiting": {
+      // Something below it holds it up; say that over what it does meanwhile.
+      if (node.children.some(needsPerson)) return input;
+      if (run.status === "running") return working;
       const detail = run.detail ?? "";
       if (detail.startsWith("agent ")) return working;
       if (detail.startsWith("sleep ")) {
@@ -471,8 +491,6 @@ export function workflowRunState(
           tone: "quiet",
         };
       }
-      // Something below it holds it up; say that, not that it idles.
-      if (node.children.some(needsPerson)) return input;
       return { word: resolve(msg({ context: "workflow run status" })`Waiting`), tone: "quiet" };
     }
     case "completed":
@@ -492,7 +510,7 @@ export function workflowRunState(
 const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.trim();
 
 /** What a run is at right now, as the line under its title. */
-export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): string {
+export function workflowRunNow(node: WorkflowRunNode, resolve: M = mSource): string {
   const { run } = node;
   const detail = run.detail?.trim() ?? "";
   const asked = node.questions[0];
@@ -511,11 +529,11 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
     case "paused":
       return detail === "" ? resolve(msg("A step failed")) : firstLine(detail);
     case "running":
-      return resolve(msg("Running its own steps"));
     case "waiting":
       if (holding !== undefined) {
         return `${holding.run.title}: ${workflowRunNow(holding, resolve)}`;
       }
+      if (run.status === "running") return resolve(msg("Running its own steps"));
       if (detail.startsWith("agent ")) {
         return resolve(msg`${{ step: detail.slice(6) }} is working`);
       }
@@ -529,7 +547,15 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
         const open = below.filter((child) => child.run.endedAt === null);
         return open.length === 1
           ? resolve(msg`Runs ${{ run: open[0]!.run.title }}`)
-          : resolve(msg`${{ count: open.length }} runs under way`);
+          : resolve(
+              msg`${plural(
+                { count: open.length },
+                {
+                  one: part`${{ count: open.length }} run under way`,
+                  other: part`${{ count: open.length }} runs under way`,
+                },
+              )}`,
+            );
       }
       return detail === ""
         ? resolve(msg({ context: "what a workflow run is doing now" })`Waiting`)
@@ -928,13 +954,19 @@ export function workflowSaidStart(said: string, limit: number): string | null {
   }
   // One paragraph that runs on is cut at a word, which can still split markup but not a word.
   // Text with no space before the limit, such as Chinese, is cut at the limit, never inside a
-  // surrogate pair.
+  // character such as a flag or joined emoji.
   if (kept.length > limit * 2) {
     const space = kept.lastIndexOf(" ", limit);
-    const before = kept.charCodeAt(limit - 1);
-    const highSurrogateLast = before >= 0xd800 && before <= 0xdbff;
-    const end = space > 0 ? space : highSurrogateLast ? limit - 1 : limit;
-    kept = `${kept.slice(0, end)}…`;
+    if (space > 0) {
+      kept = `${kept.slice(0, space)}…`;
+    } else {
+      const characters = Array.from(kept.slice(0, Math.max(0, Math.ceil(limit)) + 2));
+      let end = 0;
+      for (let units = 0; units + characters[end]!.length <= limit; end++) {
+        units += characters[end]!.length;
+      }
+      kept = `${characters.slice(0, graphemeCutIndex(characters, end)).join("")}…`;
+    }
   }
   return kept === normalized ? null : kept;
 }
@@ -994,7 +1026,7 @@ const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();
  */
 export function workflowStepTime(
   ms: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale: string | undefined,
 ): string {
   if (ms < 9_950 && ms % 1000 !== 0) {
@@ -1123,9 +1155,10 @@ export function workflowOneLine(text: string): string {
     .replace(
       /(?<![/\\*])(?!\*\.[\p{L}\p{N}_{*])(\*{1,3})(?![*/])(\S(?:.*?\S)??)(?<![/\\*])\1(?!\*)/gu,
       "$2",
-    )
-    .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
+    );
   // CJK sentences end in full-width marks with no space after them, before any closing quote.
-  const end = /[.!?](?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
-  return end === null ? plain : plain.slice(0, end.index + end[0].length);
+  // Code is still a placeholder here, so its punctuation never ends the sentence.
+  const end = /(?<!(?:^|\s)["'“‘])[.!?]["'”’]?(?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
+  const sentence = end === null ? plain : plain.slice(0, end.index + end[0].length);
+  return sentence.replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
 }

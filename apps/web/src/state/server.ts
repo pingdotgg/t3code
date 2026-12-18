@@ -23,18 +23,18 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { isConnectedWithConfig } from "../components/settings/scopedSettings";
 import { environmentCatalog } from "../connection/catalog";
-import {
-  connectionAtomRuntime,
-  WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
-} from "../connection/runtime";
+import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
+import {
+  reuseProviderUpdateCandidates,
+  type ProviderUpdateCandidate,
+} from "../components/ProviderUpdateLaunchNotification.logic";
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
-  ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
   omitRefreshedProviders: true,
 });
 export const environmentUpdateStatesAtom = environmentAtomList(
@@ -126,6 +126,7 @@ export const primaryServerProvidersAtom = Atom.make(
 /** Without a primary, global shortcuts follow unscoped Settings. */
 export function createShortcutKeybindingsAtom(input: {
   readonly primaryEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
+  readonly localEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
   readonly primaryConfigAtom: Atom.Atom<ServerConfig | null>;
   readonly environmentsAtom: Atom.Atom<
     ReadonlyMap<EnvironmentId, Pick<EnvironmentPresentation, "connection" | "serverConfig">>
@@ -137,8 +138,14 @@ export function createShortcutKeybindingsAtom(input: {
       // A primary stays authoritative while its config loads.
       return get(input.primaryConfigAtom)?.keybindings ?? null;
     }
-    const environments = [...get(input.environmentsAtom).values()];
-    return environments.find(isConnectedWithConfig)?.serverConfig?.keybindings ?? null;
+    const environments = get(input.environmentsAtom);
+    const localEnvironmentId = get(input.localEnvironmentIdAtom);
+    const local = localEnvironmentId === null ? undefined : environments.get(localEnvironmentId);
+    const source =
+      local !== undefined && isConnectedWithConfig(local)
+        ? local
+        : [...environments.values()].find(isConnectedWithConfig);
+    return source?.serverConfig?.keybindings ?? null;
   });
   return Atom.make((get): ServerConfig["keybindings"] =>
     mergeWithDefaultKeybindings(get(customAtom) ?? []),
@@ -170,6 +177,7 @@ const environmentConnectionsAtom = Atom.make((get) => {
 
 export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
   primaryEnvironmentIdAtom,
+  localEnvironmentIdAtom,
   primaryConfigAtom: primaryServerConfigAtom,
   environmentsAtom: environmentConnectionsAtom,
 }).pipe(Atom.withLabel("web-primary-server-keybindings"));
@@ -201,14 +209,69 @@ export const themeServerSettingsAtom = Atom.make(
   (get): ServerSettings => get(themeServerConfigAtom)?.settings ?? DEFAULT_SERVER_SETTINGS,
 ).pipe(Atom.withLabel("web-theme-server-settings"));
 
+function sameProviderMaps(
+  left: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
+  right: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [environmentId, providers] of left) {
+    if (right.get(environmentId) !== providers) return false;
+  }
+  return true;
+}
+
+export const environmentProvidersIgnoringCheckedAtAtom = Atom.family(
+  (environmentId: EnvironmentId) =>
+    Atom.make((get): ReadonlyArray<ServerProvider> | null => {
+      const providers = get(serverEnvironment.providersValueAtom(environmentId));
+      if (providers === null) return null;
+      return reuseProvidersIgnoringCheckedAt(
+        Option.getOrNull(get.self<ReadonlyArray<ServerProvider> | null>()),
+        providers,
+      );
+    }).pipe(Atom.withLabel(`web-environment-providers-ignoring-checked-at:${environmentId}`)),
+);
+
 export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): ReadonlyArray<ServerProvider> =>
-    reuseProvidersIgnoringCheckedAt(
-      Option.getOrNull(get.self<ReadonlyArray<ServerProvider>>()),
-      get(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
-    ),
+  Atom.make(
+    (get): ReadonlyArray<ServerProvider> =>
+      get(environmentProvidersIgnoringCheckedAtAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
   ).pipe(Atom.withLabel(`web-providers-ignoring-checked-at:${environmentId}`)),
 );
+
+const environmentProviderUpdateCandidatesAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): ReadonlyArray<ProviderUpdateCandidate> =>
+    reuseProviderUpdateCandidates(
+      Option.getOrNull(get.self<ReadonlyArray<ProviderUpdateCandidate>>()),
+      get(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
+    ),
+  ).pipe(Atom.withLabel(`web-provider-update-candidates:${environmentId}`)),
+);
+
+export const providerUpdateCandidatesByEnvironmentAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, ReadonlyArray<ProviderUpdateCandidate>>();
+  for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
+    next.set(environmentId, get(environmentProviderUpdateCandidatesAtom(environmentId)));
+  }
+  const previous = Option.getOrNull(
+    get.self<ReadonlyMap<EnvironmentId, ReadonlyArray<ProviderUpdateCandidate>>>(),
+  );
+  return previous !== null && sameProviderMaps(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-provider-update-candidates-by-environment"));
+
+export const providersByEnvironmentIgnoringCheckedAtAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, ReadonlyArray<ServerProvider>>();
+  for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
+    const providers = get(environmentProvidersIgnoringCheckedAtAtom(environmentId));
+    if (providers !== null) {
+      next.set(environmentId, providers);
+    }
+  }
+  const previous = Option.getOrNull(
+    get.self<ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>>(),
+  );
+  return previous !== null && sameProviderMaps(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-providers-by-environment-ignoring-checked-at"));
 
 export function latestProviderCheckedAt(
   providers: ReadonlyArray<Pick<ServerProvider, "checkedAt">>,
