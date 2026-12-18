@@ -695,12 +695,20 @@ const autolinkParser = unified()
 const blocksNativeAutolink = (text: string | undefined) =>
   text !== undefined && /[^\0-\x7f\s]/u.test(text);
 
+// md4c also ends a bare URL's host at two punctuation marks in a row, so `https://demo--app.example.xyz`
+// (a preview-branch host) stays plain text.
+const NATIVE_UNLINKABLE_HOST = /^https?:\/\/[^/?#\s]*?[-_.][-_]/i;
+
 function mayNeedNativeAutolinks(markdown: string): boolean {
-  if (!/[^\0-\x7f]/u.test(markdown)) return false;
+  if (!markdown.includes("://")) return false;
   // A bare URL matches its source and contains no whitespace. Let the parser decide
   // where it ends if any non-ASCII text follows the scheme before the next space.
   for (const match of markdown.matchAll(/https?:\/\/\S*/gi)) {
-    if (blocksNativeAutolink(markdown[match.index - 1]) || blocksNativeAutolink(match[0])) {
+    if (
+      blocksNativeAutolink(markdown[match.index - 1]) ||
+      blocksNativeAutolink(match[0]) ||
+      NATIVE_UNLINKABLE_HOST.test(match[0])
+    ) {
       return true;
     }
   }
@@ -708,8 +716,8 @@ function mayNeedNativeAutolinks(markdown: string): boolean {
 }
 
 /**
- * Wraps bare URLs that touch CJK text or full-width punctuation as `<url>` so md4c links them,
- * ending each where web does.
+ * Wraps bare URLs that md4c would not link (next to CJK text or full-width punctuation, or with a
+ * host it rejects) as `<url>`, ending each where web does.
  */
 export function markdownWithNativeAutolinks(markdown: string): string {
   if (!mayNeedNativeAutolinks(markdown)) return markdown;
@@ -727,7 +735,9 @@ export function markdownWithNativeAutolinks(markdown: string): string {
         start !== undefined &&
         end !== undefined &&
         isBareLink(node, source) &&
-        (blocksNativeAutolink(source[start - 1]) || blocksNativeAutolink(source[end]))
+        (blocksNativeAutolink(source[start - 1]) ||
+          blocksNativeAutolink(source[end]) ||
+          NATIVE_UNLINKABLE_HOST.test(node.url))
       ) {
         edits.push({ start, end, content: `<${node.url}>` });
       }

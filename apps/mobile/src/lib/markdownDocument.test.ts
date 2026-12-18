@@ -27,6 +27,12 @@ describe("bare URLs next to CJK text", () => {
   );
 });
 
+it("wraps bare URLs whose host md4c rejects, like a preview-branch `--` host", () => {
+  expect(render("The demo at https://demo--app.labs.example.xyz still runs.")).toBe(
+    "The demo at <https://demo--app.labs.example.xyz> still runs.",
+  );
+});
+
 describe("ruby annotations", () => {
   it("keep readings apart from their base text when the markup has no rp", () => {
     expect(render("お<ruby>茶<rt>ちゃ</rt></ruby>を<ruby>飲<rt>の</rt></ruby>みます")).toBe(
