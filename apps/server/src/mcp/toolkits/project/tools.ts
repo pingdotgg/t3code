@@ -242,6 +242,7 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
     ThreadImportService.ThreadImportService,
     ProviderRegistry.ProviderRegistry,
     HandoffImport.HandoffImport,
+    ManagedProjectFolders.ManagedProjectFolders,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,
   ],

@@ -2516,6 +2516,9 @@ function rtfUnicodeDestination(
 
 const RTF_NESTED_CELL_END = Symbol("rtf-nested-cell-end");
 const RTF_NON_WHITESPACE = /[\S\uFEFF]/u;
+// A raised or lowered run that holds only a number, e.g. LibreOffice's `{\cs22\super\r\n2+}`.
+const RTF_SCRIPT_NUMBER =
+  /^(?:[\r\n]|\\[a-z]+-?\d* ?)*(?:[+-]?\d+[+-]?|[+-])[\r\n]*(?=\}|\\(?:nosupersub|plain|up0|dn0)(?![a-z\d]))/;
 
 function* rtf(source: string): Generator<TextPart, void> {
   // \nestcell ends a nested cell without a delimiter; space it only from adjacent text.
@@ -2559,6 +2562,7 @@ function* rtfParts(
     fontTable: false,
     fontFile: false,
     decoder: ansiDecoder,
+    script: false as OdfScript,
   };
   const stack: Array<typeof state> = [];
   const openGroup = () => {
@@ -2582,8 +2586,10 @@ function* rtfParts(
     yield decoder().decode(chunk);
   }
   // Only \cell emits a column separator inside a table.
-  const textCharacter = (code: number) =>
-    state.inTable && code === 9 ? " " : String.fromCharCode(code);
+  const textCharacter = (code: number) => {
+    const char = state.inTable && code === 9 ? " " : String.fromCharCode(code);
+    return state.script ? scriptNumber(char, state.script) : char;
+  };
   function* emitByte(byte: number): Generator<string, void> {
     // No supported multibyte code page uses bytes below 0x30 as trail bytes.
     if ((!encodedLength && byte < 128) || (encodedLength && byte < 0x30)) {
@@ -2732,12 +2738,22 @@ function* rtfParts(
         // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
         if (control === "intbl") state.inTable = true;
         else if (control === "pard") state.inTable = false;
+        // Like Word and ODF runs, a raised or lowered run keeps its position only when it is a number.
+        if (["super", "sub", "up", "dn"].includes(control))
+          state.script =
+            value !== 0 && RTF_SCRIPT_NUMBER.test(source.slice(i + 1, i + 80))
+              ? control === "sub" || control === "dn"
+                ? "subscript"
+                : "superscript"
+              : false;
+        else if (control === "nosupersub") state.script = false;
         if (control === "deleted") state.deleted = value !== 0;
         else if (control === "v") state.hiddenText = value !== 0;
         else if (control === "plain") {
           state.deleted = false;
           state.hiddenText = false;
           state.font = defaultFont;
+          state.script = false;
         }
         if (control === "mac") state.decoder = new TextDecoder("macintosh");
         else if (control === "ansicpg") {

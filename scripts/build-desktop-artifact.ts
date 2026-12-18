@@ -3585,6 +3585,10 @@ export const validateWindowsPackagedPayload = Effect.fn(
   }
 
   const missingFiles: string[] = [];
+  const mediaAddonEntry = `apps/server/dist/${WINDOWS_MEDIA_PATH_ADDON}`;
+  if (!unpackedFiles.includes(mediaAddonEntry)) {
+    missingFiles.push(`${WINDOWS_SERVER_ASAR_RESOURCE}.unpacked/${mediaAddonEntry}`);
+  }
   for (const unpackedFile of unpackedFiles) {
     const unpackedPath = path.join(
       resourcesDir,
