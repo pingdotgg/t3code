@@ -8,6 +8,7 @@ import {
   CheckpointRef,
   CheckpointScopeId,
   CommandId,
+  ContextTransferId,
   EventId,
   MessageId,
   NodeId,
@@ -23,6 +24,7 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ContextTransfer,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
@@ -178,6 +180,137 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
     assert.isFalse(replayed.committed);
     const missing = yield* projections.getThread(targetId).pipe(Effect.flip);
     assert.instanceOf(missing, ProjectionStore.ProjectionStoreThreadNotFoundError);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("rejects a planned merge-back whose source was deleted before it committed", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const parentId = ThreadId.make("merge-back-parent");
+    const sourceId = ThreadId.make("merge-back-source");
+    const providerInstanceId = ProviderInstanceId.make("codex");
+    const parent = makeThread(parentId, now, { providerInstanceId });
+    const source = makeThread(sourceId, now, {
+      providerInstanceId,
+      lineage: {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "fork",
+      },
+      forkedFrom: { type: "run", threadId: parentId, runId: RunId.make("parent-run") },
+    });
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("mb-parent-created"),
+          type: "thread.created",
+          threadId: parentId,
+          occurredAt: now,
+          payload: parent,
+        },
+        {
+          id: EventId.make("mb-source-created"),
+          type: "thread.created",
+          threadId: sourceId,
+          occurredAt: now,
+          payload: source,
+        },
+      ],
+    });
+    const makeTransfer = (id: string): OrchestrationV2ContextTransfer => ({
+      id: ContextTransferId.make(id),
+      type: "merge_back",
+      sourceThreadId: sourceId,
+      targetThreadId: parentId,
+      sourcePoint: { threadId: sourceId, runId: RunId.make("source-run") },
+      basePoint: { threadId: parentId, runId: RunId.make("parent-run") },
+      sourceProviderInstanceId: providerInstanceId,
+      targetProviderInstanceId: providerInstanceId,
+      targetRunId: null,
+      status: "pending",
+      resolution: null,
+      createdBy: "user",
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+      consumedAt: null,
+    });
+    const firstTransfer = makeTransfer("mb-transfer-1");
+    const firstCommit = yield* sink.commitCommand({
+      commandId: CommandId.make("mb-first"),
+      commandType: "thread.merge_back",
+      threadId: parentId,
+      acceptedAt: now,
+      effects: [],
+      events: [
+        {
+          id: EventId.make("mb-first-created"),
+          type: "context-transfer.created",
+          threadId: parentId,
+          providerInstanceId,
+          occurredAt: now,
+          payload: firstTransfer,
+        },
+      ],
+    });
+    assert.isTrue(firstCommit.committed);
+    assert.equal(firstCommit.receipt.status, "accepted");
+
+    const plannedMergeBack = {
+      commandId: CommandId.make("mb-after-delete"),
+      commandType: "thread.merge_back",
+      threadId: parentId,
+      acceptedAt: now,
+      effects: [],
+      events: [
+        {
+          id: EventId.make("mb-first-superseded"),
+          type: "context-transfer.updated" as const,
+          threadId: parentId,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...firstTransfer,
+            status: "superseded" as const,
+            error: "Superseded by merge-back transfer mb-transfer-2.",
+          },
+        },
+        {
+          id: EventId.make("mb-second-created"),
+          type: "context-transfer.created" as const,
+          threadId: parentId,
+          providerInstanceId,
+          occurredAt: now,
+          payload: makeTransfer("mb-transfer-2"),
+        },
+      ],
+    };
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("mb-source-deleted"),
+          type: "thread.deleted",
+          threadId: sourceId,
+          occurredAt: now,
+          payload: { ...source, deletedAt: now },
+        },
+      ],
+    });
+    const rejected = yield* sink.commitCommand(plannedMergeBack);
+    assert.equal(rejected.receipt.status, "rejected");
+    assert.equal(rejected.receipt.error, "Cannot merge back from a missing or deleted thread.");
+    assert.isFalse(rejected.committed);
+    const replayed = yield* sink.commitCommand(plannedMergeBack);
+    assert.deepEqual(replayed.receipt, rejected.receipt);
+    assert.isFalse(replayed.committed);
+    const { contextTransfers } = yield* projections.getThreadRecords(parentId, [
+      "contextTransfers",
+    ]);
+    assert.equal(contextTransfers.length, 1);
+    assert.equal(contextTransfers[0]?.id, firstTransfer.id);
+    assert.equal(contextTransfers[0]?.status, "pending");
   }).pipe(Effect.provide(layer)),
 );
 
