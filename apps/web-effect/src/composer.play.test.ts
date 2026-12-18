@@ -2994,6 +2994,24 @@ it.effect("picking /usage-limits in the slash menu opens the usage limits", () =
   }).pipe(Effect.provide(usageLimitsLayers(true, sent)));
 });
 
+it.effect("a modified Tab leaves the slash menu's highlighted command unpicked (#58654)", () => {
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/usage"));
+    yield* play.expect(HtmlLocator.role("option", { name: /\/usage-limits/ })).toExist();
+    const prompt = HtmlLocator.label("Message");
+    for (const modifiers of [{ ctrl: true }, { meta: true }, { alt: true }]) {
+      yield* play.keydown(prompt, "Tab", modifiers);
+      yield* play.expectIgnored();
+    }
+    yield* play.expect(Locator.text("62% left")).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("option", { name: /\/usage-limits/ })).toExist();
+    yield* play.keydown(prompt, "Tab");
+    yield* play.expect(Locator.text("62% left")).toExist();
+  }).pipe(Effect.provide(usageLimitsLayers(true, sent)));
+});
+
 it.effect("/usage-limits goes to a provider that reports no limits", () => {
   const sent: Array<SendPromptInput> = [];
   return Effect.gen(function* () {

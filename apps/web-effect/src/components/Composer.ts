@@ -11319,7 +11319,9 @@ export const ComposerNoDeps = ComposerDef.make({
           return ComposerMessage.MovedMenuHighlight({ delta: p.key === "ArrowDown" ? 1 : -1 });
         }
         // apps/web: an Enter that sends only by its modifier sends instead of picking.
-        if ((p.key === "Enter" || p.key === "Tab") && !p.shift && menu.highlighted) {
+        // A modified Tab is a shortcut, not a pick.
+        const tab = p.key === "Tab" && !modKey && !p.alt;
+        if ((p.key === "Enter" || tab) && !p.shift && menu.highlighted) {
           const send = p.key === "Enter" ? sendKeyMessage(p) : undefined;
           const foreground =
             send?._tag === "PressedSendKey" && !send.alternate && send.variant === undefined;
