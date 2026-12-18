@@ -86,13 +86,25 @@ export const FloatingBotNativeGlassKind = Schema.Literals([
 ]);
 export type FloatingBotNativeGlassKind = typeof FloatingBotNativeGlassKind.Type;
 
-export interface FloatingBotGlassFrame {
+export interface FloatingBotGlassRect {
   readonly x: number;
   readonly y: number;
   readonly width: number;
   readonly height: number;
   readonly cornerRadius: number;
   readonly opacity: number;
+}
+
+export interface FloatingBotInteractiveRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface FloatingBotGlassFrame {
+  readonly rects: ReadonlyArray<FloatingBotGlassRect>;
+  readonly interactiveRect: FloatingBotInteractiveRect | null;
   readonly isDark: boolean;
 }
 
@@ -1180,6 +1192,7 @@ export interface DesktopBridge {
   allowFloatingBot?: (name: string) => Promise<void>;
   showFloatingBot?: () => Promise<FloatingBotNativeGlassKind>;
   hideFloatingBot?: () => Promise<void>;
+  resizeFloatingBot?: (height: number) => Promise<void>;
   setFloatingBotFrame?: (frame: FloatingBotGlassFrame) => void;
   setFloatingBotIgnoreMouseEvents?: (ignore: boolean) => void;
   setFloatingBotDrag?: (active: boolean) => void;

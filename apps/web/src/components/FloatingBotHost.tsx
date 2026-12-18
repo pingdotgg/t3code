@@ -1,35 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  BOT_ACTIVITY_TURN_ITEM_TAIL,
-  findLatestActiveBotAssistantItemId,
-  resolveBotAgentText,
-  type BotTarget,
-} from "@t3tools/client-runtime/state/bot";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { BotTarget } from "@t3tools/client-runtime/state/bot";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
-import type {
-  EditorId,
-  EnvironmentId,
-  FloatingBotGlassFrame,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { FloatingBotGlassFrame, ScopedThreadRef } from "@t3tools/contracts";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
+import { AlertCircleIcon, XIcon } from "lucide-react";
 import {
-  ChevronDownIcon,
-  ChevronUpIcon,
-  FolderCogIcon,
-  Maximize2Icon,
-  PinIcon,
-  SettingsIcon,
-  XIcon,
-} from "lucide-react";
-import {
-  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
-  type RefObject,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -37,94 +17,58 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import { botEmotionDotClass } from "./chat/BotEmotionDot";
 import { createBotThread, openBotPane, useBotPaneStore } from "../botPane";
-import { ComposerHandleContext } from "../composerHandleContext";
 import { isElectron } from "../env";
 import {
   closeFloatingBot,
   destroyFloatingBotSurface,
   ensureFloatingBotSurface,
+  markFloatingBotClosed,
   setFloatingBotExpanded,
   toggleFloatingBot,
   toggleFloatingBotPinned,
   useFloatingBotStore,
   type FloatingBotSurface,
 } from "../floatingBotStore";
-import { updateClientSettings } from "../hooks/useSettings";
 import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { observeResize } from "../lib/observeResize";
+import { resolveShortcutCommand } from "../keybindings";
 import {
   botToggleAcceleratorFromKeybindings,
-  clampFloatingBotPillHeight,
-  computeFloatingBotVisuals,
-  FLOATING_BOT_CARD_BOTTOM_INSET,
-  FLOATING_BOT_CARD_INSET_X,
-  FLOATING_BOT_CARD_WIDTH,
-  FLOATING_BOT_DEFAULT_PILL_HEIGHT,
-  FLOATING_BOT_PANEL_HEIGHT,
-  FLOATING_BOT_SHEET_HEIGHT,
+  buildFloatingBotGlassFrame,
+  computeFloatingBotOpenVisuals,
+  FLOATING_BOT_COMPACT_PANEL_HEIGHT,
+  FLOATING_BOT_EXPANDED_PANEL_HEIGHT,
+  FLOATING_BOT_PANEL_WIDTH,
   stepSpring,
+  type FloatingBotMeasuredElement,
   type SpringState,
 } from "../lib/floatingBotSpring";
+import { observeResize } from "../lib/observeResize";
 import { isElementOfAnyWindow, OwnerWindowContext } from "../lib/ownerWindow";
-import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { cn } from "../lib/utils";
-import { requestWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
-import { useRemoteOpenState } from "../remoteOpen";
+import { startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import type { AppRouter } from "../router";
-import { botEnvironmentIdsAtom, botTargetAtom, botWorkspaceRootAtom } from "../state/bot";
-import {
-  useAssistantMessageText,
-  useQuietThreadShell,
-  useTimelineVisibleTurnItems,
-} from "../state/entities";
-import {
-  useEnvironmentIdentities,
-  useEnvironmentMachines,
-  usePrimaryEnvironmentId,
-} from "../state/environments";
-import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { botTargetAtom } from "../state/bot";
+import { useQuietThreadShell } from "../state/entities";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import { useThreadPopout } from "../threadPopoutStore";
-import { buildThreadRouteParams } from "../threadRoutes";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
-import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
-import { OpenInPicker } from "./chat/OpenInPicker";
-import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
-import { BackgroundThreadContext } from "./chat/backgroundThread";
-import { useThreadFindOpen } from "./chat/threadFindStore";
+import { FloatingBotComposer } from "./floatingBot/FloatingBotComposer";
+import { FloatingBotFeed } from "./floatingBot/FloatingBotFeed";
+import { FloatingBotHeaderPill } from "./floatingBot/FloatingBotHeaderPill";
+import { FloatingBotPendingRequests } from "./floatingBot/FloatingBotPendingRequests";
+import type { FloatingBotOptimisticMessage } from "./floatingBot/floatingBotTimeline";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
-import {
-  Menu,
-  MenuItem,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuRadioItemIndicator,
-  MenuSeparator,
-  MenuTrigger,
-} from "./ui/menu";
 import { PortalContainerContext } from "./ui/portal-container";
-import { SharedTooltipProvider, SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
 
-const EMPTY_EDITORS: ReadonlyArray<EditorId> = [];
 const DRAG_THRESHOLD_PX = 3;
-const CLICK_THROUGH_APPROACH_PAD_PX = 24;
-
-// Static positioning stays out of render allocations so React never resets imperative spring styles.
-const CARD_BASE_STYLE: CSSProperties = {
-  left: `${FLOATING_BOT_CARD_INSET_X}px`,
-  bottom: `${FLOATING_BOT_CARD_BOTTOM_INSET}px`,
-  width: `${FLOATING_BOT_CARD_WIDTH}px`,
-  transformOrigin: "center bottom",
-};
-
-const loadThreadPopoutChat = () => import("./threadPopoutChat");
+const CLICK_THROUGH_APPROACH_PAD_PX = 16;
 
 const FLOATING_OPEN_POPUP_SELECTOR = [
   '[role="dialog"][aria-modal="true"]',
@@ -141,6 +85,17 @@ const FLOATING_OPEN_POPUP_SELECTOR = [
 
 const INTERACTIVE_HEADER_SELECTOR = "button, a, input, [role='menuitem'], [role='button']";
 let floatingBotHeaderPressed = false;
+let floatingBotFilePickerActive = false;
+
+function isNonEmptyEditableElement(el: Element | null): boolean {
+  if (el === null) return false;
+  if (el.tagName === "TEXTAREA" || el.tagName === "INPUT") {
+    return (el as HTMLTextAreaElement | HTMLInputElement).value.length > 0;
+  }
+  return el instanceof HTMLElement
+    ? el.isContentEditable
+    : el.getAttribute("contenteditable") === "true";
+}
 
 function hasOpenPopup(doc: Document): boolean {
   return Array.from(doc.querySelectorAll(FLOATING_OPEN_POPUP_SELECTOR)).some(
@@ -159,21 +114,29 @@ function createFloatingBotRouter(router: AppRouter): AppRouter {
   return Object.create(router, { navigate: { value: navigate } });
 }
 
-function resolveStatusDotClass(status: string | null): string {
-  switch (status) {
-    case "working":
-    case "preparing":
-      return "bg-info";
-    case "approval":
-      return "bg-warning";
-    case "input":
-      return "bg-primary";
-    case "failed":
-    case "limited":
-      return "bg-error";
-    default:
-      return "bg-success";
+function isGlassRole(value: string | null): value is FloatingBotMeasuredElement["role"] {
+  return value === "header" || value === "bubble" || value === "pending" || value === "composer";
+}
+
+function isClientPointInsideFrame(
+  clientX: number,
+  clientY: number,
+  frame: FloatingBotGlassFrame,
+  padding: number,
+): boolean {
+  const inside = (rect: { x: number; y: number; width: number; height: number }) =>
+    rect.width > 0 &&
+    rect.height > 0 &&
+    clientX >= rect.x - padding &&
+    clientX <= rect.x + rect.width + padding &&
+    clientY >= rect.y - padding &&
+    clientY <= rect.y + rect.height + padding;
+
+  if (frame.interactiveRect !== null && inside(frame.interactiveRect)) return true;
+  for (const rect of frame.rects) {
+    if (rect.opacity > 0.01 && inside(rect)) return true;
   }
+  return false;
 }
 
 export function FloatingBotHost() {
@@ -181,6 +144,7 @@ export function FloatingBotHost() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const surface = useFloatingBotStore((state) => state.surface);
   const open = useFloatingBotStore((state) => state.open);
+  const mounted = useFloatingBotStore((state) => state.mounted);
   const hasTarget = target !== null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers Electron global shortcut listener and cleans up pre-warmed NSPanel on unmount
@@ -190,7 +154,7 @@ export function FloatingBotHost() {
       void toggleFloatingBot();
     });
     const stopBlur = window.desktopBridge?.onFloatingBotBlur?.(() => {
-      if (floatingBotHeaderPressed) return;
+      if (floatingBotHeaderPressed || floatingBotFilePickerActive) return;
       const state = useFloatingBotStore.getState();
       if (!state.open || state.pinned) return;
       const doc = state.surface?.window.document;
@@ -200,33 +164,46 @@ export function FloatingBotHost() {
     return () => {
       stopToggle?.();
       stopBlur?.();
+      floatingBotHeaderPressed = false;
+      floatingBotFilePickerActive = false;
       destroyFloatingBotSurface();
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pre-warms the hidden NSPanel once a bot machine is available so Alt+` opens with zero cold-start delay
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pre-warms the hidden NSPanel once a bot machine is available so Alt+` opens immediately
   useEffect(() => {
     if (!isElectron || !hasTarget) return;
     void ensureFloatingBotSurface();
   }, [hasTarget]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps Electron's global Alt+` shortcut aligned with the user's resolved bot.toggle keybinding
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps Electron's global Alt+` shortcut aligned with the user's resolved bot.toggle keybinding and unregisters when no bot machine exists
   useEffect(() => {
     if (!isElectron || typeof window.desktopBridge?.setFloatingBotShortcut !== "function") return;
-    const accelerator = botToggleAcceleratorFromKeybindings(keybindings);
+    const accelerator = hasTarget ? botToggleAcceleratorFromKeybindings(keybindings) : null;
     void window.desktopBridge.setFloatingBotShortcut(accelerator);
-  }, [keybindings]);
+  }, [hasTarget, keybindings]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the floating bot when its last configured bot machine disconnects
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes and hides the native panel when its last configured bot machine disconnects
   useEffect(() => {
-    if (!hasTarget) closeFloatingBot();
+    if (hasTarget) return;
+    closeFloatingBot();
+    markFloatingBotClosed();
+    if (isElectron) {
+      window.desktopBridge?.setFloatingBotFrame?.({
+        rects: [],
+        interactiveRect: null,
+        isDark: document.documentElement.classList.contains("dark"),
+      });
+      window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
+      void window.desktopBridge?.hideFloatingBot?.();
+    }
   }, [hasTarget]);
 
   if (target === null) return null;
   if (isElectron) {
     return surface === null ? null : <FloatingBotPortalWindow surface={surface} target={target} />;
   }
-  return open ? <FloatingBotInPageOverlay target={target} /> : null;
+  return open || mounted ? <FloatingBotInPageOverlay target={target} /> : null;
 }
 
 function FloatingBotPortalWindow({
@@ -237,7 +214,10 @@ function FloatingBotPortalWindow({
   readonly target: BotTarget;
 }) {
   const router = useRouter();
+  const open = useFloatingBotStore((state) => state.open);
+  const mounted = useFloatingBotStore((state) => state.mounted);
   const [floatingRouter] = useState(() => createFloatingBotRouter(router));
+  const shouldRenderShell = open || mounted;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- enables area focus management inside the floating bot's separate document
   useEffect(() => startWorkspaceFocusIn(surface.window.document), [surface.window]);
@@ -246,16 +226,20 @@ function FloatingBotPortalWindow({
     <RouterContextProvider router={floatingRouter}>
       <OwnerWindowContext value={surface.window}>
         <PortalContainerContext value={surface.popups}>
-          <ConfirmDialogHost />
-          <SharedTooltipProvider>
-            <FloatingBotShell
-              target={target}
-              ownerWindow={surface.window}
-              popupContainer={surface.popups}
-              ChatViewComponent={surface.ChatView}
-              desktopPanel
-            />
-          </SharedTooltipProvider>
+          <SideThreadPanelContext value={false}>
+            <ConfirmDialogHost />
+            <SharedTooltipProvider>
+              {shouldRenderShell ? (
+                <FloatingBotAirFloatShell
+                  target={target}
+                  ownerWindow={surface.window}
+                  popupContainer={surface.popups}
+                  desktopPanel
+                  onCloseSettled={markFloatingBotClosed}
+                />
+              ) : null}
+            </SharedTooltipProvider>
+          </SideThreadPanelContext>
         </PortalContainerContext>
       </OwnerWindowContext>
     </RouterContextProvider>,
@@ -266,41 +250,32 @@ function FloatingBotPortalWindow({
 function FloatingBotInPageOverlay({ target }: { readonly target: BotTarget }) {
   const router = useRouter();
   const [floatingRouter] = useState(() => createFloatingBotRouter(router));
-  const [ChatViewComponent, setChatViewComponent] = useState<
-    typeof import("./ChatView").default | null
-  >(null);
+  const expanded = useFloatingBotStore((state) => state.expanded);
+  const height = expanded ? FLOATING_BOT_EXPANDED_PANEL_HEIGHT : FLOATING_BOT_COMPACT_PANEL_HEIGHT;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads ChatView once for non-Electron browser fallback when the floating bot opens
-  useEffect(() => {
-    let active = true;
-    void loadThreadPopoutChat().then((mod) => {
-      if (active) setChatViewComponent(() => mod.ChatView);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  if (ChatViewComponent === null) return null;
   return createPortal(
     <RouterContextProvider router={floatingRouter}>
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center">
-        <div
-          className="relative"
-          style={{
-            width: `${FLOATING_BOT_CARD_WIDTH + FLOATING_BOT_CARD_INSET_X * 2}px`,
-            height: `${FLOATING_BOT_PANEL_HEIGHT}px`,
-          }}
-        >
-          <FloatingBotShell
-            target={target}
-            ownerWindow={window}
-            popupContainer={document.body}
-            ChatViewComponent={ChatViewComponent}
-            desktopPanel={false}
-          />
+      <SideThreadPanelContext value={false}>
+        <div className="pointer-events-none fixed inset-x-0 bottom-3 z-50 flex justify-center">
+          <div
+            className="relative"
+            style={{
+              width: `${FLOATING_BOT_PANEL_WIDTH}px`,
+              maxWidth: "calc(100vw - 1.5rem)",
+              height: `${height}px`,
+              maxHeight: "calc(100dvh - 1.5rem)",
+            }}
+          >
+            <FloatingBotAirFloatShell
+              target={target}
+              ownerWindow={window}
+              popupContainer={document.body}
+              desktopPanel={false}
+              onCloseSettled={markFloatingBotClosed}
+            />
+          </div>
         </div>
-      </div>
+      </SideThreadPanelContext>
     </RouterContextProvider>,
     document.body,
   );
@@ -313,18 +288,18 @@ interface HeaderPointerSession {
   dragging: boolean;
 }
 
-function FloatingBotShell({
+function FloatingBotAirFloatShell({
   target,
   ownerWindow,
   popupContainer,
-  ChatViewComponent,
   desktopPanel,
+  onCloseSettled,
 }: {
   readonly target: BotTarget;
   readonly ownerWindow: Window;
   readonly popupContainer: HTMLElement;
-  readonly ChatViewComponent: typeof import("./ChatView").default;
   readonly desktopPanel: boolean;
+  readonly onCloseSettled?: () => void;
 }) {
   const gt = useGT();
   const router = useRouter();
@@ -333,193 +308,182 @@ function FloatingBotShell({
   const pinned = useFloatingBotStore((state) => state.pinned);
   const nativeGlassKind = useFloatingBotStore((state) => state.nativeGlassKind);
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
+  const threadKey = scopedThreadKey(threadRef);
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   const shell = useQuietThreadShell(threadRef);
   const status = shell === null ? null : resolveThreadListStatus(shell);
-  const threadFindOpen = useThreadFindOpen(threadRef, open);
-  const canRenderChat = !poppedOut;
 
-  const cardRef = useRef<HTMLDivElement>(null);
-  const headerRef = useRef<HTMLDivElement>(null);
-  const pillContentRef = useRef<HTMLDivElement>(null);
-  const sheetContentRef = useRef<HTMLDivElement>(null);
-  const openInWrapRef = useRef<HTMLDivElement>(null);
-  const chevronRef = useRef<HTMLSpanElement>(null);
-  const chatWrapRef = useRef<HTMLDivElement>(null);
+  const stackRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const openSpringRef = useRef<SpringState>({ x: 0, v: 0, target: 0 });
-  const morphSpringRef = useRef<SpringState>({ x: 0, v: 0, target: 0 });
-  const pillHeightSpringRef = useRef<SpringState>({
-    x: FLOATING_BOT_DEFAULT_PILL_HEIGHT,
-    v: 0,
-    target: FLOATING_BOT_DEFAULT_PILL_HEIGHT,
-  });
   const rafIdRef = useRef<number | null>(null);
+  const geometryRafIdRef = useRef<number | null>(null);
   const lastFrameTimeRef = useRef<number | null>(null);
-  const lastNativeFrameRef = useRef<FloatingBotGlassFrame | null>(null);
+  const lastGlassFrameRef = useRef<FloatingBotGlassFrame | null>(null);
   const lastIgnoreMouseRef = useRef<boolean | null>(null);
+  const fadeTopActiveRef = useRef(false);
   const pointerSessionRef = useRef<HeaderPointerSession | null>(null);
   const draggingRef = useRef(false);
-  const prevStatusRef = useRef<string | null>(status);
+  const errorTimerRef = useRef<number | null>(null);
+
+  const [hudError, setHudError] = useState<string | null>(null);
+  const [optimisticByThread, setOptimisticByThread] = useState<
+    Readonly<Record<string, ReadonlyArray<FloatingBotOptimisticMessage>>>
+  >({});
+  const optimisticMessages = optimisticByThread[threadKey] ?? [];
+
+  const clearHudError = useStableCallback(() => {
+    if (errorTimerRef.current !== null) {
+      ownerWindow.clearTimeout(errorTimerRef.current);
+      errorTimerRef.current = null;
+    }
+    setHudError(null);
+  });
+
+  const showHudError = useStableCallback((message: string) => {
+    setHudError(message);
+    if (errorTimerRef.current !== null) ownerWindow.clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = ownerWindow.setTimeout(() => {
+      errorTimerRef.current = null;
+      setHudError(null);
+    }, 5000);
+  });
 
   const readIsDark = () => ownerWindow.document.documentElement.classList.contains("dark");
   const readReducedMotion = () =>
     ownerWindow.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 
-  const applyVisualsToDom = useStableCallback(
-    (openValue: number, morphValue: number, pillHeightValue: number) => {
-      const card = cardRef.current;
-      if (card === null) return;
-      const panelHeight = desktopPanel
-        ? ownerWindow.innerHeight || FLOATING_BOT_PANEL_HEIGHT
-        : FLOATING_BOT_PANEL_HEIGHT;
-      const sheetHeight = Math.min(
-        FLOATING_BOT_SHEET_HEIGHT,
-        Math.max(320, panelHeight - FLOATING_BOT_CARD_BOTTOM_INSET * 2),
-      );
-      const visuals = computeFloatingBotVisuals({
-        open: openValue,
-        morph: morphValue,
-        pillHeight: pillHeightValue,
-        sheetHeight,
-        panelHeight,
-        isDark: readIsDark(),
-        reducedMotion: readReducedMotion(),
+  const syncGlassFrameNow = useStableCallback((openValue: number) => {
+    const stack = stackRef.current;
+    if (stack === null) return;
+    const visuals = computeFloatingBotOpenVisuals(openValue, readReducedMotion());
+    stack.style.transform = `translate3d(0, ${visuals.translateY.toFixed(2)}px, 0) scale(${visuals.scale.toFixed(4)})`;
+    stack.style.opacity = visuals.opacity.toFixed(4);
+    stack.style.pointerEvents = desktopPanel && visuals.opacity > 0.05 ? "auto" : "none";
+
+    if (!desktopPanel) return;
+
+    if (visuals.opacity <= 0.005) {
+      const prev = lastGlassFrameRef.current;
+      const isDark = readIsDark();
+      if (prev === null || prev.rects.length > 0 || prev.interactiveRect !== null) {
+        const emptyFrame: FloatingBotGlassFrame = { rects: [], interactiveRect: null, isDark };
+        lastGlassFrameRef.current = emptyFrame;
+        window.desktopBridge?.setFloatingBotFrame?.(emptyFrame);
+      }
+      return;
+    }
+
+    const elements: FloatingBotMeasuredElement[] = [];
+    const nodes = stack.querySelectorAll<HTMLElement>("[data-floating-glass-rect]");
+    for (const node of nodes) {
+      const role = node.getAttribute("data-floating-glass-rect");
+      if (!isGlassRole(role)) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 0.5 || rect.height <= 0.5) continue;
+      const rawRadius = Number(node.getAttribute("data-floating-glass-radius") ?? "16");
+      const cornerRadius = Number.isFinite(rawRadius) ? rawRadius : 16;
+      elements.push({
+        role,
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+        cornerRadius,
       });
-      lastNativeFrameRef.current = visuals.nativeFrame;
+    }
 
-      card.style.height = `${sheetHeight}px`;
-      card.style.transform = `translate3d(0, ${visuals.translateY.toFixed(2)}px, 0) scale(${visuals.scale.toFixed(4)})`;
-      card.style.clipPath = `inset(${visuals.topClip.toFixed(2)}px 0px 0px 0px round ${visuals.cornerRadius.toFixed(2)}px)`;
-      card.style.opacity = visuals.opacity.toFixed(4);
-      card.style.pointerEvents = visuals.opacity > 0.05 ? "auto" : "none";
-      card.style.setProperty("--floating-bot-radius", `${visuals.cornerRadius.toFixed(2)}px`);
-      card.style.setProperty("--floating-bot-timeline-opacity", visuals.timelineOpacity.toFixed(4));
-      card.style.setProperty(
-        "--floating-bot-timeline-top-clip",
-        `${visuals.timelineTopClip.toFixed(2)}px`,
-      );
-      card.style.setProperty(
-        "--floating-bot-timeline-pointer-events",
-        visuals.timelineOpacity > 0.15 ? "auto" : "none",
-      );
+    const scroller = scrollRef.current;
+    const scrollBounds = scroller?.getBoundingClientRect();
+    const scrollClip =
+      scrollBounds !== undefined && scrollBounds.height > 0
+        ? {
+            top: scrollBounds.top,
+            bottom: scrollBounds.bottom,
+            fadeTopActive: fadeTopActiveRef.current,
+          }
+        : null;
 
-      const header = headerRef.current;
-      if (header !== null) {
-        header.style.transform = `translate3d(0, ${visuals.topClip.toFixed(2)}px, 0)`;
-      }
-      const pillContent = pillContentRef.current;
-      if (pillContent !== null) {
-        const pillVisible = visuals.pillHeaderOpacity > 0.12;
-        pillContent.style.opacity = visuals.pillHeaderOpacity.toFixed(4);
-        pillContent.style.pointerEvents = pillVisible ? "auto" : "none";
-        pillContent.inert = !pillVisible;
-        pillContent.setAttribute("aria-hidden", String(!pillVisible));
-      }
-      const sheetContent = sheetContentRef.current;
-      if (sheetContent !== null) {
-        const sheetVisible = visuals.sheetHeaderOpacity > 0.12;
-        sheetContent.style.opacity = visuals.sheetHeaderOpacity.toFixed(4);
-        sheetContent.style.pointerEvents = sheetVisible ? "auto" : "none";
-        sheetContent.inert = !sheetVisible;
-        sheetContent.setAttribute("aria-hidden", String(!sheetVisible));
-      }
-      const openInWrap = openInWrapRef.current;
-      if (openInWrap !== null) {
-        const openInShown = visuals.sheetHeaderOpacity >= 0.02;
-        const openInInteractive = visuals.sheetHeaderOpacity > 0.25;
-        openInWrap.style.display = openInShown ? "flex" : "none";
-        openInWrap.style.opacity = visuals.sheetHeaderOpacity.toFixed(4);
-        openInWrap.style.pointerEvents = openInInteractive ? "auto" : "none";
-        openInWrap.inert = !openInInteractive;
-        openInWrap.setAttribute("aria-hidden", String(!openInShown));
-      }
-      const chevron = chevronRef.current;
-      if (chevron !== null) {
-        chevron.style.transform = `rotate(${visuals.chevronRotationDeg.toFixed(1)}deg)`;
-      }
-      if (desktopPanel) {
-        window.desktopBridge?.setFloatingBotFrame?.(visuals.nativeFrame);
-      }
-    },
-  );
-
-  const syncCurrentVisuals = useStableCallback(() => {
-    applyVisualsToDom(
-      openSpringRef.current.x,
-      morphSpringRef.current.x,
-      pillHeightSpringRef.current.x,
-    );
+    const frame = buildFloatingBotGlassFrame({
+      elements,
+      scrollClip,
+      openOpacity: visuals.opacity,
+      isDark: readIsDark(),
+    });
+    lastGlassFrameRef.current = frame;
+    window.desktopBridge?.setFloatingBotFrame?.(frame);
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies Frame 0 hidden/clipped geometry before first paint so the unclipped timeline never flashes
+  const scheduleGeometrySync = useStableCallback(() => {
+    if (!desktopPanel || openSpringRef.current.x <= 0.005) return;
+    if (geometryRafIdRef.current !== null || rafIdRef.current !== null) return;
+    geometryRafIdRef.current = ownerWindow.requestAnimationFrame(() => {
+      geometryRafIdRef.current = null;
+      syncGlassFrameNow(openSpringRef.current.x);
+    });
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies Frame 0 hidden opacity before first paint so bubbles never flash before spring-in
   useLayoutEffect(() => {
-    syncCurrentVisuals();
-  }, [syncCurrentVisuals]);
+    syncGlassFrameNow(openSpringRef.current.x);
+  }, [syncGlassFrameNow]);
 
   const kickSpringLoop = useStableCallback(() => {
     if (rafIdRef.current !== null) return;
+    if (geometryRafIdRef.current !== null) {
+      ownerWindow.cancelAnimationFrame(geometryRafIdRef.current);
+      geometryRafIdRef.current = null;
+    }
     lastFrameTimeRef.current = null;
     if (desktopPanel && lastIgnoreMouseRef.current === true) {
       lastIgnoreMouseRef.current = false;
       window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
     }
+
     const step = (timestamp: number) => {
       const prev = lastFrameTimeRef.current;
       lastFrameTimeRef.current = timestamp;
       const dt = prev === null ? 1 / 120 : (timestamp - prev) / 1000;
-      const reduced = readReducedMotion();
-      const openSpring = openSpringRef.current;
-      const morphSpring = morphSpringRef.current;
-      const pillHeightSpring = pillHeightSpringRef.current;
+      const spring = openSpringRef.current;
 
-      let openDone = false;
-      let morphDone = false;
-      let pillDone = false;
-      if (reduced) {
-        openSpring.x = openSpring.target;
-        openSpring.v = 0;
-        morphSpring.x = morphSpring.target;
-        morphSpring.v = 0;
-        pillHeightSpring.x = pillHeightSpring.target;
-        pillHeightSpring.v = 0;
-        openDone = true;
-        morphDone = true;
-        pillDone = true;
+      let settled = false;
+      if (readReducedMotion()) {
+        spring.x = spring.target;
+        spring.v = 0;
+        settled = true;
       } else {
-        openDone = stepSpring(openSpring, dt, 1.0, 0.25);
-        morphDone = stepSpring(morphSpring, dt, 0.96, 0.27);
-        pillDone = stepSpring(pillHeightSpring, dt, 1.0, 0.18);
+        settled = stepSpring(spring, dt, 1.0, 0.22);
       }
 
-      applyVisualsToDom(openSpring.x, morphSpring.x, pillHeightSpring.x);
+      syncGlassFrameNow(spring.x);
 
-      if (openDone && morphDone && pillDone) {
+      if (settled) {
         rafIdRef.current = null;
-        if (
-          desktopPanel &&
-          openSpring.target === 0 &&
-          openSpring.x === 0 &&
-          !useFloatingBotStore.getState().open
-        ) {
+        if (spring.target === 0 && spring.x === 0 && !useFloatingBotStore.getState().open) {
           pointerSessionRef.current = null;
           floatingBotHeaderPressed = false;
-          if (draggingRef.current) {
-            draggingRef.current = false;
-            window.desktopBridge?.setFloatingBotDrag?.(false);
+          if (desktopPanel) {
+            if (draggingRef.current) {
+              draggingRef.current = false;
+              window.desktopBridge?.setFloatingBotDrag?.(false);
+            }
+            window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
+            lastIgnoreMouseRef.current = false;
+            void window.desktopBridge?.hideFloatingBot?.();
           }
-          window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
-          lastIgnoreMouseRef.current = false;
-          void window.desktopBridge?.hideFloatingBot?.();
+          onCloseSettled?.();
         }
         return;
       }
       rafIdRef.current = ownerWindow.requestAnimationFrame(step);
     };
+
     rafIdRef.current = ownerWindow.requestAnimationFrame(step);
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives interruptible 120fps RK4 spring physics on open/morph transitions without React re-renders
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives interruptible 120fps RK4 open/close spring and focuses the detached composer on open
   useEffect(() => {
     lastIgnoreMouseRef.current = null;
     if (!open) {
@@ -531,142 +495,104 @@ function FloatingBotShell({
       }
     }
     openSpringRef.current.target = open ? 1 : 0;
-    morphSpringRef.current.target = expanded ? 1 : 0;
     kickSpringLoop();
     if (open) {
       const focusTimer = ownerWindow.setTimeout(() => {
-        if (desktopPanel) {
-          requestWorkspaceFocus({ area: "composer" }, ownerWindow.document);
-        } else {
-          cardRef.current?.querySelector<HTMLElement>('[data-testid="composer-editor"]')?.focus();
-        }
-      }, 36);
+        textareaRef.current?.focus();
+      }, 32);
       return () => ownerWindow.clearTimeout(focusTimer);
     }
     return undefined;
-  }, [open, expanded, desktopPanel, ownerWindow, kickSpringLoop]);
+  }, [open, desktopPanel, ownerWindow, kickSpringLoop]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes the current frame once native glass finishes attaching asynchronously
+  const shellReady = shell !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer once a freshly bootstrapped bot thread mounts its textarea
   useEffect(() => {
-    if (nativeGlassKind !== "none" && openSpringRef.current.x > 0) {
-      applyVisualsToDom(
-        openSpringRef.current.x,
-        morphSpringRef.current.x,
-        pillHeightSpringRef.current.x,
-      );
-    }
-  }, [nativeGlassKind, applyVisualsToDom]);
+    if (!open || !shellReady) return;
+    textareaRef.current?.focus();
+  }, [open, shellReady]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active animation frame and drag timer cleanly if the floating portal unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets top-fade geometry state and inline HUD error when switching bot machines
+  useEffect(() => {
+    if (threadKey.length === 0) return;
+    fadeTopActiveRef.current = false;
+    clearHudError();
+    scheduleGeometrySync();
+  }, [threadKey, clearHudError, scheduleGeometrySync]);
+
+  const geometryTrigger = `${expanded ? "1" : "0"}:${nativeGlassKind}`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-measures multi-bubble glass rects when window height toggles or native glass attaches
+  useEffect(() => {
+    if (geometryTrigger.length > 0 && openSpringRef.current.x > 0) {
+      scheduleGeometrySync();
+    }
+  }, [geometryTrigger, scheduleGeometrySync]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active rAF loops, timers, drag tracking, and hides the native panel cleanly on abrupt unmount
   useEffect(() => {
     return () => {
       if (rafIdRef.current !== null) {
         ownerWindow.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
+      if (geometryRafIdRef.current !== null) {
+        ownerWindow.cancelAnimationFrame(geometryRafIdRef.current);
+        geometryRafIdRef.current = null;
+      }
+      if (errorTimerRef.current !== null) {
+        ownerWindow.clearTimeout(errorTimerRef.current);
+        errorTimerRef.current = null;
+      }
       pointerSessionRef.current = null;
       floatingBotHeaderPressed = false;
-      if (desktopPanel && draggingRef.current) {
-        draggingRef.current = false;
-        window.desktopBridge?.setFloatingBotDrag?.(false);
+      floatingBotFilePickerActive = false;
+      if (desktopPanel) {
+        if (draggingRef.current) {
+          draggingRef.current = false;
+          window.desktopBridge?.setFloatingBotDrag?.(false);
+        }
+        window.desktopBridge?.setFloatingBotFrame?.({
+          rects: [],
+          interactiveRect: null,
+          isDark: ownerWindow.document.documentElement.classList.contains("dark"),
+        });
+        window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
+        void window.desktopBridge?.hideFloatingBot?.();
       }
     };
   }, [ownerWindow, desktopPanel]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps native NSGlassEffectView dark/light appearance synced when theme toggles while settled
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps native NSGlassEffectView appearance and bubble rects synced across theme changes and window resizes
   useEffect(() => {
-    const observer = new MutationObserver(() => {
-      if (openSpringRef.current.x > 0) {
-        applyVisualsToDom(
-          openSpringRef.current.x,
-          morphSpringRef.current.x,
-          pillHeightSpringRef.current.x,
-        );
-      }
+    if (!desktopPanel) return;
+    const stack = stackRef.current;
+    const themeObserver = new MutationObserver(() => {
+      if (openSpringRef.current.x > 0) scheduleGeometrySync();
     });
-    observer.observe(ownerWindow.document.documentElement, {
+    themeObserver.observe(ownerWindow.document.documentElement, {
       attributes: true,
       attributeFilter: ["class", "data-theme-id"],
     });
-    return () => observer.disconnect();
-  }, [ownerWindow, applyVisualsToDom]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- smoothly springs Compact Pill height when multi-line drafts or attachments resize the composer overlay
-  useEffect(() => {
-    const host = chatWrapRef.current;
-    if (host === null) return;
-    let observedTarget: Element | null = null;
-    let stopResize: (() => void) | null = null;
-    const attachComposerObserver = () => {
-      const targetEl =
-        host.querySelector('[data-chat-composer-overlay="true"]') ??
-        host.querySelector('[data-slot="composer-shell"]');
-      if (targetEl === observedTarget) return;
-      stopResize?.();
-      stopResize = null;
-      observedTarget = targetEl;
-      if (targetEl !== null) {
-        stopResize = observeResize(targetEl, (entries) => {
-          const entry = entries[0];
-          if (!entry) return;
-          const rawHeight = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
-          if (rawHeight <= 0) return;
-          const nextHeight = clampFloatingBotPillHeight(rawHeight);
-          const spring = pillHeightSpringRef.current;
-          if (Math.abs(nextHeight - spring.target) < 1) return;
-          if (!useFloatingBotStore.getState().open) {
-            spring.x = nextHeight;
-            spring.v = 0;
-            spring.target = nextHeight;
-            applyVisualsToDom(openSpringRef.current.x, morphSpringRef.current.x, spring.x);
-            return;
-          }
-          spring.target = nextHeight;
-          if (morphSpringRef.current.x < 0.999) {
-            kickSpringLoop();
-          } else {
-            spring.x = nextHeight;
-            spring.v = 0;
-          }
-        });
-      }
-    };
-    attachComposerObserver();
-    const mutationObserver = new MutationObserver(attachComposerObserver);
-    mutationObserver.observe(host, { childList: true, subtree: true });
+    const stopResize = stack ? observeResize(stack, scheduleGeometrySync) : null;
+    const domObserver = stack
+      ? new MutationObserver(() => {
+          if (openSpringRef.current.x > 0) scheduleGeometrySync();
+        })
+      : null;
+    if (domObserver && stack) {
+      domObserver.observe(stack, { childList: true, subtree: true });
+    }
     return () => {
-      mutationObserver.disconnect();
+      themeObserver.disconnect();
+      domObserver?.disconnect();
       stopResize?.();
     };
-  }, [applyVisualsToDom, kickSpringLoop]);
+  }, [desktopPanel, ownerWindow, scheduleGeometrySync]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-expands Compact Pill into Sheet when a bot turn begins or needs approval/input
-  useEffect(() => {
-    const prev = prevStatusRef.current;
-    prevStatusRef.current = status;
-    if (!open || expanded) return;
-    if (
-      status === "approval" ||
-      status === "input" ||
-      ((status === "working" || status === "preparing") &&
-        prev !== "working" &&
-        prev !== "preparing")
-    ) {
-      setFloatingBotExpanded(true);
-    }
-  }, [open, expanded, status]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-expands Compact Pill into Sheet when in-thread Find opens so the find bar is not clipped
-  useEffect(() => {
-    if (open && !expanded && threadFindOpen) {
-      setFloatingBotExpanded(true);
-    }
-  }, [open, expanded, threadFindOpen]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handles Esc dismissal, ArrowUp/Enter Pill-to-Sheet morph, and click-through outside the glass rect
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- handles bot.toggle, Esc, Cmd+ArrowUp height toggle, focus sync, popup click-through, and web outside-click close
   useEffect(() => {
     const doc = ownerWindow.document;
-    const isAltBackquoteToggle = (event: KeyboardEvent): boolean => {
+    const isBotToggleEvent = (event: KeyboardEvent): boolean => {
       const isModifiedDeadKey =
         !event.isComposing &&
         event.key === "Dead" &&
@@ -674,58 +600,59 @@ function FloatingBotShell({
       if (event.repeat || event.isComposing || (event.keyCode === 229 && !isModifiedDeadKey)) {
         return false;
       }
-      return (
-        event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.shiftKey &&
-        (event.code === "Backquote" || event.key === "`")
+      const resolved = resolveShortcutCommand(
+        event,
+        appAtomRegistry.get(primaryServerKeybindingsAtom),
+        {
+          matchCommand: (candidate) => candidate === "bot.toggle",
+        },
       );
+      return resolved === "bot.toggle";
     };
 
-    const onCaptureToggleKeyDown = (event: KeyboardEvent) => {
-      if (!useFloatingBotStore.getState().open || !isAltBackquoteToggle(event)) return;
+    const onCaptureKeyDown = (event: KeyboardEvent) => {
+      if (!useFloatingBotStore.getState().open) return;
       const targetEl = isElementOfAnyWindow(event.target) ? event.target : null;
-      const insideCard = targetEl !== null && cardRef.current?.contains(targetEl) === true;
-      if (!desktopPanel && !insideCard) return;
-      event.preventDefault();
-      event.stopPropagation();
-      closeFloatingBot();
+      const insideStack = targetEl !== null && stackRef.current?.contains(targetEl) === true;
+      if (!desktopPanel && !insideStack) return;
+
+      if (isBotToggleEvent(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeFloatingBot();
+        return;
+      }
+
+      if (
+        !event.repeat &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+        !isNonEmptyEditableElement(targetEl)
+      ) {
+        event.preventDefault();
+        setFloatingBotExpanded(event.key === "ArrowUp");
+      }
     };
 
     const onBubbleKeyDown = (event: KeyboardEvent) => {
       if (!useFloatingBotStore.getState().open) return;
       if (event.repeat || event.isComposing || event.keyCode === 229) return;
       const targetEl = isElementOfAnyWindow(event.target) ? event.target : null;
-      const insideCard = targetEl !== null && cardRef.current?.contains(targetEl) === true;
-      if (!desktopPanel && !insideCard) return;
+      const insideStack = targetEl !== null && stackRef.current?.contains(targetEl) === true;
+      if (!desktopPanel && !insideStack) return;
 
       if (event.key === "Escape") {
-        if (hasOpenPopup(doc)) return;
-        const inEditor = targetEl?.closest(".ProseMirror") !== null;
-        if (event.defaultPrevented && !inEditor) return;
+        if (hasOpenPopup(doc) || event.defaultPrevented) return;
         event.preventDefault();
         closeFloatingBot();
-        return;
-      }
-
-      if (!useFloatingBotStore.getState().expanded) {
-        const editor = targetEl?.closest(".ProseMirror");
-        if (editor !== null && editor !== undefined) {
-          const text = editor.textContent?.trim() ?? "";
-          if (event.key === "ArrowUp" && text.length === 0) {
-            event.preventDefault();
-            setFloatingBotExpanded(true);
-          } else if (event.key === "Enter" && !event.shiftKey && text.length > 0) {
-            setFloatingBotExpanded(true);
-          }
-        }
       }
     };
 
     const setIgnoreMouse = (ignore: boolean) => {
-      // Main process only flips ignore true -> false autonomously (never false -> true), so
-      // caching `false` is invariant-safe while `true` always reaches main for O(1) dedupe.
       if (!ignore && lastIgnoreMouseRef.current === false) return;
       lastIgnoreMouseRef.current = ignore;
       window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(ignore);
@@ -759,13 +686,14 @@ function FloatingBotShell({
         setIgnoreMouse(false);
         return;
       }
-      const rect = lastNativeFrameRef.current;
-      if (rect === null) return;
-      const inside =
-        event.clientX >= rect.x - CLICK_THROUGH_APPROACH_PAD_PX &&
-        event.clientX <= rect.x + rect.width + CLICK_THROUGH_APPROACH_PAD_PX &&
-        event.clientY >= rect.y - CLICK_THROUGH_APPROACH_PAD_PX &&
-        event.clientY <= rect.y + rect.height + CLICK_THROUGH_APPROACH_PAD_PX;
+      const frame = lastGlassFrameRef.current;
+      if (frame === null) return;
+      const inside = isClientPointInsideFrame(
+        event.clientX,
+        event.clientY,
+        frame,
+        CLICK_THROUGH_APPROACH_PAD_PX,
+      );
       setIgnoreMouse(!inside);
     };
 
@@ -775,21 +703,69 @@ function FloatingBotShell({
     const onPointerLeave = () => {
       lastIgnoreMouseRef.current = null;
     };
+    const onWindowFocus = () => {
+      if (!draggingRef.current && pointerSessionRef.current === null) {
+        floatingBotHeaderPressed = false;
+      }
+      if (!desktopPanel || !useFloatingBotStore.getState().open) return;
+      const active = doc.activeElement;
+      if (active === null || active === doc.body || active === doc.documentElement) {
+        textareaRef.current?.focus();
+      }
+    };
+    const onWindowBlur = () => {
+      if (!draggingRef.current) {
+        pointerSessionRef.current = null;
+        floatingBotHeaderPressed = false;
+      }
+    };
+    const onWebOutsidePointerDown = (event: PointerEvent) => {
+      const state = useFloatingBotStore.getState();
+      if (!state.open || state.pinned || floatingBotFilePickerActive) return;
+      if (hasOpenPopup(doc)) return;
+      const targetEl = isElementOfAnyWindow(event.target) ? event.target : null;
+      if (targetEl === null) return;
+      if (stackRef.current?.contains(targetEl)) return;
+      if (targetEl.closest(FLOATING_OPEN_POPUP_SELECTOR)) return;
+      closeFloatingBot();
+    };
 
-    ownerWindow.addEventListener("keydown", onCaptureToggleKeyDown, true);
+    const popupObserver = desktopPanel
+      ? new MutationObserver(() => {
+          if (
+            useFloatingBotStore.getState().open &&
+            popupContainer.childElementCount > 0 &&
+            hasOpenPopup(doc)
+          ) {
+            setIgnoreMouse(false);
+          }
+        })
+      : null;
+    popupObserver?.observe(popupContainer, { childList: true, subtree: true, attributes: true });
+
+    ownerWindow.addEventListener("keydown", onCaptureKeyDown, true);
     ownerWindow.addEventListener("keydown", onBubbleKeyDown);
+    ownerWindow.addEventListener("focus", onWindowFocus);
+    ownerWindow.addEventListener("blur", onWindowBlur);
     if (desktopPanel) {
       ownerWindow.addEventListener("pointermove", onPointerMove);
       ownerWindow.addEventListener("pointerup", onWindowPointerUp);
       doc.documentElement.addEventListener("pointerleave", onPointerLeave);
+    } else {
+      doc.addEventListener("pointerdown", onWebOutsidePointerDown, true);
     }
     return () => {
-      ownerWindow.removeEventListener("keydown", onCaptureToggleKeyDown, true);
+      popupObserver?.disconnect();
+      ownerWindow.removeEventListener("keydown", onCaptureKeyDown, true);
       ownerWindow.removeEventListener("keydown", onBubbleKeyDown);
+      ownerWindow.removeEventListener("focus", onWindowFocus);
+      ownerWindow.removeEventListener("blur", onWindowBlur);
       if (desktopPanel) {
         ownerWindow.removeEventListener("pointermove", onPointerMove);
         ownerWindow.removeEventListener("pointerup", onWindowPointerUp);
         doc.documentElement.removeEventListener("pointerleave", onPointerLeave);
+      } else {
+        doc.removeEventListener("pointerdown", onWebOutsidePointerDown, true);
       }
     };
   }, [ownerWindow, popupContainer, desktopPanel]);
@@ -798,7 +774,6 @@ function FloatingBotShell({
     if (event.button !== 0) return;
     const targetEl = isElementOfAnyWindow(event.target) ? event.target : null;
     if (targetEl?.closest(INTERACTIVE_HEADER_SELECTOR)) return;
-    // Keeping focus in the composer prevents focus-shift flickers while grabbing the drag bar.
     event.preventDefault();
     if (desktopPanel && lastIgnoreMouseRef.current !== false) {
       lastIgnoreMouseRef.current = false;
@@ -825,10 +800,7 @@ function FloatingBotShell({
     window.desktopBridge?.setFloatingBotDrag?.(true);
   };
 
-  const finishHeaderPointer = (
-    event: ReactPointerEvent<HTMLDivElement>,
-    allowExpandClick: boolean,
-  ) => {
+  const finishHeaderPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
     const session = pointerSessionRef.current;
     if (session === null || session.pointerId !== event.pointerId) return;
     pointerSessionRef.current = null;
@@ -839,23 +811,17 @@ function FloatingBotShell({
     if (session.dragging) {
       draggingRef.current = false;
       if (desktopPanel) window.desktopBridge?.setFloatingBotDrag?.(false);
-      return;
-    }
-    if (allowExpandClick && !useFloatingBotStore.getState().expanded) {
-      setFloatingBotExpanded(true);
     }
   };
 
   const handleHeaderDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     const targetEl = isElementOfAnyWindow(event.target) ? event.target : null;
     if (targetEl?.closest(INTERACTIVE_HEADER_SELECTOR)) return;
-    if (useFloatingBotStore.getState().expanded) {
-      setFloatingBotExpanded(false);
-    }
+    setFloatingBotExpanded(!useFloatingBotStore.getState().expanded);
   };
 
   const openInMainApp = () => {
-    closeFloatingBot();
+    if (!useFloatingBotStore.getState().pinned) closeFloatingBot();
     void window.desktopBridge?.revealWindow();
     openBotPane(router);
   };
@@ -864,432 +830,204 @@ function FloatingBotShell({
     setFloatingBotExpanded(!useFloatingBotStore.getState().expanded);
   };
 
+  const addOptimisticMessage = useStableCallback(
+    (targetThreadKey: string, message: FloatingBotOptimisticMessage) => {
+      setOptimisticByThread((current) => ({
+        ...current,
+        [targetThreadKey]: [...(current[targetThreadKey] ?? []), message],
+      }));
+    },
+  );
+
+  const removeOptimisticMessage = useStableCallback(
+    (targetThreadKey: string, messageId: string) => {
+      setOptimisticByThread((current) => {
+        const existing = current[targetThreadKey];
+        if (!existing) return current;
+        const next = existing.filter((item) => item.id !== messageId);
+        if (next.length === existing.length) return current;
+        return {
+          ...current,
+          [targetThreadKey]: next,
+        };
+      });
+    },
+  );
+
+  const pruneOptimisticMessages = useStableCallback((messageIds: ReadonlyArray<string>) => {
+    const committed = new Set(messageIds);
+    setOptimisticByThread((current) => {
+      const existing = current[threadKey];
+      if (!existing || existing.length === 0) return current;
+      const next = existing.filter((item) => !committed.has(item.id));
+      if (next.length === existing.length) return current;
+      return {
+        ...current,
+        [threadKey]: next,
+      };
+    });
+  });
+
+  const handleFilePickerActiveChange = useStableCallback((active: boolean) => {
+    floatingBotFilePickerActive = active;
+  });
+
+  const handleFadeTopChange = useStableCallback((active: boolean) => {
+    fadeTopActiveRef.current = active;
+    scheduleGeometrySync();
+  });
+
   return (
     <div
       className={cn(
         "relative select-none",
-        desktopPanel ? "h-dvh w-dvw overflow-hidden bg-transparent" : "h-full w-full",
+        desktopPanel
+          ? "h-dvh w-dvw overflow-hidden bg-transparent"
+          : "pointer-events-none h-full w-full",
       )}
       inert={!open || undefined}
     >
       <div
-        ref={cardRef}
+        ref={stackRef}
         role="dialog"
         aria-label={gt`Floating bot`}
-        data-slot="floating-bot-card"
+        data-slot="floating-bot-air-stack"
         data-floating-bot-surface=""
         data-expanded={expanded ? "true" : "false"}
         data-native-glass={nativeGlassKind}
-        className="floating-bot-glass absolute flex flex-col overflow-hidden text-foreground outline-none will-change-[transform,opacity,clip-path]"
-        style={CARD_BASE_STYLE}
+        className="flex h-full w-full flex-col gap-1.5 px-3 py-1.5 text-foreground outline-none will-change-[transform,opacity]"
       >
-        {/* Single unified header glides along the animated top clip edge so Pill ↔ Sheet never drops or overlaps */}
-        <div
-          ref={headerRef}
-          data-slot="floating-bot-header"
+        <FloatingBotHeaderPill
+          threadRef={threadRef}
+          environmentId={target.environmentId}
+          status={status}
+          expanded={expanded}
+          pinned={pinned}
+          draggable={desktopPanel}
           onPointerDown={handleHeaderPointerDown}
           onPointerMove={handleHeaderPointerMove}
-          onPointerUp={(event) => finishHeaderPointer(event, true)}
-          onPointerCancel={(event) => finishHeaderPointer(event, false)}
-          onLostPointerCapture={(event) => finishHeaderPointer(event, false)}
+          onPointerUp={finishHeaderPointer}
+          onPointerCancel={finishHeaderPointer}
+          onLostPointerCapture={finishHeaderPointer}
           onDoubleClick={handleHeaderDoubleClick}
-          className="absolute inset-x-0 top-0 z-30 flex h-11 cursor-grab items-center gap-1.5 border-b border-foreground/8 px-3 active:cursor-grabbing"
-        >
-          <div className="relative flex h-full min-w-0 flex-1 items-center">
-            <div
-              ref={pillContentRef}
-              data-slot="floating-bot-pill-header"
-              className="absolute inset-0 flex min-w-0 items-center gap-2"
-            >
-              <FloatingBotPillSummary threadRef={threadRef} status={status} />
-            </div>
-            <div
-              ref={sheetContentRef}
-              data-slot="floating-bot-sheet-header"
-              className="absolute inset-0 flex min-w-0 items-center gap-1.5"
-            >
-              <FloatingBotSheetControls environmentId={target.environmentId} status={status} />
-            </div>
-          </div>
-          <FloatingBotHeaderActions
-            environmentId={target.environmentId}
-            expanded={expanded}
-            pinned={pinned}
-            openInWrapRef={openInWrapRef}
-            chevronRef={chevronRef}
-            onSyncVisuals={syncCurrentVisuals}
-            onToggleExpanded={toggleExpanded}
-            onTogglePin={toggleFloatingBotPinned}
-            onOpenMain={openInMainApp}
-            onClose={closeFloatingBot}
-          />
-        </div>
+          onToggleExpanded={toggleExpanded}
+          onTogglePin={toggleFloatingBotPinned}
+          onOpenMain={openInMainApp}
+          onClose={closeFloatingBot}
+        />
 
-        {/* Single live Bot ChatView — composer stays anchored at the bottom through Pill ↔ Sheet morph */}
-        <div
-          ref={chatWrapRef}
-          data-floating-bot-chat-root=""
-          className="relative z-10 flex min-h-0 flex-1 flex-col pt-11 select-text"
-        >
-          {canRenderChat ? (
-            <FloatingBotThread
-              key={scopedThreadKey(threadRef)}
-              target={target}
-              threadRef={threadRef}
-              ChatViewComponent={ChatViewComponent}
-            />
-          ) : (
+        {poppedOut ? (
+          <div
+            data-floating-glass-rect="bubble"
+            data-floating-glass-radius="16"
+            className="floating-bot-glass-island pointer-events-auto flex flex-1 items-center justify-center rounded-2xl p-3"
+          >
             <PoppedOutThreadState threadRef={threadRef} />
-          )}
-        </div>
+          </div>
+        ) : shell === null ? (
+          <FloatingBotBootstrapState target={target} threadRef={threadRef} />
+        ) : (
+          <>
+            <FloatingBotFeed
+              key={threadKey}
+              threadRef={threadRef}
+              open={open}
+              desktopPanel={desktopPanel}
+              optimisticMessages={optimisticMessages}
+              scrollRef={scrollRef}
+              onPruneOptimisticMessages={pruneOptimisticMessages}
+              onOpenMain={openInMainApp}
+              onFadeTopChange={handleFadeTopChange}
+              onGeometryChange={scheduleGeometrySync}
+            />
+            {hudError !== null ? (
+              <div
+                role="alert"
+                data-floating-glass-rect="pending"
+                data-floating-glass-radius="12"
+                className="floating-bot-glass-island floating-bot-bubble-error pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-2xs text-error-foreground"
+              >
+                <AlertCircleIcon aria-hidden className="size-3.5 shrink-0" />
+                <span className="min-w-0 flex-1 wrap-anywhere">{hudError}</span>
+                <button
+                  type="button"
+                  aria-label={gt`Dismiss error`}
+                  onClick={clearHudError}
+                  className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-75 hover:bg-foreground/10 hover:opacity-100"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </div>
+            ) : null}
+            <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
+            <FloatingBotComposer
+              key={threadKey}
+              threadRef={threadRef}
+              status={status}
+              textareaRef={textareaRef}
+              onOptimisticMessage={addOptimisticMessage}
+              onRemoveOptimisticMessage={removeOptimisticMessage}
+              onFilePickerActiveChange={handleFilePickerActiveChange}
+              onError={showHudError}
+              onGeometryChange={scheduleGeometrySync}
+            />
+          </>
+        )}
       </div>
     </div>
   );
 }
 
-function FloatingBotPillSummary({
-  threadRef,
-  status,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly status: string | null;
-}) {
-  const gt = useGT();
-  const identities = useEnvironmentIdentities();
-  const turnItems = useTimelineVisibleTurnItems(threadRef);
-  const tail = turnItems.slice(-BOT_ACTIVITY_TURN_ITEM_TAIL);
-  const latestAssistantItemId = findLatestActiveBotAssistantItemId(tail);
-  const liveAssistantText = useAssistantMessageText(threadRef, latestAssistantItemId);
-  const { text, hasReasoning, emotion } = resolveBotAgentText(
-    tail,
-    latestAssistantItemId,
-    liveAssistantText,
-  );
-  const machine =
-    identities.find((identity) => identity.environmentId === threadRef.environmentId)?.label ??
-    threadRef.environmentId;
-  const isWorking = status === "working" || status === "preparing";
-  const dotClass =
-    emotion !== null &&
-    (status === null || status === "ready" || status === "working" || status === "preparing")
-      ? botEmotionDotClass(emotion)
-      : resolveStatusDotClass(status);
-  const peekText =
-    text ??
-    (hasReasoning
-      ? gt({ context: "status of an agent reasoning" })`Thinking`
-      : isWorking
-        ? gt`Working`
-        : null);
-
-  return (
-    <>
-      <span
-        aria-hidden
-        className={cn(
-          "size-2 shrink-0 rounded-full",
-          dotClass,
-          isWorking && "motion-safe:animate-status-pulse",
-        )}
-      />
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs text-foreground/90">
-        <span className="shrink-0 font-semibold">
-          {gt({ context: "name of the one ongoing assistant conversation" })`Bot`}
-        </span>
-        <span className="shrink-0 rounded-full bg-foreground/8 px-1.5 py-0.5 text-2xs text-muted-foreground">
-          {machine}
-        </span>
-        {peekText !== null ? (
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">{peekText}</span>
-        ) : null}
-      </div>
-    </>
-  );
-}
-
-function FloatingBotSheetControls({
-  environmentId,
-  status,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly status: string | null;
-}) {
-  const gt = useGT();
-  const router = useRouter();
-  const identities = useEnvironmentIdentities();
-  const machines = useEnvironmentMachines();
-  const botEnvironmentIds = useAtomValue(botEnvironmentIdsAtom);
-  const workspaceRoot = useAtomValue(botWorkspaceRootAtom(environmentId));
-  const labelOf = (id: EnvironmentId) =>
-    identities.find((identity) => identity.environmentId === id)?.label ?? id;
-  const machine = labelOf(environmentId);
-  const isWorking = status === "working" || status === "preparing";
-
-  return (
-    <>
-      <span
-        aria-hidden
-        className={cn(
-          "size-2 shrink-0 rounded-full",
-          resolveStatusDotClass(status),
-          isWorking && "motion-safe:animate-status-pulse",
-        )}
-      />
-      <Menu>
-        <MenuTrigger render={<Button size="xs" variant="ghost" className="min-w-0 shrink" />}>
-          <EnvironmentMachineIcon aria-hidden kind={machines.get(environmentId) ?? "server"} />
-          <span className="max-w-36 truncate text-xs font-medium">{machine}</span>
-          <ChevronDownIcon aria-hidden />
-        </MenuTrigger>
-        <MenuPopup align="start">
-          <MenuRadioGroup
-            value={environmentId}
-            onValueChange={(next: EnvironmentId) =>
-              void updateClientSettings({ botEnvironmentId: next })
-            }
-          >
-            {botEnvironmentIds.map((id) => (
-              <MenuRadioItem key={id} value={id} closeOnClick>
-                <span className="flex items-center gap-2">
-                  <EnvironmentMachineIcon aria-hidden kind={machines.get(id) ?? "server"} />
-                  <span className="flex-1 truncate">{labelOf(id)}</span>
-                  <MenuRadioItemIndicator />
-                </span>
-              </MenuRadioItem>
-            ))}
-          </MenuRadioGroup>
-          <MenuSeparator />
-          <MenuItem
-            onClick={() =>
-              void router.navigate({ to: "/settings/connections", hash: "remote-environments" })
-            }
-          >
-            <SettingsIcon aria-hidden />
-            {gt`Manage environments`}
-          </MenuItem>
-        </MenuPopup>
-      </Menu>
-      <SharedTooltipTrigger
-        label={workspaceRoot ?? gt`Bot folder`}
-        side="bottom"
-        variant={workspaceRoot === null ? "default" : "path"}
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={gt`Bot folder`}
-            onClick={() =>
-              void router.navigate({
-                to: "/settings/worktrees",
-                search: { machine: environmentId },
-                hash: "storage-bot-location",
-              })
-            }
-          />
-        }
-      >
-        <FolderCogIcon aria-hidden />
-      </SharedTooltipTrigger>
-    </>
-  );
-}
-
-function FloatingBotHeaderActions({
-  environmentId,
-  expanded,
-  pinned,
-  openInWrapRef,
-  chevronRef,
-  onSyncVisuals,
-  onToggleExpanded,
-  onTogglePin,
-  onOpenMain,
-  onClose,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly expanded: boolean;
-  readonly pinned: boolean;
-  readonly openInWrapRef: RefObject<HTMLDivElement | null>;
-  readonly chevronRef: RefObject<HTMLSpanElement | null>;
-  readonly onSyncVisuals: () => void;
-  readonly onToggleExpanded: () => void;
-  readonly onTogglePin: () => void;
-  readonly onOpenMain: () => void;
-  readonly onClose: () => void;
-}) {
-  const gt = useGT();
-  const workspaceRoot = useAtomValue(botWorkspaceRootAtom(environmentId));
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const availableEditors =
-    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.availableEditors ??
-    EMPTY_EDITORS;
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
-  const remoteOpenState = useRemoteOpenState(environmentId);
-  const showOpenInPicker = shouldShowOpenInPicker({
-    activeProjectName: workspaceRoot ?? undefined,
-    activeThreadEnvironmentId: environmentId,
-    primaryEnvironmentId,
-    hostEnvironmentId,
-    remoteOpenMode: remoteOpenState.mode,
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-applies header opacity/inert state if OpenInPicker mounts asynchronously while settled in Pill mode
-  useLayoutEffect(() => {
-    if (showOpenInPicker) onSyncVisuals();
-  }, [showOpenInPicker, onSyncVisuals]);
-
-  return (
-    <div className="ml-auto flex shrink-0 items-center gap-0.5">
-      {showOpenInPicker ? (
-        <div ref={openInWrapRef} className="mr-0.5 flex items-center">
-          <OpenInPicker
-            environmentId={environmentId}
-            keybindings={keybindings}
-            availableEditors={availableEditors}
-            openInCwd={workspaceRoot}
-            displayMode="toolbar"
-            compact
-            enableShortcut={false}
-          />
-        </div>
-      ) : null}
-      <SharedTooltipTrigger
-        label={expanded ? gt`Collapse to compact pill` : gt`Expand conversation`}
-        side="bottom"
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={expanded ? gt`Collapse to compact pill` : gt`Expand conversation`}
-            onClick={onToggleExpanded}
-          />
-        }
-      >
-        <span ref={chevronRef} className="inline-flex">
-          <ChevronUpIcon />
-        </span>
-      </SharedTooltipTrigger>
-      <SharedTooltipTrigger
-        label={pinned ? gt`Unpin floating bot` : gt`Pin floating bot`}
-        side="bottom"
-        render={
-          <Button
-            size="icon-xs"
-            variant={pinned ? "secondary" : "ghost"}
-            aria-label={pinned ? gt`Unpin floating bot` : gt`Pin floating bot`}
-            aria-pressed={pinned}
-            onClick={onTogglePin}
-          />
-        }
-      >
-        <PinIcon />
-      </SharedTooltipTrigger>
-      <SharedTooltipTrigger
-        label={gt`Open in main window`}
-        side="bottom"
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={gt`Open in main window`}
-            onClick={onOpenMain}
-          />
-        }
-      >
-        <Maximize2Icon />
-      </SharedTooltipTrigger>
-      <SharedTooltipTrigger
-        label={gt`Close bot`}
-        side="bottom"
-        render={
-          <Button size="icon-xs" variant="ghost" aria-label={gt`Close bot`} onClick={onClose} />
-        }
-      >
-        <XIcon />
-      </SharedTooltipTrigger>
-    </div>
-  );
-}
-
-function FloatingBotThread({
+function FloatingBotBootstrapState({
   target,
   threadRef,
-  ChatViewComponent,
 }: {
   readonly target: BotTarget;
   readonly threadRef: ScopedThreadRef;
-  readonly ChatViewComponent: typeof import("./ChatView").default;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const router = useRouter();
-  const shell = useQuietThreadShell(threadRef);
   const threadKey = scopedThreadKey(threadRef);
   const failure = useBotPaneStore((state) =>
     state.creation?.threadKey === threadKey ? state.creation.failure : null,
   );
-  const missing = shell === null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ensures the bot thread exists on its machine the first time the floating bot mounts
   useEffect(() => {
-    if (missing) createBotThread(target);
-  }, [missing, target]);
-
-  const openFull = () =>
-    void router.navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(threadRef),
-    });
-  const panel: SideChatParentPanel = {
-    hostRef: threadRef,
-    openToolDiff: openFull,
-    runShellCommand: openFull,
-    alwaysExpandedComposer: true,
-  };
-
-  if (shell === null) {
-    return failure === null ? (
-      <Empty className="flex-1">
-        <Spinner size="md" tone="muted" />
-      </Empty>
-    ) : (
-      <Empty className="flex-1">
-        <EmptyHeader>
-          <EmptyTitle>
-            <T>Could not start the bot</T>
-          </EmptyTitle>
-          <EmptyDescription>
-            {failure.kind === "no-model" ? (
-              <T>This machine has no model to run it. Set up a provider in Settings.</T>
-            ) : (
-              (thrownErrorMessage(failure.error, messages) ?? gt`An error occurred.`)
-            )}
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent className="flex-row justify-center">
-          <Button size="sm" onClick={() => createBotThread(target)}>
-            <T>Try again</T>
-          </Button>
-        </EmptyContent>
-      </Empty>
-    );
-  }
+    createBotThread(target);
+  }, [target]);
 
   return (
-    <div data-side-chat-pane={threadRef.threadId} className="flex min-h-0 flex-1 flex-col">
-      <SideThreadPanelContext value={false}>
-        <BackgroundThreadContext value>
-          <ComposerHandleContext value={null}>
-            <ChatViewComponent
-              environmentId={threadRef.environmentId}
-              threadId={threadRef.threadId}
-              routeKind="server"
-              embedded={panel}
-            />
-          </ComposerHandleContext>
-        </BackgroundThreadContext>
-      </SideThreadPanelContext>
+    <div
+      data-floating-glass-rect="bubble"
+      data-floating-glass-radius="16"
+      className="floating-bot-glass-island pointer-events-auto mt-auto rounded-2xl p-3"
+    >
+      {failure === null ? (
+        <div className="flex items-center justify-center py-4">
+          <Spinner size="sm" tone="muted" />
+        </div>
+      ) : (
+        <Empty size="compact">
+          <EmptyHeader>
+            <EmptyTitle>
+              <T>Could not start the bot</T>
+            </EmptyTitle>
+            <EmptyDescription>
+              {failure.kind === "no-model" ? (
+                <T>This machine has no model to run it. Set up a provider in Settings.</T>
+              ) : (
+                (thrownErrorMessage(failure.error, messages) ?? gt`An error occurred.`)
+              )}
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent className="flex-row justify-center">
+            <Button size="xs" onClick={() => createBotThread(target)}>
+              <T>Try again</T>
+            </Button>
+          </EmptyContent>
+        </Empty>
+      )}
     </div>
   );
 }

@@ -36,8 +36,6 @@ export interface SideChatParentPanel {
   readonly hostRef: ScopedThreadRef;
   readonly openToolDiff: (target: ToolCallDiffTarget) => void;
   readonly runShellCommand: (command: string) => void;
-  /** Keeps the desktop composer expanded in narrow floating windows instead of mobile collapsing. */
-  readonly alwaysExpandedComposer?: boolean;
 }
 
 /**

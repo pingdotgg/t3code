@@ -4,6 +4,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
+import { focusedFloatingBotWindow } from "./floatingBotStore";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
 
 export interface ThreadPopout {
@@ -114,7 +115,11 @@ export function focusedThreadPopout(): ThreadPopout | undefined {
  * while it has focus, and a click in a pop-out leaves this page's document without it.
  */
 export function focusedClipboard(): Clipboard {
-  return (focusedThreadPopout()?.window.navigator ?? navigator).clipboard;
+  return (
+    focusedThreadPopout()?.window.navigator ??
+    focusedFloatingBotWindow()?.navigator ??
+    navigator
+  ).clipboard;
 }
 
 /**

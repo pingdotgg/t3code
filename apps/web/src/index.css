@@ -2932,106 +2932,194 @@ html[data-floating-bot-window="true"] body {
 }
 
 @layer components {
-  .floating-bot-glass {
+  /* Individual Air-Float Liquid Glass islands (header pill, bubbles, pending card, input capsule). */
+  .floating-bot-glass-island {
     --floating-bot-rim-top: rgb(255 255 255 / 72%);
     --floating-bot-rim-bottom: rgb(0 0 0 / 10%);
-    --floating-bot-inner-glow: rgb(255 255 255 / 34%);
-    border-radius: var(--floating-bot-radius, 20px);
-    background:
+    --floating-bot-inner-glow: rgb(255 255 255 / 32%);
+    --floating-bot-island-bg:
       linear-gradient(
         155deg,
         var(--floating-bot-inner-glow) 0%,
-        transparent 44%,
-        rgb(255 255 255 / 8%) 100%
+        transparent 46%,
+        rgb(255 255 255 / 6%) 100%
       ),
-      color-mix(in srgb, var(--background) 62%, transparent);
-    -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 1.8))
-      saturate(calc(var(--glass-saturation) * 1.45)) brightness(1.04);
-    backdrop-filter: blur(calc(var(--glass-blur) * 1.8))
-      saturate(calc(var(--glass-saturation) * 1.45)) brightness(1.04);
-    border: 1px solid color-mix(in srgb, var(--contrast-foreground) 12%, rgb(255 255 255 / 55%));
+      color-mix(in srgb, var(--background) 74%, transparent);
+    --floating-bot-island-border: color-mix(
+      in srgb,
+      var(--contrast-foreground) 12%,
+      rgb(255 255 255 / 55%)
+    );
+    background: var(--floating-bot-island-bg);
+    -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 1.6))
+      saturate(calc(var(--glass-saturation) * 1.4)) brightness(1.03);
+    backdrop-filter: blur(calc(var(--glass-blur) * 1.6))
+      saturate(calc(var(--glass-saturation) * 1.4)) brightness(1.03);
+    border: 1px solid var(--floating-bot-island-border);
     box-shadow:
       inset 0 1px 0.5px 0 var(--floating-bot-rim-top),
       inset 0 -1px 0.5px 0 var(--floating-bot-rim-bottom),
-      var(--bot-pane-shadow);
+      0 8px 22px -8px rgb(0 0 0 / 24%);
 
     @variant dark {
-      --floating-bot-rim-top: rgb(255 255 255 / 32%);
-      --floating-bot-rim-bottom: rgb(255 255 255 / 8%);
-      --floating-bot-inner-glow: rgb(255 255 255 / 7%);
-      background:
+      --floating-bot-rim-top: rgb(255 255 255 / 26%);
+      --floating-bot-rim-bottom: rgb(255 255 255 / 6%);
+      --floating-bot-inner-glow: rgb(255 255 255 / 6%);
+      --floating-bot-island-bg:
         linear-gradient(
           155deg,
           var(--floating-bot-inner-glow) 0%,
-          transparent 44%,
+          transparent 46%,
           rgb(255 255 255 / 2%) 100%
         ),
-        color-mix(in srgb, var(--card) 58%, transparent);
-      border-color: rgb(255 255 255 / 18%);
+        color-mix(in srgb, var(--card) 68%, transparent);
+      --floating-bot-island-border: rgb(255 255 255 / 15%);
+      box-shadow:
+        inset 0 1px 0.5px 0 var(--floating-bot-rim-top),
+        inset 0 -1px 0.5px 0 var(--floating-bot-rim-bottom),
+        0 10px 26px -8px rgb(0 0 0 / 56%);
     }
 
-    /* Native NSGlassEffectView / NSVisualEffectView already renders optical desktop blur & rim. */
-    &[data-native-glass="liquid"],
-    &[data-native-glass="vibrancy"] {
-      -webkit-backdrop-filter: none;
-      backdrop-filter: none;
-      border-color: transparent;
-      background:
+    &.floating-bot-bubble-user {
+      --floating-bot-island-bg:
         linear-gradient(
           155deg,
           var(--floating-bot-inner-glow) 0%,
           transparent 46%,
           rgb(255 255 255 / 4%) 100%
         ),
-        color-mix(in srgb, var(--background) 24%, transparent);
-      box-shadow: none;
+        color-mix(
+          in srgb,
+          var(--primary) 16%,
+          color-mix(in srgb, var(--background) 72%, transparent)
+        );
 
       @variant dark {
-        background:
+        --floating-bot-island-bg:
           linear-gradient(
             155deg,
             var(--floating-bot-inner-glow) 0%,
             transparent 46%,
             rgb(255 255 255 / 2%) 100%
           ),
-          color-mix(in srgb, var(--card) 22%, transparent);
+          color-mix(in srgb, var(--primary) 24%, color-mix(in srgb, var(--card) 66%, transparent));
+      }
+    }
+
+    &.floating-bot-bubble-error {
+      --floating-bot-island-bg: color-mix(
+        in srgb,
+        var(--error) 16%,
+        color-mix(in srgb, var(--background) 74%, transparent)
+      );
+      --floating-bot-island-border: color-mix(in srgb, var(--error) 36%, transparent);
+
+      @variant dark {
+        --floating-bot-island-bg: color-mix(
+          in srgb,
+          var(--error) 20%,
+          color-mix(in srgb, var(--card) 70%, transparent)
+        );
+      }
+    }
+
+    &.floating-bot-pending-card {
+      --floating-bot-island-border: color-mix(in srgb, var(--warning) 36%, transparent);
+    }
+
+    /* Native NSGlassEffectView / NSVisualEffectView already renders optical desktop blur & rim. */
+    [data-floating-bot-surface][data-native-glass="liquid"] &,
+    [data-floating-bot-surface][data-native-glass="vibrancy"] & {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      --floating-bot-island-border: transparent;
+      --floating-bot-island-bg:
+        linear-gradient(
+          155deg,
+          var(--floating-bot-inner-glow) 0%,
+          transparent 48%,
+          rgb(255 255 255 / 4%) 100%
+        ),
+        color-mix(in srgb, var(--background) 26%, transparent);
+      box-shadow: none;
+
+      @variant dark {
+        --floating-bot-island-bg:
+          linear-gradient(
+            155deg,
+            var(--floating-bot-inner-glow) 0%,
+            transparent 48%,
+            rgb(255 255 255 / 2%) 100%
+          ),
+          color-mix(in srgb, var(--card) 24%, transparent);
+      }
+
+      &.floating-bot-bubble-user {
+        --floating-bot-island-bg: color-mix(
+          in srgb,
+          var(--primary) 18%,
+          color-mix(in srgb, var(--background) 26%, transparent)
+        );
+
+        @variant dark {
+          --floating-bot-island-bg: color-mix(
+            in srgb,
+            var(--primary) 26%,
+            color-mix(in srgb, var(--card) 24%, transparent)
+          );
+        }
+      }
+
+      &.floating-bot-bubble-error {
+        --floating-bot-island-bg: color-mix(
+          in srgb,
+          var(--error) 18%,
+          color-mix(in srgb, var(--background) 28%, transparent)
+        );
+        --floating-bot-island-border: color-mix(in srgb, var(--error) 40%, transparent);
+
+        @variant dark {
+          --floating-bot-island-bg: color-mix(
+            in srgb,
+            var(--error) 24%,
+            color-mix(in srgb, var(--card) 26%, transparent)
+          );
+        }
+      }
+
+      &.floating-bot-pending-card {
+        --floating-bot-island-border: color-mix(in srgb, var(--warning) 40%, transparent);
       }
     }
 
     @media (prefers-reduced-transparency: reduce) {
       background: var(--background);
+      border-color: var(--border);
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
 
       @variant dark {
         background: var(--card);
+        border-color: var(--border);
       }
 
-      &[data-native-glass="liquid"],
-      &[data-native-glass="vibrancy"] {
-        background: var(--background);
-        border-color: var(--border);
+      &.floating-bot-bubble-error {
+        border-color: var(--error);
+      }
 
-        @variant dark {
-          background: var(--card);
-          border-color: var(--border);
-        }
+      &.floating-bot-pending-card {
+        border-color: var(--warning);
       }
     }
 
     @media (prefers-contrast: more) {
-      background: var(--background);
-      border-color: var(--contrast-foreground);
-
-      @variant dark {
-        background: var(--card);
-        border-color: var(--contrast-foreground);
-      }
-
-      &[data-native-glass="liquid"],
-      &[data-native-glass="vibrancy"] {
+      &,
+      &.floating-bot-bubble-error,
+      &.floating-bot-pending-card {
         background: var(--background);
         border-color: var(--contrast-foreground);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
 
         @variant dark {
           background: var(--card);
@@ -3041,37 +3129,57 @@ html[data-floating-bot-window="true"] body {
     }
   }
 
-  /* Keep ChatView's canvas transparent inside the Liquid Glass card without altering buttons/popups. */
-  [data-floating-bot-chat-root] > [data-side-chat-pane] > div,
-  [data-floating-bot-chat-root] [data-workspace-area="conversation"] {
-    background-color: transparent !important;
+  .floating-bot-feed {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
   }
 
-  /* Clip the conversation, banner, and find-bar lanes flush with the moving header's bottom edge so text never bleeds behind it. */
-  [data-floating-bot-chat-root] [data-workspace-area="conversation"],
-  [data-floating-bot-chat-root] .chat-banner-lane,
-  [data-floating-bot-chat-root] [data-thread-find-bar] {
-    clip-path: inset(var(--floating-bot-timeline-top-clip, 0px) 0px 0px 0px);
-    opacity: var(--floating-bot-timeline-opacity, 0);
-    pointer-events: var(--floating-bot-timeline-pointer-events, none);
+  .floating-bot-feed:hover {
+    scrollbar-color: var(--app-scrollbar-thumb) transparent;
   }
 
-  [data-floating-bot-chat-root] .messages-timeline-scroll {
-    padding-inline-start: 0.75rem !important;
-    padding-inline-end: 0.75rem !important;
+  .floating-bot-feed-masked {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0px, black 24px, black 100%);
+    mask-image: linear-gradient(to bottom, transparent 0px, black 24px, black 100%);
   }
 
-  [data-floating-bot-chat-root] .chat-composer-lane {
-    padding-inline-start: 0.75rem !important;
-    padding-inline-end: 0.75rem !important;
+  /* Compact 12px HUD typography scale for decoupled floating bot Markdown bubbles. */
+  .floating-bot-md {
+    font-size: 0.75rem;
+    line-height: 1.44;
   }
 
-  /* Cap Pill editor growth before it collides with the 44px Pill header; scroll internally instead. */
-  [data-slot="floating-bot-card"][data-expanded="false"] .composer-tiptap {
-    max-height: 7rem !important;
+  .floating-bot-md p,
+  .floating-bot-md ul,
+  .floating-bot-md ol,
+  .floating-bot-md blockquote,
+  .floating-bot-md pre {
+    margin-block: 0.25rem;
   }
 
-  [data-floating-bot-chat-root] [data-slot="composer-shell"] {
-    --chat-composer-glass-surface: color-mix(in srgb, var(--card) 68%, transparent);
+  .floating-bot-md > :first-child {
+    margin-top: 0;
+  }
+
+  .floating-bot-md > :last-child {
+    margin-bottom: 0;
+  }
+
+  .floating-bot-md h1,
+  .floating-bot-md h2,
+  .floating-bot-md h3,
+  .floating-bot-md h4 {
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    margin-block: 0.35rem 0.2rem;
+  }
+
+  .floating-bot-md code {
+    font-size: 0.6875rem;
+  }
+
+  .floating-bot-md pre {
+    font-size: 0.6875rem;
+    line-height: 1.4;
   }
 }

@@ -18,6 +18,7 @@ export const REVEAL_THREAD_POPOUT_CHANNEL = "desktop:reveal-thread-popout";
 export const ALLOW_FLOATING_BOT_CHANNEL = "desktop:allow-floating-bot";
 export const SHOW_FLOATING_BOT_CHANNEL = "desktop:show-floating-bot";
 export const HIDE_FLOATING_BOT_CHANNEL = "desktop:hide-floating-bot";
+export const RESIZE_FLOATING_BOT_CHANNEL = "desktop:resize-floating-bot";
 export const SET_FLOATING_BOT_FRAME_CHANNEL = "desktop:set-floating-bot-frame";
 export const SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL = "desktop:set-floating-bot-ignore-mouse";
 export const SET_FLOATING_BOT_DRAG_CHANNEL = "desktop:set-floating-bot-drag";
