@@ -10,7 +10,7 @@ import * as NodeUtil from "node:util";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
-import { isNoCopyOnWrite, markNoCopyOnWrite, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
+import { isNoCopyOnWrite, markNoCopyOnWrite, onBtrfs, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
 
 import type {
   PendingServiceUpdate,
@@ -446,6 +446,9 @@ const GIB = 1024 ** 3;
 // Cloned backups still need headroom for trial writes and migrations to diverge.
 const CLONED_BACKUP_MIN_HEADROOM_BYTES = GIB;
 const CLONED_BACKUP_HEADROOM_FRACTION = 0.1;
+// A btrfs reflink adds about 110 bytes of metadata per extent, and SQLite can leave one extent per
+// 4 KiB page; allow more than twice that.
+const CLONED_BACKUP_METADATA_FRACTION = 1 / 16;
 // While the online backup holds its snapshot, the live WAL and its copy can each reach the server's 128 MiB gate.
 const ONLINE_BACKUP_WAL_HEADROOM_BYTES = 2 * 128 * 1024 ** 2;
 
@@ -507,9 +510,68 @@ async function backupCanClone(dbPath: string, backupRoot: string): Promise<boole
   }
 }
 
+// Btrfs reports free data space through statfs, but a reflink copies one extent reference per
+// extent into metadata, which fills up first once every chunk is allocated. Read it from sysfs.
+async function readBtrfsMetadataFreeBytes(directory: string): Promise<number | undefined> {
+  if (!(await onBtrfs(directory))) return undefined;
+  const target = await NodeFSP.realpath(directory);
+  let source: string | undefined;
+  let mountPointLength = -1;
+  for (const line of (await NodeFSP.readFile("/proc/self/mountinfo", "utf8")).split("\n")) {
+    const [fields, tail] = line.split(" - ");
+    const [fsType, device] = tail?.split(" ") ?? [];
+    const mountPoint = fields
+      ?.split(" ")[4]
+      ?.replace(/\\([0-7]{3})/g, (_, octal: string) =>
+        String.fromCharCode(Number.parseInt(octal, 8)),
+      );
+    if (fsType !== "btrfs" || device === undefined || mountPoint === undefined) continue;
+    const inside =
+      target === mountPoint ||
+      target.startsWith(mountPoint.endsWith("/") ? mountPoint : `${mountPoint}/`);
+    // Later entries mount over earlier ones at the same point.
+    if (inside && mountPoint.length >= mountPointLength) {
+      source = device;
+      mountPointLength = mountPoint.length;
+    }
+  }
+  if (source === undefined) return undefined;
+  const deviceName = NodePath.basename(await NodeFSP.realpath(source));
+  const sysfs = "/sys/fs/btrfs";
+  const readNumber = async (...segments: ReadonlyArray<string>) =>
+    Number((await NodeFSP.readFile(NodePath.join(sysfs, ...segments), "utf8")).trim());
+  for (const fsid of await NodeFSP.readdir(sysfs)) {
+    if (!(await pathExists(NodePath.join(sysfs, fsid, "devices", deviceName)))) continue;
+    let unallocated = 0;
+    for (const device of await NodeFSP.readdir(NodePath.join(sysfs, fsid, "devices"))) {
+      unallocated += (await readNumber(fsid, "devices", device, "size")) * 512;
+    }
+    for (const kind of ["data", "metadata", "system"]) {
+      unallocated -= await readNumber(fsid, "allocation", kind, "disk_total");
+    }
+    const metadata = (name: string) => readNumber(fsid, "allocation", "metadata", name);
+    const [total, diskTotal, used, reserved, pinned, mayUse] = await Promise.all([
+      metadata("total_bytes"),
+      metadata("disk_total"),
+      metadata("bytes_used"),
+      metadata("bytes_reserved"),
+      metadata("bytes_pinned"),
+      metadata("bytes_may_use"),
+    ]);
+    if (![total, diskTotal, used, reserved, pinned, mayUse, unallocated].every(Number.isFinite))
+      return undefined;
+    // Unallocated space can become new metadata chunks, at the metadata profile's ratio.
+    const growable = diskTotal > 0 ? (Math.max(0, unallocated) * total) / diskTotal : 0;
+    return total - used - reserved - pinned - mayUse + growable;
+  }
+  return undefined;
+}
+
 export interface BackupSpaceProbe {
   readonly readFreeBytes: (directory: string) => Promise<number>;
   readonly canClone: (dbPath: string, backupRoot: string) => Promise<boolean>;
+  /** Undefined when the filesystem keeps no separate metadata space the check can read. */
+  readonly readMetadataFreeBytes: (directory: string) => Promise<number | undefined>;
 }
 
 const filesystemBackupSpaceProbe: BackupSpaceProbe = {
@@ -518,6 +580,8 @@ const filesystemBackupSpaceProbe: BackupSpaceProbe = {
     return stats.bavail * stats.bsize;
   },
   canClone: backupCanClone,
+  readMetadataFreeBytes: (directory) =>
+    readBtrfsMetadataFreeBytes(directory).catch(() => undefined),
 };
 
 // A new update request means the previous server got through startup. A local install can
@@ -537,13 +601,26 @@ export async function databaseBackupBlocker(
   dbPath: string,
   probe: Partial<BackupSpaceProbe> = {},
 ): Promise<string | undefined> {
-  const { readFreeBytes, canClone } = { ...filesystemBackupSpaceProbe, ...probe };
+  const { readFreeBytes, canClone, readMetadataFreeBytes } = {
+    ...filesystemBackupSpaceProbe,
+    ...probe,
+  };
   const backupRoot = NodePath.join(baseDir, "runtime", "db-backup");
   await NodeFSP.mkdir(backupRoot, { recursive: true, mode: 0o700 });
   if (await isNoCopyOnWrite(dbPath)) await markNoCopyOnWrite(backupRoot);
   await removeAbandonedBackupCopies(backupRoot);
-  const [files, free] = await Promise.all([statDatabaseFiles(dbPath), readFreeBytes(backupRoot)]);
+  const [files, free, metadataFree] = await Promise.all([
+    statDatabaseFiles(dbPath),
+    readFreeBytes(backupRoot),
+    readMetadataFreeBytes(backupRoot),
+  ]);
   const size = files.reduce((total, file) => total + file.size, 0);
+  const gb = (bytes: number) => (bytes / GIB).toFixed(1);
+  const mb = (bytes: number) => Math.ceil(bytes / 1024 ** 2);
+  const metadataNeeded = size * CLONED_BACKUP_METADATA_FRACTION;
+  if (metadataFree !== undefined && metadataFree < metadataNeeded) {
+    return `Not enough free filesystem metadata space to back up the database before updating: ${mb(metadataNeeded)} MB needed, ${mb(metadataFree)} MB free. Free up disk space and try again. The server was not stopped.`;
+  }
   const fullCopyBytes = size * 1.05 + ONLINE_BACKUP_WAL_HEADROOM_BYTES;
   if (free >= fullCopyBytes) return undefined;
   const clonedBytes = Math.max(
@@ -552,7 +629,6 @@ export async function databaseBackupBlocker(
   );
   const needed = (await canClone(dbPath, backupRoot)) ? clonedBytes : fullCopyBytes;
   if (free >= needed) return undefined;
-  const gb = (bytes: number) => (bytes / GIB).toFixed(1);
   return `Not enough free disk space to back up the database before updating: ${gb(needed)} GB needed, ${gb(free)} GB free. Free up disk space and try again. The server was not stopped.`;
 }
 

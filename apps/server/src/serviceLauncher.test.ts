@@ -1931,4 +1931,29 @@ process.exit(context.update?.status === "pending" ? 1 : 0);
       assert.include(blocker ?? "", "The server was not stopped");
     }),
   );
+
+  it.effect("refuses updates when btrfs metadata cannot hold a reflinked backup", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-metadata-" });
+      const databasePath = path.join(root, "state.sqlite");
+      yield* writeSparseFile(databasePath, 8 * 1024 ** 3);
+      const check = (metadataFree: number | undefined) =>
+        Effect.promise(() =>
+          databaseBackupBlocker(root, databasePath, {
+            readFreeBytes: () => Promise.resolve(1024 ** 4),
+            canClone: () => Promise.resolve(true),
+            readMetadataFreeBytes: () => Promise.resolve(metadataFree),
+          }),
+        );
+
+      assert.isUndefined(yield* check(undefined));
+      assert.isUndefined(yield* check(1024 ** 3));
+      const blocker = yield* check(0.25 * 1024 ** 3);
+      assert.include(blocker ?? "", "metadata");
+      assert.include(blocker ?? "", "512 MB needed, 256 MB free");
+      assert.include(blocker ?? "", "The server was not stopped");
+    }),
+  );
 });
