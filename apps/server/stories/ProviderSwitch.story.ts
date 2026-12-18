@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import * as Effect from "effect/Effect";
 
 describe("Spec: Provider Switch & Context Handoff", () => {
   const codexModel = {
@@ -122,6 +123,45 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         }),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed", "completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect(
+    "changes the runtime mode during a run when only another provider's idle session detaches",
+    () => {
+      let claudeBusy = true;
+      const fixedModeClaude = Story.make({
+        name: "provider-switch-fixed-mode-claude",
+        defaultModel: claudeModel,
+        providers: {
+          claude: {
+            driver: "claudeAgent",
+            capabilities: {
+              sessions: {
+                supportsRuntimeModeSwitchInSession: false,
+                supportsMultipleProviderThreadsPerSession: false,
+              },
+            },
+            hasPendingBackgroundWork: Effect.sync(() => claudeBusy),
+          },
+          codex: { driver: "codex" },
+        },
+      });
+      const t1 = Thread.ref("runtime-mode-other-session");
+      return fixedModeClaude(
+        Story.runningTurn(t1, "claude turn 1"),
+        Story.when(Thread.queue(t1, "codex turn 2", { modelSelection: codexModel })),
+        // Claude's background work keeps its session bound while the queued handoff runs Codex.
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /codex turn 2/, { provider: fixedModeClaude.providers.codex }),
+        Story.projection(t1, () => {
+          claudeBusy = false;
+        }),
+        Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+        Story.projection(t1, (p) => assert.equal(p.thread.runtimeMode, "approval-required")),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "completed"]),
       );
     },
   );

@@ -1446,8 +1446,18 @@ export class GhosttyTerminalSurface {
     this.clearPrimedCopy();
     const data = this.core.encodeKey(event);
     if (data.length === 0) return;
-    // Don't insert delayed clipboard text into the prompt after an interrupt.
-    if (data === "\x03") this.cancelPendingPaste();
+    // Don't insert delayed clipboard text into the prompt after an interrupt or EOF. Kitty
+    // keyboard mode sends these keys as CSI u sequences rather than control bytes.
+    if (
+      data === "\x03" ||
+      data === "\x04" ||
+      (event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        /^[cd]$/i.test(event.key))
+    )
+      this.cancelPendingPaste();
     this.encodedKeyCodes.add(event.code);
     event.preventDefault();
     event.stopPropagation();
