@@ -166,8 +166,11 @@ describe("CDP relay", () => {
       sessionId,
     });
 
-    // A burst that ends, like a click that logs a few thousand rows, keeps the session.
-    for (let i = 0; i < 2_000; i++) relay.event("Runtime.consoleAPICalled", { args: [] }, "");
+    // Bursts that end, like refreshes that each log a few thousand rows, keep the session.
+    for (const time of [1_000, 2_800, 4_600]) {
+      now.mockReturnValue(time);
+      for (let i = 0; i < 2_001; i++) relay.event("Runtime.consoleAPICalled", { args: [] }, "");
+    }
     written.length = 0;
     relay.receive(JSON.stringify({ id: 3, method: "Runtime.evaluate", sessionId }));
     relay.event("Page.loadEventFired", { timestamp: 2 }, "");
@@ -179,9 +182,9 @@ describe("CDP relay", () => {
     expect(close).not.toHaveBeenCalled();
 
     // A page throwing in a loop for seconds closes the relay so the host can turn Runtime off.
-    for (const time of [2_000, 3_000]) {
-      now.mockReturnValue(time);
-      for (let i = 0; i < 2_001; i++) relay.event("Runtime.exceptionThrown", exception, "");
+    for (let i = 0; i < 7_500; i++) {
+      now.mockReturnValue(5_500 + i * 0.4);
+      relay.event("Runtime.exceptionThrown", exception, "");
     }
     expect(close).toHaveBeenCalledOnce();
   });

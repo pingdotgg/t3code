@@ -138,6 +138,7 @@ export function createCdpRelayConnection(
   let diagnosticSizeLeft = 0;
   let diagnosticsSeen = 0;
   let floodedWindows = 0;
+  let lastDiagnosticAt = Number.NEGATIVE_INFINITY;
   const send = (message: Record<string, unknown>) => {
     if (closed) return false;
     const method = message["method"];
@@ -447,7 +448,8 @@ export function createCdpRelayConnection(
       if (DIAGNOSTIC_EVENTS.has(method)) {
         const now = performance.now();
         if (now >= diagnosticWindowEnd) {
-          const unbroken = now < diagnosticWindowEnd + 1_000;
+          // A full second without diagnostics ends the streak, so separate bursts never add up.
+          const unbroken = now - lastDiagnosticAt < 1_000;
           floodedWindows =
             unbroken && diagnosticsSeen > DIAGNOSTIC_FLOOD_PER_SECOND ? floodedWindows + 1 : 0;
           diagnosticWindowEnd = now + 1_000;
@@ -455,6 +457,7 @@ export function createCdpRelayConnection(
           diagnosticSizeLeft = DIAGNOSTIC_SIZE_PER_SECOND;
           diagnosticsSeen = 0;
         }
+        lastDiagnosticAt = now;
         if (
           ++diagnosticsSeen > DIAGNOSTIC_FLOOD_PER_SECOND &&
           floodedWindows >= DIAGNOSTIC_FLOOD_SECONDS - 1
