@@ -64,7 +64,7 @@ describe("turnFoldReplies", () => {
         ),
       ).toEqual(["answer"]);
     });
-    it("counts link labels in a sign-off without treating images or code as short text", () => {
+    it("keeps the answer across plain or linked progress notes and short sign-offs", () => {
       const link = `[report](https://example.org/${"project/".repeat(50)}results)`;
       const before = (text: string, earlier: TurnFoldReplyEntry = answer) => [
         ...selectRetainedTurnFoldAssistantIds([
@@ -91,20 +91,21 @@ describe("turnFoldReplies", () => {
       expect(retained({ ...note, text: `## Findings\n\nChecks passed. See the ${link}.` })).toEqual(
         ["note"],
       );
-    });
-    it("looks past a linked progress note long enough to qualify as an answer", () => {
+
       const report = { ...answer, text: "The checks are complete. ".repeat(20) };
-      const link = `[report](https://example.org/${"project/".repeat(50)})`;
-      const note = {
-        ...answer,
-        id: "note",
-        text: `I'm checking the pending test results against the ${link} before I close out the run. The unit tests are complete and the browser checks are still waiting on the last background task.`,
-      };
       const edit = { kind: "work" } as const;
-      expect(retained(report, note)).toEqual(["answer"]);
-      expect(retained(report, edit, note)).toEqual(["answer"]);
-      expect(retained(report, edit, note, edit)).toEqual([]);
-      expect(retained(report, { ...note, text: `${note.text}\n\n## Findings` })).toEqual(["note"]);
+      for (const reference of ["report", link]) {
+        const progress = {
+          ...note,
+          text: `I'm checking the pending test results against the ${reference} before I close out the run. The unit tests are complete and the browser checks are still waiting on the last background task.`,
+        };
+        expect(retained(report, progress)).toEqual(["answer"]);
+        expect(retained(report, edit, progress)).toEqual(["answer"]);
+        expect(retained(report, edit, progress, edit)).toEqual([]);
+        expect(retained(report, { ...progress, text: `${progress.text}\n\n## Findings` })).toEqual([
+          "note",
+        ]);
+      }
     });
     it("keeps a long answer when one tool call separates them", () => {
       const longAnswer = { ...answer, text: `## Findings\n\n- ${answer.text}\n- ${answer.text}` };
