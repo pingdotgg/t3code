@@ -163,7 +163,13 @@ it("opens on the thread's model after it changed while the docked picker was clo
   await expect.element(search).not.toBeVisible();
   await expect.element(search).toHaveValue("");
 
+  // A closed picker does no work when the thread's model changes, as on a thread switch.
+  const hiddenSearch = search.element();
   await screen.getByRole("button", { name: "Switch to target" }).click();
+  await expect
+    .element(screen.getByRole("status", { name: "Docked model" }))
+    .toHaveTextContent("target");
+  expect(search.element()).toBe(hiddenSearch);
   await trigger.click();
   await expect.element(search).toHaveFocus();
   await expect.poll(highlighted).toContain("Target model");

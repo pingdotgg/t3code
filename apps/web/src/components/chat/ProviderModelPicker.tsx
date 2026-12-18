@@ -197,12 +197,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       ? undefined
       : selectedInstanceOptions[0]);
   const selection = `${activeInstanceId}:${selectedModel?.slug ?? props.model}`;
-  const [seen, setSeen] = useState({ selection, open: isMenuOpen });
-  if (seen.selection !== selection || seen.open !== isMenuOpen) {
-    setSeen({ selection, open: isMenuOpen });
-    // The list highlights its selected model only when it mounts, so a hidden copy made for
-    // another selection is replaced. A pick in the open picker keeps the contents it was made in.
-    if (keepMounted && seen.selection !== selection && !(seen.open && isMenuOpen)) {
+  // The list highlights its selected model only when it mounts, so contents made for another
+  // selection are replaced. That waits for the open: a closed picker does no work when the
+  // selection changes, as it does on every switch between threads.
+  const [contents, setContents] = useState({ madeFor: selection, open: isMenuOpen });
+  if (contents.open !== isMenuOpen) {
+    setContents({ madeFor: selection, open: isMenuOpen });
+    if (isMenuOpen && keepMounted && contents.madeFor !== selection) {
       setContentsVersion((version) => version + 1);
     }
   }
@@ -400,7 +401,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         setIsMenuOpen(open);
       }}
       onOpenChangeComplete={(open) => {
-        if (!open && keepMounted) setContentsVersion((version) => version + 1);
+        if (!open && keepMounted) {
+          setContentsVersion((version) => version + 1);
+          setContents((current) => ({ ...current, madeFor: selection }));
+        }
         const target = takeOpenTarget(triggerRef.current);
         if (open && docked && target) openTarget(target);
       }}
