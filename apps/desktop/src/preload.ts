@@ -175,11 +175,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.on(IpcChannels.BOT_SHORTCUT_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.BOT_SHORTCUT_CHANNEL, handler);
   },
-  onFloatingBotBlur: (listener) => {
-    const handler = () => listener();
-    ipcRenderer.on(IpcChannels.FLOATING_BOT_BLUR_CHANNEL, handler);
-    return () => ipcRenderer.removeListener(IpcChannels.FLOATING_BOT_BLUR_CHANNEL, handler);
-  },
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);

@@ -15136,27 +15136,7 @@
   "21143872c444ccc5": "Nie udało się wczytać artefaktów",
   "8a1f9bbe21d7c3c8": "Wstecz",
   "5eb8c8980296dbfb": "Dalej",
-  "a1bf6d612ebc74ab": "Uruchom polecenie",
-  "0c03bc558e0e0f29": ["Edytuj ", ["file"]],
-  "0cc140a123ea5c1b": ["Szukaj ", ["query"]],
-  "25a594c87ff100fb": ["Sieć: ", ["query"]],
-  "3f079e71439d3133": ["Podagent · ", ["task"]],
-  "97f541fa4de53640": ["Myśli · ", ["detail"]],
-  "acf0bf2c4a2b3ad0": ["Plan (", ["completed"], "/", ["total"], ")"],
-  "2bd9fbecc76dfad7": [
-    [
-      "_gt_1",
-      "plural",
-      {
-        "one": [["count"], " krok"],
-        "other": [["count"], " kroków"]
-      }
-    ],
-    " · ",
-    ["label"]
-  ],
   "0402a1eb52686023": "Tura nie powiodła się",
-  "8b92e3db780d1b72": "Rozmowa skompresowana",
   "c317fa79a76d4963": "Źródło",
   "552a619e54d5a384": "Brak artefaktów dla tej wersji",
   "92bb23bf0e906311": ["Ta gałąź jest nieaktualna względem ", ["baseBranch"], "."],
@@ -19605,7 +19585,6 @@
   "47b57c49cb008997": "Ponów ładowanie",
   "8dcb6743dc763353": "Najnowsze",
   "c934da5324458f35": "Myśli…",
-  "103fb47ac30e6467": "Otwórz w głównym",
   "ca65868d3737f6b9": "Kompaktowa wysokość",
   "a5c3c7ae846ce34d": "Rozwiń wysokość",
   "3ff3dc70aa94787d": "Model nowych wątków w tym projekcie.",
@@ -25757,8 +25736,6 @@
   "92d0116ab65daf49": "Otwórz pływającego bota",
   "5b5f682b62b57c11": "Przywróć domyślny folder bota",
   "0cbf3fb2f9d45aad": "Bot",
-  "389f18ef58024376": "Odepnij pływającego bota",
-  "7601c05ae2edca6d": "Przypnij pływającego bota",
   "3a9ec588a975d8c6": "Otwórz w głównym oknie",
   "5ae2b3ee66548b5c": "Zatwierdzenie uprawnień",
   "3a3a377211da5e3b": "Nie udało się odpowiedzieć na zatwierdzenie",

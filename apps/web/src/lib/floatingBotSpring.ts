@@ -37,7 +37,7 @@ const FLOATING_BOT_FEED_FADE = { top: 28, bottom: 16, bleedTop: 14, bleedBottom:
 /**
  * How far a bubble's glass reaches past the mask's outer stops, where the mask hides it. More than
  * a corner radius, so the cut and its corners never show. Left uncut, a tall bubble's glass runs up
- * under the header and off the window.
+ * off the window.
  */
 const FLOATING_BOT_FEED_GLASS_OVERHANG = 24;
 
@@ -168,7 +168,7 @@ export interface FloatingBotMeasuredElement {
   readonly height: number;
   readonly cornerRadius: number;
   readonly opacity?: number;
-  readonly role: "header" | "bubble" | "pending" | "composer";
+  readonly role: "bubble" | "pending" | "composer";
 }
 
 export interface FloatingBotFeedClip {
@@ -198,7 +198,7 @@ export function buildFloatingBotGlassFrame(input: {
       ? null
       : computeFloatingBotFeedMask(feedClip.top, feedClip.bottom, feedClip.fade);
 
-  // Fixed chrome (header, composer, pending cards) always gets glass; bubbles follow newest
+  // Fixed chrome (the dock, pending cards) always gets glass; bubbles follow newest
   // first, so a dense thread loses glass on its oldest visible bubbles and never on the composer.
   const rects: FloatingBotGlassRect[] = [];
   const feedRects: FloatingBotGlassRect[] = [];
@@ -234,9 +234,7 @@ export function buildFloatingBotGlassFrame(input: {
       opacity,
     });
 
-    // Exclude the top floating header pill from the lower interactive envelope so empty air
-    // between the header pill and a short 1-2 bubble chat remains click-through to apps behind.
-    if (el.role !== "header" && visibleBottom > visibleTop) {
+    if (visibleBottom > visibleTop) {
       if (el.x < minX) minX = el.x;
       if (visibleTop < minY) minY = visibleTop;
       if (el.x + el.width > maxX) maxX = el.x + el.width;

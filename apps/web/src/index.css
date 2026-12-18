@@ -257,6 +257,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      compositor updates discrete frames instead of every vsync. */
   --animate-status-pulse: status-pulse 2s infinite;
   --animate-status-ping: status-ping 2s infinite;
+  /* The floating bot's working highlight hops across its three dots, a step every 400ms. */
+  --animate-floating-bot-working: floating-bot-working 1.2s steps(3) infinite;
   /* Stash pulses hold a highlight for 1.2s; the row then eases back over 200ms, the count snaps.
      The row alternates two identical keyframes so each stash restarts it without a remount. */
   --animate-stash-pulse-row: stash-pulse-row 1400ms;
@@ -380,6 +382,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     }
     100% {
       opacity: 1;
+    }
+  }
+  @keyframes floating-bot-working {
+    to {
+      /* Three steps of one dot pitch: a 6px dot and its 4px gap. */
+      translate: 1.875rem 0;
     }
   }
   @keyframes step-in {
@@ -2950,7 +2958,7 @@ html[data-floating-bot-window="true"] body {
 }
 
 @layer components {
-  /* Individual Air-Float Liquid Glass islands (header pill, bubbles, pending card, input capsule). */
+  /* Individual Air-Float Liquid Glass islands (bubbles, pending card, dock). */
   .floating-bot-glass-island {
     --floating-bot-rim-top: rgb(255 255 255 / 72%);
     --floating-bot-rim-bottom: rgb(0 0 0 / 10%);

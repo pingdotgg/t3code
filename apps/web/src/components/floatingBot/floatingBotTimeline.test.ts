@@ -33,15 +33,19 @@ function makeProjectedRow(
   };
 }
 
-function baseFields(id: string, ordinal: number, providerTurnId: ProviderTurnId | null = null) {
+function baseFields(
+  id: string,
+  ordinal: number,
+  options: { readonly providerTurnId?: ProviderTurnId; readonly runId?: RunId | null } = {},
+) {
   return {
     id: TurnItemId.make(id),
     threadId: THREAD_ID,
     ordinal,
-    runId: RUN_ID,
+    runId: options.runId === undefined ? RUN_ID : options.runId,
     nodeId: null,
     providerThreadId: null,
-    providerTurnId,
+    providerTurnId: options.providerTurnId ?? null,
     nativeItemRef: null,
     parentItemId: null,
     source: { kind: "system" as const },
@@ -53,72 +57,89 @@ function baseFields(id: string, ordinal: number, providerTurnId: ProviderTurnId 
   };
 }
 
+type Fields = ReturnType<typeof baseFields>;
+
+function userMessage(
+  fields: Fields,
+  text: string,
+  sender: Partial<
+    Pick<
+      Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+      "createdBy" | "creationSource" | "inputIntent"
+    >
+  > = {},
+): OrchestrationV2TurnItem {
+  return {
+    ...fields,
+    type: "user_message",
+    messageId: MessageId.make(`m-${fields.id}`),
+    text,
+    inputIntent: "turn_start",
+    createdBy: "user",
+    creationSource: "web",
+    attachments: [],
+    ...sender,
+  };
+}
+
+function assistantMessage(fields: Fields, text: string): OrchestrationV2TurnItem {
+  return {
+    ...fields,
+    type: "assistant_message",
+    messageId: MessageId.make(`m-${fields.id}`),
+    text,
+    streaming: false,
+  };
+}
+
+function sendMessage(fields: Fields, message: string, final: boolean): OrchestrationV2TurnItem {
+  const sent = { emotion: { label: "happy" as const }, final };
+  return {
+    ...fields,
+    type: "dynamic_tool",
+    toolName: "send_message",
+    input: { message, ...sent },
+    output: { sentMessage: message, ...sent },
+  };
+}
+
+function bubblesOf(
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  unfinishedRunIds: ReadonlyArray<RunId> = [],
+) {
+  return deriveFloatingBotBubbles({
+    visibleTurnItems: items.map((item, index) => makeProjectedRow(item, index + 1)),
+    optimisticMessages: [],
+    unfinishedRunIds: new Set(unfinishedRunIds),
+  }).map((bubble) => (bubble.kind === "error" ? bubble.message : bubble.text));
+}
+
 describe("floatingBotTimeline", () => {
-  it("groups consecutive tools into one work pill, dedupes send_message replies, and carries emotion metadata", () => {
-    const providerTurnId = "turn-1" as ProviderTurnId;
-    const rows: OrchestrationV2ProjectedTurnItem[] = [
-      makeProjectedRow(
-        {
-          ...baseFields("u1", 1, providerTurnId),
-          type: "user_message",
-          messageId: MessageId.make("m1"),
-          text: "mbp4 배포됐어?",
-          inputIntent: "turn_start",
-          createdBy: "user",
-          creationSource: "web",
-          attachments: [],
-        },
-        1,
-      ),
-      makeProjectedRow(
-        {
-          ...baseFields("c1", 2, providerTurnId),
-          type: "command_execution",
-          input: "ssh mbp-m4 version",
-          description: "Check mbp4 version",
-        },
-        2,
-      ),
-      makeProjectedRow(
-        {
-          ...baseFields("f1", 3, providerTurnId),
-          type: "file_change",
-          fileName: "apps/desktop/src/window/FloatingBotGlass.ts",
-          additions: 14,
-          deletions: 2,
-        },
-        3,
-      ),
-      makeProjectedRow(
-        {
-          ...baseFields("dt1", 4, providerTurnId),
-          type: "dynamic_tool",
-          toolName: "send_message",
-          input: { message: "배포 완료했습니다.", emotion: { label: "happy" }, final: true },
-          output: {
-            sentMessage: "배포 완료했습니다.",
-            emotion: { label: "happy" },
-            final: true,
-          },
-        },
-        4,
-      ),
-      makeProjectedRow(
-        {
-          ...baseFields("a1", 5, providerTurnId),
-          type: "assistant_message",
-          messageId: MessageId.make("m2"),
-          text: "배포 완료했습니다.",
-          streaming: false,
-        },
-        5,
-      ),
-    ];
+  it("shows what the user wrote and what the bot sent, and none of the run's other text or steps", () => {
+    const turn = { providerTurnId: "turn-1" as ProviderTurnId };
+    const rows = [
+      userMessage(baseFields("u1", 1, turn), "mbp4 배포됐어?"),
+      assistantMessage(baseFields("a0", 2, turn), "확인해 보겠습니다."),
+      {
+        ...baseFields("c1", 3, turn),
+        type: "command_execution",
+        input: "ssh mbp-m4 version",
+        description: "Check mbp4 version",
+      },
+      sendMessage(baseFields("dt0", 4, turn), "버전을 확인하는 중입니다.", false),
+      sendMessage(baseFields("dt1", 5, turn), "배포 완료했습니다.", true),
+      assistantMessage(baseFields("a1", 6, turn), "배포 완료했습니다."),
+      userMessage(baseFields("u2", 7), "하위 스레드 보고", {
+        createdBy: "agent",
+        creationSource: "mcp",
+      }),
+      assistantMessage(baseFields("a2", 8), "보고를 확인했습니다."),
+    ] satisfies OrchestrationV2TurnItem[];
 
     const bubbles = deriveFloatingBotBubbles({
-      visibleTurnItems: rows,
+      visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
       optimisticMessages: [
-        { id: "m1", text: "mbp4 배포됐어?", attachments: [], createdAt: "2026-12-18T12:00:00Z" },
+        { id: "m-u1", text: "mbp4 배포됐어?", attachments: [], createdAt: "2026-12-18T12:00:00Z" },
         {
           id: "m-pending",
           text: "다음 작업 시작해줘",
@@ -126,25 +147,61 @@ describe("floatingBotTimeline", () => {
           createdAt: "2026-12-18T12:01:00Z",
         },
       ],
+      unfinishedRunIds: new Set(),
     });
 
-    expect(bubbles).toHaveLength(4);
-    expect(bubbles[0]).toMatchObject({ kind: "user", messageId: "m1", pending: false });
-    expect(bubbles[1]).toMatchObject({
-      kind: "work",
-      running: false,
-      summary: "2 steps · Edit FloatingBotGlass.ts",
-    });
-    expect(bubbles[2]).toMatchObject({
-      kind: "assistant",
-      text: "배포 완료했습니다.",
-      botMessage: { emotion: "happy", final: true },
-    });
-    expect(bubbles[3]).toMatchObject({
-      kind: "user",
-      messageId: "m-pending",
-      pending: true,
-    });
+    expect(bubbles).toMatchObject([
+      { kind: "user", messageId: "m-u1", pending: false },
+      { kind: "assistant", text: "버전을 확인하는 중입니다.", botMessage: { final: false } },
+      {
+        kind: "assistant",
+        id: "a1",
+        text: "배포 완료했습니다.",
+        botMessage: { emotion: "happy", final: true },
+      },
+      { kind: "user", messageId: "m-pending", pending: true },
+    ]);
+  });
+
+  it("shows a reply the bot left as plain text once its run completed, as synced and older history holds", () => {
+    const local = [
+      userMessage(baseFields("u1", 1), "오늘 일정 알려줘"),
+      assistantMessage(baseFields("a1", 2), "캘린더를 확인하겠습니다."),
+      assistantMessage(baseFields("a2", 3), "오늘은 회의가 두 건 있습니다."),
+    ];
+    expect(bubblesOf(local, [RUN_ID])).toEqual(["오늘 일정 알려줘"]);
+    expect(bubblesOf(local)).toEqual(["오늘 일정 알려줘", "오늘은 회의가 두 건 있습니다."]);
+
+    // A message that steers the run does not end the exchange, so the text before it is no reply.
+    const turn = { providerTurnId: "turn-2" as ProviderTurnId };
+    expect(
+      bubblesOf([
+        userMessage(baseFields("u1", 1), "배포해 줘"),
+        assistantMessage(baseFields("a1", 2), "로그부터 보겠습니다."),
+        userMessage(baseFields("u2", 3), "스테이징에만", { inputIntent: "steer" }),
+        sendMessage(baseFields("dt1", 4, turn), "스테이징에 배포했습니다.", true),
+        assistantMessage(baseFields("a2", 5, turn), "스테이징에 배포했습니다."),
+      ]),
+    ).toEqual(["배포해 줘", "스테이징에만", "스테이징에 배포했습니다."]);
+
+    const synced = { runId: null };
+    expect(
+      bubblesOf([
+        userMessage(baseFields("bot-sync:1", 1, synced), "다른 Mac에서 보낸 질문", {
+          creationSource: "server",
+        }),
+        assistantMessage(baseFields("bot-sync:2", 2, synced), "다른 Mac에서 한 답"),
+        userMessage(baseFields("u2", 3), "이어서 질문"),
+        sendMessage(baseFields("dt1", 4), "진행 상황입니다.", false),
+        assistantMessage(baseFields("a3", 5), "마지막 답입니다."),
+      ]),
+    ).toEqual([
+      "다른 Mac에서 보낸 질문",
+      "다른 Mac에서 한 답",
+      "이어서 질문",
+      "진행 상황입니다.",
+      "마지막 답입니다.",
+    ]);
   });
 
   it("triggers upward infinite scroll near top and preserves scroll position when older turns prepend", () => {

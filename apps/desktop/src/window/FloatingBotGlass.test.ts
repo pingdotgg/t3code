@@ -48,7 +48,7 @@ describe("FloatingBotGlass", () => {
       y: 40 + 900 - panel.height + insets.bottom,
     });
 
-    // Dragging upward brings the header flush to the menu bar.
+    // Dragging upward brings the islands flush to the menu bar.
     expect(
       computeFloatingBotDraggedPosition(
         { x: 500, y: 600 },
@@ -168,11 +168,11 @@ describe("FloatingBotGlass", () => {
       ],
       interactiveRect: { x: 12, y: 180, width: 380, height: 148 },
     };
-    // Inside header pill
+    // Inside a glass rect above the envelope
     expect(isPointInsideFloatingBotFrame({ x: 340, y: 215 }, { x: 300, y: 200 }, frame, 16)).toBe(
       true,
     );
-    // Inside empty air between header pill (y=32) and short bubble stack (y=180)
+    // Inside empty air between that rect (y=32) and a short bubble stack (y=180)
     expect(isPointInsideFloatingBotFrame({ x: 340, y: 300 }, { x: 300, y: 200 }, frame, 16)).toBe(
       false,
     );

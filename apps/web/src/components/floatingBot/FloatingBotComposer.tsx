@@ -43,6 +43,7 @@ import {
   type ClipboardEvent as ReactClipboardEvent,
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   type RefObject,
   useEffect,
   useLayoutEffect,
@@ -68,7 +69,7 @@ import {
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
-import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { cn, newMessageId } from "../../lib/utils";
 import { getAppModelOptionsForInstance } from "../../modelSelection";
 import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "../../providerInstances";
@@ -98,6 +99,11 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
+import {
+  FLOATING_BOT_DOCK_DRAG_CLASS,
+  FLOATING_BOT_DOCK_SELECTOR,
+  type FloatingBotDockDragHandlers,
+} from "./FloatingBotDock";
 import type {
   FloatingBotAttachmentChip,
   FloatingBotOptimisticMessage,
@@ -186,24 +192,29 @@ export function FloatingBotComposer({
   threadRef,
   status,
   textareaRef,
+  draggable,
+  dragHandlers,
+  menu,
+  closeButton,
   onOptimisticMessage,
   onRemoveOptimisticMessage,
-  onFilePickerActiveChange,
   onError,
   onGeometryChange,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly status: ThreadListStatus | null;
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
+  readonly draggable: boolean;
+  readonly dragHandlers: FloatingBotDockDragHandlers;
+  readonly menu: ReactNode;
+  readonly closeButton: ReactNode;
   readonly onOptimisticMessage: (threadKey: string, message: FloatingBotOptimisticMessage) => void;
   readonly onRemoveOptimisticMessage: (threadKey: string, messageId: string) => void;
-  readonly onFilePickerActiveChange: (active: boolean) => void;
   readonly onError: (message: string) => void;
   readonly onGeometryChange: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const ownerWindow = useOwnerWindow();
   const threadKey = scopedThreadKey(threadRef);
   const shell = useQuietThreadShell(threadRef);
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
@@ -225,6 +236,7 @@ export function FloatingBotComposer({
   });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const modelSwitchSeqRef = useRef(0);
   const [attachments, setAttachments] = useState<ReadonlyArray<LocalAttachment>>([]);
   const [sending, setSending] = useState(false);
@@ -238,19 +250,6 @@ export function FloatingBotComposer({
   useEffect(() => {
     attachmentsRef.current = attachments;
   }, [attachments]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the native file-picker blur guard when the OS dialog cancels, returns focus, or unmounts
-  useEffect(() => {
-    const inputEl = fileInputRef.current;
-    const clearPickerGuard = () => onFilePickerActiveChange(false);
-    inputEl?.addEventListener("cancel", clearPickerGuard);
-    ownerWindow.addEventListener("focus", clearPickerGuard);
-    return () => {
-      inputEl?.removeEventListener("cancel", clearPickerGuard);
-      ownerWindow.removeEventListener("focus", clearPickerGuard);
-      onFilePickerActiveChange(false);
-    };
-  }, [ownerWindow, onFilePickerActiveChange]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes staged preview object URLs and cancels held uploads on unmount without deleting attachments already sent to startThreadTurn
   useEffect(() => {
@@ -613,7 +612,6 @@ export function FloatingBotComposer({
   };
 
   const openFilePicker = () => {
-    onFilePickerActiveChange(true);
     fileInputRef.current?.click();
   };
 
@@ -625,11 +623,13 @@ export function FloatingBotComposer({
       data-slot="floating-bot-composer"
       data-floating-glass-rect="composer"
       data-floating-glass-radius="20"
+      {...dragHandlers}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={cn(
-        "floating-bot-glass-island pointer-events-auto flex shrink-0 flex-col gap-1.5 rounded-3xl px-2.5 py-2 transition-colors",
+        "floating-bot-glass-island pointer-events-auto flex shrink-0 flex-col gap-1 rounded-3xl px-2.5 py-2 transition-colors",
+        draggable && FLOATING_BOT_DOCK_DRAG_CLASS,
         dragOver && "ring-1 ring-primary",
       )}
     >
@@ -639,7 +639,6 @@ export function FloatingBotComposer({
         multiple
         className="hidden"
         onChange={(event) => {
-          onFilePickerActiveChange(false);
           if (event.target.files) ingestFiles(event.target.files);
           event.target.value = "";
         }}
@@ -695,109 +694,116 @@ export function FloatingBotComposer({
         </div>
       ) : null}
 
-      {/* The controls sit in bands as tall as one line of the input, so they line up with its
-          text whatever their own height, and stay on the last line of a longer draft. */}
-      <div className="flex items-end gap-1.5">
-        <div className="flex h-7 shrink-0 items-center">
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            type="button"
-            disabled={!canOperate || sending}
-            aria-label={gt`Attach files`}
-            onClick={openFilePicker}
-          >
-            <PaperclipIcon />
-          </Button>
-        </div>
+      <textarea
+        ref={textareaRef}
+        rows={1}
+        value={prompt}
+        disabled={!canOperate || shell === null}
+        data-testid="floating-bot-composer-input"
+        aria-label={gt`Message Bot`}
+        placeholder={isWorking ? gt`Steer or follow up…` : gt`Ask Bot anything…`}
+        onChange={(event) => setDraftPrompt(threadRef, event.target.value)}
+        onKeyDown={handleKeyDown}
+        onPaste={handlePaste}
+        className="min-h-7 max-h-27 w-full resize-none bg-transparent px-1.5 py-1.5 text-xs leading-4 text-foreground placeholder:text-muted-foreground focus:outline-none"
+      />
 
-        <textarea
-          ref={textareaRef}
-          rows={1}
-          value={prompt}
-          disabled={!canOperate || shell === null}
-          data-testid="floating-bot-composer-input"
-          aria-label={gt`Message Bot`}
-          placeholder={isWorking ? gt`Steer or follow up…` : gt`Ask Bot anything…`}
-          onChange={(event) => setDraftPrompt(threadRef, event.target.value)}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          className="min-h-7 max-h-27 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-xs leading-4 text-foreground placeholder:text-muted-foreground focus:outline-none"
-        />
-
-        <div className="flex h-7 shrink-0 items-center gap-1.5">
-          {visibleInstanceEntries.length > 0 ? (
-            <Menu>
-              <MenuTrigger
-                disabled={!canOperate || sending}
-                render={<Button size="xs" variant="ghost" className="max-w-28 shrink-0" />}
+      <div className="flex h-7 items-center gap-1.5">
+        {closeButton}
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          type="button"
+          disabled={!canOperate || sending}
+          aria-label={gt`Attach files`}
+          onClick={openFilePicker}
+        >
+          <PaperclipIcon />
+        </Button>
+        {menu}
+        {visibleInstanceEntries.length > 0 ? (
+          <Menu>
+            <MenuTrigger
+              disabled={!canOperate || sending}
+              render={
+                <Button
+                  ref={modelTriggerRef}
+                  size="xs"
+                  variant="ghost"
+                  className="min-w-0 shrink"
+                />
+              }
+            >
+              <span className="truncate text-2xs text-muted-foreground">{activeModelLabel}</span>
+              <ChevronDownIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
+            </MenuTrigger>
+            <MenuPopup
+              side="top"
+              align="start"
+              anchor={() => modelTriggerRef.current?.closest(FLOATING_BOT_DOCK_SELECTOR) ?? null}
+              className="max-h-72 max-w-[340px] overflow-y-auto"
+            >
+              <MenuRadioGroup
+                value={selectedModelValue}
+                onValueChange={(value: string) => {
+                  const sep = value.indexOf("::");
+                  if (sep <= 0) return;
+                  const instanceId = value.slice(0, sep) as ProviderInstanceId;
+                  const modelSlug = value.slice(sep + 2);
+                  void handleSelectModel(instanceId, modelSlug);
+                }}
               >
-                <span className="truncate text-3xs text-muted-foreground">{activeModelLabel}</span>
-                <ChevronDownIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
-              </MenuTrigger>
-              <MenuPopup side="top" align="end" className="max-h-72 max-w-[340px] overflow-y-auto">
-                <MenuRadioGroup
-                  value={selectedModelValue}
-                  onValueChange={(value: string) => {
-                    const sep = value.indexOf("::");
-                    if (sep <= 0) return;
-                    const instanceId = value.slice(0, sep) as ProviderInstanceId;
-                    const modelSlug = value.slice(sep + 2);
-                    void handleSelectModel(instanceId, modelSlug);
-                  }}
-                >
-                  {visibleInstanceEntries.map((entry, entryIndex) => (
-                    <div key={entry.instanceId}>
-                      {entryIndex > 0 ? <MenuSeparator /> : null}
-                      <MenuGroup>
-                        <MenuGroupLabel>{entry.displayName}</MenuGroupLabel>
-                        {entry.models.map((model) => {
-                          const value = `${entry.instanceId}::${model.slug}`;
-                          return (
-                            <MenuRadioItem key={value} value={value} closeOnClick>
-                              <span className="flex min-w-0 flex-1 items-center gap-2">
-                                <span className="flex-1 truncate text-xs">
-                                  {getTriggerDisplayModelName(model, entry.driverKind)}
-                                </span>
-                                <MenuRadioItemIndicator />
+                {visibleInstanceEntries.map((entry, entryIndex) => (
+                  <div key={entry.instanceId}>
+                    {entryIndex > 0 ? <MenuSeparator /> : null}
+                    <MenuGroup>
+                      <MenuGroupLabel>{entry.displayName}</MenuGroupLabel>
+                      {entry.models.map((model) => {
+                        const value = `${entry.instanceId}::${model.slug}`;
+                        return (
+                          <MenuRadioItem key={value} value={value} closeOnClick>
+                            <span className="flex min-w-0 flex-1 items-center gap-2">
+                              <span className="flex-1 truncate text-xs">
+                                {getTriggerDisplayModelName(model, entry.driverKind)}
                               </span>
-                            </MenuRadioItem>
-                          );
-                        })}
-                      </MenuGroup>
-                    </div>
-                  ))}
-                </MenuRadioGroup>
-              </MenuPopup>
-            </Menu>
-          ) : null}
-
-          {showStopButton ? (
-            <button
-              type="button"
-              disabled={!canOperate}
-              aria-label={gt`Stop response`}
-              onClick={() => void handleInterrupt()}
-              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85 disabled:cursor-default disabled:opacity-30"
-            >
-              <SquareIcon aria-hidden className="size-2.5 fill-current" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={!canOperate || sending || !hasPayload}
-              aria-label={gt`Send message`}
-              onClick={() => void handleSend()}
-              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85 disabled:cursor-default disabled:opacity-30"
-            >
-              {sending ? (
-                <Spinner size="xs" />
-              ) : (
-                <ArrowUpIcon aria-hidden className="size-3.5 stroke-2" />
-              )}
-            </button>
-          )}
-        </div>
+                              <MenuRadioItemIndicator />
+                            </span>
+                          </MenuRadioItem>
+                        );
+                      })}
+                    </MenuGroup>
+                  </div>
+                ))}
+              </MenuRadioGroup>
+            </MenuPopup>
+          </Menu>
+        ) : null}
+        <div className="min-w-4 flex-1" aria-hidden />
+        {showStopButton ? (
+          <button
+            type="button"
+            disabled={!canOperate}
+            aria-label={gt`Stop response`}
+            onClick={() => void handleInterrupt()}
+            className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85 disabled:cursor-default disabled:opacity-30"
+          >
+            <SquareIcon aria-hidden className="size-2.5 fill-current" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={!canOperate || sending || !hasPayload}
+            aria-label={gt`Send message`}
+            onClick={() => void handleSend()}
+            className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85 disabled:cursor-default disabled:opacity-30"
+          >
+            {sending ? (
+              <Spinner size="xs" />
+            ) : (
+              <ArrowUpIcon aria-hidden className="size-3.5 stroke-2" />
+            )}
+          </button>
+        )}
       </div>
     </div>
   );

@@ -5,10 +5,7 @@ import {
   AlertCircleIcon,
   ArrowDownIcon,
   CheckIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   CopyIcon,
-  ExternalLinkIcon,
   FileIcon,
   ImageIcon,
   RotateCwIcon,
@@ -34,7 +31,6 @@ import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { botWorkspaceRootAtom } from "../../state/bot";
 import {
-  useAssistantMessageText,
   useQuietThreadProjection,
   useThreadHistory,
   useTimelineVisibleTurnItems,
@@ -43,7 +39,6 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { BotEmotionDotButton, BotEmotionInspector } from "../chat/BotEmotionDot";
-import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import {
   computePreservedUpwardScrollTop,
@@ -54,8 +49,11 @@ import {
   type FloatingBotOptimisticMessage,
 } from "./floatingBotTimeline";
 
-// Below this the jump pill would stick out of the feed, over the header.
+// Below this the jump pill would stick out above the feed.
 const JUMP_LATEST_MIN_FEED_HEIGHT_PX = 48;
+// A run's steps are hidden, so the newest history can hold nothing to show. A feed its messages
+// do not fill keeps loading older turns, one turn a load, up to this many loads per opening.
+const MAX_FILL_LOADS = 8;
 
 interface ScrollAnchorSnapshot {
   readonly bubbleId: string;
@@ -97,8 +95,8 @@ export function FloatingBotFeed({
   open,
   desktopPanel,
   optimisticMessages,
+  working,
   onPruneOptimisticMessages,
-  onOpenMain,
   fadeRef,
   onGeometryChange,
 }: {
@@ -106,8 +104,9 @@ export function FloatingBotFeed({
   readonly open: boolean;
   readonly desktopPanel: boolean;
   readonly optimisticMessages: ReadonlyArray<FloatingBotOptimisticMessage>;
+  /** The bot is on a run. The feed shows that as an animation, never as the run's steps. */
+  readonly working: boolean;
   readonly onPruneOptimisticMessages: (messageIds: ReadonlyArray<string>) => void;
-  readonly onOpenMain: () => void;
   /** The fade the feed currently shows, for the host to mirror onto the native glass. */
   readonly fadeRef: RefObject<FloatingBotFeedFade>;
   readonly onGeometryChange: () => void;
@@ -133,8 +132,9 @@ export function FloatingBotFeed({
   const prependAnchorRef = useRef<ScrollAnchorSnapshot | null>(null);
   const loadingInFlightRef = useRef(false);
   const previousLoadingRef = useRef(false);
-  const lastLoadBubbleCountRef = useRef(0);
-  const lastLoadFirstIdRef = useRef<string | null>(null);
+  const lastLoadItemCountRef = useRef(0);
+  const lastLoadFirstItemIdRef = useRef<string | null>(null);
+  const fillLoadsRef = useRef(0);
   const appliedFadeKeyRef = useRef("");
   const appliedScrollbarWidthRef = useRef(0);
 
@@ -144,10 +144,20 @@ export function FloatingBotFeed({
   const bubbles = deriveFloatingBotBubbles({
     visibleTurnItems,
     optimisticMessages,
+    unfinishedRunIds: new Set(
+      projection?.runs.flatMap((run) => (run.status === "completed" ? [] : [run.id])),
+    ),
     resolve: m,
   });
   const firstBubbleId = bubbles[0]?.id ?? null;
-  const lastBubbleId = bubbles.at(-1)?.id ?? null;
+  const firstItemId = visibleTurnItems[0]?.item.id ?? null;
+  const lastBubble = bubbles.at(-1);
+  const lastBubbleId = lastBubble?.id ?? null;
+  // After its final reply the bot only repeats that text to end the run.
+  const showWorking =
+    lastBubble?.kind === "user"
+      ? working || lastBubble.pending
+      : working && !(lastBubble?.kind === "assistant" && lastBubble.botMessage?.final === true);
   const feedLayoutKey = `${firstBubbleId ?? ""}|${lastBubbleId ?? ""}|${bubbles.length}|${threadHistory.loading ? "1" : "0"}`;
   const hasMoreHistory = threadHistory.hasMoreHistory;
   const historyGaps = threadHistory.gaps ?? [];
@@ -162,7 +172,11 @@ export function FloatingBotFeed({
           .filter(
             (opt) =>
               visibleTurnItems.some(
-                ({ item }) => item.type === "user_message" && item.messageId === opt.id,
+                ({ item }) =>
+                  item.type === "user_message" &&
+                  item.messageId === opt.id &&
+                  // A queued message has no bubble of its own until its run starts.
+                  !(item.inputIntent === "queued_turn" && item.status === "pending"),
               ) ||
               (projection?.runs.some(
                 (run) =>
@@ -227,7 +241,9 @@ export function FloatingBotFeed({
       const scroller = scrollRef.current;
       if (scroller === null || loadingInFlightRef.current || threadHistory.loading) return;
       if (!ignoreError && threadHistory.error !== null) return;
-      if (!allowAtBottom && stickToBottomRef.current) return;
+      const fill =
+        scroller.scrollHeight <= scroller.clientHeight && fillLoadsRef.current < MAX_FILL_LOADS;
+      if (!fill && !allowAtBottom && stickToBottomRef.current) return;
 
       const shouldLoadHistory = ignoreError
         ? hasMoreHistory
@@ -246,14 +262,19 @@ export function FloatingBotFeed({
 
       if (!shouldLoadHistory && !shouldLoadGap) return;
 
-      if (allowAtBottom) {
-        stickToBottomRef.current = false;
-        jumpingToLatestRef.current = false;
+      if (fill) {
+        // Nothing scrolls yet, so the feed stays on its newest bubble while older ones arrive.
+        fillLoadsRef.current += 1;
+      } else {
+        if (allowAtBottom) {
+          stickToBottomRef.current = false;
+          jumpingToLatestRef.current = false;
+        }
+        prependActiveRef.current = true;
+        prependAnchorRef.current = captureTopVisibleBubbleAnchor(scroller);
       }
-      prependActiveRef.current = true;
-      prependAnchorRef.current = captureTopVisibleBubbleAnchor(scroller);
-      lastLoadBubbleCountRef.current = bubbles.length;
-      lastLoadFirstIdRef.current = firstBubbleId;
+      lastLoadItemCountRef.current = visibleTurnItems.length;
+      lastLoadFirstItemIdRef.current = firstItemId;
       loadingInFlightRef.current = true;
 
       const input = shouldLoadGap
@@ -325,6 +346,7 @@ export function FloatingBotFeed({
     jumpingToLatestRef.current = false;
     prependActiveRef.current = false;
     prependAnchorRef.current = null;
+    fillLoadsRef.current = 0;
     scroller.scrollTop = scroller.scrollHeight;
     updateScrollFlags(scroller);
     onGeometryChange();
@@ -343,12 +365,18 @@ export function FloatingBotFeed({
     if (!wasLoading || threadHistory.loading || !open || !hasAnyEarlier) return;
     // The store has already transitioned loading -> false, so clear loadingInFlightRef ahead of .finally().
     loadingInFlightRef.current = false;
-    if (threadHistory.error !== null || stickToBottomRef.current) return;
     const scroller = scrollRef.current;
-    if (scroller === null || scroller.scrollTop > FLOATING_BOT_INFINITE_SCROLL_THRESHOLD_PX) return;
+    if (threadHistory.error !== null || scroller === null) return;
+    const filled = scroller.scrollHeight > scroller.clientHeight;
+    if (
+      filled &&
+      (stickToBottomRef.current || scroller.scrollTop > FLOATING_BOT_INFINITE_SCROLL_THRESHOLD_PX)
+    ) {
+      return;
+    }
     const madeProgress =
-      bubbles.length !== lastLoadBubbleCountRef.current ||
-      firstBubbleId !== lastLoadFirstIdRef.current;
+      visibleTurnItems.length !== lastLoadItemCountRef.current ||
+      firstItemId !== lastLoadFirstItemIdRef.current;
     if (madeProgress) {
       triggerLoadEarlier({ ignoreError: false, allowAtBottom: false });
     }
@@ -357,8 +385,8 @@ export function FloatingBotFeed({
     threadHistory.error,
     open,
     hasAnyEarlier,
-    bubbles.length,
-    firstBubbleId,
+    visibleTurnItems.length,
+    firstItemId,
     scrollRef,
     triggerLoadEarlier,
   ]);
@@ -505,7 +533,7 @@ export function FloatingBotFeed({
             </div>
           ) : null}
 
-          {bubbles.length === 0 ? (
+          {bubbles.length === 0 && !showWorking && !hasAnyEarlier && !threadHistory.loading ? (
             <div className="flex justify-center py-3">
               <div
                 data-floating-glass-rect="bubble"
@@ -522,10 +550,10 @@ export function FloatingBotFeed({
                 bubble={bubble}
                 threadRef={threadRef}
                 workspaceRoot={workspaceRoot}
-                onOpenMain={onOpenMain}
               />
             ))
           )}
+          {showWorking ? <FloatingBotWorkingBubble /> : null}
         </div>
       </div>
 
@@ -549,12 +577,10 @@ function FloatingBotBubbleRow({
   bubble,
   threadRef,
   workspaceRoot,
-  onOpenMain,
 }: {
   readonly bubble: FloatingBotBubble;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
-  readonly onOpenMain: () => void;
 }) {
   switch (bubble.kind) {
     case "user":
@@ -567,8 +593,6 @@ function FloatingBotBubbleRow({
           workspaceRoot={workspaceRoot}
         />
       );
-    case "work":
-      return <FloatingBotWorkPill bubble={bubble} onOpenMain={onOpenMain} />;
     case "error":
       return (
         <div
@@ -580,18 +604,6 @@ function FloatingBotBubbleRow({
           <span className="inline-flex items-start gap-1.5">
             <AlertCircleIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
             <span className="wrap-anywhere">{bubble.message}</span>
-          </span>
-        </div>
-      );
-    case "notice":
-      return (
-        <div data-floating-bubble-id={bubble.id} className="flex justify-center py-0.5">
-          <span
-            data-floating-glass-rect="bubble"
-            data-floating-glass-radius="999"
-            className="floating-bot-glass-island max-w-[88%] truncate rounded-full px-2.5 py-0.5 text-3xs text-muted-foreground"
-          >
-            {bubble.label}
           </span>
         </div>
       );
@@ -647,8 +659,7 @@ function FloatingBotAssistantBubble({
 }) {
   const gt = useGT();
   const ownerWindow = useOwnerWindow();
-  const liveText = useAssistantMessageText(threadRef, bubble.streaming ? bubble.itemId : undefined);
-  const text = bubble.streaming && liveText !== null ? liveText : bubble.text;
+  const text = bubble.text;
   const [copied, setCopied] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -689,7 +700,7 @@ function FloatingBotAssistantBubble({
             meta={bubble.botMessage}
             expanded={inspectorOpen}
             onToggle={() => setInspectorOpen((open) => !open)}
-            className="mt-0.5 -ml-0.5"
+            className="-ml-0.5"
           />
         ) : null}
         <div className="min-w-0 flex-1">
@@ -700,7 +711,6 @@ function FloatingBotAssistantBubble({
               environmentId={threadRef.environmentId}
               threadRef={threadRef}
               isStreaming={bubble.streaming}
-              streamingId={bubble.itemId}
               mediaSizes={bubble.mediaSizes}
               className="floating-bot-md text-xs! leading-snug!"
             />
@@ -715,88 +725,39 @@ function FloatingBotAssistantBubble({
           ) : null}
         </div>
         {!bubble.streaming && text.length > 0 ? (
-          <button
-            type="button"
-            onClick={handleCopy}
-            aria-label={copied ? gt`Copied` : gt`Copy message`}
-            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100"
-          >
-            {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
-          </button>
+          <span className="absolute top-0 left-full flex h-7 items-center pl-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+            <button
+              type="button"
+              onClick={handleCopy}
+              aria-label={copied ? gt`Copied` : gt`Copy message`}
+              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md border border-border/80 bg-popover/92 text-muted-foreground shadow-sm backdrop-blur-md hover:text-foreground"
+            >
+              {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+            </button>
+          </span>
         ) : null}
       </div>
     </div>
   );
 }
 
-function FloatingBotWorkPill({
-  bubble,
-  onOpenMain,
-}: {
-  readonly bubble: Extract<FloatingBotBubble, { readonly kind: "work" }>;
-  readonly onOpenMain: () => void;
-}) {
+function FloatingBotWorkingBubble() {
   const gt = useGT();
-  const [expanded, setExpanded] = useState(false);
-
   return (
     <div
-      data-slot="floating-bot-work-pill"
-      data-floating-bubble-id={bubble.id}
+      role="status"
+      aria-label={gt`Working`}
+      data-slot="floating-bot-working"
       data-floating-glass-rect="bubble"
-      data-floating-glass-radius={expanded ? "12" : "999"}
-      className={cn(
-        "floating-bot-glass-island self-start max-w-[92%] text-3xs text-muted-foreground",
-        expanded ? "rounded-xl px-2.5 py-1.5" : "rounded-full px-2 py-0.5",
-      )}
+      data-floating-glass-radius="999"
+      className="floating-bot-glass-island self-start rounded-full px-3 py-2 text-muted-foreground"
     >
-      <button
-        type="button"
-        onClick={() => setExpanded((current) => !current)}
-        aria-expanded={expanded}
-        className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 text-left hover:text-foreground"
-      >
-        {bubble.running ? (
-          <span className="size-1.5 shrink-0 rounded-full bg-info motion-safe:animate-status-pulse" />
-        ) : expanded ? (
-          <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
-        ) : (
-          <ChevronRightIcon aria-hidden className="size-3 shrink-0" />
-        )}
-        <span className="min-w-0 flex-1 truncate font-mono">{bubble.summary}</span>
-      </button>
-
-      {expanded ? (
-        <div className="mt-1.5 flex flex-col gap-1 border-t border-foreground/10 pt-1.5">
-          {bubble.steps.map((step) => (
-            <div key={step.id} className="flex items-start gap-1.5 font-mono">
-              <span
-                aria-hidden
-                className={cn(
-                  "mt-1 size-1.5 shrink-0 rounded-full",
-                  step.status === "running"
-                    ? "bg-info motion-safe:animate-status-pulse"
-                    : step.status === "error"
-                      ? "bg-error"
-                      : "bg-success/80",
-                )}
-              />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-foreground/85">{step.label}</div>
-                {step.detail ? (
-                  <div className="truncate text-muted-foreground/80">{step.detail}</div>
-                ) : null}
-              </div>
-            </div>
-          ))}
-          <div className="flex justify-end pt-0.5">
-            <Button size="xs" variant="ghost" onClick={onOpenMain}>
-              <ExternalLinkIcon aria-hidden />
-              {gt`Open in main`}
-            </Button>
-          </div>
-        </div>
-      ) : null}
+      <span className="relative flex gap-1">
+        <span className="size-1.5 rounded-full bg-current opacity-50" />
+        <span className="size-1.5 rounded-full bg-current opacity-50" />
+        <span className="size-1.5 rounded-full bg-current opacity-50" />
+        <span className="absolute top-0 left-0 size-1.5 rounded-full bg-foreground motion-safe:animate-floating-bot-working" />
+      </span>
     </div>
   );
 }
