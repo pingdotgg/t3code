@@ -89,6 +89,32 @@ describe("shouldTypeToFocusComposer", () => {
     assert.isFalse(press(" ", true));
     assert.isTrue(press("a", false));
   });
+
+  it("leaves letters to a focused browser preview, as apps/web (#58567)", () => {
+    const preview = {
+      closest: (selector: string) => (selector === "[data-preview-tab]" ? {} : null),
+      getAttribute: () => null,
+      parentElement: null,
+      ownerDocument: documentWith([]),
+    } as unknown as Element;
+    assert.isFalse(
+      shouldTypeToFocusComposer(
+        {
+          key: "a",
+          code: "KeyA",
+          shift: false,
+          ctrl: false,
+          alt: false,
+          meta: false,
+          composing: false,
+          editable: false,
+          defaultPrevented: false,
+          modal: false,
+        },
+        preview,
+      ),
+    );
+  });
 });
 
 describe("escapeTakenBeforeDictation", () => {
