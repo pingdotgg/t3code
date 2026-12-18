@@ -182,12 +182,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
   // The model chip and picker read the draft's project for its default model.
   useEffect(() => {
-    if (
-      draft.projectId === null &&
-      fallbackProject !== null &&
-      !openingScratch &&
-      pendingScratchRef.current === null
-    ) {
+    if (draft.projectId === null && fallbackProject !== null && !openingScratch) {
       updateNewChat({
         environmentId: fallbackProject.environmentId,
         projectId: fallbackProject.id,
