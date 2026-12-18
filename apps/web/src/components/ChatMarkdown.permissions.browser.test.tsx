@@ -118,14 +118,24 @@ vi.mock(import("../state/portForwards"), async (original) => ({
     localPort: 45000,
   })) as never,
 }));
-vi.mock(import("../state/environments"), async (original) => ({
-  ...(await original()),
-  useEnvironment: (() => ({
+vi.mock(import("../state/presentation"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const environment = {
     connection: { phase: "connected" },
     entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
     serverConfig: null,
-  })) as never,
-}));
+  };
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      presentationsAtom: Atom.make(
+        () => new Map([[threadRef.environmentId, environment]]),
+      ) as never,
+    },
+  };
+});
 vi.mock(import("@t3tools/client-runtime/change-request-links"), async (original) => ({
   ...(await original()),
   resolvePullRequestPreviewTarget: () => null,
