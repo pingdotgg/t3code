@@ -127,8 +127,8 @@ export function nonInterferingTracer(
   return Tracer.make({
     span(options) {
       // Relay spans start live. Repair timing here so a later batch flush cannot redate them.
-      const offset = time.offsetNs;
-      const started = time.localNanos() + offset;
+      const ticks = time.monotonicNanos();
+      const started = time.now(ticks);
       const originalStart = options.startTime ?? 0n;
       const skew = started - originalStart;
       const startTime =
@@ -143,7 +143,7 @@ export function nonInterferingTracer(
         try {
           // Use the same shift for both ends, including Effect's 0/0 when timing is disabled.
           let safeEnd = (endTime ?? 0n) + shift;
-          const finished = time.localNanos() + offset;
+          const finished = started + (time.monotonicNanos() - ticks);
           if (safeEnd < startTime || safeEnd > finished + MAX_SKEW_NS) {
             safeEnd = finished < startTime ? startTime : finished;
           }
@@ -163,9 +163,20 @@ export function nonInterferingTracer(
 }
 
 function relayClock(clock: Clock.Clock) {
+  let correction: { originNs: bigint; offsetNs: bigint } | undefined;
   return {
-    offsetNs: 0n,
-    localNanos: () => clock.currentTimeNanosUnsafe(),
+    monotonicNanos: () => clock.monotonicTimeNanosUnsafe(),
+    now(ticks: bigint) {
+      const local = clock.currentTimeNanosUnsafe();
+      if (!correction) return local;
+      // A clock adjustment or sleep can invalidate the offset before the next dated upload.
+      const drift = local - ticks - correction.originNs;
+      if (drift > MAX_SKEW_NS || drift < -MAX_SKEW_NS) {
+        correction = undefined;
+        return local;
+      }
+      return local + correction.offsetNs;
+    },
     observe(response: HttpClientResponse.HttpClientResponse, sentMs: number) {
       const date = response.headers.date;
       if (response.status < 200 || response.status >= 300 || !date) return;
@@ -174,7 +185,10 @@ function relayClock(clock: Clock.Clock) {
       // A device can sleep during an upload. Don't learn a stale Date on resume.
       if (receivedMs < sentMs || receivedMs - sentMs > 30_000) return;
       if (!Number.isFinite(serverMs) || serverMs < Date.UTC(2025, 0, 1)) return;
-      this.offsetNs = BigInt(serverMs - receivedMs) * 1_000_000n;
+      correction = {
+        originNs: BigInt(receivedMs) * 1_000_000n - clock.monotonicTimeNanosUnsafe(),
+        offsetNs: BigInt(serverMs - receivedMs) * 1_000_000n,
+      };
     },
   };
 }

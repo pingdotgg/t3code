@@ -170,6 +170,11 @@ it.effect("repairs untimed relay spans and preserves durations on a skewed host"
       );
       yield* TestClock.adjust("6 minutes");
       yield* TestClock.adjust("50 millis").pipe(Effect.withSpan("timed"), withRelayClientTracing);
+      yield* TestClock.setTime(serverMs + 360_100);
+      yield* TestClock.adjust("50 millis").pipe(
+        Effect.withSpan("resynced"),
+        withRelayClientTracing,
+      );
     }).pipe(
       Layer.effectDiscard,
       Layer.provide(
@@ -194,7 +199,10 @@ it.effect("repairs untimed relay spans and preserves durations on a skewed host"
     expect(batches).toMatchObject([
       batch(span("untimed", localMs, localMs)),
       batch(span("during-sync", localMs, localMs + 50)),
-      batch(span("timed", serverMs + 360_050, serverMs + 360_100)),
+      batch(
+        span("timed", serverMs + 360_050, serverMs + 360_100),
+        span("resynced", serverMs + 360_100, serverMs + 360_150),
+      ),
     ]);
   }),
 );
