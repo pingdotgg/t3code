@@ -77,3 +77,28 @@ it("Inspect reads switches and toggles by their state colors (#53375)", () => {
   expect(role("switch")).toBe("messageAction");
   expect(role("toggle")).toBe("muted");
 });
+
+it.each([
+  "bg-(--terminal-background)",
+  "bg-(--chat-composer-glass-surface,var(--background))",
+  "text-[var(--app-theme-accent,var(--color-blue-600))]",
+])(
+  "Inspect leaves %s to computed-style probing instead of an ancestor's role, as apps/web (#58477)",
+  (utility) => {
+    const root = mount(
+      `<div class="border border-border"><div id="target" class="${utility}"></div></div>`,
+    );
+    const target = root.querySelector("#target");
+    if (target === null) throw new Error("missing fixture");
+    expect(inspectThemeRoleFromUtilitiesAtElement(target)).toBeNull();
+  },
+);
+
+it("Inspect still reads theme roles past fixed colors, as apps/web (#58477)", () => {
+  const root = mount(
+    '<div class="bg-sidebar"><div id="target" class="bg-transparent text-white"></div></div>',
+  );
+  const target = root.querySelector("#target");
+  if (target === null) throw new Error("missing fixture");
+  expect(inspectThemeRoleFromUtilitiesAtElement(target)?.role).toBe("sidebar");
+});
