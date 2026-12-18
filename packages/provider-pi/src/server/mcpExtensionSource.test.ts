@@ -654,6 +654,22 @@ describe("Pi tool discovery permissions", () => {
     assert.equal(confirmations.at(-1), "Allow tool_search?");
   });
 
+  it("refuses an Auto thread's edits in the checkout, in full access too", async () => {
+    const bridge = await loadMcpBridge({ runtimeMode: "full-access", autoWorktree: true });
+    const hook = bridge.handlers.get("tool_call") as unknown as (
+      event: { toolName: string; input: unknown },
+      ctx: { cwd: string },
+    ) => Promise<{ block: true; reason: string } | undefined>;
+    const ctx = { cwd: "/work/app" };
+    for (const path of ["/work/app/src/a.ts", "src/a.ts"]) {
+      const refused = await hook({ toolName: "edit", input: { path } }, ctx);
+      assert.equal(refused?.block, true);
+      assert.include(refused?.reason, "t3_worktree_handoff");
+    }
+    assert.isUndefined(await hook({ toolName: "write", input: { path: "/tmp/notes.md" } }, ctx));
+    assert.isUndefined(await hook({ toolName: "bash", input: { command: "ls" } }, ctx));
+  });
+
   it("gives long inputs that differ past the shown text different confirmation details", async () => {
     const bridge = await loadMcpBridge({ runtimeMode: "approval-required" });
     const hook = bridge.handlers.get("tool_call") as unknown as (

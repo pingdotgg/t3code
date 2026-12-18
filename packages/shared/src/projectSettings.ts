@@ -278,7 +278,7 @@ export function resolveSendEnvMode(input: {
 }
 
 /** Drivers whose adapter refuses an Auto thread's edits until it has moved to a worktree. */
-const AUTO_WORKTREE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
+const AUTO_WORKTREE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "pi"]);
 
 export function providerSupportsAutoWorktree(driver: string | null | undefined): boolean {
   return driver != null && AUTO_WORKTREE_DRIVERS.has(driver);

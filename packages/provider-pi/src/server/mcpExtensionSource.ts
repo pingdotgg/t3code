@@ -4,7 +4,11 @@ import {
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  autoWorktreeEditRefusal,
+  buildAutoWorktreeInstructions,
+  PULL_REQUEST_LINKING_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 
@@ -15,6 +19,8 @@ export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
 export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
+/** "1" while an Auto thread is still in the project checkout: edits there are refused. */
+export const T3_PI_AUTO_WORKTREE_ENV = "T3_PI_AUTO_WORKTREE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
@@ -110,6 +116,10 @@ import { Type } from "typebox";
 const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
+const AUTO_WORKTREE_ENV = ${JSON.stringify(T3_PI_AUTO_WORKTREE_ENV)};
+const AUTO_WORKTREE_INSTRUCTIONS = ${JSON.stringify(buildAutoWorktreeInstructions({ autoWorktree: true }))};
+const AUTO_WORKTREE_REFUSAL = ${JSON.stringify(autoWorktreeEditRefusal({ handoffAvailable: true }))};
+const AUTO_WORKTREE_REFUSAL_WITHOUT_HANDOFF = ${JSON.stringify(autoWorktreeEditRefusal({ handoffAvailable: false }))};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
 const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
@@ -671,9 +681,18 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   };
 
   pi.on("tool_call", async (event, ctx) => {
+    const { toolName, input } = event;
+    // Before the full-access return: an Auto thread's edits in the checkout wait for the move.
+    if (env(AUTO_WORKTREE_ENV) === "1" && FILE_CHANGE_TOOLS.has(toolName)) {
+      const target = typeof input === "object" && input !== null && "path" in input &&
+        typeof input.path === "string" ? resolveEditPath(input.path, ctx.cwd) : undefined;
+      if (target === undefined || target === ctx.cwd || isInside(ctx.cwd, target)) {
+        const handoff = env(URL_ENV) !== undefined && env(TOKEN_ENV) !== undefined;
+        return { block: true, reason: handoff ? AUTO_WORKTREE_REFUSAL : AUTO_WORKTREE_REFUSAL_WITHOUT_HANDOFF };
+      }
+    }
     const mode = runtimeMode();
     if (mode === "full-access") return;
-    const { toolName, input } = event;
     if (toolName === "tool_search" && hasBuiltinToolSearch()) return;
     if (READ_ONLY_TOOLS.has(toolName) && isBuiltinTool(toolName)) return;
     if (isReadOnlyMcpTool(toolName)) return;
@@ -873,7 +892,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
     const orchestration = pi.getActiveTools().includes("subagent") ? ORCHESTRATION_INSTRUCTIONS : DELEGATE_ONLY_INSTRUCTIONS;
-    const instructions = orchestration + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");
+    const instructions = orchestration + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "") + (env(AUTO_WORKTREE_ENV) === "1" ? "\\n\\n" + AUTO_WORKTREE_INSTRUCTIONS : "");
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.
