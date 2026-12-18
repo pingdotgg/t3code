@@ -589,13 +589,22 @@ describe("limitSwitchCommand", () => {
         latestRunId: RunId.make("run:second"),
       };
       // A model picked since the failure skips the switch, not the usual recovery,
-      // and its account still counts as spent.
+      // and its account still counts as spent, also once recovery snoozes it.
       const personal = ProviderInstanceId.make("claude_personal");
       const changed = {
         ...failedThread(60_000, -30_000),
         id: ThreadId.make("thread:changed"),
         providerInstanceId: personal,
         modelSelection: { instanceId: personal, model: "sonnet" },
+      };
+      const snoozed = {
+        ...changed,
+        snoozedUntil: DateTime.makeUnsafe(nowMs + HOUR_MS),
+        limitRecovery: {
+          runId: changed.latestRunId!,
+          resetAt: changed.usageLimitResetAt!,
+          autoResume: true,
+        },
       };
       const spare = ProviderInstanceId.make("claude_spare");
       const runtime = ProviderReplayHarness.layerWithRegistry(
@@ -608,7 +617,7 @@ describe("limitSwitchCommand", () => {
           ...store,
           getLimitRecoveryCandidates: () =>
             Clock.currentTimeMillis.pipe(
-              Effect.map((now) => (now === nowMs ? [first, second, changed] : [second])),
+              Effect.map((now) => (now === nowMs ? [first, second, changed] : [second, snoozed])),
             ),
           getLimitRecoveryWakeAt: () => Effect.succeed(null),
         })),
@@ -652,7 +661,7 @@ describe("limitSwitchCommand", () => {
         assert.deepEqual(yield* Queue.take(dispatched), [first.id, spare]);
         yield* TestClock.adjust("5 seconds");
         assert.deepEqual(yield* Queue.takeAll(armed), [changed.id]);
-        assert.deepEqual(yield* Queue.takeAll(dispatched), [[second.id, personal]]);
+        assert.deepEqual(yield* Queue.takeAll(dispatched), [[second.id, spare]]);
       }).pipe(Effect.provide(layer));
     }),
   );

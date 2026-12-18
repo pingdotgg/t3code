@@ -249,7 +249,7 @@ describe("new thread model fallback", () => {
         { instanceId: ProviderInstanceId.make("codex_split"), model: "gpt-6.1-luna" },
       ],
       [
-        "an account that reports only Cursor's total",
+        "an account that reports only Cursor's API pool",
         [
           codexAccount("codex_a", 100),
           provider({
@@ -258,7 +258,7 @@ describe("new thread model fallback", () => {
             models: [model("auto", true)],
             usageLimits: {
               checkedAt: limited.checkedAt,
-              windows: [{ ...window, id: "totalPercentUsed", usedPercent: 37 }],
+              windows: [{ ...window, id: "apiPercentUsed", usedPercent: 37 }],
             },
           }),
         ],
