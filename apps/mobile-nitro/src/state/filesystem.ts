@@ -21,10 +21,7 @@ export function useFilesystemReadAccess(environmentId: EnvironmentId) {
     environmentCatalog.catalogValueAtom,
     (catalog) => catalog.isReady,
   );
-  const connection = useAtomValue(
-    environmentPresentations.presentationAtom(environmentId),
-    (presentation) => presentation?.connection ?? null,
-  );
+  const connection = useAtomValue(environmentPresentations.connectionAtom(environmentId));
   const session = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const m = useMessages();
   return resolveFilesystemReadAccess(
