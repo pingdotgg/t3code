@@ -605,14 +605,80 @@ it.effect(
           "check /0 without nested",
         ]);
 
+        // Retrying an untouched turn keeps the /0 pointer instead of looking for a missing /1 ref.
+        assert.isTrue(Option.isNone(yield* captureTurn(2)));
+        assert.deepEqual(yield* Ref.get(calls), [
+          "check /0 without nested",
+          "check /0 without nested",
+          "check /0 without nested",
+        ]);
+
         // Once turn 3 modifies the folder, the baseline /2 is lazily copied from /0 before snapshotting /3.
         yield* Ref.set(untouched, false);
         yield* captureTurn(3);
-        assert.deepEqual((yield* Ref.get(calls)).slice(2), [
+        assert.deepEqual((yield* Ref.get(calls)).slice(3), [
           "check /0 without nested",
           "materialize /0 to /2",
           "snapshot /3",
         ]);
       }).pipe(Effect.provide(layerTest));
     }),
+);
+
+it.effect("records an error checkpoint when lazy dirty baseline materialization fails", () =>
+  Effect.gen(function* () {
+    const repository = makeCheckpointScope(
+      ThreadId.make("thread:dirty-copy-fail"),
+      CheckpointScopeId.make("scope:dirty-copy-fail:repo"),
+      NOW,
+      {
+        kind: "manual",
+        cwd: "/workspace/repo",
+        label: "repo",
+        repositoryPath: "/workspace/repo",
+      },
+    );
+    const untouched = yield* Ref.make(true);
+    const existingRefs = yield* Ref.make(new Set<string>(["/0"]));
+    const ordinal = (checkpointRef: string) => checkpointRef.slice(checkpointRef.lastIndexOf("/"));
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          checkpointStoreTestLayer({
+            isGitRepository: () => Effect.succeed(true),
+            resolveCleanHead: () => Effect.succeed(null),
+            hasCheckpointRef: ({ checkpointRef }) =>
+              Ref.get(existingRefs).pipe(Effect.map((refs) => refs.has(ordinal(checkpointRef)))),
+            isCheckpointRefUnchanged: () => Ref.get(untouched),
+            copyCheckpointRef: () => Effect.succeed(false),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const captureTurn = (ordinalWithinScope: number) =>
+        checkpoints.captureRepository({
+          scope: repository,
+          runId: repository.runId!,
+          nodeId: repository.nodeId!,
+          ordinalWithinScope,
+          capturedAt: repository.createdAt,
+          baselineCapturedAt: repository.createdAt,
+          baselineRecorded: true,
+        });
+
+      assert.isTrue(Option.isNone(yield* captureTurn(1)));
+      yield* Ref.set(untouched, false);
+      const result = yield* captureTurn(2);
+      assert.isTrue(Option.isSome(result));
+      if (Option.isSome(result)) {
+        assert.equal(result.value.checkpoint.status, "error");
+      }
+    }).pipe(Effect.provide(layerTest));
+  }),
 );
