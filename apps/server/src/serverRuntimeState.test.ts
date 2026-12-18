@@ -1,3 +1,5 @@
+import * as NodeOS from "node:os";
+
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -161,6 +163,15 @@ describe("server ownership", () => {
     config: { host: undefined, devUrl: undefined },
     port: 3773,
   });
+
+  // A shared $HOME (NFS) puts one record in front of several machines, and its pid
+  // only means something on the machine that wrote it.
+  it.effect("records which machine the recorded pid belongs to", () =>
+    Effect.gen(function* () {
+      const state = yield* makeState;
+      assert.include(Object.values(state), NodeOS.hostname());
+    }),
+  );
 
   it.effect("lets only one of two racing starts own a state directory", () =>
     Effect.gen(function* () {
