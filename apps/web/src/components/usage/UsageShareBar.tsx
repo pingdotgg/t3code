@@ -1,6 +1,7 @@
 import { formatPercent } from "@t3tools/shared/usageFormat";
 import { useLocale, useMessages, type Msg } from "gt-react";
 import type { ReactNode } from "react";
+import { cn } from "../../lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export interface ShareSegment {
@@ -16,6 +17,7 @@ export function UsageShareBar({
   aside,
   hideHeader = false,
   hideLegend = false,
+  size = "sm",
 }: {
   readonly label: string;
   readonly segments: readonly ShareSegment[];
@@ -23,6 +25,7 @@ export function UsageShareBar({
   readonly aside?: ReactNode;
   readonly hideHeader?: boolean;
   readonly hideLegend?: boolean;
+  readonly size?: "sm" | "md";
 }) {
   const m = useMessages();
   const locale = useLocale();
@@ -39,7 +42,13 @@ export function UsageShareBar({
         </div>
       )}
       {/* The legend or adjacent rows carry every figure; the bar's tooltips are pointer-only. */}
-      <div aria-hidden className="flex h-2 gap-0.5 overflow-hidden rounded-full bg-muted/60">
+      <div
+        aria-hidden
+        className={cn(
+          "flex gap-0.5 overflow-hidden rounded-full bg-muted/60",
+          size === "md" ? "h-2.5" : "h-2",
+        )}
+      >
         {visible.map((segment) => (
           <SharedTooltipTrigger
             key={m(segment.label)}

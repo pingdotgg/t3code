@@ -24423,9 +24423,11 @@
   "06208f59f3b17570": "Speed premium",
   "7b88ada393f23b79": "Unpriced share",
   "30337227be32fc13": "Entrada en caché",
+  "298b2617d9a169db": [["share"], " of total"],
   "75c9bfc379dc7215": "Entrada sin caché",
   "4d2f2a8680252882": "Salida",
   "1adfdd96198cbffa": "Cache hit rate",
+  "b7f527719582a63f": "Of input tokens",
   "3871b65032981a52": "Ahorro por caché",
   "d31a081b889a9bd7": "Desglose de uso",
   "867635f7b1a0258b": "Hora",
@@ -24472,6 +24474,19 @@
     " registros sin precio."
   ],
   "6753deea17e91bf5": "Uso compartido de ChatGPT",
+  "97dd95ebc05889a6": "Token mix",
+  "8263b47039899644": [
+    "Cache hit rate",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "8a86175b5560c0b4": "Desglose",
   "f144193ca84271f5": "Coste",
   "b4ae29a86f8a6ade": "Tokens",
