@@ -252,6 +252,7 @@ interface XmlNode {
   hasSelectedChoice?: boolean;
   epubTable?: boolean;
   mathmlStyle?: boolean;
+  mathmlLimitBase?: XmlNode;
   mathmlFirstChildSeen?: boolean;
   mathmlTablePart?: "mtable" | "mtr" | "mtd";
   quotedMathmlCell?: boolean;
@@ -768,13 +769,18 @@ function mathmlAccentOperator(script: XmlNode) {
   let node = script;
   while (node.name !== "mo") {
     if (MATHML_SCRIPTS.has(node.name) || node.name === "mfrac") {
-      const [base] = children(node);
+      // Formatted limits replace the original operator with its trimmed text.
+      const base = node.mathmlLimitBase ?? children(node)[0];
       if (!base) return;
       node = base;
     } else {
       if (!MATHML_ACCENT_WRAPPERS.has(node.name)) return;
       const [only, other] = children(node).filter(
-        (child) => child.name !== "mspace" && (child.name !== "mtext" || child.hasText),
+        (child) =>
+          child.hasText ||
+          (child.name !== "mspace" &&
+            child.name !== "mtext" &&
+            !MATHML_ACCENT_WRAPPERS.has(child.name)),
       );
       if (!only || other || node.children.some((part) => typeof part === "string" && part.trim()))
         return;
@@ -911,6 +917,7 @@ function formatMathmlExpression(
       );
     };
     const operator = fraction ? "/" : superscript ? "^" : "_";
+    if (limitOperator) node.mathmlLimitBase = left;
     node.children = limitOperator ? [limitOperator] : group(left);
     // Keep the accent on the operator, before either limit.
     if (rightAccent) node.children.push(right);
