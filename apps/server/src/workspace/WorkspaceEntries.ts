@@ -357,11 +357,10 @@ export const make = Effect.gen(function* () {
     query: string,
     indexed: ReadonlyArray<ProjectEntry>,
   ) {
-    // Like the index query, `./src/a.ts` names `src/a.ts`.
-    const relativePath = query
-      .trim()
-      .replaceAll("\\", "/")
-      .replace(/^(?:\.\/)+/, "");
+    // Like the index query, ./src/a.ts names src/a.ts. Only Windows treats \ as a separator.
+    const trimmed = query.trim();
+    const hostPath = (yield* HostProcess.isWindows) ? trimmed.replaceAll("\\", "/") : trimmed;
+    const relativePath = hostPath.replace(/^(?:\.\/)+/, "");
     if (
       !relativePath.includes("/") ||
       relativePath.endsWith("/") ||
