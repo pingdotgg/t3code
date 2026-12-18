@@ -3058,7 +3058,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         pageInfo: { hasNextPage: true },
       },
     },
-  ])("rejects incomplete applied labels in detail and picker reads: $name", ({ labels }) =>
+  ])("rejects incomplete applied labels only where labels are read: $name", ({ labels }) =>
     Effect.gen(function* () {
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
       const repository = {
@@ -3070,11 +3070,15 @@ layer("GitHubPullRequestApi.layer", (it) => {
       };
       mockedExecute
         .mockReturnValueOnce(Effect.succeed(output(encodeJson(coreResponse({ labels })))))
-        .mockReturnValueOnce(Effect.succeed(output(encodeJson({ data: { repository } }))));
+        .mockReturnValueOnce(Effect.succeed(output(encodeJson({ data: { repository } }))))
+        .mockReturnValueOnce(Effect.succeed(output(encodeJson(coreResponse({ labels })))));
       const detail = yield* Effect.flip(cli.getPullRequestDetail(pullRequestInput));
       const picker = yield* Effect.flip(cli.listLabelCandidates(pullRequestInput));
       expect(detail._tag).toBe("GitHubPullRequestReadError");
       expect(picker._tag).toBe("GitHubPullRequestReadError");
+      const checks = yield* cli.getPullRequestDetailWithoutLabels(pullRequestInput);
+      expect(checks).toMatchObject({ headSha: "abc123", state: "open" });
+      expect(checks).not.toHaveProperty("labels");
     }),
   );
 

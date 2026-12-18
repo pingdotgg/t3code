@@ -1173,7 +1173,7 @@ export function toRepositoryMergeCapabilities(
 }
 
 /** Unlike list previews, detail and picker reads must establish which labels are absent. */
-function appliedLabels(
+export function toAppliedLabels(
   connection: {
     readonly nodes: ReadonlyArray<LabelFields | null> | null;
     readonly pageInfo: { readonly hasNextPage: boolean };
@@ -1191,18 +1191,14 @@ function appliedLabels(
   return Result.succeed(connection.nodes);
 }
 
-export function toPullRequestCore(
-  result: PullRequestCore.Result,
-): Result.Result<GitHubPullRequestCore | null, Error> {
+export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullRequestCore | null {
   const repository = result.repository;
   const pr = repository?.pullRequest;
-  if (repository == null || pr == null) return Result.succeed(null);
-  const labels = appliedLabels(pr.labels);
-  if (Result.isFailure(labels)) return Result.fail(labels.failure);
+  if (repository == null || pr == null) return null;
   const rollup = nodesOf(pr.commits)[0]?.commit.statusCheckRollup;
   const contexts = rollup?.contexts;
   const removal = nodesOf(pr.mergeQueueRemovals).at(-1);
-  return Result.succeed({
+  return {
     ...(removal === undefined || !("id" in removal)
       ? {}
       : {
@@ -1235,7 +1231,7 @@ export function toPullRequestCore(
                 },
               ],
       ),
-      labels: labels.success,
+      labels: nodesOf(pr.labels),
       statusCheckRollup:
         rollup != null && contexts === undefined
           ? [
@@ -1279,7 +1275,7 @@ export function toPullRequestCore(
             viewerCanUpdate: pr.viewerCanUpdateBranch,
           },
     checksTruncated: contexts?.pageInfo.hasNextPage === true,
-  });
+  };
 }
 
 export interface GitHubWorkflowRunPage {
@@ -1831,7 +1827,7 @@ export function toLabelCandidates(
 ): Result.Result<PullRequestLabelCandidateList | null, Error> {
   const repository = result.repository;
   if (repository?.pullRequest == null) return Result.succeed(null);
-  const labels = appliedLabels(repository.pullRequest.labels);
+  const labels = toAppliedLabels(repository.pullRequest.labels);
   if (Result.isFailure(labels)) return Result.fail(labels.failure);
   const applied = new Set(labels.success.flatMap((label) => trimmed(label.name) ?? []));
   const candidates = new Map<string, PullRequestLabelCandidate>();

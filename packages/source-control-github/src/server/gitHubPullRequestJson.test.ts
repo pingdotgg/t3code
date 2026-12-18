@@ -87,9 +87,7 @@ const decodePullRequestActivityJson = through(
   PullRequestActivity.result,
   toPullRequestActivityPage,
 );
-const decodePullRequestCoreJson = through(PullRequestCore.result, (result) =>
-  expectSuccess(toPullRequestCore(result)),
-);
+const decodePullRequestCoreJson = through(PullRequestCore.result, toPullRequestCore);
 type Json = Record<string, any>;
 const LAST_PAGE = { hasNextPage: false, endCursor: null };
 const nodesIn = (connection: Json | null | undefined): ReadonlyArray<Json> =>

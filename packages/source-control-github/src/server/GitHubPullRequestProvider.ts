@@ -25,7 +25,7 @@ import {
   type PullRequestProviderApi,
   type ProviderRepositoryRef,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { reviewBody, toMergeability } from "./gitHubPullRequestJson.ts";
+import { reviewBody, toMergeability, type GitHubPullRequestCore } from "./gitHubPullRequestJson.ts";
 import * as Arr from "effect/Array";
 import type {
   GitHubPullRequestListItem,
@@ -368,8 +368,11 @@ export const make = Effect.gen(function* () {
       cause: error,
     });
 
-  const readChecks = (input: ProviderRepositoryRef & { readonly number: number }) =>
-    cli.getPullRequestDetail(input).pipe(
+  const readChecks = <PullRequest extends Omit<GitHubPullRequestCore, "labels">>(
+    input: ProviderRepositoryRef & { readonly number: number },
+    readDetail: Effect.Effect<PullRequest, GitHubPullRequestApi.GitHubPullRequestApiError>,
+  ) =>
+    readDetail.pipe(
       Effect.flatMap((pullRequest) =>
         (pullRequest.state !== "open"
           ? Effect.succeed({
@@ -565,17 +568,19 @@ export const make = Effect.gen(function* () {
       cli.getPullRequestPreview(input).pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
     getChangeRequestChecks: (input) =>
-      cli.revalidateChecks(input, readChecks(input)).pipe(
-        Effect.map(({ state, checks, workflowApprovalsRequired }) => ({
-          state,
-          checks,
-          ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
-        })),
-        Effect.mapError(fail("getChangeRequestChecks")),
-      ),
+      cli
+        .revalidateChecks(input, readChecks(input, cli.getPullRequestDetailWithoutLabels(input)))
+        .pipe(
+          Effect.map(({ state, checks, workflowApprovalsRequired }) => ({
+            state,
+            checks,
+            ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
+          })),
+          Effect.mapError(fail("getChangeRequestChecks")),
+        ),
 
     getChangeRequest: (input) =>
-      readChecks(input).pipe(
+      readChecks(input, cli.getPullRequestDetail(input)).pipe(
         Effect.map((pullRequest): ProviderChangeRequestDetail => ({
           ...pullRequest,
           author: withAvatar(pullRequest.author, new Map<string, string>(), input.host),
