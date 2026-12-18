@@ -117,7 +117,10 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
           </Pressable>
         </View>
         <View style={{ gap: 10 }}>
-          <Text style={{ color: "#F4EFE6", fontSize: 38, fontWeight: "800", letterSpacing: -1 }}>
+          <Text
+            className="font-t3-bold"
+            style={{ color: "#F4EFE6", fontSize: 38, letterSpacing: -1 }}
+          >
             {offlineCount === 1 ? (
               <T>One machine</T>
             ) : (
@@ -127,7 +130,8 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
             )}
           </Text>
           <Text
-            style={{ color: PALETTE.indigo, fontSize: 38, fontWeight: "800", letterSpacing: -1 }}
+            className="font-t3-bold"
+            style={{ color: PALETTE.indigo, fontSize: 38, letterSpacing: -1 }}
           >
             {anyFailedLeftOut ? <T>unavailable.</T> : <T>offline.</T>}
           </Text>
@@ -195,10 +199,10 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
             </Pressable>
           </View>
           <View style={{ gap: 8 }}>
-            <Text style={{ color: "#F4EFE6", fontSize: 38, fontWeight: "800" }}>
+            <Text className="font-t3-bold" style={{ color: "#F4EFE6", fontSize: 38 }}>
               <T>Could not load</T>
             </Text>
-            <Text style={{ color: PALETTE.indigo, fontSize: 38, fontWeight: "800" }}>
+            <Text className="font-t3-bold" style={{ color: PALETTE.indigo, fontSize: 38 }}>
               <T>Wrapped.</T>
             </Text>
             <Text style={{ color: "rgba(244,239,230,0.66)", fontSize: 16, marginTop: 8 }}>
@@ -265,10 +269,10 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
           </Pressable>
         </View>
         <View style={{ gap: 6 }}>
-          <Text style={{ color: "#F4EFE6", fontSize: 40, fontWeight: "800" }}>
+          <Text className="font-t3-bold" style={{ color: "#F4EFE6", fontSize: 40 }}>
             <T>No prompts</T>
           </Text>
-          <Text style={{ color: PALETTE.indigo, fontSize: 40, fontWeight: "800" }}>
+          <Text className="font-t3-bold" style={{ color: PALETTE.indigo, fontSize: 40 }}>
             <T>yet.</T>
           </Text>
           <Text style={{ color: "rgba(244,239,230,0.66)", fontSize: 16, marginTop: 8 }}>
@@ -294,6 +298,7 @@ interface WrappedWebViewMessage {
   readonly type?: string;
   readonly dataUrl?: string;
   readonly filename?: string;
+  readonly dark?: boolean;
 }
 
 function parseWrappedWebViewMessage(raw: string): WrappedWebViewMessage | null {
@@ -316,6 +321,7 @@ function WrappedWebViewStage({
   readonly onClose: () => void;
 }) {
   const [fileUri, setFileUri] = useState<string | null>(null);
+  const [isDarkSlide, setIsDarkSlide] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- write standalone HTML bundle to cache dir so Android/iOS WebView loads via file:// without Binder IPC limits
   useEffect(() => {
@@ -339,6 +345,8 @@ function WrappedWebViewStage({
     if (!payload) return;
     if (payload.type === "close") {
       onClose();
+    } else if (payload.type === "tone" && typeof payload.dark === "boolean") {
+      setIsDarkSlide(payload.dark);
     } else if (payload.type === "share-png" && payload.dataUrl) {
       void sharePngDataUrl(
         payload.dataUrl,
@@ -365,7 +373,7 @@ function WrappedWebViewStage({
 
   return (
     <View style={{ flex: 1, backgroundColor: PALETTE.ink }}>
-      <StatusBar barStyle="light-content" />
+      <StatusBar barStyle={isDarkSlide ? "light-content" : "dark-content"} />
       <WebView
         originWhitelist={["*"]}
         source={{ uri: fileUri }}
@@ -452,50 +460,28 @@ export function WrappedRouteScreen() {
           gap: 12,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Close Wrapped`}
-            onPress={handleClose}
-            hitSlop={10}
-          >
-            <Text style={{ color: "rgba(244,239,230,0.72)", fontSize: 15, fontWeight: "600" }}>
-              <T>Back</T>
-            </Text>
-          </Pressable>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <Button label={gt`Back`} tone="secondary" onPress={handleClose} />
 
           {offline.length > 0 ? (
-            <Pressable
-              accessibilityRole="button"
+            <Button
+              label={gt`Reconnect`}
+              tone="secondary"
               onPress={() => {
                 for (const machine of offline) {
                   void retryNow(machine.environmentId);
                 }
               }}
-              hitSlop={10}
-            >
-              <Text style={{ color: PALETTE.indigo, fontSize: 15, fontWeight: "600" }}>
-                <T>Reconnect</T>
-              </Text>
-            </Pressable>
+            />
           ) : null}
         </View>
 
-        <Pressable
-          accessibilityRole="button"
+        <Button
+          label={gt`Get my year`}
+          tone="primary"
           disabled={connected.length === 0}
           onPress={() => setStarted(true)}
-          style={{
-            paddingHorizontal: 22,
-            paddingVertical: 13,
-            borderRadius: 12,
-            backgroundColor: connected.length > 0 ? PALETTE.indigo : "rgba(129,140,248,0.3)",
-          }}
-        >
-          <Text style={{ color: "#0B0D12", fontSize: 15, fontWeight: "700" }}>
-            <T>Get my year</T>
-          </Text>
-        </Pressable>
+        />
       </View>
     </View>
   );

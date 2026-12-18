@@ -12932,9 +12932,7 @@
   "8f650c2c0ab967fd": "Resonerande styrs av prompten",
   "0492d000917ad57f": "Din prompt innehåller ”ultrathink” i texten. Ta bort det för att ändra det här alternativet.",
   "cd31d4062208981f": "Alla leverantörer",
-  "140af66789b1f777": "WRAPPED 2026",
   "c06631383e62c445": "See your year across connected machines",
-  "7b0aa21dde485b57": "Open",
   "7e1628e78b2e4870": "Alternativ",
   "33b3a991b631fde5": ["Öppna sidochatten ", ["title"]],
   "fb66d39aaa1fec32": ["Öppna sidochatten ", ["title"], ", behöver godkännande"],
@@ -13353,9 +13351,8 @@
       }
     ]
   ],
-  "8eb93ed98bb2769e": "WRAPPED 2026",
+  "b55238f53eb7ad95": "Wrapped 2026",
   "4d820e4ff9ef13b2": "See your year across connected machines",
-  "115c69de3202f664": "Open",
   "6ae2efb2b48d3ff6": [
     "Räknas en gång för miljöer som delar en transkriptkatalog:",
     " ",
@@ -13466,8 +13463,6 @@
   "28de21c5967a60ff": "No prompts",
   "fe8402d57690f680": "yet.",
   "f603a12cbb2dadaa": "Start a thread to get going.",
-  "0f8bee1d8602ddf7": "Reconnect",
-  "39f4c68f8012fc31": "Get my year",
   "f86e230035fbc5eb": "Filtrera ärenden",
   "34bb3200495d37ad": "Filtrera pull requests",
   "51e4c77f8ed218f0": [

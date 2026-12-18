@@ -1387,30 +1387,6 @@ const make = Effect.gen(function* () {
     } satisfies WrappedSummary;
   });
 
-  // Pre-warm current year's Wrapped summary 500ms after boot and keep it warm every 5 minutes
-  // so even a brand-new client cold-opening /wrapped hits a 0ms server cache.
-  yield* Effect.forkScoped(
-    Effect.sleep("500 millis").pipe(
-      Effect.andThen(
-        Effect.forever(
-          Effect.gen(function* () {
-            const now = yield* DateTime.now;
-            const year = DateTime.toPartsUtc(now).year;
-            const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-            yield* readSummary({
-              year,
-              timeZone,
-              provisional: true,
-              awaitRefresh: false,
-              maxStaleMs: 0,
-            });
-          }).pipe(Effect.ignore, Effect.andThen(Effect.sleep("5 minutes"))),
-        ),
-      ),
-      Effect.ignore,
-    ),
-  );
-
   return WrappedService.of({ readSummary });
 });
 

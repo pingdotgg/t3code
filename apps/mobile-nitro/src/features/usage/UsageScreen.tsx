@@ -282,24 +282,23 @@ export function UsageScreen() {
           paddingTop: 14,
           paddingBottom: 14,
           gap: 12,
-          borderWidth: 1,
         }}
         style={{
-          background: theme.card,
-          cornerRadius: 16,
-          borderColor: theme.border,
+          background: theme.groupedCard,
+          cornerRadius: 24,
+          cornerCurve: "continuous",
         }}
       >
         <View layout={{ flex: 1, gap: 2 }}>
-          <Text fontSize={11} fontWeight="semibold" color={theme.primary}>
-            {m(msg("WRAPPED 2026"))}
+          <Text fontSize={12} fontWeight="semibold" color={theme.primary}>
+            {m(msg("Wrapped 2026"))}
           </Text>
-          <Text fontSize={15} fontWeight="semibold" color={theme.foreground}>
+          <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
             {m(msg("See your year across connected machines"))}
           </Text>
         </View>
-        <Text fontSize={14} fontWeight="semibold" color={theme.primary}>
-          {m(msg("Open"))}
+        <Text fontSize={14} fontWeight="medium" color={theme.tertiary}>
+          ›
         </Text>
       </Pressable>
     </View>,

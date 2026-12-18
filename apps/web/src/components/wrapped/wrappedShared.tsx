@@ -113,6 +113,7 @@ export const HZ_CSS = `
 
 .hz-transport{position:absolute;left:50%;bottom:clamp(14px,3cqh,28px);transform:translateX(-50%);display:flex;align-items:center;gap:10px;z-index:20}
 .hz-root .hz-tbtn{position:relative;overflow:hidden;height:44px;padding:0 20px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:14px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;color:#F5F6F8;background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -10px rgba(0,0,0,.7);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);transition:background-color 160ms ease,transform 160ms ease,opacity 160ms ease}
+@container hz (max-width: 360px){.hz-transport{gap:6px}.hz-root .hz-tbtn{height:40px;padding:0 13px;font-size:13px;gap:5px}}
 @keyframes hzPillProg{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 .hz-pill-prog{position:absolute;inset:0;transform-origin:left center;transform:scaleX(0);opacity:.16;pointer-events:none}
 .hz-pill-prog.run{animation:hzPillProg var(--dur,7000ms) linear forwards}
@@ -187,15 +188,30 @@ export interface Vp {
   readonly hy: number;
 }
 
+function readMobileInsets(): { readonly top: number; readonly bottom: number } {
+  const raw = (
+    globalThis as {
+      readonly __WRAPPED_INSETS__?: { readonly top?: number; readonly bottom?: number };
+    }
+  ).__WRAPPED_INSETS__;
+  return {
+    top: typeof raw?.top === "number" && Number.isFinite(raw.top) ? raw.top : 0,
+    bottom: typeof raw?.bottom === "number" && Number.isFinite(raw.bottom) ? raw.bottom : 0,
+  };
+}
+
 export function metrics(w: number, h: number): Omit<Vp, "hy"> {
   const portrait = w < h;
+  const insets = readMobileInsets();
   return {
     w,
     h,
     portrait,
     m: clamp(24, w * 0.044, 88),
     top: portrait
-      ? clamp(64, h * 0.12, 130)
+      ? insets.top > 0
+        ? Math.round(insets.top + 54)
+        : clamp(64, h * 0.12, 130)
       : isElectron
         ? clamp(78, h * 0.145, 168)
         : clamp(58, h * 0.125, 150),
@@ -217,13 +233,19 @@ const TBTN = 48;
 
 export function finaleLayout(v: Omit<Vp, "hy">) {
   const { w, h, m, portrait } = v;
+  const insets = readMobileInsets();
   const bar = !portrait && w >= 820;
   const gap = Math.round(clamp(10, h * 0.018, 18));
-  const transportBottom = clamp(14, h * 0.03, 28);
-  const headTop = isElectron ? clamp(50, h * 0.056, 60) : clamp(16, h * 0.032, 34);
+  const transportBottom = insets.bottom > 0 ? insets.bottom + 14 : clamp(14, h * 0.03, 28);
+  const headTop =
+    insets.top > 0
+      ? insets.top + 10
+      : isElectron
+        ? clamp(50, h * 0.056, 60)
+        : clamp(16, h * 0.032, 34);
   const headH = portrait ? 30 : Math.max(clamp(14, w * 0.0125, 19), 28);
   const top = Math.round(headTop + headH + gap);
-  const bottom = Math.round(transportBottom + TBTN + gap + (bar ? 0 : CTL_H + 10));
+  const bottom = Math.round(transportBottom + TBTN + gap + (bar ? 0 : CTL_H + 14));
   const side = portrait ? 16 : m;
   const aspect = portrait ? CARD_ASPECT.port : CARD_ASPECT.land;
   const cw = Math.max(120, Math.floor(Math.min(w - 2 * side, (h - top - bottom) * aspect)));

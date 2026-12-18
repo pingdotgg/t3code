@@ -1,4 +1,5 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
@@ -321,19 +322,21 @@ function UsageScreen(props: {
               onPress={() =>
                 (navigation as { navigate: (name: string) => void }).navigate("Wrapped")
               }
-              className="flex-row items-center justify-between rounded-2xl border border-border bg-card px-4 py-3.5 active:opacity-80"
+              className="flex-row items-center justify-between rounded-[24px] border-continuous bg-grouped-card px-4 py-3.5 active:opacity-80"
             >
               <View className="flex-1 gap-0.5 pr-3">
-                <Text className="font-mono text-2xs font-semibold tracking-widest text-primary uppercase">
-                  <T>WRAPPED 2026</T>
+                <Text className="text-xs font-t3-semibold text-primary">
+                  <T>Wrapped 2026</T>
                 </Text>
-                <Text className="text-base font-semibold text-foreground">
+                <Text className="text-base font-t3-medium text-foreground">
                   <T>See your year across connected machines</T>
                 </Text>
               </View>
-              <Text className="text-sm font-semibold text-primary">
-                <T>Open</T>
-              </Text>
+              <SymbolView
+                name="chevron.right"
+                size={13}
+                tintColorClassName="accent-foreground-tertiary"
+              />
             </Pressable>
             {wide ? (
               <View className="flex-row items-center gap-3">

@@ -2653,8 +2653,8 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
           className="hz-abs hz-mono hz-fade"
           style={{
             left: m,
-            top: hy + rule + 14,
-            fontSize: portrait ? "clamp(10px, 2.6cqw, 12px)" : "clamp(13px, 1.1cqw, 16px)",
+            top: portrait ? hy + rule + 34 : hy + rule + 14,
+            fontSize: portrait ? "clamp(11px, 2.8cqw, 12.5px)" : "clamp(13px, 1.1cqw, 16px)",
             ...d(1350),
           }}
         >
@@ -2891,6 +2891,7 @@ export function HorizonGabrielWrapped({
   hideMoney,
   setHideMoney,
   onBeatChange,
+  onToneChange,
   onClose,
   onOpenUsage,
 }: {
@@ -2899,6 +2900,7 @@ export function HorizonGabrielWrapped({
   readonly hideMoney: boolean;
   readonly setHideMoney: (next: boolean) => void;
   readonly onBeatChange?: ((beat: number) => void) | undefined;
+  readonly onToneChange?: ((dark: boolean) => void) | undefined;
   readonly onClose: () => void;
   readonly onOpenUsage: () => void;
 }) {
@@ -3008,6 +3010,14 @@ export function HorizonGabrielWrapped({
   const base = metrics(size.w, size.h);
   const vp: Vp = { ...base, hy: horizonG(cur.i, base) };
   const slide = SLIDES[cur.i]!;
+
+  const notifyTone = useStableCallback((dark: boolean) => {
+    onToneChange?.(dark);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sync native mobile status bar contrast with active slide background
+  useEffect(() => {
+    notifyTone(slide.dark);
+  }, [slide.dark, notifyTone]);
   const props: BeatProps = {
     model,
     vp,

@@ -54,6 +54,7 @@ function MobileWrappedApp({ model }: { readonly model: WrappedStoryModel }) {
       initialBeatIndex={1}
       hideMoney={hideMoney}
       setHideMoney={setHideMoney}
+      onToneChange={(dark) => sendToNative({ type: "tone", dark })}
       onClose={() => sendToNative({ type: "close" })}
       onOpenUsage={() => sendToNative({ type: "close" })}
     />
@@ -69,10 +70,10 @@ function mount() {
   const insets = window.__WRAPPED_INSETS__ ?? { top: 0, bottom: 0 };
   const style = document.createElement("style");
   style.textContent = `
+    *, *::before, *::after { box-sizing: border-box; }
     .hz-head { top: calc(${insets.top}px + 10px) !important; }
     .hz-copy { top: calc(${insets.top}px + 54px) !important; }
-    .hz-transport { bottom: calc(${insets.bottom}px + 14px) !important; gap: 12px !important; }
-    .hz-root .hz-tbtn { height: 46px !important; padding: 0 20px !important; }
+    .hz-transport { bottom: calc(${insets.bottom}px + 14px) !important; }
   `;
   document.head.appendChild(style);
 
