@@ -3473,6 +3473,16 @@ export default function ChatView(props: ChatViewProps) {
   const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
     sideChat.openDraft(formatAssistantCitationForComposer(citation, citation.comment)),
   );
+  // A quoted image joins the composer draft, where the same edit tools as a pasted image apply.
+  const quoteImageStable = useStableCallback(
+    (image: { readonly name: string; readonly url: string }) => {
+      void fetch(image.url)
+        .then((response) => response.blob())
+        .then((blob) => new File([blob], image.name, { type: blob.type }))
+        .then((file) => composerRef.current?.addDroppedFiles([file]))
+        .catch(() => {});
+    },
+  );
   const sendInSideChatStable = useStableCallback((citation: AssistantCitation) => {
     const text = formatAssistantCitationForComposer(citation, citation.comment).trim();
     void sideChat.open({ text, attachments: [], titleSeed: text.slice(0, 60) });
@@ -4253,6 +4263,7 @@ export default function ChatView(props: ChatViewProps) {
                   onCiteAssistantText={citeAssistantTextStable}
                   getShortcutContext={getShortcutContextStable}
                   onSendAssistantText={sendAssistantTextStable}
+                  onQuoteImage={quoteImageStable}
                   {...(sideChat.available && sideChatDisabledReason === null
                     ? {
                         onAskAssistantTextInSideChat: askInSideChatStable,

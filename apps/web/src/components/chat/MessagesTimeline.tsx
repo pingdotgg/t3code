@@ -278,6 +278,7 @@ interface MessagesTimelineProps {
     citation: AssistantCitation,
     sourceAnchor?: AssistantCitationSourceAnchor,
   ) => boolean;
+  onQuoteImage?: (image: { readonly name: string; readonly url: string }) => void;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
@@ -420,6 +421,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onAskAssistantTextInSideChat,
   onSendAssistantTextInSideChat,
   onSendAssistantText,
+  onQuoteImage,
   onReplyToResponse,
   isWorking,
   syncing = false,
@@ -1870,6 +1872,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 {...(onSendAssistantTextInSideChat
                   ? { onSendSideChatCitation: onSendAssistantTextInSideChat }
                   : {})}
+                {...(onQuoteImage ? { onQuoteImage } : {})}
               />
             ) : null}
             <LegendList<MessagesTimelineRow>

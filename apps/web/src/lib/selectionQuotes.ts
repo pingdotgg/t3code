@@ -11,6 +11,16 @@ export const SELECTION_BOOKMARK_MAX_LENGTH = 8;
 /** A fuzzy match may span at most this many extra characters beyond the query. */
 const FUZZY_SPAN_ALLOWANCE = 24;
 
+/** Fired by a hover quote button on an image or file; the selection toolbar listens. */
+export const SELECTION_QUOTE_ATTACHMENT_EVENT = "t3-selection-quote-attachment";
+
+export type SelectionQuoteAttachment = {
+  readonly element: HTMLElement;
+  readonly name: string;
+  readonly url: string | null;
+  readonly mimeType?: string;
+};
+
 export type SelectionQuoteEntry = {
   readonly id: string;
   readonly citation: AssistantCitation;

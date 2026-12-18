@@ -44,10 +44,12 @@ import {
   SELECTION_QUOTE_VISIBLE_MATCHES,
   selectionQuoteCitationKey,
   selectionQuoteLabel,
+  SELECTION_QUOTE_ATTACHMENT_EVENT,
   setSelectionQuoteBookmark,
   setSelectionQuoteComment,
   toggleSelectionQuoteFavorite,
   useSelectionQuoteStore,
+  type SelectionQuoteAttachment,
   type SelectionQuoteMatch,
 } from "~/lib/selectionQuotes";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -68,6 +70,7 @@ export function AssistantSelectionToolbar({
   onSendCitation,
   onSideChatCitation,
   onSendSideChatCitation,
+  onQuoteImage,
 }: {
   viewport: HTMLElement | null;
   isWorking: boolean;
@@ -83,9 +86,12 @@ export function AssistantSelectionToolbar({
   onSideChatCitation?: (citation: AssistantCitation) => boolean;
   /** Sends the citation in a side chat right away (Alt+Shift). */
   onSendSideChatCitation?: (citation: AssistantCitation) => boolean;
+  /** Puts a quoted image into the composer as a draft attachment, so its edit tools apply. */
+  onQuoteImage?: (image: { readonly name: string; readonly url: string }) => void;
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
+    attachment?: { readonly name: string; readonly url: string };
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
       "bounds" | "selection" | "anchorLeft"
@@ -297,6 +303,48 @@ export function AssistantSelectionToolbar({
     };
   }, [hiddenThread, threadRef, view, viewport]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for quote buttons on images and files, which open the menu without a text selection
+  useEffect(() => {
+    if (!viewport) return;
+    const onQuoteAttachment = (event: Event) => {
+      const detail = (event as CustomEvent<SelectionQuoteAttachment>).detail;
+      const messageSource = detail.element.closest<HTMLElement>("[data-assistant-citation-source]");
+      const messageId = messageSource?.dataset.assistantCitationSource;
+      if (!messageSource || !messageId || !viewport.contains(messageSource)) return;
+      const kind = messageSource.dataset.assistantCitationSourceKind;
+      const name = detail.name.trim() || "attachment";
+      const range = view.document.createRange();
+      range.selectNode(detail.element);
+      selectionKeyRef.current = null;
+      setQuery("");
+      setHighlighted(0);
+      setBookmarkEditor(null);
+      setSelection({
+        sourceAnchor: { source: messageSource, range, viewport },
+        citation: {
+          version: 1,
+          ...threadRef,
+          messageId: MessageId.make(messageId),
+          text: name,
+          start: 0,
+          end: name.length,
+          prefix: "",
+          suffix: "",
+          ...(kind === "user" || kind === "error" ? { sourceKind: kind } : {}),
+        },
+        ...(detail.url ? { attachment: { name, url: detail.url } } : {}),
+        placement: {
+          bounds: viewport.getBoundingClientRect(),
+          selection: detail.element.getBoundingClientRect(),
+          anchorLeft: messageSource.getBoundingClientRect().left,
+        },
+      });
+    };
+    view.document.addEventListener(SELECTION_QUOTE_ATTACHMENT_EVENT, onQuoteAttachment);
+    return () =>
+      view.document.removeEventListener(SELECTION_QUOTE_ATTACHMENT_EVENT, onQuoteAttachment);
+  }, [threadRef, view, viewport]);
+
   const dismiss = () => {
     actionsRef.current?.cancel();
     setSelection(null);
@@ -323,7 +371,13 @@ export function AssistantSelectionToolbar({
     if (citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) return;
     const anchor = activeMatch
       ? (findAssistantCitationSourceAnchor(view.document, citation) ?? undefined)
-      : selection.sourceAnchor;
+      : selection.attachment
+        ? undefined
+        : selection.sourceAnchor;
+    // The image goes into the composer draft first so its edit tools apply to it.
+    if (!shift && selection.attachment && onQuoteImage) {
+      onQuoteImage(selection.attachment);
+    }
     const done =
       alt && shift
         ? (onSendSideChatCitation?.(citation) ?? false)
