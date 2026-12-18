@@ -29,7 +29,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
@@ -1542,18 +1542,22 @@ function ThreadRouteContent(
     contentPresentation.kind === "ready" && !threadHandoffClosesComposer(selectedThread?.handoff);
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground = canShowActivity && tasks.some((task) => task.needsUserAction !== true);
-  const [backgroundActivityThread, setBackgroundActivityThread] = useState<string | null>(null);
+  const canShowSideChats = canShowActivity && sideChats.length > pendingSideChats.length;
+  const [activity, setActivity] = useState<{
+    thread: string | null;
+    kind: "side-chats" | "background";
+  } | null>(null);
   if (
-    backgroundActivityThread !== null &&
-    (backgroundActivityThread !== routeThreadIdentity || !canShowBackground)
+    activity &&
+    (activity.thread !== routeThreadIdentity ||
+      (activity.kind === "side-chats" ? !canShowSideChats : !canShowBackground))
   ) {
-    setBackgroundActivityThread(null);
+    setActivity(null);
   }
-  const showingBackground = backgroundActivityThread !== null;
-  const hideBackground = () => setBackgroundActivityThread(null);
-  const toggleBackground = () =>
-    setBackgroundActivityThread((current) =>
-      current === routeThreadIdentity ? null : routeThreadIdentity,
+  const hideActivity = () => setActivity(null);
+  const toggleActivity = (kind: "side-chats" | "background") =>
+    setActivity((current) =>
+      current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
   const hasSubagents = useThreadHasSubagents(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
@@ -1567,13 +1571,22 @@ function ThreadRouteContent(
       onPress: handleOpenAgentsInspector,
     });
   }
+  if (canShowSideChats) {
+    activityItems.push({
+      id: "thread-side-chats",
+      title: m(msg("Side chats")),
+      icon: "bubble.left.and.bubble.right",
+      selected: activity?.kind === "side-chats",
+      onPress: () => toggleActivity("side-chats"),
+    });
+  }
   if (canShowBackground) {
     activityItems.push({
       id: "thread-background-work",
       title: gt`Background work`,
       icon: "terminal",
-      selected: showingBackground,
-      onPress: toggleBackground,
+      selected: activity?.kind === "background",
+      onPress: () => toggleActivity("background"),
     });
   }
   const activityMenu: AppBarMenu | null = activityItems.length
@@ -1647,8 +1660,9 @@ function ThreadRouteContent(
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
-        sideChats={pendingSideChats}
-        onCloseBackground={showingBackground ? hideBackground : undefined}
+        sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
+        onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
+        onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}
         syncing={syncingMessages}

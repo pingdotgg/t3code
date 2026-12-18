@@ -19,6 +19,7 @@ import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
  */
 export function ThreadSideChatsRow(props: {
   readonly sideChats: ReadonlyArray<EnvironmentThreadShell>;
+  readonly onClose: (() => void) | null;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -74,6 +75,7 @@ export function ThreadSideChatsRow(props: {
               >
                 <Pressable
                   onPress={() => {
+                    props.onClose?.();
                     if (openInspectorPreview !== null) {
                       openInspectorPreview({
                         type: "thread",
@@ -125,6 +127,14 @@ export function ThreadSideChatsRow(props: {
           })}
         </ScrollViewContent>
       </ScrollView>
+      {props.onClose ? (
+        <Pressable
+          onPress={props.onClose}
+          layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
+        >
+          <Icon name="xmark" size={11} color={theme.secondary} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }

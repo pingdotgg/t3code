@@ -747,22 +747,39 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground =
     hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
-  const [showBackground, setShowBackground] = useState(false);
-  if (showBackground && !canShowBackground) {
-    setShowBackground(false);
+  const canShowSideChats = hasComposer && sideChats.length > pendingSideChats.length;
+  const [accessory, setAccessory] = useState<"side-chats" | "background" | null>(null);
+  if (
+    (accessory === "side-chats" && !canShowSideChats) ||
+    (accessory === "background" && !canShowBackground)
+  ) {
+    setAccessory(null);
   }
-  const hideBackground = useCallback(() => setShowBackground(false), []);
-  const activityMenuItems = canShowBackground
-    ? [
-        {
-          id: "thread-background-work",
-          title: m(msg("Background work")),
-          icon: "terminal",
-          selected: showBackground,
-          onPress: () => setShowBackground((current) => !current),
-        },
-      ]
-    : [];
+  const hideAccessory = useCallback(() => setAccessory(null), []);
+  const activityMenuItems = [
+    ...(canShowSideChats
+      ? [
+          {
+            id: "thread-side-chats",
+            title: m(msg("Side chats")),
+            icon: "bubble.left.and.bubble.right",
+            selected: accessory === "side-chats",
+            onPress: () => setAccessory(accessory === "side-chats" ? null : "side-chats"),
+          },
+        ]
+      : []),
+    ...(canShowBackground
+      ? [
+          {
+            id: "thread-background-work",
+            title: m(msg("Background work")),
+            icon: "terminal",
+            selected: accessory === "background",
+            onPress: () => setAccessory(accessory === "background" ? null : "background"),
+          },
+        ]
+      : []),
+  ];
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
@@ -1224,6 +1241,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         )
       : { title, subtitle };
 
+  const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
   const openThreadReview = useCallback(
     () =>
       canUseInspectorColumn
@@ -1280,13 +1298,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
-        {pendingSideChats.length > 0 ? <ThreadSideChatsRow sideChats={pendingSideChats} /> : null}
+        {sideChatsShown.length > 0 ? (
+          <ThreadSideChatsRow
+            sideChats={sideChatsShown}
+            onClose={accessory === "side-chats" ? hideAccessory : null}
+          />
+        ) : null}
         {backgroundTasks.length > 0 ? (
           <BackgroundWorkLines
             threadRef={threadRef}
             canOperate={canOperate}
-            showBackground={showBackground}
-            onClose={showBackground ? hideBackground : null}
+            showBackground={accessory === "background"}
+            onClose={accessory === "background" ? hideAccessory : null}
           />
         ) : null}
         <ThreadInlineWorkflowCards threadRef={threadRef} />
@@ -1307,19 +1330,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       </>
     ),
     [
+      accessory,
       approval,
       backgroundTasks.length,
       canOperate,
       canUseInspectorColumn,
       environmentId,
       guestShare,
-      hideBackground,
+      hideAccessory,
       missingWorkspace,
       openThreadReview,
-      pendingSideChats,
       runControls.queuedCount,
       shell,
-      showBackground,
+      sideChatsShown,
       threadRef,
       toggleAgentsInspector,
     ],

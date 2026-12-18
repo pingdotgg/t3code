@@ -16,6 +16,7 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
  */
 export function ThreadSideChatsRow(props: {
   readonly sideChats: ReadonlyArray<EnvironmentThreadShell>;
+  readonly onClose?: () => void;
 }) {
   const { sideChats } = props;
   const openLinkedThread = useOpenLinkedThread();
@@ -23,7 +24,22 @@ export function ThreadSideChatsRow(props: {
   const gt = useGT();
   if (sideChats.length === 0) return null;
   return (
-    <View className="flex-row items-center gap-2 bg-thread-canvas py-2 pl-4">
+    <View
+      className={cn(
+        "flex-row items-center gap-2 bg-thread-canvas",
+        props.onClose ? "pl-1" : "py-2 pl-4",
+      )}
+    >
+      {props.onClose ? (
+        <Pressable
+          accessibilityLabel={gt`Close`}
+          accessibilityRole="button"
+          className="size-10 items-center justify-center active:opacity-70"
+          onPress={props.onClose}
+        >
+          <SymbolView name="xmark" size={12} tintColorClassName="accent-foreground-muted" />
+        </Pressable>
+      ) : null}
       <SymbolView
         name="bubble.left.and.bubble.right"
         size={12}
@@ -62,12 +78,13 @@ export function ThreadSideChatsRow(props: {
                         ? gt`Open side chat ${{ title: sideChat.title }}, needs approval`
                         : gt`Open side chat ${{ title: sideChat.title }}, needs input`
                   }
-                  accessibilityActions={[{ name: "delete", label: gt`Delete side chat` }]}
-                  onAccessibilityAction={({ nativeEvent }) => {
-                    if (nativeEvent.actionName === "delete") confirmDeleteThread(sideChat);
-                  }}
                   className="max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1"
+                  accessibilityActions={[{ name: "delete", label: gt`Delete side chat` }]}
+                  onAccessibilityAction={(event) => {
+                    if (event.nativeEvent.actionName === "delete") confirmDeleteThread(sideChat);
+                  }}
                   onPress={() => {
+                    props.onClose?.();
                     openLinkedThread({
                       environmentId: sideChat.environmentId,
                       threadId: sideChat.id,

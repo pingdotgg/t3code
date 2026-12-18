@@ -280,6 +280,7 @@ export interface ThreadDetailScreenProps {
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
   readonly sideChats?: ReadonlyArray<EnvironmentThreadShell>;
+  readonly onCloseSideChats?: (() => void) | undefined;
   readonly onCloseBackground?: (() => void) | undefined;
   readonly onOpenAgentsInspector?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
@@ -2030,7 +2031,10 @@ function ThreadDetailBody(
                       canOperateThread={props.canOperateThread}
                     />
                     {props.sideChats?.length ? (
-                      <ThreadSideChatsRow sideChats={props.sideChats} />
+                      <ThreadSideChatsRow
+                        sideChats={props.sideChats}
+                        onClose={props.onCloseSideChats}
+                      />
                     ) : null}
                     {props.onCloseBackground && backgroundLine ? (
                       <ThreadStatusLine
