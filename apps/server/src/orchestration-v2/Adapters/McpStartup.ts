@@ -20,22 +20,32 @@ export function mcpStartupKey(name: string, config: unknown) {
 // A short retry must not extend the cooldown indefinitely.
 export const makeMcpStartupHistory = Effect.gen(function* () {
   const clock = yield* Clock.Clock;
-  const until = new Map<number, number>();
+  // Codex also remembers successful startup times. A null duration means a
+  // stall, while an unknown server gets the full wait on its first start.
+  const entries = new Map<number, { expires: number; duration: number | null }>();
+  const remember = (key: number, duration: number | null) => {
+    entries.set(key, { expires: clock.currentTimeMillisUnsafe() + 15 * 60_000, duration });
+  };
   return {
     get active() {
       const now = clock.currentTimeMillisUnsafe();
-      for (const [key, expires] of until) if (expires <= now) until.delete(key);
-      return until.size > 0;
+      for (const [key, { expires }] of entries) if (expires <= now) entries.delete(key);
+      return entries.size > 0;
     },
     failed(key: number | undefined) {
-      if (key !== undefined && !this.has(key))
-        until.set(key, clock.currentTimeMillisUnsafe() + 15 * 60_000);
+      if (key !== undefined && !this.has(key)) remember(key, null);
     },
-    ready(key: number | undefined) {
-      if (key !== undefined) until.delete(key);
+    ready(key: number | undefined, duration?: number) {
+      if (key === undefined) return;
+      if (duration !== undefined) remember(key, duration);
+      else entries.delete(key);
+    },
+    duration(key: number) {
+      const entry = entries.get(key);
+      return entry && entry.expires > clock.currentTimeMillisUnsafe() ? entry.duration : undefined;
     },
     has(key: number | undefined) {
-      return key !== undefined && (until.get(key) ?? 0) > clock.currentTimeMillisUnsafe();
+      return key !== undefined && this.duration(key) === null;
     },
   };
 });

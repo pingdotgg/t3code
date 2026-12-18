@@ -80,6 +80,12 @@ T3 Code signed in to through the MCP gateway. OpenCode 1.x gets
 them only when T3 Code starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
 supported yet.
 
+If an MCP server stalls, Claude Code and Codex still try it in each new session. For up to
+15 minutes, they can start your request while the server connects in the background. Its tools
+become available when it connects. Codex allows more time for other servers that took longer to
+start. A successful connection, a changed command or URL, or a restart of T3 Code's server
+restores the usual wait.
+
 ## Skills
 
 `"disabledSkills": ["grill-me"]` hides those skills from agents on the environment. Use each skill's

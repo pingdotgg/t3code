@@ -1876,6 +1876,57 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "waits for a slow neighbor while a stalled server retries and restores grace on recovery",
+    () =>
+      Effect.gen(function* () {
+        const { controller, thread, nativeThreadId } = yield* openCodexHarness({
+          scenario: "mcp-stalled",
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "config/read"
+                ? Effect.succeed({
+                    config: {
+                      mcp_servers: { offline: { command: "tracker" }, slow: { command: "npx" } },
+                    },
+                    origins: {},
+                  })
+                : fallback(),
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "completed" }),
+          },
+        });
+        const status = (name: string, status: "starting" | "ready" | "failed") =>
+          controller.emitNotification("mcpServer/startupStatus/updated", {
+            threadId: nativeThreadId(),
+            name,
+            status,
+            error: null,
+            failureReason: null,
+          });
+        yield* status("offline", "starting");
+        yield* status("slow", "starting");
+        yield* TestClock.adjust("3 seconds");
+        yield* status("slow", "ready");
+        yield* TestClock.adjust("7 seconds");
+        yield* (yield* thread.startTurn("Hello")).awaitTerminal();
+        const resumeConfig = Effect.gen(function* () {
+          yield* thread.resume();
+          const params = controller.requests().findLast((r) => r.method === "thread/resume")
+            ?.params as { readonly config: Record<string, unknown> };
+          return params.config;
+        });
+        const retry = yield* resumeConfig;
+        assert.equal(retry.mcp_optional_startup_grace_ms, 6_000);
+        assert.isUndefined(retry["mcp_servers.offline.startup_timeout_sec"]);
+        assert.isUndefined(retry["mcp_servers.slow.startup_timeout_sec"]);
+        yield* status("offline", "ready");
+        yield* status("slow", "starting");
+        yield* status("slow", "failed");
+        assert.equal((yield* resumeConfig).mcp_optional_startup_grace_ms, 10_000);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
     Effect.gen(function* () {
       let interruptSent = false;
