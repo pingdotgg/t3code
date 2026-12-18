@@ -814,13 +814,16 @@ describe("Sidebar", () => {
     s.send(SidebarMessage.PressedUndo()).expectExact(RestoreDrafts);
     assert.deepStrictEqual(s.current.pending[0]?.command.args, { drafts: [discarded] });
     assert.isNull(s.model.undo);
-    s.resolve(RestoreDrafts, SidebarMessage.RestoredDrafts({ rows: [row], refused: 0 }));
+    s.resolve(RestoreDrafts, SidebarMessage.RestoredDrafts({ rows: [row], refused: [] }));
     assert.deepStrictEqual(s.model.drafts, [row]);
   });
 
-  it("keeps a draft written to since its discard, and says why", () => {
-    story()
-      .send(SidebarMessage.RestoredDrafts({ rows: [], refused: 1 }))
+  it("keeps a draft written to since its discard, says why, and keeps offering Undo", () => {
+    const key = `new:${projectKey(projects[0]!.ref)}`;
+    const row = { key, preview: "hi", attachments: 0 };
+    const discarded = { row, draft: { text: "hi", attachments: [] }, session: null };
+    const s = story()
+      .send(SidebarMessage.RestoredDrafts({ rows: [], refused: [discarded] }))
       .sent(
         Toast.Owner,
         Toast.add({
@@ -830,6 +833,10 @@ describe("Sidebar", () => {
           description: "The draft has new content.",
         }),
       );
+    assert.strictEqual(s.model.undo?.action, "Discarded");
+    assert.deepStrictEqual(s.model.undo?.drafts, [discarded]);
+    s.send(SidebarMessage.PressedUndo()).expectExact(RestoreDrafts);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, { drafts: [discarded] });
   });
 
   it("offers Continue on another machine… where links are offered, and opens App's dialog", () => {
