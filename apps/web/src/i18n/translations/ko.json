@@ -6163,8 +6163,10 @@
   "b4166372ce095fd6": "스레드 되감기를 기다리다 시간이 초과되었습니다.",
   "2913733011424704": [["reason"], " 이 모델을 사용하려면 새 스레드를 시작하세요."],
   "34fd3a406e968395": ["검토: ", ["label"]],
+  "b1d8ff924ddaaab5": "Could not save queued message",
   "0294011f719614c2": "Queued message was removed",
   "3fbab892c32d79b8": "Your edited text was kept in the composer.",
+  "fcd2d9165abbfb78": "Queued message is already sending",
   "696b026b87e24dcc": "입력창이 준비되지 않았습니다",
   "01988d83c978dcb0": "연결 또는 대기 중인 입력이 해결된 후 선택 영역을 인용해 보세요.",
   "b10f802fa3f8a882": "연결 또는 대기 중인 입력이 해결된 후 답장해 보세요.",
@@ -9740,6 +9742,8 @@
   "ae51240f58f43cb1": "독립적으로 실행",
   "6e213186f9f6f071": "상위 항목 열기",
   "660cc8dae49b790d": "대기 중인 메시지를 보낼 수 없습니다",
+  "fd725c56eb6b7c4f": "Could not retry queued message",
+  "237495fbfce302df": "Could not remove queued message",
   "c2d2854c41d42826": [
     [
       "count",
@@ -10888,6 +10892,7 @@
   "b9d6cc05ed639b3c": "이 초안은 더 이상 사용 가능한 프로젝트를 가리키지 않습니다.",
   "6526628c1a28d2a6": "이 메시지를 준비하는 동안 초안이 변경되었습니다. 검토한 후 다시 보내세요.",
   "513b28420718a6d7": "새 워크트리 모드에서 보내기 전에 기본 브랜치를 선택하세요.",
+  "aae3d1668d3a0534": "Could not open offline message queue.",
   "0fb46edb6857b148": "Could not save message to offline queue.",
   "6a9c2e98a1163321": "보내기 전에 실패한 업로드를 다시 시도하거나 제거하세요.",
   "95954cda3130bded": "첨부 파일이나 추가 컨텍스트 없이 승인 피드백을 보내세요.",

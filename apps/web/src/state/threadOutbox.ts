@@ -76,6 +76,8 @@ export const WebQueuedThreadMessageSchema = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   compactBeforeSend: Schema.optional(Schema.Boolean),
+  compactCommandId: Schema.optional(CommandId),
+  compactMessageId: Schema.optional(MessageId),
   freshContext: Schema.optional(Schema.Boolean),
   titleSeed: Schema.String,
   syncBranch: Schema.optional(Schema.String),
@@ -142,7 +144,15 @@ export function createMemoryWebOutboxStorage(): WebOutboxStorage {
       return [...messages.values()];
     },
     async putMessage(message, newBlobs) {
-      messages.set(message.messageId, message);
+      let recordToStore = message;
+      if (recordToStore.order === undefined) {
+        let maxOrder = 0;
+        for (const existing of messages.values()) {
+          if (existing.order !== undefined && existing.order > maxOrder) maxOrder = existing.order;
+        }
+        recordToStore = { ...recordToStore, order: maxOrder + 1 };
+      }
+      messages.set(recordToStore.messageId, recordToStore);
       if (newBlobs) {
         for (const [key, blob] of newBlobs) blobs.set(key, blob);
       }
@@ -207,8 +217,12 @@ function createIndexedDbWebOutboxStorage(): WebOutboxStorage {
           }
         };
         request.onsuccess = () => resolve(request.result);
-        request.onerror = () => resolve(null);
+        request.onerror = () => {
+          dbPromise = null;
+          resolve(null);
+        };
       } catch {
+        dbPromise = null;
         resolve(null);
       }
     });
@@ -231,7 +245,25 @@ function createIndexedDbWebOutboxStorage(): WebOutboxStorage {
       const stores =
         newBlobs && newBlobs.size > 0 ? [MESSAGES_STORE, BLOBS_STORE] : [MESSAGES_STORE];
       const tx = db.transaction(stores, "readwrite");
-      tx.objectStore(MESSAGES_STORE).put(message);
+      const messageStore = tx.objectStore(MESSAGES_STORE);
+      // Allocate monotonic FIFO order from the durable store inside the same transaction so
+      // concurrent tabs never collide on sequence numbers.
+      let recordToStore = message;
+      if (recordToStore.order === undefined) {
+        const existing = await idbRequest(messageStore.getAll());
+        let maxOrder = 0;
+        for (const candidate of existing) {
+          if (
+            isWebQueuedThreadMessage(candidate) &&
+            candidate.order !== undefined &&
+            candidate.order > maxOrder
+          ) {
+            maxOrder = candidate.order;
+          }
+        }
+        recordToStore = { ...recordToStore, order: maxOrder + 1 };
+      }
+      messageStore.put(recordToStore);
       if (newBlobs && newBlobs.size > 0) {
         const blobStore = tx.objectStore(BLOBS_STORE);
         for (const [key, blob] of newBlobs) blobStore.put(blob, key);
@@ -469,17 +501,11 @@ export async function enqueueWebOutboxMessage(
       };
     });
     const message = await serialize(async () => {
-      const current = readWebOutboxMessages();
-      let maxOrder = 0;
-      for (const entry of current) {
-        if (entry.order !== undefined && entry.order > maxOrder) maxOrder = entry.order;
-      }
       const nextMessage: WebQueuedThreadMessage = {
         environmentId: input.environmentId,
         threadId: input.threadId,
         messageId: input.messageId,
         commandId: input.commandId ?? CommandId.make(randomUUID()),
-        order: maxOrder + 1,
         text: input.text,
         draftText: input.draftText,
         ...(input.context ? { context: input.context } : {}),
@@ -488,7 +514,13 @@ export async function enqueueWebOutboxMessage(
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
         ...(input.dispatchMode ? { dispatchMode: input.dispatchMode } : {}),
-        ...(input.compactBeforeSend ? { compactBeforeSend: true } : {}),
+        ...(input.compactBeforeSend
+          ? {
+              compactBeforeSend: true,
+              compactCommandId: CommandId.make(randomUUID()),
+              compactMessageId: MessageId.make(randomUUID()),
+            }
+          : {}),
         ...(input.freshContext ? { freshContext: true } : {}),
         titleSeed: input.titleSeed,
         ...(input.syncBranch ? { syncBranch: input.syncBranch } : {}),
@@ -497,12 +529,10 @@ export async function enqueueWebOutboxMessage(
         status: "queued",
       };
       await activeStorage.putMessage(nextMessage, blobs);
-      setMessages([
-        ...current.filter((entry) => entry.messageId !== nextMessage.messageId),
-        nextMessage,
-      ]);
+      const loaded = await activeStorage.loadMessages();
+      setMessages(loaded);
       notifyOtherTabs();
-      return nextMessage;
+      return loaded.find((entry) => entry.messageId === nextMessage.messageId) ?? nextMessage;
     });
     return message;
   } finally {
@@ -561,24 +591,54 @@ export function retryWebOutboxMessage(
   }));
 }
 
-export function saveEditedWebOutboxMessage(
+export type SaveEditedWebOutboxResult =
+  | { readonly _tag: "saved"; readonly message: WebQueuedThreadMessage }
+  | { readonly _tag: "sending" }
+  | { readonly _tag: "removed" };
+
+export async function saveEditedWebOutboxMessage(
   messageId: MessageId,
   update: { readonly text: string; readonly draftText: string },
-): Promise<WebQueuedThreadMessage | null> {
-  return updateWebOutboxMessage(messageId, (current) => ({
-    ...current,
-    text: update.text,
-    draftText: update.draftText,
-    ...(current.status === "failed" ? { commandId: CommandId.make(randomUUID()) } : {}),
-    status: "queued",
-    failureReason: undefined,
-  }));
+): Promise<SaveEditedWebOutboxResult> {
+  let conflict: "sending" | "removed" = "removed";
+  const saved = await updateWebOutboxMessage(messageId, (current) => {
+    if (current.status === "sending") {
+      conflict = "sending";
+      return null;
+    }
+    return {
+      ...current,
+      text: update.text,
+      draftText: update.draftText,
+      ...(current.status === "failed" ? { commandId: CommandId.make(randomUUID()) } : {}),
+      status: "queued",
+      failureReason: undefined,
+    };
+  });
+  if (saved !== null) return { _tag: "saved", message: saved };
+  return { _tag: conflict };
 }
 
-export function holdWebOutboxMessage(messageId: MessageId): () => void {
+export function holdWebOutboxMessage(messageId: MessageId, threadKey?: string): () => void {
   const current = appAtomRegistry.get(webOutboxHeldIdsAtom);
   appAtomRegistry.set(webOutboxHeldIdsAtom, { ...current, [messageId]: true });
+  let releaseCrossTabLock: (() => void) | null = null;
+  let released = false;
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  if (threadKey && locks?.request) {
+    void locks
+      .request(`t3code:outbox:${threadKey}`, { ifAvailable: true }, (lock) => {
+        if (!lock || released) return;
+        return new Promise<void>((resolve) => {
+          releaseCrossTabLock = resolve;
+        });
+      })
+      .catch(() => undefined);
+  }
   return () => {
+    released = true;
+    releaseCrossTabLock?.();
+    releaseCrossTabLock = null;
     const latest = appAtomRegistry.get(webOutboxHeldIdsAtom);
     if (!(messageId in latest)) return;
     const { [messageId]: _removed, ...rest } = latest;

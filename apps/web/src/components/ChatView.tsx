@@ -728,7 +728,7 @@ export default function ChatView(props: ChatViewProps) {
   useEffect(() => {
     if (offlineEditSession === null || offlineEditSession.threadKey !== routeThreadKey) return;
     offlineEditSessionRef.current = offlineEditSession;
-    const releaseHold = holdWebOutboxMessage(offlineEditSession.messageId);
+    const releaseHold = holdWebOutboxMessage(offlineEditSession.messageId, routeThreadKey);
     return () => {
       releaseHold();
       // If leaving this thread or unmounting while this edit session is still active, restore its saved draft.
@@ -783,17 +783,37 @@ export default function ChatView(props: ChatViewProps) {
   }) => {
     const session = offlineEditSession;
     if (session === null || session.threadKey !== routeThreadKey) return;
-    const saved = await saveEditedWebOutboxMessage(session.messageId, update);
+    let result: Awaited<ReturnType<typeof saveEditedWebOutboxMessage>>;
+    try {
+      result = await saveEditedWebOutboxMessage(session.messageId, update);
+    } catch {
+      toastManager.add({
+        type: "error",
+        title: messages(msg("Could not save queued message")),
+        description: messages(msg("Your edited text was kept in the composer.")),
+      });
+      return;
+    }
     // Do not clobber a replacement edit or another thread if the user navigated away while saving.
     if (offlineEditSessionRef.current !== session) return;
     offlineEditSessionRef.current = null;
     setOfflineEditSession(null);
-    if (saved === null) {
+    if (result._tag !== "saved") {
       toastManager.add({
         type: "warning",
-        title: messages(msg("Queued message was removed")),
+        title:
+          result._tag === "sending"
+            ? messages(msg("Queued message is already sending"))
+            : messages(msg("Queued message was removed")),
         description: messages(msg("Your edited text was kept in the composer.")),
       });
+      return;
+    }
+    // Preserve text typed while IndexedDB was writing.
+    if (
+      currentRouteThreadKeyRef.current === session.threadKey &&
+      promptRef.current !== update.draftText
+    ) {
       return;
     }
     useComposerDraftStore.getState().setPrompt(session.draftTarget, session.savedPrompt);

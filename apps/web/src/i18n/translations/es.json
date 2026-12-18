@@ -6621,8 +6621,10 @@
   "b4166372ce095fd6": "Se agotó el tiempo de espera para volver atrás en el hilo.",
   "2913733011424704": [["reason"], " Inicia un hilo nuevo para usar este modelo."],
   "34fd3a406e968395": ["Revisión: ", ["label"]],
+  "b1d8ff924ddaaab5": "Could not save queued message",
   "0294011f719614c2": "Queued message was removed",
   "3fbab892c32d79b8": "Your edited text was kept in the composer.",
+  "fcd2d9165abbfb78": "Queued message is already sending",
   "696b026b87e24dcc": "El cuadro de mensaje no está listo",
   "01988d83c978dcb0": "Prueba a citar la selección cuando se resuelva la conexión o la entrada pendiente.",
   "b10f802fa3f8a882": "Prueba a responder cuando se resuelva la conexión o la entrada pendiente.",
@@ -10367,6 +10369,8 @@
   "ae51240f58f43cb1": "Se ejecuta por su cuenta",
   "6e213186f9f6f071": "Abrir el principal",
   "660cc8dae49b790d": "No se pudo enviar el mensaje en cola",
+  "fd725c56eb6b7c4f": "Could not retry queued message",
+  "237495fbfce302df": "Could not remove queued message",
   "c2d2854c41d42826": [
     [
       "count",
@@ -11558,6 +11562,7 @@
   "b9d6cc05ed639b3c": "Este borrador ya no apunta a un proyecto disponible.",
   "6526628c1a28d2a6": "El borrador cambió mientras se preparaba este mensaje. Revísalo y vuelve a enviarlo.",
   "513b28420718a6d7": "Selecciona una rama base antes de enviar en el modo Nuevo worktree.",
+  "aae3d1668d3a0534": "Could not open offline message queue.",
   "0fb46edb6857b148": "Could not save message to offline queue.",
   "6a9c2e98a1163321": "Reintenta o quita las subidas fallidas antes de enviar.",
   "95954cda3130bded": "Envía los comentarios de aprobación sin adjuntos ni contexto añadido.",

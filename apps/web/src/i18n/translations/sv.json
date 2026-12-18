@@ -6565,8 +6565,10 @@
   "b4166372ce095fd6": "Tidsgränsen nåddes i väntan på att tråden skulle spolas tillbaka.",
   "2913733011424704": [["reason"], " Starta en ny tråd för att använda den här modellen."],
   "34fd3a406e968395": ["Granskning: ", ["label"]],
+  "b1d8ff924ddaaab5": "Could not save queued message",
   "0294011f719614c2": "Queued message was removed",
   "3fbab892c32d79b8": "Your edited text was kept in the composer.",
+  "fcd2d9165abbfb78": "Queued message is already sending",
   "696b026b87e24dcc": "Inmatningsfältet är inte redo",
   "01988d83c978dcb0": "Försök citera markeringen när anslutningen eller den väntande inmatningen är löst.",
   "b10f802fa3f8a882": "Försök svara när anslutningen eller den väntande inmatningen är löst.",
@@ -10328,6 +10330,8 @@
   "ae51240f58f43cb1": "Körs på egen hand",
   "6e213186f9f6f071": "Öppna överordnad",
   "660cc8dae49b790d": "Kunde inte skicka köat meddelande",
+  "fd725c56eb6b7c4f": "Could not retry queued message",
+  "237495fbfce302df": "Could not remove queued message",
   "c2d2854c41d42826": [
     [
       "count",
@@ -11518,6 +11522,7 @@
   "b9d6cc05ed639b3c": "Det här utkastet pekar inte längre på ett tillgängligt projekt.",
   "6526628c1a28d2a6": "Utkastet ändrades medan meddelandet förbereddes. Granska det och skicka igen.",
   "513b28420718a6d7": "Välj en basgren innan du skickar i läget Ny worktree.",
+  "aae3d1668d3a0534": "Could not open offline message queue.",
   "0fb46edb6857b148": "Could not save message to offline queue.",
   "6a9c2e98a1163321": "Försök igen eller ta bort misslyckade uppladdningar innan du skickar.",
   "95954cda3130bded": "Skicka feedback om godkännandet utan bilagor eller tillagd kontext.",

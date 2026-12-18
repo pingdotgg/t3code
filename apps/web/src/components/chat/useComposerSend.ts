@@ -471,6 +471,7 @@ export function useComposerSend(input: ComposerSendInput) {
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const enqueueInFlightRef = useRef(false);
   const deferredSendAfterInFlightRef = useRef<{
+    readonly threadKey: string;
     readonly rawPrompt: string;
     readonly replyToId: string | null;
     readonly attachmentIds: ReadonlyArray<string>;
@@ -1283,7 +1284,7 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
 
-    if (canQueueOffline && multipleModelSelections === null) {
+    if (canQueueOffline && multipleModelSelections === null && pendingApprovals.length === 0) {
       // Wait for outbox hydration before deciding direct delivery vs FIFO queueing behind
       // persisted messages from an earlier session.
       const draftBeforeHydration = useComposerDraftStore
@@ -1293,11 +1294,24 @@ export function useComposerSend(input: ComposerSendInput) {
         ...(draftBeforeHydration?.images ?? []),
         ...(draftBeforeHydration?.files ?? []),
       ].map((item) => item.id);
-      await loadWebThreadOutbox();
+      try {
+        await loadWebThreadOutbox();
+      } catch (error) {
+        if (activeEnvironmentUnavailable) {
+          setThreadError(
+            threadIdForSend,
+            error instanceof Error
+              ? error.message
+              : m(msg("Could not open offline message queue.")),
+          );
+          return;
+        }
+      }
       if (!activeEnvironmentUnavailable && sendInFlightRef.current) {
         // Keep the second send pending in the composer until the in-flight send settles;
         // if the earlier send fails, this draft stays intact instead of draining ahead of it.
         deferredSendAfterInFlightRef.current = {
+          threadKey: routeThreadKey,
           rawPrompt: promptAtSend,
           replyToId: replyTo?.contextId ?? null,
           attachmentIds: composerAttachmentsSnapshot.map((item) => item.id),
@@ -1394,7 +1408,13 @@ export function useComposerSend(input: ComposerSendInput) {
           );
           const submittedAttachmentIds = composerAttachmentsSnapshot.map((item) => item.id);
           const draftUnchanged =
-            (liveDraft?.prompt ?? "") === promptForSend &&
+            (liveDraft?.prompt ?? "") === promptAtSend &&
+            (liveDraft?.replyTo?.contextId ?? null) === (replyTo?.contextId ?? null) &&
+            (liveDraft?.terminalContexts.length ?? 0) === composerTerminalContexts.length &&
+            (liveDraft?.reviewComments.length ?? 0) === composerReviewComments.length &&
+            (liveDraft?.previewAnnotations.length ?? 0) === composerPreviewAnnotations.length &&
+            (liveDraft?.threadContexts.length ?? 0) === composerThreadContexts.length &&
+            (liveDraft?.environmentContexts.length ?? 0) === composerEnvironmentContexts.length &&
             liveAttachmentIds.length === submittedAttachmentIds.length &&
             liveAttachmentIds.every((id, index) => id === submittedAttachmentIds[index]);
           if (draftUnchanged) {
@@ -2200,8 +2220,13 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
     sendInFlightRef.current = false;
-    const deferredSend = deferredSendAfterInFlightRef.current;
-    deferredSendAfterInFlightRef.current = null;
+    const deferredSend =
+      deferredSendAfterInFlightRef.current?.threadKey === routeThreadKey
+        ? deferredSendAfterInFlightRef.current
+        : null;
+    if (deferredSend !== null) {
+      deferredSendAfterInFlightRef.current = null;
+    }
     if (
       turnStartSucceeded &&
       deferredSend !== null &&
@@ -2222,7 +2247,7 @@ export function useComposerSend(input: ComposerSendInput) {
       } else {
         triggerWebThreadOutboxDrain(routeThreadKey);
       }
-    } else if (turnStartSucceeded) {
+    } else {
       triggerWebThreadOutboxDrain(routeThreadKey);
     }
     setSetupQueueSendThreadKey((current) => (current === activeThreadKey ? null : current));

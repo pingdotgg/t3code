@@ -507,7 +507,14 @@ export function QueuedRunsControl({
                       <Button
                         size="xs"
                         variant="ghost-muted"
-                        onClick={() => void retryWebOutboxMessage(offlineMessage.messageId)}
+                        onClick={() =>
+                          void retryWebOutboxMessage(offlineMessage.messageId).catch(() => {
+                            toastManager.add({
+                              type: "error",
+                              title: messages(msg("Could not retry queued message")),
+                            });
+                          })
+                        }
                       >
                         <RotateCwIcon />
                         <T>Retry</T>
@@ -597,7 +604,12 @@ export function QueuedRunsControl({
                           }
                           onClick={() => {
                             if (offlineMessage !== null) {
-                              void removeWebOutboxMessage(offlineMessage.messageId);
+                              void removeWebOutboxMessage(offlineMessage.messageId).catch(() => {
+                                toastManager.add({
+                                  type: "error",
+                                  title: messages(msg("Could not remove queued message")),
+                                });
+                              });
                               return;
                             }
                             if (item.runId !== null) void remove(item.runId);

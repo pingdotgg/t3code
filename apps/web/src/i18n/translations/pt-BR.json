@@ -6628,8 +6628,10 @@
   "b4166372ce095fd6": "Tempo esgotado ao aguardar a thread voltar.",
   "2913733011424704": [["reason"], " Inicie uma nova thread para usar este modelo."],
   "34fd3a406e968395": ["Revisão: ", ["label"]],
+  "b1d8ff924ddaaab5": "Could not save queued message",
   "0294011f719614c2": "Queued message was removed",
   "3fbab892c32d79b8": "Your edited text was kept in the composer.",
+  "fcd2d9165abbfb78": "Queued message is already sending",
   "696b026b87e24dcc": "O editor de mensagens não está pronto",
   "01988d83c978dcb0": "Tente citar a seleção depois que a conexão ou a resposta pendente for resolvida.",
   "b10f802fa3f8a882": "Tente responder depois que a conexão ou a resposta pendente for resolvida.",
@@ -10408,6 +10410,8 @@
   "ae51240f58f43cb1": "Roda por conta própria",
   "6e213186f9f6f071": "Abrir thread pai",
   "660cc8dae49b790d": "Não foi possível enviar a mensagem na fila",
+  "fd725c56eb6b7c4f": "Could not retry queued message",
+  "237495fbfce302df": "Could not remove queued message",
   "c2d2854c41d42826": [
     [
       "count",
@@ -11594,6 +11598,7 @@
   "b9d6cc05ed639b3c": "Este rascunho não aponta mais para um projeto disponível.",
   "6526628c1a28d2a6": "O rascunho mudou enquanto esta mensagem era preparada. Revise e envie novamente.",
   "513b28420718a6d7": "Selecione um branch base antes de enviar no modo Novo worktree.",
+  "aae3d1668d3a0534": "Could not open offline message queue.",
   "0fb46edb6857b148": "Could not save message to offline queue.",
   "6a9c2e98a1163321": "Tente novamente ou remova os uploads com falha antes de enviar.",
   "95954cda3130bded": "Envie o feedback da aprovação sem anexos nem contexto adicional.",

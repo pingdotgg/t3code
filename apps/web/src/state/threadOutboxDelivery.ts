@@ -298,9 +298,10 @@ function createDefaultRuntime(): WebOutboxDeliveryRuntime {
         {
           environmentId: message.environmentId,
           input: {
+            ...(message.compactCommandId ? { commandId: message.compactCommandId } : {}),
             threadId: message.threadId,
             message: {
-              messageId: newMessageId(),
+              messageId: message.compactMessageId ?? newMessageId(),
               role: "user",
               text: "/compact",
               attachments: [],
@@ -465,7 +466,7 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
     if (existing) return existing;
     const run = (async () => {
       try {
-        await withThreadLock(threadKey, async () => {
+        const acquired = await withThreadLock(threadKey, async () => {
           while (!disposed) {
             const queue = appAtomRegistry.get(webOutboxByThreadKeyAtom)[threadKey];
             const head = queue?.[0];
@@ -531,8 +532,10 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
               continue;
             }
 
+            // While we hold the exclusive per-thread lock, a durable "sending" row can only be a
+            // stale claim from a tab that closed mid-dispatch; recover it while preserving commandId.
             const claimed = await updateWebOutboxMessage(head.messageId, (current) =>
-              current.status === "queued"
+              current.status === "queued" || current.status === "sending"
                 ? {
                     ...current,
                     status: "sending",
@@ -542,6 +545,9 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
             );
             if (!claimed) {
               releaseFamily(head.messageId);
+              // Stop if the same head is still in place so we never spin on a rejected claim.
+              const nextHead = appAtomRegistry.get(webOutboxByThreadKeyAtom)[threadKey]?.[0];
+              if (!nextHead || nextHead.messageId === head.messageId) return;
               continue;
             }
 
@@ -558,11 +564,16 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
               }
               if (claimed.compactBeforeSend && runtime.sendCompact) {
                 await runtime.sendCompact(claimed);
-                // Persist compaction completion so a transient retry of startTurn never compacts twice.
-                await updateWebOutboxMessage(claimed.messageId, (current) => ({
-                  ...current,
-                  compactBeforeSend: false,
-                }));
+                // Persist compaction completion best-effort; stable compactCommandId protects
+                // against duplicate compaction even if this local write fails.
+                try {
+                  await updateWebOutboxMessage(claimed.messageId, (current) => ({
+                    ...current,
+                    compactBeforeSend: false,
+                  }));
+                } catch {
+                  // Non-fatal: proceed to startTurn; compactCommandId deduplicates any retry.
+                }
               }
               await runtime.startTurn(claimed, attachments, context);
               dispatched = true;
@@ -601,7 +612,14 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
               }
             }
           }
+          return true;
         });
+        if (acquired === null && !disposed) {
+          const head = appAtomRegistry.get(webOutboxByThreadKeyAtom)[threadKey]?.[0];
+          if (head && head.status !== "failed") {
+            scheduleRetry(head.messageId, threadKey);
+          }
+        }
       } finally {
         inFlightThreads.delete(threadKey);
       }

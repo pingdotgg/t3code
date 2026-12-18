@@ -103,6 +103,8 @@ const QueuedThreadMessage = Schema.Struct({
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   freshContext: Schema.optional(Schema.Boolean),
   compactBeforeSend: Schema.optional(Schema.Boolean),
+  compactCommandId: Schema.optional(CommandId),
+  compactMessageId: Schema.optional(MessageId),
   createdAt: Schema.String,
   failure: Schema.optional(Schema.String),
 });
@@ -679,9 +681,10 @@ async function deliverExistingMessage(message: QueuedThreadMessage) {
         {
           environmentId: message.environmentId,
           input: {
+            ...(message.compactCommandId ? { commandId: message.compactCommandId } : {}),
             threadId: message.threadId,
             message: {
-              messageId: MessageId.make(randomUUID()),
+              messageId: message.compactMessageId ?? MessageId.make(randomUUID()),
               role: "user",
               text: "/compact",
               attachments: [],
@@ -704,6 +707,12 @@ async function deliverExistingMessage(message: QueuedThreadMessage) {
         });
         return;
       }
+      // Best-effort clear compactBeforeSend; compactCommandId deduplicates any retry if write fails.
+      await mutateExistingOutbox((list) =>
+        list.map((entry) =>
+          entry.messageId === message.messageId ? { ...entry, compactBeforeSend: false } : entry,
+        ),
+      ).catch(() => undefined);
     }
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -914,9 +923,18 @@ export async function enqueueExistingThreadMessage(message: QueuedThreadMessage)
   pendingMessageEnqueuesByThread.set(key, (pendingMessageEnqueuesByThread.get(key) ?? 0) + 1);
   try {
     if (!(await startThreadOutbox())) return false;
+    const record: QueuedThreadMessage = {
+      ...message,
+      ...(message.compactBeforeSend
+        ? {
+            compactCommandId: message.compactCommandId ?? CommandId.make(randomUUID()),
+            compactMessageId: message.compactMessageId ?? MessageId.make(randomUUID()),
+          }
+        : {}),
+    };
     return await mutateExistingOutbox((list) => [
-      ...list.filter((entry) => entry.messageId !== message.messageId),
-      message,
+      ...list.filter((entry) => entry.messageId !== record.messageId),
+      record,
     ]);
   } catch {
     return false;
@@ -931,7 +949,7 @@ export function retryQueuedMessage(messageId: MessageId): Promise<boolean> {
   attempts.delete(messageId);
   return mutateExistingOutbox((list) =>
     list.map((entry) => {
-      if (entry.messageId !== messageId) return entry;
+      if (entry.messageId !== messageId || entry.failure === undefined) return entry;
       const { failure: _failure, ...rest } = entry;
       return { ...rest, commandId: CommandId.make(randomUUID()) };
     }),
@@ -956,15 +974,12 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
   const removedChats = readOutbox().filter((chat) => chat.environmentId === environmentId);
   for (const chat of removedChats) attempts.delete(chat.messageId);
   await Promise.all(removedChats.map((chat) => replaceChat(chat.messageId, () => null)));
-  const removedMessages = readExistingOutbox().filter(
-    (entry) => entry.environmentId === environmentId,
-  );
-  for (const entry of removedMessages) attempts.delete(entry.messageId);
-  if (removedMessages.length > 0) {
-    await mutateExistingOutbox((list) =>
-      list.filter((entry) => entry.environmentId !== environmentId),
-    );
-  }
+  let removedMessages: Array<QueuedThreadMessage> = [];
+  await mutateExistingOutbox((list) => {
+    removedMessages = list.filter((entry) => entry.environmentId === environmentId);
+    for (const entry of removedMessages) attempts.delete(entry.messageId);
+    return list.filter((entry) => entry.environmentId !== environmentId);
+  });
   discardAttachmentFiles([
     ...removedChats.flatMap((chat) => chat.attachments),
     ...removedMessages.flatMap((entry) => entry.attachments),

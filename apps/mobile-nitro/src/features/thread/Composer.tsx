@@ -1196,14 +1196,16 @@ export const Composer = memo(function Composer(props: {
         ) ?? false;
       const resolvedDispatchMode = compactBeforeSend
         ? ("queue" as const)
-        : threadRunning && followUp !== undefined
-          ? followUp
-          : resolveComposerDispatchMode({
-              running: threadRunning,
-              alternateModifier: false,
-              activeTurnDefault: followUpBehavior,
-              ...(controls ? { canSteer: controls.canSteer } : {}),
-            });
+        : !connected && followUp === undefined
+          ? ("queue" as const)
+          : threadRunning && followUp !== undefined
+            ? followUp
+            : resolveComposerDispatchMode({
+                running: threadRunning,
+                alternateModifier: false,
+                activeTurnDefault: followUpBehavior,
+                ...(controls ? { canSteer: controls.canSteer } : {}),
+              });
       try {
         const queued = await enqueueExistingThreadMessage({
           environmentId,
