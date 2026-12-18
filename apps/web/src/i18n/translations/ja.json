@@ -22912,7 +22912,7 @@
     },
     " はプロンプトキャッシュから"
   ],
-  "8bb3d8fabb8058a8": [
+  "9e95374030a26de5": [
     {
       "t": "b",
       "i": 1,
@@ -22922,9 +22922,20 @@
       }
     },
     " ",
-    "from 1 prompt"
+    "threads +",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "subagents in parallel."
   ],
-  "88066085ee6914be": [
+  "ccbf1fd3439e7999": [
     {
       "t": "b",
       "i": 1,
@@ -22933,16 +22944,28 @@
           "i": 2,
           "v": "v"
         },
-        "%"
+        " threads"
       ]
     },
     " ",
-    "agent-to-agent prompts"
+    "+",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": [
+        {
+          "i": 4,
+          "v": "v"
+        },
+        " subagents"
+      ]
+    },
+    " ",
+    "running in parallel"
   ],
-  "78fd6b4fbfd33603": "Subagents",
-  "846a377e11b571f4": "Max fan-out",
-  "2051a6800d5e234a": "Agent-to-agent",
-  "36c1578221d11860": "From phone",
+  "57501fa823a1a366": "Subagents spawned all year",
+  "340e830efd4af47a": "Most from a single prompt",
   "b1a10c2f5d147cbc": [
     "of agent work in ",
     {

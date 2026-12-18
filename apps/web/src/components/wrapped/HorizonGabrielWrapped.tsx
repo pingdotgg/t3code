@@ -20,6 +20,8 @@ import {
   T3_BOX,
   T3_PATH,
   buildFleetGroups,
+  busyTailStart,
+  deriveCadence,
   deriveHourly,
   deriveModels,
   derivePeakAxis,
@@ -464,8 +466,9 @@ function CoverBeat({ model, vp }: BeatProps) {
 const COBALT = "#153CC6";
 
 function OriginBeat({ model, vp, copy }: BeatProps) {
-  const { w, m, portrait, hy, top, headline, statement } = vp;
+  const { w, h, m, portrait, hy, top, headline, statement } = vp;
   const iw = w - m * 2;
+  const rule = portrait ? 4 : 5;
   const namedProjects = model.topProjects.filter(
     (p) => p.title.trim().length > 0 && p.title.trim().toLowerCase() !== "no project",
   );
@@ -474,65 +477,39 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
     portrait ? 3 : 4,
   );
   const topProject = projects[0] ?? null;
-  const biggestPr = model.notablePullRequests[0] ?? null;
+  const runnerUps = projects.slice(1);
+  const notablePrs = model.notablePullRequests.slice(0, portrait ? 1 : 2);
   const totalRuns = projects.reduce((sum, p) => sum + p.runs, 0) || 1;
   const topPct = topProject ? Math.round((topProject.runs / totalRuns) * 100) : 0;
 
+  const zoomFrom = portrait ? busyTailStart(model.dailyBars) : 0;
+  const cadence = deriveCadence(model, zoomFrom);
+
   const heroTitle = topProject
-    ? truncateLabel(topProject.title, portrait ? 16 : 22)
+    ? truncateLabel(topProject.title, portrait ? 14 : 20)
     : `${copy.eraLine1(model.era)} ${copy.eraLine2(model.era, model.year)}`;
   const pctStr = topProject ? `${topPct}%` : "";
-  const titleBase = portrait ? headline : clamp(56, Math.min(w * 0.088, vp.h * 0.19), 210);
+  const titleBase = portrait ? headline : clamp(64, Math.min(w * 0.105, h * 0.21), 240);
   const titleRoom =
     portrait || !pctStr
       ? iw
       : iw - measure(pctStr, titleBase, 700, false, -0.055) - clamp(20, w * 0.028, 48);
   const titleSize = fit(`${heroTitle}.`, titleBase, 700, false, -0.056, titleRoom);
 
-  const runnerUps = projects.slice(1);
-  const runnerPctSize = portrait
-    ? "clamp(28px, 8.2cqw, 42px)"
-    : "clamp(32px, min(4.2cqw, 8.2cqh), 72px)";
-  const runnerNameSize = portrait
-    ? "clamp(14px, 3.8cqw, 18px)"
-    : "clamp(16px, min(1.8cqw, 3.2cqh), 28px)";
-
-  const stripH = portrait ? 14 : 18;
-  const segGap = 4;
-  const segColors = [COBALT, "#0E1015", "rgba(14,16,21,0.52)", "rgba(14,16,21,0.28)"];
-  const segs: Array<{
-    readonly key: string;
-    readonly x: number;
-    readonly width: number;
-    readonly color: string;
-  }> = [];
-  if (projects.length > 0) {
-    const usableW = Math.max(40, w - segGap * Math.max(0, projects.length - 1));
-    let cx = 0;
-    projects.forEach((proj, idx) => {
-      const share = proj.runs / totalRuns;
-      const segW =
-        idx === projects.length - 1
-          ? Math.max(8, w - cx)
-          : Math.max(12, Math.round(share * usableW));
-      segs.push({
-        key: proj.projectId,
-        x: cx,
-        width: segW,
-        color: segColors[idx] ?? "rgba(14,16,21,0.24)",
-      });
-      cx += segW + segGap;
-    });
-  }
-
-  const copyBottom = top + titleSize + statement * (portrait ? 2.2 : 1.4) + 28;
-  const runnersTop = Math.round(
-    clamp(
-      copyBottom + (portrait ? 18 : 26),
-      hy - (portrait ? 148 : 172),
-      hy - (portrait ? 96 : 112),
-    ),
+  const copyBottom = top + titleSize + statement * (portrait ? 2.2 : 1.5) + 26;
+  const maxH = Math.round(
+    clamp(72, Math.min(portrait ? h * 0.2 : h * 0.27, hy - copyBottom - 22), 250),
   );
+  const pitch = w / Math.max(1, cadence.v.length);
+  const half = (x: number) => Math.round(x * 2) / 2;
+  const bw = pitch >= 4 ? Math.round(pitch * 0.64) : Math.max(1, half(pitch * 0.64));
+
+  const runnerPctSize = portrait
+    ? "clamp(20px, 5.8cqw, 28px)"
+    : "clamp(26px, min(3.1cqw, 5.4cqh), 46px)";
+  const runnerNameSize = portrait
+    ? "clamp(12px, 3.3cqw, 15px)"
+    : "clamp(14px, min(1.4cqw, 2.4cqh), 20px)";
 
   return (
     <>
@@ -614,150 +591,173 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
         ) : null}
       </div>
 
-      {runnerUps.length > 0 ? (
-        <div
-          className="hz-abs"
-          style={{
-            left: m,
-            right: m,
-            top: runnersTop,
-            display: "grid",
-            gridTemplateColumns: portrait
-              ? `repeat(${Math.min(2, runnerUps.length)}, minmax(0, 1fr))`
-              : `repeat(${runnerUps.length}, minmax(0, 1fr))`,
-            gap: portrait ? "16px 14px" : "clamp(18px, 2.4cqw, 40px)",
-          }}
-        >
-          {runnerUps.map((proj, idx) => {
-            const pct = Math.max(1, Math.round((proj.runs / totalRuns) * 100));
-            return (
-              <div key={proj.projectId} className="hz-fade" style={d(360 + idx * 75)}>
+      <div
+        className="hz-abs hz-growy"
+        style={{ left: 0, top: hy - maxH, width: w, height: maxH, ...d(360) }}
+      >
+        <div className="hz-wipe" style={d(360)}>
+          <svg width={w} height={maxH} viewBox={`0 0 ${w} ${maxH}`} aria-hidden="true">
+            {cadence.v.map((v, i) => {
+              const hh = Math.max(4, Math.round(v * maxH));
+              const dayKey = cadence.days[i] ?? `bar-${i}`;
+              return (
+                <rect
+                  key={dayKey}
+                  x={half(i * pitch + (pitch - bw) / 2)}
+                  y={maxH - hh}
+                  width={bw}
+                  height={hh}
+                  fill={cadence.top.has(i) ? COBALT : "#0E1015"}
+                />
+              );
+            })}
+          </svg>
+        </div>
+      </div>
+
+      <div className="hg-rule hz-growx" style={{ top: hy, height: rule, ...d(240) }} />
+
+      <div
+        className="hz-abs"
+        style={{
+          left: m,
+          right: m,
+          top: hy + rule + (portrait ? 16 : 22),
+          display: "flex",
+          flexDirection: "column",
+          gap: portrait ? 14 : 20,
+        }}
+      >
+        {runnerUps.length > 0 ? (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: portrait
+                ? `repeat(${Math.min(2, runnerUps.length)}, minmax(0, 1fr))`
+                : `repeat(${runnerUps.length}, minmax(0, 1fr))`,
+              gap: portrait ? "12px 14px" : "clamp(18px, 2.4cqw, 40px)",
+            }}
+          >
+            {runnerUps.map((proj, idx) => {
+              const pct = Math.max(1, Math.round((proj.runs / totalRuns) * 100));
+              return (
                 <div
-                  className="hg-num"
-                  style={{
-                    fontSize: runnerPctSize,
-                    fontWeight: 700,
-                    letterSpacing: "-0.05em",
-                    lineHeight: 1,
-                    color: "#0E1015",
-                    ...inkInset(String(pct)),
-                  }}
+                  key={proj.projectId}
+                  className="hz-fade"
+                  style={{ display: "flex", alignItems: "baseline", gap: 10, ...d(520 + idx * 75) }}
                 >
-                  <Count to={pct} ms={420 + idx * 75} dur={700} />%
+                  <span
+                    className="hg-num"
+                    style={{
+                      fontSize: runnerPctSize,
+                      fontWeight: 700,
+                      letterSpacing: "-0.05em",
+                      lineHeight: 1,
+                      color: "#0E1015",
+                    }}
+                  >
+                    <Count to={pct} ms={560 + idx * 75} dur={650} />%
+                  </span>
+                  <span
+                    style={{
+                      fontSize: runnerNameSize,
+                      fontWeight: 600,
+                      letterSpacing: "-0.024em",
+                      color: "rgba(14,16,21,0.62)",
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      minWidth: 0,
+                    }}
+                  >
+                    {proj.title}
+                  </span>
                 </div>
-                <div
+              );
+            })}
+          </div>
+        ) : null}
+
+        {notablePrs.length > 0 ? (
+          <div
+            className="hz-fade"
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: portrait ? 6 : 8,
+              borderTop: runnerUps.length > 0 ? "1px solid rgba(14,16,21,0.14)" : undefined,
+              paddingTop: runnerUps.length > 0 ? (portrait ? 12 : 16) : 0,
+              ...d(780),
+            }}
+          >
+            {notablePrs.map((pr, idx) => (
+              <div
+                key={`${pr.repository ?? ""}-${pr.number ?? idx}-${pr.title}`}
+                className="hz-mono"
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "baseline",
+                  gap: 16,
+                  fontSize: portrait ? "10.5px" : "clamp(12px, 1.05cqw, 15px)",
+                  color: "rgba(14,16,21,0.72)",
+                }}
+              >
+                <span
                   style={{
-                    fontSize: runnerNameSize,
-                    fontWeight: 600,
-                    letterSpacing: "-0.026em",
-                    lineHeight: 1.2,
-                    color: "rgba(14,16,21,0.62)",
-                    marginTop: portrait ? 5 : 8,
                     whiteSpace: "nowrap",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
+                    minWidth: 0,
                   }}
                 >
-                  {proj.title}
-                </div>
+                  <b style={{ color: COBALT }}>
+                    {pr.number !== null ? `#${pr.number}` : <T>TOP PR</T>}
+                  </b>{" "}
+                  · {truncateLabel(pr.title, portrait ? 30 : 68)}
+                </span>
+                {pr.linesAdded > 0 || pr.linesDeleted > 0 ? (
+                  <span style={{ flexShrink: 0, color: "#0E1015", fontWeight: 600 }}>
+                    +{formatCompactLines(pr.linesAdded)} / −{formatCompactLines(pr.linesDeleted)}
+                  </span>
+                ) : null}
               </div>
-            );
-          })}
-        </div>
-      ) : null}
-
-      {segs.length > 0 ? (
-        segs.map((seg, idx) => (
+            ))}
+          </div>
+        ) : model.deepestThread ? (
           <div
-            key={seg.key}
-            className="hz-abs hz-growx"
+            className="hz-mono hz-fade"
             style={{
-              left: seg.x,
-              top: hy - stripH / 2,
-              width: seg.width,
-              height: stripH,
-              background: seg.color,
-              ...d(480 + idx * 90),
-            }}
-          />
-        ))
-      ) : (
-        <div
-          className="hg-rule hz-growx"
-          style={{ top: hy, height: portrait ? 4 : 5, ...d(240) }}
-        />
-      )}
-
-      {biggestPr ? (
-        <div
-          className="hz-abs hz-mono hz-fade"
-          style={{
-            left: m,
-            right: m,
-            top: hy + stripH / 2 + (portrait ? 18 : 24),
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "baseline",
-            gap: 16,
-            fontSize: portrait ? "10.5px" : "clamp(12px, 1.05cqw, 15px)",
-            color: "rgba(14,16,21,0.68)",
-            ...d(860),
-          }}
-        >
-          <span
-            style={{
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              minWidth: 0,
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "baseline",
+              gap: 16,
+              borderTop: runnerUps.length > 0 ? "1px solid rgba(14,16,21,0.14)" : undefined,
+              paddingTop: runnerUps.length > 0 ? (portrait ? 12 : 16) : 0,
+              fontSize: portrait ? "10.5px" : "clamp(12px, 1.05cqw, 15px)",
+              color: "rgba(14,16,21,0.72)",
+              ...d(780),
             }}
           >
-            <b style={{ color: COBALT }}>
-              {biggestPr.number !== null ? `#${biggestPr.number}` : <T>TOP PR</T>}
-            </b>{" "}
-            · {truncateLabel(biggestPr.title, portrait ? 30 : 62)}
-          </span>
-          {biggestPr.linesAdded > 0 || biggestPr.linesDeleted > 0 ? (
-            <span style={{ flexShrink: 0, color: "#0E1015", fontWeight: 600 }}>
-              +{formatCompactLines(biggestPr.linesAdded)} / −
-              {formatCompactLines(biggestPr.linesDeleted)}
+            <span
+              style={{
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                minWidth: 0,
+              }}
+            >
+              <b style={{ color: COBALT }}>
+                <T>DEEPEST THREAD</T>
+              </b>{" "}
+              · {truncateLabel(model.deepestThread.title, portrait ? 28 : 56)}
             </span>
-          ) : null}
-        </div>
-      ) : model.deepestThread ? (
-        <div
-          className="hz-abs hz-mono hz-fade"
-          style={{
-            left: m,
-            right: m,
-            top: hy + stripH / 2 + (portrait ? 18 : 24),
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "baseline",
-            gap: 16,
-            fontSize: portrait ? "10.5px" : "clamp(12px, 1.05cqw, 15px)",
-            color: "rgba(14,16,21,0.68)",
-            ...d(860),
-          }}
-        >
-          <span
-            style={{
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              minWidth: 0,
-            }}
-          >
-            <b style={{ color: COBALT }}>
-              <T>DEEPEST THREAD</T>
-            </b>{" "}
-            · {truncateLabel(model.deepestThread.title, portrait ? 28 : 56)}
-          </span>
-          <span style={{ flexShrink: 0, color: "#0E1015", fontWeight: 600 }}>
-            {model.deepestThread.runs.toLocaleString("en-US")} runs
-          </span>
-        </div>
-      ) : null}
+            <span style={{ flexShrink: 0, color: "#0E1015", fontWeight: 600 }}>
+              {model.deepestThread.runs.toLocaleString("en-US")} runs
+            </span>
+          </div>
+        ) : null}
+      </div>
     </>
   );
 }
@@ -1080,16 +1080,11 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
   const peakSubagents = Math.max(0, model.peakConcurrentSubagents);
   const groups = buildFleetGroups(peakThreads, peakSubagents, 6);
   const rule = portrait ? 4 : 5;
-  const hasCrewMeta =
-    model.subagentsSpawned > 0 || model.maxSubagentFanOut >= 2 || model.agentPrompts > 0;
-  const agentPromptShare =
-    model.agentPrompts > 0 && model.humanPrompts + model.agentPrompts > 0
-      ? Math.round((model.agentPrompts / (model.humanPrompts + model.agentPrompts)) * 100)
-      : 0;
-  const crewStatNum = clamp(32, Math.min(w * 0.048, vp.h * 0.088), 76);
-  const crewLabelSize = clamp(12, w * 0.0105, 16);
-  const copyBottom = top + hero + (portrait ? statement * 1.3 + 12 + (hasCrewMeta ? 38 : 0) : 0);
-  const lanesTop = Math.round(copyBottom + (portrait ? 60 : 8));
+  const hasCrewMeta = model.subagentsSpawned > 0 || model.maxSubagentFanOut >= 2;
+  const crewStatNum = clamp(28, Math.min(w * 0.044, vp.h * 0.078), 68);
+  const crewLabelSize = clamp(11.5, w * 0.0098, 14.5);
+  const copyBottom = top + hero + (portrait ? statement * 2.1 + 18 : 14);
+  const lanesTop = Math.round(copyBottom + (portrait ? 54 : 36));
   const lanesBottom = hy - 22;
   const px = Math.round(w * (portrait ? 0.58 : 0.62));
   const fleet = buildFleet(groups, w, lanesTop, lanesBottom, px, portrait);
@@ -1126,59 +1121,66 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
             </div>
             <p className="hz-statement hz-fade" style={{ marginTop: 4, ...d(300) }}>
               <b>{agentsLine}</b>
+              {peakSubagents > 0 ? (
+                <>
+                  <br />
+                  <span style={{ opacity: 0.85, fontSize: "0.78em" }}>
+                    <T>
+                      <b>
+                        <Var>{peakThreads}</Var>
+                      </b>{" "}
+                      threads +{" "}
+                      <b style={{ color: SKY }}>
+                        <Var>{peakSubagents}</Var>
+                      </b>{" "}
+                      subagents in parallel.
+                    </T>
+                  </span>
+                </>
+              ) : null}
             </p>
-            {model.maxSubagentFanOut >= 2 || model.agentPrompts > 0 ? (
-              <p
-                className="hz-mono hz-fade"
-                style={{
-                  marginTop: 10,
-                  whiteSpace: "normal",
-                  lineHeight: 1.45,
-                  ...d(420),
-                }}
-              >
-                {model.maxSubagentFanOut >= 2 ? (
-                  <T>
-                    <b>
-                      <Var>{model.maxSubagentFanOut}</Var>
-                    </b>{" "}
-                    from 1 prompt
-                  </T>
-                ) : null}
-                {model.maxSubagentFanOut >= 2 && model.agentPrompts > 0 ? " · " : null}
-                {model.agentPrompts > 0 && model.humanPrompts + model.agentPrompts > 0 ? (
-                  <T>
-                    <b>
-                      <Var>
-                        {Math.round(
-                          (model.agentPrompts / (model.humanPrompts + model.agentPrompts)) * 100,
-                        )}
-                      </Var>
-                      %
-                    </b>{" "}
-                    agent-to-agent prompts
-                  </T>
-                ) : null}
-              </p>
-            ) : null}
           </>
         ) : (
-          <Mask ms={140}>
-            <span className="hz-hero" style={inkInset(String(peakAgents))}>
-              <Count to={peakAgents} ms={200} dur={800} />
-            </span>
-            <span
-              className="hz-statement hz-fade"
-              style={{
-                display: "inline-block",
-                marginLeft: "0.6em",
-                ...(lineSize < statement ? { fontSize: lineSize } : {}),
-                ...d(420),
-              }}
-            >
-              <b>{agentsLine}</b>
-            </span>
-          </Mask>
+          <div style={{ display: "flex", alignItems: "flex-end", gap: "clamp(16px, 2cqw, 32px)" }}>
+            <Mask ms={140}>
+              <span className="hz-hero" style={inkInset(String(peakAgents))}>
+                <Count to={peakAgents} ms={200} dur={800} />
+              </span>
+            </Mask>
+            <div style={{ paddingBottom: "clamp(6px, 0.9cqh, 14px)" }}>
+              <div
+                className="hz-statement hz-fade"
+                style={{
+                  ...(lineSize < statement ? { fontSize: lineSize } : {}),
+                  ...d(360),
+                }}
+              >
+                <b>{agentsLine}</b>
+              </div>
+              {peakSubagents > 0 ? (
+                <div
+                  className="hz-mono hz-fade"
+                  style={{
+                    marginTop: 8,
+                    fontSize: crewLabelSize,
+                    color: "rgba(255,255,255,0.82)",
+                    ...d(460),
+                  }}
+                >
+                  <T>
+                    <b style={{ color: "#FFFFFF" }}>
+                      <Var>{peakThreads}</Var> threads
+                    </b>{" "}
+                    +{" "}
+                    <b style={{ color: SKY }}>
+                      <Var>{peakSubagents}</Var> subagents
+                    </b>{" "}
+                    running in parallel
+                  </T>
+                </div>
+              ) : null}
+            </div>
+          </div>
         )}
       </div>
 
@@ -1189,8 +1191,9 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
             right: m,
             top: top + Math.round(hero * 0.04),
             display: "flex",
-            alignItems: "flex-start",
-            gap: "clamp(24px, 3cqw, 48px)",
+            flexDirection: "column",
+            alignItems: "flex-end",
+            gap: "clamp(14px, 2.2cqh, 24px)",
             textAlign: "right",
             ...d(520),
           }}
@@ -1208,8 +1211,8 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
               >
                 {model.subagentsSpawned.toLocaleString("en-US")}
               </div>
-              <div className="hz-mono" style={{ marginTop: 8, fontSize: crewLabelSize }}>
-                <T>Subagents</T>
+              <div className="hz-mono" style={{ marginTop: 6, fontSize: crewLabelSize }}>
+                <T>Subagents spawned all year</T>
               </div>
             </div>
           ) : null}
@@ -1222,48 +1225,13 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
                   fontWeight: 700,
                   letterSpacing: "-0.055em",
                   lineHeight: 0.94,
+                  color: SKY,
                 }}
               >
                 {model.maxSubagentFanOut}×
               </div>
-              <div className="hz-mono" style={{ marginTop: 8, fontSize: crewLabelSize }}>
-                <T>Max fan-out</T>
-              </div>
-            </div>
-          ) : null}
-          {model.mobilePrompts > 0 ? (
-            <div>
-              <div
-                className="hg-num"
-                style={{
-                  fontSize: crewStatNum,
-                  fontWeight: 700,
-                  letterSpacing: "-0.055em",
-                  lineHeight: 0.94,
-                  color: SKY,
-                }}
-              >
-                {model.mobilePrompts.toLocaleString("en-US")}
-              </div>
-              <div className="hz-mono" style={{ marginTop: 8, fontSize: crewLabelSize }}>
-                <T>From phone</T>
-              </div>
-            </div>
-          ) : agentPromptShare > 0 ? (
-            <div>
-              <div
-                className="hg-num"
-                style={{
-                  fontSize: crewStatNum,
-                  fontWeight: 700,
-                  letterSpacing: "-0.055em",
-                  lineHeight: 0.94,
-                }}
-              >
-                {agentPromptShare}%
-              </div>
-              <div className="hz-mono" style={{ marginTop: 8, fontSize: crewLabelSize }}>
-                <T>Agent-to-agent</T>
+              <div className="hz-mono" style={{ marginTop: 6, fontSize: crewLabelSize }}>
+                <T>Most from a single prompt</T>
               </div>
             </div>
           ) : null}
