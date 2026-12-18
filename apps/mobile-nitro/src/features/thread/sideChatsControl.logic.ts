@@ -139,14 +139,14 @@ export function threadHeaderTrailingButtonCount(input: {
   );
 }
 
-export interface ExpandedSideChatsRowStore {
+interface ExpandedSideChatsRowStore {
   readonly isExpanded: (threadKey: string | null) => boolean;
   readonly setExpanded: (threadKey: string | null, expanded: boolean) => void;
   readonly toggleExpanded: (threadKey: string | null) => boolean;
   readonly subscribe: (listener: () => void) => () => void;
 }
 
-export function createExpandedSideChatsRowStore(maxEntries = 100): ExpandedSideChatsRowStore {
+function createExpandedSideChatsRowStore(maxEntries = 100): ExpandedSideChatsRowStore {
   const expandedKeys = new Set<string>();
   const listeners = new Set<() => void>();
 

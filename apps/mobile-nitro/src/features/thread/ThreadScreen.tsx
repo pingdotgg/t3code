@@ -765,6 +765,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     () => false,
   );
   const showSideChatsRow = canShowSideChats && sideChatsRowPersisted;
+  const canDismissSideChatsRow = hasComposer && sideChats.length > 0 && sideChatsRowPersisted;
+  const canToggleSideChatsRow = canShowSideChats || canDismissSideChatsRow;
   const hideSideChatsRow = useCallback(
     () => expandedSideChatsRowStore.setExpanded(parentThreadKey, false),
     [parentThreadKey],
@@ -782,13 +784,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const showBackgroundWork = canShowBackground && backgroundWorkThreadKey === parentThreadKey;
   const hideBackgroundWork = useCallback(() => setBackgroundWorkThreadKey(null), []);
   const activityMenuItems = [
-    ...(canShowSideChats
+    ...(canToggleSideChatsRow
       ? [
           {
             id: "thread-side-chats",
             title: m(msg("Side chats")),
             icon: "bubble.left.and.bubble.right",
-            selected: showSideChatsRow,
+            selected: sideChatsRowPersisted,
             onPress: toggleSideChatsRow,
           },
         ]
@@ -1326,7 +1328,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         {sideChatsShown.length > 0 ? (
           <ThreadSideChatsRow
             sideChats={sideChatsShown}
-            onClose={showSideChatsRow ? hideSideChatsRow : null}
+            onClose={canDismissSideChatsRow ? hideSideChatsRow : null}
           />
         ) : null}
         {backgroundTasks.length > 0 ? (
@@ -1357,6 +1359,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     [
       approval,
       backgroundTasks.length,
+      canDismissSideChatsRow,
       canOperate,
       canUseInspectorColumn,
       environmentId,
@@ -1368,7 +1371,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       runControls.queuedCount,
       shell,
       showBackgroundWork,
-      showSideChatsRow,
       sideChatsShown,
       threadRef,
       toggleAgentsInspector,

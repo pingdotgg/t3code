@@ -1550,6 +1550,8 @@ function ThreadRouteContent(
     () => false,
   );
   const showSideChatsRow = canShowSideChats && sideChatsRowPersisted;
+  const canDismissSideChatsRow = canShowActivity && sideChats.length > 0 && sideChatsRowPersisted;
+  const canToggleSideChatsRow = canShowSideChats || canDismissSideChatsRow;
   const hideSideChatsRow = () => expandedSideChatsRowStore.setExpanded(routeThreadIdentity, false);
   const [backgroundActivityThread, setBackgroundActivityThread] = useState<string | null>(null);
   if (
@@ -1576,12 +1578,12 @@ function ThreadRouteContent(
       onPress: handleOpenAgentsInspector,
     });
   }
-  if (canShowSideChats) {
+  if (canToggleSideChatsRow) {
     activityItems.push({
       id: "thread-side-chats",
       title: m(msg("Side chats")),
       icon: "bubble.left.and.bubble.right",
-      selected: showSideChatsRow,
+      selected: sideChatsRowPersisted,
       onPress: () => {
         expandedSideChatsRowStore.toggleExpanded(routeThreadIdentity);
       },
@@ -1668,7 +1670,7 @@ function ThreadRouteContent(
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
         sideChats={showSideChatsRow ? sideChats : pendingSideChats}
-        onCloseSideChats={showSideChatsRow ? hideSideChatsRow : undefined}
+        onCloseSideChats={canDismissSideChatsRow ? hideSideChatsRow : undefined}
         onCloseBackground={showBackgroundWork ? hideBackgroundWork : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}

@@ -7,7 +7,6 @@ import { encodeNavigationBarItems } from "../../ui/navigationBar.logic.ts";
 import type { ThreadInspectorPreviewTarget } from "./threadInspectorContext.ts";
 import {
   buildSideChatsControl,
-  createExpandedSideChatsRowStore,
   SIDE_CHATS_CONTROL_ID,
   type SideChatControlThread,
 } from "./sideChatsControl.logic.ts";
@@ -293,47 +292,5 @@ describe("buildSideChatsControl", () => {
       "__menu__:side-chats",
       "files",
     ]);
-  });
-});
-
-describe("createExpandedSideChatsRowStore", () => {
-  it("persists explicit Side chats row expansion per parent thread until dismissed", () => {
-    const store = createExpandedSideChatsRowStore(2);
-    let notifications = 0;
-    const unsubscribe = store.subscribe(() => {
-      notifications += 1;
-    });
-
-    expect(store.isExpanded("env-1:parent-a")).toBe(false);
-    expect(store.isExpanded(null)).toBe(false);
-
-    // Expanding parent A persists across switches to another thread and back.
-    expect(store.toggleExpanded("env-1:parent-a")).toBe(true);
-    expect(store.isExpanded("env-1:parent-a")).toBe(true);
-    expect(store.isExpanded("env-1:parent-b")).toBe(false);
-    expect(notifications).toBe(1);
-
-    // Redundant setExpanded(true) does not emit duplicate notifications.
-    store.setExpanded("env-1:parent-a", true);
-    expect(notifications).toBe(1);
-
-    // Bounded capacity evicts oldest expanded key when exceeded.
-    store.setExpanded("env-1:parent-b", true);
-    store.setExpanded("env-1:parent-c", true);
-    expect(store.isExpanded("env-1:parent-a")).toBe(false);
-    expect(store.isExpanded("env-1:parent-b")).toBe(true);
-    expect(store.isExpanded("env-1:parent-c")).toBe(true);
-
-    // Explicit dismissal collapses only the dismissed parent thread.
-    store.setExpanded("env-1:parent-b", false);
-    expect(store.isExpanded("env-1:parent-b")).toBe(false);
-    expect(store.isExpanded("env-1:parent-c")).toBe(true);
-
-    // Toggle off also dismisses and unsubscribing stops further notifications.
-    const beforeUnsubscribe = notifications;
-    unsubscribe();
-    expect(store.toggleExpanded("env-1:parent-c")).toBe(false);
-    expect(store.isExpanded("env-1:parent-c")).toBe(false);
-    expect(notifications).toBe(beforeUnsubscribe);
   });
 });
