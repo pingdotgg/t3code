@@ -1,6 +1,8 @@
 import {
   memo,
+  use,
   useEffect,
+  useSyncExternalStore,
   useImperativeHandle,
   useState,
   type MouseEventHandler,
@@ -22,7 +24,8 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
-import { useShortcutModifierState } from "../../shortcutModifierState";
+import { shortcutModifierStore } from "../../shortcutModifierState";
+import { HiddenThreadContext } from "./backgroundThread";
 import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -49,6 +52,7 @@ interface ComposerPrimaryActionsProps {
   pendingAction: PendingActionState | null;
   isRunning: boolean;
   canInterrupt: boolean;
+  threadKey?: string;
   runId?: string | null;
   followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
@@ -119,6 +123,7 @@ export interface ComposerStopHandle {
 }
 
 function useStopPhase(input: {
+  threadKey?: string | undefined;
   runId: string | null;
   canInterrupt: boolean;
   canOperateThread: boolean;
@@ -130,7 +135,10 @@ function useStopPhase(input: {
   // Only a clicked Stop needs the landed guard; a shortcut leaves no pointer over the swapped-in action.
   const [stopClicked, setStopClicked] = useState(false);
   const [stopRunId, setStopRunId] = useState(runId);
-  if (runId !== null && stopRunId !== runId) {
+  const [stopThread, setStopThread] = useState(input.threadKey);
+  if (stopThread !== input.threadKey || (runId !== null && stopRunId !== runId)) {
+    setStopThread(input.threadKey);
+    setStopClicked(false);
     setStopRunId(runId);
     setStopPhase(null);
   } else if (canOperateThread) {
@@ -275,6 +283,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   pendingAction,
   isRunning,
   canInterrupt,
+  threadKey,
   runId = null,
   followUpBehavior = "steer",
   canSteer = true,
@@ -304,6 +313,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
   const [stopPhase, requestStop] = useStopPhase({
+    threadKey,
     runId,
     canInterrupt,
     canOperateThread,
@@ -314,16 +324,19 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     ? { onPointerDown: preventPointerFocus }
     : undefined;
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
-  const shortcutModifiers = useShortcutModifierState();
+  const hidden = use(HiddenThreadContext);
+  const alternateModifier = useSyncExternalStore(shortcutModifierStore.subscribe, () => {
+    if (hidden || !isRunning || canSteer === false || isEditingQueuedMessage) return false;
+    const modifiers = shortcutModifierStore.getSnapshot();
+    return isMacPlatform(navigator.platform) ? modifiers.metaKey : modifiers.ctrlKey;
+  });
   const isQueuing =
     !isEditingQueuedMessage &&
     resolveComposerDispatchMode({
       running: isRunning,
       activeTurnDefault: followUpBehavior,
       canSteer,
-      alternateModifier: isMacPlatform(navigator.platform)
-        ? shortcutModifiers.metaKey
-        : shortcutModifiers.ctrlKey,
+      alternateModifier,
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
