@@ -279,6 +279,11 @@ const readTunnelEdgeRouteSource = Effect.callback<string | null>((resume) => {
   Effect.catchDefect(() => Effect.succeed(null)),
 );
 
+export const TunnelEdgeRouteSource = Context.Reference<Effect.Effect<string | null>>(
+  "t3/cloud/ManagedEndpointRuntime/TunnelEdgeRouteSource",
+  { defaultValue: () => readTunnelEdgeRouteSource },
+);
+
 const stopConnector = (connector: ActiveConnector | null) =>
   connector
     ? Scope.close(connector.scope, Exit.void).pipe(
@@ -293,6 +298,7 @@ const stopConnector = (connector: ActiveConnector | null) =>
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const readRouteSource = yield* TunnelEdgeRouteSource;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const relayClient = yield* RelayClient.RelayClient;
   const relayClientLedger = yield* RelayClientLedger.RelayClientLedger;
@@ -651,11 +657,24 @@ export const make = Effect.gen(function* () {
     Effect.repeat({ until: (connected) => connected }),
   );
 
-  // Only an explicit 503 counts: a failed request says nothing about the
+  const restartOnRouteChange = Effect.fnUntraced(function* (connector: ActiveConnector) {
+    // A pinned-client upgrade can restore the old connector on spawn failure. Wait for that
+    // decision and only restart the connector that observed the change if it still owns the tunnel.
+    if ((yield* Ref.get(activeRef)) !== connector) return;
+    yield* Effect.logWarning("Host route to the tunnel edge changed; restarting the relay client", {
+      pid: Number(connector.child.pid),
+      tunnelId: connector.config.tunnelId,
+      tunnelName: connector.config.tunnelName,
+    });
+    yield* connector.child
+      .kill({ forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER })
+      .pipe(Effect.ignore);
+  }, reconcileSemaphore.withPermits(1));
+
   // Readiness polling runs for the connector lifetime; keep this loop untraced.
   const watchConnectorReadiness = Effect.fnUntraced(function* (connector: ActiveConnector) {
     // The route cloudflared probed its path on; a VPN may come up before the first check.
-    let routeSource = yield* readTunnelEdgeRouteSource;
+    let routeSource = yield* readRouteSource;
     const readyUrl = `http://${yield* Deferred.await(connector.metricsAddress)}/ready`;
     let notReadyChecks = 0;
     let lastReady: boolean | null = null;
@@ -668,24 +687,12 @@ export const make = Effect.gen(function* () {
         Effect.timeoutOption(CONNECTOR_READINESS_REQUEST_TIMEOUT),
         Effect.orElseSucceed(() => Option.none<number>()),
       );
-      const currentRouteSource = yield* readTunnelEdgeRouteSource;
-      if (currentRouteSource !== null) {
-        const previousRouteSource = routeSource;
-        routeSource = currentRouteSource;
-        if (previousRouteSource !== null && previousRouteSource !== currentRouteSource) {
-          yield* Effect.logWarning(
-            "Host route to the tunnel edge changed; restarting the relay client",
-            {
-              pid: Number(connector.child.pid),
-              previousRouteSource,
-              currentRouteSource,
-              tunnelId: connector.config.tunnelId,
-              tunnelName: connector.config.tunnelName,
-            },
-          );
-          yield* connector.child.kill().pipe(Effect.ignore);
-          continue;
-        }
+      const currentRouteSource = yield* readRouteSource;
+      // Keep the last known route across offline gaps and failed restarts.
+      routeSource ??= currentRouteSource;
+      if (currentRouteSource !== null && currentRouteSource !== routeSource) {
+        yield* restartOnRouteChange(connector);
+        continue;
       }
       if (Option.isNone(status)) continue;
       if (status.value === 200 || status.value === 503) {
