@@ -1,3 +1,5 @@
+import { preferencesAtom } from "../../state/preferences.ts";
+import { createDraftHandoffPublisher } from "@t3tools/client-runtime/state/server";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -36,6 +38,8 @@ import {
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   type NewChatDraft,
+  defaultNewThreadModel,
+  defaultNewThreadRuntimeMode,
   newChatDraftAtom,
   newChatReadyAtom,
   resetNewChat,
@@ -46,7 +50,7 @@ import {
 import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -132,6 +136,68 @@ function WorkspaceIcon(props: { readonly worktree: boolean }) {
   );
 }
 
+function PhoneDraftHandoff({
+  draftKey,
+  context,
+  settings,
+  draft,
+}: {
+  readonly draftKey: string;
+  readonly context: ReturnType<typeof useNewChatContext>;
+  readonly settings: ComposerSettings;
+  readonly draft: NewChatDraft;
+}) {
+  const {
+    project,
+    config,
+    environmentId,
+    workspaceMode,
+    currentBranch,
+    baseBranch,
+    startFromOrigin,
+  } = context;
+  const composer = useAtomValue(composerDraftsAtom, (drafts) => drafts[draftKey]);
+  const canPublish = useAtomValue(
+    serverEnvironment.publishDraftHandoff.permissionAtom(environmentId),
+  );
+  const [handoff] = useState(() => createDraftHandoffPublisher(appAtomRegistry, serverEnvironment));
+  useEffect(() => {
+    const unsubscribe = onAppStateChange((state) => {
+      if (state !== "active") handoff.flush();
+    });
+    return () => {
+      unsubscribe();
+      handoff.update(null);
+    };
+  }, [handoff]);
+  useEffect(() => {
+    const modelSelection = settings.modelSelection ?? defaultNewThreadModel(config, project);
+    handoff.update(
+      canPublish &&
+        environmentId &&
+        project &&
+        modelSelection &&
+        composer &&
+        !composer.records.length
+        ? {
+            environmentId,
+            input: {
+              projectId: project.id,
+              text: composer.text,
+              modelSelection,
+              runtimeMode: settings.runtimeMode ?? defaultNewThreadRuntimeMode(config, project),
+              envMode: workspaceMode,
+              branch: workspaceMode === "worktree" ? baseBranch : currentBranch,
+              startFromOrigin,
+              ...(draft.repositories ? { repositories: draft.repositories } : {}),
+            },
+          }
+        : null,
+    );
+  });
+  return null;
+}
+
 function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const { draft } = props;
   const theme = useTheme();
@@ -195,6 +261,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
 
   const projectId = project?.id;
   const draftKey = `${environmentId}:${draft.threadId}`;
+  const handoffEnabled = useAtomValue(preferencesAtom, (p) => p.draftHandoffEnabled);
   const hasText = useAtomValue(composerDraftsAtom, (drafts) =>
     Boolean(drafts[draftKey]?.text.trim()),
   );
@@ -507,6 +574,21 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       layout={{ flex: 1 }}
       style={{ background: theme.screen }}
     >
+      {handoffEnabled &&
+      context.config?.draftHandoff &&
+      target?.connected &&
+      draftReady &&
+      !submitting &&
+      !importsPending &&
+      !attachments.length &&
+      !draft.pullRequestReference ? (
+        <PhoneDraftHandoff
+          draftKey={draftKey}
+          context={context}
+          draft={draft}
+          settings={settings}
+        />
+      ) : null}
       <NavigationBar
         {...(project !== null && canReadFiles && project.workspaceRoot !== ""
           ? {

@@ -10,6 +10,7 @@ import {
 
 describe("decodePreferences", () => {
   it("defaults a missing or unreadable file", () => {
+    expect(decodePreferences(JSON.stringify({})).draftHandoffEnabled).toBe(true);
     expect(DEFAULT_PREFERENCES.streamingHapticsEnabled).toBe(false);
     expect(DEFAULT_PREFERENCES.resizeImageAttachments).toBe(true);
     expect(decodePreferences(undefined)).toEqual(DEFAULT_PREFERENCES);
@@ -139,6 +140,7 @@ describe("decodePreferences", () => {
       rawAudioEnabled: true,
       liveActivitiesEnabled: false,
       notificationsOnlyWhenNeeded: true,
+      draftHandoffEnabled: false,
       streamingHapticsEnabled: true,
       resizeImageAttachments: false,
       openThreadsAtLastUserMessage: true,

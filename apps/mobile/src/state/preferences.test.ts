@@ -71,7 +71,10 @@ describe("mobile preferences state", () => {
       });
       const registry = AtomRegistry.make();
       const unmountPreferences = registry.mount(state.preferencesAtom);
-      yield* AtomRegistry.getResult(registry, state.preferencesAtom, { suspendOnWaiting: true });
+      const initial = yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
+        suspendOnWaiting: true,
+      });
+      expect(initial.draftHandoffEnabled).toBe(true);
 
       function useSavePreferences() {
         return useAtomCommand(state.savePreferences, { reportFailure: false });
@@ -119,6 +122,16 @@ describe("mobile preferences state", () => {
       expect(persisted.streamingHapticsEnabled).toBe(true);
       yield* Effect.promise(() => savePreferences({ streamingHapticsEnabled: false }));
       expect(persisted.streamingHapticsEnabled).toBe(false);
+
+      yield* Effect.promise(() => savePreferences({ draftHandoffEnabled: false }));
+      const reloaded = makePreferencesState({
+        load: Effect.succeed(persisted),
+        savePatch: () => Effect.die("Unexpected write"),
+      });
+      const restored = yield* AtomRegistry.getResult(registry, reloaded.preferencesAtom, {
+        suspendOnWaiting: true,
+      });
+      expect(restored.draftHandoffEnabled).toBe(false);
 
       unmountPreferences();
       registry.dispose();

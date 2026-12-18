@@ -7,6 +7,8 @@ import {
   withI18nMessage,
 } from "../errors/translatable.ts";
 import {
+  type DraftHandoff,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type DesktopUpdateChannel,
   type EnvironmentId,
   type ProjectId,
@@ -52,6 +54,7 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
+  runAtomCommand,
   createRuntimeCommand,
 } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -1730,6 +1733,19 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    draftHandoffLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:draft-handoff:live",
+      tag: WS_METHODS.draftHandoffSubscribe,
+      idleTtlMs: 0,
+    }),
+    publishDraftHandoff: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:draft-handoff:publish",
+      tag: WS_METHODS.draftHandoffPublish,
+    }),
+    takeDraftHandoff: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:draft-handoff:take",
+      tag: WS_METHODS.draftHandoffTake,
+    }),
     homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:home-widgets:live",
       tag: WS_METHODS.homeWidgetsSubscribe,
@@ -2244,4 +2260,66 @@ export function createServerEnvironmentAtoms<R, E>(
       },
     }),
   };
+}
+
+type PhoneDraft = { readonly environmentId: EnvironmentId; readonly input: DraftHandoff };
+
+/** Each mounted new-thread composer owns its own timer and withdrawal token. */
+export function createDraftHandoffPublisher(
+  registry: AtomRegistry.AtomRegistry,
+  server: Pick<
+    ReturnType<typeof createServerEnvironmentAtoms>,
+    "publishDraftHandoff" | "takeDraftHandoff"
+  >,
+) {
+  let pending: PhoneDraft | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let published: { environmentId: EnvironmentId; projectId: ProjectId; id: string } | undefined;
+
+  const withdraw = (environmentId: EnvironmentId, id: string) =>
+    runAtomCommand(registry, server.takeDraftHandoff, {
+      environmentId,
+      input: { id, discard: true },
+    });
+
+  const publish = async (offer: PhoneDraft) => {
+    const result = await runAtomCommand(registry, server.publishDraftHandoff, offer);
+    if (result._tag !== "Success") return;
+    if (pending !== offer) {
+      await withdraw(offer.environmentId, result.value);
+      return;
+    }
+    published = {
+      environmentId: offer.environmentId,
+      projectId: offer.input.projectId,
+      id: result.value,
+    };
+  };
+
+  const flush = () => {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    timer = undefined;
+    if (pending) void publish(pending);
+  };
+  const update = (next: PhoneDraft | null) => {
+    const offer =
+      next && next.input.text.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS && next.input.text.trim()
+        ? next
+        : null;
+    if (sameData(pending, offer)) return;
+    pending = offer;
+    clearTimeout(timer);
+    if (
+      published &&
+      (offer?.environmentId !== published.environmentId ||
+        offer.input.projectId !== published.projectId)
+    ) {
+      void withdraw(published.environmentId, published.id);
+      published = undefined;
+    }
+    // oxlint-disable-next-line effecttsgo/global-timers -- The React composer owns the debounce outside the Effect runtime.
+    timer = offer ? setTimeout(flush, 500) : undefined;
+  };
+  return { update, flush };
 }

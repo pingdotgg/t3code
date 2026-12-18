@@ -1,3 +1,4 @@
+import { DraftHandoff, DraftHandoffPreview } from "./draftHandoff.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -715,6 +716,9 @@ export const WS_METHODS = {
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
+  draftHandoffPublish: "draftHandoff.publish",
+  draftHandoffSubscribe: "draftHandoff.subscribe",
+  draftHandoffTake: "draftHandoff.take",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
@@ -2692,6 +2696,25 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   },
 );
 
+const WsDraftHandoffPublishRpc = Rpc.make(WS_METHODS.draftHandoffPublish, {
+  payload: DraftHandoff,
+  success: Schema.String,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsDraftHandoffSubscribeRpc = Rpc.make(WS_METHODS.draftHandoffSubscribe, {
+  payload: Schema.Struct({}),
+  success: Schema.NullOr(DraftHandoffPreview),
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsDraftHandoffTakeRpc = Rpc.make(WS_METHODS.draftHandoffTake, {
+  payload: Schema.Struct({ id: Schema.String, discard: Schema.Boolean }),
+  success: Schema.NullOr(DraftHandoff),
+  error: EnvironmentAuthorizationError,
+});
+
 const WsHomeWidgetsSubscribeRpc = Rpc.make(WS_METHODS.homeWidgetsSubscribe, {
   payload: HomeWidgetListInput,
   success: HomeWidgetListResult,
@@ -2871,6 +2894,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
   WsScheduledTasksSubscribeRpc,
+  WsDraftHandoffPublishRpc,
+  WsDraftHandoffSubscribeRpc,
+  WsDraftHandoffTakeRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,

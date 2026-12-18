@@ -176,6 +176,7 @@ export interface Preferences {
   readonly reviewDefaultSection?: ReviewDefaultSection;
   /** Unset means off: haptic ticks stay silent until opted in. */
   readonly streamingHapticsEnabled?: boolean;
+  readonly draftHandoffEnabled?: boolean;
   /** Unset means on: attached images scale down to 2000px on the longest edge unless turned off. */
   readonly resizeImageAttachments?: boolean;
   /** The client `language` setting: a locale code or "system". Unset means English. */
@@ -300,6 +301,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     followUpBehavior?: FollowUpBehavior;
     reviewDefaultSection?: ReviewDefaultSection;
     streamingHapticsEnabled?: boolean;
+    draftHandoffEnabled?: boolean;
     resizeImageAttachments?: boolean;
     language?: string;
     microphones?: ReadonlyArray<MicrophoneEntry>;
@@ -467,6 +469,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     parsed.reviewDefaultSection === "latest-turn"
   ) {
     preferences.reviewDefaultSection = parsed.reviewDefaultSection;
+  }
+  if (typeof parsed.draftHandoffEnabled === "boolean") {
+    preferences.draftHandoffEnabled = parsed.draftHandoffEnabled;
   }
   if (typeof parsed.streamingHapticsEnabled === "boolean") {
     preferences.streamingHapticsEnabled = parsed.streamingHapticsEnabled;

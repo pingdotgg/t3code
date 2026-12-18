@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_SERVER_SETTINGS,
+  type DraftHandoff,
   type ScopedProjectRef,
   type T3ProjectFile,
   type ThreadGroup,
@@ -90,6 +91,37 @@ function pickExplicitWorkspaceOptions(options: NewThreadWorkspaceOptions | undef
     ...(options?.envMode !== undefined || options?.startFromOrigin !== undefined
       ? { workspaceExplicit: true }
       : {}),
+  };
+}
+
+export function useOpenPhoneDraft() {
+  const router = useRouter();
+  return (project: EnvironmentProject, draft: DraftHandoff) => {
+    // Always give the handoff its own composer, even if this project's draft looks empty.
+    const id = newDraftId();
+    const store = useComposerDraftStore.getState();
+    store.setLogicalProjectDraftThreadId(
+      deriveLogicalProjectKeyFromSettings(
+        project,
+        selectProjectGroupingSettings(getClientSettings()),
+      ),
+      scopeProjectRef(project.environmentId, project.id),
+      id,
+      {
+        threadId: newThreadId(),
+        environmentSelection: "manual",
+        workspaceExplicit: true,
+        envMode: draft.envMode,
+        branch: draft.branch,
+        startFromOrigin: draft.startFromOrigin,
+        runtimeMode: draft.runtimeMode,
+      },
+    );
+    if (draft.repositories)
+      store.setDraftThreadContext(id, { worktreeRepositories: draft.repositories });
+    store.setModelSelection(id, draft.modelSelection, { explicit: true, replaceOptions: true });
+    store.setPrompt(id, draft.text);
+    return router.navigate({ to: "/draft/$draftId", params: { draftId: id } });
   };
 }
 

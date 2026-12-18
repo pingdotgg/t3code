@@ -305,6 +305,7 @@ const Preferences = Schema.Struct({
   notificationsOnlyWhenNeeded: Schema.Boolean,
   /** Whether haptic ticks play while assistant replies stream in. */
   streamingHapticsEnabled: Schema.Boolean,
+  draftHandoffEnabled: Schema.Boolean,
   /** Scale attached images down to 2000px on the longest edge. */
   resizeImageAttachments: Schema.Boolean,
   /** Open a thread at its last user message instead of its end. */
@@ -364,6 +365,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   liveActivitiesEnabled: true,
   notificationsOnlyWhenNeeded: false,
   streamingHapticsEnabled: false,
+  draftHandoffEnabled: true,
   resizeImageAttachments: true,
   openThreadsAtLastUserMessage: false,
   usageLimitsShowUsed: false,
@@ -600,6 +602,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     notificationsOnlyWhenNeeded: boolOr(
       record.notificationsOnlyWhenNeeded,
       DEFAULT_PREFERENCES.notificationsOnlyWhenNeeded,
+    ),
+    draftHandoffEnabled: boolOr(
+      record.draftHandoffEnabled,
+      DEFAULT_PREFERENCES.draftHandoffEnabled,
     ),
     streamingHapticsEnabled: boolOr(
       record.streamingHapticsEnabled,
