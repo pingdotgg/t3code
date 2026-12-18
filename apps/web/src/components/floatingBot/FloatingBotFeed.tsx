@@ -725,14 +725,16 @@ function FloatingBotAssistantBubble({
           ) : null}
         </div>
         {!bubble.streaming && text.length > 0 ? (
-          <button
-            type="button"
-            onClick={handleCopy}
-            aria-label={copied ? gt`Copied` : gt`Copy message`}
-            className="absolute top-1 right-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-md border border-border/80 bg-popover/92 text-muted-foreground opacity-0 shadow-sm backdrop-blur-md transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
-          >
-            {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
-          </button>
+          <span className="absolute top-0 left-full flex h-7 items-center pl-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+            <button
+              type="button"
+              onClick={handleCopy}
+              aria-label={copied ? gt`Copied` : gt`Copy message`}
+              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md border border-border/80 bg-popover/92 text-muted-foreground shadow-sm backdrop-blur-md hover:text-foreground"
+            >
+              {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+            </button>
+          </span>
         ) : null}
       </div>
     </div>

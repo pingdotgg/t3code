@@ -148,8 +148,12 @@ export function FloatingBotMenu({
           {botEnvironmentIds.map((id) => (
             <MenuRadioItem key={id} value={id} closeOnClick>
               <span className="flex items-center gap-2">
-                <EnvironmentMachineIcon aria-hidden kind={machines.get(id) ?? "server"} />
-                <span className="flex-1 truncate">{labelOf(id)}</span>
+                <EnvironmentMachineIcon
+                  aria-hidden
+                  kind={machines.get(id) ?? "server"}
+                  className="size-3.5"
+                />
+                <span className="flex-1 truncate text-xs">{labelOf(id)}</span>
                 <MenuRadioItemIndicator />
               </span>
             </MenuRadioItem>
@@ -165,25 +169,29 @@ export function FloatingBotMenu({
             })
           }
         >
-          <FolderCogIcon aria-hidden />
-          <span className="truncate">{workspaceRoot ?? gt`Bot folder`}</span>
+          <FolderCogIcon aria-hidden className="size-3.5" />
+          <span className="truncate text-xs">{workspaceRoot ?? gt`Bot folder`}</span>
         </MenuItem>
         <MenuItem
           onClick={() =>
             void router.navigate({ to: "/settings/connections", hash: "remote-environments" })
           }
         >
-          <SettingsIcon aria-hidden />
-          {gt`Manage environments`}
+          <SettingsIcon aria-hidden className="size-3.5" />
+          <span className="text-xs">{gt`Manage environments`}</span>
         </MenuItem>
         <MenuSeparator />
         <MenuItem onClick={onToggleExpanded}>
-          {expanded ? <ChevronDownIcon aria-hidden /> : <ChevronUpIcon aria-hidden />}
-          {expanded ? gt`Compact height` : gt`Expand height`}
+          {expanded ? (
+            <ChevronDownIcon aria-hidden className="size-3.5" />
+          ) : (
+            <ChevronUpIcon aria-hidden className="size-3.5" />
+          )}
+          <span className="text-xs">{expanded ? gt`Compact height` : gt`Expand height`}</span>
         </MenuItem>
         <MenuItem onClick={onOpenMain}>
-          <Maximize2Icon aria-hidden />
-          {gt`Open in main window`}
+          <Maximize2Icon aria-hidden className="size-3.5" />
+          <span className="text-xs">{gt`Open in main window`}</span>
         </MenuItem>
       </MenuPopup>
     </Menu>
