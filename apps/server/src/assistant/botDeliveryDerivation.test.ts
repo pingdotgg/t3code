@@ -289,7 +289,7 @@ describe("deriveDeliveryAttention", () => {
     expect(awaitingMerge).toBeNull();
   });
 
-  it("drops an empty confirmation card and keeps an unconfirmable ONES one", () => {
+  it("drops an empty confirmation card and confirms a zero-service ONES scope as PR-only", () => {
     const emptyGithub = deriveDeliveryAttention(
       workItem(
         delivery({
@@ -343,9 +343,38 @@ describe("deriveDeliveryAttention", () => {
       ),
     );
     expect(missingServices?.reason).toBe("needs_confirmation");
-    expect(missingServices?.canConfirmScope).toBe(false);
+    expect(missingServices?.canConfirmScope).toBe(true);
     expect(missingServices?.requiredPullRequests).toBe(1);
     expect(missingServices?.changedServices).toBe(0);
+    expect(missingServices?.summary).toBe(
+      "Confirm the delivery scope for #123: 1 required pull request, no MCM services (PR-only delivery).",
+    );
+    expect(
+      deriveDeliveryAttention(
+        workItem(
+          delivery({
+            issue: {
+              provider: "meituan",
+              id: "123",
+              url: "https://mep.example/123",
+              repository: "123",
+            },
+            scope: {
+              revision: 1,
+              confirmedRevision: 1,
+              requiredPullRequests: [PR],
+              changedServices: [],
+            },
+            evidence: {
+              pullRequests: [{ url: PR, merged: true }],
+              releases: [],
+              planIds: [],
+              anomaly: null,
+            },
+          }),
+        ),
+      ),
+    ).toBeNull();
   });
 
   it("treats an externally done ONES issue as complete while still surfacing sync errors", () => {

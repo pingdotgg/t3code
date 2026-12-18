@@ -130,6 +130,7 @@ export const layer = Layer.effect(
       sourceThreads: ReadonlyArray<OrchestrationV2ThreadShell | null>,
       url: string,
       forceRefresh: boolean,
+      localOnly = false,
     ) {
       const matching = sourceThreads.flatMap((thread) =>
         thread === null
@@ -145,6 +146,7 @@ export const layer = Layer.effect(
         const cached = yield* cachedMeituanPrMerged(parsed.link);
         if (cached !== null) return cached;
       }
+      if (localOnly) return null;
       const needsProvider =
         forceRefresh ||
         matching.every(
@@ -169,9 +171,10 @@ export const layer = Layer.effect(
               }).pipe(Effect.as(null)),
             ),
           );
-        if (summary !== null) return summary.state === "merged";
+        return summary === null ? null : summary.state === "merged";
       }
-      return mergedInThread;
+      if (!needsProvider) return mergedInThread;
+      return matching.some(({ link }) => link.snapshot !== null) ? mergedInThread : null;
     });
 
     const refresh = Effect.fn("DeliverySyncReactor.refresh")(function* (
@@ -191,8 +194,50 @@ export const layer = Layer.effect(
         return { kind: "skipped" } as const;
       let delivery: WorkItemDelivery = item.delivery;
       const scope = delivery.scope;
-      if (scope.confirmedRevision !== scope.revision && !delivery.reopenRequest)
-        return { kind: "skipped" } as const;
+      if (scope.confirmedRevision !== scope.revision && !delivery.reopenRequest) {
+        if (scope.requiredPullRequests.length === 0) return { kind: "skipped" } as const;
+        // An unconfirmed scope may refresh PR merge evidence locally (or from the provider on an
+        // explicit refresh), but must never read or write the external issue or query MCM.
+        const sourceThreads = yield* Effect.forEach(item.sources, (source) =>
+          threads.getThreadShell(source.threadId),
+        );
+        const pullRequests = yield* Effect.forEach(
+          scope.requiredPullRequests,
+          (url) =>
+            resolveRequiredPullRequestMerged(
+              item,
+              sourceThreads,
+              url,
+              forceRefresh,
+              !forceRefresh,
+            ).pipe(
+              Effect.map((merged) => {
+                const previousMerged =
+                  delivery.evidence.pullRequests.find((pr) => pullRequestUrlsMatch(pr.url, url))
+                    ?.merged ?? false;
+                return { url, merged: merged ?? previousMerged };
+              }),
+            ),
+          { concurrency: 2 },
+        );
+        const evidenceChanged =
+          pullRequests.length !== delivery.evidence.pullRequests.length ||
+          pullRequests.some((pr, index) => {
+            const current = delivery.evidence.pullRequests[index];
+            return current === undefined || current.url !== pr.url || current.merged !== pr.merged;
+          });
+        const clearSyncError = delivery.syncError !== undefined && delivery.syncError !== null;
+        if (evidenceChanged || clearSyncError) {
+          item = yield* items.recordDelivery(item.id, item.version, {
+            ...delivery,
+            evidence: { ...delivery.evidence, pullRequests },
+            ...(clearSyncError ? { syncError: null } : {}),
+            ...(forceRefresh ? { lastSyncedAt: DateTime.formatIso(yield* DateTime.now) } : {}),
+          });
+          onWritten?.(item);
+        }
+        return { kind: "synced" } as const;
+      }
       const releaseSkipped = isReleaseSkipped(delivery);
       const bypassIssueCache =
         forceRefresh ||
@@ -291,7 +336,13 @@ export const layer = Layer.effect(
           scope.requiredPullRequests,
           (url) =>
             resolveRequiredPullRequestMerged(item, sourceThreads, url, forceRefresh).pipe(
-              Effect.map((merged) => ({ url, merged })),
+              Effect.map((merged) => ({
+                url,
+                merged:
+                  merged ??
+                  delivery.evidence.pullRequests.find((pr) => pr.url === url)?.merged ??
+                  false,
+              })),
             ),
           { concurrency: 2 },
         ),
@@ -528,13 +579,22 @@ export const layer = Layer.effect(
         delivery === undefined ||
         latest.archived ||
         delivery.reopenRequest !== undefined ||
-        Boolean(delivery.syncError) ||
-        delivery.scope.confirmedRevision !== delivery.scope.revision
+        Boolean(delivery.syncError)
       ) {
         return;
       }
       const scope = delivery.scope;
       const now = yield* Clock.currentTimeMillis;
+      if (scope.confirmedRevision !== scope.revision) {
+        if (scope.requiredPullRequests.length === 0) return;
+        steadyPollByItemId.set(latest.id, {
+          version: latest.version,
+          kind: "awaiting_merge",
+          prKey: yield* loadMergedPullRequestKey(latest),
+          nextPollAtMs: now + STEADY_AWAITING_MERGE_POLL_INTERVAL_MS,
+        });
+        return;
+      }
       const allPullRequestsMerged = scope.requiredPullRequests.every((url) =>
         delivery.evidence.pullRequests.some((pr) => pullRequestUrlsMatch(pr.url, url) && pr.merged),
       );
@@ -542,8 +602,7 @@ export const layer = Layer.effect(
         delivery.syncedRevision === scope.revision ||
         (allPullRequestsMerged && delivery.externalStateCategory === "done") ||
         delivery.evidence.anomaly !== null ||
-        scope.requiredPullRequests.length === 0 ||
-        (delivery.issue.provider === "meituan" && scope.changedServices.length === 0)
+        scope.requiredPullRequests.length === 0
       ) {
         steadyPollByItemId.set(latest.id, {
           version: latest.version,

@@ -1,13 +1,14 @@
 import { useRef, useState } from "react";
+import { Platform } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { PaneContext } from "../../components/ui/Pane";
 import { PaneSheet } from "../../components/ui/PaneSheet";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
-import { formSheetDetents } from "../../native/sheet-surface";
 import { InspectorPanes } from "./inspector-host";
 import type { InspectorContent } from "./inspector-panes";
 import { InspectorSheetContext } from "./inspector-sheet-context";
+import { workspaceInspectorSheetDetents } from "./workspace-inspector-sheet.logic";
 
 export { InspectorSheetContext } from "./inspector-sheet-context";
 
@@ -48,7 +49,7 @@ export function WorkspaceInspectorSheet(props: {
     <PaneSheet
       key={presented.session}
       isOpen={props.open}
-      detents={formSheetDetents(0.6, 0.95)}
+      detents={workspaceInspectorSheetDetents(props.content, Platform.OS)}
       // The inspector's bar holds its actions, so the Duo needs no rail inside this sheet.
       prefersHorizontalBars
       onDismiss={closed}

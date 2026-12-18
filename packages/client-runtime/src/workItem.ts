@@ -52,7 +52,9 @@ export function deliveryStages(
       key: "release",
       label: t("Release"),
       state:
-        provider === "github" || summary?.releaseSkipped === true
+        provider === "github" ||
+        summary?.releaseSkipped === true ||
+        (confirmed && summary !== undefined && summary.changedServices === 0)
           ? "skipped"
           : released
             ? "complete"
@@ -306,10 +308,16 @@ export function mergeRequirementEntries(
 export function pullRequestLabel(url: string): string {
   try {
     const path = new URL(url).pathname.split("/").filter(Boolean);
-    const marker = path.findIndex((part) => part === "pull" || part === "pulls");
-    return marker > 0 && path[marker + 1]
-      ? `${path[marker - 1]} #${path[marker + 1]}`
-      : new URL(url).pathname;
+    const marker = path.findIndex(
+      (part) => part === "pull" || part === "pulls" || part === "pr" || part === "merge_requests",
+    );
+    if (marker > 0 && path[marker + 1] !== undefined) {
+      // GitLab puts a `-` segment before `merge_requests`; the repository is before it.
+      const previous = path[marker - 1];
+      const repository = previous === "-" ? path[marker - 2] : previous;
+      if (repository !== undefined) return `${repository} #${path[marker + 1]}`;
+    }
+    return new URL(url).pathname;
   } catch {
     return url;
   }

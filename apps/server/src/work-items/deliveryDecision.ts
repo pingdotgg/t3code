@@ -22,11 +22,7 @@ export function decideDelivery(
 ) {
   if (evidence.anomaly !== null)
     return { progress: "delivery_exception", nextAction: "none" } as const;
-  if (
-    scope.confirmedRevision !== scope.revision ||
-    scope.requiredPullRequests.length === 0 ||
-    (provider === "meituan" && scope.changedServices.length === 0)
-  )
+  if (scope.confirmedRevision !== scope.revision || scope.requiredPullRequests.length === 0)
     return { progress: "needs_confirmation", nextAction: "none" } as const;
   if (
     !scope.requiredPullRequests.every((url) =>
@@ -34,6 +30,7 @@ export function decideDelivery(
     )
   )
     return { progress: "awaiting_merge", nextAction: "none" } as const;
+  // GitHub and PR-only Meituan deliveries need no release once every required PR has merged.
   if (provider === "github")
     return { progress: "delivery_complete", nextAction: "complete_external" } as const;
   const covered = scope.changedServices.filter((service) =>

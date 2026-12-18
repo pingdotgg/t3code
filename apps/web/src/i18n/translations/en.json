@@ -6,7 +6,7 @@
   "7463f235e8461310": "Needs confirmation",
   "d4d183f798063b88": "Supervision",
   "a0c32c9651332f0f": "Mention",
-  "3cfb8bf4deb0d26b": "Delivery",
+  "56c3b13e8577388f": "Delivery check",
   "cf52c8d1ae0fb151": "Create issue",
   "f38af02444b12ce8": "New issue",
   "45694b93a2f11e41": "Allow",
@@ -39,6 +39,58 @@
   "69c7bd4434658b26": "Saved to To do",
   "3dd156a886a0c670": "Ignored",
   "58d2f89f470f1f63": "Dismissed",
+  "d2667c3defa9c14a": "the interrupted task could not be resumed automatically",
+  "5b90a19bc857de4e": "the task stopped making progress",
+  "5418cd0953ca85ce": "the task stayed queued without starting",
+  "df046c0fd0a5a79e": "a background subagent stopped reporting back",
+  "91846641b33e1db9": "the Bot could not recover itself",
+  "6705ebaa4aec0b08": "the same failure repeated",
+  "e35aa2bd0855448a": [
+    "Confirm PR-only delivery for #",
+    ["issueId"],
+    " (",
+    ["merged"],
+    "/",
+    ["required"],
+    " PRs merged, no MCM services)."
+  ],
+  "999f40a673dce7bd": [
+    "Confirm delivery scope for #",
+    ["issueId"],
+    ": ",
+    [
+      "prCount",
+      "plural",
+      {
+        "one": [["prCount"], " PR"],
+        "other": [["prCount"], " PRs"]
+      }
+    ],
+    " and ",
+    [
+      "serviceCount",
+      "plural",
+      {
+        "one": [["serviceCount"], " changed service"],
+        "other": [["serviceCount"], " changed services"]
+      }
+    ],
+    "."
+  ],
+  "1ba098c2e3d313e7": [
+    "Confirm delivery scope for #",
+    ["issueId"],
+    ": ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " PR"],
+        "other": [["count"], " PRs"]
+      }
+    ],
+    "."
+  ],
   "1a2b68082e99f6b1": "Supervision error",
   "41b0854544ece37e": [
     [
@@ -8710,18 +8762,57 @@
     ["issueId"],
     "; open the session or skip release to finish."
   ],
-  "05b1bc843ddd2910": [
-    "All required pull requests for #",
-    ["issueId"],
-    " are merged; create an MCM plan for 1 changed service or skip release to finish."
-  ],
-  "8856cd7bb343ad70": [
-    "All required pull requests for #",
+  "1808c52b96bc27fa": [
+    "All required PRs for #",
     ["issueId"],
     " are merged; create an MCM plan for ",
-    ["count"],
-    " changed services or skip release to finish."
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " service"],
+        "other": [["count"], " services"]
+      }
+    ],
+    " or skip release to finish."
   ],
+  "72889c3f80d31056": [
+    "All delivery steps for #",
+    ["issueId"],
+    " are complete, but the ONES completion state is missing. Choose a completed state to finish."
+  ],
+  "862edfcdd1a3d24b": ["Delivery sync failed for #", ["issueId"], ": ", ["error"]],
+  "1ea9d500ed817f41": ["Delivery sync failed for #", ["issueId"], "."],
+  "d9668071ccc90928": ["Delivery exception on #", ["issueId"], ": ", ["error"]],
+  "518effff51bd2a44": ["Delivery sync reported an exception for #", ["issueId"], "."],
+  "e4adaf21c36c5b5d": [["appName"], ": ", ["reason"]],
+  "307700bae39791ff": "Requests approval to run a command.",
+  "12f0c6d486795cbe": "Requests approval to access or modify files.",
+  "15bb150a4f5da2d9": "Waiting for your approval to continue.",
+  "7a7c14717bcf2a76": "Waiting for your answer to continue.",
+  "28c859dd8bd17fd6": ["New issue ", ["key"], " is ready for triage."],
+  "bccdc3cabd3d706d": ["Confirm creating ", ["tracker"], " issue in ", ["scope"], ": ", ["title"]],
+  "bb67adcdbe3e9627": ["Confirm creating ", ["tracker"], " issue: ", ["title"]],
+  "c7b531dcd9ffbc72": [
+    "Auto-retry paused after ",
+    ["attempts"],
+    "/",
+    ["max"],
+    " failed recovery attempts: ",
+    ["reason"],
+    "."
+  ],
+  "84baa2333caecc21": [
+    "Auto-retry paused after ",
+    ["attempts"],
+    "/",
+    ["max"],
+    " failed recovery attempts."
+  ],
+  "11d61c123013af22": "Auto-retry paused after repeated failures. Review and resume when ready.",
+  "140911a2b1ea09ab": "Inspection detected stalled progress. Confirm to resume.",
+  "100e5214c35bf0c2": ["Automatic resume was withheld: ", ["reason"]],
+  "3cf7b570ee237caa": "Automatic recovery requires your confirmation before resuming.",
   "2e56ba8fc428aa2e": "PR",
   "846d65b7edc5677a": "Services",
   "85f2afb9966fef6f": "Problem",
@@ -8828,6 +8919,7 @@
   "35b4d9801b414c31": "Loading ledger…",
   "bb1792be5466e101": "Could not load the ledger.",
   "91d4bb5c268624f3": "Refresh",
+  "b22238636aa343d1": "PR-only (no MCM)",
   "e327ecc8b1eb9cfb": "Needs refresh",
   "3da73251e71a30f9": "Archive",
   "ea7d90463b05ea0c": "Active deliveries",
@@ -8872,6 +8964,7 @@
   "667686c3802f6fdc": [["tracker"], " #", ["issueId"]],
   "3a5b9fc9f564899a": [["tracker"], " #", ["issueId"], " · PR ", ["merged"], "/", ["required"]],
   "e92dfeb97c2a385e": "Mission panel",
+  "6f91ead4c89921ea": "Close mission panel",
   "e55383ffe0b6b028": "Mission tabs",
   "b7f929d875734460": "Active & deliveries",
   "6cce6400a965e313": "Loading what needs your call…",
@@ -8882,8 +8975,13 @@
     " in any thread or add a to-do to put it under supervision."
   ],
   "274d58df44f692d0": "All caught up",
+  "c84191ffb0cdb01a": "No approvals, questions, or blockers need your decision right now.",
   "b5989e8622fbd8b1": "Recent updates",
   "5984337e1afa96de": "Dismiss update",
+  "e1f2224190b2e80d": "This question asks for multiple selections. Open the thread to answer.",
+  "16fbe62fd6c2f9e3": [["count"], " questions in this request. Open the thread to answer."],
+  "1da28759a8a75f98": "This question can no longer be answered here. Open the thread to continue.",
+  "a811119412786795": "Reply in the original thread to continue.",
   "e2bb3b43072f2845": "Missing",
   "b3b64259d6648e1d": "Decline",
   "a4fe6178a530eea9": "More approval actions",
@@ -8918,6 +9016,7 @@
   "ff2e51e9d2eb215b": "Other deliveries",
   "141e4fac46f0ea18": ["Paused supervision (", ["count"], ")"],
   "201d23b39a70d0df": "Resume",
+  "2d275ac95a516a2a": "Supervision goal",
   "33f157e02781f6ce": "Could not add the todo",
   "f0d38eb508cb1e0b": "Full ledger",
   "4f6eeac864466fca": "Add a todo and press Enter…",
@@ -8980,6 +9079,9 @@
   "66c20b263c2283d8": [["active"], " active"],
   "c6d0a5732e68519a": [["total"], " supervised · All clear"],
   "9b6508414d225974": "Standing by",
+  "18cbbfcdac8c0c40": "Bot settings",
+  "0c003ac70be5809a": "Toggle mission panel",
+  "30744965b7824336": "Off",
   "88f29e56d5447e8d": "Stopping...",
   "d7d74ac6a9f96f6a": "Stop",
   "47e1eb6a256b000a": ["Pause ", ["name"], " supervision"],
@@ -9030,6 +9132,8 @@
   "599b90e5444cf345": [["count"], " need attention"],
   "9361ce482b11e6c0": "1 auto-retry paused",
   "0f6ce27469c99396": [["count"], " auto-retry paused"],
+  "e408c57aea8cdeb9": "Identity",
+  "01e71ca1118358ba": "Name & icon",
   "eca8f0f5e82dca02": "Diagnostics",
   "1ed01b9e0ed1f771": "Refresh watchdog",
   "b94f16f132ba19d2": ["Tier-1 probes every ", ["seconds"], "s"],
@@ -9054,6 +9158,7 @@
   "18f7f54dec798575": "Could not dismiss",
   "6ab739d0cf2da4f0": "Could not dismiss all items",
   "3ed5fd8f21977301": "Some items could not be dismissed. Try again.",
+  "3fe1dd9959c066f5": "Delivery scope confirmed, but refreshing delivery status failed.",
   "e1f56be642be4aaa": "Could not create the issue",
   "a7fabf0986e6fa4a": "Issue creation started",
   "9b7232250e2cee98": "The issue creation session was started.",
@@ -12574,6 +12679,22 @@
   "682ae3a8750636f7": "MEP ONES",
   "dfc9352912a29e10": "GitHub Issues",
   "5537d4638dd7339f": "Linear",
+  "d60b6b409d88cae5": "Merged",
+  "5fd976cf4c845daa": "Awaiting merge",
+  "9c9705a10d961e86": [["ref"], " · ", ["state"]],
+  "637062fe11f657ac": ["+", ["count"]],
+  "98ce9c2bd1695306": "No MCM services (PR-only)",
+  "1c9da7120901257e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " changed service"],
+        "other": [["count"], " changed services"]
+      }
+    ]
+  ],
+  "2c10c4eeba1b1d7e": "This request can no longer be approved here. Open the thread to continue.",
   "8ea93270a64cab1d": "Search project contents…",
   "3a69e037cacc240b": ["Search file contents in ", ["project"]],
   "add8167a1410648f": "Match case",
@@ -12922,6 +13043,15 @@
   "dfe2a4f6a996f025": "Supervision scope",
   "40db74a7474e7f34": "Supervise all active threads",
   "9843153505d93ac0": "Only threads I @-mention",
+  "bf57517c9501d227": "Automatically supervise every active thread on this environment.",
+  "6932ec76c72d59ce": ["Supervise threads you @-mention or threads started by ", ["name"], "."],
+  "871c766bd858d8db": "Background watchdog",
+  "158044a5419d25ba": [
+    "Health check every ",
+    ["seconds"],
+    "s · pauses auto-retry after 3 failures"
+  ],
+  "57e9d74f4f9ddc05": "Open full settings",
   "ea77faf8503e28aa": "Automatically fix issues before reporting",
   "e80b46c9285e57c1": "Wake coding threads to fix failing checks, merge conflicts, or clear review feedback before reporting back. Permission approvals still require you.",
   "696d4f99ef8a6902": "Custom instructions",
