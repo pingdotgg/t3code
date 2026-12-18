@@ -131,6 +131,11 @@ const DOCUTILS_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: \((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\) )`,
   "u",
 );
+// checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
+const CHECKBASHISMS_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^possible bashism in )${BARE_CHAR}+(?= line \d+ \()`,
+  "u",
+);
 // macOS `assert` and Swift runtime errors name the source as compiled, e.g. `..., file main.c, line 12.`.
 const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
@@ -202,9 +207,9 @@ const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 // that Gradle puts after `Build file '...'`, the `: line 12` that Ansible puts after
 // `appears to be in '...'` and the ` line 12` that Tcl puts after `(file "..."`.
 const LINE_AFTER_QUOTE_PATTERN = /^(?:",? line |' line: |': line )(\d+)\b/u;
-// The `: line 3` of bash, the ` on line 3` of PHP, the ` line 3` of Perl and the `, line 3` of
-// Swift runtime errors and macOS `assert` after a bare path.
-const LINE_AFTER_PATH_PATTERN = /^(?::| on|,)? line (\d+)\b/u;
+// The `: line 3` of bash, the ` on line 3` of PHP, the ` line 3` of Perl, the `, line 3` of
+// Swift runtime errors and macOS `assert` and the ` (line 3)` of fish after a bare path.
+const LINE_AFTER_PATH_PATTERN = /^(?:(?::| on|,)? | \((?=line \d+\)))line (\d+)\b/u;
 // The `: 3: ` of dash, read only when one of dash's own messages runs to the end of the line:
 // `grep -H` prints the same `path: 3: text` for a file line that starts with ` 3:`. Free text ends
 // in `\S` so it shares no space with the `\s*` after it; hover runs this on every frame, and a
@@ -646,6 +651,7 @@ export function extractTerminalLinks(
   const cpplintFile = continues ? null : CPPLINT_LOCATION_PATTERN.exec(separatedLine);
   const pydocstyleFile = continues ? null : PYDOCSTYLE_LOCATION_PATTERN.exec(separatedLine);
   const docutilsFile = DOCUTILS_LOCATION_PATTERN.exec(separatedLine);
+  const checkbashismsFile = CHECKBASHISMS_FILE_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -665,6 +671,7 @@ export function extractTerminalLinks(
       ...(cpplintFile ? [cpplintFile] : []),
       ...(pydocstyleFile ? [pydocstyleFile] : []),
       ...(docutilsFile ? [docutilsFile] : []),
+      ...(checkbashismsFile ? [checkbashismsFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],

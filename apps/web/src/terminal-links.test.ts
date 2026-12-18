@@ -446,6 +446,16 @@ describe("extractTerminalLinks", () => {
     });
   });
 
+  it.each([
+    ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
+    ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
+  ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:3`, start, end: start + path.length },
+    ]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
@@ -1116,6 +1126,18 @@ describe("extractTerminalLinks", () => {
         end: text.length,
         fallback: { text: "/repo/src/Main.hs:10:5", end: text.length },
       },
+    ]);
+  });
+
+  it.each([
+    ["./deploy.fish (line 12): ", "./deploy.fish:12"],
+    ["~/.config/fish/config.fish (line 12): ", "~/.config/fish/config.fish:12"],
+    ["see ./deploy.fish (line 12", "./deploy.fish"],
+  ])("reads the line from fish's parenthesized line after a path in %j", (line, text) => {
+    const path = text.replace(/:\d+$/u, "");
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
     ]);
   });
 
