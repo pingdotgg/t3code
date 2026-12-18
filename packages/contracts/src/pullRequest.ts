@@ -163,10 +163,20 @@ export const PullRequestComment = Schema.Struct({
   url: Schema.NullOr(Schema.String),
   path: Schema.NullOr(Schema.String),
   reviewState: Schema.NullOr(Schema.String),
+  /** Host-confirmed agent vote on a forge that stores no review body. */
+  agentVote: Schema.optional(Schema.Boolean),
+  /** Previous account-only Bitbucket ID, used to upgrade a saved watch cursor. */
+  legacyVoteId: Schema.optional(TrimmedNonEmptyString),
   reactions: Schema.optional(Schema.Array(PullRequestReaction)),
   canEdit: Schema.optional(Schema.Boolean),
 });
 export type PullRequestComment = typeof PullRequestComment.Type;
+
+// Hosts spell review states differently ("APPROVED", "approved", "changes_requested").
+export function isPullRequestVerdict(reviewState: string | null): boolean {
+  const state = reviewState?.trim().toUpperCase().replaceAll("-", "_");
+  return state === "APPROVED" || state === "CHANGES_REQUESTED";
+}
 
 export const PullRequestDiffSide = Schema.Literals(["left", "right"]);
 export type PullRequestDiffSide = typeof PullRequestDiffSide.Type;

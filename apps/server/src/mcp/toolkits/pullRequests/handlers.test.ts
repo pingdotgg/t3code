@@ -1904,6 +1904,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           {
             number: 42,
             verdict: "request-changes",
+            fromAgent: true,
             body: "Two things.",
             comments: [
               {

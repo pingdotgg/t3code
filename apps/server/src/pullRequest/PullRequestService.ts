@@ -1,3 +1,4 @@
+import { AGENT_REVIEW_MARKER } from "./agentReview.ts";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { parseDiffFilePaths } from "@t3tools/source-control-core/server/diffFileRevisions";
 import * as Cache from "effect/Cache";
@@ -329,7 +330,7 @@ export class PullRequestService extends Context.Service<
       input: PullRequestCommentUpdateInput,
     ) => Effect.Effect<void, PullRequestError>;
     readonly submitReview: (
-      input: PullRequestSubmitReviewInput,
+      input: PullRequestSubmitReviewInput & { readonly fromAgent?: boolean },
     ) => Effect.Effect<void, PullRequestError>;
     readonly replyToThread: (
       input: PullRequestThreadReplyInput,
@@ -3020,7 +3021,17 @@ const make = Effect.gen(function* () {
                     host: project.host,
                     number: input.number,
                     verdict: input.verdict,
-                    body: input.body,
+                    ...(input.fromAgent && project.api.kind === "bitbucket" && { fromAgent: true }),
+                    // GitLab and Bitbucket post the summary separately from the vote.
+                    body:
+                      input.fromAgent &&
+                      input.verdict !== "comment" &&
+                      project.api.kind !== "gitlab" &&
+                      project.api.kind !== "bitbucket"
+                        ? input.body
+                          ? `${input.body}\n\n${AGENT_REVIEW_MARKER}`
+                          : AGENT_REVIEW_MARKER
+                        : input.body,
                     comments: input.comments,
                     ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
                   })

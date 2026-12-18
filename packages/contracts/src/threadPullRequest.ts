@@ -104,6 +104,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   remarksThrough: IsoDateTime,
   /** Reported remarks at remarksThrough, so late arrivals at that timestamp still count. */
   remarkIds: Schema.Array(TrimmedNonEmptyString),
+  /** Host review IDs seen with the agent marker, retained across edits to the review body. */
+  agentReviewIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   conflicting: Schema.Boolean,
   rebaseRequired: Schema.optional(Schema.Boolean),
   /** Last removal seen; null after an empty read, absent before the first read. */

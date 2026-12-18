@@ -1646,6 +1646,7 @@ const make = Effect.gen(function* () {
         yield* pullRequests
           .submitReview({
             ...ref,
+            fromAgent: true,
             verdict: input.verdict,
             body: input.body ?? "",
             comments,

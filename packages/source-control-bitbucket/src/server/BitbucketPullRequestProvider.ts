@@ -455,6 +455,7 @@ export const make = Effect.gen(function* () {
           repository: input.repository,
           number: input.number,
           verdict: input.verdict,
+          ...(input.fromAgent && { fromAgent: true }),
           body: input.body,
           comments: input.comments,
         })

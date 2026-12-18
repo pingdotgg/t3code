@@ -1101,6 +1101,43 @@ it.effect("re-reads checks after a rerun instead of serving the failed ones", ()
   }),
 );
 
+it.effect(
+  "marks only agent verdicts in the host submission after validating the original body",
+  () =>
+    Effect.gen(function* () {
+      const bodies: string[] = [];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            submitReview: (input) => Effect.sync(() => void bodies.push(input.body)),
+          }),
+        ],
+      });
+      const review = {
+        projectId: "p1" as ProjectId,
+        repository: "acme/web",
+        number: 1,
+        verdict: "request-changes" as const,
+        body: "Please fix.",
+        comments: [],
+      };
+      yield* Effect.flip(service.submitReview({ ...review, fromAgent: true, body: "" }));
+      yield* service.submitReview(review);
+      yield* service.submitReview({ ...review, fromAgent: true, verdict: "comment" });
+      yield* service.submitReview({ ...review, fromAgent: true });
+      yield* service.submitReview({ ...review, fromAgent: true, verdict: "approve", body: "" });
+      assert.deepStrictEqual(bodies, [
+        "Please fix.",
+        "Please fix.",
+        "Please fix.\n\n<!-- t3code:agent-review -->",
+        "<!-- t3code:agent-review -->",
+      ]);
+    }),
+);
+
 it.effect("refuses a merge or review whose head moved past expectedHeadSha and pins the host", () =>
   Effect.gen(function* () {
     const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";

@@ -722,6 +722,102 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
+  it("reports the agent account's verdict on a PR another account opened", () => {
+    const verdict = (reviewState: string, createdAt: string): PullRequestComment => ({
+      ...remark("agent-user", createdAt, ""),
+      id: `verdict-${reviewState}`,
+      kind: "review",
+      path: null,
+      reviewState,
+    });
+    const comments = [
+      remark("agent-user", "2026-10-02T12:05:00Z", "Fixed in the latest push."),
+      verdict("COMMENTED", "2026-10-02T12:05:00Z"),
+      verdict("APPROVED", "2026-10-02T12:06:00Z"),
+      verdict("changes_requested", "2026-10-02T12:07:00Z"),
+    ];
+    const botAuthored = detail({ author: { login: "bot-user", name: null, avatarUrl: null } });
+    const report = evaluatePullRequestWatch(watch(), botAuthored, comments);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: comments.slice(2) }]);
+    assert.deepEqual(evaluatePullRequestWatch(report.next, botAuthored, comments).changes, []);
+  });
+
+  it("replaces a legacy Bitbucket cursor once and leaves later votes actionable", () => {
+    const vote: PullRequestComment = {
+      ...remark("agent-user", "2026-10-02T12:05:00Z", ""),
+      id: "7:user:1:approved",
+      legacyVoteId: "7:agent-user",
+      kind: "review",
+      path: null,
+      reviewState: "approved",
+    };
+    const legacy = watch({ remarksThrough: vote.createdAt, remarkIds: ["other", "7:agent-user"] });
+    const migrated = evaluatePullRequestWatch(legacy, detail(), [vote]);
+    assert.deepEqual(migrated.changes, []);
+    assert.deepEqual(migrated.next.remarkIds, ["other", vote.id]);
+    const sameTick = { ...vote, id: "7:user:2:approved" };
+    assert.deepEqual(evaluatePullRequestWatch(migrated.next, detail(), [sameTick]).changes, [
+      { kind: "remarks", remarks: [sameTick] },
+    ]);
+    const newer = { ...sameTick, createdAt: "2026-10-02T12:05:01Z" };
+    assert.deepEqual(evaluatePullRequestWatch(legacy, detail(), [newer]).changes, [
+      { kind: "remarks", remarks: [newer] },
+    ]);
+  });
+
+  it("skips an attributed Bitbucket approval but reports the next vote by the same person", () => {
+    const vote: PullRequestComment = {
+      ...remark("agent-user", "2026-10-02T12:05:00Z", ""),
+      id: "7:user:1:approved",
+      kind: "review",
+      path: null,
+      reviewState: "approved",
+    };
+    const first = evaluatePullRequestWatch(watch(), detail(), [{ ...vote, agentVote: true }]);
+    assert.deepEqual(first.changes, []);
+    assert.deepEqual(first.next.agentReviewIds, [vote.id]);
+    const later = { ...vote, id: "7:user:2:approved" };
+    assert.deepEqual(evaluatePullRequestWatch(first.next, detail(), [later]).changes, [
+      { kind: "remarks", remarks: [later] },
+    ]);
+  });
+
+  it("recognizes agent reviews on any watch, even across a lost response and later edits", () => {
+    const person: PullRequestComment = {
+      ...remark("agent-user", "2026-10-02T12:05:00Z", "Please fix."),
+      id: "person",
+      kind: "review",
+      path: null,
+      reviewState: "CHANGES_REQUESTED",
+    };
+    const agent = {
+      ...person,
+      id: "host-review-42",
+      body: "Please fix.\n\n<!-- t3code:agent-review -->",
+    };
+    // A read started before submission and a second thread have no local submission state.
+    const before = watch();
+    const early = evaluatePullRequestWatch(before, detail(), [person]);
+    assert.deepEqual(early.changes, [{ kind: "remarks", remarks: [person] }]);
+    const report = evaluatePullRequestWatch(before, detail(), [person, agent]);
+    assert.deepEqual(report.changes, early.changes);
+    assert.deepEqual(report.next.agentReviewIds, [agent.id]);
+    const other = evaluatePullRequestWatch(early.next, detail(), [agent, person]);
+    assert.deepEqual(other.changes, []);
+    assert.deepEqual(other.next.agentReviewIds, [agent.id]);
+
+    const edited = { ...agent, body: "Updated", editedAt: "2026-10-02T12:06:00Z" };
+    const later = { ...person, id: "later", createdAt: "2026-10-02T12:07:00Z" };
+    const restored = ThreadPullRequestWatch.make(report.next);
+    assert.deepEqual(evaluatePullRequestWatch(restored, detail(), [edited, later]).changes, [
+      { kind: "remarks", remarks: [later] },
+    ]);
+    const foreign = { ...agent, id: "foreign", author: { ...person.author!, login: "reviewer" } };
+    assert.deepEqual(evaluatePullRequestWatch(before, detail(), [foreign]).changes, [
+      { kind: "remarks", remarks: [foreign] },
+    ]);
+  });
+
   it("keeps other replies and outcomes actionable beside CodeRabbit review progress", () => {
     const bodies = [
       codeRabbitReply("Full review triggered.", "Actions performed"),
