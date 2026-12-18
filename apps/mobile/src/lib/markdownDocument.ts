@@ -3,10 +3,7 @@ import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
-import {
-  isBareLink,
-  remarkEndAutolinksAtScriptPunctuation,
-} from "@t3tools/shared/markdownScriptPunctuationAutolinks";
+import { markdownWithNativeAutolinks } from "@t3tools/shared/markdownNativeAutolinks";
 import {
   absoluteFilePathMatches,
   inlineCodeFileLinkRegexFor,
@@ -683,68 +680,6 @@ function markdownWithImageParagraphs(markdown: string): string {
 // HTML wrappers can expose Markdown that wasn't in the first AST, so normalize them first.
 function normalizedMarkdown(markdown: string): string {
   return markdownWithWindowsPathDestinations(markdownWithHtml(markdown));
-}
-
-const autolinkParser = unified()
-  .use(remarkParse)
-  .use(remarkGfm)
-  .use(remarkKeepWindowsProsePaths)
-  .use(remarkEndAutolinksAtScriptPunctuation);
-
-// md4c links a bare URL only between whitespace and ASCII punctuation; ASCII neighbors it already handles.
-const blocksNativeAutolink = (text: string | undefined) =>
-  text !== undefined && /[^\0-\x7f\s]/u.test(text);
-
-function mayNeedNativeAutolinks(markdown: string): boolean {
-  if (!/[^\0-\x7f]/u.test(markdown)) return false;
-  // A bare URL matches its source and contains no whitespace. Let the parser decide
-  // where it ends if any non-ASCII text follows the scheme before the next space.
-  for (const match of markdown.matchAll(/https?:\/\/\S*/gi)) {
-    if (blocksNativeAutolink(markdown[match.index - 1]) || blocksNativeAutolink(match[0])) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Wraps bare URLs that touch CJK text or full-width punctuation as `<url>` so md4c links them,
- * ending each where web does.
- */
-export function markdownWithNativeAutolinks(markdown: string): string {
-  if (!mayNeedNativeAutolinks(markdown)) return markdown;
-  const [, source] = splitLeadingBom(markdown);
-  const edits: MarkdownEdit[] = [];
-  const visit = (node: MarkdownNode) => {
-    if (node.type === "link") {
-      const label = node.children.length === 1 ? node.children[0] : undefined;
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      if (
-        label?.type === "text" &&
-        label.value === node.url &&
-        /^https?:\/\/[^\s<>\\]+$/i.test(node.url) &&
-        start !== undefined &&
-        end !== undefined &&
-        isBareLink(node, source) &&
-        (blocksNativeAutolink(source[start - 1]) || blocksNativeAutolink(source[end]))
-      ) {
-        edits.push({ start, end, content: `<${node.url}>` });
-      }
-      return;
-    }
-    // md4c may read `$`, `\(` or `\[` as math when math rendering is on, and a URL inside math is not a link.
-    const inlineBlock =
-      node.type === "paragraph" || node.type === "heading" || node.type === "tableCell";
-    if (
-      inlineBlock &&
-      /\$|\\[([]/.test(source.slice(node.position?.start.offset, node.position?.end.offset))
-    )
-      return;
-    if (node.type !== "linkReference" && "children" in node) node.children.forEach(visit);
-  };
-  visit(autolinkParser.runSync(autolinkParser.parse(source), source));
-  return applyMarkdownEdits(markdown, edits);
 }
 
 export function markdownForNativeParsing(markdown: string): string {
