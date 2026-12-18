@@ -340,6 +340,7 @@ export class GhosttyTerminalCore {
   private graphemeCapacity = 0;
   private codepointBuffer = 0;
   private style = 0;
+  private pointStorage = 0;
   private cellQuery = 0;
   private scrollRequest = 0;
   private scrollbar = 0;
@@ -451,6 +452,7 @@ export class GhosttyTerminalCore {
     this.mouseEvent = this.runtime.readPointer(this.mouseEventSlot);
 
     this.scratch = this.runtime.alloc(16);
+    this.pointStorage = this.runtime.alloc(this.runtime.layout("GhosttyPoint").size);
     this.codepointBuffer = this.runtime.alloc(CODEPOINT_BUFFER_BYTES);
     this.style = this.runtime.alloc(this.runtime.layout("GhosttyStyle").size);
     this.cellQuery = this.runtime.alloc(CELL_QUERY.size);
@@ -1226,6 +1228,8 @@ export class GhosttyTerminalCore {
       const iterator = this.runtime.readPointer(this.rowIteratorSlot);
       if (iterator) this.runtime.call("ghostty_render_state_row_iterator_free", iterator);
     }
+    if (this.pointStorage)
+      this.runtime.free(this.pointStorage, this.runtime.layout("GhosttyPoint").size);
     if (this.renderState) this.runtime.call("ghostty_render_state_free", this.renderState);
     if (this.terminal) {
       if (this.ptyWriterId) this.runtime.detachPtyWriter(this.terminal, this.ptyWriterId);
@@ -1448,17 +1452,17 @@ export class GhosttyTerminalCore {
 
   private gridRef(col: number, row: number, tag: 1 | 2 = 1): number {
     const pointLayout = this.runtime.layout("GhosttyPoint");
-    const point = this.runtime.alloc(pointLayout.size);
+    // Only the resulting grid reference escapes the synchronous lookup.
+    const point = this.pointStorage;
     this.runtime.setField(point, "GhosttyPoint", "tag", tag);
     const pointValue = pointLayout.fields.value!;
     const valueOffset = pointValue.offset;
-    const view = this.runtime.view(point + valueOffset, pointValue.size);
-    view.setUint16(0, Math.max(0, col), true);
-    view.setUint32(4, Math.max(0, row), true);
+    const view = this.runtime.memoryDataView();
+    view.setUint16(point + valueOffset, Math.max(0, col), true);
+    view.setUint32(point + valueOffset + 4, Math.max(0, row), true);
     const gridRefSize = this.runtime.layout("GhosttyGridRef").size;
     const gridRef = this.runtime.alloc(gridRefSize);
     const result = this.runtime.call("ghostty_terminal_grid_ref", this.terminal, point, gridRef);
-    this.runtime.free(point, pointLayout.size);
     if (result !== GHOSTTY_SUCCESS) {
       this.runtime.free(gridRef, gridRefSize);
       this.assertSuccess("ghostty_terminal_grid_ref", result);
@@ -1512,8 +1516,8 @@ export class GhosttyTerminalCore {
   }
 
   private pointFromGridRef(ref: number, tag: 1 | 2): { x: number; y: number } | null {
-    const coordinateLayout = this.runtime.layout("GhosttyPointCoordinate");
-    const coordinate = this.runtime.alloc(coordinateLayout.size);
+    // GhosttyPointCoordinate is the value inside GhosttyPoint.
+    const coordinate = this.pointStorage;
     const result = this.runtime.call(
       "ghostty_terminal_point_from_grid_ref",
       this.terminal,
@@ -1528,7 +1532,6 @@ export class GhosttyTerminalCore {
             y: this.runtime.readField(coordinate, "GhosttyPointCoordinate", "y"),
           }
         : null;
-    this.runtime.free(coordinate, coordinateLayout.size);
     return point;
   }
 
