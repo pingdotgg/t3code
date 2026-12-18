@@ -108,15 +108,19 @@ server's and the web app's full privileges, so its integrity is the whole defenc
     the binding, only if no other write came since the renewal began; then the binding is read
     again before anything is signed. A dead renewal is no binding: nothing is signed with it. The
     same holds for an automatic relay renewal (from the generation `needsRelayBind` judged it due
-    at) and for `forget` after a dead code on an ordinary request (from the generation the request
-    was signed at). A write holds the lock, and keeps the binding unreadable, until the store's own
+    at; a binding that can't be read is never judged due) and for `forget` after a dead code on an
+    ordinary request (from the generation the request was signed at, or later while the refused
+    token, read again under the lock, is still the one stored). A dead code for a request signed
+    just before a write that has not settled is told "unknown" at once, without the lock, since
+    that write may still leave the dead token's account. A write holds the lock, and keeps the binding unreadable, until the store's own
     calls settle, even when its caller is cut short; a URL change does not wait for the lock.
   - **Writes are told as they happen.** Listeners (`onAccountChange`) are told "unknown" as a write
     that may change the account begins, so a write that stalls on disk never leaves the old lease
     serving; then, from the write's own result, never by reading the binding again, the account it
     left (None for none), or "unknown" when it failed or the URL changed. Another account, none or
-    unknown revokes the lease at once; the same account asks again at the next tick, so the lease
-    follows the renewed binding's expiry. Any write while no lease is held, even of
+    unknown revokes the lease at once; the same account is told with its binding's expiry, which
+    shortens the lease at once if it ends sooner, and asks again at the next tick. A write told of
+    while TruSphere was asked keeps a check due at the next tick whatever the answer. Any write while no lease is held, even of
     the account last checked (a reconnect after a passing "unbound"), asks again at the next tick
     rather than at the next decision hours away. Nothing is read in the telling, so a
     store that hangs never holds the write, nor an interrupt or shutdown waiting on it.

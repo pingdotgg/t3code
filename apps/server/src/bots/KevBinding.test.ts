@@ -904,6 +904,126 @@ it.effect("a dead-credential answer forgets only the binding the request was sig
       );
       yield* binding.forget(signedAsB);
       assert.isTrue(Option.isNone(yield* binding.account));
-    }).pipe(Effect.provide(harness(sent)));
+    }).pipe(Effect.provide(harness(sent, numbered())));
+  }),
+);
+
+// ── Review round 1 ──────────────────────────────────────────────────────────────────────────────
+
+it.effect("a dead answer to a request signed before a stalled rebind is told at once", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    const state = {
+      stall: false,
+      stalled: yield* Deferred.make<void>(),
+      release: yield* Deferred.make<void>(),
+    };
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      yield* binding.bind(idToken("person-a"));
+      const signed = Option.getOrThrow(
+        yield* binding.authorize({ endpoint: `${BASE}/x`, body: new Uint8Array(), bot: "b" }),
+      );
+      const told: Array<KevBinding.AccountChange> = [];
+      yield* binding.onAccountChange((change) => Effect.sync(() => void told.push(change)));
+      // The same person binds again, and the store stalls before the write settles.
+      state.stall = true;
+      const rebinding = yield* Effect.forkChild(binding.bind(idToken("person-a")));
+      yield* Deferred.await(state.stalled);
+      assert.deepStrictEqual(told, []);
+      // TruSphere calls the old token dead while the rebind is unresolved.
+      const forgetting = yield* Effect.forkChild(binding.forget(signed), {
+        startImmediately: true,
+      });
+      assert.deepStrictEqual(told, ["unknown"], "the revoked token's lease waited on the write");
+      yield* Deferred.succeed(state.release, undefined);
+      yield* Fiber.join(rebinding);
+      yield* Fiber.join(forgetting);
+      // The rebind's new token stays: the removal was only for the refused one.
+      const now = yield* binding.authorize({
+        endpoint: `${BASE}/x`,
+        body: new Uint8Array(),
+        bot: "b",
+      });
+      assert.strictEqual(Option.getOrThrow(now)["x-kev-binding"], "binding-2");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(harness(sent, numbered(), boundByRelay, stallingWrites(state))),
+    );
+  }),
+);
+
+it.effect("a dead answer forgets the token a failed replacement left on disk", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    let failWrites = false;
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      yield* binding.bind(idToken("person-a"));
+      const signed = Option.getOrThrow(
+        yield* binding.authorize({ endpoint: `${BASE}/x`, body: new Uint8Array(), bot: "b" }),
+      );
+      // A replacement fails before anything lands: the generation moves on, A's token stays.
+      failWrites = true;
+      yield* binding.bind(idToken("person-b"));
+      failWrites = false;
+      yield* binding.forget(signed);
+      assert.isTrue(Option.isNone(yield* binding.account), "the refused token was kept");
+    }).pipe(
+      Effect.provide(
+        harness(sent, numbered(), boundByRelay, {
+          secrets: (real) => ({
+            ...real,
+            set: (name, value) =>
+              Effect.suspend(() =>
+                failWrites && name === BINDING_SECRET
+                  ? Effect.die(new Error("the disk refused the write"))
+                  : real.set(name, value),
+              ),
+          }),
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("no automatic relay bind while the binding cannot be read", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    let failReads = false;
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      yield* binding.bind(idToken("person-a"));
+      failReads = true;
+      assert.isTrue(
+        Option.isNone(yield* binding.needsRelayBind),
+        "a relay bind was due over a binding that could not be read",
+      );
+    }).pipe(
+      Effect.provide(
+        harness(sent, bound, boundByRelay, {
+          secrets: (real) => ({
+            ...real,
+            get: (name) =>
+              Effect.suspend(() =>
+                failReads && name === BINDING_SECRET
+                  ? Effect.fail(
+                      new ServerSecretStore.SecretStoreReadError({
+                        resource: `secret ${name}`,
+                        cause: new Error("busy"),
+                      }),
+                    )
+                  : real.get(name),
+              ),
+          }),
+        }),
+      ),
+    );
   }),
 );

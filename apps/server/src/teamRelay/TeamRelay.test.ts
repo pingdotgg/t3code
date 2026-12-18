@@ -1181,20 +1181,25 @@ describe("TeamRelay", () => {
         needs: boolean;
         reply: () => KevBinding.KevBindOutcome;
         readonly outcomes: Array<KevBinding.KevBindOutcome>;
+        /** What each `bindRelay` was told to bind only if: the generation, or undefined. */
+        readonly onlyIf: Array<number | undefined>;
       }
+      /** The binding's generation as `needsRelayBind` judges it due. */
+      const JUDGED_AT = 41;
       const trust = (
         reply: () => KevBinding.KevBindOutcome = () => ({
           _tag: "bound",
           expiresAt: 7 * 86_400_000,
         }),
-      ): Trust => ({ needs: true, reply, outcomes: [] });
+      ): Trust => ({ needs: true, reply, outcomes: [], onlyIf: [] });
       /** The binding as KevBinding keeps it: attests for TruSphere's origin, then binds. */
       const trustBinding = (state: Trust) =>
         Layer.mock(KevBinding.KevBinding)({
           bind: () => Effect.succeed(KEV_OFF),
-          needsRelayBind: Effect.sync(() => (state.needs ? Option.some(0) : Option.none())),
-          bindRelay: (attest) =>
-            attest(TRUSPHERE).pipe(
+          needsRelayBind: Effect.sync(() => (state.needs ? Option.some(JUDGED_AT) : Option.none())),
+          bindRelay: (attest, onlyIf) =>
+            Effect.sync(() => void state.onlyIf.push(onlyIf)).pipe(
+              Effect.andThen(attest(TRUSPHERE)),
               Effect.map((attestation): KevBinding.KevBindOutcome => {
                 expect(attestation).toEqual(ATTESTATION);
                 return state.reply();
@@ -1282,6 +1287,8 @@ describe("TeamRelay", () => {
           state.needs = true;
           yield* TestClock.adjust("10 minutes");
           expect(attests(seen)).toHaveLength(5);
+          // Automatic binds are conditional on the generation judged; a click binds as it is.
+          expect(state.onlyIf).toEqual([JUDGED_AT, JUDGED_AT, undefined, undefined, JUDGED_AT]);
         }).pipe(Effect.provide(TeamRelay.layerRelayTrustRenewal.pipe(Layer.provideMerge(layer))));
       });
 
