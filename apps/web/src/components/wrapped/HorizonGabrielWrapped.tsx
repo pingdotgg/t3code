@@ -2697,10 +2697,14 @@ function FinaleBeat({
   frame,
   setFrame,
   copy,
+  onBack,
+  onReplay,
 }: BeatProps & {
   readonly setHideMoney: (next: boolean) => void;
   readonly frame: GraphicFrame;
   readonly setFrame: (next: GraphicFrame) => void;
+  readonly onBack: () => void;
+  readonly onReplay: () => void;
 }) {
   const layout = vp.portrait ? "port" : "land";
   const scene = buildGraphicCardScene(model, layout, frame, hideMoney, copy, fontTick);
@@ -2725,6 +2729,8 @@ function FinaleBeat({
       setFinish={setFrame}
       exportPng={() => exportGraphicCardPng(model, frame, hideMoney, copy)}
       copy={copy}
+      onBack={onBack}
+      onReplay={onReplay}
     />
   );
 }
@@ -2747,6 +2753,7 @@ function Chrome({
   hold,
   isFirst,
   isLast,
+  hideTransport = false,
   copy,
   onStep,
   onToggle,
@@ -2760,6 +2767,7 @@ function Chrome({
   readonly hold: boolean;
   readonly isFirst: boolean;
   readonly isLast: boolean;
+  readonly hideTransport?: boolean | undefined;
   readonly copy: WrappedCopy;
   readonly onStep?: ((delta: number) => void) | undefined;
   readonly onToggle?: (() => void) | undefined;
@@ -2772,120 +2780,122 @@ function Chrome({
     <div className="hg-chrome" aria-hidden={live ? undefined : "true"}>
       {index > 0 ? <WrappedHead year={year} live={live} /> : null}
 
-      <div className="hz-transport" data-testid={live ? "hz-transport" : undefined}>
-        <button
-          type="button"
-          className="hz-tbtn"
-          style={isLast ? { minWidth: 118 } : undefined}
-          aria-label={copy.previous}
-          tabIndex={tab}
-          disabled={isFirst}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => onStep?.(-1)}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="m14.5 5-7 7 7 7"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span>
-            <T>Back</T>
-          </span>
-        </button>
-
-        {!isLast ? (
+      {hideTransport ? null : (
+        <div className="hz-transport" data-testid={live ? "hz-transport" : undefined}>
           <button
             type="button"
             className="hz-tbtn"
-            aria-label={paused ? copy.play : copy.pause}
-            aria-pressed={paused}
+            style={isLast ? { minWidth: 118 } : undefined}
+            aria-label={copy.previous}
             tabIndex={tab}
+            disabled={isFirst}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={onToggle}
+            onClick={() => onStep?.(-1)}
           >
-            <span
-              key={`${index}-${run}`}
-              data-testid={live ? "hz-ring" : undefined}
-              className={`hz-pill-prog${live ? " run" : ""}${paused || hold ? " hold" : ""}`}
-              style={{
-                background: slide.accent,
-                ...cssVars({ "--dur": `${slide.dur}ms` }),
-              }}
-              onAnimationEnd={live ? onAutoAdvance : undefined}
-            />
-            {paused ? (
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                aria-hidden="true"
-              >
-                <path d="M8 5.2v13.6a.9.9 0 0 0 1.36.78l11.1-6.8a.9.9 0 0 0 0-1.56L9.36 4.42A.9.9 0 0 0 8 5.2Z" />
-              </svg>
-            ) : (
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                aria-hidden="true"
-              >
-                <rect x="6.5" y="5" width="3.8" height="14" rx="1.1" />
-                <rect x="13.7" y="5" width="3.8" height="14" rx="1.1" />
-              </svg>
-            )}
-            <span>{paused ? copy.play : copy.pause}</span>
-          </button>
-        ) : null}
-
-        {isLast ? (
-          <button
-            type="button"
-            className="hz-tbtn"
-            style={{ minWidth: 118 }}
-            aria-label={copy.replay}
-            tabIndex={tab}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={onToggle}
-          >
-            <span>{copy.replay}</span>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 4.5v4.6h-4.6"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="hz-tbtn"
-            aria-label={copy.next}
-            tabIndex={tab}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => onStep?.(1)}
-          >
-            <span>{copy.next}</span>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path
-                d="m9.5 5 7 7-7 7"
+                d="m14.5 5-7 7 7 7"
                 stroke="currentColor"
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
             </svg>
+            <span>
+              <T>Back</T>
+            </span>
           </button>
-        )}
-      </div>
+
+          {!isLast ? (
+            <button
+              type="button"
+              className="hz-tbtn"
+              aria-label={paused ? copy.play : copy.pause}
+              aria-pressed={paused}
+              tabIndex={tab}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onToggle}
+            >
+              <span
+                key={`${index}-${run}`}
+                data-testid={live ? "hz-ring" : undefined}
+                className={`hz-pill-prog${live ? " run" : ""}${paused || hold ? " hold" : ""}`}
+                style={{
+                  background: slide.accent,
+                  ...cssVars({ "--dur": `${slide.dur}ms` }),
+                }}
+                onAnimationEnd={live ? onAutoAdvance : undefined}
+              />
+              {paused ? (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M8 5.2v13.6a.9.9 0 0 0 1.36.78l11.1-6.8a.9.9 0 0 0 0-1.56L9.36 4.42A.9.9 0 0 0 8 5.2Z" />
+                </svg>
+              ) : (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <rect x="6.5" y="5" width="3.8" height="14" rx="1.1" />
+                  <rect x="13.7" y="5" width="3.8" height="14" rx="1.1" />
+                </svg>
+              )}
+              <span>{paused ? copy.play : copy.pause}</span>
+            </button>
+          ) : null}
+
+          {isLast ? (
+            <button
+              type="button"
+              className="hz-tbtn"
+              style={{ minWidth: 118 }}
+              aria-label={copy.replay}
+              tabIndex={tab}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onToggle}
+            >
+              <span>{copy.replay}</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 4.5v4.6h-4.6"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="hz-tbtn"
+              aria-label={copy.next}
+              tabIndex={tab}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onStep?.(1)}
+            >
+              <span>{copy.next}</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="m9.5 5 7 7-7 7"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -3066,7 +3076,14 @@ export function HorizonGabrielWrapped({
         return <LeverageBeat {...props} />;
       default:
         return (
-          <FinaleBeat {...props} setHideMoney={setHideMoney} frame={frame} setFrame={setFrame} />
+          <FinaleBeat
+            {...props}
+            setHideMoney={setHideMoney}
+            frame={frame}
+            setFrame={setFrame}
+            onBack={() => step(-1)}
+            onReplay={toggle}
+          />
         );
     }
   };
@@ -3129,6 +3146,7 @@ export function HorizonGabrielWrapped({
           hold={hold}
           isFirst={cur.i === firstBeat}
           isLast={cur.i === lastBeat}
+          hideTransport={cur.i === lastBeat && !finaleLayout(vp).bar}
           copy={copy}
           onStep={step}
           onToggle={toggle}
