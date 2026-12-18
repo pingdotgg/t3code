@@ -41,6 +41,7 @@ export function profileStartupModules(session, events, threadId) {
           : NodeURL.pathToFileURL(file).href
         : undefined;
   const inject = (source, statement, preserveDirectives) => {
+    if (source.startsWith("#!") && !source.includes("\n")) source += "\n";
     let offset = source.startsWith("#!") ? source.indexOf("\n") + 1 : 0;
     if (preserveDirectives) {
       for (;;) {
