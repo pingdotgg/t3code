@@ -125,7 +125,8 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
       let item = UITabBarItem(title: nil, image: tabIcon(icon), tag: 0)
       item.accessibilityLabel = label
       item.accessibilityIdentifier = "workspace-tab-\(tab)"
-      if tab == "threads" { item.selectedImage = tabIcon(UIImage(systemName: "text.bubble.fill")) }
+      let selectedSymbols = ["threads": "text.bubble.fill", "settings": "gearshape.fill"]
+      if let selectedSymbol = selectedSymbols[tab] { item.selectedImage = tabIcon(UIImage(systemName: selectedSymbol)) }
       itemsByTab[tab] = item
     }
   }
