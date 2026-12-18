@@ -49,7 +49,6 @@ import {
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
-import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
@@ -201,7 +200,7 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
     limitRecovery: null,
     snoozedUntil: null,
   };
-  return candidate;
+  return { ...candidate, latestRunModel: candidate.modelSelection.model };
 };
 
 describe("limitRecoveryCommand arming", () => {
