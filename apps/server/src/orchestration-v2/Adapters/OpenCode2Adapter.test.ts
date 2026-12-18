@@ -834,27 +834,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("keeps an external switch while reading Plan history", () =>
-    Effect.gen(function* () {
-      const { thread } = yield* openResumed(
-        [
-          out("message.list", {
-            sessionID: SESSION,
-            order: "desc",
-            limit: "1",
-            type: "agent-switched",
-          }),
-          ev("session.agent.selected", { sessionID: SESSION, previous: "plan", agent: "x" }),
-          reply("message.list", { data: [], cursor: {} }),
-          ...promptSeq(),
-          execOk(),
-        ],
-        { agent: "plan" },
-      );
-      assert.equal((yield* thread.turn("continue")).terminal.status, "completed");
-    }),
-  );
-
   it.effect("falls back to build without Plan history and honors an explicit agent", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed(

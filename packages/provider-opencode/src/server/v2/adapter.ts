@@ -4549,6 +4549,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         agent = state.agent === "plan" ? (agent ?? "build") : undefined;
       }
+      // Switch agents before writing rules so the plan agent keeps its own path allows.
       if (agent !== undefined && agent !== state.agent) {
         const previous = state.agent;
         yield* client.session.switchAgent({ sessionID, agent: Agent.ID.make(agent) });
