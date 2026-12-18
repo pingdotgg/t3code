@@ -280,6 +280,28 @@ describe("Spec: Steering & Completion Races", () => {
       );
     },
   );
+
+  it.effect("[#59277] steers a launched thread's completion notice into the running turn", () => {
+    const t1 = Thread.ref("launch-notice-steer");
+    return story(
+      Story.runningTurn(t1, "long task"),
+      // What `t3_thread_launch` with `notifyOnCompletion` dispatches when the launched thread ends.
+      Story.when(
+        Thread.queue(t1, "launched thread ended", {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: {
+            source: { kind: "system" },
+            outcome: "completed",
+            summary: "Launched thread completed",
+          },
+        }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "launched thread ended" }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(t1, ["running"]),
+    );
+  });
 });
 
 describe("Spec: Thread Stop & Held Queues", () => {
