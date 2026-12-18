@@ -21319,10 +21319,7 @@
     },
     " 中开启。"
   ],
-  "e038a19f28a562c4": "WHAT YOU BUILT",
-  "fc10b51ee1dc77bf": [
-    "Your #1 project:",
-    " ",
+  "c9102dd3a53ad7fd": [
     {
       "t": "b",
       "i": 1,
@@ -21343,9 +21340,9 @@
       }
     },
     " ",
-    "projects."
+    "projects this year."
   ],
-  "e463ff33096325f3": [
+  "33a395bd8bc3519d": [
     {
       "t": "b",
       "i": 1,
@@ -21366,9 +21363,9 @@
       }
     },
     " ",
-    "agent runs this year."
+    "runs this year."
   ],
-  "5c2a498a34de207b": "NOTABLE PRS SHIPPED",
+  "5ea573fd09e96d35": "TOP PR",
   "085dc5748ce3f10d": "DEEPEST THREAD",
   "7196a691b6f6f9c1": ["主环境请求在 ", ["operation"], " 期间失败（HTTP ", ["status"], "）。"],
   "080ef65b235039f8": "配对 token 无效。请检查后重试。",
@@ -22402,7 +22399,6 @@
   ],
   "78fd6b4fbfd33603": "Subagents",
   "846a377e11b571f4": "Max fan-out",
-  "01c1bdbdb4425461": "Peak hour",
   "2051a6800d5e234a": "Agent-to-agent",
   "36c1578221d11860": "From phone",
   "b1a10c2f5d147cbc": [

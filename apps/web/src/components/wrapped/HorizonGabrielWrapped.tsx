@@ -154,7 +154,7 @@ const SLIDES: readonly Slide[] = [
   },
 ];
 const LAST = SLIDES.length - 1;
-const FULL_ORDER: readonly number[] = [0, 1, 7, 3, 6, 5, 8];
+const FULL_ORDER: readonly number[] = [0, 1, 7, 3, 4, 6, 2, 5, 8];
 /* A recap built only from hosts older than Wrapped has usage but no threads or runs, so it keeps
    the two slides usage alone can fill: API value and models. */
 const USAGE_ONLY_ORDER: readonly number[] = [2, 6];
@@ -464,7 +464,7 @@ function CoverBeat({ model, vp }: BeatProps) {
 const COBALT = "#153CC6";
 
 function OriginBeat({ model, vp, copy }: BeatProps) {
-  const { w, h, m, portrait, hy, top, headline, statement } = vp;
+  const { w, m, portrait, hy, top, headline, statement } = vp;
   const iw = w - m * 2;
   const namedProjects = model.topProjects.filter(
     (p) => p.title.trim().length > 0 && p.title.trim().toLowerCase() !== "no project",
@@ -474,162 +474,191 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
     portrait ? 3 : 4,
   );
   const topProject = projects[0] ?? null;
-  const notablePrs = model.notablePullRequests.slice(0, portrait ? 2 : 3);
-  const hasPersonalWork = topProject !== null || notablePrs.length > 0;
-  const rule = portrait ? 4 : 5;
+  const biggestPr = model.notablePullRequests[0] ?? null;
+  const totalRuns = projects.reduce((sum, p) => sum + p.runs, 0) || 1;
+  const topPct = topProject ? Math.round((topProject.runs / totalRuns) * 100) : 0;
 
   const heroTitle = topProject
-    ? truncateLabel(topProject.title, portrait ? 18 : 24)
+    ? truncateLabel(topProject.title, portrait ? 16 : 22)
     : `${copy.eraLine1(model.era)} ${copy.eraLine2(model.era, model.year)}`;
-  const titleSize = fit(heroTitle, headline, 700, false, -0.056, iw);
+  const pctStr = topProject ? `${topPct}%` : "";
+  const titleBase = portrait ? headline : clamp(56, Math.min(w * 0.088, vp.h * 0.19), 210);
+  const titleRoom =
+    portrait || !pctStr
+      ? iw
+      : iw - measure(pctStr, titleBase, 700, false, -0.055) - clamp(20, w * 0.028, 48);
+  const titleSize = fit(`${heroTitle}.`, titleBase, 700, false, -0.056, titleRoom);
 
-  const maxProjRuns = Math.max(1, ...projects.map((p) => p.runs));
-  const statementStyle: CSSProperties = {
-    fontSize: portrait ? "clamp(18px, 5cqw, 26px)" : "clamp(22px, min(2.6cqw, 4.2cqh), 40px)",
-    textWrap: "balance",
-  };
+  const runnerUps = projects.slice(1);
+  const runnerPctSize = portrait
+    ? "clamp(28px, 8.2cqw, 42px)"
+    : "clamp(32px, min(4.2cqw, 8.2cqh), 72px)";
+  const runnerNameSize = portrait
+    ? "clamp(14px, 3.8cqw, 18px)"
+    : "clamp(16px, min(1.8cqw, 3.2cqh), 28px)";
 
-  const copyBottom = top + titleSize + statement * (portrait ? 2.4 : 1.6) + 46;
-  const chartH = Math.round(
-    clamp(70, Math.min(portrait ? h * 0.22 : h * 0.26, hy - copyBottom - 26), 240),
+  const stripH = portrait ? 14 : 18;
+  const segGap = 4;
+  const segColors = [COBALT, "#0E1015", "rgba(14,16,21,0.52)", "rgba(14,16,21,0.28)"];
+  const segs: Array<{
+    readonly key: string;
+    readonly x: number;
+    readonly width: number;
+    readonly color: string;
+  }> = [];
+  if (projects.length > 0) {
+    const usableW = Math.max(40, w - segGap * Math.max(0, projects.length - 1));
+    let cx = 0;
+    projects.forEach((proj, idx) => {
+      const share = proj.runs / totalRuns;
+      const segW =
+        idx === projects.length - 1
+          ? Math.max(8, w - cx)
+          : Math.max(12, Math.round(share * usableW));
+      segs.push({
+        key: proj.projectId,
+        x: cx,
+        width: segW,
+        color: segColors[idx] ?? "rgba(14,16,21,0.24)",
+      });
+      cx += segW + segGap;
+    });
+  }
+
+  const copyBottom = top + titleSize + statement * (portrait ? 2.2 : 1.4) + 28;
+  const runnersTop = Math.round(
+    clamp(
+      copyBottom + (portrait ? 18 : 26),
+      hy - (portrait ? 148 : 172),
+      hy - (portrait ? 96 : 112),
+    ),
   );
-  const barGap = portrait ? 10 : 14;
-  const barColW =
-    projects.length > 0
-      ? Math.max(40, (iw - barGap * Math.max(0, projects.length - 1)) / projects.length)
-      : iw;
 
   return (
     <>
-      <div className="hz-copy">
-        <div
-          className="hz-mono hz-fade"
-          style={{
-            marginBottom: portrait ? 8 : 12,
-            color: COBALT,
-            fontWeight: 600,
-            ...d(100),
-          }}
-        >
-          <T>WHAT YOU BUILT</T>
-        </div>
-        <div
-          className="hz-headline"
-          style={titleSize < headline ? { fontSize: titleSize } : undefined}
-        >
-          <Mask ms={140}>
-            {heroTitle}
-            <span style={{ color: COBALT }}>.</span>
-          </Mask>
-        </div>
-        <p className="hz-statement hz-gap hz-fade" style={{ ...statementStyle, ...d(280) }}>
-          {hasPersonalWork && topProject ? (
-            projects.length > 1 ? (
-              <T>
-                Your #1 project:{" "}
-                <b>
-                  <Var>{topProject.runs.toLocaleString("en-US")}</Var>
-                </b>{" "}
-                runs across{" "}
-                <b>
-                  <Var>{namedProjects.length || model.topProjects.length}</Var>
-                </b>{" "}
-                projects.
-              </T>
+      <div
+        className="hz-copy"
+        style={
+          portrait
+            ? undefined
+            : {
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "baseline",
+                gap: "clamp(20px, 2.8cqw, 48px)",
+              }
+        }
+      >
+        <div style={portrait ? undefined : { flex: "1 1 auto", minWidth: 0 }}>
+          <div className="hz-headline" style={{ fontSize: titleSize }}>
+            <Mask ms={140}>
+              {heroTitle}
+              <span style={{ color: COBALT }}>.</span>
+            </Mask>
+          </div>
+          <p className="hz-statement hz-gap hz-fade" style={{ textWrap: "balance", ...d(280) }}>
+            {topProject ? (
+              namedProjects.length > 1 ? (
+                <T>
+                  <b>
+                    <Var>{topProject.runs.toLocaleString("en-US")}</Var>
+                  </b>{" "}
+                  runs across{" "}
+                  <b>
+                    <Var>{namedProjects.length}</Var>
+                  </b>{" "}
+                  projects this year.
+                </T>
+              ) : (
+                <T>
+                  <b>
+                    <Var>{topProject.threads.toLocaleString("en-US")}</Var>
+                  </b>{" "}
+                  threads ·{" "}
+                  <b>
+                    <Var>{topProject.runs.toLocaleString("en-US")}</Var>
+                  </b>{" "}
+                  runs this year.
+                </T>
+              )
             ) : (
-              <T>
-                <b>
-                  <Var>{topProject.threads.toLocaleString("en-US")}</Var>
+              <>
+                <b className="hg-num">
+                  <Count to={model.threads} ms={320} />
                 </b>{" "}
-                threads ·{" "}
-                <b>
-                  <Var>{topProject.runs.toLocaleString("en-US")}</Var>
+                {copy.threadsUnit(model.threads)} ·{" "}
+                <b className="hg-num">
+                  <Count to={model.prompts} ms={320} />
                 </b>{" "}
-                agent runs this year.
-              </T>
-            )
-          ) : (
-            <>
-              <b className="hg-num">
-                <Count to={model.threads} ms={320} />
-              </b>{" "}
-              {copy.threadsUnit(model.threads)} ·{" "}
-              <b className="hg-num">
-                <Count to={model.prompts} ms={320} />
-              </b>{" "}
-              {copy.promptsUnit(model.prompts)}.
-            </>
-          )}
-        </p>
+                {copy.promptsUnit(model.prompts)}.
+              </>
+            )}
+          </p>
+        </div>
+        {!portrait && topProject ? (
+          <div
+            className="hg-num"
+            style={{
+              fontSize: titleBase,
+              fontWeight: 700,
+              letterSpacing: "-0.055em",
+              lineHeight: 0.94,
+              color: COBALT,
+              whiteSpace: "nowrap",
+            }}
+          >
+            <Mask ms={220}>
+              <Count to={topPct} ms={260} dur={900} />%
+            </Mask>
+          </div>
+        ) : null}
       </div>
 
-      {projects.length > 0 ? (
+      {runnerUps.length > 0 ? (
         <div
-          className="hz-abs hz-fade"
+          className="hz-abs"
           style={{
             left: m,
-            width: iw,
-            top: hy - chartH,
-            height: chartH,
-            display: "flex",
-            alignItems: "flex-end",
-            gap: barGap,
-            ...d(360),
+            right: m,
+            top: runnersTop,
+            display: "grid",
+            gridTemplateColumns: portrait
+              ? `repeat(${Math.min(2, runnerUps.length)}, minmax(0, 1fr))`
+              : `repeat(${runnerUps.length}, minmax(0, 1fr))`,
+            gap: portrait ? "16px 14px" : "clamp(18px, 2.4cqw, 40px)",
           }}
         >
-          {projects.map((proj, idx) => {
-            const frac = Math.max(0.18, proj.runs / maxProjRuns);
-            const bh = Math.max(26, Math.round(frac * (chartH - 32)));
-            const isTop = idx === 0;
+          {runnerUps.map((proj, idx) => {
+            const pct = Math.max(1, Math.round((proj.runs / totalRuns) * 100));
             return (
-              <div
-                key={proj.projectId}
-                style={{
-                  width: barColW,
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "flex-end",
-                  gap: 6,
-                }}
-              >
+              <div key={proj.projectId} className="hz-fade" style={d(360 + idx * 75)}>
                 <div
-                  className="hz-mono"
+                  className="hg-num"
                   style={{
-                    fontSize: portrait ? "10px" : "clamp(11px, 0.95cqw, 14px)",
-                    color: isTop ? COBALT : "rgba(14,16,21,0.62)",
-                    fontWeight: isTop ? 700 : 500,
+                    fontSize: runnerPctSize,
+                    fontWeight: 700,
+                    letterSpacing: "-0.05em",
+                    lineHeight: 1,
+                    color: "#0E1015",
+                    ...inkInset(String(pct)),
+                  }}
+                >
+                  <Count to={pct} ms={420 + idx * 75} dur={700} />%
+                </div>
+                <div
+                  style={{
+                    fontSize: runnerNameSize,
+                    fontWeight: 600,
+                    letterSpacing: "-0.026em",
+                    lineHeight: 1.2,
+                    color: "rgba(14,16,21,0.62)",
+                    marginTop: portrait ? 5 : 8,
                     whiteSpace: "nowrap",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                   }}
                 >
-                  {proj.runs.toLocaleString("en-US")} runs
-                </div>
-                <div
-                  className="hz-growy"
-                  style={{
-                    height: bh,
-                    background: isTop ? COBALT : "#0E1015",
-                    opacity: isTop ? 1 : Math.max(0.35, 0.85 - idx * 0.18),
-                    display: "flex",
-                    alignItems: "flex-end",
-                    padding: portrait ? "6px 8px" : "10px 14px",
-                    ...d(420 + idx * 80),
-                  }}
-                >
-                  <span
-                    style={{
-                      color: "#FFFFFF",
-                      fontSize: portrait ? "12px" : "clamp(14px, 1.3cqw, 20px)",
-                      fontWeight: 700,
-                      letterSpacing: "-0.02em",
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {proj.title}
-                  </span>
+                  {proj.title}
                 </div>
               </div>
             );
@@ -637,114 +666,98 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
         </div>
       ) : null}
 
-      <div className="hg-rule hz-growx" style={{ top: hy, height: rule, ...d(240) }} />
-
-      <div
-        className="hz-abs hz-fade"
-        style={{
-          left: m,
-          right: m,
-          top: hy + rule + (portrait ? 12 : 14),
-          display: "flex",
-          flexDirection: "column",
-          gap: portrait ? 6 : 6,
-          ...d(640),
-        }}
-      >
-        {notablePrs.length > 0 ? (
-          <>
-            <div
-              className="hz-mono"
-              style={{
-                fontSize: portrait ? "10px" : "clamp(11px, 0.95cqw, 13px)",
-                color: "rgba(14,16,21,0.56)",
-              }}
-            >
-              <T>NOTABLE PRS SHIPPED</T>
-            </div>
-            {notablePrs.map((pr, idx) => {
-              const tag = pr.number !== null ? `#${pr.number}` : `PR ${idx + 1}`;
-              const diff =
-                pr.linesAdded > 0 || pr.linesDeleted > 0
-                  ? `+${formatCompactLines(pr.linesAdded)} / −${formatCompactLines(pr.linesDeleted)}`
-                  : null;
-              return (
-                <div
-                  key={`${pr.repository ?? ""}-${pr.number ?? idx}-${pr.title}`}
-                  style={{
-                    display: "flex",
-                    alignItems: "baseline",
-                    justifyContent: "space-between",
-                    gap: 14,
-                    borderBottom: "1px solid rgba(14,16,21,0.12)",
-                    paddingBottom: portrait ? 6 : 8,
-                  }}
-                >
-                  <span
-                    style={{
-                      fontSize: portrait ? "13px" : "clamp(15px, 1.35cqw, 20px)",
-                      fontWeight: 600,
-                      letterSpacing: "-0.02em",
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      minWidth: 0,
-                    }}
-                  >
-                    <span style={{ color: COBALT, marginRight: 8 }}>{tag}</span>
-                    {truncateLabel(pr.title, portrait ? 34 : 68)}
-                  </span>
-                  {diff ? (
-                    <span
-                      className="hz-mono"
-                      style={{
-                        flexShrink: 0,
-                        fontSize: portrait ? "10px" : "clamp(11px, 0.95cqw, 13px)",
-                        color: "rgba(14,16,21,0.62)",
-                      }}
-                    >
-                      {diff}
-                    </span>
-                  ) : null}
-                </div>
-              );
-            })}
-          </>
-        ) : model.deepestThread ? (
+      {segs.length > 0 ? (
+        segs.map((seg, idx) => (
           <div
+            key={seg.key}
+            className="hz-abs hz-growx"
             style={{
-              display: "flex",
-              alignItems: "baseline",
-              justifyContent: "space-between",
-              gap: 14,
+              left: seg.x,
+              top: hy - stripH / 2,
+              width: seg.width,
+              height: stripH,
+              background: seg.color,
+              ...d(480 + idx * 90),
+            }}
+          />
+        ))
+      ) : (
+        <div
+          className="hg-rule hz-growx"
+          style={{ top: hy, height: portrait ? 4 : 5, ...d(240) }}
+        />
+      )}
+
+      {biggestPr ? (
+        <div
+          className="hz-abs hz-mono hz-fade"
+          style={{
+            left: m,
+            right: m,
+            top: hy + stripH / 2 + (portrait ? 18 : 24),
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "baseline",
+            gap: 16,
+            fontSize: portrait ? "10.5px" : "clamp(12px, 1.05cqw, 15px)",
+            color: "rgba(14,16,21,0.68)",
+            ...d(860),
+          }}
+        >
+          <span
+            style={{
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              minWidth: 0,
             }}
           >
-            <span
-              className="hz-mono"
-              style={{
-                fontSize: portrait ? "10.5px" : "clamp(12px, 1cqw, 14px)",
-                color: "rgba(14,16,21,0.62)",
-              }}
-            >
-              <T>DEEPEST THREAD</T>:{" "}
-              <b style={{ color: "#0E1015" }}>
-                “{truncateLabel(model.deepestThread.title, portrait ? 32 : 60)}”
-              </b>
+            <b style={{ color: COBALT }}>
+              {biggestPr.number !== null ? `#${biggestPr.number}` : <T>TOP PR</T>}
+            </b>{" "}
+            · {truncateLabel(biggestPr.title, portrait ? 30 : 62)}
+          </span>
+          {biggestPr.linesAdded > 0 || biggestPr.linesDeleted > 0 ? (
+            <span style={{ flexShrink: 0, color: "#0E1015", fontWeight: 600 }}>
+              +{formatCompactLines(biggestPr.linesAdded)} / −
+              {formatCompactLines(biggestPr.linesDeleted)}
             </span>
-            <span
-              className="hz-mono"
-              style={{
-                flexShrink: 0,
-                color: COBALT,
-                fontWeight: 700,
-                fontSize: portrait ? "10.5px" : "clamp(12px, 1cqw, 14px)",
-              }}
-            >
-              {model.deepestThread.runs.toLocaleString("en-US")} runs
-            </span>
-          </div>
-        ) : null}
-      </div>
+          ) : null}
+        </div>
+      ) : model.deepestThread ? (
+        <div
+          className="hz-abs hz-mono hz-fade"
+          style={{
+            left: m,
+            right: m,
+            top: hy + stripH / 2 + (portrait ? 18 : 24),
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "baseline",
+            gap: 16,
+            fontSize: portrait ? "10.5px" : "clamp(12px, 1.05cqw, 15px)",
+            color: "rgba(14,16,21,0.68)",
+            ...d(860),
+          }}
+        >
+          <span
+            style={{
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              minWidth: 0,
+            }}
+          >
+            <b style={{ color: COBALT }}>
+              <T>DEEPEST THREAD</T>
+            </b>{" "}
+            · {truncateLabel(model.deepestThread.title, portrait ? 28 : 56)}
+          </span>
+          <span style={{ flexShrink: 0, color: "#0E1015", fontWeight: 600 }}>
+            {model.deepestThread.runs.toLocaleString("en-US")} runs
+          </span>
+        </div>
+      ) : null}
     </>
   );
 }
@@ -1218,7 +1231,7 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
               </div>
             </div>
           ) : null}
-          {model.busiestHourAgentSeconds >= 3600 ? (
+          {model.mobilePrompts > 0 ? (
             <div>
               <div
                 className="hg-num"
@@ -1230,10 +1243,10 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
                   color: SKY,
                 }}
               >
-                {formatHourMinutes(model.busiestHourAgentSeconds)}
+                {model.mobilePrompts.toLocaleString("en-US")}
               </div>
               <div className="hz-mono" style={{ marginTop: 8, fontSize: crewLabelSize }}>
-                <T>Peak hour</T>
+                <T>From phone</T>
               </div>
             </div>
           ) : agentPromptShare > 0 ? (
@@ -1251,24 +1264,6 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
               </div>
               <div className="hz-mono" style={{ marginTop: 8, fontSize: crewLabelSize }}>
                 <T>Agent-to-agent</T>
-              </div>
-            </div>
-          ) : null}
-          {model.mobilePrompts > 0 ? (
-            <div>
-              <div
-                className="hg-num"
-                style={{
-                  fontSize: crewStatNum,
-                  fontWeight: 700,
-                  letterSpacing: "-0.055em",
-                  lineHeight: 0.94,
-                }}
-              >
-                {model.mobilePrompts.toLocaleString("en-US")}
-              </div>
-              <div className="hz-mono" style={{ marginTop: 8, fontSize: crewLabelSize }}>
-                <T>From phone</T>
               </div>
             </div>
           ) : null}
@@ -2431,10 +2426,20 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
 
   const monthly = model.monthlyOutput;
   const useMonthlyPrs = monthly.some((b) => b.mergedPullRequests > 0);
-  const monthlyVals = monthly.map((b) => (useMonthlyPrs ? b.mergedPullRequests : b.runs));
-  const peakMonthIdx = model.mostProductiveMonthIndex ?? 0;
-  const maxMonthVal = Math.max(1, ...monthlyVals);
-  const peakMonthVal = monthlyVals[peakMonthIdx] ?? 0;
+  const allVals = monthly.map((b) => (useMonthlyPrs ? b.mergedPullRequests : b.runs));
+  const firstNonZero = allVals.findIndex((v) => v > 0);
+  let lastNonZero = allVals.length - 1;
+  while (lastNonZero > 0 && (allVals[lastNonZero] ?? 0) === 0) lastNonZero -= 1;
+  const windowStart =
+    firstNonZero >= 0 ? Math.max(0, Math.min(firstNonZero, Math.max(0, lastNonZero - 3))) : 0;
+  const windowEnd = firstNonZero >= 0 ? Math.max(lastNonZero, Math.min(11, windowStart + 3)) : 11;
+  const visibleMonths = Array.from(
+    { length: windowEnd - windowStart + 1 },
+    (_, offset) => windowStart + offset,
+  );
+  const peakMonthIdx = model.mostProductiveMonthIndex ?? windowEnd;
+  const maxMonthVal = Math.max(1, ...visibleMonths.map((i) => allVals[i] ?? 0));
+  const peakMonthVal = allVals[peakMonthIdx] ?? 0;
   const peakMonthPill =
     peakMonthVal > 0
       ? copy.peakMonthPill(
@@ -2445,18 +2450,18 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
         )
       : payoffPill;
 
-  const monthChartW = Math.round(portrait ? iw : clamp(240, iw * 0.34, 460));
+  const monthChartW = Math.round(portrait ? iw : clamp(340, iw * 0.44, 620));
   const monthChartH = Math.round(
-    portrait ? clamp(120, hy - copyBottom - 70, 210) : clamp(160, hy - top - 90, 320),
+    portrait ? clamp(150, hy - copyBottom - 62, 240) : clamp(220, hy - top - 78, 380),
   );
   const monthChartX = w - m - monthChartW;
   const monthChartTop = hy - monthChartH;
-  const monthPitch = monthChartW / 12;
-  const monthBarW = Math.max(6, Math.round(monthPitch * 0.62));
+  const monthPitch = monthChartW / Math.max(1, visibleMonths.length);
+  const monthBarW = Math.max(12, Math.round(monthPitch * 0.68));
 
   return (
     <>
-      <div className="hz-copy" style={portrait ? undefined : { maxWidth: Math.round(iw * 0.6) }}>
+      <div className="hz-copy" style={portrait ? undefined : { maxWidth: Math.round(iw * 0.52) }}>
         <div
           className="hz-hero"
           style={{
@@ -2601,19 +2606,20 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
           viewBox={`0 0 ${monthChartW} ${monthChartH}`}
           aria-hidden="true"
         >
-          {monthlyVals.map((val, idx) => {
-            const bh = val > 0 ? Math.max(8, Math.round((val / maxMonthVal) * monthChartH)) : 3;
-            const isPeak = idx === peakMonthIdx && val > 0;
+          {visibleMonths.map((monthIdx, slot) => {
+            const val = allVals[monthIdx] ?? 0;
+            const bh = val > 0 ? Math.max(12, Math.round((val / maxMonthVal) * monthChartH)) : 4;
+            const isPeak = monthIdx === peakMonthIdx && val > 0;
             return (
               <rect
-                key={MONTH_SHORT[idx]}
-                x={Math.round(idx * monthPitch + (monthPitch - monthBarW) / 2)}
+                key={MONTH_SHORT[monthIdx]}
+                x={Math.round(slot * monthPitch + (monthPitch - monthBarW) / 2)}
                 y={monthChartH - bh}
                 width={monthBarW}
                 height={bh}
-                rx={2}
+                rx={4}
                 fill={isPeak ? VERMILION_INK : VERMILION_OBSIDIAN}
-                opacity={val > 0 ? (isPeak ? 1 : 0.72) : 0.22}
+                opacity={val > 0 ? (isPeak ? 1 : 0.78) : 0.24}
               />
             );
           })}
@@ -2625,7 +2631,7 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
           className="hz-abs hz-fade"
           style={{
             right: m,
-            top: monthChartTop - (portrait ? 40 : 52),
+            top: monthChartTop - (portrait ? 44 : 54),
             ...d(1200),
           }}
         >
@@ -2633,14 +2639,14 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
             className="hg-pill"
             style={
               portrait
-                ? { height: 30, padding: "0 12px" }
-                : { height: 38, padding: "0 16px", borderRadius: 12 }
+                ? { height: 32, padding: "0 12px" }
+                : { height: 40, padding: "0 18px", borderRadius: 12 }
             }
           >
             <span
               className="hz-mono"
               style={{
-                fontSize: portrait ? "clamp(10.5px, 2.7cqw, 13px)" : "clamp(13px, 1.1cqw, 16px)",
+                fontSize: portrait ? "clamp(10.5px, 2.7cqw, 13px)" : "clamp(13px, 1.15cqw, 17px)",
               }}
             >
               {peakMonthPill}
@@ -2656,25 +2662,29 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
         style={{
           left: monthChartX,
           width: monthChartW,
-          top: hy + rule + 10,
+          top: hy + rule + 12,
           display: "grid",
-          gridTemplateColumns: "repeat(12, 1fr)",
+          gridTemplateColumns: `repeat(${visibleMonths.length}, 1fr)`,
           textAlign: "center",
-          fontSize: portrait ? "9.5px" : "clamp(10px, 0.9cqw, 13px)",
+          fontSize: portrait ? "10.5px" : "clamp(12px, 1.05cqw, 15px)",
           ...d(900),
         }}
       >
-        {MONTH_SHORT.map((label, idx) => (
-          <span
-            key={label}
-            style={{
-              opacity: idx === peakMonthIdx ? 1 : 0.62,
-              fontWeight: idx === peakMonthIdx ? 700 : 500,
-            }}
-          >
-            {label[0]}
-          </span>
-        ))}
+        {visibleMonths.map((monthIdx) => {
+          const label = MONTH_SHORT[monthIdx] ?? "";
+          const showFull = visibleMonths.length <= 7;
+          return (
+            <span
+              key={label}
+              style={{
+                opacity: monthIdx === peakMonthIdx ? 1 : 0.7,
+                fontWeight: monthIdx === peakMonthIdx ? 700 : 500,
+              }}
+            >
+              {showFull ? label : label[0]}
+            </span>
+          );
+        })}
       </div>
 
       {payoffPill ? (
