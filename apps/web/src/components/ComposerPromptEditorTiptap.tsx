@@ -773,6 +773,7 @@ function deleteCitationAudioReferencesFromTransaction(
 }
 
 function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
+  const gt = useGT();
   const commentContext = use(ComposerCitationCommentContext);
   const contextRecords = use(ComposerContextRecordsContext);
   const citation = node.attrs.citation as AssistantCitation;
@@ -848,7 +849,7 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
                     return updated;
                   });
                   citationVoiceDraft.removeStoredAudio?.(staged.id);
-                  throw new Error("Could not finish voice recording.");
+                  throw new Error(gt`Could not finish voice recording.`);
                 }
                 return reference.contextId;
               }
@@ -894,7 +895,7 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
                   }
                   const staged = await citationVoiceDraft.stageStoredAudio!(wav);
                   if (!staged) {
-                    throw new Error("Could not finish voice recording.");
+                    throw new Error(gt`Could not finish voice recording.`);
                   }
                   const latestPrompt = citationVoiceDraft.readPrompt();
                   const nextPrompt =

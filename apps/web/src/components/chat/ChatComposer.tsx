@@ -1765,15 +1765,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const addComposerFilesToDraft = (
     files: ComposerFileAttachment[],
     options?: { readonly allowDuplicates?: boolean; readonly appendReference?: boolean },
-  ) => {
-    const result = addComposerDraftFiles(attachmentDraftTarget, files, {
+  ) =>
+    addComposerDraftFiles(attachmentDraftTarget, files, {
       ...options,
       appendReference: options?.appendReference ?? questionAttachmentTarget === null,
     });
-    composerFilesRef.current =
-      useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget)?.files ?? [];
-    return result;
-  };
 
   const removeComposerImageFromDraft = (imageId: string) => {
     if (questionAttachmentTarget && activePendingIsResponding) return;
@@ -1791,8 +1787,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       releaseAttachmentUpload(fileId);
     }
     removeComposerDraftFile(attachmentDraftTarget, fileId);
-    composerFilesRef.current =
-      useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget)?.files ?? [];
   };
 
   const addComposerDraftReviewComment = useComposerDraftStore((store) => store.addReviewComment);
@@ -2289,17 +2283,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         appendReference: false,
       });
     }
-    if (attachmentChanges.filesToRemove.length > 0 || attachmentChanges.filesToRestore.length > 0) {
-      for (const fileId of attachmentChanges.filesToRemove) {
-        removeComposerDraftFile(attachmentDraftTarget, fileId);
-      }
-      if (attachmentChanges.filesToRestore.length > 0) {
-        addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore, {
-          appendReference: false,
-        });
-      }
-      composerFilesRef.current =
-        useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget)?.files ?? [];
+    for (const fileId of attachmentChanges.filesToRemove) {
+      removeComposerDraftFile(attachmentDraftTarget, fileId);
+    }
+    if (attachmentChanges.filesToRestore.length > 0) {
+      addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore, {
+        appendReference: false,
+      });
     }
     for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
       onRemoveEditingQueuedAttachment(attachmentId);
