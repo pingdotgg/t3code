@@ -301,9 +301,11 @@ describe("PullRequestWatchService", () => {
         });
         expect(result).toMatchObject({ wasWatching: false, checksState: "pending" });
         const [command] = yield* Ref.get(harness.commands);
-        expect(command?.type === "thread.pull-request.watch" ? command.checksPending : null).toBe(
-          true,
-        );
+        expect(command).toMatchObject({
+          type: "thread.pull-request.watch",
+          checksPending: true,
+          pendingGateChecksAtStart: ["check-0"],
+        });
       }),
     ),
   );

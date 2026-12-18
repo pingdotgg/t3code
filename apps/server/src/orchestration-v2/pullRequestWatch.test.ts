@@ -525,11 +525,25 @@ describe("evaluatePullRequestWatch", () => {
       passedChecks: ["test"],
       checksPending: true,
     });
+    const expected = row.wakes
+      ? [{ kind: "checks-passed" as const, count: 1, required: true }]
+      : [];
     const first = evaluatePullRequestWatch(rewatch, at("pending"), noRemarks);
     assert.deepEqual(first.changes, []);
     assert.deepEqual(
       evaluatePullRequestWatch(first.next, at("success"), noRemarks).changes,
-      row.wakes ? [{ kind: "checks-passed", count: 1, required: true }] : [],
+      expected,
+    );
+
+    const fastRerun = evaluatePullRequestWatch(
+      { ...rewatch, ...(row.wakes && { pendingGateChecksAtStart: ["test"] }) },
+      at("success"),
+      noRemarks,
+    );
+    assert.deepEqual(fastRerun.changes, expected);
+    assert.deepEqual(
+      evaluatePullRequestWatch(fastRerun.next, at("success"), noRemarks).changes,
+      [],
     );
   });
 

@@ -1053,7 +1053,7 @@ function withUntil(
 }
 
 const withoutChecksAnswer = (
-  { checksPending: _answer, ...watch }: ThreadPullRequestWatch,
+  { checksPending: _answer, pendingGateChecksAtStart: _pending, ...watch }: ThreadPullRequestWatch,
   pushedAt?: string,
 ): ThreadPullRequestWatch => (pushedAt === undefined ? watch : { ...watch, pushedAt });
 
@@ -6279,6 +6279,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         ? command.checksPending
                         : existing.snapshot?.checksState === "pending" ||
                           existing.endedWatch?.checksPending === true) && { checksPending: true }),
+                      ...(command.type === "thread.pull-request.watch" &&
+                        command.pendingGateChecksAtStart !== undefined && {
+                          pendingGateChecksAtStart: command.pendingGateChecksAtStart,
+                        }),
                       ...(existing.endedWatch?.checksAwaitedSince !== undefined && {
                         checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
                       }),
