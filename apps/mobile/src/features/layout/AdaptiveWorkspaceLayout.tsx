@@ -1216,3 +1216,14 @@ function AdaptiveWorkspaceLayoutContent(
     </HomeListOptionsProvider>
   );
 }
+
+/** Width used for native title geometry on an inspector header, docked or maximized. */
+export function useInspectorTitleWidth(docked: boolean): number {
+  const { width: windowWidth } = useWindowDimensions();
+  const { nativeInspectorWidth } = useAdaptiveWorkspaceLayout();
+  const { panes } = useWorkspacePaneState();
+  if (!docked) return windowWidth;
+  return (
+    panes.auxiliaryPaneWidth ?? (nativeInspectorWidth > 0 ? nativeInspectorWidth : windowWidth)
+  );
+}

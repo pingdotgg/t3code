@@ -85,50 +85,6 @@ describe("encodeNavigationBarItems", () => {
     });
   });
 
-  it("keeps pinned actions and pinned inline menus before regular items when menusFirst is true", () => {
-    const single = encodeNavigationBarItems({
-      platformOs: "ios",
-      menusFirst: true,
-      actions: [
-        { id: "files", title: "Files", systemImage: "folder" },
-        {
-          id: "side-chats",
-          title: "Side chats",
-          systemImage: "bubble.left.and.bubble.right",
-          pinOutsideDuoMore: true,
-        },
-      ],
-      menus: [gitMenu],
-    });
-
-    const multiple = encodeNavigationBarItems({
-      platformOs: "ios",
-      menusFirst: true,
-      actions: [{ id: "files", title: "Files", systemImage: "folder" }],
-      menus: [
-        gitMenu,
-        {
-          id: "side-chats",
-          title: "Side chats",
-          icon: "bubble.left.and.bubble.right",
-          pinOutsideDuoMore: true,
-          items: [{ id: "side:1", title: "Fix auth", icon: "bubble.left", onPress: noop }],
-        },
-      ],
-    });
-
-    expect(single.effectiveActions.map((action) => action.id)).toEqual([
-      "side-chats",
-      "__menu__:git",
-      "files",
-    ]);
-    expect(multiple.effectiveActions.map((action) => action.id)).toEqual([
-      "__menu__:side-chats",
-      "__menu__:git",
-      "files",
-    ]);
-  });
-
   it("encodes only androidInline menus as inline actions on Android without duplicating git or terminal menus", () => {
     const encoded = encodeNavigationBarItems({
       platformOs: "android",

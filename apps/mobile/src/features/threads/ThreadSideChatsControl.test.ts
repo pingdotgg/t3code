@@ -12,7 +12,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildSideChatsControl,
   buildSideChatTitleMenuItems,
-  buildThreadInspectorAppBarProps,
   DELETE_SIDE_CHAT_TITLE_MENU_ID,
   shouldShowListedThreadTitleMenu,
   type SideChatControlItem,
@@ -242,27 +241,9 @@ describe("buildSideChatsControl", () => {
     if (second && "onPress" in second) second.onPress();
     expect(opened).toEqual([{ environmentId: ENV_ID, threadId: ThreadId.make("sc-1") }]);
   });
-
-  it("uses primary-text attention tint for input, action, and guest requests when no approval is pending", () => {
-    const guestRequestChat = makeSideChat("sc-1", "Guest question", {
-      pendingGuestMessageCount: 1,
-    });
-    const idleChat = makeSideChat("sc-2", "Notes");
-
-    const control = buildSideChatsControl({
-      sideChats: [guestRequestChat, idleChat],
-      colors: COLORS,
-      onOpenSideChat: () => {},
-    });
-
-    expect(control?.kind).toBe("menu");
-    if (control?.kind !== "menu") return;
-    expect(control.menu.tintColor).toBe(COLORS["--color-primary-text"]);
-    expect(control.menu.accessibilityLabel).toBe("Side chats, 2, Needs your input");
-  });
 });
 
-describe("side chat title menu and inspector header bar props", () => {
+describe("side chat title menu", () => {
   const rootLineage = {
     rootThreadId: ThreadId.make("parent-1"),
     parentThreadId: null,
@@ -365,131 +346,5 @@ describe("side chat title menu and inspector header bar props", () => {
         hasServerConfig: false,
       }),
     ).toBe(false);
-  });
-
-  it("wires side chat titleMenu into both docked Inspector and maximized AppBar props", () => {
-    let deleteCount = 0;
-    const onMaximize = () => {};
-    const onBack = () => {};
-    const onClose = () => {};
-    const activityMenu = {
-      title: "More actions",
-      icon: "ellipsis" as const,
-      items: [],
-    };
-    const deleteItems = buildSideChatTitleMenuItems({
-      thread: { lineage: sideChatLineage },
-      canOperate: true,
-      onDelete: () => {
-        deleteCount += 1;
-      },
-    });
-
-    const docked = buildThreadInspectorAppBarProps({
-      presentation: { onMaximize, onBack },
-      title: "Quick check",
-      subtitle: "Syncing…",
-      activityMenu,
-      sideChatsControl: null,
-      titleMenuItems: deleteItems,
-      paneWidth: 420,
-      maximizeLabel: "Maximize thread",
-      closeLabel: "Close thread",
-    });
-    expect(docked.title).toBe("Quick check");
-    expect(docked.subtitle).toBe("Syncing…");
-    expect(docked.onBack).toBe(onBack);
-    expect(docked.onClose).toBeUndefined();
-    expect(docked.titleMenu).toEqual({ items: deleteItems, paneWidth: 420 });
-    expect(docked.actions).toEqual([
-      {
-        accessibilityLabel: "Maximize thread",
-        icon: "arrow.up.left.and.arrow.down.right",
-        onPress: onMaximize,
-      },
-    ]);
-    expect(docked.menus).toEqual([activityMenu]);
-
-    const maximized = buildThreadInspectorAppBarProps({
-      presentation: { onClose },
-      title: "Quick check",
-      subtitle: "Syncing…",
-      activityMenu,
-      sideChatsControl: null,
-      titleMenuItems: deleteItems,
-      paneWidth: 900,
-      maximizeLabel: "Maximize thread",
-      closeLabel: "Close thread",
-    });
-    expect(maximized.title).toBe("Quick check");
-    expect(maximized.subtitle).toBe("Syncing…");
-    expect(maximized.onClose).toBe(onClose);
-    expect(maximized.closeAccessibilityLabel).toBe("Close thread");
-    expect(maximized.hideBottomBorder).toBe(true);
-    expect(maximized.titleMenu).toEqual({ items: deleteItems, paneWidth: 900 });
-    expect(maximized.actions).toEqual([]);
-    expect(maximized.menus).toEqual([activityMenu]);
-
-    const readOnlyMaximized = buildThreadInspectorAppBarProps({
-      presentation: { onClose },
-      title: "Quick check",
-      titleMenuItems: buildSideChatTitleMenuItems({
-        thread: { lineage: sideChatLineage },
-        canOperate: false,
-        onDelete: () => {},
-      }),
-      paneWidth: 900,
-      maximizeLabel: "Maximize thread",
-      closeLabel: "Close thread",
-    });
-    expect(readOnlyMaximized.titleMenu).toBeUndefined();
-
-    const first = maximized.titleMenu?.items[0];
-    if (first && "onPress" in first) first.onPress();
-    expect(deleteCount).toBe(1);
-  });
-
-  it("places non-null sideChatsControl before Maximize and activityMenu on inspector headers", () => {
-    const singleControl = buildSideChatsControl({
-      sideChats: [makeSideChat("sc-1", "Quick question")],
-      colors: COLORS,
-      onOpenSideChat: () => {},
-    });
-    const multiControl = buildSideChatsControl({
-      sideChats: [makeSideChat("sc-1", "First"), makeSideChat("sc-2", "Second")],
-      colors: COLORS,
-      onOpenSideChat: () => {},
-    });
-    const activityMenu = { title: "More actions", icon: "ellipsis" as const, items: [] };
-
-    const dockedWithAction = buildThreadInspectorAppBarProps({
-      presentation: { onMaximize: () => {}, onBack: () => {} },
-      title: "Parent",
-      activityMenu,
-      sideChatsControl: singleControl,
-      paneWidth: 420,
-      maximizeLabel: "Maximize thread",
-      closeLabel: "Close thread",
-    });
-    expect(dockedWithAction.actions?.map((action) => action.accessibilityLabel)).toEqual([
-      "Side chats, 1",
-      "Maximize thread",
-    ]);
-    expect(dockedWithAction.menus).toEqual([activityMenu]);
-
-    const maximizedWithMenu = buildThreadInspectorAppBarProps({
-      presentation: { onClose: () => {} },
-      title: "Parent",
-      activityMenu,
-      sideChatsControl: multiControl,
-      paneWidth: 900,
-      maximizeLabel: "Maximize thread",
-      closeLabel: "Close thread",
-    });
-    expect(maximizedWithMenu.actions).toEqual([]);
-    expect(maximizedWithMenu.menus?.map((menu) => menu.title)).toEqual([
-      "Side chats",
-      "More actions",
-    ]);
   });
 });

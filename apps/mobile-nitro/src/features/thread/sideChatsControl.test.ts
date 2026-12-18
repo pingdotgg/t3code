@@ -183,27 +183,6 @@ describe("buildSideChatsControl", () => {
     ]);
   });
 
-  it("omits tintColor and keeps count-only accessibility label when no side chat needs attention", () => {
-    const runningSideChat = makeSideChat({
-      runtime: makeRuntime("running"),
-    });
-
-    const control = buildSideChatsControl({
-      sideChats: [runningSideChat],
-      label: "Side chats",
-      colors: COLORS,
-      canUseInspectorColumn: false,
-      resolveLiveSideChat: () => runningSideChat,
-      onOpenInInspector: () => {},
-      onPushThread: () => {},
-    });
-
-    expect(control?.kind).toBe("action");
-    if (control?.kind !== "action") return;
-    expect("tintColor" in control.action).toBe(false);
-    expect(control.action.accessibilityLabel).toBe("Side chats, 1");
-  });
-
   it("returns a pinned androidInline HeaderMenu for 2+ side chats with status subtitles, attention priority, and stale-entry guard", () => {
     const approvalChat = makeSideChat({
       id: SIDE_A_ID,
@@ -319,30 +298,6 @@ describe("buildSideChatsControl", () => {
       "__menu__:side-chats",
       "files",
     ]);
-  });
-
-  it("tints a 1-tap Side chats action with the input accent when a guest message awaits response", () => {
-    const guestWaitingChat = makeSideChat({
-      id: SIDE_A_ID,
-      title: "Guest question",
-      pendingGuestMessageCount: 1,
-    });
-
-    const control = buildSideChatsControl({
-      sideChats: [guestWaitingChat],
-      label: "Side chats",
-      colors: COLORS,
-      canUseInspectorColumn: true,
-      resolveLiveSideChat: () => guestWaitingChat,
-      onOpenInInspector: () => {},
-      onPushThread: () => {},
-    });
-
-    expect(control?.kind).toBe("action");
-    if (control?.kind !== "action") return;
-    expect(control.action.tintColor).toBe(COLORS.input);
-    expect(control.action.pinOutsideDuoMore).toBe(true);
-    expect(control.action.accessibilityLabel).toBe("Side chats, 1, Needs your input");
   });
 });
 

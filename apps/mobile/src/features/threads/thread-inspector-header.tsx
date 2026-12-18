@@ -1,11 +1,7 @@
 import { useGT } from "gt-react-native";
-import { useWindowDimensions } from "react-native";
 
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
-import {
-  useAdaptiveWorkspaceLayout,
-  useWorkspacePaneState,
-} from "../layout/AdaptiveWorkspaceLayout";
+import { useInspectorTitleWidth } from "../layout/AdaptiveWorkspaceLayout";
 import {
   buildThreadInspectorAppBarProps,
   type SideChatsControl,
@@ -28,14 +24,7 @@ function ThreadInspectorHeaderWithTitleMenu(
   },
 ) {
   const gt = useGT();
-  const { width: windowWidth } = useWindowDimensions();
-  const { nativeInspectorWidth } = useAdaptiveWorkspaceLayout();
-  const { panes } = useWorkspacePaneState();
-  const paneWidth =
-    "onMaximize" in props.presentation
-      ? (panes.auxiliaryPaneWidth ??
-        (nativeInspectorWidth > 0 ? nativeInspectorWidth : windowWidth))
-      : windowWidth;
+  const paneWidth = useInspectorTitleWidth("onMaximize" in props.presentation);
 
   return (
     <AppBar

@@ -66,7 +66,8 @@ export function DeletedSideChatPreviewObserver(props: {
   const navigation = useNavigation();
   const isFocused = useIsFocused();
   const previewedDetailStatus = useAtomValue(
-    panes.auxiliaryPaneVisible || !isFocused
+    (props.previewedSideChat || props.hadSideChatShell) &&
+      (panes.auxiliaryPaneVisible || !isFocused)
       ? props.previewDetailStatusAtom
       : EMPTY_PREVIEW_STATUS_ATOM,
   );

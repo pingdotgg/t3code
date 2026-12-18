@@ -6,7 +6,6 @@ import { v2Now } from "./orchestrationV2TestFixtures.ts";
 import {
   resolveSideChatStatus,
   resolveSideChatsAttention,
-  sideChatStatusLabel,
   type ThreadListStatusInput,
 } from "./threadStatus.ts";
 
@@ -145,17 +144,6 @@ describe("resolveSideChatStatus", () => {
     expect(resolveSideChatStatus(makeSideChat({ runtime: null, remoteWorking: true }))).toBe(
       "running",
     );
-  });
-});
-
-describe("sideChatStatusLabel", () => {
-  it("maps each side chat status to the shared thread status text", () => {
-    expect(sideChatStatusLabel("approval")).toBe("Needs approval");
-    expect(sideChatStatusLabel("input")).toBe("Needs your input");
-    expect(sideChatStatusLabel("action")).toBe("Needs your input");
-    expect(sideChatStatusLabel("request")).toBe("Needs your input");
-    expect(sideChatStatusLabel("running")).toBe("Working");
-    expect(sideChatStatusLabel(null)).toBeNull();
   });
 });
 

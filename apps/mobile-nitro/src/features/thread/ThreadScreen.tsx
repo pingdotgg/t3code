@@ -681,6 +681,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     }
   }
   const hideInspector = split?.hideInspector;
+  const runDeletedPreviewHide = useCallback(() => {
+    if (
+      hideDeletedPreviewKey === null ||
+      handledDeletedPreviewKeyRef.current === hideDeletedPreviewKey ||
+      !navigation.isFocused()
+    ) {
+      return;
+    }
+    handledDeletedPreviewKeyRef.current = hideDeletedPreviewKey;
+    hideInspector?.();
+  }, [hideDeletedPreviewKey, hideInspector, navigation]);
+  useEffect(() => {
+    runDeletedPreviewHide();
+  }, [runDeletedPreviewHide]);
   useEffect(() => {
     if (
       hideDeletedPreviewKey === null ||
@@ -688,11 +702,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ) {
       return;
     }
-    handledDeletedPreviewKeyRef.current = hideDeletedPreviewKey;
-    if (navigation.isFocused()) {
-      hideInspector?.();
-    }
-  }, [hideDeletedPreviewKey, hideInspector, navigation]);
+    return navigation.addListener("focus", runDeletedPreviewHide);
+  }, [hideDeletedPreviewKey, navigation, runDeletedPreviewHide]);
   const promptSuggestion = usePromptSuggestion(environmentId, shell, projection?.runs ?? []);
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);

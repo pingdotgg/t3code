@@ -1018,22 +1018,44 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     return actions
   }
 
+  private func foldedActionSubtitle(for action: NavigationAction) -> String? {
+    guard let label = action.accessibilityLabel, !label.isEmpty, label != action.title else {
+      return nil
+    }
+    let prefix = "\(action.title), "
+    if label.hasPrefix(prefix) {
+      let rest = String(label.dropFirst(prefix.count))
+      return rest.isEmpty ? nil : rest
+    }
+    return label
+  }
+
+  private func foldedActionImage(for action: NavigationAction) -> UIImage? {
+    let base = UIImage(systemName: action.systemImage)
+    guard let tint = action.tintColor.flatMap(cssColor) else { return base }
+    return base?.withTintColor(tint, renderingMode: .alwaysOriginal)
+  }
+
   private func groupedDuoMenuElements(includePinned: Bool) -> [UIMenuElement] {
     var elements: [UIMenuElement] = []
     let groupedActions = includePinned ? actions : actions.filter { $0.pinOutsideDuoMore != true }
     for action in groupedActions {
+      let subtitle = foldedActionSubtitle(for: action)
+      let image = foldedActionImage(for: action)
       if action.id.hasPrefix("__menu__:") {
         let children = encodedMenuElements(for: action.id, title: "")
         elements.append(
           UIMenu(
             title: action.title,
-            image: UIImage(systemName: action.systemImage),
+            subtitle: subtitle,
+            image: image,
             children: children))
       } else {
         elements.append(
           UIAction(
             title: action.title,
-            image: UIImage(systemName: action.systemImage)
+            subtitle: subtitle,
+            image: image
           ) { [weak self] _ in
             self?.onActionSelected?.callAndForget(action.id)
           })
