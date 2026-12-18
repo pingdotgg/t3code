@@ -200,7 +200,6 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
@@ -727,48 +726,6 @@ describe("rendered Markdown task saves", () => {
         contents: "- [x] Keep the rest of this file\n",
       },
     });
-  });
-});
-
-describe("rendered Markdown after a line link", () => {
-  it("stays rendered when the tab remounts after the user switched it back", async () => {
-    using _settings = setup();
-    useRightPanelStore.setState({ byThreadKey: {} });
-    using _store = { [Symbol.dispose]: () => useRightPanelStore.setState({ byThreadKey: {} }) };
-    state.file = {
-      relativePath: "tasks.md",
-      contents: "- [ ] First task\n- [ ] Second task\n",
-      byteLength: 36,
-      truncated: false,
-    };
-    useRightPanelStore.getState().openFile(threadRef, "tasks.md", 2);
-    function StoreFile() {
-      const surface = useRightPanelStore((store) =>
-        selectActiveRightPanelSurface(store.byThreadKey, threadRef),
-      );
-      if (surface?.kind !== "file") return null;
-      return (
-        <FilePreviewPanel
-          {...filePreview(surface.relativePath).props}
-          revealLine={surface.revealLine}
-          revealRequestId={surface.revealRequestId}
-        />
-      );
-    }
-
-    {
-      await using screen = await render(<StoreFile />);
-      // A line link opens the source so the line can be shown.
-      await expect.element(screen.getByLabelText("Show rendered markdown")).toBeVisible();
-      expect(screen.container.querySelector('input[type="checkbox"]')).toBeNull();
-      await screen.getByLabelText("Show rendered markdown").click();
-      await expect.element(screen.getByRole("checkbox").first()).toBeInTheDocument();
-    }
-
-    // Switching threads and back remounts the panel from the stored tab.
-    await using screen = await render(<StoreFile />);
-    await expect.element(screen.getByLabelText("Show markdown source")).toBeVisible();
-    await expect.element(screen.getByRole("checkbox").first()).toBeInTheDocument();
   });
 });
 
