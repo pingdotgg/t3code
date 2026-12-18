@@ -398,6 +398,7 @@ export async function startNewChat(input: {
     chips.restore();
     return { failure: mNow(msg("The task could not be saved to the outbox.")) };
   }
+  chips.commit();
   if (!appAtomRegistry.get(unsentNewChatsReadyAtom)) void restoreUnsentNewChats();
   armLiveActivityForLocalWork({
     environmentId,
