@@ -33,9 +33,6 @@
   "2a1bb6d6e945a5e9": "Copy details",
   "36376190a4b2e0fa": "Quit",
   "8ac85f6f6b935f15": "The server wrote no output.",
-  "ba69a6fa44d6bcc1": "Return to T3 Code",
-  "03f66042d9dcb797": "Your sign-in response has been received. T3 Code is finishing the connection. You can close this tab.",
-  "29e1dd2bcd1053bc": "This response does not belong to the active sign-in.",
   "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
   "c7854618856ecd2f": [
     "Version ",

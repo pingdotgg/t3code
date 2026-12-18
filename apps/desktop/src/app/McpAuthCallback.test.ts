@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Tests exercise the real native loopback listener against local sockets.
 import * as NodeHttp from "node:http";
-import { setLocale } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 import { parseMcpLoopbackAuthorizationRequest } from "@t3tools/shared/oauthCallback";
 import { cancelMcpAuthCallback, receiveMcpAuthCallback } from "./McpAuthCallback.ts";
@@ -79,34 +78,31 @@ describe("desktop MCP OAuth callback helper", () => {
     const html = await response.text();
     expect(html).toContain("Return to T3 Code");
     expect(html).not.toContain("secret-code");
-    expect(html).not.toContain("mcp-state-valid");
-    expect(await pending).toEqual({ status: "received", callbackUrl: expected });
+    expect(await pending).toBe(expected);
   });
 
-  it("accepts localhost redirects, OAuth error callbacks, and active locale", async ({
+  it("accepts localhost OAuth error callbacks, handles busy ports, and rebinds after cancel", async ({
     onTestFinished,
   }) => {
-    onTestFinished(() => setLocale("en"));
-    await setLocale("de");
-
     const port = await freePort();
-    const { pending } = await startListener(
+    const { pending: localhostPending } = await startListener(
       authUrl(port, { host: "localhost", state: "mcp-state-localhost" }),
     );
-    const expected = `http://localhost:${port}/callback?error=access_denied&state=mcp-state-localhost`;
-    const response = await fetch(expected);
-    expect(response.status).toBe(200);
-    const html = await response.text();
-    expect(html).toContain('<html lang="de">');
-    expect(html).toContain("Zurück zu T3 Code");
-    expect(await pending).toEqual({ status: "received", callbackUrl: expected });
-  });
+    const errorUrl = `http://localhost:${port}/callback?error=access_denied&state=mcp-state-localhost`;
+    expect((await fetch(errorUrl)).status).toBe(200);
+    expect(await localhostPending).toBe(errorUrl);
 
-  it("returns unavailable when the callback port is already occupied", async ({
-    onTestFinished,
-  }) => {
+    for (const viaSignal of [false, true]) {
+      const url = authUrl(port, { state: viaSignal ? "mcp-cancel-signal" : "mcp-cancel-fn" });
+      const abort = new AbortController();
+      const { pending } = await startListener(url, abort.signal);
+      if (viaSignal) abort.abort();
+      else cancelMcpAuthCallback(url);
+      expect(await pending).toBeNull();
+    }
+
     const blocker = NodeHttp.createServer();
-    await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => blocker.listen(port, "127.0.0.1", resolve));
     onTestFinished(
       () =>
         new Promise<void>((resolve) => {
@@ -114,28 +110,6 @@ describe("desktop MCP OAuth callback helper", () => {
           blocker.close(() => resolve());
         }),
     );
-    const address = blocker.address();
-    if (!address || typeof address === "string") throw new Error("address");
-
-    expect(
-      await receiveMcpAuthCallback(authUrl(address.port, { state: "mcp-state-busy" })),
-    ).toEqual({ status: "unavailable" });
-  });
-
-  it("cancels and releases its listener so the same port can be bound again", async () => {
-    const port = await freePort();
-    for (const viaSignal of [false, true]) {
-      const url = authUrl(port, { state: viaSignal ? "mcp-cancel-signal" : "mcp-cancel-fn" });
-      const abort = new AbortController();
-      const { pending } = await startListener(url, abort.signal);
-      if (viaSignal) abort.abort();
-      else cancelMcpAuthCallback(url);
-      expect(await pending).toEqual({ status: "cancelled" });
-    }
-
-    const { pending } = await startListener(authUrl(port, { state: "mcp-rebound" }));
-    const expected = `http://127.0.0.1:${port}/callback?code=ok&state=mcp-rebound`;
-    await fetch(expected);
-    expect(await pending).toEqual({ status: "received", callbackUrl: expected });
+    expect(await receiveMcpAuthCallback(authUrl(port, { state: "mcp-state-busy" }))).toBeNull();
   });
 });

@@ -38,9 +38,6 @@
   "2a1bb6d6e945a5e9": "Copier les détails",
   "36376190a4b2e0fa": "Quitter",
   "8ac85f6f6b935f15": "Le serveur n’a écrit aucune sortie.",
-  "ba69a6fa44d6bcc1": "Revenir à T3 Code",
-  "03f66042d9dcb797": "Votre réponse de connexion a bien été reçue. T3 Code finalise la connexion. Vous pouvez fermer cet onglet.",
-  "29e1dd2bcd1053bc": "Cette réponse ne correspond pas à la connexion en cours.",
   "4b99117c06a10209": ["Version ", ["version"], ". Journaux : ", ["logDir"]],
   "c7854618856ecd2f": [
     "Version ",

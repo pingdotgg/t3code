@@ -38,9 +38,6 @@
   "2a1bb6d6e945a5e9": "Copiar detalles",
   "36376190a4b2e0fa": "Salir",
   "8ac85f6f6b935f15": "El servidor no escribió ninguna salida.",
-  "ba69a6fa44d6bcc1": "Volver a T3 Code",
-  "03f66042d9dcb797": "Se ha recibido tu respuesta de inicio de sesión. T3 Code está terminando la conexión. Puedes cerrar esta pestaña.",
-  "29e1dd2bcd1053bc": "Esta respuesta no pertenece al inicio de sesión activo.",
   "4b99117c06a10209": ["Versión ", ["version"], ". Registros: ", ["logDir"]],
   "c7854618856ecd2f": [
     "Versión ",

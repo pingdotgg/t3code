@@ -30,8 +30,8 @@ type SignIn =
 
 /**
  * Signs in to an MCP server: on desktop, catches the loopback callback locally so the browser
- * finishes sign-in automatically; elsewhere (or if the port is unavailable), falls back to pasting
- * the callback address. Callers decide who signs in, the agent or T3.
+ * finishes sign-in automatically; elsewhere (or if the port is busy), falls back to pasting the
+ * callback address. Callers decide who signs in, the agent or T3.
  */
 export function useMcpSignInDialog(
   options: {
@@ -53,18 +53,17 @@ export function useMcpSignInDialog(
   // A second thread may report the same failure while the browser is open.
   const [active, setActive] = useState<typeof options>(null);
 
-  const cancelListener = () => {
+  const stopListener = (updateState: boolean) => {
     const url = listeningUrl.current;
     if (url === null) return;
     listeningUrl.current = null;
-    setListening(false);
+    if (updateState) setListening(false);
     void window.desktopBridge?.cancelMcpAuthCallback?.(url).catch(() => undefined);
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the desktop loopback listener if the dialog unmounts mid-sign-in
   useEffect(
     () => () => {
-      // A start() still in flight must not open a listener after unmount.
       attempt.current += 1;
       finishing.current = false;
       const url = listeningUrl.current;
@@ -78,7 +77,7 @@ export function useMcpSignInDialog(
   const close = () => {
     attempt.current += 1;
     finishing.current = false;
-    cancelListener();
+    stopListener(true);
     setSignIn(null);
     setActive(null);
   };
@@ -95,7 +94,7 @@ export function useMcpSignInDialog(
     if (finishing.current) return;
     finishing.current = true;
     const completion = ++attempt.current;
-    cancelListener();
+    stopListener(true);
     setSignIn({ phase: "finishing", url });
     let result: McpSignInStep<unknown>;
     try {
@@ -118,27 +117,22 @@ export function useMcpSignInDialog(
     if (!receive || !parseMcpLoopbackAuthorizationRequest(authorizationUrl)) return;
     listeningUrl.current = authorizationUrl;
     setListening(true);
+    let received: string | null = null;
     try {
-      const outcome = await receive(authorizationUrl);
-      if (current === attempt.current && listeningUrl.current === authorizationUrl) {
-        listeningUrl.current = null;
-        setListening(false);
-        if (outcome.status === "received") {
-          void completeAttempt(flow, authorizationUrl, outcome.callbackUrl, true);
-        }
-      }
+      received = await receive(authorizationUrl);
     } catch {
-      if (current === attempt.current && listeningUrl.current === authorizationUrl) {
-        listeningUrl.current = null;
-        setListening(false);
-      }
+      received = null;
     }
+    if (current !== attempt.current || listeningUrl.current !== authorizationUrl) return;
+    listeningUrl.current = null;
+    setListening(false);
+    if (received !== null) void completeAttempt(flow, authorizationUrl, received, true);
   };
   const begin = async () => {
     const flow = active ?? options;
     if (!flow) return;
     finishing.current = false;
-    cancelListener();
+    stopListener(true);
     const current = ++attempt.current;
     setActive(flow);
     setSignIn({ phase: "starting" });
@@ -173,10 +167,7 @@ export function useMcpSignInDialog(
           <DialogTitle>{gt`Sign in to ${{ server: active.server }}`}</DialogTitle>
           <DialogDescription>
             {listening ? (
-              <T>
-                Approve access in your browser. T3 Code will finish signing in automatically, or you
-                can paste the page's address below.
-              </T>
+              gt`Finish signing in in your browser.`
             ) : (
               <T>
                 Approve access in your browser. It then opens a page that may not load: copy that
@@ -216,9 +207,7 @@ export function useMcpSignInDialog(
                 </Button>
               </div>
               {signIn?.phase === "finishing" ? (
-                <p className="text-sm text-muted-foreground">
-                  <T>Finishing sign-in…</T>
-                </p>
+                <p className="text-sm text-muted-foreground">{gt`Signing in...`}</p>
               ) : null}
               <label className="grid gap-1.5 text-sm">
                 <T>Address of the page your browser opened</T>

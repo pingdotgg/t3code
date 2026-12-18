@@ -38,9 +38,6 @@
   "2a1bb6d6e945a5e9": "Kopiera detaljer",
   "36376190a4b2e0fa": "Avsluta",
   "8ac85f6f6b935f15": "Servern skrev ingen utdata.",
-  "ba69a6fa44d6bcc1": "Återgå till T3 Code",
-  "03f66042d9dcb797": "Ditt inloggningssvar har tagits emot. T3 Code slutför anslutningen. Du kan stänga den här fliken.",
-  "29e1dd2bcd1053bc": "Det här svaret hör inte till den aktiva inloggningen.",
   "4b99117c06a10209": ["Version ", ["version"], ". Loggar: ", ["logDir"]],
   "c7854618856ecd2f": [
     "Version ",

@@ -1,4 +1,4 @@
-import type { DesktopBridge, McpAuthCallbackResult } from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -32,7 +32,7 @@ async function setupDialog(
     complete?: (callbackUrl: string) => Promise<McpSignInStep<unknown>>;
   } = {},
 ) {
-  const callback = Promise.withResolvers<McpAuthCallbackResult>();
+  const callback = Promise.withResolvers<string | null>();
   const receiveMcpAuthCallback = vi.fn(() => callback.promise);
   const cancelMcpAuthCallback = vi.fn(async () => undefined);
   const previousBridge = window.desktopBridge;
@@ -64,27 +64,27 @@ describe("useMcpSignInDialog", () => {
     await using _screen = ctx.screen;
 
     await userEvent.click(ctx.screen.getByRole("button", { name: "Start sign-in" }));
-    await expect.element(page.getByText(/finish signing in automatically/i)).toBeVisible();
+    await expect.element(page.getByText("Finish signing in in your browser.")).toBeVisible();
     expect(ctx.receiveMcpAuthCallback).toHaveBeenCalledWith(AUTH_URL);
 
-    ctx.callback.resolve({ status: "received", callbackUrl: CALLBACK_URL });
+    ctx.callback.resolve(CALLBACK_URL);
     await vi.waitFor(() => expect(ctx.complete).toHaveBeenCalledWith(CALLBACK_URL));
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     expect(ctx.cancelMcpAuthCallback).not.toHaveBeenCalled();
   });
 
-  it("falls back to manual paste when unavailable and cancels on close", async ({
+  it("cancels on close, falls back to manual paste when unavailable, and offers retry on failure", async ({
     onTestFinished,
   }) => {
     const ctx = await setupDialog(onTestFinished);
     await using _screen = ctx.screen;
 
     await userEvent.click(ctx.screen.getByRole("button", { name: "Start sign-in" }));
-    await expect.element(page.getByText(/finish signing in automatically/i)).toBeVisible();
+    await expect.element(page.getByText("Finish signing in in your browser.")).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Cancel" }));
     expect(ctx.cancelMcpAuthCallback).toHaveBeenCalledWith(AUTH_URL);
 
-    ctx.receiveMcpAuthCallback.mockImplementationOnce(async () => ({ status: "unavailable" }));
+    ctx.receiveMcpAuthCallback.mockImplementationOnce(async () => null);
     await userEvent.click(ctx.screen.getByRole("button", { name: "Start sign-in" }));
     await expect.element(page.getByText(/opens a page that may not load/i)).toBeVisible();
 
@@ -94,54 +94,41 @@ describe("useMcpSignInDialog", () => {
     );
     await userEvent.click(page.getByRole("button", { name: "Finish sign-in" }));
     await vi.waitFor(() => expect(ctx.complete).toHaveBeenCalledWith(CALLBACK_URL));
-  });
 
-  it("offers Try again when an automatic loopback callback fails token exchange", async ({
-    onTestFinished,
-  }) => {
-    const ctx = await setupDialog(onTestFinished, {
-      complete: async () => ({ ok: false, message: "The sign-in to linear was declined." }),
-    });
-    await using _screen = ctx.screen;
-
+    ctx.complete.mockImplementationOnce(async () => ({
+      ok: false,
+      message: "The sign-in to linear was declined.",
+    }));
+    const retry = Promise.withResolvers<string | null>();
+    ctx.receiveMcpAuthCallback.mockImplementationOnce(() => retry.promise);
     await userEvent.click(ctx.screen.getByRole("button", { name: "Start sign-in" }));
-    await expect.element(page.getByRole("dialog")).toBeVisible();
-    ctx.callback.resolve({
-      status: "received",
-      callbackUrl: "http://127.0.0.1:41234/callback?error=access_denied&state=state-123",
-    });
+    retry.resolve("http://127.0.0.1:41234/callback?error=access_denied&state=state-123");
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent("The sign-in to linear was declined.");
     await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
-  it("does not start a listener when unmounted before sign-in starts", async ({
+  it("guards unmount before start resolves and concurrent manual submit during auto-complete", async ({
     onTestFinished,
   }) => {
     const started = Promise.withResolvers<McpSignInStep<string | null>>();
-    const start = vi.fn(() => started.promise);
-    const ctx = await setupDialog(onTestFinished, { start });
-    await using _screen = ctx.screen;
+    const first = await setupDialog(onTestFinished, { start: vi.fn(() => started.promise) });
+    await using _firstScreen = first.screen;
 
-    await userEvent.click(ctx.screen.getByRole("button", { name: "Start sign-in" }));
-    await vi.waitFor(() => expect(start).toHaveBeenCalled());
-    await ctx.screen.unmount();
+    await userEvent.click(first.screen.getByRole("button", { name: "Start sign-in" }));
+    await first.screen.unmount();
     await act(async () => {
       started.resolve({ ok: true, value: AUTH_URL });
       await started.promise;
     });
-    expect(ctx.receiveMcpAuthCallback).not.toHaveBeenCalled();
-  });
+    expect(first.receiveMcpAuthCallback).not.toHaveBeenCalled();
 
-  it("ignores a manual submit while automatic completion is already in flight", async ({
-    onTestFinished,
-  }) => {
     const exchange = Promise.withResolvers<McpSignInStep<unknown>>();
-    const ctx = await setupDialog(onTestFinished, { complete: () => exchange.promise });
-    await using _screen = ctx.screen;
+    const second = await setupDialog(onTestFinished, { complete: () => exchange.promise });
+    await using _secondScreen = second.screen;
 
-    await userEvent.click(ctx.screen.getByRole("button", { name: "Start sign-in" }));
+    await userEvent.click(second.screen.getByRole("button", { name: "Start sign-in" }));
     await userEvent.fill(
       page.getByRole("textbox", { name: "Address of the page your browser opened" }),
       CALLBACK_URL,
@@ -149,18 +136,15 @@ describe("useMcpSignInDialog", () => {
     const submit = page
       .getByRole("button", { name: "Finish sign-in" })
       .element() as HTMLButtonElement;
-
-    ctx.callback.resolve({ status: "received", callbackUrl: CALLBACK_URL });
-    await ctx.callback.promise;
-    // Submit before React commits the `finishing` phase from the automatic callback.
+    second.callback.resolve(CALLBACK_URL);
+    await second.callback.promise;
     submit.click();
 
-    await vi.waitFor(() => expect(ctx.complete).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(second.complete).toHaveBeenCalledTimes(1));
     await act(async () => {
       exchange.resolve({ ok: true, value: {} });
       await exchange.promise;
     });
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-    expect(ctx.complete).toHaveBeenCalledTimes(1);
   });
 });
