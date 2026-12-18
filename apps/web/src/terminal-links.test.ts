@@ -456,6 +456,12 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("opens the source file of a flawfinder hit at its line", () => {
+    expect(extractTerminalLinks("bad.c:2:  [5] (buffer) gets:")).toEqual([
+      { kind: "path", text: "bad.c:2", start: 0, end: 7 },
+    ]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
@@ -514,6 +520,7 @@ describe("extractTerminalLinks", () => {
       'guide.markdown:1 MD041/first-line-heading/first-line-h1 First line in a file should be a top-level heading [Context: "Text"]',
       "guide.markdown:1",
     ],
+    ["bad.md:3: MD001 Header levels should only increment by one level at a time", "bad.md:3"],
   ])("opens the Markdown file in markdownlint's %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)[0]).toEqual({
       kind: "path",
