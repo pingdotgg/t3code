@@ -133,7 +133,10 @@ function timelineEvents(loaded: PullRequestLoaded): ReadonlyArray<TimelineEvent>
       actor: null,
     });
   }
-  return events.toSorted((a, b) => instant(a.at) - instant(b.at));
+  return events
+    .map((event) => ({ event, at: instant(event.at) }))
+    .sort((a, b) => a.at - b.at)
+    .map(({ event }) => event);
 }
 
 /** A run of plain comments is one collapsed row; verdicts and conversations stand alone. */
@@ -142,21 +145,19 @@ export function timelineRows(
   order: "oldest" | "newest",
 ): ReadonlyArray<TimelineRow> {
   const rows: Array<TimelineRow> = [];
+  let group: { kind: "comments"; key: string; comments: Array<PullRequestComment> } | undefined;
   for (const event of events) {
     if (event.kind === "comment" && reviewOutcomeOf(event.comment.reviewState) === null) {
-      const last = rows.at(-1);
-      if (last?.kind === "comments") {
+      if (group === undefined) {
+        group = { kind: "comments", key: `g:${event.comment.id}`, comments: [] };
+        rows.push(group);
+      } else if (order === "newest") {
         // A new comment joins a group at its newest end; the oldest keeps an open group open.
-        const oldest = order === "newest" ? event.comment : (last.comments[0] ?? event.comment);
-        rows[rows.length - 1] = {
-          ...last,
-          key: `g:${oldest.id}`,
-          comments: [...last.comments, event.comment],
-        };
-      } else {
-        rows.push({ kind: "comments", key: `g:${event.comment.id}`, comments: [event.comment] });
+        group.key = `g:${event.comment.id}`;
       }
+      group.comments.push(event.comment);
     } else {
+      group = undefined;
       rows.push({ kind: "event", event });
     }
   }
