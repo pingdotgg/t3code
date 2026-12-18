@@ -42,6 +42,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const runner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
   const now = yield* Clock.currentTimeMillis;
+  const skippedInstallations = new Set<string>();
   for (const { instanceId } of yield* registry.refresh()) {
     // Re-read: an update's result lands on every instance sharing its installation.
     const next = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
@@ -64,6 +65,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       seen.delete(installation);
       continue;
     }
+    if (skippedInstallations.has(installation)) continue;
     // Compatibility ranges are open-ended, so a release must stay the latest for a day before it
     // is installed: one pulled or marked broken in that time never is. Whenever the latest release
     // changes, or comes back, its day starts again. A failed install is retried once, a day later.
@@ -89,6 +91,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       })
       .pipe(Effect.option);
     if (Option.isSome(outcome) && outcome.value.cancelled === true) {
+      skippedInstallations.add(installation);
       continue;
     }
     // A dropped update puts back the state it replaced, so only a finished attempt counts.

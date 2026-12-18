@@ -912,14 +912,6 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
 
                   yield* registerWaitingCancel(cancelHandle);
                   yield* Ref.set(activeCancelHandleRef, cancelHandle);
-                  if (drainTimeout === undefined) {
-                    const detectedReason =
-                      yield* installationGate.describeWaitReason(sharingInstances);
-                    if (detectedReason !== null) {
-                      waitedForDrain = true;
-                      yield* reportWaiting(detectedReason);
-                    }
-                  }
 
                   const runInsideGate = Effect.gen(function* () {
                     if (waitedForDrain && drainTimeout === undefined) {
@@ -1078,7 +1070,17 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                           gateOptions,
                         );
 
-                  const gateFiber = yield* gateEffect.pipe(Effect.forkChild);
+                  const gateFiber = yield* Effect.gen(function* () {
+                    if (drainTimeout === undefined) {
+                      const detectedReason =
+                        yield* installationGate.describeWaitReason(sharingInstances);
+                      if (detectedReason !== null) {
+                        waitedForDrain = true;
+                        yield* reportWaiting(detectedReason);
+                      }
+                    }
+                    return yield* gateEffect;
+                  }).pipe(Effect.forkChild);
                   const raced = yield* Effect.raceFirst(
                     Fiber.await(gateFiber).pipe(Effect.as({ _tag: "completed" as const })),
                     Deferred.await(cancelSignal).pipe(Effect.as({ _tag: "cancelled" as const })),
