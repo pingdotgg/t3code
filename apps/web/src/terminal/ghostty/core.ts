@@ -9,6 +9,7 @@ const MAX_SCROLLBACK_BYTES = 10_000_000;
 const PALETTE_BYTES = 256 * 3;
 // wasm32 size_t.
 const USIZE_BYTES = 4;
+const SCRATCH_BYTES = 16;
 const WRITE_BUFFER_BYTES = 4096;
 // wasm32 GhosttyCodepointBuffer { ptr, cap, len }.
 const CODEPOINT_BUFFER_BYTES = 12;
@@ -451,7 +452,7 @@ export class GhosttyTerminalCore {
     );
     this.mouseEvent = this.runtime.readPointer(this.mouseEventSlot);
 
-    this.scratch = this.runtime.alloc(16);
+    this.scratch = this.runtime.alloc(SCRATCH_BYTES);
     this.pointStorage = this.runtime.alloc(this.runtime.layout("GhosttyPoint").size);
     this.codepointBuffer = this.runtime.alloc(CODEPOINT_BUFFER_BYTES);
     this.style = this.runtime.alloc(this.runtime.layout("GhosttyStyle").size);
@@ -815,12 +816,13 @@ export class GhosttyTerminalCore {
     if (!this.modeEnabled(1004)) return "";
     // Focus reports are fixed three-byte CSI sequences. Reserve the end
     // of scratch for the wasm32 length and let Ghostty encode directly.
-    const written = this.scratch + 12;
+    const capacity = SCRATCH_BYTES - USIZE_BYTES;
+    const written = this.scratch + capacity;
     const result = this.runtime.call(
       "ghostty_focus_encode",
       focused ? 0 : 1,
       this.scratch,
-      12,
+      capacity,
       written,
     );
     return result === GHOSTTY_SUCCESS
@@ -1251,7 +1253,7 @@ export class GhosttyTerminalCore {
         this.runtime.layout("GhosttyTerminalScrollViewport").size,
       );
     }
-    if (this.scratch) this.runtime.free(this.scratch, 16);
+    if (this.scratch) this.runtime.free(this.scratch, SCRATCH_BYTES);
     if (this.codepointBuffer) this.runtime.free(this.codepointBuffer, CODEPOINT_BUFFER_BYTES);
     if (this.graphemes) this.runtime.free(this.graphemes, this.graphemeCapacity);
     for (const slot of [
