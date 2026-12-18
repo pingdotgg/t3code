@@ -38,7 +38,6 @@ import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } fr
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCursorRunner.ts";
-import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
 const cursorBackendUrl = await vi.hoisted(async () => {
@@ -1681,7 +1680,7 @@ describe("CursorAdapter", () => {
   });
 
   it.effect.skipIf(!symlinksSupported)(
-    "starts mcp.json servers that use Cursor's workspace variables",
+    "starts mcp.json stdio servers with Cursor's workspace variables resolved",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1711,12 +1710,7 @@ describe("CursorAdapter", () => {
           "mcpServers": {
             "repro": { "command": "node", "args": ["\${workspaceFolder}/server.mjs"], "startupTimeoutSec": 120 },
             "plain": { "command": "node", "args": ["server.mjs"] },
-            "argument-only": { "command": "node", "args": ["server.mjs", "--workspace", "\${workspaceFolder}"] },
             "env-only": { "command": "node", "args": ["server.mjs"], "env": { "PROJECT_ROOT": "\${workspaceFolder}" } },
-            "cwd-only": { "command": "node", "args": ["server.mjs"], "cwd": "\${workspaceFolder}" },
-            "unset-env": { "command": "node", "env": { "CONFIG": "\${env:T3_MCP_UNSET}" } },
-            "wrapped": { "command": "proto", "args": ["run", "node", "--", "\${workspaceFolder}/server.mjs"] },
-            "label": { "command": "node", "args": ["server.mjs", "--label", "\${workspaceFolder}/client"] },
             "env-file": { "command": "node", "args": ["\${workspaceFolder}/server.mjs"], "envFile": ".env.mcp" },
             "tool-filter": { "command": "node", "args": ["\${workspaceFolder}/server.mjs"], "enabledTools": ["read_file"] },
             "off": { "command": "node", "args": ["\${workspaceFolder}/off.mjs"] },
@@ -1769,6 +1763,7 @@ describe("CursorAdapter", () => {
               CURSOR_DATA_DIR: path.join(scratch, "override"),
               DOCS_TOKEN: "docs-token",
               MCP_TYPE: "stdio",
+              T3CODE_CLI_PATH: "/opt/t3/bin/t3",
             },
             open: (input) =>
               Effect.sync(() => {
@@ -1794,14 +1789,29 @@ describe("CursorAdapter", () => {
             ),
           );
 
+        const identity = { T3CODE_THREAD_ID: threadId, T3CODE_CLI_PATH: "/opt/t3/bin/t3" };
         const expectedServers = {
           repro: {
             command: "node",
             args: [`${projectRoot}/server.mjs`],
             startupTimeoutSec: 120,
+            env: identity,
             cwd: projectRoot,
           },
-          "cwd-only": { command: "node", args: ["server.mjs"], cwd: projectRoot },
+          plain: { command: "node", args: ["server.mjs"], env: identity, cwd: projectRoot },
+          "env-only": {
+            command: "node",
+            args: ["server.mjs"],
+            env: { PROJECT_ROOT: projectRoot, ...identity },
+            cwd: projectRoot,
+          },
+          typed: {
+            type: "stdio",
+            command: "node",
+            args: ["server.mjs"],
+            env: identity,
+            cwd: projectRoot,
+          },
         };
         // Cursor checks an agent's own servers against team policy, so every server goes with each turn.
         assert.isUndefined(openedWith?.mcpServers);
@@ -1823,22 +1833,15 @@ describe("CursorAdapter", () => {
         ).entries()) {
           yield* sendTurn(runtimeMode);
           assert.deepEqual(sentWith[3 + index], {
-            repro: { command: "node", args: [`${home}/shadowed.mjs`], cwd: projectRoot },
+            repro: {
+              command: "node",
+              args: [`${home}/shadowed.mjs`],
+              env: identity,
+              cwd: projectRoot,
+            },
             ...t3Servers,
           });
         }
-
-        yield* fileSystem.writeFileString(
-          path.join(workspace, ".cursor", "mcp.json"),
-          JSON.stringify({ mcpServers: { plain: { command: "node", args: ["server.mjs"] } } }),
-        );
-        yield* fileSystem.remove(path.join(home, ".cursor", "mcp.json"));
-        assert.deepEqual(
-          yield* withHomeEnv(
-            cursorWorkspaceMcpServers(cwd, { MCP_TYPE: "stdio" }, { includeProject: true }),
-          ),
-          {},
-        );
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 

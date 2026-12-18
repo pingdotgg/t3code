@@ -2753,10 +2753,16 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
         ) => {
           const { cwd } = runtimePolicy;
+          const cliPath = adapterOptions.environment.T3CODE_CLI_PATH;
           return cwd === null
             ? Effect.succeed({})
             : cursorWorkspaceMcpServers(cwd, adapterOptions.environment, {
                 includeProject: cursorLoadsProjectConfig(runtimePolicy, platform),
+                serverEnvironment: {
+                  // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
+                  T3CODE_THREAD_ID: input.threadId,
+                  ...(cliPath ? { T3CODE_CLI_PATH: cliPath } : {}),
+                },
               }).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),

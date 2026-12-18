@@ -1,4 +1,5 @@
-// The SDK leaves editor variables literal; agent-level stdio clients take precedence.
+// The SDK leaves editor variables literal and starts a file's stdio servers with only their own env and
+// the worker's cwd. Agent-level stdio clients take precedence; the SDK closes the file-defined copy.
 import type { McpServerConfig } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -12,11 +13,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 // The SDK's own placeholder grammar: `${env:NAME}`, `${NAME}` and `${NAME:-default}`.
 const PLACEHOLDER_PATTERN = /\$\{(?:env:([A-Za-z_][A-Za-z0-9_]*)|([^:}]+)(?::-([^}]*))?)\}/g;
-const WORKSPACE_VARIABLE_PATTERN =
-  /\$\{(?:workspaceFolder|workspaceFolderBasename|userHome|pathSeparator|\/)\}/;
-const WORKSPACE_PATH_PATTERN = /^\$\{(?:workspaceFolder|userHome)\}[\\/]/;
-// These exit when their script argument is missing; other arguments may be labels a server ignores.
-const SCRIPT_INTERPRETERS = new Set(["node", "bun", "tsx", "python", "python3"]);
 
 const StringRecord = Schema.Record(Schema.String, Schema.String);
 const CursorMcpFile = Schema.Struct({
@@ -54,21 +50,13 @@ function expand<A>(value: A, resolve: (text: string) => string): A {
   return value;
 }
 
-// Only servers whose literal copy cannot start: the SDK also starts the file-defined copy and
-// loses its handle when it keeps the inline one, and inline configs drop envFile and enabledTools.
-function needsWorkspaceExpansion(server: unknown): boolean {
-  if (typeof server !== "object" || server === null) return false;
-  if ("envFile" in server || "enabledTools" in server) return false;
-  const { command, cwd, args } = server as Record<string, unknown>;
+// Inline configs drop envFile and enabledTools, so those servers stay with the SDK.
+function canInline(server: unknown): boolean {
   return (
-    [command, cwd].some(
-      (text) => typeof text === "string" && WORKSPACE_VARIABLE_PATTERN.test(text),
-    ) ||
-    (typeof command === "string" &&
-      SCRIPT_INTERPRETERS.has(command.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "")) &&
-      Array.isArray(args) &&
-      typeof args[0] === "string" &&
-      WORKSPACE_PATH_PATTERN.test(args[0]))
+    typeof server === "object" &&
+    server !== null &&
+    !("envFile" in server) &&
+    !("enabledTools" in server)
   );
 }
 
@@ -83,8 +71,12 @@ function cursorProjectSlug(projectRoot: string): string {
 export const cursorWorkspaceMcpServers = Effect.fn("cursorWorkspaceMcpServers")(function* (
   cwd: string,
   environment: NodeJS.ProcessEnv,
-  // The project file is the checkout's own; a restricted turn must not start its commands.
-  options: { readonly includeProject: boolean },
+  options: {
+    // The project file is the checkout's own; a restricted turn must not start its commands.
+    readonly includeProject: boolean;
+    // Identifies the thread to each server, as other providers' process environments do.
+    readonly serverEnvironment: Readonly<Record<string, string>>;
+  },
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -163,14 +155,14 @@ export const cursorWorkspaceMcpServers = Effect.fn("cursorWorkspaceMcpServers")(
       if (seen.has(name)) continue;
       seen.add(name);
       // Plugin definitions take precedence in the SDK, which can see enabled plugins.
-      if (
-        "command" in server &&
-        !name.startsWith("plugin-") &&
-        needsWorkspaceExpansion(rawServers[name])
-      ) {
+      if ("command" in server && !name.startsWith("plugin-") && canInline(rawServers[name])) {
         disabled ??= yield* loadDisabled;
         if (disabled.has(name)) continue;
-        servers[name] = { ...server, cwd: server.cwd ?? projectRoot } as McpServerConfig;
+        servers[name] = {
+          ...server,
+          env: { ...server.env, ...options.serverEnvironment },
+          cwd: server.cwd ?? projectRoot,
+        } as McpServerConfig;
       }
     }
   }
