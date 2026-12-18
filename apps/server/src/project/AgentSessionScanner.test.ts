@@ -2232,6 +2232,16 @@ describe("parseAgentSessionTranscript", () => {
           },
         }),
         JSON.stringify({
+          type: "attachment",
+          sessionId: "claude-session",
+          attachment: {
+            type: "queued_command",
+            prompt: '<agent-message from="a7997689">Subagent report</agent-message>',
+            commandMode: "prompt",
+            isMeta: true,
+          },
+        }),
+        JSON.stringify({
           type: "assistant",
           sessionId: "claude-session",
           message: {

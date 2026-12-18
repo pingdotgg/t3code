@@ -79,6 +79,7 @@
     "speech-rule-engine": "4.1.5",
     "stream-chain": "^4.2.5",
     "stream-json": "3.7.0",
+    "tar": "7.5.22",
     "tldts": "catalog:",
     "transcribe-cpp": "0.6.0",
     "undici": "catalog:",

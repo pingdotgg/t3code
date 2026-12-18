@@ -231,6 +231,35 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      'Parse error: syntax error, unexpected end of file, expecting "," or ";" in bad.php on line 3',
+      "bad.php",
+      "bad.php:3",
+    ],
+    [
+      "PHP Parse error:  syntax error, unexpected end of file in index.php on line 12",
+      "index.php",
+      "index.php:12",
+    ],
+    ["Errors parsing bad.php", "bad.php", null],
+  ])("opens the file of the php -l error %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual(
+      text ? [{ kind: "path", text, start, end: start + path.length }] : [],
+    );
+  });
+
+  it("leaves a php -l error cut off by the viewport unlinked", () => {
+    expect(
+      extractTerminalLinks(
+        "PHP Parse error:  syntax error in index.php on line 12",
+        undefined,
+        true,
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
     ["app: main.c:12: main: Assertion `x > 0' failed.", "main.c:12"],
     ["app: vec.cpp:40: int Vec::at(int): Assertion `i < size' failed.", "vec.cpp:40"],
   ])("opens the source file of the failed assert %j at its line", (line, text) => {
@@ -317,6 +346,131 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("bad.xml:3: parser error : x", undefined, true)).toEqual([]);
   });
 
+  it.each([
+    [
+      "Dockerfile:2 DL3014 warning: Use the `-y` switch to avoid manual input `apt-get -y install <package>`",
+      "Dockerfile:2",
+    ],
+    ["Containerfile:3 SC2046 warning: Quote this to prevent word splitting.", "Containerfile:3"],
+  ])("opens the Dockerfile of the hadolint rule %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("opens the file of a codespell typo at its line", () => {
+    expect(extractTerminalLinks("README.md:1: teh ==> the")).toEqual([
+      { kind: "path", text: "README.md:1", start: 0, end: 11 },
+    ]);
+  });
+
+  it("links nothing for hadolint's standard input", () => {
+    expect(extractTerminalLinks("-:2 DL3008 warning: Pin versions in apt get install.")).toEqual(
+      [],
+    );
+  });
+
+  it("links nothing for a codespell typo on standard input", () => {
+    expect(extractTerminalLinks("-:1: teh ==> the")).toEqual([]);
+  });
+
+  it.each([
+    ["troff:ls.1:3: warning: macro 'foo' not defined", "ls.1:3"],
+    ["troff: ls.1:4: warning: can't find font 'Q'", "ls.1:4"],
+    ["tbl:table.ms:4: error: premature end of file", "table.ms:4"],
+    ["mandoc: ls.1:3:2: ERROR: skipping unknown macro: .foo bar", "ls.1:3:2"],
+  ])("opens the document of the roff diagnostic %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("links nothing for a troff warning on standard input", () => {
+    expect(
+      extractTerminalLinks("troff:<standard input>:3: warning: macro 'foo' not defined"),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [
+      "Warning 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.",
+      "doc.tex",
+    ],
+    ["Error 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.", "doc.tex"],
+    ["Message 46 in doc.tex line 3: Use \\( ... \\) instead of $ ... $.", "doc.tex"],
+  ])("opens the LaTeX file of the ChkTeX message %j at its line", (line, path) => {
+    const row = /line (\d+)/u.exec(line)?.[1];
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: `${path}:${row}`,
+        start: line.indexOf(path),
+        end: line.indexOf(path) + path.length,
+      },
+    ]);
+  });
+
+  it.each([
+    ["bad.cc:1:  Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
+    ["bad.cc:1: warning: Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
+  ])("opens the file of the cpplint error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toContainEqual({
+      kind: "path",
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it("links no file for a cpplint error on standard input", () => {
+    const line = "-:1:  Missing space after ,  [whitespace/comma] [3]";
+    expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "README.rst:4: (WARNING/2) Inline interpreted text or phrase reference start-string without end-string.",
+      "README.rst:4",
+    ],
+    [
+      'notes.txt:3: (ERROR/3) Content block expected for the "note" directive; none found.',
+      "notes.txt:3",
+    ],
+  ])("opens the file of the Docutils message %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toContainEqual({
+      kind: "path",
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it.each([
+    ["README.rst:4: D001 Line too long", "README.rst:4"],
+    ["notes.txt:5: D005 No newline at end of file", "notes.txt:5"],
+  ])("opens the file of the doc8 error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
+    ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
+    ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
+  ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:3`, start, end: start + path.length },
+    ]);
+  });
+
+  it("opens the source file of a flawfinder hit at its line", () => {
+    expect(extractTerminalLinks("bad.c:2:  [5] (buffer) gets:")).toEqual([
+      { kind: "path", text: "bad.c:2", start: 0, end: 7 },
+    ]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
@@ -375,6 +529,7 @@ describe("extractTerminalLinks", () => {
       'guide.markdown:1 MD041/first-line-heading/first-line-h1 First line in a file should be a top-level heading [Context: "Text"]',
       "guide.markdown:1",
     ],
+    ["bad.md:3: MD001 Header levels should only increment by one level at a time", "bad.md:3"],
   ])("opens the Markdown file in markdownlint's %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)[0]).toEqual({
       kind: "path",
@@ -491,6 +646,8 @@ describe("extractTerminalLinks", () => {
     "In my deploy.sh line 3:",
     "  In deploy.sh line 3:",
     "In notes.md line 4, the heading changed",
+    "I fixed a typo in notes.md on line 4",
+    "Parse error: syntax error in my file.php on line 3",
     "  on main.tf for details",
     "  depends on main.tf line 5, in resource",
     "see main.c, line 10.",
@@ -601,6 +758,8 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["    at main (", "/tmp/Hello World/main.cjs:2:9", ")", "/tmp/Hello World/main.cjs:2:9"],
+    ["    at ", "file:///tmp/what's-new/main.mjs:2:9", "", "file:///tmp/what's-new/main.mjs#L2C9"],
     ["    at main (", "file:///tmp/esm/boom.mjs:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["    at main (", "file:///tmp/esm/boom.mjs#v1:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
     ["**", "file:///tmp/esm/boom.mjs:2:9", "**", "file:///tmp/esm/boom.mjs#L2C9"],
@@ -612,7 +771,7 @@ describe("extractTerminalLinks", () => {
       ")",
       "file:///c:/my%20app/boom.mjs#L10C15",
     ],
-  ])("opens the Node ESM stack frame %s%s%s at its location", (prefix, frame, suffix, target) => {
+  ])("opens the Node stack frame %s%s%s at its location", (prefix, frame, suffix, target) => {
     const links = extractTerminalLinks(`${prefix}${frame}${suffix}`);
     expect(links).toEqual([
       { kind: "path", text: target, start: prefix.length, end: prefix.length + frame.length },
@@ -657,6 +816,31 @@ describe("extractTerminalLinks", () => {
       expect(
         extractTerminalLinks(`${text} - error TS2322: Type 'number' is not assignable`),
       ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
+    },
+  );
+
+  it.each([
+    ["src/my file.ts:3:7 - error TS2322: x", "src/my file.ts:3:7", ["src/my", "file.ts:3:7"]],
+    ["src/my file.ts(3,7): error TS2322: x", "src/my file.ts:3:7", ["src/my", "file.ts:3:7"]],
+    [
+      "[@t3tools/web#typecheck] src/a.ts(3,7): error TS2322: x",
+      "[@t3tools/web#typecheck] src/a.ts:3:7",
+      ["@t3tools/web", "src/a.ts:3:7"],
+    ],
+    [
+      "web typecheck src/a.ts(3,7): error TS2322: x",
+      "web typecheck src/a.ts:3:7",
+      ["src/a.ts:3:7"],
+    ],
+  ])(
+    "links the spaced tsc path in %j whole and keeps the paths inside it as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, inner]]);
     },
   );
 
@@ -958,6 +1142,18 @@ describe("extractTerminalLinks", () => {
         end: text.length,
         fallback: { text: "/repo/src/Main.hs:10:5", end: text.length },
       },
+    ]);
+  });
+
+  it.each([
+    ["./deploy.fish (line 12): ", "./deploy.fish:12"],
+    ["~/.config/fish/config.fish (line 12): ", "~/.config/fish/config.fish:12"],
+    ["see ./deploy.fish (line 12", "./deploy.fish"],
+  ])("reads the line from fish's parenthesized line after a path in %j", (line, text) => {
+    const path = text.replace(/:\d+$/u, "");
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
     ]);
   });
 

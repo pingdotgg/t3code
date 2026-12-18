@@ -104,7 +104,7 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
   return segments.join("/");
 }
 
-const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*["']([^"']+)["']/g;
+const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*(?:"([^"]+)"|'([^']+)')/g;
 
 function importedPaths(
   path: string,
@@ -118,8 +118,11 @@ function importedPaths(
     if (!line.includes('"') && !line.includes("'")) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
-      const specifier = (match[1] ?? "").replace(/\?.*$/, "");
-      const isRelative = specifier.startsWith(".");
+      const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
+      const isRelative = request.startsWith(".");
+      // CommonJS treats # as part of the filename, unlike relative ES module URLs.
+      const specifier =
+        isRelative && !match[0].startsWith("require") ? request.replace(/#.*$/, "") : request;
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       if (specifier === "" || resolvedPath === null) continue;
       const resolved = stripModuleExtension(resolvedPath);
@@ -287,10 +290,18 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
   }
   for (const name of ambiguousModuleNames) byModuleName.delete(name);
 
-  // `./z` also names `z.d.ts` when the diff holds no real `z` module.
+  // `./z` and `@pkg/z` also name `z.d.ts` when the diff holds no real `z` module.
+  const declarationsByName = new Map<string, string | null>();
   for (const path of sourcePaths) {
     const typed = /^(.+)\.d\.[cm]?ts$/.exec(path)?.[1];
-    if (typed !== undefined && !byModulePath.has(typed)) byModulePath.set(typed, path);
+    if (typed === undefined) continue;
+    if (!byModulePath.has(typed)) byModulePath.set(typed, path);
+    const name = moduleName(typed);
+    if (byModuleName.has(name) || ambiguousModuleNames.has(name)) continue;
+    declarationsByName.set(name, declarationsByName.has(name) ? null : path);
+  }
+  for (const [name, path] of declarationsByName) {
+    if (path !== null) byModuleName.set(name, path);
   }
 
   const imports = new Map<string, ReadonlySet<string>>();
