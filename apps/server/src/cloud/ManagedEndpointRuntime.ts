@@ -845,6 +845,7 @@ export const make = Effect.gen(function* () {
         switch (classifyRelayClientOutput(line)) {
           case "connected": {
             rejectedRegistrations = 0;
+            warningTracker.registered();
             const protocol = RELAY_CLIENT_PROTOCOL.exec(line)?.[1] ?? null;
             return Deferred.succeed(connector.registered, undefined).pipe(
               Effect.tap(() =>
@@ -913,6 +914,15 @@ export const make = Effect.gen(function* () {
               const now = Number(yield* Clock.monotonicTimeNanos) / 1_000_000;
               const trackedWarning = warningTracker.record(line, now);
               if (trackedWarning !== null) {
+                if (
+                  trackedWarning.kind === "tls-handshake-eof" &&
+                  trackedWarning.backoffMs !== null &&
+                  !transportChosenByUser &&
+                  !(yield* Ref.get(http2Ref)) &&
+                  !(yield* Deferred.isDone(connector.registered))
+                ) {
+                  yield* Effect.forkIn(switchToHttp2(connector, true), runtimeScope);
+                }
                 if (trackedWarning.action === "suppress") {
                   return;
                 }

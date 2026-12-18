@@ -1105,6 +1105,60 @@ describe("pullCurrentBranch", () => {
     };
   });
 
+  it.effect(
+    "redacts background fetch failures and retries only transient errors after cooldown",
+    () =>
+      Effect.gen(function* () {
+        const { cwd } = yield* cloneBehindRemote;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let attempts = 0;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("fetch") &&
+            !command.args.includes("fetch.unpackLimit=1")
+          ) {
+            attempts++;
+            if (attempts === 1)
+              return Effect.succeed(
+                makeFailedHandle(
+                  "fatal: Authentication failed for 'https://user:secret-token@example.com'\nerror: RPC failed; curl 56",
+                ),
+              );
+            if (attempts === 2)
+              return Effect.succeed(makeFailedHandle("fatal: Could not resolve host: example.com"));
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        let diagnostic = "";
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            if (options.name === "GitVcsDriver.fetchRemoteForStatus.wait") {
+              const end = span.end.bind(span);
+              span.end = (endTime, exit) => {
+                if (Exit.isFailure(exit)) diagnostic = Cause.pretty(exit.cause);
+                end(endTime, exit);
+              };
+            }
+            return span;
+          },
+        });
+        const status = yield* driver.statusDetailsRemote(cwd).pipe(Effect.withTracer(tracer));
+        assert.equal(status.behindCount, 0);
+        assert.include(diagnostic, "could not authenticate");
+        assert.notInclude(diagnostic, "secret-token");
+        yield* driver.statusDetailsRemote(cwd);
+        assert.equal(attempts, 1);
+        yield* TestClock.adjust("31 seconds");
+        assert.equal((yield* driver.statusDetailsRemote(cwd)).behindCount, 1);
+        assert.equal(attempts, 3);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("resolves a status waiter when Pull claims its queued fetch", () =>
     Effect.scoped(
       Effect.gen(function* () {

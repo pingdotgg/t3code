@@ -343,6 +343,34 @@ it.effect("returns an empty prediction when model generation times out", () =>
   }),
 );
 
+it.effect("accepts a late native suggestion and interrupts the pending fallback", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const stopped = yield* Deferred.make<void>();
+    const testLayer = layer(
+      makeShell,
+      () => Effect.never.pipe(Effect.onInterrupt(() => Deferred.succeed(stopped, undefined))),
+      { enabled: true, source: "native" },
+      () =>
+        Stream.fromEffect(
+          Effect.gen(function* () {
+            yield* Deferred.succeed(started, undefined);
+            yield* Effect.sleep("7 seconds");
+            return { runId: sourceRunId, text: "late" };
+          }),
+        ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ThreadPrediction.ThreadPrediction;
+      const pending = yield* Effect.forkChild(service.predict(fallbackInput));
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("7 seconds");
+      assert.deepEqual(yield* Fiber.join(pending), { sourceRunId, text: "late" });
+      assert.isTrue(yield* Deferred.isDone(stopped));
+    }).pipe(Effect.provide(testLayer));
+  }),
+);
+
 it.effect("bounds the whole prediction with a hard timeout across fallback sources", () =>
   Effect.gen(function* () {
     const nativeStarted = yield* Deferred.make<void>();
@@ -367,7 +395,8 @@ it.effect("bounds the whole prediction with a hard timeout across fallback sourc
         .pipe(Effect.forkChild({ startImmediately: true }));
       yield* Deferred.await(nativeStarted);
       assert.equal(calls, 0);
-      yield* TestClock.adjust("5 seconds");
+      yield* TestClock.adjust("12 seconds");
+      assert.isTrue(yield* Deferred.isDone(modelStarted));
       assert.deepEqual(yield* Fiber.join(pending), { sourceRunId, text: null });
     }).pipe(Effect.provide(testLayer));
   }),
