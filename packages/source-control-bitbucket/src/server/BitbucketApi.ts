@@ -1124,7 +1124,16 @@ export const make = Effect.gen(function* () {
                 host: Option.some("bitbucket.org"),
                 detail: Option.none<string>(),
               })),
-              Effect.catch(() => currentCredential.pipe(Effect.map(authFromCredential))),
+              Effect.catch((error) =>
+                error._tag === "BitbucketAuthenticationError" && error.status === 401
+                  ? Effect.succeed<SourceControlProviderAuth>({
+                      status: "unauthenticated",
+                      account: Option.none(),
+                      host: Option.some("bitbucket.org"),
+                      detail: Option.some(error.detail),
+                    })
+                  : currentCredential.pipe(Effect.map(authFromCredential)),
+              ),
             ),
       ),
       Effect.catchTags({

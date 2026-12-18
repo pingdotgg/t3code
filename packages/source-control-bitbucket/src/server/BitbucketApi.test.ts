@@ -660,6 +660,23 @@ it.effect("reports the account Bitbucket confirms for the configured credential"
   }).pipe(Effect.provide(layer));
 });
 
+it.effect(
+  "reports unauthenticated when Bitbucket rejects the configured credential with 401",
+  () => {
+    const { layer } = makeLayer({
+      response: () => new Response("Unauthorized", { status: 401 }),
+    });
+
+    return Effect.gen(function* () {
+      const bitbucket = yield* BitbucketApi.BitbucketApi;
+      const auth = yield* bitbucket.probeAuth;
+      assert.strictEqual(auth.status, "unauthenticated");
+      assert.deepStrictEqual(auth.host, Option.some("bitbucket.org"));
+      assert.isTrue(Option.isSome(auth.detail));
+    }).pipe(Effect.provide(layer));
+  },
+);
+
 it.effect("prefers credentials saved in settings over the environment, without a restart", () => {
   const { execute, layer } = makeLayer({
     response: () => Response.json({ username: "bitbucket-user" }),
