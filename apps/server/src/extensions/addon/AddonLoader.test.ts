@@ -519,6 +519,25 @@ describe("resolveAddon", () => {
     }).pipe(Effect.provide(testServices)),
   );
 
+  // A superuser ignores the mode, so the entries can always be read there.
+  it.effect.skipIf(process.getuid?.() === 0)(
+    "a refusal whose cache cannot be inspected fails, so the removal is tried again",
+    () =>
+      Effect.gen(function* () {
+        const { channelFiles, expected } = yield* Effect.promise(() => makeSignedAddon());
+        const root = yield* addonRoot;
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        yield* resolve(expected, root, Effect.succeed(serve(channelFiles)));
+        // Listed, but no entry in it can be looked at: not the same as nothing being there.
+        yield* fs.chmod(root, 0o600);
+        const exit = yield* Effect.exit(revokeAddonCache(root));
+        yield* fs.chmod(root, 0o700);
+        assert.isTrue(Exit.isFailure(exit));
+        assert.isTrue(yield* fs.exists(path.join(root, "0.4.0")));
+      }).pipe(Effect.provide(testServices)),
+  );
+
   it.effect("an outage, or a refusal from the storage host, keeps the cache", () =>
     Effect.gen(function* () {
       const { channelFiles, expected } = yield* Effect.promise(() => makeSignedAddon());
@@ -1097,6 +1116,80 @@ const exampleChannel = Effect.gen(function* () {
   return { dir, feedUrl, expected };
 });
 
+/**
+ * The example add-on running from its channel behind `wrap`'s host, with the real web route and an
+ * owner session; `refuse` makes TruSphere answer 403 from then on.
+ */
+const revocationHarness = (
+  wrap: (
+    host: ServerExtensionHost.ServerExtensionHost["Service"],
+  ) => ServerExtensionHost.ServerExtensionHost["Service"],
+) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { feedUrl, expected } = yield* exampleChannel;
+    const noop: RegisterServerExtension = () => Effect.void;
+    const host = yield* ServerExtensionHost.makeHost(null, noop);
+    let answer: (feedUrl: string) => TokenAnswer = granted;
+    const loader = yield* makeLoader(expected).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(ServerExtensionHost.ServerExtensionHost, wrap(host)),
+          tokens([(url) => answer(url)], feedUrl),
+          binding(yield* Ref.make(Option.some("account-a"))),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+    yield* loader.settled;
+    const running = Option.getOrThrow(yield* loader.running);
+    const auth = yield* Layer.build(authLayer).pipe(
+      Effect.map((context) => Context.get(context, EnvironmentAuth.EnvironmentAuth)),
+    );
+    const owner = yield* auth.issueSession({
+      scopes: [AuthOrchestrationReadScope, AuthSettingsWriteScope],
+    });
+    const routeServer = yield* Layer.build(
+      HttpRouter.serve(routeLayer, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(AddonLoader, loader),
+            Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth),
+          ),
+        ),
+        Layer.provideMerge(NodeHttpServer.layerTest),
+      ),
+    );
+    const client = Context.get(routeServer, HttpClient.HttpClient);
+    const webJs = client
+      .execute(
+        HttpClientRequest.get(addonWebRoute(running.manifestSha256, "web.js")).pipe(
+          HttpClientRequest.bearerToken(owner.token),
+        ),
+      )
+      .pipe(Effect.map((response) => response.status));
+    // The RPC as a socket opened before the refusal holds it.
+    const { rpcHandlers } = yield* host.current;
+    const ping = (
+      rpcHandlers["ext.example.ping"] as unknown as (
+        payload: unknown,
+        options: unknown,
+      ) => Effect.Effect<unknown>
+    )({ name: "Ada" }, {}).pipe(Effect.exit);
+    const config = yield* ServerConfig.ServerConfig;
+    const cached = path.join(config.stateDir, "addons", "example", VERSION);
+    return {
+      loader,
+      host,
+      webJs,
+      ping,
+      cached,
+      refuse: () => {
+        answer = refusedWith("disabled", 403);
+      },
+    };
+  });
+
 describe.runIf(installedExtension() === null)("the example extension as a runtime add-on", () => {
   afterAll(() => resetInstalledExtensionForTest());
 
@@ -1337,6 +1430,126 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
         assert.isFalse(isExtensionAvailable());
         assert.isFalse(Option.getOrThrow(yield* loader.running).available);
         assert.isFalse(yield* fs.exists(path.join(root, VERSION)));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(hostServices),
+        Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+      ),
+  );
+
+  it.live("a refusal whose cleanup is interrupted still leaves nothing reachable", () =>
+    Effect.gen(function* () {
+      resetInstalledExtensionForTest();
+      const fs = yield* FileSystem.FileSystem;
+      // The host turns it off, then the add-on's own cleanup interrupts.
+      const harness = yield* revocationHarness((host) => ({
+        ...host,
+        setAvailable: (next) =>
+          next
+            ? host.setAvailable(true)
+            : host.setAvailable(false).pipe(Effect.andThen(Effect.interrupt)),
+      }));
+      assert.strictEqual(yield* harness.webJs, 200);
+      assert.isTrue(Exit.isSuccess(yield* harness.ping));
+
+      harness.refuse();
+      // The interruption is the check's outcome, not swallowed.
+      assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(harness.loader.recheck)));
+      assert.strictEqual(yield* harness.webJs, 404);
+      assert.isTrue(Exit.isFailure(yield* harness.ping));
+      assert.isFalse(isExtensionAvailable());
+      assert.isTrue(Option.isNone((yield* harness.host.current).activeId));
+      assert.isFalse(Option.getOrThrow(yield* harness.loader.running).available);
+      assert.isFalse(yield* fs.exists(harness.cached));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(hostServices),
+      Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+    ),
+  );
+
+  it.live("a refusal cancelled during the add-on's cleanup still leaves nothing reachable", () =>
+    Effect.gen(function* () {
+      resetInstalledExtensionForTest();
+      const fs = yield* FileSystem.FileSystem;
+      const cleaning = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      // The host turns it off; the add-on's cleanup then waits until released.
+      const harness = yield* revocationHarness((host) => ({
+        ...host,
+        setAvailable: (next) =>
+          next
+            ? host.setAvailable(true)
+            : host.setAvailable(false).pipe(
+                Effect.tap(() => Deferred.succeed(cleaning, undefined)),
+                Effect.tap(() => Deferred.await(release)),
+              ),
+      }));
+      assert.strictEqual(yield* harness.webJs, 200);
+
+      harness.refuse();
+      const check = yield* Effect.forkChild(harness.loader.recheck);
+      yield* Deferred.await(cleaning);
+      // Cancelled from outside while the cleanup runs (the request is sent, not awaited: the
+      // transition finishes first); the cleanup then finishes.
+      yield* Effect.sync(() => check.interruptUnsafe());
+      yield* Deferred.succeed(release, undefined);
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(check)));
+      assert.strictEqual(yield* harness.webJs, 404);
+      assert.isTrue(Exit.isFailure(yield* harness.ping));
+      assert.isFalse(isExtensionAvailable());
+      assert.isTrue(Option.isNone((yield* harness.host.current).activeId));
+      assert.isFalse(Option.getOrThrow(yield* harness.loader.running).available);
+      assert.isFalse(yield* fs.exists(harness.cached));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(hostServices),
+      Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+    ),
+  );
+
+  it.live(
+    "a host that fails before switching off leaves nothing reachable, and is asked again",
+    () =>
+      Effect.gen(function* () {
+        resetInstalledExtensionForTest();
+        const fs = yield* FileSystem.FileSystem;
+        let offAttempts = 0;
+        // The first switch off fails before the host does anything; later ones work.
+        const harness = yield* revocationHarness((host) => ({
+          ...host,
+          setAvailable: (next) =>
+            Effect.suspend(() => {
+              if (next) return host.setAvailable(true);
+              offAttempts += 1;
+              return offAttempts === 1
+                ? Effect.die(new Error("the host broke before switching"))
+                : host.setAvailable(false);
+            }),
+        }));
+        assert.strictEqual(yield* harness.webJs, 200);
+        assert.isTrue(Exit.isSuccess(yield* harness.ping));
+
+        harness.refuse();
+        yield* harness.loader.recheck;
+        assert.strictEqual(offAttempts, 1);
+        // The host still holds the registration, but the loader's own gate refuses it all.
+        assert.isTrue(Option.isSome((yield* harness.host.current).activeId));
+        assert.strictEqual(yield* harness.webJs, 404);
+        assert.isTrue(Exit.isFailure(yield* harness.ping));
+        assert.isFalse(Option.getOrThrow(yield* harness.loader.running).available);
+        assert.isFalse(yield* fs.exists(harness.cached));
+
+        // The next check asks the host again, though the loader already has it off.
+        yield* harness.loader.recheck;
+        assert.strictEqual(offAttempts, 2);
+        assert.isTrue(Option.isNone((yield* harness.host.current).activeId));
+        assert.isFalse(isExtensionAvailable());
+        assert.strictEqual(yield* harness.webJs, 404);
+        assert.isTrue(Exit.isFailure(yield* harness.ping));
+        // And once the host is off, nothing asks it again.
+        yield* harness.loader.recheck;
+        assert.strictEqual(offAttempts, 2);
       }).pipe(
         Effect.scoped,
         Effect.provide(hostServices),

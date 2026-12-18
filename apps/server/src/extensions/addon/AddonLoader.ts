@@ -30,6 +30,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -41,6 +42,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as RpcSchema from "effect/rpc/RpcSchema";
 import {
   FetchHttpClient,
   HttpClient,
@@ -384,10 +386,14 @@ const removeOwnEntry = Effect.fn("AddonLoader.removeOwnEntry")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const entry = path.join(dir, name);
-  const info = yield* fs.lstat(entry).pipe(Effect.option);
-  if (Option.isNone(info)) return;
+  const info = yield* fs.lstat(entry).pipe(Effect.result);
+  if (info._tag === "Failure") {
+    // Gone already is done; anything else (no permission to look) leaves it in place.
+    if (isNotFound(info.failure)) return;
+    return yield* cacheError(`${entry} cannot be read`, info.failure);
+  }
   yield* fs
-    .remove(entry, { recursive: info.value.type === "Directory" })
+    .remove(entry, { recursive: info.success.type === "Directory" })
     .pipe(Effect.mapError((cause) => cacheError(`${entry} could not be removed`, cause)));
 });
 
@@ -565,12 +571,24 @@ export type AddonResolution =
   /** No valid copy, from the channel or the cache, or the new floor could not be saved. */
   | { readonly _tag: "None" };
 
-/** Recovers from a failure or defect with `recover`; an interruption still interrupts. */
+/**
+ * Recovers from a failure or defect with `recover`; an interruption still interrupts, with its
+ * original interruptions and any defect that came with them (a typed failure beside them is the
+ * one thing dropped: the caller does not declare it).
+ */
 const recoverUnlessInterrupted =
   <B, E2, R2>(recover: (cause: Cause.Cause<unknown>) => Effect.Effect<B, E2, R2>) =>
   <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A | B, E2, R | R2> =>
     Effect.catchCause(self, (cause) =>
-      Cause.hasInterrupts(cause) ? Effect.interrupt : recover(cause),
+      Cause.hasInterrupts(cause)
+        ? Effect.failCause(
+            Cause.fromReasons(
+              cause.reasons.filter(
+                (reason): reason is Cause.Die | Cause.Interrupt => !Cause.isFailReason(reason),
+              ),
+            ),
+          )
+        : recover(cause),
     );
 
 /**
@@ -897,8 +915,70 @@ const importVerifiedModule = Effect.fn("AddonLoader.importVerifiedModule")(funct
   });
 });
 
-/** Imports the verified server module and installs it; false when it does not run. */
-const activateAddon = Effect.fn("AddonLoader.activate")(function* (addon: VerifiedAddon) {
+/**
+ * `register` with every RPC handler and agent tool it installs behind `open`, the loader's own
+ * switch: while it is off they refuse, whatever the host managed to do with the registration.
+ */
+const gateRegistration = (
+  contracts: ExtensionContracts,
+  register: RegisterServerExtension,
+  open: Effect.Effect<boolean>,
+): RegisterServerExtension => {
+  const message = `The ${contracts.id} extension is not available to this server's account.`;
+  const streams = new Set<string>();
+  for (const [tag, rpc] of contracts.rpcs.requests) {
+    if (RpcSchema.isStreamSchema((rpc as unknown as { successSchema: Schema.Top }).successSchema)) {
+      streams.add(tag);
+    }
+  }
+  type Handler = (payload: unknown, options: unknown) => unknown;
+  return (ctx) =>
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a registration may fail with anything; the host records it
+    register({
+      ...ctx,
+      handle: (handlers) => {
+        const gated: Record<string, Handler> = {};
+        for (const [tag, handler] of Object.entries(handlers as Record<string, Handler>)) {
+          if (typeof handler !== "function") continue;
+          gated[tag] = streams.has(tag)
+            ? (payload, options) =>
+                Stream.unwrap(
+                  Effect.map(open, (yes) =>
+                    yes
+                      ? (handler(payload, options) as Stream.Stream<unknown, unknown>)
+                      : Stream.die(new Error(message)),
+                  ),
+                )
+            : (payload, options) =>
+                Effect.flatMap(open, (yes) =>
+                  yes
+                    ? (handler(payload, options) as Effect.Effect<unknown, never>)
+                    : Effect.die(new Error(message)),
+                );
+        }
+        return ctx.handle(gated as unknown as Parameters<typeof ctx.handle>[0]);
+      },
+      addAgentTool: (tool) =>
+        ctx.addAgentTool({
+          ...tool,
+          handle: (params) =>
+            Effect.flatMap(open, (yes) =>
+              yes
+                ? tool.handle(params)
+                : Effect.fail({ code: "capability_denied" as const, message }),
+            ),
+        }),
+    });
+};
+
+/**
+ * Imports the verified server module and installs it behind `open` (see `gateRegistration`); false
+ * when it does not run.
+ */
+const activateAddon = Effect.fn("AddonLoader.activate")(function* (
+  addon: VerifiedAddon,
+  open: Effect.Effect<boolean>,
+) {
   const host = yield* ServerExtensionHost.ServerExtensionHost;
   const serverModule = addon.files.get("server.js");
   if (serverModule === undefined) return false;
@@ -923,7 +1003,7 @@ const activateAddon = Effect.fn("AddonLoader.activate")(function* (addon: Verifi
     });
     return false;
   }
-  return yield* host.install(contracts, register, {
+  return yield* host.install(contracts, gateRegistration(contracts, register, open), {
     manifestSha256: addon.manifestSha256,
     truhubVersion: addon.manifest.truhubVersion,
   });
@@ -957,7 +1037,14 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
   const path = yield* Path.Path;
   const binding = yield* KevBinding.KevBinding;
   const host = yield* ServerExtensionHost.ServerExtensionHost;
-  const running = yield* Ref.make(Option.none<RunningAddon>());
+  const running = yield* Ref.make(Option.none<Omit<RunningAddon, "available">>());
+  // The loader's own switch, and the only one access depends on: the web route, and every RPC and
+  // agent tool of the add-on (see `gateRegistration`), refuse while it is off, whatever the host's
+  // registration still holds.
+  const open = yield* Ref.make(false);
+  // False while the host may not match `open`: a switch that failed or was cut short. Every check
+  // asks the host again until it confirms.
+  const hostInStep = yield* Ref.make(true);
   const services = yield* Effect.context<
     | WorkUpdateToken.WorkUpdateToken
     | HttpClient.HttpClient
@@ -979,20 +1066,33 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
   // never bring back what was refused.
   const revoked = yield* Ref.make(false);
 
-  const setAvailable = Effect.fn("AddonLoader.setAvailable")(function* (available: boolean) {
-    const current = yield* Ref.get(running);
-    if (Option.isNone(current) || current.value.available === available) return;
-    // A host that fails to switch leaves the add-on off here: the web route refuses its files.
-    const now = yield* host.setAvailable(available).pipe(
-      recoverUnlessInterrupted((cause) =>
-        Effect.logError("the add-on host failed to switch; it stays off", {
+  /**
+   * Turns the add-on off (closing `open` before the host is asked, so nothing the host or the
+   * add-on's cleanup does can leave it reachable) or on (once the host confirms). A host that fails
+   * or is interrupted leaves it off and is asked again at the next check; an interruption is
+   * passed on, with its original cause, once the loader's state is settled.
+   */
+  const setAvailable = (available: boolean) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        if (Option.isNone(yield* Ref.get(running))) return;
+        if ((yield* Ref.get(open)) === available && (yield* Ref.get(hostInStep))) return;
+        yield* Ref.set(hostInStep, false);
+        if (!available) yield* Ref.set(open, false);
+        const exit = yield* Effect.exit(restore(host.setAvailable(available)));
+        if (Exit.isSuccess(exit)) {
+          // Off is confirmed by the host reporting off; on, by it reporting on (or off: in step).
+          yield* Ref.set(open, available && exit.value);
+          yield* Ref.set(hostInStep, available || !exit.value);
+          return;
+        }
+        if (Cause.hasInterrupts(exit.cause)) return yield* Effect.failCause(exit.cause);
+        yield* Effect.logError("the add-on host failed to switch; it stays off", {
           available,
-          cause,
-        }).pipe(Effect.as(false)),
-      ),
-    );
-    yield* Ref.set(running, Option.some({ ...current.value, available: now }));
-  });
+          cause: exit.cause,
+        });
+      }),
+    ).pipe(Effect.withSpan("AddonLoader.setAvailable"));
 
   const revoke = revokeAddonCache(root).pipe(
     Effect.andThen(Ref.set(revokePending, false)),
@@ -1021,6 +1121,8 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
         yield* Ref.set(lastCheck, { account, at: yield* Clock.currentTimeMillis });
         // Another person, or none: off before asking again, so nothing runs for the wrong person.
         if (!sameAccount(account, previous.account)) yield* setAvailable(false);
+        // A switch off the host never confirmed is asked again, though the loader has it off.
+        if (!(yield* Ref.get(hostInStep))) yield* setAvailable(false);
         if (yield* Ref.get(revokePending)) yield* revoke;
         // An answer is for the binding it was asked with; a change meanwhile voids a grant.
         const stillBound = Effect.map(binding.account, (now) => sameAccount(now, account));
@@ -1033,9 +1135,14 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
         });
         if (resolution._tag === "Denied") {
           // A refusal counts even if another person bound meanwhile: the refused account's cache
-          // goes. Off first, in memory, whatever the disk does next.
-          yield* Ref.set(revoked, true);
-          yield* setAvailable(false).pipe(Effect.ensuring(revoke));
+          // goes. Off first, in memory, whatever the host and the disk do next. The whole
+          // transition runs to its end; an interruption meanwhile takes effect after it.
+          yield* Effect.uninterruptible(
+            Ref.set(revoked, true).pipe(
+              Effect.andThen(setAvailable(false)),
+              Effect.ensuring(revoke),
+            ),
+          );
           return;
         }
         if (!(yield* stillBound)) {
@@ -1079,7 +1186,14 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
           }
           return;
         }
-        if (!(yield* activateAddon(addon))) return;
+        // Open while it installs, and shut again unless the install succeeds.
+        yield* Ref.set(open, true);
+        const installed = yield* activateAddon(addon, Ref.get(open)).pipe(
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit) && exit.value ? Effect.void : Ref.set(open, false),
+          ),
+        );
+        if (!installed) return;
         const file = (name: string) => addon.files.get(name) ?? new Uint8Array();
         yield* Ref.set(
           running,
@@ -1087,7 +1201,6 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
             manifest: addon.manifest,
             source,
             manifestSha256: addon.manifestSha256,
-            available: true,
             webFiles: {
               [ADDON_MANIFEST_FILE]: addon.manifestBytes,
               [ADDON_SIGNATURE_FILE]: addon.signature,
@@ -1134,7 +1247,9 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
   );
 
   return AddonLoader.of({
-    running: Ref.get(running),
+    running: Effect.zipWith(Ref.get(running), Ref.get(open), (current, available) =>
+      Option.map(current, (addon) => ({ ...addon, available })),
+    ),
     settled: Fiber.await(fiber).pipe(Effect.asVoid),
     recheck: check,
   });
