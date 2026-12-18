@@ -2713,6 +2713,33 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  // GitHub answers 404 to the diff media type for some write-only collaborators while the
+  // files API still answers them.
+  it.effect("reads the files page when GitHub hides the whole diff behind a 404", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.fail(
+          new GitHubRequestPolicy.GitHubApiNotFoundError({
+            host: "github.com",
+            operation: "getPullRequestDiff",
+          }),
+        ),
+      );
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(pullRequestFiles(2, 1))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const diff = yield* cli.getPullRequestDiff({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+      });
+
+      expect(diff.patch).toContain("diff --git a/src/file1.ts b/src/file1.ts");
+      assert.strictEqual(pathAt(1), "repos/acme/web/pulls/7/files?per_page=30&page=1");
+    }),
+  );
+
   it.effect("cuts one withheld file out of GitHub's whole diff", () =>
     Effect.gen(function* () {
       const sdk = "diff --git a/patches/sdk.patch b/patches/sdk.patch\n@@ -1 +1 @@\n-old\n+new\n";
