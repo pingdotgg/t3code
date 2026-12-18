@@ -4523,7 +4523,7 @@ const layerWsRpc = (
           [WS_METHODS.sourceControlCloneRepository]: (input) =>
             sourceControlRepositories.cloneRepository(input),
           [WS_METHODS.sourceControlTrackedRepositories]: ({ paths }) =>
-            ProjectService.listTrackedRepositories(projectStore, repositoryIdentityResolver, paths),
+            projectService.listTrackedRepositories(paths),
           [WS_METHODS.sourceControlPublishHost]: (input) =>
             sourceControlRepositories.publishHost(input),
           [WS_METHODS.sourceControlSignInStart]: (input) => sourceControlSignIn.start(input),

@@ -9,6 +9,7 @@ import {
   type ProjectTrackedFolder,
   type ProjectUpdatePayload,
   type ProjectSnapshot,
+  type RepositoryIdentity,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -45,7 +46,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import type { RepositoryIdentityResolver } from "./RepositoryIdentityResolver.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
@@ -202,35 +202,19 @@ export class ProjectService extends Context.Service<
     readonly listShells: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectOperationError>;
+    /**
+     * Repository identities of `paths` that are registered tracked folders. Unregistered paths and
+     * folders without a resolvable remote are skipped.
+     */
+    readonly listTrackedRepositories: (
+      paths: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<RepositoryIdentity>>;
     /** Monotonic counter bumped whenever projects or their workspace/tracked folders change. */
     readonly topologyRevision: Effect.Effect<number>;
   }
 >()("t3/project/ProjectService") {}
 
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
-
-export const listTrackedRepositories = Effect.fn("ProjectService.listTrackedRepositories")(
-  function* (
-    projects: ProjectStore.ProjectStoreV2["Service"],
-    resolver: RepositoryIdentityResolver["Service"],
-    paths: readonly string[],
-  ) {
-    const shells = yield* Effect.result(projects.listShells());
-    if (Result.isFailure(shells)) {
-      yield* Effect.logWarning("Could not list projects for account overrides", shells.failure);
-      return [];
-    }
-    const tracked = new Set(
-      shells.success.flatMap(({ trackedFolders }) => trackedFolders?.map((f) => f.path) ?? []),
-    );
-    const identities = yield* Effect.forEach(
-      new Set(paths.filter((path) => tracked.has(path))),
-      (path) => resolver.resolve(path).pipe(Effect.orElseSucceed(() => null)),
-      { concurrency: 4 },
-    );
-    return identities.filter((identity) => identity !== null);
-  },
-);
 
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -1071,6 +1055,25 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const listTrackedRepositories: ProjectService["Service"]["listTrackedRepositories"] = Effect.fn(
+    "ProjectService.listTrackedRepositories",
+  )(function* (paths) {
+    const shells = yield* Effect.result(projects.listShells());
+    if (Result.isFailure(shells)) {
+      yield* Effect.logWarning("Could not list projects for tracked repositories", shells.failure);
+      return [];
+    }
+    const tracked = new Set(
+      shells.success.flatMap(({ trackedFolders }) => trackedFolders?.map((f) => f.path) ?? []),
+    );
+    const identities = yield* Effect.forEach(
+      new Set(paths.filter((path) => tracked.has(path))),
+      projectEnrichment.readRepositoryIdentity,
+      { concurrency: 4 },
+    );
+    return identities.filter((identity) => identity !== null);
+  });
+
   return ProjectService.of({
     create,
     bootstrap,
@@ -1084,6 +1087,7 @@ export const make = Effect.gen(function* () {
     listPage,
     getShell,
     listShells,
+    listTrackedRepositories,
     topologyRevision: Effect.sync(() => topologyRevision),
   });
 });
