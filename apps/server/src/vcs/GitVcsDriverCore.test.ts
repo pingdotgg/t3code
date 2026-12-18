@@ -6077,6 +6077,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       ),
     );
 
+    it.effect(
+      "does not report a touched but unchanged binary file when skipping index refresh",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const file = (yield* Path.Path).join(cwd, "blob.bin");
+          NodeFS.writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0x03]));
+          yield* fileSystem.utimes(file, 1_600_000_000, 1_600_000_000);
+          yield* git(cwd, ["add", "blob.bin"]);
+          yield* git(cwd, ["commit", "-m", "add binary file"]);
+
+          yield* driver.statusDetailsLocal(cwd);
+          yield* fileSystem.utimes(file, 1_600_000_100, 1_600_000_100);
+          const status = yield* driver.statusDetailsLocal(cwd);
+
+          assert.isFalse(status.hasWorkingTreeChanges);
+          assert.deepStrictEqual(status.workingTree.files, []);
+        }),
+    );
+
     it.effect("gives status and the numstat their full timeout after a slow index refresh", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
