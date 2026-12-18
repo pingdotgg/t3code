@@ -8966,6 +8966,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (noticeKind === "command" ||
         (command.notification?.source.kind === "monitor" &&
           command.notification.source.pullRequest !== undefined));
+    // A server notice about another thread's work, such as a launched thread ending. A handoff
+    // continuation names its own thread as sender and has to wait for the turn to end.
+    const otherThreadNotice =
+      command.creationSource === "server" &&
+      noticeKind === "system" &&
+      command.senderThreadId === undefined &&
+      command.dispatchMode.type === "queue_after_active";
     if (
       !freshContext &&
       // A steer follow-up was declined by the active turn; steering it again loses it.
@@ -8977,7 +8984,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (id) =>
               projection.subagents.find((task) => task.id === id)?.completionWake === "always",
           )
-        : noticeKind === "delegated_task" || goalNotice)
+        : noticeKind === "delegated_task" || goalNotice || otherThreadNotice)
     ) {
       const active = projection.runs.find((run) => run.status === "running");
       const providerThread = projection.providerThreads.find(
