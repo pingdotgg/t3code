@@ -9,6 +9,7 @@ import { flushSync } from "react-dom";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { setResizePaused } from "../lib/observeResize";
 import { preparedChats } from "../threadSwitch";
+import { ThreadShowContext } from "../state/useVisibleAtom";
 import { pausableRegistry } from "../state/pausedRegistry";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
@@ -214,6 +215,7 @@ function SlotContent({
   resume: () => void;
 }) {
   const composer = useComposerHandleContext();
+  const [onShow] = useState(() => new Set<() => void>());
   // Embedded documents must stop on exit. A placeholder would change the list height.
   const rows = useQuietThreadVisibleTurnItems(!active && chat.routeKind === "server" ? chat : null);
   const drop = rows.some(
@@ -241,6 +243,7 @@ function SlotContent({
           const pinned = list && list.scrollHeight - list.scrollTop - list.clientHeight <= 1;
           flushSync(resume);
           if (list && pinned) list.scrollTop = list.scrollHeight;
+          return onShow;
         });
         if (active) return;
         for (const media of element.querySelectorAll<HTMLMediaElement>("audio,video"))
@@ -264,7 +267,9 @@ function SlotContent({
       <BackgroundThreadContext value={inactive}>
         <HiddenThreadContext value={inactive}>
           <ComposerHandleContext value={active ? composer : null}>
-            <ChatView {...chat} />
+            <ThreadShowContext value={inactive ? onShow : null}>
+              <ChatView {...chat} />
+            </ThreadShowContext>
           </ComposerHandleContext>
         </HiddenThreadContext>
       </BackgroundThreadContext>

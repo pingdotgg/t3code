@@ -320,6 +320,7 @@ import {
   resolveProviderMentionSkillsForCwd,
   resolveProvidersForCwd,
 } from "@t3tools/client-runtime/providerSkills";
+import { useReadOnThreadShow, useVisibleAtom } from "../state/useVisibleAtom";
 import { chatGitStatusAtom, NO_CHAT_GIT_STATUS_ATOM, vcsEnvironment } from "../state/vcs";
 import {
   type EnvironmentPresentation,
@@ -2066,6 +2067,7 @@ export default function ChatView(props: ChatViewProps) {
           environmentId,
           input: { cwd: gitStatusCwd },
         });
+  useReadOnThreadShow(gitStatusAtom);
   const workspaceRevision = useWorkspaceRevision({
     threadKey: activeThreadKey,
     // A running thread can change the workspace after this visit's reads began.
@@ -2083,16 +2085,19 @@ export default function ChatView(props: ChatViewProps) {
       : `${environmentId}\u0000${gitStatusCwd}\u0000${workspaceRevision.revision}`;
   const gitStatusQuery = {
     data: useAtomValue(
-      gitStatusAtom
-        ? chatGitStatusAtom(
-            workspaceRevision.pending
-              ? revisionedQuery(gitStatusAtom, undefined, { startedUnder: gitStatusRevision })
-              : revisionedQuery(
-                  gitStatusAtom,
-                  workspaceMutationId === null ? undefined : gitStatusRevision,
-                ),
-          )
-        : NO_CHAT_GIT_STATUS_ATOM,
+      useVisibleAtom(
+        gitStatusAtom
+          ? chatGitStatusAtom(
+              workspaceRevision.pending
+                ? revisionedQuery(gitStatusAtom, undefined, { startedUnder: gitStatusRevision })
+                : revisionedQuery(
+                    gitStatusAtom,
+                    workspaceMutationId === null ? undefined : gitStatusRevision,
+                  ),
+            )
+          : null,
+        NO_CHAT_GIT_STATUS_ATOM,
+      ),
     ),
     refresh: useEnvironmentQueryRefresh(gitStatusAtom).refresh,
   };
@@ -2516,7 +2521,7 @@ export default function ChatView(props: ChatViewProps) {
     linkedKey: linkedThreadPullRequestKey,
     hasDetail: hasLinkedPullRequestDetail,
   } = useThreadLinkedPullRequest({
-    serverThreadRef: isServerThread ? activeThreadRef : null,
+    serverThreadRef: isServerThread && !hiddenThread ? activeThreadRef : null,
     environmentId: activeThreadRef?.environmentId ?? null,
     persisted: isServerThread
       ? (activeThreadShell?.linkedPullRequest ?? activeThread?.linkedPullRequest ?? null)
@@ -4707,7 +4712,10 @@ export default function ChatView(props: ChatViewProps) {
               </div>
             </div>
 
-            {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser ? (
+            {!hiddenThread &&
+            canOperatePreview &&
+            activeThreadRef &&
+            activeEnvironmentServerBrowser ? (
               <PreviewSessionSync threadRef={activeThreadRef} />
             ) : null}
             {activeThreadRef && shownPreviewMiniPlayer && !embedded ? (

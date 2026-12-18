@@ -1511,7 +1511,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isLoading: isComposerMenuLoading,
     emptyState: composerMenuEmptyState,
   } = useComposerMenuItems({
-    composerTrigger,
+    composerTrigger: hiddenThread ? null : composerTrigger,
     environmentId,
     linkedEnvironments,
     gitCwd,

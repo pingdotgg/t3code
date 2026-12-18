@@ -7,11 +7,16 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages, msg } from "gt-react";
 import { useContext } from "react";
 
+import { useVisibleAtom } from "./useVisibleAtom";
 import type { MessageResolver } from "../i18n/messages";
 
 const EMPTY_ASYNC_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
   Atom.withLabel("web-environment-query:empty"),
 );
+
+function useQueryAtom<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null) {
+  return useVisibleAtom(atom, EMPTY_ASYNC_RESULT_ATOM);
+}
 
 export interface EnvironmentQueryView<A, E = unknown> {
   readonly data: A | null;
@@ -48,7 +53,7 @@ export function useEnvironmentQuery<A, E>(
 ): EnvironmentQueryView<A, E> {
   const currentMessages = useMessages();
   const resolve = providedResolve ?? currentMessages;
-  const selectedAtom = atom ?? EMPTY_ASYNC_RESULT_ATOM;
+  const selectedAtom = useQueryAtom(atom);
   const result = useAtomValue(selectedAtom);
   const refresh = useAtomRefresh(selectedAtom);
   return {
@@ -68,7 +73,7 @@ export function useEnvironmentQuerySelector<A, E, B>(
   atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null,
   select: (result: AsyncResult.AsyncResult<A, E>) => B,
 ): B {
-  return useAtomValue(atom ?? EMPTY_ASYNC_RESULT_ATOM, select);
+  return useAtomValue(useQueryAtom(atom), select);
 }
 
 const queryDataAtoms = new WeakMap<object, Atom.Atom<unknown>>();
@@ -95,7 +100,7 @@ export function environmentQueryDataAtom<A, E>(
 export function useEnvironmentQueryData<A, E>(
   atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null,
 ): A | null {
-  return useAtomValue(environmentQueryDataAtom<A, E>(atom ?? EMPTY_ASYNC_RESULT_ATOM));
+  return useAtomValue(environmentQueryDataAtom(useQueryAtom(atom)));
 }
 
 type QueryResultAtom = Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>;
@@ -121,9 +126,7 @@ export function useEnvironmentQueryIsNewer(
   query: QueryResultAtom | null,
   than: QueryResultAtom | null,
 ): boolean {
-  return useAtomValue(
-    queryIsNewerAtom(query ?? EMPTY_ASYNC_RESULT_ATOM, than ?? EMPTY_ASYNC_RESULT_ATOM),
-  );
+  return useAtomValue(queryIsNewerAtom(useQueryAtom(query), useQueryAtom(than)));
 }
 
 /** Returns refresh and call-time pending state without subscribing to it. */
@@ -131,7 +134,7 @@ export function useEnvironmentQueryRefresh<A, E>(
   atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null,
 ): { readonly refresh: () => void; readonly isPending: () => boolean } {
   const registry = useContext(RegistryContext);
-  const selectedAtom = atom ?? EMPTY_ASYNC_RESULT_ATOM;
+  const selectedAtom = useQueryAtom(atom);
   const refresh = useAtomRefresh(selectedAtom);
-  return { refresh, isPending: () => atom !== null && registry.get(selectedAtom).waiting };
+  return { refresh, isPending: () => registry.get(selectedAtom).waiting };
 }

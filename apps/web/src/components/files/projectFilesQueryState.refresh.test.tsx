@@ -73,6 +73,10 @@ const reactHooks = vi.hoisted(() => {
   };
 });
 
+vi.mock("~/state/useVisibleAtom", () => ({
+  useVisibleAtom: (atom: object | null, idle: object) => atom ?? idle,
+}));
+
 vi.mock("@effect/atom-react", () => ({
   useAtomRefresh: (atom: object) => () => {
     atomHooks.registry?.refresh(atom);
