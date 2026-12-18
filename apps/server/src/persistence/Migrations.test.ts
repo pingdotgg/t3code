@@ -149,6 +149,31 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("seeks one webhook task's claimed deliveries in delivery order", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      const rows = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT delivery_id, task_json, request_json, state FROM scheduled_task_webhook_pending
+        WHERE task_id = 'task' AND state IN ('dispatching', 'running', 'completed', 'failed')
+        ORDER BY due_at, rowid LIMIT 1
+      `;
+      const details = rows.map((row) => row.detail);
+      assert.isTrue(
+        details.some(
+          (detail) =>
+            detail.includes("idx_webhook_pending_task_due") && detail.includes("task_id=?"),
+        ),
+        details.join("\n"),
+      );
+      assert.isFalse(
+        details.some((detail) => detail.includes("TEMP B-TREE")),
+        details.join("\n"),
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("strips image bytes stored before #49136 from tool rows with a viewedImagePath", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

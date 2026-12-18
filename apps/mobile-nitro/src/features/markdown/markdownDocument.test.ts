@@ -6,9 +6,17 @@ import {
   markdownLinksJson,
   markdownParts,
   markdownWithMultilineFileLinks,
+  markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
+
+it("keeps artifact tasks read-only without changing links or code examples", () => {
+  const example = "\n\n~~~md\n- [ ] example\n~~~";
+  expect(
+    markdownWithReadOnlyTasks("- [ ] [Plan](https://example.com)\n  - [X] Done" + example),
+  ).toBe("- ☐ [Plan](https://example.com)\n  - ☑ Done" + example);
+});
 
 describe("markdownParts", () => {
   it("splits out images alone on a line, but not ones in code or lists", () => {
@@ -253,6 +261,16 @@ describe("markdownLinksJson", () => {
     expect(entries[1].icon).toBe("file-icons/pierre_markdown.png");
   });
 
+  it("pills root file names with a line suffix, not URL schemes", () => {
+    const entries = JSON.parse(
+      markdownLinksJson("See `Makefile:3`, `index.ts:3` and [mail](mailto:a@b.co).", "#0096af"),
+    );
+    expect(entries.map((entry: { pill: { label: string } }) => entry.pill.label)).toEqual([
+      "Makefile · L3",
+      "index.ts · L3",
+    ]);
+  });
+
   it("uses the default file icon for filenames matching Object.prototype keys", () => {
     const entries = JSON.parse(
       markdownLinksJson(
@@ -264,6 +282,13 @@ describe("markdownLinksJson", () => {
       "file-icons/pierre_default.png",
       "file-icons/pierre_default.png",
     ]);
+  });
+
+  it("leaves split drive paths as code on a host that cannot open them", () => {
+    const markdown = "Open `C:\\Program\nFiles\\app\\a.exe` now";
+    expect(markdownWithMultilineFileLinks(markdown, false)).toBe(markdown);
+    expect(markdownWithMultilineFileLinks(markdown)).toContain("](<C:");
+    expect(markdownLinksJson("Open `C:/src/app.ts` and `C:\\src\\app.ts`", "#0096af")).toBe("");
   });
 
   it("links file paths split across lines inside inline code spans and blockquotes", () => {

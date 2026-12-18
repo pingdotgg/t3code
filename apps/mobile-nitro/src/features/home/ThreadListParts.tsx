@@ -3,10 +3,12 @@ import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-groupi
 import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   type ProjectFolderDot,
-  type ThreadListV2GroupHeading,
+  type ThreadListGroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
+import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
+import type { DetailRoutes } from "../../routes.ts";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -19,7 +21,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
-import { renameThreadGroup, ungroupThreadGroup } from "./threadGroupActions.ts";
+import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
+import { ungroupThreadGroup } from "./threadGroupActions.ts";
 
 const SHELF_LABELS = {
   working: msg({ context: "thread list section" })`Working`,
@@ -31,7 +34,7 @@ const SHELF_LABELS = {
 const SIDEBAR_EDGE_INSET = 18.5;
 export const SHELF_MIN_HEIGHT = 32;
 
-/** apps/mobile's ThreadListV2ShelfHeader: a label, the shelf's count, and a disclosure chevron. */
+/** apps/mobile's ThreadListShelfHeader: a label, the shelf's count, and a disclosure chevron. */
 export function ShelfHeader(props: {
   readonly kind: keyof typeof SHELF_LABELS;
   readonly count: number;
@@ -80,7 +83,7 @@ const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
   working: (theme) => theme.working,
 };
 
-const GROUP_MENU_ACTION_IDS = { rename: "group:rename", ungroup: "group:ungroup" } as const;
+const GROUP_MENU_ACTION_IDS = { edit: "group:edit", ungroup: "group:ungroup" } as const;
 const GROUP_HEADER_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
 const GROUP_CHEVRON_LAYOUT = { width: 20, alignItems: "flex-start" as const };
 const GROUP_TITLE_LAYOUT = { flex: 1 } as const;
@@ -102,9 +105,9 @@ const GROUP_PRESSABLE_LAYOUT = {
   paddingRight: 4,
 };
 
-/** apps/mobile's ThreadListV2GroupHeader: toggles a group's rows, and long press or ⋯ edits it. */
+/** apps/mobile's ThreadListGroupHeader: toggles a group's rows, and long press or ⋯ edits it. */
 export function ThreadGroupHeader(props: {
-  readonly heading: ThreadListV2GroupHeading;
+  readonly heading: ThreadListGroupHeading;
   readonly sharedWakeLabelText: string | undefined;
   /** Every machine under the heading lets this connection change its threads. */
   readonly canEdit: boolean;
@@ -120,12 +123,12 @@ export function ThreadGroupHeader(props: {
   const inactiveNameColor = flattenThemeColor(themeColorWithAlpha(titleColor, 0.25), mutedColor);
   const countLabel = `${heading.count}${heading.partial ? "+" : ""}`;
   const pullRequestLabel = `${heading.pullRequestCount}${heading.partial ? "+" : ""}`;
-  const renameTitle = m(msg("Rename group"));
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const ungroupTitle = m(msg("Ungroup threads"));
   const contextMenuItems: ReadonlyArray<MenuEntry> = [
     {
-      id: GROUP_MENU_ACTION_IDS.rename,
-      title: renameTitle,
+      id: GROUP_MENU_ACTION_IDS.edit,
+      title: m(msg("Edit group")),
       systemImage: "pencil",
       disabled: !props.canEdit,
     },
@@ -147,7 +150,7 @@ export function ThreadGroupHeader(props: {
     ...(entry.destructive === undefined ? {} : { destructive: entry.destructive }),
   }));
   const handleMenuAction = (id: string) => {
-    if (id === GROUP_MENU_ACTION_IDS.rename) void renameThreadGroup(heading.group);
+    if (id === GROUP_MENU_ACTION_IDS.edit) navigation.push("ThreadGroupEdit", heading.group);
     if (id === GROUP_MENU_ACTION_IDS.ungroup) void ungroupThreadGroup(heading.group);
   };
   return (
@@ -160,6 +163,13 @@ export function ThreadGroupHeader(props: {
         paddingRight: sidebarPane ? 12 : 4,
       }}
     >
+      {heading.group.icon && heading.group.icon.kind !== "emoji" ? (
+        <ThreadGroupTint
+          color={heading.group.icon.color}
+          heading
+          end={heading.collapsed && !heading.active}
+        />
+      ) : null}
       <ContextMenu items={contextMenuItems} onSelect={handleMenuAction} layout={GROUP_TITLE_LAYOUT}>
         <Pressable onPress={props.onToggle} layout={GROUP_PRESSABLE_LAYOUT}>
           {/* As wide as a row's project icon, so the name starts where row titles do. */}
@@ -170,6 +180,7 @@ export function ThreadGroupHeader(props: {
               color={mutedColor}
             />
           </View>
+          {heading.group.icon ? <ThreadGroupIcon icon={heading.group.icon} size={18} /> : null}
           <Text
             fontSize={14}
             fontWeight="medium"
@@ -348,9 +359,11 @@ export function ProjectFolderMoreRow(props: {
   );
 }
 
-/** apps/mobile's ThreadListV2ShowMoreRow under the Settled shelf: the next page of settled rows. */
+/** apps/mobile's ThreadListShowMoreRow under the Settled shelf: the next page of settled rows. */
 export function ShowMoreRow(props: {
   readonly hiddenCount: number;
+  /** Older settled threads are loading, or their last read failed. */
+  readonly state?: "loading" | "failed" | undefined;
   readonly onPress: () => void;
   readonly sidebarPane?: boolean;
 }) {
@@ -360,7 +373,9 @@ export function ShowMoreRow(props: {
   const count = Math.min(props.hiddenCount, THREAD_LIST_SETTLED_PAGE_COUNT);
   return (
     <Pressable
-      onPress={props.onPress}
+      onPress={() => {
+        if (props.state !== "loading") props.onPress();
+      }}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -372,9 +387,13 @@ export function ShowMoreRow(props: {
     >
       <Icon name="chevron.down" size={14} color={color} />
       <Text fontSize={14} color={color} layout={{ flex: 1 }}>
-        {m(
-          msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
-        )}
+        {props.state === "loading"
+          ? m(msg({ context: "older threads are loading" })`Loading`)
+          : props.state === "failed"
+            ? m(msg`Could not load older threads. Retry`)
+            : m(
+                msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
+              )}
       </Text>
     </Pressable>
   );

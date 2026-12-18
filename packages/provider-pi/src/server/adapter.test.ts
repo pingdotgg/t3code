@@ -59,7 +59,7 @@ import {
   at,
   makeFakeChildHandle,
   makeFakePi,
-  makePiAdapter,
+  makeFakePiAdapter,
   makeSessionTreeFake,
   pi,
   piRef,
@@ -138,7 +138,7 @@ const piTurn = (
 const turnCheckpoint = (
   providerTurn: OrchestrationV2ProviderTurn,
   checkpointId = `checkpoint-${providerTurn.ordinal}`,
-): ProviderAdapter.ProviderAdapterV2RollbackTarget => ({
+): ProviderAdapter.ProviderAdapterRollbackTarget => ({
   type: "provider_turn",
   checkpointId: CheckpointId.make(checkpointId),
   appRunOrdinal: providerTurn.ordinal,
@@ -156,7 +156,7 @@ const uncapturedTurns = (
   }),
 ];
 
-type EventPred = (event: ProviderAdapter.ProviderAdapterV2Event) => boolean;
+type EventPred = (event: ProviderAdapter.ProviderAdapterEvent) => boolean;
 const afterEvents = (harness: AdapterHarness.AdapterHarness): EventPred => {
   const seen = new Set(harness.events());
   return (event) => !seen.has(event);
@@ -168,7 +168,7 @@ interface OpenPiOptions {
   readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly model?: string;
   readonly modelSelection?: ModelSelection;
-  readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
+  readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly withOffers?: boolean;
   readonly initialNativeThreadId?: string;
   readonly backgroundCompaction?: Effect.Effect<boolean>;
@@ -181,7 +181,7 @@ const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPi
   const offers = options.withOffers
     ? yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>()
     : undefined;
-  const adapter = yield* makePiAdapter(fake, {
+  const adapter = yield* makeFakePiAdapter(fake, {
     ...(options.forkFake === undefined ? {} : { forkFake: options.forkFake }),
     ...(options.spawner === undefined ? {} : { spawner: options.spawner }),
     ...(offers === undefined
@@ -296,12 +296,12 @@ const wasDispatched = Effect.fn("PiTest.wasDispatched")(function* (
   return committed;
 });
 
-describe("PiAdapterV2", () => {
+describe("PiAdapter", () => {
   piTest(
     "rejects unsupported Plan mode before opening a session or starting a turn",
     Effect.gen(function* () {
       const fake = yield* makeFakePi();
-      const adapter = yield* makePiAdapter(fake);
+      const adapter = yield* makeFakePiAdapter(fake);
       const openError = yield* AdapterHarness.open(adapter, {
         threadId: THREAD_ID,
         providerSessionId: SESSION_ID,
@@ -1983,23 +1983,23 @@ describe("PiAdapterV2", () => {
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
       yield* beginTurn(thread, fake);
-      const patch = "--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-old\n+new\n";
+      const patch = "--- @a.ts\n+++ @a.ts\n@@ -1 +1 @@\n-old\n+new\n";
       const fc = (fileName: string, status: string) =>
         awaitItem(harness, "file_change", (i) => i.fileName === fileName && i.status === status);
       yield* fake.emitAll(
         pi.toolStart("call_edit", "edit", {
-          path: "a.ts",
+          path: "@a.ts",
           edits: [{ oldText: "old", newText: "new" }],
         }),
         pi.toolEnd(
           "call_edit",
           "edit",
-          textResult("Successfully replaced 1 block(s) in a.ts.", {
+          textResult("Successfully replaced 1 block(s) in @a.ts.", {
             details: { diff: "-1 old\n+1 new", patch, firstChangedLine: 1 },
           }),
         ),
-        pi.toolStart("call_write", "write", { path: "b.ts", content: "export {};\n" }),
-        pi.toolEnd("call_write", "write", textResult("Successfully wrote to b.ts")),
+        pi.toolStart("call_write", "write", { path: "@@b.ts", content: "export {};\n" }),
+        pi.toolEnd("call_write", "write", textResult("Successfully wrote to @@b.ts")),
         pi.toolStart("call_edit_failed", "edit", {
           path: "c.ts",
           edits: [{ oldText: "missing", newText: "new" }],
@@ -2008,8 +2008,11 @@ describe("PiAdapterV2", () => {
           isError: true,
         }),
       );
-      assert.equal((yield* fc("a.ts", "completed")).diffStr, patch);
-      assert.equal((yield* fc("b.ts", "completed")).newStr, "export {};\n");
+      assert.equal(
+        (yield* fc("a.ts", "completed")).diffStr,
+        "--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-old\n+new\n",
+      );
+      assert.equal((yield* fc("@b.ts", "completed")).newStr, "export {};\n");
       assert.equal((yield* fc("c.ts", "failed")).diffStr, "Could not find the text in c.ts.");
     }),
   );
@@ -2557,6 +2560,23 @@ describe("PiAdapterV2", () => {
         yield* fake.emit(pi.promptAck(data === undefined ? undefined : { data }));
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
       }),
+  );
+
+  piTest(
+    "does not report an unread steer as delivered when Pi exits",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      fake.setStreaming(true);
+      const messageId = yield* turn.steer("Queued behind a tool");
+      yield* harness.awaitEventOf("steer.updated", (event) => event.status === "pending");
+      yield* fake.closeStdout;
+      assert.equal((yield* turn.awaitTerminal()).status, "failed");
+      assert.deepInclude(
+        yield* harness.awaitEventOf("steer.updated", (event) => event.status !== "pending"),
+        { messageId, status: "cancelled" },
+      );
+    }),
   );
 
   piTest(
@@ -3196,10 +3216,19 @@ describe("PiAdapterV2", () => {
       ].join("\n");
       yield* fs.writeFileString(sessionFile, live);
       const fake = yield* makeFakePi({ initialSessionFile: sessionFile });
+      const footer =
+        "\n\n\x1b[38;2;136;136;136m✻ Turn took 4s (Total time 141h 29m 39s · 147 turns)\x1b[0m";
       const forkFake = yield* makeFakePi({
         onPrompt: (_record, emit) =>
           Effect.forEach(
-            [pi.assistantEnd("  add tests for subtract\n"), pi.settled()],
+            [
+              pi.assistantStart,
+              pi.textDelta("  add tests "),
+              pi.textDelta("for subtract"),
+              pi.textEnd("  add tests for subtract"),
+              pi.assistantEnd(`  add tests for subtract${footer}`),
+              pi.settled(),
+            ],
             (event) => emit(event),
             { discard: true },
           ),
