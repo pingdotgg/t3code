@@ -65,6 +65,10 @@ import {
   makeAntigravityUserInputResponse,
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
+import {
+  antigravityPromptFailure,
+  diagnoseAntigravityExit,
+} from "../../provider/acp/AntigravityPromptFailure.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
 import {
   AcpProviderCapabilitiesV2,
@@ -199,6 +203,15 @@ export function makeAntigravityAcpAdapterFlavor(
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      const prompt: typeof runtime.prompt = (...args) =>
+        runtime.prompt(...args).pipe(
+          Effect.catchTags({
+            AcpProcessExitedError: (error) =>
+              diagnoseAntigravityExit(error, profileMcpLogFile).pipe(
+                Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+              ),
+          }),
+        );
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
@@ -265,7 +278,7 @@ export function makeAntigravityAcpAdapterFlavor(
             profileMcpChecked = true;
           }
           reads.reset();
-          return yield* runtime.prompt(payload, promptOptions);
+          return yield* prompt(payload, promptOptions);
         }),
         cancel: Effect.suspend(() =>
           stopProfileMcpWait === undefined
@@ -419,6 +432,7 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,
+    promptFailure: antigravityPromptFailure,
     checksVersionAtHandshake: true,
     // Antigravity can leave a prompt open without updates; long tools and approvals pause this.
     promptInactivityTimeout: "15 minutes",

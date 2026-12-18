@@ -8556,3 +8556,115 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapter disk full exit classification", () => {
+  const abortAfter = (reason: string) =>
+    `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
+    "x".repeat(180000);
+
+  it.effect.each([
+    { name: "no space left on device", log: abortAfter("no space left on device"), full: true },
+    { name: "database or disk is full", log: abortAfter("database or disk is full"), full: true },
+    { name: "permission denied", log: abortAfter("permission denied"), full: false },
+    {
+      name: "a log cut off by the full disk",
+      log:
+        "E1218 21:12:33.076844  656 dbtrajectory.go:653] TRAJ_STORAGE_V1_DISK_FULL: failed to save step 2: database or disk is full\n" +
+        "E1218 21:12:33.079191  656 errorreport.go:271] write /private/sess",
+      full: true,
+    },
+  ])("classifies an agy exit after $name", ({ log, full }) =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const crypto = yield* SecureRandom.SecureRandom;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const instanceId = ProviderInstanceId.make("antigravity-disk-full-test");
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        profileDirectory,
+        makeRuntime: (input: AntigravityAdapterV2RuntimeInput) =>
+          makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockAgentPath],
+              cwd: input.cwd,
+              env: { T3_ACP_ANTIGRAVITY: "1" },
+            },
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime): RuntimeService => ({
+              ...runtime,
+              prompt: () =>
+                Effect.gen(function* () {
+                  assert.isDefined(input.profileMcpLogFile);
+                  yield* fs
+                    .makeDirectory(path.dirname(input.profileMcpLogFile!), { recursive: true })
+                    .pipe(Effect.orDie);
+                  yield* fs.writeFileString(input.profileMcpLogFile!, log).pipe(Effect.orDie);
+                  return yield* new EffectAcpErrors.AcpProcessExitedError({ code: 2 });
+                }),
+            })),
+          ),
+      });
+      const threadId = ThreadId.make("thread-antigravity-disk-full");
+      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-disk-full"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const collected = yield* session.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* session.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          modelSelection,
+          now: yield* DateTime.now,
+          ordinal: 1,
+          messageText: "continue",
+        }),
+      );
+      const events = yield* Fiber.join(collected);
+      const terminal = events.find((event) => event.type === "turn.terminal");
+      assert.isDefined(terminal);
+      assert.equal(
+        terminal.failure?.code,
+        full ? "provider_storage_full" : null,
+        terminal.failure?.message,
+      );
+      assert.notInclude(terminal.failure!.message, "/private/sess");
+      if (full) {
+        assert.equal(terminal.failure?.retryable, false);
+        assert.include(terminal.failure!.message, "Check free space");
+      }
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
