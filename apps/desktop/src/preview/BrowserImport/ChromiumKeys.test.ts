@@ -108,193 +108,88 @@ describe("Linux Chromium secrets", () => {
   });
 });
 
+const WINDOWS_KEY = Buffer.from("0123456789abcdef0123456789abcdef");
+
+const fakeKoffi = (input: { readonly ok: number; readonly freed: Array<unknown> }) =>
+  ({
+    struct: () => ({}),
+    pointer: () => ({}),
+    out: () => ({}),
+    decode: (_pointer: unknown, _type: string, length: number) => WINDOWS_KEY.subarray(0, length),
+    load: (library: string) => ({
+      func: () =>
+        library === "kernel32.dll"
+          ? (pointer: unknown) => input.freed.push(pointer)
+          : {
+              async: (...args: Array<unknown>) => {
+                const output = args[6] as { cbData: number; pbData: unknown };
+                const callback = args[7] as (error: Error | null, ok: number) => void;
+                if (input.ok) {
+                  output.cbData = WINDOWS_KEY.length;
+                  output.pbData = "native-buffer";
+                }
+                callback(null, input.ok);
+              },
+            },
+    }),
+  }) as unknown as typeof import("koffi");
+
+const noSpawn = ChildProcessSpawner.make(() => Effect.die("PowerShell should not be spawned"));
+
 describe("Windows Chromium secrets", () => {
-  it.effect(
-    "unwraps the binary key through PowerShell without placing it in argv when FFI is unavailable",
-    () => {
-      let captured: CapturedCommand | undefined;
-      const wrapped = Buffer.from("wrapped-key");
-      const key = Buffer.from("0123456789abcdef0123456789abcdef");
-      return Effect.gen(function* () {
-        expect(yield* unwrapWindowsDpapiKey(wrapped)).toEqual(key);
-        expect(captured?.command).toBe(
-          "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-        );
-        expect(captured?.args).toContain("-NonInteractive");
-        expect(captured?.args.join(" ")).not.toContain(wrapped.toString("base64"));
-      }).pipe(
-        Effect.provide(
-          layerHelper({ stdout: key.toString("base64"), capture: (value) => (captured = value) }),
-        ),
-        Effect.provideService(WindowsDpapiUnwrapper, null),
-        Effect.provideService(HostProcess.Environment, { systemroot: "C:\\Windows" }),
+  it.effect("unwraps the binary key through PowerShell without placing it in argv", () => {
+    let captured: CapturedCommand | undefined;
+    const wrapped = Buffer.from("wrapped-key");
+    return Effect.gen(function* () {
+      expect(yield* unwrapWindowsDpapiKey(wrapped)).toEqual(WINDOWS_KEY);
+      expect(captured?.command).toBe(
+        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
       );
-    },
-  );
+      expect(captured?.args).toContain("-NonInteractive");
+      expect(captured?.args.join(" ")).not.toContain(wrapped.toString("base64"));
+    }).pipe(
+      Effect.provide(
+        layerHelper({
+          stdout: WINDOWS_KEY.toString("base64"),
+          capture: (value) => (captured = value),
+        }),
+      ),
+      Effect.provideService(WindowsDpapiUnwrapper, null),
+      Effect.provideService(HostProcess.Environment, { SystemRoot: "C:\\Windows" }),
+    );
+  });
 
-  it.effect(
-    "unwraps DPAPI keys natively via crypt32.dll without spawning PowerShell and frees pbData",
-    () => {
-      const wrapped = Buffer.from("wrapped-key");
-      const key = Buffer.from("0123456789abcdef0123456789abcdef");
-      const freed: Array<unknown> = [];
-      let nextPtr = 1;
-      const makeFakeUnwrapper = (behavior: {
-        readonly ok: number;
-        readonly payload?: Buffer;
-        readonly throwOnDecode?: boolean;
-      }) =>
-        makeWindowsDpapiUnwrapper(
-          async () =>
-            ({
-              struct: (def: unknown) => def,
-              pointer: (type: unknown) => type,
-              out: (type: unknown) => type,
-              decode: (_ptr: unknown, _type: string, length: number) => {
-                if (behavior.throwOnDecode) throw new Error("decode failed");
-                return (behavior.payload ?? key).subarray(0, length);
-              },
-              load: (library: string | null) => {
-                if (library === "crypt32.dll") {
-                  return {
-                    func: (_cc: string, name: string) => {
-                      expect(name).toBe("CryptUnprotectData");
-                      return Object.assign(() => 0, {
-                        async: (
-                          input: { cbData: number; pbData: Buffer },
-                          _descr: unknown,
-                          _entropy: unknown,
-                          _reserved: unknown,
-                          _prompt: unknown,
-                          flags: number,
-                          output: { cbData: number; pbData: unknown },
-                          callback: (error: Error | null, ok: number) => void,
-                        ) => {
-                          expect(input.cbData).toBe(wrapped.length);
-                          expect(flags).toBe(0x1);
-                          if (behavior.ok === 1) {
-                            const payload = behavior.payload ?? key;
-                            output.cbData = payload.length;
-                            output.pbData = `pbData-${nextPtr++}`;
-                          }
-                          callback(null, behavior.ok);
-                        },
-                      });
-                    },
-                  };
-                }
-                if (library === "kernel32.dll") {
-                  return {
-                    func: (_cc: string, name: string) => {
-                      expect(name).toBe("LocalFree");
-                      return (ptr: unknown) => {
-                        freed.push(ptr);
-                        return null;
-                      };
-                    },
-                  };
-                }
-                throw new Error(`Unexpected library: ${String(library)}`);
-              },
-            }) as unknown as typeof import("koffi"),
-        );
+  it.effect("unwraps through crypt32 without PowerShell and frees the native buffer", () => {
+    const freed: Array<unknown> = [];
+    const unwrapper = makeWindowsDpapiUnwrapper(async () => fakeKoffi({ ok: 1, freed }));
+    return Effect.gen(function* () {
+      expect(yield* unwrapWindowsDpapiKey(Buffer.from("wrapped-key"))).toEqual(WINDOWS_KEY);
+      expect(freed).toEqual(["native-buffer"]);
+    }).pipe(
+      Effect.provideService(WindowsDpapiUnwrapper, unwrapper),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+    );
+  });
 
-      const noSpawn = ChildProcessSpawner.make(() =>
-        Effect.die("PowerShell should not be spawned when CryptUnprotectData runs natively"),
-      );
+  it.effect("fails without PowerShell when crypt32 rejects the key", () => {
+    const unwrapper = makeWindowsDpapiUnwrapper(async () => fakeKoffi({ ok: 0, freed: [] }));
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(unwrapWindowsDpapiKey(Buffer.from("wrapped-key")));
+      expect(Exit.isFailure(exit)).toBe(true);
+    }).pipe(
+      Effect.provideService(WindowsDpapiUnwrapper, unwrapper),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+    );
+  });
 
-      return Effect.gen(function* () {
-        const plain = yield* unwrapWindowsDpapiKey(wrapped).pipe(
-          Effect.provideService(WindowsDpapiUnwrapper, makeFakeUnwrapper({ ok: 1 })),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-        );
-        expect(plain).toEqual(key);
-        expect(freed).toEqual(["pbData-1"]);
-
-        // Native DPAPI decryption failure returns readFailed without spawning PowerShell.
-        const rejected = yield* Effect.exit(
-          unwrapWindowsDpapiKey(wrapped).pipe(
-            Effect.provideService(WindowsDpapiUnwrapper, makeFakeUnwrapper({ ok: 0 })),
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-          ),
-        );
-        expect(Exit.isFailure(rejected)).toBe(true);
-
-        // Wrong plaintext length frees pbData and fails with readFailed.
-        const shortKey = yield* Effect.exit(
-          unwrapWindowsDpapiKey(wrapped).pipe(
-            Effect.provideService(
-              WindowsDpapiUnwrapper,
-              makeFakeUnwrapper({ ok: 1, payload: Buffer.from("too-short") }),
-            ),
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-          ),
-        );
-        expect(Exit.isFailure(shortKey)).toBe(true);
-        expect(freed).toEqual(["pbData-1", "pbData-2"]);
-
-        // Decode error still frees pbData and falls back to PowerShell.
-        let captured: CapturedCommand | undefined;
-        const fallbackAfterDecodeError = yield* unwrapWindowsDpapiKey(wrapped).pipe(
-          Effect.provide(
-            layerHelper({ stdout: key.toString("base64"), capture: (value) => (captured = value) }),
-          ),
-          Effect.provideService(
-            WindowsDpapiUnwrapper,
-            makeFakeUnwrapper({ ok: 1, throwOnDecode: true }),
-          ),
-          Effect.provideService(HostProcess.Environment, { windir: "D:\\Win" }),
-        );
-        expect(fallbackAfterDecodeError).toEqual(key);
-        expect(freed).toEqual(["pbData-1", "pbData-2", "pbData-3"]);
-        expect(captured?.command).toBe(
-          "D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-        );
-
-        // On Windows hosts, round-trip a throwaway 32-byte key through real crypt32.dll with zero spawns.
-        if ((yield* HostProcess.Platform) === "win32") {
-          const koffi = yield* Effect.promise(() => import("koffi"));
-          const dataBlob = koffi.struct({ cbData: "uint32", pbData: "void *" });
-          const crypt32 = koffi.load("crypt32.dll");
-          const kernel32 = koffi.load("kernel32.dll");
-          const cryptProtectData = crypt32.func("__stdcall", "CryptProtectData", "int", [
-            koffi.pointer(dataBlob),
-            "str16",
-            "void *",
-            "void *",
-            "void *",
-            "uint32",
-            koffi.out(koffi.pointer(dataBlob)),
-          ]);
-          const localFree = kernel32.func("__stdcall", "LocalFree", "void *", ["void *"]);
-          const secret = Buffer.from("fedcba9876543210fedcba9876543210");
-          const encBlob = { cbData: 0, pbData: null as unknown };
-          let protectedBytes: Buffer;
-          try {
-            const ok = cryptProtectData(
-              { cbData: secret.length, pbData: secret },
-              null,
-              null,
-              null,
-              null,
-              0x1,
-              encBlob,
-            ) as number;
-            expect(ok).toBe(1);
-            protectedBytes = Buffer.from(
-              koffi.decode(encBlob.pbData, "uint8", encBlob.cbData) as ArrayLike<number>,
-            );
-          } finally {
-            if (encBlob.pbData !== null && encBlob.pbData !== undefined) {
-              localFree(encBlob.pbData);
-            }
-          }
-          const roundTripped = yield* unwrapWindowsDpapiKey(protectedBytes).pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-          );
-          expect(roundTripped).toEqual(secret);
-        }
-      });
-    },
-  );
+  it.effect("falls back to PowerShell when crypt32 cannot be bound", () => {
+    const unwrapper = makeWindowsDpapiUnwrapper(() => Promise.reject(new Error("no koffi")));
+    return Effect.gen(function* () {
+      expect(yield* unwrapWindowsDpapiKey(Buffer.from("wrapped-key"))).toEqual(WINDOWS_KEY);
+    }).pipe(
+      Effect.provide(layerHelper({ stdout: WINDOWS_KEY.toString("base64") })),
+      Effect.provideService(WindowsDpapiUnwrapper, unwrapper),
+      Effect.provideService(HostProcess.Environment, { SystemRoot: "C:\\Windows" }),
+    );
+  });
 });

@@ -142,111 +142,67 @@ const WINDOWS_DPAPI_SCRIPT =
   "$plain=[Security.Cryptography.ProtectedData]::Unprotect($encrypted,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);" +
   "[Console]::Out.Write([Convert]::ToBase64String($plain))";
 
-interface DpapiDataBlob {
-  cbData: number;
-  pbData: unknown;
-}
-
-type KoffiDpapiModule = Pick<
-  typeof import("koffi"),
-  "decode" | "load" | "out" | "pointer" | "struct"
->;
-
-interface DpapiBindings {
-  readonly unprotect: (input: DpapiDataBlob, output: DpapiDataBlob) => Promise<number>;
-  readonly decodeBytes: (pointer: unknown, length: number) => ArrayLike<number>;
-  readonly localFree: (pointer: unknown) => unknown;
-}
-
+type DpapiBlob = { cbData: number; pbData: unknown };
+/** Resolves `null` when DPAPI rejects the blob; rejects when crypt32 cannot be bound. */
 export type WindowsDpapiUnwrapperFn = (wrapped: Buffer) => Promise<Buffer | null>;
 
 export function makeWindowsDpapiUnwrapper(
-  loadKoffi: () => Promise<KoffiDpapiModule>,
+  loadKoffi: () => Promise<typeof import("koffi")>,
 ): WindowsDpapiUnwrapperFn {
-  let bindingsPromise: Promise<DpapiBindings> | undefined;
-
-  const getBindings = () =>
-    (bindingsPromise ??= loadKoffi()
-      .then((koffi) => {
-        const dataBlob = koffi.struct({ cbData: "uint32", pbData: "void *" });
-        const crypt32 = koffi.load("crypt32.dll");
-        const kernel32 = koffi.load("kernel32.dll");
-        const cryptUnprotectData = crypt32.func("__stdcall", "CryptUnprotectData", "int", [
-          koffi.pointer(dataBlob),
-          "void *",
-          "void *",
-          "void *",
-          "void *",
-          "uint32",
-          koffi.out(koffi.pointer(dataBlob)),
-        ]);
-        const localFree = kernel32.func("__stdcall", "LocalFree", "void *", ["void *"]);
-        const unprotect: DpapiBindings["unprotect"] = (input, output) =>
-          new Promise<number>((resolve, reject) => {
-            cryptUnprotectData.async(
-              input,
-              null,
-              null,
-              null,
-              null,
-              CRYPTPROTECT_UI_FORBIDDEN,
-              output,
-              (error: Error | null, ok: number) => (error ? reject(error) : resolve(ok)),
-            );
-          });
-        return {
-          unprotect,
-          decodeBytes: (pointer: unknown, length: number) =>
-            koffi.decode(pointer, "uint8", length) as ArrayLike<number>,
-          localFree: (pointer: unknown) => localFree(pointer),
-        };
-      })
-      .catch((error) => {
-        bindingsPromise = undefined;
-        throw error;
-      }));
-
-  return async (wrapped: Buffer) => {
-    const bindings = await getBindings();
-    if (wrapped.length === 0) return null;
-    const outBlob: DpapiDataBlob = { cbData: 0, pbData: null };
+  const bind = async () => {
+    const koffi = await loadKoffi();
+    const blob = koffi.struct({ cbData: "uint32", pbData: "void *" });
+    const unprotect = koffi
+      .load("crypt32.dll")
+      .func("__stdcall", "CryptUnprotectData", "int", [
+        koffi.pointer(blob),
+        "void *",
+        "void *",
+        "void *",
+        "void *",
+        "uint32",
+        koffi.out(koffi.pointer(blob)),
+      ]);
+    const localFree = koffi
+      .load("kernel32.dll")
+      .func("__stdcall", "LocalFree", "void *", ["void *"]);
+    return { koffi, unprotect, localFree };
+  };
+  let bound: ReturnType<typeof bind> | undefined;
+  return async (wrapped) => {
+    const { koffi, unprotect, localFree } = await (bound ??= bind().catch((error) => {
+      bound = undefined;
+      throw error;
+    }));
+    const output: DpapiBlob = { cbData: 0, pbData: null };
     try {
-      const ok = await bindings.unprotect({ cbData: wrapped.length, pbData: wrapped }, outBlob);
-      if (!ok || outBlob.pbData === null || outBlob.pbData === undefined) {
-        return null;
-      }
-      if (outBlob.cbData === 0) {
-        return Buffer.alloc(0);
-      }
-      return Buffer.from(bindings.decodeBytes(outBlob.pbData, outBlob.cbData));
+      const ok = await new Promise<number>((resolve, reject) => {
+        unprotect.async(
+          { cbData: wrapped.length, pbData: wrapped },
+          null,
+          null,
+          null,
+          null,
+          CRYPTPROTECT_UI_FORBIDDEN,
+          output,
+          (error: Error | null, result: number) => (error ? reject(error) : resolve(result)),
+        );
+      });
+      if (!ok || output.pbData == null) return null;
+      return Buffer.from(koffi.decode(output.pbData, "uint8", output.cbData) as ArrayLike<number>);
     } finally {
-      if (outBlob.pbData !== null && outBlob.pbData !== undefined) {
-        bindings.localFree(outBlob.pbData);
-      }
+      if (output.pbData != null) localFree(output.pbData);
     }
   };
 }
 
 const defaultWindowsDpapiUnwrapper = makeWindowsDpapiUnwrapper(() => import("koffi"));
 
-/** Unwraps DPAPI blobs via `crypt32.dll` (`koffi`); `null` forces the PowerShell fallback. */
+/** `null` skips crypt32 and unwraps through PowerShell. */
 export const WindowsDpapiUnwrapper = Context.Reference<WindowsDpapiUnwrapperFn | null>(
   "@t3tools/desktop/preview/BrowserImport/ChromiumKeys/WindowsDpapiUnwrapper",
-  {
-    defaultValue: () => defaultWindowsDpapiUnwrapper,
-  },
+  { defaultValue: () => defaultWindowsDpapiUnwrapper },
 );
-
-const resolveWindowsRoot = (env: NodeJS.ProcessEnv): string | undefined => {
-  let windir: string | undefined;
-  for (const [key, value] of Object.entries(env)) {
-    if (!value) continue;
-    const upper = key.toUpperCase();
-    if (upper === "SYSTEMROOT") return value;
-    if (upper === "WINDIR") windir ??= value;
-  }
-  return windir;
-};
 
 const decodeWindowsWrappedKey = Effect.fn("ChromiumKeys.decodeWindowsWrappedKey")(function* (
   contents: string,
@@ -274,7 +230,7 @@ const unwrapWindowsDpapiKeyWithPowerShell = Effect.fn(
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const windowsRoot = resolveWindowsRoot(environment);
+      const windowsRoot = environment.SystemRoot ?? environment.WINDIR;
       const powershell = windowsRoot
         ? `${windowsRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
         : "powershell.exe";
@@ -329,12 +285,12 @@ export const unwrapWindowsDpapiKey = Effect.fn("ChromiumKeys.unwrapWindowsDpapiK
 ) {
   const unwrapper = yield* WindowsDpapiUnwrapper;
   if (unwrapper !== null) {
-    const nativeResult = yield* Effect.tryPromise({
+    const native = yield* Effect.tryPromise({
       try: () => unwrapper(wrapped),
-      catch: () => "DpapiFfiUnavailable" as const,
+      catch: (cause) => new ChromiumKeyError({ reason: "keychainUnavailable", cause }),
     }).pipe(Effect.option);
-    if (Option.isSome(nativeResult)) {
-      const plain = nativeResult.value;
+    if (Option.isSome(native)) {
+      const plain = native.value;
       if (plain === null || plain.length !== WINDOWS_KEY_LENGTH) {
         return yield* new ChromiumKeyError({ reason: "readFailed" });
       }
