@@ -159,6 +159,22 @@ describe("orderDiffFilesForReview", () => {
     ]);
   });
 
+  it("ignores imports inside block comments", () => {
+    for (const line of [
+      ' * import { a } from "./a";',
+      '/* import { a } from "./a";',
+      "/* export * from './a';",
+    ]) {
+      const importer = file("src/a.ts", ['import { z } from "./z";']);
+      expect(order([importer, file("src/z.ts", [line])])).toEqual(["src/z.ts", "src/a.ts"]);
+    }
+  });
+
+  it("keeps imports that follow a closed block comment at the start of a line", () => {
+    const importer = file("src/a.ts", ['/* eslint-disable */ import { z } from "./z";']);
+    expect(order([importer, file("src/z.ts")])).toEqual(["src/z.ts", "src/a.ts"]);
+  });
+
   it("recognizes module paths after inline block comments", () => {
     for (const line of [
       'import { z } from /* local */ "./z";',
