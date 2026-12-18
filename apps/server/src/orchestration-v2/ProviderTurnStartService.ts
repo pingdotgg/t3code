@@ -3178,6 +3178,8 @@ export const layer: Layer.Layer<
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline,
+            // If even the coverage note cannot fit, let the command run and keep history pending.
+            deferIfOverBudget: !deferInline && isSlashCommandMessage(providerMessage),
             providerThread: targetThread,
             runId: run.id,
             budget: deliveryTarget.budget,
