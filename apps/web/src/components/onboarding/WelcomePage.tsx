@@ -89,7 +89,7 @@ import {
 import { newProjectId, randomUUID } from "../../lib/utils";
 import { agentSessionImport } from "../../state/agentSessions";
 import { readProjects, useProjects, waitForProject } from "../../state/entities";
-import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
 import {
   managedInstanceLocks,
   managedTelemetryOffMessage,
@@ -156,7 +156,7 @@ export function WelcomePage({
   // An agent to start setting up on arrival, such as from a chat banner's Set up button.
   readonly setupInstanceId?: ProviderInstanceId | undefined;
 }) {
-  const { environments } = useEnvironments();
+  const environments = useEnvironmentIdentities();
   const gt = useGT();
   const label =
     environments.find((environment) => environment.environmentId === environmentId)?.label ??
