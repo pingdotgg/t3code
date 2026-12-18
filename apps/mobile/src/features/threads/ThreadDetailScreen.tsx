@@ -320,6 +320,8 @@ export interface ThreadDetailScreenProps {
   readonly connectionStateLabel: EnvironmentConnectionPhase;
   readonly historyControls?: ThreadFeedHistoryControls;
   readonly activeThreadBusy: boolean;
+  /** A sent message the thread does not show yet; the composer treats its turn as running. */
+  readonly sentTurnPending: boolean;
   readonly canStopThread: boolean;
   readonly queuedRunEdit: QueuedRunEdit | null;
   readonly composerDraftKey: string | null;
@@ -2277,7 +2279,7 @@ function ThreadDetailBody(
                         }
                         serverConfig={props.serverConfig}
                         queueCount={props.selectedThreadQueueCount}
-                        activeThreadBusy={props.activeThreadBusy}
+                        activeThreadBusy={props.activeThreadBusy || props.sentTurnPending}
                         redirectsApproval={
                           props.activePendingApprovals.length > 0 &&
                           props.activePendingUserInput === null

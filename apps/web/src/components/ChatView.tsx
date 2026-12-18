@@ -1729,6 +1729,14 @@ export default function ChatView(props: ChatViewProps) {
     conversationProviderStatus !== null &&
     conversationProviderStatus.supportsConversationRollback !== false;
   const phase = derivePhase(activeRuntime);
+  // A send can succeed before the thread stream shows its run. Keep the user's
+  // follow-up choice in that gap so the server can defer a steer until startup.
+  const composerPhase =
+    isServerThread &&
+    (phase === "ready" || phase === "disconnected") &&
+    optimisticUserMessages.some((message) => message.inputIntent === undefined)
+      ? "connecting"
+      : phase;
   const serverThreadId = serverThread?.id;
   const serverThreadEnvironmentId = serverThread?.environmentId;
   const setThreadError = makeThreadErrorSetter({
@@ -3309,7 +3317,7 @@ export default function ChatView(props: ChatViewProps) {
         activeElement?.getAttribute("data-testid") === "composer-editor" &&
         isInSideChatPane(activeElement) === embedded,
       draftThreadRoute: routeKind === "draft",
-      turnRunning: phase === "running" || phase === "connecting",
+      turnRunning: composerPhase === "running" || composerPhase === "connecting",
       // A queued-message edit, question answer, active dictation, or resolving attachment owns the composer.
       composerEmpty:
         !queuedRunEdit.isEditing &&
@@ -3608,7 +3616,7 @@ export default function ChatView(props: ChatViewProps) {
     isLocalDraftThread,
     isGitRepo,
     knownIsGitRepo,
-    phase,
+    phase: composerPhase,
     runtimeMode,
     sendEnvMode,
     worktreeRepositories,
@@ -4467,7 +4475,7 @@ export default function ChatView(props: ChatViewProps) {
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null
                                 }
-                                phase={phase}
+                                phase={composerPhase}
                                 canSteer={canSteer}
                                 canInterrupt={canInterruptRunningThread}
                                 isSendBusy={
