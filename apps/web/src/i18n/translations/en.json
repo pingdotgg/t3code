@@ -9132,8 +9132,6 @@
   "599b90e5444cf345": [["count"], " need attention"],
   "9361ce482b11e6c0": "1 auto-retry paused",
   "0f6ce27469c99396": [["count"], " auto-retry paused"],
-  "e408c57aea8cdeb9": "Identity",
-  "01e71ca1118358ba": "Name & icon",
   "eca8f0f5e82dca02": "Diagnostics",
   "1ed01b9e0ed1f771": "Refresh watchdog",
   "b94f16f132ba19d2": ["Tier-1 probes every ", ["seconds"], "s"],

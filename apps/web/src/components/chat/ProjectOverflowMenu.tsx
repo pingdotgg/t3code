@@ -4,6 +4,7 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 
 export function ProjectOverflowMenu({
+  triggerIcon,
   label,
   chooseLabel,
   open,
@@ -12,6 +13,7 @@ export function ProjectOverflowMenu({
   children,
   footer,
 }: {
+  triggerIcon?: ReactNode;
   label: string;
   chooseLabel: string;
   open: boolean;
@@ -30,7 +32,7 @@ export function ProjectOverflowMenu({
       }}
     >
       <MenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={label} />}>
-        <EllipsisIcon aria-hidden />
+        {triggerIcon ?? <EllipsisIcon aria-hidden />}
       </MenuTrigger>
       <MenuPopup align="end" className="w-60">
         {primary && (

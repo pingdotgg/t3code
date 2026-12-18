@@ -419,6 +419,8 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { BotDetailsPanel, type BotDetailsPanelRuntime } from "./bot/BotDetailsPanel";
+import { ThreadDetailsCard } from "./chat/ThreadDetailsCard";
+import { BotSettingsPanel } from "./bot/BotSettingsPanel";
 import { BotMissionSidebar, type BotMissionDetailsState } from "./bot/BotMissionDetailsCard";
 import { BotQueueDock } from "./bot/BotQueueDock";
 import { resolveBotDetailsVisibility } from "./bot/botDetailsItems";
@@ -4417,7 +4419,7 @@ export default function ChatView(props: ChatViewProps) {
               : ("default" as const),
         }
       : null;
-  const showBotHeaderPanelControls = botMissionDetails === undefined && !hideLegacyBotChrome;
+  const showBotHeaderPanelControls = botMissionDetails !== undefined || !hideLegacyBotChrome;
   // The Bot page keeps only the thread-details and split-panel toggles in the header.
   const botHeaderPanelControls = (
     <PanelLayoutControls
@@ -4425,7 +4427,8 @@ export default function ChatView(props: ChatViewProps) {
       shortcuts={undefined}
       showThreadPanelControl={showBotHeaderPanelControls}
       showTerminalControl={false}
-      threadPanelBadge={botThreadPanelBadge}
+      showRightPanelControl={botMissionDetails === undefined}
+      threadPanelBadge={botMissionDetails ? null : botThreadPanelBadge}
       rightPanelAvailable
     />
   );
@@ -4475,7 +4478,8 @@ export default function ChatView(props: ChatViewProps) {
           botMissionDetails !== undefined
             ? BOT_MISSION_CHAT_COLUMN_CLASS
             : "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
-          (botPage || isActiveBot) &&
+          botMissionDetails === undefined &&
+            (botPage || isActiveBot) &&
             "[--thread-details-panel-width:var(--bot-details-panel-width)]",
           rightPanelMaximized ? "w-0 flex-none" : "flex-1",
         )}
@@ -5257,7 +5261,24 @@ export default function ChatView(props: ChatViewProps) {
                   />
                 )}
 
-                {hideLegacyBotChrome ? null : botPage || isActiveBot ? (
+                {botMissionDetails ? (
+                  <ThreadDetailsCard
+                    anchor={threadPanelPopoverAnchorRef}
+                    handle={threadPanelPopoverHandle}
+                    threadRef={{ environmentId: detailsEnvironmentId, threadId: detailsThreadId }}
+                    contentKey="bot-settings"
+                  >
+                    {() => (
+                      <BotSettingsPanel
+                        environmentId={detailsEnvironmentId}
+                        botName={botMissionDetails.runtime.botName}
+                        botIcon={botMissionDetails.runtime.botIcon}
+                        memoryTab={botMissionDetails.memoryTab}
+                        onMemoryTabChange={botMissionDetails.onMemoryTabChange}
+                      />
+                    )}
+                  </ThreadDetailsCard>
+                ) : hideLegacyBotChrome ? null : botPage || isActiveBot ? (
                   <BotDetailsPanel
                     anchor={threadPanelPopoverAnchorRef}
                     handle={threadPanelPopoverHandle}

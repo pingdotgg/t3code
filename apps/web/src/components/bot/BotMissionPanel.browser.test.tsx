@@ -21,7 +21,7 @@ import { BotMemoryInstructionsPanel, type BotMemoryTab } from "./BotMemoryInstru
 import { BotMissionFallbackPopover, type BotMissionDetailsView } from "./BotMissionDetailsCard";
 import { BotMissionPanel, type BotMissionPanelTab } from "./BotMissionPanel";
 import { BOT_MISSION_CHAT_COLUMN_CLASS, BOT_MISSION_SIDEBAR_CLASS } from "./botMissionLayout";
-import { BotSideSheets } from "./BotSideSheets";
+import { BotSettingsPanel } from "./BotSettingsPanel";
 import { BotRouterHeaderAddon, BotRouterHeaderTrailing } from "./BotRouterHeader";
 import { useBotInboxActions } from "./useBotInboxActions";
 import "../../index.css";
@@ -990,12 +990,10 @@ it("shows disabled watchdog as Off instead of Healthy in the settings sheet", as
   reset();
   state.watchdog = { ...watchdogSnapshot([]), enabled: false } as BotWatchdogSnapshot;
   await using _screen = await render(
-    <BotSideSheets
+    <BotSettingsPanel
       environmentId={ENV}
       botName="Bot"
       botIcon="cat"
-      open="settings"
-      onOpenChange={() => {}}
       memoryTab="memory"
       onMemoryTabChange={() => {}}
     />,
@@ -1029,37 +1027,22 @@ it("shows a collapsed pending badge and toggles the mission panel from the heade
   expect(onToggleMissionPanel).toHaveBeenCalledTimes(1);
 });
 
-it("opens the memory and bot settings side sheets", async () => {
+it("opens memory inside the bot settings card and returns to supervision", async () => {
   reset();
   state.commands.updateSettings = vi.fn(async () => ({ _tag: "Success", value: {} }));
-  const onOpenChange = vi.fn();
-  await using screen = await render(
-    <BotSideSheets
+  await using _screen = await render(
+    <BotSettingsPanel
       environmentId={ENV}
       botName="Bot"
       botIcon="cat"
-      open="memory"
-      onOpenChange={onOpenChange}
       memoryTab="memory"
       onMemoryTabChange={() => {}}
     />,
   );
+  await userEvent.click(page.getByRole("button", { name: "Memory & instructions" }));
   await expect.element(page.getByText("Remember the deploy checklist")).toBeVisible();
-
-  await screen.rerender(
-    <BotSideSheets
-      environmentId={ENV}
-      botName="Bot"
-      botIcon="cat"
-      open="settings"
-      onOpenChange={onOpenChange}
-      memoryTab="memory"
-      onMemoryTabChange={() => {}}
-    />,
-  );
-  await expect
-    .element(page.getByText("Health check every 45s · pauses auto-retry after 3 failures"))
-    .toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Back" }));
+  await expect.element(page.getByText("Background watchdog")).toBeVisible();
   const supervisionSwitch = page.getByRole("switch", { name: "Supervision scope" });
   await expect.element(supervisionSwitch).toBeVisible();
   await userEvent.click(supervisionSwitch);

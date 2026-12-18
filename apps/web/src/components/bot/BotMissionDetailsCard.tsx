@@ -12,7 +12,9 @@ import {
   type BotMissionPanelTab,
 } from "./BotMissionPanel";
 
-export type BotMissionDetailsView = "mission" | "memory";
+import { BotSettingsPanel } from "./BotSettingsPanel";
+
+export type BotMissionDetailsView = "mission" | "memory" | "settings";
 
 export interface BotMissionDetailsState {
   readonly runtime: BotMissionPanelRuntime;
@@ -35,6 +37,17 @@ function BotMissionDetailsBody({
   readonly details: BotMissionDetailsState;
   readonly onHandoffStarted?: (() => void) | undefined;
 }) {
+  if (details.view === "settings") {
+    return (
+      <BotSettingsPanel
+        environmentId={environmentId}
+        botName={details.runtime.botName}
+        botIcon={details.runtime.botIcon}
+        memoryTab={details.memoryTab}
+        onMemoryTabChange={details.onMemoryTabChange}
+      />
+    );
+  }
   return details.view === "memory" ? (
     <BotMemoryInstructionsPanel
       environmentId={environmentId}

@@ -368,7 +368,7 @@ function Panel({
         preferredScriptId={null}
         keybindings={[]}
         availableEditors={[]}
-        showOpenInPicker={false}
+        showOpenInPicker={state.workspaceRoot === SCRATCH_ROOT}
         openInShortcutEnabled={false}
         gitCwd={state.folder}
         workspaceMutationId={null}
@@ -393,6 +393,19 @@ function Panel({
     </ChatCanvasContext>
   );
 }
+
+it("keeps scratch script and editor menus on the same machine row", async () => {
+  using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: `${SCRATCH_ROOT}/thread` });
+  await using _screen = await render(
+    <Panel fixture={fixture} worktreePath={null} withScripts onMachines />,
+  );
+  const scripts = page.getByRole("button", { name: "Project scripts" });
+  const editor = page.getByRole("button", { name: "Open in editor" });
+  await expect.element(editor).toBeVisible();
+  expect(editor.element().getBoundingClientRect().top).toBe(
+    scripts.element().getBoundingClientRect().top,
+  );
+});
 
 it("updates the draft base branch instead of checking out a previous worktree when forceNewWorktree is set", async () => {
   const worktreePath = "/work/repo/.t3/worktrees/prev";
