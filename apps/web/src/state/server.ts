@@ -28,6 +28,10 @@ import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
+import {
+  reuseProviderUpdateCandidates,
+  type ProviderUpdateCandidate,
+} from "../components/ProviderUpdateLaunchNotification.logic";
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
@@ -216,15 +220,16 @@ function sameProviderMaps(
   return true;
 }
 
-const environmentProvidersIgnoringCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): ReadonlyArray<ServerProvider> | null => {
-    const providers = get(serverEnvironment.providersValueAtom(environmentId));
-    if (providers === null) return null;
-    return reuseProvidersIgnoringCheckedAt(
-      Option.getOrNull(get.self<ReadonlyArray<ServerProvider> | null>()),
-      providers,
-    );
-  }).pipe(Atom.withLabel(`web-environment-providers-ignoring-checked-at:${environmentId}`)),
+export const environmentProvidersIgnoringCheckedAtAtom = Atom.family(
+  (environmentId: EnvironmentId) =>
+    Atom.make((get): ReadonlyArray<ServerProvider> | null => {
+      const providers = get(serverEnvironment.providersValueAtom(environmentId));
+      if (providers === null) return null;
+      return reuseProvidersIgnoringCheckedAt(
+        Option.getOrNull(get.self<ReadonlyArray<ServerProvider> | null>()),
+        providers,
+      );
+    }).pipe(Atom.withLabel(`web-environment-providers-ignoring-checked-at:${environmentId}`)),
 );
 
 export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -233,6 +238,26 @@ export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: Enviro
       get(environmentProvidersIgnoringCheckedAtAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
   ).pipe(Atom.withLabel(`web-providers-ignoring-checked-at:${environmentId}`)),
 );
+
+const environmentProviderUpdateCandidatesAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): ReadonlyArray<ProviderUpdateCandidate> =>
+    reuseProviderUpdateCandidates(
+      Option.getOrNull(get.self<ReadonlyArray<ProviderUpdateCandidate>>()),
+      get(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
+    ),
+  ).pipe(Atom.withLabel(`web-provider-update-candidates:${environmentId}`)),
+);
+
+export const providerUpdateCandidatesByEnvironmentAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, ReadonlyArray<ProviderUpdateCandidate>>();
+  for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
+    next.set(environmentId, get(environmentProviderUpdateCandidatesAtom(environmentId)));
+  }
+  const previous = Option.getOrNull(
+    get.self<ReadonlyMap<EnvironmentId, ReadonlyArray<ProviderUpdateCandidate>>>(),
+  );
+  return previous !== null && sameProviderMaps(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-provider-update-candidates-by-environment"));
 
 export const providersByEnvironmentIgnoringCheckedAtAtom = Atom.make((get) => {
   const next = new Map<EnvironmentId, ReadonlyArray<ServerProvider>>();
