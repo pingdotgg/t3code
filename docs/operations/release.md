@@ -64,8 +64,12 @@ the version.
 `fork-release.yml` packages macOS, Windows, and Linux for x64 and arm64 on
 GitHub-hosted runners. A push to `main` publishes a `v<version>-nightly.<date>.<run>`
 prerelease in the fork. The bundled updater follows that repository's Nightly feed.
-Manual dispatch defaults to packaging only; enable `publish` to publish the selected ref.
-Release runs share a queue across refs because every ref updates the same Nightly feed.
+Manual dispatch defaults to packaging only. Select `main` and enable `publish` to
+publish a release. Other refs can only validate packaging.
+Before publication, the workflow verifies a GitHub build attestation that covers
+every release asset, including `SHA256SUMS`. Use the command in the release notes
+to verify a download against the workflow and source commit. A retry can update
+the feed only when the published files match the verified inventory.
 Failed nightlies triggered by a push to `main` retry unsuccessful jobs up to twice,
 reusing successful builds. A cancelled or superseded nightly is not retried.
 No npm, mobile, relay, or hosted web deployment runs in this workflow.

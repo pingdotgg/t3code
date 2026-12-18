@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a signed nightly release (leave off to validate packaging only)
+        description: Publish a signed nightly release from main (leave off to validate packaging only)
         type: boolean
         default: false
       macos_arm64_only:
@@ -20,7 +20,7 @@ on:
         default: false
 
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish && format('fork-nightly-validation-{0}-{1}', github.ref, inputs.macos_arm64_only) || 'fork-nightly-release' }}
+  group: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish) && 'fork-nightly-release' || format('fork-nightly-validation-{0}-{1}', github.ref, inputs.macos_arm64_only) }}
   cancel-in-progress: true
 
 permissions:
@@ -221,10 +221,15 @@ jobs:
   publish:
     name: Prepare and publish GitHub Release
     needs: [bundle, desktop]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || inputs.publish)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
+      attestations: write
       contents: write
+      id-token: write
     steps:
       - name: Checkout
         shell: bash
@@ -243,7 +248,7 @@ jobs:
       - name: Download desktop installers
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          pattern: desktop-*
+          pattern: desktop-{mac,linux,win}-{x64,arm64}
           path: assets
           merge-multiple: true
 
@@ -278,13 +283,75 @@ jobs:
           fi
           sha256sum "${archives[@]}" > SHA256SUMS
           cat SHA256SUMS
+          sha256sum -- * > ../release.sha256
 
-      - name: Publish release
-        if: github.event_name == 'push' || inputs.publish
+      - name: Check for an existing release
+        id: existing
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.bundle.outputs.version }}
+        run: |
+          set -euo pipefail
+          response="$RUNNER_TEMP/existing-release.json"
+          status=$(curl --silent --show-error --output "$response" --write-out '%{http_code}' \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION")
+          if [[ "$status" == 404 ]]; then
+            exit 0
+          fi
+          if [[ "$status" != 200 ]]; then
+            echo "::error::Could not look up release v$VERSION (HTTP $status)."
+            exit 1
+          fi
+          if [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] ||
+            ! jq -e --arg sha "$GITHUB_SHA" '.draft == false and .target_commitish == $sha' "$response" >/dev/null; then
+            echo "::error::Cannot reuse release v$VERSION for commit $GITHUB_SHA."
+            exit 1
+          fi
+          jq -er '.assets[] | if .state != "uploaded" then error("Incomplete release asset: " + .name)
+            else "\(.digest)  \(.name)" end' "$response" | LC_ALL=C sort > published.sha256
+          if ! sed 's/^/sha256:/' release.sha256 | LC_ALL=C sort | diff -u published.sha256 -; then
+            echo "::error::Published assets for v$VERSION differ from the staged assets."
+            exit 1
+          fi
+          echo 'published=true' >> "$GITHUB_OUTPUT"
+
+      - name: Attest release assets
+        id: attest
+        if: steps.existing.outputs.published != 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: release.sha256
+
+      - name: Verify release provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          RELEASE_PUBLISHED: ${{ steps.existing.outputs.published }}
+        run: |
+          set -euo pipefail
+          (cd assets && sha256sum --check --strict ../release.sha256)
+          verify=(gh attestation verify assets/SHA256SUMS --repo "$GITHUB_REPOSITORY"
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/fork-release.yml"
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners --format json)
+          if [[ "$RELEASE_PUBLISHED" != true ]]; then
+            verify+=(--bundle "${ATTESTATION_BUNDLE:?Expected the attestation bundle from this run}")
+          fi
+          "${verify[@]}" | jq -e --rawfile checksums release.sha256 '
+            ($checksums | split("\n") | map(select(length > 0) |
+              capture("^(?<digest>[0-9a-f]{64})  (?<name>.+)$")) | sort_by(.name)) as $expected
+            | any(.[].verificationResult.statement.subject;
+                (map({name, digest: .digest.sha256}) | sort_by(.name)) == $expected)
+          '
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.bundle.outputs.version }}
+          RELEASE_PUBLISHED: ${{ steps.existing.outputs.published }}
         run: |
           set -euo pipefail
           short_sha="${GITHUB_SHA:0:12}"
@@ -298,23 +365,16 @@ jobs:
           - **Linux:** make the \`.AppImage\` executable, then run it.
           - **CLI / headless server:** extract the \`t3\` archive for your platform.
 
+          To verify a downloaded file's build provenance, run \`gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/fork-release.yml --source-ref refs/heads/main --source-digest $GITHUB_SHA\`.
+
           Older preview/source builds have no update feed. Install this release once; subsequent nightly releases are available through the app's Update control.
           EOF
           release_assets=()
-          for asset in assets/*; do
-            if [[ -f "$asset" ]]; then
-              release_assets+=("$asset")
-            fi
-          done
+          while IFS= read -r entry; do
+            release_assets+=("assets/${entry#*  }")
+          done < release.sha256
           release_tag="v${VERSION}"
-          # A retry may only need to finish updating the feed after publishing the release.
-          if [[ "$GITHUB_RUN_ATTEMPT" -gt 1 ]] &&
-            existing="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$release_tag" 2>/dev/null)"; then
-            if ! jq -e --arg sha "$GITHUB_SHA" '.draft == false and .target_commitish == $sha' <<< "$existing" >/dev/null; then
-              echo "::error::Existing release $release_tag is not published for commit $GITHUB_SHA."
-              exit 1
-            fi
-          else
+          if [[ "$RELEASE_PUBLISHED" != true ]]; then
             gh release create "$release_tag" "${release_assets[@]}" \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
