@@ -1,3 +1,4 @@
+import { makeProviderRetryBudget } from "../ProviderRetryBudget.ts";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import {
   recordCodexSteers,
@@ -1552,6 +1553,10 @@ interface ActiveCodexTurnContext extends CodexSteerState {
 }
 
 interface ActiveCodexProviderRetry {
+  readonly budget: {
+    readonly remainingMs: (now: DateTime.Utc) => number;
+    readonly timer: Fiber.Fiber<void>;
+  };
   readonly context?: ActiveCodexTurnContext;
   readonly nativeMessage: string;
   readonly nativeCode: string | null;
@@ -1562,15 +1567,6 @@ interface ActiveCodexProviderRetry {
   readonly startedAt: DateTime.Utc;
   readonly itemOrdinal: number;
   readonly id: TurnItemId | undefined;
-}
-
-function retryRemainingMs(state: ActiveCodexProviderRetry, now: DateTime.Utc) {
-  return Math.max(
-    0,
-    DateTime.toEpochMillis(state.startedAt) +
-      PROVIDER_RETRY_BUDGET_MS -
-      DateTime.toEpochMillis(now),
-  );
 }
 
 // Each retry episode after a recovery gets its own row, placed after the turn's progress so far.
@@ -2695,6 +2691,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           new Map<string, ReadonlyArray<PendingCodexSubagentTurnStarted>>(),
         );
         const nextProviderTurnOrdinals = yield* Ref.make(new Map<string, number>());
+        // Sample once per episode, including gaps between replacement turns.
+        // Each retry notice observes the same timer, even if it arrives first on wake.
+        const startRetryBudget = Effect.fnUntraced(function* (start: DateTime.Utc) {
+          const budget = makeProviderRetryBudget(start, PROVIDER_RETRY_BUDGET_MS);
+          const timer = yield* budget.wait.pipe(Effect.forkIn(scope, { startImmediately: true }));
+          return { remainingMs: budget.remainingMs, timer };
+        });
         const providerRetries = yield* Ref.make(
           new Map<ProviderTurnId, ActiveCodexProviderRetry>(),
         );
@@ -3173,6 +3176,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (providerRetry === undefined) {
             return;
           }
+          yield* Fiber.interrupt(providerRetry.budget.timer);
           context.recoveredProviderRetries = (context.recoveredProviderRetries ?? 0) + 1;
           yield* emitProviderEvent({
             type: "turn_item.updated",
@@ -6342,6 +6346,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               retry,
               failure,
               startedAt: previous?.startedAt ?? updatedAt,
+              budget: previous?.budget ?? (yield* startRetryBudget(updatedAt)),
               itemOrdinal,
             };
             yield* Ref.update(providerRetries, (current) => {
@@ -8128,6 +8133,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 updated.delete(input.context.providerTurnId);
                 return [retry, updated] as const;
               });
+              if (providerRetry !== undefined && !input.continueRun) {
+                yield* Fiber.interrupt(providerRetry.budget.timer);
+              }
               if (
                 providerRetry !== undefined &&
                 !input.continueRun &&
@@ -8471,8 +8479,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         const watchProviderRetry = Effect.fn("CodexAdapter.watchProviderRetry")(
           function* (context: ActiveCodexTurnContext, state: ActiveCodexProviderRetry) {
-            // Both retry notices and replacement turns keep the original deadline.
-            yield* Effect.sleep(retryRemainingMs(state, yield* DateTime.now));
+            yield* Fiber.join(state.budget.timer);
             const generic429 =
               state.failure.class === "transport_error" &&
               state.failure.code === state.nativeCode &&
@@ -8553,7 +8560,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
               if (
                 attempt > maxAttempts ||
-                (previous !== undefined && retryRemainingMs(previous, now) <= retryDelayMs) ||
+                (previous !== undefined && previous.budget.remainingMs(now) <= retryDelayMs) ||
                 (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId)
               )
                 return false;
@@ -8578,6 +8585,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   (yield* resolveItemOrdinal(context, codexFailureItemKey(context))),
                 id: previous === undefined ? codexFailureItemId(context) : previous.id,
                 startedAt: previous?.startedAt ?? now,
+                budget: previous?.budget ?? (yield* startRetryBudget(now)),
               };
               yield* Ref.update(providerRetries, (current) =>
                 new Map(current).set(context.providerTurnId, state),
@@ -8640,6 +8648,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       Effect.catch((cause) =>
                         Effect.gen(function* () {
                           if (yield* Deferred.isDone(pending)) return;
+                          yield* Fiber.interrupt(state.budget.timer);
                           const status = Deferred.isDoneUnsafe(stop) ? "interrupted" : "failed";
                           if (status === "failed") {
                             yield* Effect.logWarning(
@@ -9002,12 +9011,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const withRetryDeadline = <A, E, R>(effect: Effect.Effect<A, E, R>, threadId: string) => {
           const continuation = turnContinuations.get(threadId);
           if (continuation === undefined) return effect;
-          return Effect.flatMap(DateTime.now, (now) =>
-            Effect.timeoutOrElse(effect, {
-              duration: retryRemainingMs(continuation.retry, now),
-              orElse: () => Effect.fail(retryExpired()),
-            }),
-          ).pipe(Effect.raceFirst(Deferred.await(continuation.stop)));
+          return effect.pipe(
+            Effect.raceFirst(
+              Fiber.join(continuation.retry.budget.timer).pipe(
+                Effect.andThen(() => Effect.fail(retryExpired())),
+              ),
+            ),
+            Effect.raceFirst(Deferred.await(continuation.stop)),
+          );
         };
 
         const prepareNativeTurn = Effect.fn("CodexAdapter.prepareNativeTurn")(
@@ -9124,7 +9135,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             let restartObjective: string | undefined;
             while (true) {
               if (continuation !== undefined) {
-                if (retryRemainingMs(continuation.retry, yield* DateTime.now) === 0)
+                if (continuation.retry.budget.remainingMs(yield* DateTime.now) === 0)
                   return yield* retryExpired();
                 if (Deferred.isDoneUnsafe(continuation.stop)) return yield* retryStopped;
               }
