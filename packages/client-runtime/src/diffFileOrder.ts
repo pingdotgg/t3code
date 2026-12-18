@@ -156,7 +156,7 @@ function importedPaths(
         QUOTED_LINE_START.test(line) &&
         DANGLING_IMPORT.test(lines[index - 1]!) &&
         !file.hunks?.some((hunk) => hunk[hunkStart] === index);
-      scan(continuesImport ? `import ${line}` : line);
+      scan(continuesImport ? `import ${line.trimStart()}` : line);
     });
   };
   for (const file of files) {
