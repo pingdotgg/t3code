@@ -221,6 +221,7 @@ export const makeFailoverHandler = Effect.gen(function* () {
       const decision = resolveUsageLimitFailover({
         pools: failover.pools,
         failedInstanceId: latest.providerInstanceId,
+        failedSelection: latest.modelSelection,
         providers,
         now: nowMs,
         spentInstances,

@@ -1389,6 +1389,126 @@ describe("usage limit failover", () => {
     });
   });
 
+  it("keeps the failed run's model and options on an account that offers it", () => {
+    const astra = {
+      slug: "gpt-astra",
+      name: "Astra",
+      isCustom: false,
+      capabilities: null,
+    };
+    const failedSelection = {
+      instanceId: codex1,
+      model: "gpt-astra",
+      options: [{ id: "reasoningEffort", value: "medium" }],
+    };
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: codex1,
+      failedSelection,
+      providers: [
+        makeProvider(codex1, "codex", { models: [astra] }),
+        makeProvider(codex2, "codex", { models: [astra] }),
+      ],
+      now,
+    });
+    expect(decision).toEqual({
+      kind: "switch",
+      selection: { ...failedSelection, instanceId: codex2 },
+      poolName: "codex",
+    });
+  });
+
+  it("takes the member's model when the account does not offer the failed run's", () => {
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: codex1,
+      failedSelection: { instanceId: codex1, model: "gpt-astra" },
+      providers: [makeProvider(codex1, "codex"), makeProvider(codex2, "codex")],
+      now,
+    });
+    expect(decision).toEqual({
+      kind: "switch",
+      selection: sel(codex2, "gpt-5.4"),
+      poolName: "codex",
+    });
+  });
+
+  it("takes the member's model when the account only knows the failed run's as an alias", () => {
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: codex1,
+      failedSelection: { instanceId: codex1, model: "codex-default" },
+      providers: [
+        makeProvider(codex1, "codex"),
+        makeProvider(codex2, "codex", {
+          models: [
+            {
+              slug: "gpt-other",
+              name: "Other",
+              isCustom: false,
+              aliases: ["codex-default"],
+              capabilities: null,
+            },
+          ],
+        }),
+      ],
+      now,
+    });
+    expect(decision).toEqual({
+      kind: "switch",
+      selection: sel(codex2, "gpt-5.4"),
+      poolName: "codex",
+    });
+  });
+
+  it("ranks own-pool members without another model's scoped weekly window", () => {
+    const scoped = (opus: number, sonnet: number) => ({
+      checkedAt: "2026-09-03T11:55:00.000Z",
+      windows: [
+        { id: "seven_day_opus", label: "Opus", usedPercent: opus },
+        { id: "seven_day_sonnet", label: "Sonnet", usedPercent: sonnet },
+      ].map((window) => ({
+        ...window,
+        kind: "weekly" as const,
+        resetsAt: "2026-09-05T00:00:00.000Z",
+      })),
+    });
+    const opus = { slug: "claude-opus-4-6", name: "Opus", isCustom: false, capabilities: null };
+    const failedSelection = { instanceId: claude1, model: "claude-opus-4-6" };
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: claude1,
+      failedSelection,
+      providers: [
+        makeProvider(claude1, "claudeAgent", { models: [opus] }),
+        makeProvider(claude2, "claudeAgent", { models: [opus], usageLimits: scoped(50, 0) }),
+        makeProvider(claude3, "claudeAgent", { models: [opus], usageLimits: scoped(10, 90) }),
+      ],
+      now,
+    });
+    expect(decision).toEqual({
+      kind: "switch",
+      selection: { ...failedSelection, instanceId: claude3 },
+      poolName: "claude",
+    });
+  });
+
+  it("takes the member's model when the switch crosses to another driver", () => {
+    const decision = resolveUsageLimitFailover({
+      pools,
+      failedInstanceId: codex1,
+      failedSelection: { instanceId: codex1, model: "gpt-astra" },
+      providers: [makeProvider(codex1, "codex"), makeProvider(claude1)],
+      spentInstances: new Map<ProviderInstanceId, string | null>([[codex1, null]]),
+      now,
+    });
+    expect(decision).toEqual({
+      kind: "switch",
+      selection: sel(claude1),
+      poolName: "claude",
+    });
+  });
+
   it("keeps listed order when usage is unknown for own-pool members", () => {
     const decision = resolveUsageLimitFailover({
       pools,

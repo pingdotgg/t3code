@@ -280,6 +280,7 @@ function remainingUsagePercent(
 ): number | null {
   const windows = (provider.usageLimits?.windows ?? []).filter(
     (window) =>
+      windowLimitsModel(window, model) &&
       (window.modelIds === undefined || window.modelIds.includes(model)) &&
       (window.providerIds === undefined ||
         window.providerIds.includes(model.split("/")[0] ?? "")) &&
@@ -327,9 +328,34 @@ function orderOwnPoolMembers(
   return ordered;
 }
 
+/**
+ * The selection a pool member continues the thread with. A member of the failed run's driver
+ * that offers the run's model keeps that model and its options; the member's own model is for
+ * a thread arriving from another driver, or for a model the account does not offer.
+ */
+function selectionForMember(
+  member: ModelSelection,
+  failedSelection: ModelSelection | undefined,
+  providerById: ReadonlyMap<ProviderInstanceId, ServerProvider>,
+): ModelSelection {
+  if (failedSelection === undefined) return member;
+  const failed = providerById.get(failedSelection.instanceId);
+  const target = providerById.get(member.instanceId);
+  if (failed === undefined || target === undefined || failed.driver !== target.driver) {
+    return member;
+  }
+  // An alias names whatever its own account points it at, so only a slug is the same model.
+  const offered =
+    member.model === failedSelection.model ||
+    target.models.some((model) => model.slug === failedSelection.model);
+  return offered ? { ...failedSelection, instanceId: member.instanceId } : member;
+}
+
 export function resolveUsageLimitFailover(input: {
   readonly pools: readonly UsageLimitFailoverPool[];
   readonly failedInstanceId: ProviderInstanceId;
+  /** The failed run's selection. Without it every switch takes the member's own model. */
+  readonly failedSelection?: ModelSelection;
   readonly providers: readonly ServerProvider[];
   readonly now: number;
   readonly spentInstances?: ReadonlyMap<ProviderInstanceId, UsageLimitSpentEntry>;
@@ -356,10 +382,13 @@ export function resolveUsageLimitFailover(input: {
 
   for (const poolIndex of poolIndices) {
     const pool = input.pools[poolIndex]!;
+    const selections = pool.members.map((member) =>
+      selectionForMember(member, input.failedSelection, providerById),
+    );
     const members =
       poolIndex === ownPoolIndex
-        ? orderOwnPoolMembers(pool.members, providerById, input.now)
-        : pool.members;
+        ? orderOwnPoolMembers(selections, providerById, input.now)
+        : selections;
     for (const member of members) {
       const provider = providerById.get(member.instanceId);
       if (!isProviderUsableForFailover(provider, input.settings, input.projectId)) continue;
