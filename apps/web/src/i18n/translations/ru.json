@@ -26200,9 +26200,9 @@
   "2fbaf386b1d597c8": "Проекты Linear не найдены.",
   "86eed957246f2147": "Отражать связанные треды",
   "3b2d876ab0bc8151": "Тред, который вы свяжете с задачей этой команды, также появится как сессия в Linear.",
-  "d1c9c39c19f492cc": "Needs a full-access link",
-  "f5597a1137d32a3f": "Link expired",
-  "4155ae235c0f260c": "Could not save the machines.",
-  "fb011cfbc70f709e": "Machines that take Linear work",
-  "f5f19f8f99232c2d": "New chats go to the machine with the fewest active Linear sessions. Pipelines and chats already running stay where they are."
+  "d1c9c39c19f492cc": "Нужна привязка с полным доступом",
+  "f5597a1137d32a3f": "Срок привязки истёк",
+  "4155ae235c0f260c": "Не удалось сохранить машины.",
+  "fb011cfbc70f709e": "Машины, которые берут работу из Linear",
+  "f5f19f8f99232c2d": "Новые чаты уходят на машину с наименьшим числом активных сессий Linear. Пайплайны и уже запущенные чаты остаются там, где есть."
 }

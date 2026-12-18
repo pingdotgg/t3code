@@ -24805,9 +24805,9 @@
   "2fbaf386b1d597c8": "Aucun projet Linear trouvé.",
   "86eed957246f2147": "Refléter les fils liés",
   "3b2d876ab0bc8151": "Un fil que vous liez à un ticket de cette équipe apparaît aussi comme session dans Linear.",
-  "d1c9c39c19f492cc": "Needs a full-access link",
-  "f5597a1137d32a3f": "Link expired",
-  "4155ae235c0f260c": "Could not save the machines.",
-  "fb011cfbc70f709e": "Machines that take Linear work",
-  "f5f19f8f99232c2d": "New chats go to the machine with the fewest active Linear sessions. Pipelines and chats already running stay where they are."
+  "d1c9c39c19f492cc": "Nécessite une association avec accès complet",
+  "f5597a1137d32a3f": "Association expirée",
+  "4155ae235c0f260c": "Impossible d’enregistrer les machines.",
+  "fb011cfbc70f709e": "Machines qui prennent en charge le travail Linear",
+  "f5f19f8f99232c2d": "Les nouvelles discussions vont sur la machine qui a le moins de sessions Linear actives. Les pipelines et les discussions déjà en cours restent où elles sont."
 }

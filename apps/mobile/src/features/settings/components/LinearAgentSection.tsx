@@ -196,7 +196,9 @@ function LinearAgentBlock(props: {
           />
         ))}
       </SettingsSection>
-      <LinearAgentMachines environmentId={environmentId} status={status} locked={locked} />
+      {status.state !== "off" || status.installs.length > 0 || status.clientId !== null ? (
+        <LinearAgentMachines environmentId={environmentId} status={status} locked={locked} />
+      ) : null}
       {status.installs
         .filter((install) => install.status === "connected")
         .map((install) => (

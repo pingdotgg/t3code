@@ -3,6 +3,7 @@ import {
   createLinearAgentEnvironmentAtoms,
   type LinearAgentSessionIndex,
 } from "@t3tools/client-runtime/linear-agent";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
   linearAgentMirrorTargets,
   type LinearMirrorTarget,
@@ -20,6 +21,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentPresentations } from "./environments.ts";
+import { environmentServerConfigsAtom } from "./threadList.ts";
 import { environmentThreadShells } from "./threads.ts";
 
 export const linearAgentEnvironment = createLinearAgentEnvironmentAtoms(connectionAtomRuntime);
@@ -109,4 +111,11 @@ export function useLinearAgentRemoteSessions(
 ): ReadonlyArray<LinearAgentSessionLink> {
   const sessions = useAtomValue(linearAgentEnvironment.sessions({ environmentId, input: {} }));
   return AsyncResult.getOrElse(sessions, () => null)?.remote ?? NO_SESSIONS;
+}
+
+/** Whether `environmentId` offers links to other environments at all. */
+export function useOffersLinkedEnvironments(environmentId: EnvironmentId): boolean {
+  return useAtomValue(environmentServerConfigsAtom, (configs) =>
+    offersLinkedEnvironments(configs.get(environmentId)),
+  );
 }

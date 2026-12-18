@@ -23464,9 +23464,9 @@
   "2fbaf386b1d597c8": "Linear 프로젝트를 찾을 수 없습니다.",
   "86eed957246f2147": "연결된 스레드 미러링",
   "3b2d876ab0bc8151": "이 팀의 이슈에 연결한 스레드는 Linear에도 세션으로 표시됩니다.",
-  "d1c9c39c19f492cc": "Needs a full-access link",
-  "f5597a1137d32a3f": "Link expired",
-  "4155ae235c0f260c": "Could not save the machines.",
-  "fb011cfbc70f709e": "Machines that take Linear work",
-  "f5f19f8f99232c2d": "New chats go to the machine with the fewest active Linear sessions. Pipelines and chats already running stay where they are."
+  "d1c9c39c19f492cc": "전체 액세스 연결이 필요함",
+  "f5597a1137d32a3f": "연결 만료됨",
+  "4155ae235c0f260c": "머신을 저장하지 못했습니다.",
+  "fb011cfbc70f709e": "Linear 작업을 맡는 머신",
+  "f5f19f8f99232c2d": "새 채팅은 활성 Linear 세션이 가장 적은 머신으로 갑니다. 이미 실행 중인 파이프라인과 채팅은 그대로 유지됩니다."
 }

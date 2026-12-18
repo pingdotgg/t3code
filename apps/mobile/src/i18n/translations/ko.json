@@ -14313,10 +14313,10 @@
   "8257d584347b0e28": "Linear로 미러링하지 못했습니다",
   "e72ec8d2f83c42ef": "프로젝트 불러오는 중…",
   "59ef708803b96dda": "파이프라인 선택",
-  "4155ae235c0f260c": "Could not save the machines.",
-  "2e03f4ff79484e93": "Machines that take Linear work",
-  "40fe736eccbb61b4": "New chats go to the machine with the fewest active Linear sessions. Pipelines and chats already running stay where they are.",
-  "26ae99e654c28a70": "This machine",
-  "d1c9c39c19f492cc": "Needs a full-access link",
-  "f5597a1137d32a3f": "Link expired"
+  "4155ae235c0f260c": "머신을 저장하지 못했습니다.",
+  "2e03f4ff79484e93": "Linear 작업을 맡는 머신",
+  "40fe736eccbb61b4": "새 채팅은 활성 Linear 세션이 가장 적은 머신으로 갑니다. 이미 실행 중인 파이프라인과 채팅은 그대로 유지됩니다.",
+  "26ae99e654c28a70": "이 머신",
+  "d1c9c39c19f492cc": "전체 액세스 연결이 필요함",
+  "f5597a1137d32a3f": "연결 만료됨"
 }

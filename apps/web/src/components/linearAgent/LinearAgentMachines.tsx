@@ -45,6 +45,7 @@ export function LinearAgentMachines({
   const remoteSessions = linearAgentRemoteSessions(useLinearAgentRemoteSessions(environmentId));
   const saveWorkers = useAtomCommand(linearAgentEnvironment.saveWorkers, { reportFailure: false });
   const [failure, setFailure] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const linkList = links.data?.links ?? [];
   if (!linearAgentMachinesOffered({ offered, links: linkList })) return null;
 
@@ -54,12 +55,14 @@ export function LinearAgentMachines({
 
   const toggle = async (id: EnvironmentId, on: boolean) => {
     setFailure(null);
+    setSaving(true);
     const result = await saveWorkers({
       environmentId,
       input: {
         environmentIds: linearAgentToggleMachine(status.workerEnvironmentIds, id, on),
       },
     });
+    setSaving(false);
     if (result._tag !== "Success") {
       setFailure(linearAgentFailureText(result, gt`Could not save the machines.`));
     }
@@ -96,7 +99,7 @@ export function LinearAgentMachines({
               <label className="flex min-w-0 flex-auto cursor-pointer items-center gap-2 has-data-disabled:cursor-default">
                 <Checkbox
                   checked={option.selected && option.blocked === null}
-                  disabled={disabled || option.blocked !== null}
+                  disabled={disabled || saving || option.blocked !== null}
                   onCheckedChange={(checked) => void toggle(option.environmentId, checked === true)}
                 />
                 <span className="min-w-0 truncate font-medium">{option.label}</span>

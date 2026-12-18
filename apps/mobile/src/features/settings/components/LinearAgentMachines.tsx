@@ -43,6 +43,7 @@ export function LinearAgentMachines(props: {
   const saveWorkers = useAtomCommand(linearAgentEnvironment.saveWorkers, { reportFailure: false });
   const openThreadLink = useOpenThreadLink(environmentId);
   const [failure, setFailure] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const linkList = links.data?.links ?? [];
   if (!linearAgentMachinesOffered({ offered, links: linkList })) return null;
 
@@ -52,16 +53,19 @@ export function LinearAgentMachines(props: {
 
   const toggle = async (id: EnvironmentId, on: boolean) => {
     setFailure(null);
+    setSaving(true);
     const result = await saveWorkers({
       environmentId,
       input: { environmentIds: linearAgentToggleMachine(status.workerEnvironmentIds, id, on) },
     });
+    setSaving(false);
     if (result._tag !== "Success") {
       const error = squashAtomCommandFailure(result);
+      const fallback = gt`Could not save the machines.`;
       setFailure(
         typeof error === "object" && error !== null && "message" in error
-          ? String((error as { message: unknown }).message)
-          : gt`Could not save the machines.`,
+          ? String(error.message) || fallback
+          : fallback,
       );
     }
   };
@@ -94,7 +98,7 @@ export function LinearAgentMachines(props: {
               : linearAgentMachineBlockedText(option.blocked, messages)) ?? undefined
           }
           value={option.selected && option.blocked === null}
-          disabled={props.locked || option.blocked !== null}
+          disabled={props.locked || saving || option.blocked !== null}
           onValueChange={(value) => void toggle(option.environmentId, value)}
         />
       ))}

@@ -277,8 +277,11 @@ function LinearAgentBlock({
               ))}
             </ul>
           ) : null}
-          <LinearAgentMachines environmentId={environmentId} status={status} disabled={locked} />
         </fieldset>
+      ) : null}
+      {/* Outside the fieldset so read-only users can still open remote sessions. */}
+      {configured ? (
+        <LinearAgentMachines environmentId={environmentId} status={status} disabled={locked} />
       ) : null}
       {failure ? <p className="text-xs text-destructive">{failure}</p> : null}
     </SettingsSearchTarget>

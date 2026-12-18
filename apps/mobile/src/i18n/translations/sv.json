@@ -15007,10 +15007,10 @@
   "8257d584347b0e28": "Det gick inte att spegla till Linear",
   "e72ec8d2f83c42ef": "Läser in projekt …",
   "59ef708803b96dda": "Välj en pipeline",
-  "4155ae235c0f260c": "Could not save the machines.",
-  "2e03f4ff79484e93": "Machines that take Linear work",
-  "40fe736eccbb61b4": "New chats go to the machine with the fewest active Linear sessions. Pipelines and chats already running stay where they are.",
-  "26ae99e654c28a70": "This machine",
-  "d1c9c39c19f492cc": "Needs a full-access link",
-  "f5597a1137d32a3f": "Link expired"
+  "4155ae235c0f260c": "Det gick inte att spara datorerna.",
+  "2e03f4ff79484e93": "Datorer som tar Linear-arbete",
+  "40fe736eccbb61b4": "Nya chattar går till den dator som har minst antal aktiva Linear-sessioner. Pipelines och chattar som redan körs stannar där de är.",
+  "26ae99e654c28a70": "Den här datorn",
+  "d1c9c39c19f492cc": "Behöver en länk med full åtkomst",
+  "f5597a1137d32a3f": "Länken har gått ut"
 }

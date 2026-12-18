@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   linearAgentMachineBlockedText,
   linearAgentMachineOptions,
@@ -18,8 +17,12 @@ import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { linearAgentEnvironment, useLinearAgentRemoteSessions } from "../../state/linearAgent.ts";
-import { peerLinkEnvironment, useOffersLinkedEnvironments } from "../../state/peerLinks.ts";
+import {
+  linearAgentEnvironment,
+  useLinearAgentRemoteSessions,
+  useOffersLinkedEnvironments,
+} from "../../state/linearAgent.ts";
+import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Note, ToggleRow } from "./controls.tsx";
@@ -44,6 +47,7 @@ export function LinearAgentMachines(props: {
   );
   const remoteSessions = linearAgentRemoteSessions(useLinearAgentRemoteSessions(environmentId));
   const [failure, setFailure] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const linkList = AsyncResult.getOrElse(links, () => null)?.links ?? [];
   if (!linearAgentMachinesOffered({ offered, links: linkList })) return null;
 
@@ -53,6 +57,7 @@ export function LinearAgentMachines(props: {
 
   const toggle = async (id: EnvironmentId, on: boolean) => {
     setFailure(null);
+    setSaving(true);
     const result = await runAtomCommand(
       appAtomRegistry,
       linearAgentEnvironment.saveWorkers,
@@ -62,12 +67,14 @@ export function LinearAgentMachines(props: {
       },
       { reportFailure: false },
     );
+    setSaving(false);
     if (result._tag !== "Success") {
       const error = squashAtomCommandFailure(result);
+      const fallback = m(msg("Could not save the machines."));
       setFailure(
         typeof error === "object" && error !== null && "message" in error
-          ? String((error as { message: unknown }).message)
-          : m(msg("Could not save the machines.")),
+          ? String(error.message) || fallback
+          : fallback,
       );
     }
   };
@@ -93,7 +100,7 @@ export function LinearAgentMachines(props: {
                 : linearAgentMachineBlockedText(option.blocked, m)) ?? undefined
             }
             value={option.selected && option.blocked === null}
-            disabled={props.locked || option.blocked !== null}
+            disabled={props.locked || saving || option.blocked !== null}
             onChange={(on) => void toggle(option.environmentId, on)}
           />
         ))}
@@ -107,8 +114,7 @@ export function LinearAgentMachines(props: {
             onPress={() =>
               navigation.push("LinkedThread", {
                 viaEnvironmentId: environmentId,
-                environmentId: scopeThreadRef(session.environmentId, session.threadId)
-                  .environmentId,
+                environmentId: session.environmentId,
                 threadId: session.threadId,
                 label: labelOf(session.environmentId),
                 title: session.issueIdentifier,
