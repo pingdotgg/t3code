@@ -16,6 +16,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
@@ -4090,6 +4091,40 @@ it.effect("a run cancelled while its start is in flight never executes a step", 
         assert.equal(yield* Ref.get(executed), 0);
       }),
       [effects],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("the cleanup sweep reads no cancelled run whose version has no onEnd", () =>
+  Effect.gen(function* () {
+    const { boot, database } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        // `reading` has no `onEnd`, so nothing is left to clean up once it is cancelled.
+        const { runId } = yield* workflows.start("reading", {}, { idempotencyKey: "r" });
+        yield* workflows.waitFor(runId, status("waiting"));
+        yield* workflows.cancel(runId, "not needed");
+        yield* workflows.waitFor(runId, status("cancelled"));
+        const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        yield* workflows.sweep.pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        );
+        const toEnd = statements.filter(([query]) => query.includes("end_attempts"));
+        const read = yield* Effect.forEach(toEnd, ([query, params]) =>
+          Effect.flatMap(SqlClient.SqlClient, (sql) =>
+            sql.unsafe<{ run_id: string; engine_tag: string }>(query, params),
+          ).pipe(Effect.provide(database)),
+        );
+        assert.deepStrictEqual(
+          read.flat().map((row) => row.engine_tag),
+          [],
+          "each sweep loads the input of a cancelled run it can never clean up",
+        );
+      }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

@@ -60,6 +60,15 @@ export class HtmlRenderFileError extends Schema.TaggedError<HtmlRenderFileError>
   }
 }
 
+export class HtmlRenderFileNotFoundError extends Schema.TaggedError<HtmlRenderFileNotFoundError>()(
+  "HtmlRenderFileNotFoundError",
+  { path: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `${this.path} does not exist. Write the file first or fix the path, or pass html instead.`;
+  }
+}
+
 export class HtmlRenderFileTooLargeError extends Schema.TaggedError<HtmlRenderFileTooLargeError>()(
   "HtmlRenderFileTooLargeError",
   { path: Schema.String, sizeBytes: Schema.Number },
@@ -229,6 +238,7 @@ export class HtmlRender extends Context.Service<
     ) => Effect.Effect<
       HtmlRenderReference,
       | HtmlRenderFileError
+      | HtmlRenderFileNotFoundError
       | HtmlRenderFileTooLargeError
       | HtmlRenderPrepareError
       | HtmlRenderStoreError
@@ -243,6 +253,7 @@ export class HtmlRender extends Context.Service<
     ) => Effect.Effect<
       HtmlPreview,
       | HtmlRenderFileError
+      | HtmlRenderFileNotFoundError
       | HtmlRenderFileTooLargeError
       | Exclude<HtmlRenderPrepareError, HtmlRenderImagesNotFoundError>
       | PreviewBrowser.PreviewBrowserInstallError
@@ -581,7 +592,13 @@ const make = Effect.gen(function* () {
     // Check the resolved file, so a symlink named .html cannot reach another file.
     const realPath = yield* fileSystem
       .realPath(filePath)
-      .pipe(Effect.mapError((cause) => new HtmlRenderFileError({ path: filePath, cause })));
+      .pipe(
+        Effect.mapError((cause) =>
+          cause.reason._tag === "NotFound"
+            ? new HtmlRenderFileNotFoundError({ path: filePath, cause })
+            : new HtmlRenderFileError({ path: filePath, cause }),
+        ),
+      );
     if (!HTML_FILE_EXTENSION.test(realPath) || (yield* isServerInternalPath(realPath))) {
       return yield* unreadable;
     }

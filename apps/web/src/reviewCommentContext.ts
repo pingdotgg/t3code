@@ -102,7 +102,7 @@ export function buildFileReviewComment(input: {
 }
 
 function stripTrailingNewline(value: string): string {
-  return value.endsWith("\n") ? value.slice(0, -1) : value;
+  return value.replace(/\r?\n$|\r$/, "");
 }
 
 function buildDiffReviewLines(
