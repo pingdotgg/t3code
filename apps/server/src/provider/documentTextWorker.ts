@@ -110,7 +110,15 @@ const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compat
 const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
 const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
-const MATHML_TRUE = /^true$/i;
+// Operators with the accent property in MathML 3, Appendix C.4.
+// https://www.w3.org/TR/MathML3/appendixc.html#oper-dict.entries-table
+const MATHML_ACCENTS = new Set(
+  "\"'^_`~¨ª¯²³´¸¹ºˆˇˉˊˋˍ˘˙˚˜˝˷\u0302\u0311‚‛„‟″‴‵‶‷‾⁗\u20db\u20dc" +
+    "←→↔↚↛↜↝↞↟↠↢↣↤↦↩↪↫↬↭↮↶↷↹↼↽⇀⇁⇄⇆⇇⇉⇋⇌⇍⇎⇏⇐⇒⇔⇚⇛⇜⇝⇠⇢⇤⇥⇦⇨⇰⇴⇶⇷⇸⇹⇺⇻⇼⇽⇾⇿" +
+    "⎴⎵⏜⏝⏞⏟⏠⏡⟵⟶⟷⟸⟹⟺⟻⟼⟽⟾⟿" +
+    "⤀⤁⤂⤃⤄⤅⤆⤇⤌⤍⤎⤏⤐⤑⤔⤕⤖⤗⤘⤙⤚⤛⤜⤝⤞⤟⤠⤳⤺⤻⤼⤽⥂⥃⥄⥅⥆⥇⥈⥊⥋⥎⥐⥒⥓⥚⥛⥞⥟⥢⥤⥦⥧⥨⥩⥪⥫⥬⥭⥰⥱⥲⥳⥴⥵⥶⥷⥸⥹⥺⥻⥼⥽",
+);
+const MATHML_TOKEN_WRAPPERS = new Set(["mrow", "mstyle", "mpadded", "semantics"]);
 const MATHML_EXPRESSIONS = new Set([
   "mfrac",
   "msup",
@@ -636,13 +644,31 @@ function formatMathmlTable(node: XmlNode, ancestors: readonly XmlNode[]) {
 
 function mathmlToken(operand: XmlNode) {
   let token = operand;
-  while (token.name === "mrow") {
-    const [only, other] = children(token);
+  while (MATHML_TOKEN_WRAPPERS.has(token.name)) {
+    const [only, other] = children(token).filter((child) => child.name !== "mspace");
     if (!only || other || token.children.some((part) => typeof part === "string" && part.trim()))
       return;
     token = only;
   }
   return token;
+}
+
+function mathmlBoolean(value: string | undefined) {
+  if (/^true$/i.test(value ?? "")) return true;
+  if (/^false$/i.test(value ?? "")) return false;
+}
+
+function isMathmlAccent(script: XmlNode, override: string | undefined) {
+  const token = mathmlToken(script);
+  const operator = token?.name === "mo" ? token : undefined;
+  const explicit = mathmlBoolean(override) ?? mathmlBoolean(operator?.attrs.accent);
+  if (explicit !== undefined) return explicit;
+  const [value] = operator?.children ?? [];
+  if (operator?.children.length !== 1 || typeof value !== "string") return false;
+  const symbol = value.trim();
+  // Only these two have both an accent (postfix) and a non-accent (infix) entry.
+  if (symbol === "^" || symbol === "_") return (operator.attrs.form ?? "postfix") === "postfix";
+  return MATHML_ACCENTS.has(symbol);
 }
 
 function mathmlLimitOperator(base: XmlNode) {
@@ -653,7 +679,7 @@ function mathmlLimitOperator(base: XmlNode) {
   // MathML Core operator dictionary groups H and J, plus named limits used by Pandoc.
   if (
     token.name === "mo" &&
-    (MATHML_TRUE.test(token.attrs.largeop ?? "") || /^[∏-∑∫-∳⋀-⋃⨀-⨞⫼⫿]$/u.test(symbol))
+    (mathmlBoolean(token.attrs.largeop) || /^[∏-∑∫-∳⋀-⋃⨀-⨞⫼⫿]$/u.test(symbol))
   )
     return symbol;
   if (
@@ -685,23 +711,20 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
   const paired = node.name === "msubsup" || node.name === "munderover";
   if (!left || !right || operands.length !== (paired ? 3 : 2) || !hasVisibleText(left)) return;
   let limitOperator: string | undefined;
-  // Display limits use the same notation as inline scripts. Leave accents like vector arrows alone.
+  let rightAccent = false;
+  let upperAccent = false;
   if (node.name === "munder" || node.name === "mover" || node.name === "munderover") {
     limitOperator = mathmlLimitOperator(left);
-    if (
-      !limitOperator ||
-      MATHML_TRUE.test(node.attrs.accent ?? "") ||
-      MATHML_TRUE.test(node.attrs.accentunder ?? "") ||
-      operands.slice(1).some((script) => {
-        const token = mathmlToken(script);
-        return token?.name === "mo" && MATHML_TRUE.test(token.attrs.accent ?? "");
-      })
-    )
-      return;
+    if (!limitOperator) return;
+    rightAccent = isMathmlAccent(
+      right,
+      node.name === "mover" ? node.attrs.accent : node.attrs.accentunder,
+    );
+    upperAccent = !!upper && isMathmlAccent(upper, node.attrs.accent);
   }
-  // Either script can be a phantom that only reserves space for its sibling.
-  const showRight = hasVisibleText(right);
-  const showUpper = upper && hasVisibleText(upper);
+  // A phantom or accent on one side must not hide the limit on the other.
+  const showRight = !rightAccent && hasVisibleText(right);
+  const showUpper = upper && !upperAccent && hasVisibleText(upper);
   if (!showRight && !showUpper) return;
   if (node.name === "mroot") {
     node.mathExpression = true;
@@ -711,7 +734,7 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
 
   const fraction = node.name === "mfrac";
   const superscript = node.name === "msup" || node.name === "mover";
-  if (superscript && isPrimeScript(right)) return;
+  if (node.name === "msup" && isPrimeScript(right)) return;
   node.mathExpression = true;
   if (fraction && /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
     node.children = [left, ", ", right];
@@ -728,8 +751,14 @@ function formatMathmlExpression(node: XmlNode, thickness: string | undefined) {
     };
     const operator = fraction ? "/" : superscript ? "^" : "_";
     node.children = limitOperator ? [limitOperator] : group(left);
+    // Keep the accent on the operator, before either limit.
+    if (rightAccent) node.children.push(right);
+    if (upperAccent && upper) node.children.push(upper);
     if (showRight) node.children.push(operator, ...group(right));
-    if (showUpper) node.children.push(...(isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]));
+    if (showUpper)
+      node.children.push(
+        ...(node.name === "msubsup" && isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]),
+      );
   }
 }
 
@@ -931,6 +960,7 @@ function xml(
               local === "xmlns" ||
               local === "accent" ||
               local === "accentunder" ||
+              local === "form" ||
               local === "largeop")) ||
             (extension === ".pptx" && local === "firstSlideNum") ||
             ((odf || xlsx || office) && local === "xmlns") ||
