@@ -333,6 +333,25 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     );
   });
 
+  it.effect("[#59390] keeps the side-chat digest off an Antigravity skill prompt", () => {
+    const parent = Thread.ref("antigravity-side-parent");
+    const side = Thread.ref("antigravity-side-chat");
+    const model = { instanceId: ProviderInstanceId.make("antigravity"), model: "neon" };
+    return story(
+      Story.when(Thread.create(parent, { modelSelection: model })),
+      Story.when(Thread.send(parent, "Explain /teamwork in detail")),
+      Story.turnStarts(parent, /Explain \/teamwork in detail$/, { provider: antigravity }),
+      Story.emit(Provider.turnRunning(parent)),
+      Story.emit(Provider.assistantMessage(parent, "SIDE_CHAT_FINDING")),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "/agent-delivery proceed")),
+      Story.turnStarts(side, "/agent-delivery proceed", { provider: antigravity }),
+      Story.emit(Provider.turnCompleted(side)),
+      Story.when(Thread.send(side, "What changed?")),
+      Story.turnStarts(side, /SIDE_CHAT_FINDING[\s\S]*What changed\?$/, { provider: antigravity }),
+    );
+  });
+
   it.effect(
     "[PR #40670] preserves handoff context on the next turn when the first switched turn fails",
     () => {

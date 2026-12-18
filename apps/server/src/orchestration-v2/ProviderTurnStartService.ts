@@ -3207,8 +3207,10 @@ export const layer: Layer.Layer<
           // A handoff an earlier session took goes back to pending until this session takes it.
           const redeliveredSideChatHandoff =
             activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
-          const deferSideChatContext = activeSideChatHandoff !== undefined && deferInline;
-          // Like history, the side chat context waits for a turn that sends a prompt.
+          // The parent digest keeps its slash commands unquoted, so it never rides with a command.
+          const deferSideChatContext =
+            activeSideChatHandoff !== undefined &&
+            (deferInline || isSlashCommandMessage(providerMessage));
           const sideChatContext =
             activeSideChatHandoff === undefined || deferSideChatContext
               ? ""
