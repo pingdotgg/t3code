@@ -18050,8 +18050,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
-      const retryTask =
-        deliveryRun.status !== "cancelled" && retryPlan?.retryTaskIds.has(task.id) === true;
+      const retryTask = retryPlan?.retryTaskIds.has(task.id) === true;
       if (retryTask) reopenedForRetry = true;
       nextTaskStates.set(task.id, {
         state: deliveryRun.status === "cancelled" || retryTask ? "pending" : "delivered",

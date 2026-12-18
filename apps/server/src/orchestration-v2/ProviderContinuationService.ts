@@ -4,7 +4,6 @@ import {
   type OrchestrationV2ThreadProjection,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -179,33 +178,11 @@ export const layer = Layer.effectDiscard(
               updated.delete(retryKey);
               return updated;
             });
-            yield* Effect.gen(function* () {
-              yield* Effect.sleep(`${delayMs} millis`);
-              yield* clearDelayedRetry;
-              const nextProjection = yield* threads.getThreadRecords(
-                request.threadId,
-                ["messages", "runs", "providerTurns"],
-                { messageIds: [completion.messageId] },
-              );
-              if (currentDelegatedCompletionDelivery(nextProjection, completion) !== undefined) {
-                yield* requests.offer(readyRequest);
-              } else {
-                yield* clearRetryAttempt(retryKey);
-              }
-            }).pipe(
+            // dispatchContinuation re-checks the delivery when the request comes back.
+            yield* Effect.sleep(`${delayMs} millis`).pipe(
+              Effect.andThen(clearDelayedRetry),
+              Effect.andThen(requests.offer(readyRequest)),
               Effect.ensuring(clearDelayedRetry),
-              Effect.catchCauseIf(
-                (retryCause) => !Cause.hasInterruptsOnly(retryCause),
-                (retryCause) =>
-                  Effect.logWarning("orchestration-v2.provider-continuation.retry-check-failed", {
-                    threadId: request.threadId,
-                    providerThreadId: request.providerThreadId,
-                    cause: retryCause,
-                  }).pipe(
-                    Effect.andThen(clearDelayedRetry),
-                    Effect.andThen(requests.offer(readyRequest)),
-                  ),
-              ),
               Effect.forkScoped,
             );
             return;
