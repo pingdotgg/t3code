@@ -474,7 +474,12 @@ export function ChunkedMarkdown(props: {
   const selectedRows = useSelectedRowIndices(container);
   const listRef = useRef<LegendListRef | null>(null);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
+  const configAtom = serverEnvironment.configValueAtom(props.threadRef.environmentId);
+  const homeDirectory = useAtomValue(configAtom, (config) => config?.homeDirectory);
+  const windowsDrivePaths = useAtomValue(
+    configAtom,
+    (config) => config?.environment.capabilities.windowsDrivePaths,
+  );
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
     props.threadRef.threadId,
@@ -495,8 +500,8 @@ export function ChunkedMarkdown(props: {
   const linkBase: LinkBase = {
     cwd: props.cwd,
     dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
-    homeDirectory: config?.homeDirectory,
-    windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
+    homeDirectory,
+    windowsDrivePaths,
   };
   const findText = (row: number) => {
     const item = items[row];

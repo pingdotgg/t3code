@@ -6,9 +6,17 @@ import {
   markdownLinksJson,
   markdownParts,
   markdownWithMultilineFileLinks,
+  markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
+
+it("keeps artifact tasks read-only without changing links or code examples", () => {
+  const example = "\n\n~~~md\n- [ ] example\n~~~";
+  expect(
+    markdownWithReadOnlyTasks("- [ ] [Plan](https://example.com)\n  - [X] Done" + example),
+  ).toBe("- ☐ [Plan](https://example.com)\n  - ☑ Done" + example);
+});
 
 describe("markdownParts", () => {
   it("splits out images alone on a line, but not ones in code or lists", () => {

@@ -12,6 +12,7 @@ import {
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
+  countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
 } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -487,18 +488,18 @@ export function resolveTimelineMinimapCurrentIndex(input: {
   readonly visibleEnd: number | null | undefined;
   readonly rowIndices: ReadonlyArray<number>;
 }): number | null {
-  if (input.visibleStart == null || input.visibleEnd == null) {
-    return null;
+  const { rowIndices, visibleStart, visibleEnd } = input;
+  if (visibleStart == null || visibleEnd == null) return null;
+  // The turn starts are sorted. Prefer the first visible user message.
+  let low = 0;
+  let high = rowIndices.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (rowIndices[middle]! < visibleStart) low = middle + 1;
+    else high = middle;
   }
-  let precedingIndex: number | null = null;
-  for (const [index, rowIndex] of input.rowIndices.entries()) {
-    if (rowIndex >= input.visibleStart) {
-      // Prefer the first visible user message, otherwise the turn being read.
-      return rowIndex <= input.visibleEnd ? index : precedingIndex;
-    }
-    precedingIndex = index;
-  }
-  return precedingIndex;
+  if (low < rowIndices.length && rowIndices[low]! <= visibleEnd) return low;
+  return low > 0 ? low - 1 : null;
 }
 
 export function resolveTimelineMinimapHasPersistentGutter(sideGutter: number): boolean {
@@ -769,7 +770,7 @@ type MessagesTimelineRowContent =
     };
 
 export interface StableMessagesTimelineRowsState {
-  byId: Map<string, MessagesTimelineRow>;
+  byId: ReadonlyMap<string, number>;
   result: MessagesTimelineRow[];
 }
 
@@ -1830,7 +1831,7 @@ export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string
 
 /** Reads entries before tool visibility filters them, so hidden newer parent work still counts. */
 function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId: RunId): number {
-  let running = 0;
+  const items: Array<OrchestrationV2ProjectedTurnItem["item"]> = [];
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
     // The run's own finished reply is the parent parking on the children, not new work.
@@ -1845,9 +1846,9 @@ function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId:
     if (entry.kind !== "event") break;
     const { item } = entry.projectedItem;
     if (item.type !== "subagent" || item.runId !== runId) break;
-    if (isLiveSubagentTurnItem(item)) running += 1;
+    items.push(item);
   }
-  return running;
+  return countLiveSubagentTurnItems(items);
 }
 
 function timelineRowEntries(
@@ -2099,13 +2100,13 @@ export function deriveMessagesTimelineRows(
     const agentIds: string[] = [];
     const running: string[] = [];
     const settled: string[] = [];
-    let live = 0;
+    const items: Array<OrchestrationV2ProjectedTurnItem["item"]> = [];
     for (const entry of group.entries) {
       if (entry.kind !== "event" || entry.projectedItem.item.type !== "subagent") continue;
       const item = entry.projectedItem.item;
       agentIds.push(entry.id);
+      items.push(item);
       const isLive = isLiveSubagentTurnItem(item);
-      if (isLive) live++;
       if (
         item.status === "failed" ||
         item.status === "waiting" ||
@@ -2122,7 +2123,7 @@ export function deriveMessagesTimelineRows(
     if (agentIds.length === 0) continue;
     const groupId = `collapsed-work:${runId}`;
     const collapsed = active && input.expandedWorkGroupIds?.has(groupId);
-    const agents = { running: live };
+    const agents = { running: countLiveSubagentTurnItems(items) };
     if (active) workingAgents = { ...agents, groupId, expanded: !collapsed };
     else agentsByRun.set(runId, agents);
     const count = running.length + settled.length - INLINE_AGENT_LIMIT;
@@ -3273,20 +3274,20 @@ export function computeStableMessagesTimelineRows(
   rows: MessagesTimelineRow[],
   previous: StableMessagesTimelineRowsState,
 ): StableMessagesTimelineRowsState {
-  const next = new Map<string, MessagesTimelineRow>();
-  let anyChanged = rows.length !== previous.byId.size;
-
+  const sameOrder =
+    rows.length === previous.byId.size &&
+    rows.every((row, index) => row.id === previous.result[index]?.id);
+  const rebuiltIndex = sameOrder ? null : new Map<string, number>();
+  let anyChanged = !sameOrder;
   const result = rows.map((row, index) => {
-    const prevRow = previous.byId.get(row.id);
-    const nextRow = prevRow && isRowUnchanged(prevRow, row) ? prevRow : row;
-    next.set(row.id, nextRow);
-    if (!anyChanged && previous.result[index] !== nextRow) {
-      anyChanged = true;
-    }
-    return nextRow;
+    rebuiltIndex?.set(row.id, index);
+    const oldIndex = sameOrder ? index : previous.byId.get(row.id);
+    const prior = oldIndex === undefined ? undefined : previous.result[oldIndex];
+    const stable = prior && (prior === row || isRowUnchanged(prior, row)) ? prior : row;
+    anyChanged ||= previous.result[index] !== stable;
+    return stable;
   });
-
-  return anyChanged ? { byId: next, result } : previous;
+  return anyChanged ? { byId: rebuiltIndex ?? previous.byId, result } : previous;
 }
 
 function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean {

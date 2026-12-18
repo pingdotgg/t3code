@@ -1,3 +1,4 @@
+import { groupDraft, threadGroupEdits } from "@t3tools/client-runtime/thread-group-editor";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -120,28 +121,15 @@ export function addThreadToNewGroup(input: Thread, m: M) {
   });
 }
 
-/** Renames the group on every thread in it, also threads a filter hides. */
-export function renameThreadGroup(group: ThreadGroup, m: M) {
-  if (!canChange(threadGroupEditTargets(liveThreads(), group.id), m)) return;
-  Dialog.prompt({
-    title: m(msg("Rename group")),
-    initialValue: group.name,
-    confirmText: m(msg({ context: "verb, confirms renaming a thread" })`Rename`),
-    onConfirm: (value) => {
-      const name = threadGroupName(value);
-      if (name === null) return;
-      const members = threadGroupEditTargets(liveThreads(), group.id);
-      const icon = members.find((thread) => thread.group?.icon)?.group?.icon;
-      const targets = members.filter((thread) => thread.group?.name !== name);
-      if (targets.length === 0) return;
-      void setThreadGroups(
-        targets.map((thread) => ({
-          thread,
-          group: { id: group.id, name, ...(icon ? { icon } : {}) },
-        })),
-      );
-    },
-  });
+export function threadGroupDraft(group: ThreadGroup) {
+  return groupDraft(group, liveThreads());
+}
+
+export function editThreadGroup(draft: ReturnType<typeof threadGroupDraft>, m: M) {
+  const changes = threadGroupEdits(draft, liveThreads());
+  const targets = changes.map(({ thread }) => thread);
+  if (targets.length === 0 || !canChange(targets, m)) return;
+  void setThreadGroups(changes);
 }
 
 export function ungroupThreadGroup(group: ThreadGroup, m: M) {
