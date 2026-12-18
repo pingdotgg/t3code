@@ -67,12 +67,8 @@ export function createTerminalInputWriter(onIdle = () => {}) {
       opened = false;
     } finally {
       if (opened) {
-        if (bracketed) {
-          closeInterruptedPaste = () => recover(true);
-          await closePaste();
-        } else {
-          await recover(false);
-        }
+        closeInterruptedPaste = () => recover(bracketed);
+        await closePaste();
       }
     }
   };
