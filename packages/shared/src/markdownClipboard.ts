@@ -784,16 +784,10 @@ function csvCell(value: string): string {
 }
 
 export function serializeTableElementToCsv(table: Element): string {
-  const rows = tableGrid(table);
-  const singleColumn = rows.every((row) => row.length === 1);
-  // A blank line is not an unambiguous record. Quote a lone empty field so it survives parsing.
   // Spanned slots stay as empty fields, so values after a span stay under their headers.
-  return rows
-    .map((row) =>
-      singleColumn && row[0]?.text === ""
-        ? '""'
-        : Array.from(row, (slot) => csvCell(slot?.text ?? "")).join(","),
-    )
+  // A blank line is no record to CSV readers, so a row of one empty field is quoted.
+  return tableGrid(table)
+    .map((row) => Array.from(row, (slot) => csvCell(slot?.text ?? "")).join(",") || '""')
     .join("\n");
 }
 
