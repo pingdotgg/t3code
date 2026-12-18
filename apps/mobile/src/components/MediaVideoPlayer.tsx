@@ -2,14 +2,7 @@ import { useEvent } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useIsFocused } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
-import {
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
@@ -31,12 +24,10 @@ function LoadedMediaVideo(props: {
   readonly paused: boolean;
   readonly visible: boolean;
   readonly onPlaybackStart?: () => void;
-  /** Covers the player until its first frame, which arrives after signing and loading. */
-  readonly poster?: ReactNode;
+  readonly onFirstFrameRender: () => void;
 }) {
   const gt = useGT();
   const [attempt, setAttempt] = useState(0);
-  const [frameRendered, setFrameRendered] = useState(false);
   // Expo's Android player also reports completed playback as idle.
   const [loadState, setLoadState] = useState<"pending" | "complete" | "error">("pending");
   const player = useVideoPlayer(null, (player) => {
@@ -109,27 +100,28 @@ function LoadedMediaVideo(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A play request or Retry (attempt) reloads the source into the same player.
   }, [player, props.playRequested, attempt]);
 
+  // Siblings of the caller's poster, so the overlays can sit above it and the video below.
   return (
-    <View collapsable={false} style={{ flex: 1 }}>
-      <VideoView
-        player={player}
-        style={{ width: "100%", height: "100%" }}
-        surfaceType="textureView"
-        nativeControls
-        contentFit="contain"
-        fullscreenOptions={{ enable: true }}
-        onFullscreenEnter={onFullscreenEnter}
-        onFullscreenExit={onFullscreenExit}
-        onFirstFrameRender={() => setFrameRendered(true)}
-        allowsPictureInPicture={false}
-      />
-      {frameRendered || !props.poster ? null : (
-        <View pointerEvents="none" className="absolute inset-0">
-          {props.poster}
-        </View>
-      )}
+    <>
+      <View collapsable={false} style={{ flex: 1 }}>
+        <VideoView
+          player={player}
+          style={{ width: "100%", height: "100%" }}
+          surfaceType="textureView"
+          nativeControls
+          contentFit="contain"
+          fullscreenOptions={{ enable: true }}
+          onFullscreenEnter={onFullscreenEnter}
+          onFullscreenExit={onFullscreenExit}
+          onFirstFrameRender={props.onFirstFrameRender}
+          allowsPictureInPicture={false}
+        />
+      </View>
       {loadState === "error" || (loadState === "complete" && status === "error") ? (
-        <View className="absolute inset-0 items-center justify-center gap-2 bg-black px-4">
+        <View
+          className="absolute inset-0 items-center justify-center gap-2 bg-black px-4"
+          style={{ zIndex: 1 }}
+        >
           <AppText className="text-center text-sm text-white/80">
             <T>Video unavailable</T>
           </AppText>
@@ -145,11 +137,15 @@ function LoadedMediaVideo(props: {
           </Pressable>
         </View>
       ) : loadState === "pending" || status === "loading" ? (
-        <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
+        <View
+          pointerEvents="none"
+          className="absolute inset-0 items-center justify-center"
+          style={{ zIndex: 1 }}
+        >
           <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
         </View>
       ) : null}
-    </View>
+    </>
   );
 }
 
@@ -330,6 +326,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const unavailableText = props.unavailableDetail
     ? gt`Video unavailable. ${{ detail: props.unavailableDetail }}`
     : gt`Video unavailable`;
+  const [frameRendered, setFrameRendered] = useState(false);
   const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(null);
   const [bounds, setBounds] = useState<{ width: number; height: number } | null>(null);
   const sizeSource = props.fitToVideo && isFocused && videoSize === null ? props.uri : null;
@@ -353,13 +350,6 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const fittedFrame =
     props.fitToVideo && videoSize && bounds ? fitVideoFrame(videoSize, bounds, 480) : null;
 
-  const poster = (
-    <VideoThumbnailImage
-      cacheKey={props.thumbnailKey}
-      source={props.thumbnailVisible === false ? null : props.uri}
-      contentFit="contain"
-    />
-  );
   const frame = (
     <View
       collapsable={false}
@@ -379,9 +369,20 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
           paused={(props.paused ?? false) || mediaActions.sharing}
           visible={props.visible ?? true}
           onPlaybackStart={props.onPlaybackStart}
-          poster={props.expanded || props.unavailable ? undefined : poster}
+          onFirstFrameRender={() => setFrameRendered(true)}
         />
-      ) : (
+      ) : null}
+      {/* One mounted thumbnail from the tile through loading: remounting it blanks a frame. */}
+      {props.unavailable || frameRendered || (props.expanded && playbackUri) ? null : (
+        <View pointerEvents="none" className="absolute inset-0">
+          <VideoThumbnailImage
+            cacheKey={props.thumbnailKey}
+            source={props.thumbnailVisible === false ? null : props.uri}
+            contentFit="contain"
+          />
+        </View>
+      )}
+      {playbackUri ? null : (
         <MediaActionsMenu media={mediaActions} inModal={props.expanded} style={{ flex: 1 }}>
           <Pressable
             accessibilityRole="button"
@@ -403,7 +404,6 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             }}
             className="flex-1 items-center justify-center px-4"
           >
-            {props.unavailable ? null : poster}
             {props.unavailable ? (
               <AppText className="text-center text-sm text-white/80">{unavailableText}</AppText>
             ) : props.uri === null ? (

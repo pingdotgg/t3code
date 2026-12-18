@@ -38,6 +38,8 @@ const NativeControls = requireNativeModule<{
 
 // presentVideo rejects while another video is up, and settles once UIKit has dismissed its own.
 let nativePresentation: Promise<unknown> = Promise.resolve();
+// Each attachment has its own modal, so a superseded preview can still be mounted and waiting.
+let latestPreview: AbortController | null = null;
 
 function NativeVideoPreview(props: {
   readonly source: VideoPreviewSource;
@@ -76,6 +78,8 @@ function NativeVideoPreview(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- presents the native fullscreen video and owns its audio session and file lease until cleanup
   useEffect(() => {
     const controller = new AbortController();
+    latestPreview = controller;
+    const superseded = () => controller.signal.aborted || latestPreview !== controller;
     let token: ReturnType<typeof acquireAudioSession> | null = null;
     const release = () => {
       if (token) void releaseAudioSession(token).catch(() => {});
@@ -108,14 +112,15 @@ function NativeVideoPreview(props: {
           : null;
       if (localAttachment !== null && !file) return;
       const uri = file?.uri ?? (await resolvePlaybackUrl());
-      if (controller.signal.aborted) {
+      if (superseded()) {
         file?.dispose();
+        if (!controller.signal.aborted) onRequestClose();
         return;
       }
       const previous = nativePresentation;
       const presentation = (async () => {
         await previous;
-        if (controller.signal.aborted) return null;
+        if (superseded()) return null;
         const current = acquire();
         if (
           !current ||
@@ -143,6 +148,10 @@ function NativeVideoPreview(props: {
     })().catch((error: unknown) => {
       release();
       if (controller.signal.aborted) return;
+      if (superseded()) {
+        onRequestClose();
+        return;
+      }
       // AVKit gives no retry, so re-mint now; the minted URL may already be unusable.
       if (ready) reauthorize();
       Dialog.alert(
