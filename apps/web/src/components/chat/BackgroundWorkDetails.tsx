@@ -266,7 +266,6 @@ function BackgroundWorkDetailsContent(
       className="grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity] duration-200 ease-out starting:grid-rows-[0fr] starting:opacity-0 motion-reduce:transition-none"
     >
       <div className="min-h-0 overflow-hidden">
-        {/* relative: the sr-only heading below is absolute, and must be clipped by this scroller. */}
         <div className="relative mb-1.5 max-h-96 overflow-y-auto pe-0.5 [&>section:not(:first-child)]:pt-1">
           {agents.length > 0 ? (
             <section aria-labelledby={subagentsId}>
