@@ -991,6 +991,13 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       parts.push(element.getAttribute("data-markdown-copy")?.trim() ?? "");
       continue;
     }
+    const text = element.children.length ? "" : (element.textContent ?? "");
+    if ((element.tagName === "SUP" || element.tagName === "SUB") && /^[+−-]?\d+$/.test(text)) {
+      // Keep 10<sup>9</sup> apart from 109, as Markdown copy does.
+      const marks = element.tagName === "SUP" ? "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻" : "₀₁₂₃₄₅₆₇₈₉₊₋";
+      parts.push(text.replace(/./g, (c) => marks[c === "+" ? 10 : /\d/.test(c) ? Number(c) : 11]!));
+      continue;
+    }
     if (element.tagName === "BR") {
       parts.push(CELL_LINE_BREAK);
       continue;
