@@ -11,7 +11,8 @@ server's and the web app's full privileges, so its integrity is the whole defenc
 - **One registry.** `installedExtension()` in `packages/contracts/src/extension.ts` is filled once,
   by the build-time slot at import or by an add-on host after it has verified and registered an
   add-on. Readers get functions (`extensionRpcScope`, `isExtensionRpcMethod`, ...), never the state.
-  Only the hosts write it, through `@t3tools/contracts/extensionHost`. Tests reset it by importing
+  Only the hosts write it, through `@t3tools/contracts/extensionHost`; the server's add-on loader
+  also sets its availability gate there (see "The lease"). Tests reset it by importing
   `packages/contracts/src/testing/extension.ts` by path: no package entry exports it, so no app
   bundle can reach it. The capabilities listing and the web's mode read it when they run. Never copy
   it at import.
@@ -86,12 +87,30 @@ server's and the web app's full privileges, so its integrity is the whole defenc
   - **Supply.** The cache and the download only make the add-on available. They run after the
     decision, one at a time under `RESOLVE_DEADLINE`. A stall there only delays the first install;
     it never keeps Work on, and a lease with the add-on already in memory turns it back on without
-    them.
+    them, at the next minute's tick if a switch on did not take.
+  - **First install.** The host's first install runs on a fiber of its own and is waited for
+    `INSTALL_DEADLINE` (1 minute), so a registration stuck on a store write holds neither the
+    first check nor shutdown. One that the host still completes after that is not trusted: the
+    host is asked off, then on, before the gate can open.
+  - **Signed requests are the lease's account's.** The add-on context's signed client asks the
+    credential to sign as the lease's account (`SignedHttpClient.SigningAccount`); `KevBinding`
+    refuses unless the binding it signs with, read as it signs, is that account. A binding written
+    or forgotten through `KevBinding` revokes the lease before the write returns
+    (`onAccountChange`) when it names anyone else.
+  - **Every binding read acts.** All reads go through one function: no answer within
+    `BINDING_DEADLINE`, wherever it was read (a check, supply, the gate, a tick, the watch),
+    revokes the lease, and so does another account. One read runs at a time; a caller while one
+    is under way waits on it, so a read that never ends is the only one and later callers get
+    "no answer" at once.
+  - **What is advertised.** The environment's capabilities read `isExtensionAvailable()`, which
+    also asks the loader's gate (a live lease and a registration confirmed for it), so a host whose
+    switch off hangs before it clears its own flag still advertises nothing.
 - **The bound person.** Work acts as the TruSphere person bound to this server. `state.json` records
   a fingerprint of the binding the cache was granted to (`KevBinding.account`: TruSphere, relay key,
   and the Google `sub` or the email the relay attested; older bindings without either are known by
   the key alone). An expired binding counts as none. With no binding, or another one, the cache does
-  not load. Access is decided again every 6 hours and within a minute of the binding changing. Any
+  not load. Access is decided again every 6 hours and within a minute of the binding changing; a binding
+  written through `KevBinding` for someone else revokes at once. Any
   change of person, including to none, revokes the lease before access is asked again, and an
   answer is dropped if the binding changed while it was being asked. The binding is also polled
   apart from the checks (every minute), each read bounded: another account, or no answer in time,

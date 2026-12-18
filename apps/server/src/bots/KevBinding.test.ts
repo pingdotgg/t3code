@@ -5,6 +5,7 @@ import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -389,5 +390,53 @@ it.effect("fingerprints a relay binding by the email the relay attested", () =>
       yield* binding.bindRelay(() => Effect.succeed(attested("b@example.test")));
       assert.notDeepEqual(yield* binding.account, first);
     }).pipe(Effect.provide(harness(sent)));
+  }),
+);
+
+it.effect("signs only as the account asked for, judged from the binding it signs with", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const client = yield* SignedHttpClient.SignedHttpClient;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      yield* binding.bind(idToken("person-a"));
+      const personA = Option.getOrThrow(yield* binding.account);
+      const asA = <A, E>(effect: Effect.Effect<A, E>) =>
+        Effect.provideService(effect, SignedHttpClient.SigningAccount, personA);
+
+      const first = yield* Effect.exit(asA(client.execute({ method: "GET", path: "/api/items" })));
+      assert.isTrue(Exit.isSuccess(first));
+      const signed = sent.length;
+
+      // Another person binds: a request that must be person A's is not signed, nor sent.
+      yield* binding.bind(idToken("person-b"));
+      const second = yield* Effect.exit(asA(client.execute({ method: "GET", path: "/api/items" })));
+      assert.isTrue(Exit.isFailure(second));
+      assert.strictEqual(sent.length, signed + 1, "only the bind itself was sent");
+      // Without an account asked for, it signs as whoever is bound, as before.
+      const anyone = yield* Effect.exit(client.execute({ method: "GET", path: "/api/items" }));
+      assert.isTrue(Exit.isSuccess(anyone));
+    }).pipe(Effect.provide(harness(sent)));
+  }),
+);
+
+it.effect("tells listeners the account as the binding is written or forgotten", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    yield* Effect.gen(function* () {
+      const binding = yield* KevBinding.KevBinding;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const told: Array<Option.Option<string>> = [];
+      yield* binding.onAccountChange((account) => Effect.sync(() => void told.push(account)));
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      yield* binding.bind(idToken("person-a"));
+      const personA = yield* binding.account;
+      yield* binding.bind(idToken("person-b"));
+      const personB = yield* binding.account;
+      yield* binding.forget;
+      assert.deepStrictEqual(told, [personA, personB, Option.none()]);
+    }).pipe(Effect.scoped, Effect.provide(harness(sent)));
   }),
 );

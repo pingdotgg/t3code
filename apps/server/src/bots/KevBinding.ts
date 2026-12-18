@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import {
   FetchHttpClient,
   HttpClient,
@@ -67,12 +68,17 @@ export class KevBinding extends Context.Service<
       readonly body: Uint8Array;
       readonly bot: string;
     }) => Effect.Effect<Option.Option<Readonly<Record<string, string>>>>;
-    /** `authorize` for any method; `url` is the exact URL sent and `body` undefined for none. */
+    /**
+     * `authorize` for any method; `url` is the exact URL sent and `body` undefined for none. With
+     * `account`, None unless the binding it signs with is that account (its `account` fingerprint),
+     * judged from the same read that signs.
+     */
     readonly authorizeRequest: (input: {
       readonly url: string;
       readonly method: string;
       readonly body: Uint8Array | undefined;
       readonly bot: string;
+      readonly account?: string | undefined;
     }) => Effect.Effect<Option.Option<Readonly<Record<string, string>>>>;
     /** Drops the binding TruSphere no longer accepts; the next sign-in binds again. */
     readonly forget: Effect.Effect<void>;
@@ -82,6 +88,13 @@ export class KevBinding extends Context.Service<
      * email that was bound. Changes when another person binds. None without a usable binding.
      */
     readonly account: Effect.Effect<Option.Option<string>>;
+    /**
+     * Calls `listener` with `account` as it is now each time this service writes or forgets the
+     * binding, before the write returns, for as long as the scope is open.
+     */
+    readonly onAccountChange: (
+      listener: (account: Option.Option<string>) => Effect.Effect<void>,
+    ) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("t3/bots/KevBinding") {}
 
@@ -226,9 +239,41 @@ const make = Effect.gen(function* () {
   );
   const relayKey = secrets.get(TEAM_RELAY_KEY_SECRET);
 
+  /** The `account` fingerprint of `binding`. */
+  const fingerprint = (binding: {
+    readonly base: string;
+    readonly pubkey: string;
+    readonly source?: string | undefined;
+    readonly subject?: string | undefined;
+  }) =>
+    bytesToHex(
+      sha256(
+        encoder.encode(
+          [binding.base, binding.pubkey, binding.source ?? "google", binding.subject ?? ""].join(
+            "\n",
+          ),
+        ),
+      ),
+    );
+
+  // Told of every write of the binding, before the write returns (see `onAccountChange`).
+  const listeners = new Set<(account: Option.Option<string>) => Effect.Effect<void>>();
+  const notify = Effect.suspend(() =>
+    listeners.size === 0
+      ? Effect.void
+      : account.pipe(
+          Effect.flatMap((next) =>
+            Effect.forEach([...listeners], (listener) => Effect.exit(listener(next)), {
+              discard: true,
+            }),
+          ),
+        ),
+  );
+
   const store = (binding: typeof StoredBinding.Type) =>
     encodeStored(binding).pipe(
       Effect.flatMap((json) => secrets.set(BINDING_SECRET, encoder.encode(json))),
+      Effect.ensuring(notify),
     );
 
   /** POSTs `body` to TruSphere's bind route. Logs statuses and codes only. */
@@ -482,6 +527,11 @@ const make = Effect.gen(function* () {
           yield* store(binding);
         }
       }
+      // Only as the account asked for: a binding that changed since is never signed with.
+      if (input.account !== undefined && fingerprint(binding) !== input.account) {
+        yield* Effect.logWarning("a signed request asked for another account than the bound one");
+        return Option.none();
+      }
       const event = signHttpRequest(
         key.value,
         { u: input.url, method: input.method, body: input.body },
@@ -503,6 +553,7 @@ const make = Effect.gen(function* () {
 
   const forget: KevBinding["Service"]["forget"] = secrets.remove(BINDING_SECRET).pipe(
     Effect.catchCause(() => Effect.logWarning("forgetting this server's Kev binding failed")),
+    Effect.ensuring(notify),
     Effect.withSpan("KevBinding.forget"),
   );
 
@@ -511,20 +562,7 @@ const make = Effect.gen(function* () {
       // An expired binding authorizes nothing, so it names no one until it is bound again.
       binding === null || binding.state !== "bound"
         ? Option.none<string>()
-        : Option.some(
-            bytesToHex(
-              sha256(
-                encoder.encode(
-                  [
-                    binding.base,
-                    binding.pubkey,
-                    binding.source ?? "google",
-                    binding.subject ?? "",
-                  ].join("\n"),
-                ),
-              ),
-            ),
-          ),
+        : Option.some(fingerprint(binding)),
     ),
     Effect.orElseSucceed(() => Option.none<string>()),
     Effect.withSpan("KevBinding.account"),
@@ -539,6 +577,12 @@ const make = Effect.gen(function* () {
     authorizeRequest,
     forget,
     account,
+    onAccountChange: Effect.fn("KevBinding.onAccountChange")(function* (listener) {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => void listeners.add(listener)),
+        () => Effect.sync(() => void listeners.delete(listener)),
+      );
+    }),
   });
 });
 
@@ -564,6 +608,7 @@ export const layerSignedHttpCredential = Layer.effect(
           method: input.method,
           body: input.body,
           bot: input.label ?? "extension",
+          account: input.account,
         });
       }),
       isDeadCredentialCode: (code) => DEAD_BINDING_CODES.has(code),

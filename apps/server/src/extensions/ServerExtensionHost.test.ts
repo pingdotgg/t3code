@@ -765,4 +765,57 @@ describe.runIf(installedExtension() === null)("a runtime add-on in the host", ()
       );
     },
   );
+  it.effect("a switch on cancelled while it waits strands no store permit", () => {
+    const pause = { current: Effect.void as Effect.Effect<void> };
+    return Effect.gen(function* () {
+      const writing = yield* Queue.unbounded<void>();
+      const release = yield* Deferred.make<void>();
+      return yield* withDeadlines(["1 second"], (pass) =>
+        Effect.gen(function* () {
+          const extensionHost = yield* ServerExtensionHost.makeHost(null, noExtension, {
+            cleanupDeadline: "1 second",
+          });
+          let registrations = 0;
+          // The first registration's worker writes a secret in a step nothing can cut short.
+          const register: RegisterServerExtension = (ctx) =>
+            (++registrations === 1
+              ? Effect.forkScoped(
+                  Effect.uninterruptible(
+                    Effect.exit(ctx.secrets.set("token", new TextEncoder().encode("old"))),
+                  ),
+                )
+              : Effect.void
+            ).pipe(
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the example's registration, typed as any extension's
+              Effect.andThen(example(ctx)),
+            );
+          pause.current = Queue.offer(writing, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+          );
+          assert.isTrue(yield* extensionHost.install(contracts, register, ADDON));
+          yield* Queue.take(writing);
+          pause.current = Effect.void;
+
+          const off = yield* Effect.forkChild(extensionHost.setAvailable(false));
+          yield* pass("1 second");
+          assert.isFalse(yield* Fiber.join(off));
+          // A switch on waits for the old write, and is cancelled while it waits.
+          const on = yield* Effect.forkChild(extensionHost.setAvailable(true));
+          yield* Effect.yieldNow;
+          yield* Fiber.interrupt(on);
+
+          // The old write settles. The next switch on finds the store free, at once.
+          yield* Deferred.succeed(release, undefined);
+          const again = yield* Effect.forkChild(extensionHost.setAvailable(true));
+          assert.isTrue(yield* endsWithin(again, "500 millis"));
+          assert.isTrue(yield* Fiber.join(again));
+          assert.strictEqual(registrations, 2);
+        }),
+      ).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(pausingSecrets(pause)),
+      Effect.ensuring(Effect.sync(resetInstalledExtensionForTest)),
+    );
+  });
 });

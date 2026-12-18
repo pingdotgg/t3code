@@ -43,6 +43,7 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -50,6 +51,7 @@ import {
   FetchHttpClient,
   HttpClient,
   HttpClientRequest,
+  HttpClientResponse,
   HttpRouter,
   HttpServer,
   HttpServerRequest,
@@ -947,10 +949,40 @@ describe("the private channel", () => {
 
 // ── The loader, end to end ─────────────────────────────────────────────────────────────────────
 
+/**
+ * The account the fake credential below is bound as, and every account it signed for. Like
+ * `KevBinding`'s, it signs as whoever is bound when it is asked, and refuses when a request asks for
+ * another account than that one.
+ */
+const signing: { bound: Option.Option<string>; signedAs: Array<string> } = {
+  bound: Option.none(),
+  signedAs: [],
+};
+const fakeCredential = Layer.succeed(
+  SignedHttpClient.SignedHttpCredential,
+  SignedHttpClient.SignedHttpCredential.of({
+    baseUrl: Effect.succeedSome("https://trusphere.example.test"),
+    authorize: (input) =>
+      Effect.sync(() => {
+        const bound = Option.getOrUndefined(signing.bound);
+        const asked = (input as { readonly account?: string | undefined }).account;
+        if (bound === undefined || (asked !== undefined && asked !== bound)) return Option.none();
+        signing.signedAs.push(bound);
+        return Option.some({ authorization: `signed-as ${bound}` });
+      }),
+    isDeadCredentialCode: () => false,
+    forget: Effect.void,
+  }),
+);
+const answersOk = Layer.succeed(
+  HttpClient.HttpClient,
+  HttpClient.make((request) =>
+    Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ ok: true }))),
+  ),
+);
+
 const hostServices = Layer.mergeAll(
-  Layer.succeed(SignedHttpClient.SignedHttpClient, {
-    baseUrl: Effect.succeedNone,
-  } as unknown as SignedHttpClient.SignedHttpClient["Service"]),
+  SignedHttpClient.layer.pipe(Layer.provide(fakeCredential), Layer.provide(answersOk)),
   Layer.succeed(ServerEnvironment.ServerEnvironment, {
     getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-addon")),
   } as unknown as ServerEnvironment.ServerEnvironment["Service"]),
@@ -960,6 +992,7 @@ const hostServices = Layer.mergeAll(
 const binding = (account: Ref.Ref<Option.Option<string>>) =>
   Layer.succeed(KevBinding.KevBinding, {
     account: Ref.get(account),
+    onAccountChange: () => Effect.void,
   } as unknown as KevBinding.KevBinding["Service"]);
 
 const authLayer = EnvironmentAuth.layer.pipe(
@@ -1342,6 +1375,7 @@ const revocationHarness = (
     readonly leaseTtl?: Duration.Input;
     readonly decisionDeadline?: Duration.Input;
     readonly bindingDeadline?: Duration.Input;
+    readonly installDeadline?: Duration.Input;
     /** The file system the loader sees; the channel and the host use the real one. */
     readonly fs?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem;
   } = {},
@@ -1356,6 +1390,10 @@ const revocationHarness = (
     });
     let answer: (feedUrl: string) => TokenAnswer = granted;
     const account = yield* Ref.make(Option.some("account-a"));
+    signing.bound = Option.some("account-a");
+    signing.signedAs = [];
+    // Told when the binding is written, as `KevBinding` tells them.
+    const bindingListeners = new Set<(next: Option.Option<string>) => Effect.Effect<void>>();
     // Runs before each read of the binding while set.
     let onBindingRead: Effect.Effect<void> | undefined;
     // Runs as TruSphere is asked, before it answers, while set.
@@ -1368,6 +1406,7 @@ const revocationHarness = (
       ...optional("leaseTtl", options.leaseTtl),
       ...optional("decisionDeadline", options.decisionDeadline),
       ...optional("bindingDeadline", options.bindingDeadline),
+      ...optional("installDeadline", options.installDeadline),
       switchDeadline: options.switchDeadline ?? "1 second",
       cacheCleanupDeadline: options.cacheCleanupDeadline ?? "1 minute",
       ...(options.cacheLockDeadline === undefined
@@ -1386,6 +1425,11 @@ const revocationHarness = (
             account: Effect.suspend(() => onBindingRead ?? Effect.void).pipe(
               Effect.andThen(Ref.get(account)),
             ),
+            onAccountChange: (listener: (next: Option.Option<string>) => Effect.Effect<void>) =>
+              Effect.acquireRelease(
+                Effect.sync(() => void bindingListeners.add(listener)),
+                () => Effect.sync(() => void bindingListeners.delete(listener)),
+              ),
           } as unknown as KevBinding.KevBinding["Service"]),
           FetchHttpClient.layer,
         ),
@@ -1470,8 +1514,24 @@ const revocationHarness = (
       outage: () => {
         answer = refusedWith("error", 502);
       },
-      /** Binds this server to another account (None: unbound). */
-      rebind: (next: Option.Option<string>) => Ref.set(account, next),
+      /**
+       * Binds this server to another account (None: unbound) behind the server's back, as another
+       * TruSphere setting or relay key does: nothing is told.
+       */
+      rebind: (next: Option.Option<string>) =>
+        Ref.set(account, next).pipe(Effect.tap(() => Effect.sync(() => (signing.bound = next)))),
+      /** Writes a binding for `next` (None: forgets it) as `KevBinding` does: listeners are told. */
+      writeBinding: (next: Option.Option<string>) =>
+        Ref.set(account, next).pipe(
+          Effect.tap(() => Effect.sync(() => (signing.bound = next))),
+          Effect.andThen(
+            Effect.suspend(() =>
+              Effect.forEach([...bindingListeners], (listener) => listener(next), {
+                discard: true,
+              }),
+            ),
+          ),
+        ),
       /** Runs `hook` before every read of the binding from now on; undefined stops it. */
       onBindingRead: (hook: Effect.Effect<void> | undefined) => {
         onBindingRead = hook;
@@ -1480,8 +1540,24 @@ const revocationHarness = (
       onDecision: (hook: Effect.Effect<void> | undefined) => {
         onDecision = hook;
       },
-      /** Each registration's context so far, trying its secrets: what a worker of it could reach. */
-      capability: Effect.forEach(contexts, (ctx) => Effect.exit(ctx.secrets.get("probe"))),
+      /**
+       * Each registration's context so far, trying its secrets, its settings and a signed request:
+       * what a worker of it could reach. One exit per context and store.
+       */
+      capability: Effect.forEach(contexts, (ctx) =>
+        Effect.all([
+          Effect.exit(ctx.secrets.get("probe")),
+          Effect.exit(ctx.settings.set("probe", Schema.String, "x")),
+          Effect.exit(ctx.http.execute({ method: "GET", path: "/api/probe" })),
+        ]),
+      ).pipe(Effect.map((all): ReadonlyArray<Exit.Exit<unknown, unknown>> => all.flat())),
+      /** A signed request from the latest registration's context. */
+      signedRequest: Effect.suspend(() => {
+        const ctx = contexts.at(-1);
+        return ctx === undefined
+          ? Effect.die(new Error("no registration yet"))
+          : Effect.exit(ctx.http.execute({ method: "GET", path: "/api/probe" }));
+      }),
     };
   });
 
@@ -2607,7 +2683,10 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
               harness.grant();
               const regranted = yield* Effect.forkChild(harness.loader.recheck);
               yield* drive(regranted);
-              yield* assertAllOff(harness);
+              // The add-on is still in memory and a lease holds: the next tick turns it back on
+              // from there, without the cache.
+              yield* TestClock.adjust("1 minute");
+              assert.strictEqual(yield* harness.webJs, 200);
 
               // Once the rename ends on disk, the cache is free: the next grant downloads it again,
               // and what the rename moved aside is deleted.
@@ -3116,32 +3195,344 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
     ),
   );
 
-  // Property: a stall at any await point, with any authorization that is not positive and current,
-  // ends all off once the lease has run out and the cleanup deadlines have passed.
-  const STALL_POINTS = [
-    "binding read",
-    "decision fetch",
-    "cache rename",
-    "cache write",
-    "host switch",
-    "finalizer",
-  ] as const;
-  const OUTCOMES = ["refused", "outage", "unbound"] as const;
-  const STALL_CASES = STALL_POINTS.flatMap((point) =>
-    OUTCOMES.map((outcome) => ({ point, outcome })),
+  // ── Eighth round ─────────────────────────────────────────────────────────────────────────────
+
+  it.effect("a signed request is made only as the lease's account, even before any poll", () =>
+    isolated(
+      Effect.gen(function* () {
+        const harness = yield* revocationHarness((host) => host);
+        assert.isTrue(Exit.isSuccess(yield* harness.signedRequest));
+        assert.deepStrictEqual(signing.signedAs, ["account-a"]);
+
+        // Another person is bound behind the server's back; no poll has run since.
+        yield* harness.rebind(Option.some("account-b"));
+        assert.isTrue(Exit.isFailure(yield* harness.signedRequest));
+        assert.notInclude(signing.signedAs, "account-b");
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
   );
+
+  it.effect("a binding written for another account ends the lease as it is written", () =>
+    isolated(
+      Effect.gen(function* () {
+        const harness = yield* revocationHarness((host) => host);
+        // A renewal for the same person changes nothing.
+        yield* harness.writeBinding(Option.some("account-a"));
+        assert.strictEqual(yield* harness.webJs, 200);
+        assert.isTrue(isExtensionAvailable());
+
+        // Another person: off at once, with no clock moving and no poll.
+        yield* harness.writeBinding(Option.some("account-b"));
+        assert.isFalse(Option.getOrThrow(yield* harness.loader.running).available);
+        assert.isFalse(isExtensionAvailable());
+        assert.strictEqual(yield* harness.webJs, 404);
+        assert.isTrue(Exit.isFailure(yield* harness.signedRequest));
+        assert.notInclude(signing.signedAs, "account-b");
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
+  );
+
+  it.effect("a binding read with no answer while the add-on is supplied ends the lease", () =>
+    isolated(
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>();
+        return yield* Effect.gen(function* () {
+          const harness = yield* revocationHarness((host) => host);
+          const stalled = yield* Deferred.make<void>();
+          // A check reads the binding as it starts and after TruSphere answered; the third read is
+          // supply's, before a download is recorded. That one never answers.
+          let reads = 0;
+          harness.onBindingRead(
+            Effect.suspend(() =>
+              ++reads === 3
+                ? Deferred.succeed(stalled, undefined).pipe(
+                    Effect.andThen(Effect.uninterruptible(Deferred.await(release))),
+                  )
+                : Effect.void,
+            ),
+          );
+          const checking = yield* Effect.forkDetach(harness.loader.recheck);
+          yield* Deferred.await(stalled);
+          assert.isTrue(yield* endsWithin(checking, "1 minute"));
+          // Off long before the lease (7 hours) could run out.
+          assert.isFalse(Option.getOrThrow(yield* harness.loader.running).available);
+          assert.strictEqual(yield* harness.webJs, 404);
+          harness.onBindingRead(undefined);
+        }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
+  );
+
+  // Each minute two polls read the binding (the checks' tick and the independent watch). Whichever
+  // of them gets no answer ends the lease, even if the other's read succeeds.
+  it.effect.each([1, 2])(
+    "a poll whose binding read gets no answer ends the lease (read %s of the minute)",
+    (stalledRead) =>
+      isolated(
+        Effect.gen(function* () {
+          const release = yield* Deferred.make<void>();
+          return yield* Effect.gen(function* () {
+            const harness = yield* revocationHarness((host) => host);
+            assert.strictEqual(yield* harness.webJs, 200);
+            let reads = 0;
+            harness.onBindingRead(
+              Effect.suspend(() =>
+                ++reads === stalledRead
+                  ? Effect.uninterruptible(Deferred.await(release))
+                  : Effect.void,
+              ),
+            );
+            yield* TestClock.adjust("1 minute");
+            yield* TestClock.adjust("10 seconds");
+            assert.isAtLeast(reads, stalledRead);
+            assert.isFalse(Option.getOrThrow(yield* harness.loader.running).available);
+            assert.isFalse(isExtensionAvailable());
+            assert.strictEqual(yield* harness.webJs, 404);
+            harness.onBindingRead(undefined);
+          }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+        }).pipe(Effect.scoped, Effect.provide(hostServices)),
+      ),
+  );
+
+  it.effect("binding reads that never end are not started again at every poll", () =>
+    isolated(
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>();
+        return yield* Effect.gen(function* () {
+          const harness = yield* revocationHarness((host) => host);
+          let reads = 0;
+          harness.onBindingRead(
+            Effect.suspend(() => {
+              reads += 1;
+              return Effect.uninterruptible(Deferred.await(release));
+            }),
+          );
+          for (let minute = 0; minute < 10; minute += 1) yield* TestClock.adjust("1 minute");
+          // One read is still stalled; every later poll waits on it instead of starting another.
+          assert.strictEqual(reads, 1);
+          assert.isFalse(Option.getOrThrow(yield* harness.loader.running).available);
+          harness.onBindingRead(undefined);
+        }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
+  );
+
+  it.effect("a host that hangs before it switches off no longer advertises Work", () =>
+    isolated(
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>();
+        return yield* Effect.gen(function* () {
+          let hang = false;
+          // The switch off never reaches the host: the registry's flag is never cleared.
+          const harness = yield* revocationHarness((host) => ({
+            ...host,
+            setAvailable: (next) =>
+              Effect.suspend(() =>
+                hang && !next
+                  ? Effect.uninterruptible(Deferred.await(release)).pipe(
+                      Effect.andThen(host.setAvailable(next)),
+                    )
+                  : host.setAvailable(next),
+              ),
+          }));
+          assert.isTrue(isExtensionAvailable());
+          hang = true;
+          harness.refuse();
+          const checking = yield* Effect.forkDetach(harness.loader.recheck);
+          assert.isTrue(yield* endsWithin(checking, "5 minutes"));
+          // What the environment advertises as capabilities reads this.
+          assert.isFalse(isExtensionAvailable());
+          yield* assertAllOff(harness, undefined, { hostHeld: true });
+        }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
+  );
+
+  /**
+   * The probe add-on's loader on its own scope, with `install` in front of the host's, before
+   * anything is installed: for a first install that does not answer.
+   */
+  const firstInstall = (
+    install: (
+      real: ServerExtensionHost.ServerExtensionHost["Service"]["install"],
+    ) => ServerExtensionHost.ServerExtensionHost["Service"]["install"],
+  ) =>
+    Effect.gen(function* () {
+      const { feedUrl, expected } = yield* probeChannel;
+      const noop: RegisterServerExtension = () => Effect.void;
+      const host = yield* ServerExtensionHost.makeHost(null, noop, {
+        cleanupDeadline: "200 millis",
+      });
+      const contexts: Array<ServerExtensionContext> = [];
+      (globalThis as { __probeCtxs?: Array<unknown> }).__probeCtxs = contexts;
+      signing.bound = Option.some("account-a");
+      const account = yield* Ref.make(Option.some("account-a"));
+      const scope = yield* Scope.make();
+      const loader = yield* makeLoader(expected, {
+        switchDeadline: "1 second",
+        installDeadline: "1 minute",
+      } as Parameters<typeof makeLoader>[1]).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(ServerExtensionHost.ServerExtensionHost, {
+              ...host,
+              install: install(host.install),
+            }),
+            tokens([granted], feedUrl),
+            binding(account),
+            FetchHttpClient.layer,
+          ),
+        ),
+        Scope.provide(scope),
+      );
+      return { loader, host, scope, contexts };
+    });
+
+  it.effect("a first install that never ends holds neither the first check nor shutdown", () =>
+    isolated(
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>();
+        return yield* Effect.gen(function* () {
+          const installing = yield* Deferred.make<void>();
+          // The registration waits on a store write nothing can cut short.
+          const { loader, scope } = yield* firstInstall(
+            () => () =>
+              Deferred.succeed(installing, undefined).pipe(
+                Effect.andThen(Effect.uninterruptible(Deferred.await(release))),
+                Effect.as(false),
+              ),
+          );
+          const settling = yield* Effect.forkChild(loader.settled);
+          yield* Deferred.await(installing);
+          assert.isTrue(yield* endsWithin(settling, "5 minutes"));
+          assert.isFalse(isExtensionAvailable());
+          const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void));
+          assert.isTrue(yield* endsWithin(closing, "1 minute"));
+        }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
+  );
+
+  it.effect(
+    "a first install that ends after its deadline stays off until the host is asked again",
+    () =>
+      isolated(
+        Effect.gen(function* () {
+          const release = yield* Deferred.make<void>();
+          return yield* Effect.gen(function* () {
+            const installing = yield* Deferred.make<void>();
+            // The first install waits past its deadline, then registers the add-on after all.
+            let first = true;
+            const { loader, contexts, scope } = yield* firstInstall(
+              (real) => (contracts, register, addon) =>
+                Effect.suspend(() => {
+                  if (!first) return real(contracts, register, addon);
+                  first = false;
+                  return Effect.uninterruptible(
+                    Deferred.succeed(installing, undefined).pipe(
+                      Effect.andThen(Deferred.await(release)),
+                      Effect.andThen(real(contracts, register, addon)),
+                    ),
+                  );
+                }),
+            );
+            const settling = yield* Effect.forkChild(loader.settled);
+            yield* Deferred.await(installing);
+            assert.isTrue(yield* endsWithin(settling, "5 minutes"));
+            assert.isFalse(isExtensionAvailable());
+
+            // It ends now: what it registered is not trusted; the host is asked off, then on again
+            // for the lease that holds.
+            yield* Deferred.succeed(release, undefined);
+            let available = false;
+            for (let second = 0; second < 120 && !available; second += 1) {
+              yield* TestClock.adjust("1 second");
+              available = Option.match(yield* loader.running, {
+                onNone: () => false,
+                onSome: (running) => running.available,
+              });
+            }
+            assert.isTrue(available);
+            assert.isTrue(isExtensionAvailable());
+            assert.strictEqual(contexts.length, 2);
+            assert.isTrue(Exit.isFailure(yield* Effect.exit(contexts[0]!.secrets.get("probe"))));
+            assert.isTrue(Exit.isSuccess(yield* Effect.exit(contexts[1]!.secrets.get("probe"))));
+            yield* Scope.close(scope, Exit.void);
+          }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+        }).pipe(Effect.scoped, Effect.provide(hostServices)),
+      ),
+  );
+
+  it.effect("a switch on that did not take is tried again at the next tick, not in 6 hours", () =>
+    isolated(
+      Effect.gen(function* () {
+        let declineOnce = false;
+        // Once armed, the host declines one switch on, as when an old write overran its cleanup.
+        const harness = yield* revocationHarness((host) => ({
+          ...host,
+          setAvailable: (next) =>
+            Effect.suspend(() => {
+              if (next && declineOnce) {
+                declineOnce = false;
+                return Effect.succeed(false);
+              }
+              return host.setAvailable(next);
+            }),
+        }));
+        harness.refuse();
+        yield* harness.loader.recheck;
+        yield* assertAllOff(harness);
+
+        declineOnce = true;
+        harness.grant();
+        yield* harness.loader.recheck;
+        assert.strictEqual(yield* harness.webJs, 404);
+        yield* TestClock.adjust("1 minute");
+        assert.strictEqual(yield* harness.webJs, 200);
+        assert.isTrue(isExtensionAvailable());
+      }).pipe(Effect.scoped, Effect.provide(hostServices)),
+    ),
+  );
+
+  // Property: a stall at any await point it can be reached at, with any authorization that is not
+  // positive and current, ends all off. A refusal or a lost binding is off before the lease could
+  // run out; an outage only once it has. Each case checks its stall was entered.
+  const STALL_CASES = [
+    { point: "binding read", outcome: "refused" },
+    { point: "binding read", outcome: "outage" },
+    { point: "binding read", outcome: "unbound" },
+    { point: "decision fetch", outcome: "refused" },
+    { point: "decision fetch", outcome: "outage" },
+    // An unbound server is not asked: its decision is never fetched.
+    { point: "cache rename", outcome: "refused" },
+    { point: "cache write", outcome: "refused" },
+    // An outage or a lost binding touches no cache: only a refusal moves it aside.
+    { point: "host switch", outcome: "refused" },
+    { point: "host switch", outcome: "outage" },
+    { point: "host switch", outcome: "unbound" },
+    { point: "finalizer", outcome: "refused" },
+    { point: "finalizer", outcome: "outage" },
+    { point: "finalizer", outcome: "unbound" },
+  ] as const;
+  const LEASE = "10 minutes";
   it.effect.each(STALL_CASES)(
-    "with a stall at the $point, it is all off once $outcome and the lease runs out",
+    "with a stall at the $point, it is all off once $outcome",
     ({ point, outcome }) =>
       isolated(
         Effect.gen(function* () {
           const release = yield* Deferred.make<void>();
           return yield* Effect.gen(function* () {
+            const entered = yield* Deferred.make<void>();
             let armed = false;
-            // Once armed, waits, uninterruptibly, until the test ends; then does `effect`.
+            // Once armed, says it was entered and waits, uninterruptibly, until the test ends;
+            // then does `effect`.
             const hold = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
               Effect.suspend(() =>
-                armed ? Effect.uninterruptible(Deferred.await(release)) : Effect.void,
+                armed
+                  ? Deferred.succeed(entered, undefined).pipe(
+                      Effect.andThen(Effect.uninterruptible(Deferred.await(release))),
+                    )
+                  : Effect.void,
               ).pipe(Effect.andThen(effect));
             const harness = yield* revocationHarness(
               (host) => ({
@@ -3162,7 +3553,7 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
                   ),
               }),
               {
-                leaseTtl: "10 minutes",
+                leaseTtl: LEASE,
                 fs: (real) =>
                   point === "cache rename"
                     ? { ...real, rename: (from, to) => hold(real.rename(from, to)) }
@@ -3180,17 +3571,38 @@ describe.runIf(installedExtension() === null)("the example extension as a runtim
             if (point === "decision fetch") harness.onDecision(hold(Effect.void));
             const ticks = yield* harness.openTicks;
             assert.strictEqual(yield* harness.webJs, 200);
+            assert.isTrue(isExtensionAvailable());
 
             armed = true;
             if (outcome === "refused") harness.refuse();
             if (outcome === "outage") harness.outage();
             if (outcome === "unbound") yield* harness.rebind(Option.none());
             yield* Effect.forkDetach(harness.loader.recheck);
-            // Past the lease and every deadline after it, a minute at a time.
-            for (let minute = 0; minute < 15; minute += 1) {
-              yield* TestClock.adjust("1 minute");
-              yield* settle;
+            // An outage revokes nothing: the lease runs out, and only then is the host asked.
+            const stallsAtExpiry =
+              outcome === "outage" && (point === "host switch" || point === "finalizer");
+            if (stallsAtExpiry) yield* TestClock.adjust(LEASE);
+            yield* Deferred.await(entered);
+
+            // Off: the gate shut and nothing advertised, a second at a time.
+            const off = Effect.gen(function* () {
+              const running = Option.getOrThrow(yield* harness.loader.running);
+              return !running.available && !isExtensionAvailable();
+            });
+            let elapsed = 0;
+            while (!(yield* off) && elapsed < 15 * 60) {
+              yield* TestClock.adjust("1 second");
+              elapsed += 1;
             }
+            assert.isTrue(yield* off, "still on");
+            if (outcome !== "outage") {
+              // Revoked within its own deadline (the decision's is the longest, 90 s), well before
+              // the lease (10 minutes) could run out and hide a revocation that never came.
+              assert.isBelow(elapsed, 2 * 60, "revoked only after the lease ran out");
+            }
+            // Then the host's detachment, the context's stores and the signed client, every wait
+            // past its deadline (the host's switch 1 s, its cleanup 200 ms).
+            yield* TestClock.adjust("5 seconds");
             yield* assertAllOff(harness, ticks, { hostHeld: point === "host switch" });
           }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
         }).pipe(Effect.scoped, Effect.provide(hostServices)),

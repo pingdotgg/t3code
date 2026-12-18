@@ -689,38 +689,47 @@ export const makeHost = Effect.fnUntraced(function* (
   });
 
   /**
-   * On: only once what the last registration started has ended, waited for at most
-   * `cleanupDeadline` and without the lock, so old and new never run side by side; what still runs
-   * after that is left behind, cut off from everything (see `retire`).
+   * Every write a released registration began must settle before a new one exists, or it could
+   * land in the new one's stores. Waited for, with what the last registration started, at most
+   * `cleanupDeadline`; only the wait is interruptible (`restore`). Taken on a fiber of its own, so
+   * giving up, or being cancelled, strands no permit: one taken after that is handed straight back.
    */
-  const switchOn = Effect.fnUntraced(function* (extension: string) {
-    // Already on: its own writes are not a reason to wait.
-    if (registration !== null) return true;
-    // Every write a released registration began must settle before a new one exists, or it could
-    // land in the new one's stores. Taken on a fiber of its own, so giving up strands no permit.
+  const settleWrites = Effect.fnUntraced(function* (
+    extension: string,
+    restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
+  ) {
     const writesSettled = yield* Effect.forkDetach(storeLock.take(1), { startImmediately: true });
-    const waiting = [...stillRunning().map(({ fiber }) => fiber), writesSettled].filter(
-      (fiber) => fiber.pollUnsafe() === undefined,
-    );
-    if (waiting.length > 0) {
-      yield* Fiber.awaitAll(waiting).pipe(Effect.timeoutOption(cleanupDeadline));
-    }
-    const settled = writesSettled.pollUnsafe();
-    if (settled !== undefined && Exit.isSuccess(settled)) {
-      yield* storeLock.release(1);
-    } else {
+    const giveUp = Effect.suspend(() => {
       writesSettled.interruptUnsafe();
-      yield* Effect.forkDetach(
+      return Effect.forkDetach(
         Fiber.await(writesSettled).pipe(
           Effect.flatMap((exit) => (Exit.isSuccess(exit) ? storeLock.release(1) : Effect.void)),
         ),
       );
-      yield* Effect.logError(
-        "a write the add-on's last registration began has not settled; it stays off for now",
-        { extension },
+    });
+    const waiting = [...stillRunning().map(({ fiber }) => fiber), writesSettled].filter(
+      (fiber) => fiber.pollUnsafe() === undefined,
+    );
+    if (waiting.length > 0) {
+      yield* restore(Fiber.awaitAll(waiting).pipe(Effect.timeoutOption(cleanupDeadline))).pipe(
+        Effect.onInterrupt(() => giveUp),
       );
-      return false;
     }
+    const settled = writesSettled.pollUnsafe();
+    if (settled !== undefined && Exit.isSuccess(settled)) {
+      yield* storeLock.release(1);
+      return true;
+    }
+    yield* giveUp;
+    yield* Effect.logError(
+      "a write the add-on's last registration began has not settled; it stays off for now",
+      { extension },
+    );
+    return false;
+  });
+
+  /** On, once the last registration's writes have settled: registers it again under the lock. */
+  const registerAgain = Effect.fnUntraced(function* (extension: string) {
     const { available, cleanup } = yield* lock.withPermit(
       Effect.gen(function* () {
         if (addonSource === null || installedRunning === null) {
@@ -754,6 +763,23 @@ export const makeHost = Effect.fnUntraced(function* (
     yield* afterFailedRegistration(extension, cleanup);
     return available;
   });
+
+  /**
+   * On: only once what the last registration started has ended, waited for at most
+   * `cleanupDeadline` and without the lock, so old and new never run side by side; what still runs
+   * after that is left behind, cut off from everything (see `retire`).
+   */
+  const switchOn = (extension: string) =>
+    // Taking the store's permit and handing it back are one step nothing can cut in two: a switch
+    // on cancelled while it waits leaves no permit taken (see `settleWrites`).
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        // Already on: its own writes are not a reason to wait.
+        if (registration !== null) return true;
+        if (!(yield* settleWrites(extension, restore))) return false;
+        return yield* restore(registerAgain(extension));
+      }),
+    );
 
   const setAvailable = (next: boolean) =>
     Effect.suspend(() => {

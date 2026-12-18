@@ -37,7 +37,7 @@ export const installedAddon = (): InstalledAddon | null => registry.addon;
  * loaded (modules cannot be unloaded) but is unavailable: its entry points refuse and clients hide it.
  */
 export const isExtensionAvailable = (): boolean =>
-  registry.installed !== null && registry.available;
+  registry.installed !== null && registry.available && (registry.gate?.() ?? true);
 
 /** Whether `method` is one of the installed extension's RPCs. */
 export const isExtensionRpcMethod = (method: string) =>

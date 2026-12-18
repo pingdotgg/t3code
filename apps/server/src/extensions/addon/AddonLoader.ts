@@ -26,6 +26,7 @@ import {
   SignedHttpError,
   type ExtensionContracts,
 } from "@t3tools/extension-api";
+import { setExtensionAvailabilityGate } from "@t3tools/contracts/extensionHost";
 import type { RegisterServerExtension } from "@t3tools/extension-api/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareAddonVersions } from "@t3tools/shared/semver";
@@ -62,6 +63,7 @@ import packageJson from "../../../package.json" with { type: "json" };
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as KevBinding from "../../bots/KevBinding.ts";
 import * as ServerConfig from "../../config.ts";
+import * as SignedHttpClient from "../../signedHttp/SignedHttpClient.ts";
 import * as WorkUpdateToken from "../../workUpdates/WorkUpdateToken.ts";
 import * as ServerExtensionHost from "../ServerExtensionHost.ts";
 import { publishServerHostModules } from "./hostModules.ts";
@@ -1004,6 +1006,8 @@ interface Gate {
   readonly claim: () => number;
   /** Whether that generation's lease still holds: positive, current, not run out. */
   readonly holds: (generation: number) => Effect.Effect<boolean>;
+  /** The account that generation's lease is for while it holds; null once it does not. */
+  readonly account: (generation: number) => Effect.Effect<string | null>;
 }
 
 /**
@@ -1040,6 +1044,20 @@ const gateRegistration = (
       if (!(yield* holds)) return yield* Effect.fail(failure());
       return value;
     });
+    /**
+     * A signed request, made only as the account the lease is for: the credential refuses to sign
+     * with a binding for anyone else, read as it signs (`SignedHttpClient.SigningAccount`).
+     */
+    const signedAs = Effect.fn("AddonLoader.signedAs")(function* <A, E>(
+      effect: Effect.Effect<A, E>,
+      failure: () => E,
+    ) {
+      const account = yield* gate.account(generation);
+      if (account === null) return yield* Effect.fail(failure());
+      const value = yield* Effect.provideService(effect, SignedHttpClient.SigningAccount, account);
+      if (!(yield* holds)) return yield* Effect.fail(failure());
+      return value;
+    });
     const storeLost = () => ({ _tag: "ExtensionStoreFailure" as const, message });
     const httpLost = () => new SignedHttpError({ reason: "not-configured", message });
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a registration may fail with anything; the host records it
@@ -1048,8 +1066,8 @@ const gateRegistration = (
       http: {
         ...ctx.http,
         baseUrl: Effect.flatMap(holds, (held) => (held ? ctx.http.baseUrl : Effect.succeedNone)),
-        execute: (request) => guard(ctx.http.execute(request), httpLost),
-        json: (request, schema) => guard(ctx.http.json(request, schema), httpLost),
+        execute: (request) => signedAs(ctx.http.execute(request), httpLost),
+        json: (request, schema) => signedAs(ctx.http.json(request, schema), httpLost),
       },
       secrets: {
         get: (name) => guard(ctx.secrets.get(name), storeLost),
@@ -1197,6 +1215,11 @@ const DECISION_DEADLINE = Duration.seconds(90);
 const BINDING_DEADLINE = Duration.seconds(10);
 /** After an outage, or a decision or binding read with no answer, the next check comes this soon. */
 const RETRY_EVERY = Duration.minutes(5);
+/**
+ * How long the first install (the host registering the add-on) is waited for. Past it the add-on
+ * stays off; an install that still ends is not trusted until the host is asked again.
+ */
+const INSTALL_DEADLINE = Duration.minutes(1);
 
 export interface LoaderOptions {
   /** How long a check waits for the host's switch; an unanswered one leaves the add-on off. */
@@ -1213,6 +1236,8 @@ export interface LoaderOptions {
   readonly decisionDeadline?: Duration.Input;
   /** How long a read of the binding may take before it revokes. */
   readonly bindingDeadline?: Duration.Input;
+  /** How long the first install is waited for before the add-on stays off. */
+  readonly installDeadline?: Duration.Input;
 }
 
 /** A lease: Work is authorized for `account` until `expiresAt`, as generation `generation`. */
@@ -1261,8 +1286,10 @@ export const makeLoader = Effect.fnUntraced(function* (
   const resolveDeadline = options.resolveDeadline ?? RESOLVE_DEADLINE;
   const decisionDeadline = options.decisionDeadline ?? DECISION_DEADLINE;
   const bindingDeadline = options.bindingDeadline ?? BINDING_DEADLINE;
+  const installDeadline = options.installDeadline ?? INSTALL_DEADLINE;
   const millis = (duration: Duration.Input) =>
     Duration.toMillis(Duration.fromInputUnsafe(duration));
+  const bindingDeadlineMillis = millis(bindingDeadline);
   const leaseTtl = millis(options.leaseTtl ?? LEASE_TTL);
   // A lease is renewed before it runs out, with time to retry an outage on the way.
   const renewEvery = Math.min(millis(RECHECK_EVERY), Math.floor((leaseTtl * 6) / 7));
@@ -1271,6 +1298,7 @@ export const makeLoader = Effect.fnUntraced(function* (
   const path = yield* Path.Path;
   const binding = yield* KevBinding.KevBinding;
   const host = yield* ServerExtensionHost.ServerExtensionHost;
+  const clock = yield* Clock.Clock;
   const running = yield* Ref.make(Option.none<Omit<RunningAddon, "available">>());
   const sameAccount = (left: Option.Option<string>, right: Option.Option<string>) =>
     Option.getOrNull(left) === Option.getOrNull(right);
@@ -1322,12 +1350,47 @@ export const makeLoader = Effect.fnUntraced(function* (
   /** `within` on a supervised fiber of its own: cancelling the caller stops neither the work nor its deadline. */
   const detachedWithin = <A, E>(effect: Effect.Effect<A, E>, deadline: Duration.Input) =>
     supervise(within(effect, deadline)).pipe(Effect.flatMap(Fiber.join));
-  /** The bound account, read within `bindingDeadline`; None when it gave no answer in time. */
-  const readBinding = Effect.map(within(binding.account, bindingDeadline), (exit) =>
-    Option.isSome(exit) && Exit.isSuccess(exit.value)
+  /**
+   * The bound account, read within `bindingDeadline` of when the read began; None when it gave no
+   * answer in time. One read at a time: a caller while one is under way waits on that one, so a
+   * read that never ends (Node cannot stop it) is the only one, and every caller after its deadline
+   * gets None at once. Use `observeBinding`, which acts on the answer.
+   */
+  let bindingRead: {
+    readonly fiber: Fiber.Fiber<Option.Option<string>, unknown>;
+    readonly startedAt: number;
+  } | null = null;
+  const readBinding = Effect.gen(function* () {
+    const at = yield* Clock.currentTimeMillis;
+    let read = bindingRead;
+    if (read === null || read.fiber.pollUnsafe() !== undefined) {
+      // Started at once: a read that ends without waiting ends before any deadline.
+      read = { fiber: yield* supervise(binding.account, true), startedAt: at };
+      bindingRead = read;
+    }
+    const fiber = read.fiber;
+    const done = fiber.pollUnsafe();
+    const left = read.startedAt + bindingDeadlineMillis - at;
+    const exit =
+      done !== undefined
+        ? Option.some(done)
+        : left <= 0
+          ? Option.none<Exit.Exit<Option.Option<string>, unknown>>()
+          : yield* Fiber.await(fiber).pipe(Effect.timeoutOption(Duration.millis(left)));
+    if (Option.isNone(exit)) {
+      fiber.interruptUnsafe();
+      return Option.none<Option.Option<string>>();
+    }
+    return Exit.isSuccess(exit.value)
       ? Option.some(exit.value.value)
-      : Option.none<Option.Option<string>>(),
-  );
+      : Option.none<Option.Option<string>>();
+  });
+
+  // When the next decision is due, and the account the last check read.
+  let nextDecisionAt = 0;
+  let checkedFor = Option.none<string>();
+  // The lease was revoked for another account: the next tick checks, even if it changed back since.
+  let rebound = false;
 
   // ── The authorizer: a lease, apart from all disk and cache work ─────────────────────────────
   // Work serves only while a positive decision for the account bound now holds, until it runs out.
@@ -1358,7 +1421,27 @@ export const makeLoader = Effect.fnUntraced(function* (
     claim: () => registeringFor,
     holds: (generation) =>
       Effect.map(current, ({ lease }) => lease !== null && lease.generation === generation),
+    account: (generation) =>
+      Effect.map(current, ({ lease }) =>
+        lease !== null && lease.generation === generation ? lease.account : null,
+      ),
   };
+  /**
+   * The gate as the registry reads it, at every call and with no fiber running (see
+   * `setExtensionAvailabilityGate`): a live lease and a registration the host confirmed for it.
+   * What the environment advertises follows this, whatever the host's own flag says.
+   */
+  const openNow = () => {
+    const now = Ref.getUnsafe(authorization);
+    const lease = liveLease(now, clock.currentTimeMillisUnsafe());
+    return lease !== null && now.serving !== null && now.serving.generation === lease.generation;
+  };
+  let gatesRegistry = false;
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      if (gatesRegistry) setExtensionAvailabilityGate(() => false);
+    }),
+  );
   const signal = (shut: Deferred.Deferred<void> | undefined) =>
     shut === undefined ? Effect.void : Deferred.succeed(shut, undefined).pipe(Effect.asVoid);
   /** Stops serving without touching the lease: what began while it served is stopped. */
@@ -1538,6 +1621,26 @@ export const makeLoader = Effect.fnUntraced(function* (
       }),
     ).pipe(Effect.andThen(detach ? detachSoon : Effect.void));
 
+  /**
+   * Reads the binding (`readBinding`) and acts on it, wherever it is read: no answer in time revokes
+   * the lease, and so does another account than the lease's. Every read of the binding goes
+   * through here.
+   */
+  const observeBinding = Effect.gen(function* () {
+    const bound = yield* readBinding;
+    if (Option.isNone(bound)) {
+      nextDecisionAt = Math.min(nextDecisionAt, (yield* Clock.currentTimeMillis) + retryEvery);
+      yield* revoke("the binding could not be read in time");
+      return bound;
+    }
+    const { lease } = yield* current;
+    if (lease !== null && !sameAccount(bound.value, Option.some(lease.account))) {
+      rebound = true;
+      yield* revoke("another account is bound");
+    }
+    return bound;
+  });
+
   /** A lease for `account`: renewed if one for it still holds, else a fresh generation. */
   const grant = Effect.fn("AddonLoader.grant")(function* (account: string) {
     const at = yield* Clock.currentTimeMillis;
@@ -1579,11 +1682,8 @@ export const makeLoader = Effect.fnUntraced(function* (
    * within its deadline; another account, or no answer, revokes. Whether it opened.
    */
   const openGate = Effect.fn("AddonLoader.openGate")(function* (lease: Lease, switches: number) {
-    const bound = yield* readBinding;
-    if (Option.isNone(bound)) {
-      yield* revoke("the binding could not be read in time");
-      return false;
-    }
+    const bound = yield* observeBinding;
+    if (Option.isNone(bound)) return false;
     if (!sameAccount(bound.value, Option.some(lease.account))) {
       yield* revoke("another account is bound");
       return false;
@@ -1800,6 +1900,49 @@ export const makeLoader = Effect.fnUntraced(function* (
    * Installs it the first time. Never turns anything on itself: `reconcile` does, from the lease.
    */
   let supplying = false;
+  /**
+   * The first install, one at a time. One given up on that the host still completes is not
+   * trusted: recorded, the host's state unknown, `reconcile` asks it off, then on. The host's
+   * `installedLater` says it installed: the interrupted install's own fiber ends interrupted.
+   */
+  interface InstallAttempt {
+    abandoned: boolean;
+    installed: boolean;
+    readonly record: Effect.Effect<void>;
+  }
+  let installing = false;
+  let installAttempt: InstallAttempt | null = null;
+  const lateInstall = (attempt: InstallAttempt) =>
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        if (installAttempt !== attempt) return;
+        installAttempt = null;
+        yield* attempt.record;
+        yield* Ref.set(hostState, "unknown");
+        recoverSoon = true;
+        yield* Effect.logWarning(
+          "the add-on's first install ended after its deadline; asking again",
+        );
+        yield* detachSoon;
+      }),
+    );
+  let watchingInstall = false;
+  const watchInstalls = Effect.suspend(() => {
+    if (watchingInstall) return Effect.void;
+    watchingInstall = true;
+    return supervise(
+      host.installedLater.pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            const attempt = installAttempt;
+            if (attempt === null) return Effect.void;
+            attempt.installed = true;
+            return attempt.abandoned ? lateInstall(attempt) : Effect.void;
+          }),
+        ),
+      ),
+    ).pipe(Effect.asVoid);
+  });
   const supply = Effect.fn("AddonLoader.supply")(function* (
     account: string,
     decision: Extract<Decision, { readonly _tag: "Granted" | "Offline" }>,
@@ -1829,7 +1972,7 @@ export const makeLoader = Effect.fnUntraced(function* (
           channel,
           // An answer is for the binding it was asked with; a change meanwhile voids it.
           stillBound: Effect.map(
-            readBinding,
+            observeBinding,
             (now) => Option.isSome(now) && sameAccount(now.value, Option.some(account)),
           ),
         }),
@@ -1870,14 +2013,17 @@ export const makeLoader = Effect.fnUntraced(function* (
     // The first install, for the lease that holds now; the gate opens only in `reconcile`.
     const now = (yield* current).lease;
     if (now === null || now.account !== account) return;
+    if (installing) {
+      return yield* Effect.logInfo("the add-on's first install is still under way");
+    }
     const switches = (yield* Ref.get(authorization)).switches;
     registeringFor = now.generation;
-    if (!(yield* activateAddon(addon, gate))) return;
-    yield* Ref.set(hostState, "on");
-    hostGeneration = now.generation;
-    confirmedSwitches = switches;
+    if (!gatesRegistry) {
+      gatesRegistry = true;
+      setExtensionAvailabilityGate(openNow);
+    }
     const file = (name: string) => addon.files.get(name) ?? new Uint8Array();
-    yield* Ref.set(
+    const record = Ref.set(
       running,
       Option.some({
         manifest: addon.manifest,
@@ -1891,6 +2037,38 @@ export const makeLoader = Effect.fnUntraced(function* (
         },
       }),
     );
+    // The install runs on a fiber of its own and is waited for only `installDeadline`: a
+    // registration stuck on a write nothing can cut short holds neither this check nor shutdown.
+    const attempt: InstallAttempt = { abandoned: false, installed: false, record };
+    installAttempt = attempt;
+    yield* watchInstalls;
+    installing = true;
+    const ended = yield* within(
+      activateAddon(addon, gate).pipe(
+        Effect.provideContext(services),
+        Effect.ensuring(
+          Effect.sync(() => {
+            installing = false;
+          }),
+        ),
+      ),
+      installDeadline,
+    );
+    if (Option.isNone(ended) || Exit.isFailure(ended.value) || !ended.value.value) {
+      attempt.abandoned = true;
+      // The host may have installed it as the wait ended.
+      if (attempt.installed) return yield* lateInstall(attempt);
+      if (Option.isSome(ended) && Exit.isFailure(ended.value)) {
+        return yield* Effect.failCause(ended.value.cause);
+      }
+      if (Option.isSome(ended)) return;
+      return yield* Effect.logError("the add-on's first install did not end in time; it stays off");
+    }
+    installAttempt = null;
+    yield* Ref.set(hostState, "on");
+    hostGeneration = now.generation;
+    confirmedSwitches = switches;
+    yield* record;
     yield* Effect.logInfo("the add-on is installed", {
       extension: addon.manifest.id,
       addonVersion: addon.manifest.addonVersion,
@@ -1899,11 +2077,6 @@ export const makeLoader = Effect.fnUntraced(function* (
   });
 
   // ── Checks ──────────────────────────────────────────────────────────────────────────────────
-  // When the next decision is due, and the account the last check read.
-  let nextDecisionAt = 0;
-  let checkedFor = Option.none<string>();
-  // The watch revoked for another account: the next tick checks, even if it changed back since.
-  let rebound = false;
 
   /**
    * One check: the binding and TruSphere's decision (no cache lock, each with a deadline) set the
@@ -1917,20 +2090,17 @@ export const makeLoader = Effect.fnUntraced(function* (
     }
     const decided = yield* checkLock.withPermit(
       Effect.gen(function* () {
-        const bound = yield* readBinding;
+        // Another person, none, or no answer: off before asking again (`observeBinding`), so
+        // nothing runs for the wrong person. This check is the one a change asks for.
+        const bound = yield* observeBinding;
+        rebound = false;
         const at = yield* Clock.currentTimeMillis;
         if (Option.isNone(bound)) {
           nextDecisionAt = at + retryEvery;
-          yield* revoke("the binding could not be read in time");
           return null;
         }
         const account = bound.value;
         checkedFor = account;
-        const { lease } = yield* current;
-        // Another person, or none: off before asking again, so nothing runs for the wrong person.
-        if (lease !== null && !sameAccount(account, Option.some(lease.account))) {
-          yield* revoke("another account is bound");
-        }
         // A switch the host never confirmed is asked again first.
         if ((yield* Ref.get(hostState)) === "unknown") yield* reconcile;
         yield* quarantine;
@@ -1945,9 +2115,10 @@ export const makeLoader = Effect.fnUntraced(function* (
         switch (decision._tag) {
           case "Granted": {
             // An answer is for the binding it was asked with; a change meanwhile voids it.
-            const still = yield* readBinding;
+            const still = yield* observeBinding;
+            rebound = false;
             if (!(Option.isSome(still) && sameAccount(still.value, account))) {
-              nextDecisionAt = at;
+              nextDecisionAt = Option.isNone(still) ? at + retryEvery : at;
               yield* revoke("the binding changed while TruSphere was asked");
               return null;
             }
@@ -2009,9 +2180,11 @@ export const makeLoader = Effect.fnUntraced(function* (
   const fiber = yield* Effect.forkScoped(first);
 
   // Each minute: a check when one is due, or the binding changed; else the host is put right
-  // after a late switch end, or asked off again while the lease is gone and it is not off.
+  // after a late switch end, asked off again while the lease is gone and it is not off, or asked
+  // on again while a lease holds for an installed add-on that is not serving (a switch on that did
+  // not take is retried here, not at the next decision).
   const tick = Effect.gen(function* () {
-    const bound = yield* readBinding;
+    const bound = yield* observeBinding;
     const at = yield* Clock.currentTimeMillis;
     const changed = rebound || (Option.isSome(bound) && !sameAccount(bound.value, checkedFor));
     if (changed || at >= nextDecisionAt) {
@@ -2019,7 +2192,12 @@ export const makeLoader = Effect.fnUntraced(function* (
       return yield* check;
     }
     const { lease } = yield* current;
-    if (recoverSoon || (lease === null && (yield* Ref.get(hostState)) !== "off")) {
+    const installed = Option.isSome(yield* Ref.get(running));
+    if (
+      recoverSoon ||
+      (lease === null && (yield* Ref.get(hostState)) !== "off") ||
+      (lease !== null && installed && !(yield* isOpen))
+    ) {
       yield* reconcile;
     }
   });
@@ -2043,19 +2221,20 @@ export const makeLoader = Effect.fnUntraced(function* (
   // The binding is also watched apart from the checks, which a stalled host or disk can hold: a
   // binding that cannot be read in time, or names another account than the lease's, revokes at
   // the next poll whatever any check is doing. Only a check for the new account grants again.
-  const watch = Effect.gen(function* () {
-    const bound = yield* readBinding;
-    if (Option.isNone(bound)) {
-      nextDecisionAt = Math.min(nextDecisionAt, (yield* Clock.currentTimeMillis) + retryEvery);
-      return yield* revoke("the binding could not be read in time");
-    }
-    const { lease } = yield* current;
-    if (lease !== null && !sameAccount(bound.value, Option.some(lease.account))) {
-      rebound = true;
-      yield* revoke("another account is bound");
-    }
-  });
+  const watch = Effect.asVoid(observeBinding);
   yield* watch.pipe(Effect.repeat(Schedule.spaced(BINDING_POLL)), Effect.forkScoped);
+
+  // And as it is written: a binding stored for another account, or forgotten, revokes the lease
+  // before the write returns, with no poll between.
+  yield* binding.onAccountChange((next) =>
+    Effect.gen(function* () {
+      const { lease } = yield* current;
+      if (lease !== null && !sameAccount(next, Option.some(lease.account))) {
+        rebound = true;
+        yield* revoke("another account was bound");
+      }
+    }),
+  );
 
   return AddonLoader.of({
     running: Effect.zipWith(Ref.get(running), isOpen, (installed, available) =>
