@@ -36,6 +36,7 @@ import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
   ANNOTATION_SEND_ENABLED_CHANNEL,
+  ANNOTATION_SNAPSHOT_CHANNEL,
   ANNOTATION_THEME_CHANNEL,
   ANNOTATION_VOICE_EVENT_CHANNEL,
   ANNOTATION_VOICE_STATE_CHANNEL,
@@ -1013,6 +1014,8 @@ function startAnnotation(
     path: SVGPathElement;
   } | null = null;
   let pendingCapture = false;
+  let snapshotKey = "";
+  let snapshotSeq = 0;
   let editorExpanded = false;
   let editorWasShown = false;
   let editorPosition: { left: number; top: number } | null = null;
@@ -1044,11 +1047,50 @@ function startAnnotation(
     adjust.disabled = !hasTargets;
     stylePanel.style.display = editorExpanded && selected.size > 0 ? "grid" : "none";
     queueEditorLayout();
+    syncSnapshot();
     if (hasTargets && !editorWasShown) {
       editorWasShown = true;
       window.setTimeout(() => comment.focus({ preventScroll: true }), 0);
     }
   };
+
+  const setChromeVisible = (visible: boolean): void => {
+    for (const chrome of [editor, toolbar, hoverOutline]) chrome.style.opacity = visible ? "" : "0";
+  };
+  // The page can change before submit, so main captures as soon as the targets change.
+  // Opacity, not display, hides the chrome so the comment keeps focus during the capture.
+  function syncSnapshot(): void {
+    const key = [
+      ...Array.from(selected.values(), (target) => target.id),
+      ...regions.map((region) => region.id),
+      ...strokes.map((stroke) => stroke.id),
+    ].join(" ");
+    if (key === snapshotKey) return;
+    snapshotKey = key;
+    const seq = ++snapshotSeq;
+    if (key === "") {
+      setChromeVisible(true);
+      return;
+    }
+    const targetRects = [
+      ...Array.from(selected.values(), (target) => target.rect),
+      ...regions.map((region) => region.rect),
+      ...strokes.map((stroke) => stroke.bounds),
+    ];
+    setChromeVisible(false);
+    void ipcRenderer
+      .invoke(
+        ANNOTATION_SNAPSHOT_CHANNEL,
+        seq,
+        unionRects(targetRects),
+        targetRects,
+        window.devicePixelRatio,
+      )
+      .catch(() => undefined)
+      .finally(() => {
+        if (seq === snapshotSeq && !finished) setChromeVisible(true);
+      });
+  }
 
   const refreshToolButtons = (): void => {
     for (const [candidate, button] of toolButtons) {
@@ -1961,6 +2003,8 @@ function startAnnotation(
           submission === "send" && !sendEnabled ? "attach" : submission,
           // Main crops a viewport capture, whose pixels are CSS px × this.
           window.devicePixelRatio,
+          // Style edits are made after selection and belong in the screenshot.
+          submittedStyleChanges.length === 0 ? snapshotSeq : null,
         );
       })
       .catch(() => {

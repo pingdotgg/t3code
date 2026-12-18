@@ -1,4 +1,8 @@
-import type { PickedElementPayload, PreviewAnnotationPayload } from "@t3tools/contracts";
+import type {
+  PickedElementPayload,
+  PreviewAnnotationPayload,
+  PreviewAnnotationRect,
+} from "@t3tools/contracts";
 
 function isStringOrNull(value: unknown): value is string | null {
   return value === null || typeof value === "string";
@@ -36,7 +40,7 @@ function isPickedElementPayload(value: unknown): value is PickedElementPayload {
   return true;
 }
 
-function isRect(value: unknown): boolean {
+export function isPreviewAnnotationRect(value: unknown): value is PreviewAnnotationRect {
   if (typeof value !== "object" || value === null) return false;
   const rect = value as Record<string, unknown>;
   return ["x", "y", "width", "height"].every(
@@ -74,7 +78,7 @@ export function isPreviewAnnotationPayload(value: unknown): value is PreviewAnno
       return (
         typeof target["id"] === "string" &&
         isPickedElementPayload(target["element"]) &&
-        isRect(target["rect"])
+        isPreviewAnnotationRect(target["rect"])
       );
     })
   ) {
@@ -87,7 +91,7 @@ export function isPreviewAnnotationPayload(value: unknown): value is PreviewAnno
     !regions.every((entry) => {
       if (typeof entry !== "object" || entry === null) return false;
       const target = entry as Record<string, unknown>;
-      return typeof target["id"] === "string" && isRect(target["rect"]);
+      return typeof target["id"] === "string" && isPreviewAnnotationRect(target["rect"]);
     })
   ) {
     return false;
@@ -106,7 +110,7 @@ export function isPreviewAnnotationPayload(value: unknown): value is PreviewAnno
         Number.isFinite(target["width"]) &&
         Array.isArray(target["points"]) &&
         target["points"].every(isPoint) &&
-        isRect(target["bounds"])
+        isPreviewAnnotationRect(target["bounds"])
       );
     })
   ) {

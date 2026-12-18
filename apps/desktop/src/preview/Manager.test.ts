@@ -2177,7 +2177,13 @@ describe("PreviewManager", () => {
             });
           }),
           off: vi.fn(),
-          ipc: { on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
+          ipc: {
+            on: vi.fn(),
+            off: vi.fn(),
+            removeListener: vi.fn(),
+            handle: vi.fn(),
+            removeHandler: vi.fn(),
+          },
           send: webviewSend,
           navigationHistory: { canGoBack: () => false, canGoForward: () => false },
           setIgnoreMenuShortcuts: vi.fn(),
@@ -2233,7 +2239,7 @@ describe("PreviewManager", () => {
             on: guest.on.bind(guest),
             once: guest.once.bind(guest),
             off: guest.off.bind(guest),
-            ipc,
+            ipc: Object.assign(ipc, { handle: vi.fn(), removeHandler: vi.fn() }),
             isFocused: () => true,
             send: (channel: string) => {
               if (channel === START_PICK_CHANNEL) Deferred.doneUnsafe(started, Effect.void);
@@ -2300,6 +2306,8 @@ describe("PreviewManager", () => {
                     ),
                     off: vi.fn(),
                     removeListener: vi.fn(),
+                    handle: vi.fn(),
+                    removeHandler: vi.fn(),
                   },
                 }),
               ] as const,
@@ -2359,10 +2367,12 @@ describe("PreviewManager", () => {
       cropRect: PreviewAnnotationRect | null,
       targets: Partial<Pick<PreviewAnnotationPayload, "elements" | "regions" | "strokes">> = {},
       emptyImage?: "viewport" | "crop",
+      snapshot?: { cropRect: PreviewAnnotationRect; targetRects: PreviewAnnotationRect[] },
     ) =>
       withManager((manager) =>
         Effect.gen(function* () {
           let onPicked: ((event: unknown, ...args: unknown[]) => void) | undefined;
+          let onSnapshot: ((event: unknown, ...args: unknown[]) => Promise<void>) | undefined;
           const crop = vi.fn((rect: Electron.Rectangle) => ({
             isEmpty: () => emptyImage === "crop",
             getSize: () =>
@@ -2390,6 +2400,10 @@ describe("PreviewManager", () => {
                 }),
                 off: vi.fn(),
                 removeListener: vi.fn(),
+                handle: vi.fn((channel: string, listener: typeof onSnapshot) => {
+                  if (channel === "preview:annotation-snapshot") onSnapshot = listener;
+                }),
+                removeHandler: vi.fn(),
               },
             }),
           );
@@ -2398,6 +2412,11 @@ describe("PreviewManager", () => {
           yield* manager.registerWebview("tab_1", 42);
           const pick = yield* manager.pickElement("tab_1").pipe(Effect.forkChild);
           yield* Effect.yieldNow;
+          if (snapshot) {
+            yield* Effect.promise(
+              async () => await onSnapshot?.({}, 1, snapshot.cropRect, snapshot.targetRects, 2),
+            );
+          }
           onPicked?.(
             {},
             {
@@ -2416,6 +2435,7 @@ describe("PreviewManager", () => {
             cropRect,
             "attach",
             2,
+            snapshot ? 1 : null,
           );
 
           const result = yield* Fiber.join(pick);
@@ -2425,6 +2445,25 @@ describe("PreviewManager", () => {
           return { result, crop };
         }),
       );
+
+    effectIt.effect("attaches the capture taken when the targets were selected", () =>
+      Effect.gen(function* () {
+        const selectedRect = { x: 100, y: 100, width: 50, height: 20 };
+        const { result, crop } = yield* captureAnnotation(
+          { x: 300, y: 300, width: 90, height: 60 },
+          { regions: [{ id: "region_1", rect: { x: 320, y: 320, width: 50, height: 20 } }] },
+          undefined,
+          { cropRect: { x: 80, y: 80, width: 90, height: 60 }, targetRects: [selectedRect] },
+        );
+        expect(crop).toHaveBeenCalledExactlyOnceWith({ x: 160, y: 160, width: 180, height: 120 });
+        expect(result?.annotation.screenshot?.cropRect).toEqual({
+          x: 80,
+          y: 80,
+          width: 90,
+          height: 60,
+        });
+      }),
+    );
 
     effectIt.effect("clips a partially visible selection to the captured viewport", () =>
       Effect.gen(function* () {

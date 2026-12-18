@@ -80,6 +80,7 @@ import * as BrowserSession from "./BrowserSession.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
   ANNOTATION_SEND_ENABLED_CHANNEL,
+  ANNOTATION_SNAPSHOT_CHANNEL,
   ANNOTATION_VOICE_EVENT_CHANNEL,
   ANNOTATION_VOICE_STATE_CHANNEL,
   ANNOTATION_THEME_CHANNEL,
@@ -94,7 +95,7 @@ import {
   START_PICK_CHANNEL,
   THUMB_PRESS_CHANNEL,
 } from "./GuestProtocol.ts";
-import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
+import { isPreviewAnnotationPayload, isPreviewAnnotationRect } from "./PickedElementPayload.ts";
 import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./FaviconCapture.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS, type RecordingInputOptions } from "./RecordingInput.ts";
 import { holdBackgroundThrottlingOff } from "../window/backgroundThrottling.ts";
@@ -2479,6 +2480,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         const cleanup = Effect.fn("PreviewManager.cleanupPickElement")(function* () {
           yield* attempt({ operation: "pickElement.cleanup", tabId, webContentsId: wc.id }, () => {
             wc.ipc.removeListener(ELEMENT_PICKED_CHANNEL, onMessage);
+            wc.ipc.removeHandler(ANNOTATION_SNAPSHOT_CHANNEL);
             wc.ipc.removeListener(ANNOTATION_VOICE_EVENT_CHANNEL, onVoiceEvent);
             wc.off("destroyed", onDestroyed);
             wc.off("did-start-navigation", onNavigated);
@@ -2533,6 +2535,53 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }
           resume(Effect.succeed(null));
         });
+        const captureScreenshot = (
+          cropRect: PreviewAnnotationRect | null,
+          devicePixelRatio: number,
+          targetRects: ReadonlyArray<PreviewAnnotationRect>,
+        ) =>
+          capturePageWithRetry(
+            { operation: "captureAnnotationScreenshot", tabId, webContentsId: wc.id },
+            tabId,
+            wc,
+          ).pipe(
+            Effect.map((image) =>
+              cropAnnotationScreenshot(
+                flattenOntoWhite(image),
+                cropRect,
+                devicePixelRatio,
+                targetRects,
+              ),
+            ),
+            Effect.tapError((error) =>
+              Effect.logWarning("preview annotation screenshot failed").pipe(
+                Effect.annotateLogs({ tabId, webContentsId: wc.id, error: error.message }),
+              ),
+            ),
+            Effect.withSpan("PreviewManager.captureAnnotationScreenshot"),
+          );
+        // The guest asks for a capture whenever its targets change; a submit with the same seq
+        // uses it, so later page changes stay out of the screenshot. None means it failed.
+        let snapshot: {
+          readonly seq: number;
+          readonly screenshot: Promise<Option.Option<PreviewAnnotationPayload["screenshot"]>>;
+        } | null = null;
+        const onSnapshot = (
+          _event: Electron.IpcMainInvokeEvent,
+          ...args: unknown[]
+        ): Promise<void> | undefined => {
+          const [seq, cropRect, targetRects, devicePixelRatio] = args;
+          if (settled || typeof seq !== "number" || !Array.isArray(targetRects)) return;
+          const screenshot = runPromise(
+            captureScreenshot(
+              normalizeCaptureRect(cropRect),
+              typeof devicePixelRatio === "number" ? devicePixelRatio : 1,
+              targetRects.filter(isPreviewAnnotationRect),
+            ).pipe(Effect.option),
+          );
+          snapshot = { seq, screenshot };
+          return screenshot.then(() => undefined);
+        };
         const onMessage = (_event: Electron.IpcMainEvent, ...args: unknown[]): void => {
           const payload = args[0];
           if (!isPreviewAnnotationPayload(payload)) {
@@ -2548,26 +2597,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             ...payload.regions.map((target) => target.rect),
             ...payload.strokes.map((target) => target.bounds),
           ];
+          const liveScreenshot = captureScreenshot(cropRect, devicePixelRatio, targetRects);
+          const pending =
+            snapshot !== null && snapshot.seq === args[4] ? snapshot.screenshot : null;
+          const screenshot =
+            pending === null
+              ? liveScreenshot
+              : Effect.promise(() => pending).pipe(
+                  Effect.flatMap(
+                    Option.match({ onNone: () => liveScreenshot, onSome: Effect.succeed }),
+                  ),
+                );
           runFork(
-            capturePageWithRetry(
-              { operation: "captureAnnotationScreenshot", tabId, webContentsId: wc.id },
-              tabId,
-              wc,
-            ).pipe(
-              Effect.map((image) =>
-                cropAnnotationScreenshot(
-                  flattenOntoWhite(image),
-                  cropRect,
-                  devicePixelRatio,
-                  targetRects,
-                ),
-              ),
-              Effect.tapError((error) =>
-                Effect.logWarning("preview annotation screenshot failed").pipe(
-                  Effect.annotateLogs({ tabId, webContentsId: wc.id, error: error.message }),
-                ),
-              ),
-              Effect.withSpan("PreviewManager.captureAnnotationScreenshot"),
+            screenshot.pipe(
               Effect.match({
                 onFailure: (): PreviewAnnotationSubmissionResult => ({
                   annotation: payload,
@@ -2630,6 +2672,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           if (settled) return;
           yield* attempt({ operation: "pickElement.register", tabId, webContentsId: wc.id }, () => {
             wc.ipc.on(ELEMENT_PICKED_CHANNEL, onMessage);
+            wc.ipc.handle(ANNOTATION_SNAPSHOT_CHANNEL, onSnapshot);
             if (voice) wc.ipc.on(ANNOTATION_VOICE_EVENT_CHANNEL, onVoiceEvent);
             wc.once("destroyed", onDestroyed);
             wc.on("did-start-navigation", onNavigated);
