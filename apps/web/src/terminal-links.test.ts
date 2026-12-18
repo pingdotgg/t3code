@@ -296,6 +296,26 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["==12==    at 0x4018D5: g (w.c:2)", "w.c:2", 26],
+    ["==12==    by 0x4018FA: main (w.c:3)", "w.c:3", 29],
+    ["==12==    at 0x401136: Shape::area() const (shape.cpp:14)", "shape.cpp:14", 44],
+  ])("opens the source of a valgrind frame in %j at its line", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it("leaves a bare name in brackets that is not a valgrind frame unlinked", () => {
+    expect(extractTerminalLinks("see the notes (notes.md:3)")).toEqual([]);
+  });
+
+  it("keeps the single path link of a valgrind frame", () => {
+    expect(extractTerminalLinks("==12==    at 0x401136: f (src/w.c:3)")).toEqual([
+      { kind: "path", text: "src/w.c:3", start: 26, end: 35 },
+    ]);
+  });
+
   it("leaves a bare name after an at that is not a gdb frame unlinked", () => {
     expect(extractTerminalLinks("failed at notes.md:3")).toEqual([]);
   });
@@ -1191,6 +1211,21 @@ describe("extractTerminalLinks", () => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["./deploy.ksh[4]: f: line 2: foo: not found", "./deploy.ksh[4]", "./deploy.ksh:4"],
+    ["/opt/app/run.ksh[12]: foo: not found", "/opt/app/run.ksh[12]", "/opt/app/run.ksh:12"],
+  ])("offers the line in ksh's bracketed location %j as the fallback", (line, text, fallback) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: fallback, end: text.length },
+      },
     ]);
   });
 
