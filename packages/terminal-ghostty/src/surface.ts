@@ -1778,11 +1778,13 @@ export class GhosttyTerminalSurface {
       return;
     }
     const press = this.canvasPress;
-    const pressMove =
+    const pressId =
       press !== null &&
       this.canvas.hasPointerCapture(press.pointerId) &&
-      this.host.isPressMove(press, event);
-    if (this.linkActivationPointerId !== null && pressMove) {
+      this.host.isPressMove(press, event)
+        ? press.pointerId
+        : null;
+    if (pressId !== null && this.linkActivationPointerId === pressId) {
       const origin = this.linkActivationOrigin;
       if (
         origin === null ||
@@ -1807,8 +1809,8 @@ export class GhosttyTerminalSurface {
     // Only DEC 1003 reports hover motion without a captured pressed button.
     const anyEventTracking = this.synchronizeMouseTrackingState();
     if (
-      (this.mouseReportingPointerId !== null && pressMove) ||
-      (!pressMove &&
+      (pressId !== null && this.mouseReportingPointerId === pressId) ||
+      (pressId === null &&
         !this.canvas.hasPointerCapture(event.pointerId) &&
         shouldReportTerminalMouse(anyEventTracking, event))
     ) {
@@ -1820,7 +1822,7 @@ export class GhosttyTerminalSurface {
       return;
     }
     this.lastMouseMotionData = null;
-    if (!this.selectionAnchorScreen || !pressMove) {
+    if (!this.selectionAnchorScreen || pressId === null) {
       this.updateHoverCursor(event);
       return;
     }
@@ -2135,6 +2137,8 @@ export class GhosttyTerminalSurface {
         ? event.clientY - bounds.top - geometry.thumbTop
         : geometry.thumbHeight / 2;
     this.scrollbar.setPointerCapture(event.pointerId);
+    // WSLg moves arrive as an uncaptured pen that can leave the track, so follow them on the window.
+    this.view.addEventListener("pointermove", this.onScrollbarPointerMove, { capture: true });
     this.scrollbarToPointer(event.clientY, bounds);
   };
 
@@ -2147,17 +2151,23 @@ export class GhosttyTerminalSurface {
       return;
     }
     event.preventDefault();
+    event.stopPropagation();
     this.scrollbarToPointer(event.clientY, this.scrollbar.getBoundingClientRect());
   };
 
   private readonly onScrollbarPointerUp = (event: PointerEvent) => {
     if (event.pointerId !== this.scrollbarPress?.pointerId) return;
     event.preventDefault();
-    this.scrollbarPress = null;
+    this.endScrollbarPress();
     if (this.scrollbar.hasPointerCapture(event.pointerId)) {
       this.scrollbar.releasePointerCapture(event.pointerId);
     }
   };
+
+  private endScrollbarPress(): void {
+    this.scrollbarPress = null;
+    this.view.removeEventListener("pointermove", this.onScrollbarPointerMove, { capture: true });
+  }
 
   private readonly onScrollbarKeyDown = (event: KeyboardEvent) => {
     const state = this.readScrollbarState();
@@ -2251,6 +2261,7 @@ export class GhosttyTerminalSurface {
     this.scrollbar.removeEventListener("pointerup", this.onScrollbarPointerUp);
     this.scrollbar.removeEventListener("pointercancel", this.onScrollbarPointerUp);
     this.scrollbar.removeEventListener("keydown", this.onScrollbarKeyDown);
+    this.endScrollbarPress();
     this.view.removeEventListener("pointerup", this.onWindowPointerRelease);
     this.view.removeEventListener("pointercancel", this.onWindowPointerRelease);
   }
