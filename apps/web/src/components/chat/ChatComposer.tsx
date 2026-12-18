@@ -1543,16 +1543,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ? `${composerSuggestionListId}:${selectedInstanceId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
     : null;
   const composerHighlightedSearchKey = composerMenuPick?.searchKey ?? null;
-  // Path results from the previous query stay visible until the new search answers.
-  const isComposerMenuItemCurrent = (item: ComposerCommandItem) =>
-    item.type !== "path" ||
-    isPathSuggestionCurrent(item.searchTarget, composerTrigger, environmentId, gitCwd);
+  // Only the @ menu holds its selection: other menus rank a late exact pull request number first on purpose.
+  // Path results from the previous query stay visible until the new search answers, so never hold one.
+  const canHoldComposerMenuItem = (item: ComposerCommandItem) =>
+    composerTrigger?.kind === "path" &&
+    (item.type !== "path" ||
+      isPathSuggestionCurrent(item.searchTarget, composerTrigger, environmentId, gitCwd));
   const composerMenuItems = keepPickedComposerMenuItem({
     items: composerMenuResults,
     pick: composerMenuPick,
     highlightedItemId: composerHighlightedItemId,
     currentSearchKey: composerMenuSearchKey,
-    isCurrent: isComposerMenuItemCurrent,
+    canHold: canHoldComposerMenuItem,
   });
   const activeComposerMenuItemId = resolveComposerMenuActiveItemId({
     items: composerMenuItems,
@@ -1890,7 +1892,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const nextComposerMenuPick =
     composerMenuSearchKey !== null &&
     composerTopMenuItem !== undefined &&
-    isComposerMenuItemCurrent(composerTopMenuItem)
+    canHoldComposerMenuItem(composerTopMenuItem)
       ? { item: composerTopMenuItem, index: 0, searchKey: composerMenuSearchKey }
       : null;
   if (

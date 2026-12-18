@@ -10,14 +10,14 @@ export function keepPickedComposerMenuItem<T extends { id: string }>(input: {
   pick: ComposerMenuPick<T> | null;
   highlightedItemId: string | null;
   currentSearchKey: string | null;
-  isCurrent: (item: T) => boolean;
+  canHold: (item: T) => boolean;
 }): T[] {
   const { items, pick } = input;
   if (
     pick === null ||
     pick.item.id !== input.highlightedItemId ||
     pick.searchKey !== input.currentSearchKey ||
-    !input.isCurrent(pick.item)
+    !input.canHold(pick.item)
   ) {
     return items;
   }
