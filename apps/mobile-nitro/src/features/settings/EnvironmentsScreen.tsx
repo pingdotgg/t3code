@@ -46,6 +46,7 @@ import { showAlert } from "../../ui/uikit.ts";
 import { SettingsPage } from "./controls.tsx";
 import { runEnvironmentAction, useEnvironmentAccess } from "./environmentActions.ts";
 import { toneColor } from "./EnvironmentHeader.tsx";
+import { useRefreshOnFocus } from "./EnvironmentRows.tsx";
 import { phaseColor } from "./environmentStatus.ts";
 import { refreshServerUpdates, UpdateAllServersSection } from "./UpdateAllServersSection.tsx";
 
@@ -57,6 +58,7 @@ export function EnvironmentsScreen() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const permissions = useAtomValue(environmentCatalog.pullRequestRoutingPermissionsValueAtom);
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
+  useRefreshOnFocus(signedIn);
   const available = useAtomValue(availableRelayEnvironmentsAtom);
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const accountHasRows =
@@ -79,7 +81,7 @@ export function EnvironmentsScreen() {
     await Promise.all([
       refreshServerUpdates(),
       signedIn
-        ? runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined)
+        ? runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshOnOpen, undefined)
         : null,
     ]);
     refreshPending.current = false;
@@ -308,7 +310,7 @@ function AccountSection() {
       ],
     );
     if (choice === 1) {
-      void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined);
+      void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshOnOpen, undefined);
     } else if (choice === 2 && traceId) copyText(traceId);
   };
   return (

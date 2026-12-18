@@ -13,10 +13,11 @@ import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import { copyText } from "../../platform/native.ts";
 import {
   availableRelayEnvironmentsAtom,
@@ -274,6 +275,15 @@ function Card(props: { readonly children: React.ReactNode; readonly padding?: nu
   );
 }
 
+export function useRefreshOnFocus(signedIn: boolean) {
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (signedIn && focused) {
+      void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshOnOpen, undefined);
+    }
+  }, [signedIn, focused]);
+}
+
 /**
  * apps/mobile's CloudEnvironmentRows: this device's T3 Connect environments, and (signed in) the
  * account's other linked machines, each switched on to add it here.
@@ -287,6 +297,7 @@ export function CloudEnvironmentRows(props: {
   const available = useAtomValue(availableRelayEnvironmentsAtom);
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const signedIn = account !== null;
+  useRefreshOnFocus(signedIn);
   if (!signedIn && props.connected.length === 0) return null;
   const shown = signedIn ? available : [];
   const discoveryError = signedIn ? Option.getOrNull(discovery.error) : null;
@@ -338,7 +349,11 @@ export function CloudEnvironmentRows(props: {
             title={m(msg("Try again"))}
             tone="secondary"
             onPress={() =>
-              void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined)
+              void runAtomCommand(
+                appAtomRegistry,
+                relayEnvironmentDiscovery.refreshOnOpen,
+                undefined,
+              )
             }
           />
         </Card>
