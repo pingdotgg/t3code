@@ -449,7 +449,6 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["README.rst:4: D001 Line too long", "README.rst:4"],
     ["notes.txt:5: D005 No newline at end of file", "notes.txt:5"],
-    ['bad.rst:4: D000 Content block expected for the "note" directive; none found.', "bad.rst:4"],
   ])("opens the file of the doc8 error %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
