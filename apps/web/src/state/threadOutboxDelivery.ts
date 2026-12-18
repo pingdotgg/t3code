@@ -11,6 +11,7 @@ import {
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
 } from "@t3tools/client-runtime/state/thread-outbox";
+import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
@@ -31,7 +32,7 @@ import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { readEnvironmentScope, readPreparedConnection } from "./session";
 import { environmentShell } from "./shell";
-import { environmentThreadShells, threadEnvironment } from "./threads";
+import { environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
 import { newMessageId } from "../lib/utils";
 import { draftSendState } from "../components/chat/chatViewSend";
 import {
@@ -67,6 +68,11 @@ export interface WebOutboxDeliveryRuntime {
     ? T
     : never;
   readonly threadExistsInShell: (environmentId: EnvironmentId, threadId: ThreadId) => boolean;
+  readonly resolveThreadFamily?: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    onUpdate: () => void,
+  ) => { readonly familyRead: ThreadFamilyRead | undefined; readonly release: () => void };
   readonly isComposerSendInFlight: (threadKey: string) => boolean;
   readonly prepareAttachments: (message: WebQueuedThreadMessage) => Promise<{
     readonly attachments: ReadonlyArray<OutboxTurnAttachment>;
@@ -169,6 +175,26 @@ function createDefaultRuntime(): WebOutboxDeliveryRuntime {
       appAtomRegistry
         .get(environmentThreadShells.environmentThreadsAtom(environmentId))
         .some((thread) => thread.id === threadId),
+    resolveThreadFamily: (environmentId, threadId, onUpdate) => {
+      const serverConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+      if (serverConfig?.shellThreadFamilies !== true) {
+        return { familyRead: undefined, release: () => undefined };
+      }
+      const releaseMount = threadFamilies.mount(appAtomRegistry, environmentId, threadId);
+      const familyAtom = threadFamilies.familyAtom(environmentId, threadId);
+      const unsub = appAtomRegistry.subscribe(familyAtom, () => onUpdate());
+      const read = threadFamilyRead(appAtomRegistry.get(familyAtom));
+      if (read === "failed") {
+        threadFamilies.refresh(appAtomRegistry, environmentId, threadId);
+      }
+      return {
+        familyRead: read,
+        release: () => {
+          unsub();
+          releaseMount();
+        },
+      };
+    },
     isComposerSendInFlight: (threadKey) => draftSendState(threadKey).sendInFlight.current,
     async prepareAttachments(message) {
       if (message.attachments.length === 0) {
@@ -291,6 +317,32 @@ function createDefaultRuntime(): WebOutboxDeliveryRuntime {
       }
     },
     async startTurn(message, attachments, context) {
+      const thread = appAtomRegistry
+        .get(environmentThreadShells.environmentThreadsAtom(message.environmentId))
+        .find((candidate) => candidate.id === message.threadId);
+      const wb = message.worktreeBootstrap;
+      const bootstrap =
+        wb !== undefined && (thread?.worktreePath ?? null) === null
+          ? {
+              existingThread: wb.existingThread,
+              prepareWorktree: {
+                projectCwd: wb.prepareWorktree.projectCwd,
+                ...(wb.prepareWorktree.baseBranch !== undefined
+                  ? { baseBranch: wb.prepareWorktree.baseBranch }
+                  : {}),
+                ...(wb.prepareWorktree.plainProjectBaseBranch !== undefined
+                  ? { plainProjectBaseBranch: wb.prepareWorktree.plainProjectBaseBranch }
+                  : {}),
+                ...(wb.prepareWorktree.startFromOrigin !== undefined
+                  ? { startFromOrigin: wb.prepareWorktree.startFromOrigin }
+                  : {}),
+                ...(wb.prepareWorktree.repositories !== undefined
+                  ? { repositories: wb.prepareWorktree.repositories }
+                  : {}),
+              },
+              ...(wb.runSetupScript !== undefined ? { runSetupScript: wb.runSetupScript } : {}),
+            }
+          : undefined;
       const result = await runAtomCommand(
         appAtomRegistry,
         threadEnvironment.startTurn,
@@ -312,6 +364,7 @@ function createDefaultRuntime(): WebOutboxDeliveryRuntime {
             interactionMode: message.interactionMode,
             ...(message.dispatchMode ? { dispatchMode: message.dispatchMode } : {}),
             ...(message.freshContext ? { freshContext: true } : {}),
+            ...(bootstrap ? { bootstrap } : {}),
             createdAt: message.createdAt,
           },
         },
@@ -336,9 +389,19 @@ function createDefaultRuntime(): WebOutboxDeliveryRuntime {
 export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime) {
   const inFlightThreads = new Map<string, Promise<void>>();
   const attempts = new Map<MessageId, number>();
+  const acceptedPendingCleanup = new Set<MessageId>();
   const retryTimers = new Map<MessageId, ReturnType<typeof setTimeout>>();
   const envSubscriptions = new Map<EnvironmentId, () => void>();
+  const familyReleases = new Map<MessageId, () => void>();
   let disposed = false;
+
+  const releaseFamily = (messageId: MessageId) => {
+    const release = familyReleases.get(messageId);
+    if (release) {
+      familyReleases.delete(messageId);
+      release();
+    }
+  };
 
   const clearRetryTimer = (messageId: MessageId) => {
     const timer = retryTimers.get(messageId);
@@ -370,63 +433,130 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
             const queue = appAtomRegistry.get(webOutboxByThreadKeyAtom)[threadKey];
             const head = queue?.[0];
             if (!head) return;
+
+            // If dispatch already succeeded earlier and only local cleanup failed, finish cleanup
+            // without re-sending or rotating commandId.
+            if (acceptedPendingCleanup.has(head.messageId)) {
+              if (retryTimers.has(head.messageId)) return;
+              try {
+                await removeWebOutboxMessage(head.messageId);
+                acceptedPendingCleanup.delete(head.messageId);
+                attempts.delete(head.messageId);
+                clearRetryTimer(head.messageId);
+                releaseFamily(head.messageId);
+                continue;
+              } catch {
+                scheduleRetry(head.messageId, threadKey);
+                return;
+              }
+            }
+
             if (head.status === "failed") return;
             if (appAtomRegistry.get(webOutboxHeldIdsAtom)[head.messageId] === true) return;
             if (retryTimers.has(head.messageId)) return;
             if (runtime.isComposerSendInFlight(threadKey)) return;
             if (!runtime.canOperateEnvironment(head.environmentId)) return;
 
+            let threadExists = runtime.threadExistsInShell(head.environmentId, head.threadId);
+            let familyRead: ThreadFamilyRead | undefined;
+            if (!threadExists && runtime.resolveThreadFamily) {
+              if (!familyReleases.has(head.messageId)) {
+                const handle = runtime.resolveThreadFamily(head.environmentId, head.threadId, () =>
+                  drainAll(),
+                );
+                familyReleases.set(head.messageId, handle.release);
+                familyRead = handle.familyRead;
+              } else {
+                const handle = runtime.resolveThreadFamily(head.environmentId, head.threadId, () =>
+                  drainAll(),
+                );
+                familyRead = handle.familyRead;
+                handle.release();
+              }
+              if (familyRead === "settled") {
+                threadExists = runtime.threadExistsInShell(head.environmentId, head.threadId);
+              }
+            }
+
             const action = resolveThreadOutboxDeliveryAction({
               isCreation: false,
-              threadExists: runtime.threadExistsInShell(head.environmentId, head.threadId),
+              threadExists,
               shellStatus: runtime.readShellStatus(head.environmentId),
               environmentConnected: runtime.isEnvironmentConnected(head.environmentId),
+              ...(familyRead !== undefined ? { familyRead } : {}),
             });
             if (action === "wait") return;
             if (action === "remove") {
               attempts.delete(head.messageId);
               clearRetryTimer(head.messageId);
+              releaseFamily(head.messageId);
               await removeWebOutboxMessage(head.messageId);
               continue;
             }
 
-            await updateWebOutboxMessage(head.messageId, (current) => ({
-              ...current,
-              status: "sending",
-              failureReason: undefined,
-            }));
+            const claimed = await updateWebOutboxMessage(head.messageId, (current) =>
+              current.status === "queued"
+                ? {
+                    ...current,
+                    status: "sending",
+                    failureReason: undefined,
+                  }
+                : null,
+            );
+            if (!claimed) {
+              releaseFamily(head.messageId);
+              continue;
+            }
 
+            let dispatched = false;
             try {
-              const { attachments, idMap } = await runtime.prepareAttachments(head);
-              const context = rebindContextAttachments(head.context, idMap);
-              if (head.syncBranch && runtime.syncBranch) {
-                await runtime.syncBranch(head.environmentId, head.threadId, head.syncBranch);
+              const { attachments, idMap } = await runtime.prepareAttachments(claimed);
+              const context = rebindContextAttachments(claimed.context, idMap);
+              if (claimed.syncBranch && runtime.syncBranch) {
+                await runtime.syncBranch(
+                  claimed.environmentId,
+                  claimed.threadId,
+                  claimed.syncBranch,
+                );
               }
-              if (head.compactBeforeSend && runtime.sendCompact) {
-                await runtime.sendCompact(head);
+              if (claimed.compactBeforeSend && runtime.sendCompact) {
+                await runtime.sendCompact(claimed);
               }
-              await runtime.startTurn(head, attachments, context);
-              attempts.delete(head.messageId);
-              clearRetryTimer(head.messageId);
-              await removeWebOutboxMessage(head.messageId);
+              await runtime.startTurn(claimed, attachments, context);
+              dispatched = true;
             } catch (error) {
               if (shouldRetryThreadOutboxDelivery(error)) {
-                await updateWebOutboxMessage(head.messageId, (current) => ({
+                await updateWebOutboxMessage(claimed.messageId, (current) => ({
                   ...current,
                   status: "queued",
                 }));
-                scheduleRetry(head.messageId, threadKey);
+                scheduleRetry(claimed.messageId, threadKey);
                 return;
               }
-              attempts.delete(head.messageId);
-              clearRetryTimer(head.messageId);
+              attempts.delete(claimed.messageId);
+              clearRetryTimer(claimed.messageId);
+              releaseFamily(claimed.messageId);
               const reason = await runtime.formatFailure(error);
-              await updateWebOutboxMessage(head.messageId, (current) => ({
+              await updateWebOutboxMessage(claimed.messageId, (current) => ({
                 ...current,
                 status: "failed",
                 failureReason: reason,
               }));
               return;
+            }
+
+            if (dispatched) {
+              attempts.delete(claimed.messageId);
+              clearRetryTimer(claimed.messageId);
+              try {
+                await removeWebOutboxMessage(claimed.messageId);
+                acceptedPendingCleanup.delete(claimed.messageId);
+                releaseFamily(claimed.messageId);
+              } catch {
+                acceptedPendingCleanup.add(claimed.messageId);
+                scheduleRetry(claimed.messageId, threadKey);
+                return;
+              }
             }
           }
         });
@@ -495,6 +625,9 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
       envSubscriptions.clear();
       for (const timer of retryTimers.values()) clearTimeout(timer);
       retryTimers.clear();
+      for (const release of familyReleases.values()) release();
+      familyReleases.clear();
+      acceptedPendingCleanup.clear();
       attempts.clear();
     },
   };

@@ -12616,6 +12616,7 @@
   "b9d6cc05ed639b3c": "Ta wersja robocza nie wskazuje już dostępnego projektu.",
   "6526628c1a28d2a6": "Wersja robocza zmieniła się podczas przygotowywania tej wiadomości. Przejrzyj ją i wyślij ponownie.",
   "513b28420718a6d7": "Wybierz gałąź bazową przed wysłaniem w trybie nowego worktree.",
+  "0fb46edb6857b148": "Could not save message to offline queue.",
   "6a9c2e98a1163321": "Ponów albo usuń nieudane przesyłania przed wysłaniem.",
   "95954cda3130bded": "Wyślij odpowiedź na zatwierdzenie bez załączników ani dodanego kontekstu.",
   "71ee8b6390cd3633": "Wyślij ponownie, gdy będzie gotowe.",
@@ -12804,6 +12805,25 @@
   "b06850d51cab5711": [["environment"], " czeka na zatwierdzenie tego urządzenia"],
   "a6528cf818473317": [["environment"], " ponownie się łączy"],
   "03f60bfa49fac05f": [["environment"], " jest offline"],
+  "9694ae3866909042": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message queued until reconnected"],
+        "other": [["count"], " messages queued until reconnected"]
+      }
+    ],
+    "; ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs retry."],
+        "other": [["count"], " need retry."]
+      }
+    ]
+  ],
   "14fc401c8d5c5fe3": [
     [
       "count",
@@ -12811,6 +12831,16 @@
       {
         "one": [["count"], " message queued until reconnected."],
         "other": [["count"], " messages queued until reconnected."]
+      }
+    ]
+  ],
+  "151504880456d96a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " queued message needs retry."],
+        "other": [["count"], " queued messages need retry."]
       }
     ]
   ],

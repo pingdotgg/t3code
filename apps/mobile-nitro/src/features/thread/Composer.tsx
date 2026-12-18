@@ -152,7 +152,7 @@ import {
   enqueueExistingThreadMessage,
   hasQueuedExistingMessages,
 } from "../../state/threadOutbox.ts";
-import { sendMessage } from "../../state/threads.ts";
+import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -653,6 +653,7 @@ export const Composer = memo(function Composer(props: {
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const enqueueingRef = useRef(false);
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
@@ -1166,34 +1167,58 @@ export const Composer = memo(function Composer(props: {
       props.onSend === undefined &&
       queuedEdit === null &&
       !sideChat &&
+      approvals.length === 0 &&
       picks.selection !== null &&
       (!connected || hasQueuedExistingMessages(props.threadRef))
     ) {
+      if (enqueueingRef.current) return;
+      enqueueingRef.current = true;
+      const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
       const reviewComments = takeReviewComments(props.threadRef, text, sendingReviewCommentIds);
       const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
       const freshContext = freshSession && local.offersFreshSession;
-      const queued = await enqueueExistingThreadMessage({
-        environmentId,
-        threadId: props.threadRef.threadId,
-        messageId: MessageId.make(randomUUID()),
-        commandId: CommandId.make(randomUUID()),
-        text: reviewComments.text,
-        attachments: sending,
-        ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
-        modelSelection: picks.selection,
-        ...(followUp ? { dispatchMode: followUp } : {}),
-        ...(freshContext ? { freshContext: true } : {}),
-        createdAt: new Date().toISOString(),
-      });
-      if (!queued) {
-        reviewComments.restore();
-        setError(m(msg("Could not queue message.")));
+      const compactBeforeSend =
+        !freshContext && followUp === undefined && compaction.compactsOnSend(reviewComments.text);
+      const threadInteractionMode = appAtomRegistry.get(
+        environmentThreadDetails.threadAtom(props.threadRef),
+      )?.projection?.thread.interactionMode;
+      try {
+        const queued = await enqueueExistingThreadMessage({
+          environmentId,
+          threadId: props.threadRef.threadId,
+          messageId: MessageId.make(randomUUID()),
+          commandId: CommandId.make(randomUUID()),
+          text: reviewComments.text,
+          attachments: sending,
+          ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
+          modelSelection: picks.selection,
+          runtimeMode: picks.runtimeMode,
+          ...(threadInteractionMode ? { interactionMode: threadInteractionMode } : {}),
+          ...(followUp ? { dispatchMode: followUp } : {}),
+          ...(compactBeforeSend ? { compactBeforeSend: true } : {}),
+          ...(freshContext ? { freshContext: true } : {}),
+          createdAt: new Date().toISOString(),
+        });
+        if (!queued) {
+          releaseAttachments();
+          restoreDraftAttachments(draftKey, environmentId, sending);
+          reviewComments.restore();
+          setError(m(msg("Could not queue message.")));
+          return;
+        }
+        releaseAttachments();
+        if (freshContext) setFreshSessionPending(composerKey, false);
+        setKeepFullHistory(composerKey, false);
+        const liveDraft = readComposerDraft(draftKey);
+        const draftUnchanged =
+          liveDraft.text === typed &&
+          liveDraft.records.length === records.length &&
+          liveDraft.records.every((entry, idx) => entry.contextId === records[idx]?.contextId);
+        if (draftUnchanged) clearDraft();
         return;
+      } finally {
+        enqueueingRef.current = false;
       }
-      if (freshContext) setFreshSessionPending(composerKey, false);
-      setKeepFullHistory(composerKey, false);
-      clearDraft();
-      return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {

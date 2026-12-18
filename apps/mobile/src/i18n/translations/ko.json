@@ -12323,6 +12323,8 @@
   "432b9348e3be0d06": "서버에서 분류를 준비할 수 없습니다.",
   "d709f5b9ca38b7d9": "보내는 중…",
   "2d48900a2050b90d": "Queued offline",
+  "77fd7332b7d0eb6b": "Could not retry queued message.",
+  "a5cde191ff7bac16": "Could not remove queued message.",
   "55122b5dbc32e6d1": "제공자 검색에 실패했습니다.",
   "346e42415ac6d374": "이전 출력은 표시되지 않음",
   "fcbb0fb807f28ffe": "제공자 계정 표시",

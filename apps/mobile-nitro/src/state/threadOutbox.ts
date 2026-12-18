@@ -9,6 +9,7 @@ import {
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
 } from "@t3tools/client-runtime/state/thread-outbox";
+import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
@@ -38,12 +39,13 @@ import { uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { environmentSession, sessionHasScope } from "./server.ts";
+import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
 import { workspaceConnections } from "./threadList.ts";
 import {
   environmentThreadShells,
   releaseSavedModelPick,
   threadEnvironment,
+  threadFamilies,
   undeliveredThreadKeysAtom,
 } from "./threads.ts";
 import { gitEnvironment } from "./vcs.ts";
@@ -134,9 +136,7 @@ export const existingThreadOutboxAtom = Atom.make<ReadonlyArray<QueuedThreadMess
 
 export const existingMessagesForThreadAtom = Atom.family((threadKey: string) =>
   Atom.make((get): ReadonlyArray<QueuedThreadMessage> =>
-    get(existingThreadOutboxAtom)
-      .filter((entry) => chatThreadKey(entry) === threadKey)
-      .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
+    get(existingThreadOutboxAtom).filter((entry) => chatThreadKey(entry) === threadKey),
   ).pipe(Atom.withLabel(`nitro:thread-outbox:messages:${threadKey}`)),
 );
 
@@ -534,18 +534,14 @@ async function pullRequestWorkspace(chat: QueuedNewChat) {
 
 const existingReadyAtom = Atom.make((get) => {
   const retrying = get(retryingAtom);
-  const byThread = new Map<string, Array<QueuedThreadMessage>>();
+  const firstByThread = new Map<string, QueuedThreadMessage>();
   for (const message of get(existingThreadOutboxAtom)) {
     const key = chatThreadKey(message);
-    const list = byThread.get(key);
-    if (list) list.push(message);
-    else byThread.set(key, [message]);
+    if (!firstByThread.has(key)) firstByThread.set(key, message);
   }
   const heads: Array<QueuedThreadMessage> = [];
-  for (const list of byThread.values()) {
-    list.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-    const head = list[0];
-    if (!head || head.failure !== undefined || retrying[head.messageId] === true) continue;
+  for (const head of firstByThread.values()) {
+    if (head.failure !== undefined || retrying[head.messageId] === true) continue;
     const connected = get(workspaceConnections.environmentsAtom).some(
       (environment) =>
         environment.environmentId === head.environmentId &&
@@ -561,6 +557,16 @@ const existingReadyAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("nitro:thread-outbox:messages-ready"));
 
 const inFlightMessageThreads = new Set<string>();
+const acceptedExistingPendingCleanup = new Set<MessageId>();
+const existingFamilyReleases = new Map<MessageId, () => void>();
+
+function releaseExistingFamily(messageId: MessageId) {
+  const release = existingFamilyReleases.get(messageId);
+  if (release) {
+    existingFamilyReleases.delete(messageId);
+    release();
+  }
+}
 
 async function deliverExistingMessage(message: QueuedThreadMessage) {
   const threadKey = chatThreadKey(message);
@@ -568,26 +574,86 @@ async function deliverExistingMessage(message: QueuedThreadMessage) {
   inFlightMessageThreads.add(threadKey);
   toggle(inFlightMessageIdsAtom, message.messageId, true);
   try {
+    // If dispatch already succeeded earlier and only local removal failed, finish cleanup
+    // without re-sending or rotating commandId.
+    if (acceptedExistingPendingCleanup.has(message.messageId)) {
+      try {
+        await mutateExistingOutbox((list) =>
+          list.filter((entry) => entry.messageId !== message.messageId),
+        );
+        acceptedExistingPendingCleanup.delete(message.messageId);
+        attempts.delete(message.messageId);
+        releaseExistingFamily(message.messageId);
+        discardAttachmentFiles(message.attachments);
+        releaseSavedModelPick(message, message.modelSelection);
+      } catch {
+        scheduleMessageRetry(message);
+      }
+      return;
+    }
+
     const shellStatus = appAtomRegistry.get(environmentShell.statusAtom(message.environmentId));
-    const threadExists = appAtomRegistry
+    let threadExists = appAtomRegistry
       .get(environmentThreadShells.threadShellsAtom)
       .some(
         (shell) => shell.environmentId === message.environmentId && shell.id === message.threadId,
       );
+    let familyRead: ThreadFamilyRead | undefined;
+    if (!threadExists) {
+      const serverConfig = appAtomRegistry.get(
+        serverEnvironment.configValueAtom(message.environmentId),
+      );
+      if (serverConfig?.shellThreadFamilies === true) {
+        if (!existingFamilyReleases.has(message.messageId)) {
+          const releaseMount = threadFamilies.mount(
+            appAtomRegistry,
+            message.environmentId,
+            message.threadId,
+          );
+          const unsub = appAtomRegistry.subscribe(
+            threadFamilies.familyAtom(message.environmentId, message.threadId),
+            () => drainExisting(appAtomRegistry.get(existingReadyAtom)),
+          );
+          existingFamilyReleases.set(message.messageId, () => {
+            unsub();
+            releaseMount();
+          });
+        }
+        familyRead = threadFamilyRead(
+          appAtomRegistry.get(threadFamilies.familyAtom(message.environmentId, message.threadId)),
+        );
+        if (familyRead === "settled") {
+          threadExists = appAtomRegistry
+            .get(environmentThreadShells.threadShellsAtom)
+            .some(
+              (shell) =>
+                shell.environmentId === message.environmentId && shell.id === message.threadId,
+            );
+        } else if (familyRead === "failed") {
+          threadFamilies.refresh(appAtomRegistry, message.environmentId, message.threadId);
+        }
+      }
+    }
     const action = resolveThreadOutboxDeliveryAction({
       isCreation: false,
       threadExists,
       shellStatus,
       environmentConnected: true,
+      ...(familyRead !== undefined ? { familyRead } : {}),
     });
     if (action === "wait") return;
     if (action === "remove") {
       attempts.delete(message.messageId);
-      await mutateExistingOutbox((list) =>
-        list.filter((entry) => entry.messageId !== message.messageId),
-      );
-      discardAttachmentFiles(message.attachments);
-      releaseSavedModelPick(message, message.modelSelection);
+      releaseExistingFamily(message.messageId);
+      try {
+        await mutateExistingOutbox((list) =>
+          list.filter((entry) => entry.messageId !== message.messageId),
+        );
+        discardAttachmentFiles(message.attachments);
+        releaseSavedModelPick(message, message.modelSelection);
+      } catch {
+        scheduleMessageRetry(message);
+      }
       return;
     }
 
@@ -596,7 +662,10 @@ async function deliverExistingMessage(message: QueuedThreadMessage) {
       if (uploaded.temporary || !readEnvironmentReady(message.environmentId)) {
         scheduleMessageRetry(message);
       } else {
-        await failExistingMessage(message, uploaded.message);
+        releaseExistingFamily(message.messageId);
+        await failExistingMessage(message, uploaded.message).catch(() => {
+          scheduleMessageRetry(message);
+        });
       }
       return;
     }
@@ -627,7 +696,9 @@ async function deliverExistingMessage(message: QueuedThreadMessage) {
           message,
           compactResult.cause,
           mNow(msg("The message could not be sent.")),
-        );
+        ).catch(() => {
+          scheduleMessageRetry(message);
+        });
         return;
       }
     }
@@ -661,21 +732,34 @@ async function deliverExistingMessage(message: QueuedThreadMessage) {
     );
     if (result._tag === "Success") {
       attempts.delete(message.messageId);
-      await mutateExistingOutbox((list) =>
-        list.filter((entry) => entry.messageId !== message.messageId),
-      );
-      discardAttachmentFiles(message.attachments);
-      releaseSavedModelPick(message, message.modelSelection);
+      releaseExistingFamily(message.messageId);
+      try {
+        await mutateExistingOutbox((list) =>
+          list.filter((entry) => entry.messageId !== message.messageId),
+        );
+        acceptedExistingPendingCleanup.delete(message.messageId);
+        discardAttachmentFiles(message.attachments);
+        releaseSavedModelPick(message, message.modelSelection);
+      } catch {
+        acceptedExistingPendingCleanup.add(message.messageId);
+        scheduleMessageRetry(message);
+      }
       return;
     }
     await retryOrFailExistingMessage(
       message,
       result.cause,
       mNow(msg("The message could not be sent.")),
-    );
+    ).catch(() => {
+      scheduleMessageRetry(message);
+    });
   } finally {
     toggle(inFlightMessageIdsAtom, message.messageId, false);
     inFlightMessageThreads.delete(threadKey);
+    // Restart drain after releasing the thread so the next FIFO message on the same thread starts immediately.
+    queueMicrotask(() => {
+      drainExisting(appAtomRegistry.get(existingReadyAtom));
+    });
   }
 }
 
@@ -722,7 +806,11 @@ function drain(sending: ReadonlyArray<QueuedNewChat>) {
 
 function drainExisting(heads: ReadonlyArray<QueuedThreadMessage>) {
   for (const message of heads) {
-    if (!inFlightMessageThreads.has(chatThreadKey(message))) void deliverExistingMessage(message);
+    if (!inFlightMessageThreads.has(chatThreadKey(message))) {
+      void deliverExistingMessage(message).catch(() => {
+        scheduleMessageRetry(message);
+      });
+    }
   }
 }
 

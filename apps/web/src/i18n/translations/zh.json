@@ -10656,6 +10656,7 @@
   "b9d6cc05ed639b3c": "这个草稿关联的项目已不可用。",
   "6526628c1a28d2a6": "准备消息期间草稿已更改，请检查后重新发送。",
   "513b28420718a6d7": "在“新工作树”模式下发送前，请先选择基准分支。",
+  "0fb46edb6857b148": "Could not save message to offline queue.",
   "6a9c2e98a1163321": "发送前请重试或移除上传失败的附件。",
   "95954cda3130bded": "发送审批反馈时请不要带附件或额外上下文。",
   "71ee8b6390cd3633": "准备好后请再次发送。",
@@ -10797,6 +10798,25 @@
   "b06850d51cab5711": [["environment"], " 正在等待批准此设备"],
   "a6528cf818473317": [["environment"], " 正在重新连接"],
   "03f60bfa49fac05f": [["environment"], " 已离线"],
+  "9694ae3866909042": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message queued until reconnected"],
+        "other": [["count"], " messages queued until reconnected"]
+      }
+    ],
+    "; ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs retry."],
+        "other": [["count"], " need retry."]
+      }
+    ]
+  ],
   "14fc401c8d5c5fe3": [
     [
       "count",
@@ -10804,6 +10824,16 @@
       {
         "one": [["count"], " message queued until reconnected."],
         "other": [["count"], " messages queued until reconnected."]
+      }
+    ]
+  ],
+  "151504880456d96a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " queued message needs retry."],
+        "other": [["count"], " queued messages need retry."]
       }
     ]
   ],

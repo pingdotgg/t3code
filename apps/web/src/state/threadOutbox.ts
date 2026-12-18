@@ -8,6 +8,7 @@ import {
   ModelSelection,
   OrchestrationMessageContext,
   PastedTextAttachmentSource,
+  ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
   SnapShotSource,
@@ -41,11 +42,29 @@ export type WebQueuedAttachment = typeof WebQueuedAttachmentSchema.Type;
 export const WebOutboxDeliveryStatusSchema = Schema.Literals(["queued", "sending", "failed"]);
 export type WebOutboxDeliveryStatus = typeof WebOutboxDeliveryStatusSchema.Type;
 
+export const WebQueuedWorktreeBootstrapSchema = Schema.Struct({
+  existingThread: Schema.Struct({
+    projectId: ProjectId,
+    title: Schema.String,
+  }),
+  prepareWorktree: Schema.Struct({
+    projectCwd: Schema.String,
+    baseBranch: Schema.optional(Schema.String),
+    plainProjectBaseBranch: Schema.optional(Schema.String),
+    startFromOrigin: Schema.optional(Schema.Boolean),
+    repositories: Schema.optional(Schema.Array(Schema.Struct({ path: Schema.String }))),
+  }),
+  runSetupScript: Schema.optional(Schema.Boolean),
+});
+export type WebQueuedWorktreeBootstrap = typeof WebQueuedWorktreeBootstrapSchema.Type;
+
 export const WebQueuedThreadMessageSchema = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   messageId: MessageId,
   commandId: CommandId,
+  /** Monotonic enqueue sequence for clock-skew-safe FIFO delivery order. */
+  order: Schema.optional(Schema.Number),
   /** Final outgoing message text (after inline reference formatting). */
   text: Schema.String,
   /** Original composer prompt text for editing. */
@@ -60,6 +79,7 @@ export const WebQueuedThreadMessageSchema = Schema.Struct({
   freshContext: Schema.optional(Schema.Boolean),
   titleSeed: Schema.String,
   syncBranch: Schema.optional(Schema.String),
+  worktreeBootstrap: Schema.optional(WebQueuedWorktreeBootstrapSchema),
   createdAt: IsoDateTime,
   status: WebOutboxDeliveryStatusSchema,
   failureReason: Schema.optional(Schema.String),
@@ -93,6 +113,7 @@ export interface WebQueuedThreadMessageDraftInput {
   readonly freshContext?: boolean;
   readonly titleSeed: string;
   readonly syncBranch?: string;
+  readonly worktreeBootstrap?: WebQueuedWorktreeBootstrap;
   readonly createdAt: string;
 }
 
@@ -104,6 +125,10 @@ export interface WebOutboxStorage {
     message: WebQueuedThreadMessage,
     blobs?: ReadonlyMap<string, Blob>,
   ) => Promise<void>;
+  readonly updateMessage: (
+    messageId: MessageId,
+    updater: (current: WebQueuedThreadMessage) => WebQueuedThreadMessage | null,
+  ) => Promise<WebQueuedThreadMessage | null>;
   readonly deleteMessage: (messageId: MessageId, blobKeys: ReadonlyArray<string>) => Promise<void>;
   readonly getBlob: (blobKey: string) => Promise<Blob | null>;
   readonly clearEnvironment: (environmentId: EnvironmentId) => Promise<void>;
@@ -121,6 +146,14 @@ export function createMemoryWebOutboxStorage(): WebOutboxStorage {
       if (newBlobs) {
         for (const [key, blob] of newBlobs) blobs.set(key, blob);
       }
+    },
+    async updateMessage(messageId, updater) {
+      const current = messages.get(messageId);
+      if (!current) return null;
+      const next = updater(current);
+      if (!next) return null;
+      messages.set(messageId, next);
+      return next;
     },
     async deleteMessage(messageId, blobKeys) {
       messages.delete(messageId);
@@ -157,7 +190,6 @@ function idbTransactionDone(tx: IDBTransaction): Promise<void> {
 }
 
 function createIndexedDbWebOutboxStorage(): WebOutboxStorage {
-  const memoryFallback = createMemoryWebOutboxStorage();
   let dbPromise: Promise<IDBDatabase | null> | null = null;
 
   const openDb = (): Promise<IDBDatabase | null> => {
@@ -186,14 +218,16 @@ function createIndexedDbWebOutboxStorage(): WebOutboxStorage {
   return {
     async loadMessages() {
       const db = await openDb();
-      if (!db) return memoryFallback.loadMessages();
+      if (!db) return [];
       const tx = db.transaction(MESSAGES_STORE, "readonly");
       const raw = await idbRequest(tx.objectStore(MESSAGES_STORE).getAll());
       return raw.filter(isWebQueuedThreadMessage);
     },
     async putMessage(message, newBlobs) {
       const db = await openDb();
-      if (!db) return memoryFallback.putMessage(message, newBlobs);
+      if (!db) {
+        throw new Error("Offline message queue storage (IndexedDB) is unavailable.");
+      }
       const stores =
         newBlobs && newBlobs.size > 0 ? [MESSAGES_STORE, BLOBS_STORE] : [MESSAGES_STORE];
       const tx = db.transaction(stores, "readwrite");
@@ -204,9 +238,28 @@ function createIndexedDbWebOutboxStorage(): WebOutboxStorage {
       }
       await idbTransactionDone(tx);
     },
+    async updateMessage(messageId, updater) {
+      const db = await openDb();
+      if (!db) return null;
+      const tx = db.transaction(MESSAGES_STORE, "readwrite");
+      const store = tx.objectStore(MESSAGES_STORE);
+      const raw = await idbRequest(store.get(messageId));
+      if (!isWebQueuedThreadMessage(raw)) {
+        await idbTransactionDone(tx);
+        return null;
+      }
+      const next = updater(raw);
+      if (!next) {
+        await idbTransactionDone(tx);
+        return null;
+      }
+      store.put(next);
+      await idbTransactionDone(tx);
+      return next;
+    },
     async deleteMessage(messageId, blobKeys) {
       const db = await openDb();
-      if (!db) return memoryFallback.deleteMessage(messageId, blobKeys);
+      if (!db) return;
       const stores = blobKeys.length > 0 ? [MESSAGES_STORE, BLOBS_STORE] : [MESSAGES_STORE];
       const tx = db.transaction(stores, "readwrite");
       tx.objectStore(MESSAGES_STORE).delete(messageId);
@@ -218,14 +271,14 @@ function createIndexedDbWebOutboxStorage(): WebOutboxStorage {
     },
     async getBlob(blobKey) {
       const db = await openDb();
-      if (!db) return memoryFallback.getBlob(blobKey);
+      if (!db) return null;
       const tx = db.transaction(BLOBS_STORE, "readonly");
       const result = await idbRequest(tx.objectStore(BLOBS_STORE).get(blobKey));
       return result instanceof Blob ? result : null;
     },
     async clearEnvironment(environmentId) {
       const db = await openDb();
-      if (!db) return memoryFallback.clearEnvironment(environmentId);
+      if (!db) return;
       const tx = db.transaction([MESSAGES_STORE, BLOBS_STORE], "readwrite");
       const messageStore = tx.objectStore(MESSAGES_STORE);
       const blobStore = tx.objectStore(BLOBS_STORE);
@@ -244,6 +297,13 @@ function createIndexedDbWebOutboxStorage(): WebOutboxStorage {
   };
 }
 
+function compareOutboxOrder(left: WebQueuedThreadMessage, right: WebQueuedThreadMessage): number {
+  const leftOrder = left.order ?? Number.MAX_SAFE_INTEGER;
+  const rightOrder = right.order ?? Number.MAX_SAFE_INTEGER;
+  if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+  return left.createdAt.localeCompare(right.createdAt);
+}
+
 function groupWebOutboxMessages(
   messages: ReadonlyArray<WebQueuedThreadMessage>,
 ): Readonly<Record<string, ReadonlyArray<WebQueuedThreadMessage>>> {
@@ -256,7 +316,7 @@ function groupWebOutboxMessages(
     (byThread[key] ??= []).push(message);
   }
   for (const list of Object.values(byThread)) {
-    list.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+    if (list.length > 1) list.sort(compareOutboxOrder);
   }
   return byThread;
 }
@@ -279,14 +339,27 @@ export const webOutboxForThreadAtom = Atom.family((threadKey: string) =>
   ).pipe(Atom.withLabel(`web:thread-outbox:thread:${threadKey}`)),
 );
 
-export const webOutboxCountForEnvironmentAtom = Atom.family((environmentId: EnvironmentId) =>
+export const webOutboxPendingCountForEnvironmentAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const byThread = get(webOutboxByThreadKeyAtom);
+    let count = 0;
+    for (const list of Object.values(byThread)) {
+      if (list[0]?.environmentId !== environmentId) continue;
+      if (list[0].status === "failed") continue;
+      count += list.length;
+    }
+    return count;
+  }).pipe(Atom.withLabel(`web:thread-outbox:env-pending-count:${environmentId}`)),
+);
+
+export const webOutboxFailedCountForEnvironmentAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     let count = 0;
     for (const message of get(webOutboxMessagesAtom)) {
-      if (message.environmentId === environmentId) count += 1;
+      if (message.environmentId === environmentId && message.status === "failed") count += 1;
     }
     return count;
-  }).pipe(Atom.withLabel(`web:thread-outbox:env-count:${environmentId}`)),
+  }).pipe(Atom.withLabel(`web:thread-outbox:env-failed-count:${environmentId}`)),
 );
 
 /** Messages currently held in-memory (e.g. being edited) so delivery skips them without losing FIFO order. */
@@ -395,31 +468,41 @@ export async function enqueueWebOutboxMessage(
         ...(attachment.fileSource ? { fileSource: attachment.fileSource } : {}),
       };
     });
-    const message: WebQueuedThreadMessage = {
-      environmentId: input.environmentId,
-      threadId: input.threadId,
-      messageId: input.messageId,
-      commandId: input.commandId ?? CommandId.make(randomUUID()),
-      text: input.text,
-      draftText: input.draftText,
-      ...(input.context ? { context: input.context } : {}),
-      attachments,
-      modelSelection: input.modelSelection,
-      runtimeMode: input.runtimeMode,
-      interactionMode: input.interactionMode,
-      ...(input.dispatchMode ? { dispatchMode: input.dispatchMode } : {}),
-      ...(input.compactBeforeSend ? { compactBeforeSend: true } : {}),
-      ...(input.freshContext ? { freshContext: true } : {}),
-      titleSeed: input.titleSeed,
-      ...(input.syncBranch ? { syncBranch: input.syncBranch } : {}),
-      createdAt: input.createdAt,
-      status: "queued",
-    };
-    await serialize(async () => {
-      await activeStorage.putMessage(message, blobs);
+    const message = await serialize(async () => {
       const current = readWebOutboxMessages();
-      setMessages([...current.filter((entry) => entry.messageId !== message.messageId), message]);
+      let maxOrder = 0;
+      for (const entry of current) {
+        if (entry.order !== undefined && entry.order > maxOrder) maxOrder = entry.order;
+      }
+      const nextMessage: WebQueuedThreadMessage = {
+        environmentId: input.environmentId,
+        threadId: input.threadId,
+        messageId: input.messageId,
+        commandId: input.commandId ?? CommandId.make(randomUUID()),
+        order: maxOrder + 1,
+        text: input.text,
+        draftText: input.draftText,
+        ...(input.context ? { context: input.context } : {}),
+        attachments,
+        modelSelection: input.modelSelection,
+        runtimeMode: input.runtimeMode,
+        interactionMode: input.interactionMode,
+        ...(input.dispatchMode ? { dispatchMode: input.dispatchMode } : {}),
+        ...(input.compactBeforeSend ? { compactBeforeSend: true } : {}),
+        ...(input.freshContext ? { freshContext: true } : {}),
+        titleSeed: input.titleSeed,
+        ...(input.syncBranch ? { syncBranch: input.syncBranch } : {}),
+        ...(input.worktreeBootstrap ? { worktreeBootstrap: input.worktreeBootstrap } : {}),
+        createdAt: input.createdAt,
+        status: "queued",
+      };
+      await activeStorage.putMessage(nextMessage, blobs);
+      setMessages([
+        ...current.filter((entry) => entry.messageId !== nextMessage.messageId),
+        nextMessage,
+      ]);
       notifyOtherTabs();
+      return nextMessage;
     });
     return message;
   } finally {
@@ -434,13 +517,19 @@ export function updateWebOutboxMessage(
   updater: (current: WebQueuedThreadMessage) => WebQueuedThreadMessage | null,
 ): Promise<WebQueuedThreadMessage | null> {
   return serialize(async () => {
-    const current = readWebOutboxMessages().find((entry) => entry.messageId === messageId);
-    if (!current) return null;
-    const next = updater(current);
-    if (!next) return null;
-    await activeStorage.putMessage(next);
+    const next = await activeStorage.updateMessage(messageId, updater);
+    if (!next) {
+      // If another tab removed the row, refresh our in-memory snapshot so it doesn't linger.
+      const loaded = await activeStorage.loadMessages();
+      setMessages(loaded);
+      return null;
+    }
+    const current = readWebOutboxMessages();
+    const exists = current.some((entry) => entry.messageId === messageId);
     setMessages(
-      readWebOutboxMessages().map((entry) => (entry.messageId === messageId ? next : entry)),
+      exists
+        ? current.map((entry) => (entry.messageId === messageId ? next : entry))
+        : [...current, next],
     );
     notifyOtherTabs();
     return next;
@@ -467,6 +556,20 @@ export function retryWebOutboxMessage(
   return updateWebOutboxMessage(messageId, (current) => ({
     ...current,
     commandId: CommandId.make(randomUUID()),
+    status: "queued",
+    failureReason: undefined,
+  }));
+}
+
+export function saveEditedWebOutboxMessage(
+  messageId: MessageId,
+  update: { readonly text: string; readonly draftText: string },
+): Promise<WebQueuedThreadMessage | null> {
+  return updateWebOutboxMessage(messageId, (current) => ({
+    ...current,
+    text: update.text,
+    draftText: update.draftText,
+    ...(current.status === "failed" ? { commandId: CommandId.make(randomUUID()) } : {}),
     status: "queued",
     failureReason: undefined,
   }));

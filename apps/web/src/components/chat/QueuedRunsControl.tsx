@@ -360,13 +360,23 @@ export function QueuedRunsControl({
       </span>
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
-          const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
+          const basePreviewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
             : trimMessageText(
                 composerFileLinksToPlainText(
                   replaceComposerContextReferences(item.text, (reference) => reference.label),
                 ),
               );
+          const offlineAttachmentSummary =
+            item.offlineMessage && item.offlineMessage.attachments.length > 0
+              ? item.offlineMessage.attachments.map((attachment) => attachment.name).join(", ")
+              : "";
+          const previewText =
+            basePreviewText || offlineAttachmentSummary
+              ? basePreviewText && offlineAttachmentSummary
+                ? `${basePreviewText} (${offlineAttachmentSummary})`
+                : basePreviewText || offlineAttachmentSummary
+              : "";
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
           const isEditing =
             (item.runId !== null && item.runId === props.editingRunId) ||

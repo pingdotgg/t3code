@@ -85,7 +85,11 @@ import {
   pastedSecretReferenceFiles,
 } from "@t3tools/client-runtime/secret-request";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { isTriggerAtPromptStart, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import {
+  isTriggerAtPromptStart,
+  parseSideChatCommand,
+  serializeComposerFileLink,
+} from "@t3tools/shared/composerTrigger";
 import {
   canFallbackLocalFileToPath,
   type FolderDropTarget,
@@ -2460,7 +2464,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     canOperateThread &&
     !activePendingProgress &&
     !noProviderAvailable &&
-    !projectSelectionRequired;
+    !projectSelectionRequired &&
+    parseSideChatCommand(prompt) === null;
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;

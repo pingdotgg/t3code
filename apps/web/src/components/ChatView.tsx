@@ -417,7 +417,7 @@ import {
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import {
   holdWebOutboxMessage,
-  updateWebOutboxMessage,
+  saveEditedWebOutboxMessage,
   webOutboxForThreadAtom,
   type WebQueuedThreadMessage,
 } from "../state/threadOutbox";
@@ -715,29 +715,59 @@ export default function ChatView(props: ChatViewProps) {
     promptRef,
     composerRef,
   });
-  const [editingOfflineMessageId, setEditingOfflineMessageId] = useState<MessageId | null>(null);
-  const offlineEditSavedPromptRef = useRef<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the outbox message in the external registry while editing it in the composer
+  const [offlineEditSession, setOfflineEditSession] = useState<{
+    readonly messageId: MessageId;
+    readonly threadKey: string;
+    readonly draftTarget: typeof baseComposerDraftTarget;
+    readonly savedPrompt: string;
+  } | null>(null);
+  const offlineEditSessionRef = useRef(offlineEditSession);
+  const editingOfflineMessageId =
+    offlineEditSession?.threadKey === routeThreadKey ? offlineEditSession.messageId : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the outbox message in the external registry and restores the original thread's draft when leaving or unmounting
   useEffect(() => {
-    if (editingOfflineMessageId === null) return;
-    return holdWebOutboxMessage(editingOfflineMessageId);
-  }, [editingOfflineMessageId]);
+    if (offlineEditSession === null || offlineEditSession.threadKey !== routeThreadKey) return;
+    offlineEditSessionRef.current = offlineEditSession;
+    const releaseHold = holdWebOutboxMessage(offlineEditSession.messageId);
+    return () => {
+      releaseHold();
+      // If leaving this thread or unmounting while this edit session is still active, restore its saved draft.
+      if (offlineEditSessionRef.current === offlineEditSession) {
+        offlineEditSessionRef.current = null;
+        useComposerDraftStore
+          .getState()
+          .setPrompt(offlineEditSession.draftTarget, offlineEditSession.savedPrompt);
+      }
+    };
+  }, [offlineEditSession, routeThreadKey]);
   const cancelOfflineMessageEdit = () => {
-    if (editingOfflineMessageId === null) return;
-    const restoredPrompt = offlineEditSavedPromptRef.current ?? "";
-    offlineEditSavedPromptRef.current = null;
-    setEditingOfflineMessageId(null);
-    useComposerDraftStore.getState().setPrompt(baseComposerDraftTarget, restoredPrompt);
-    promptRef.current = restoredPrompt;
+    const active = offlineEditSession;
+    if (active === null || active.threadKey !== routeThreadKey) return;
+    offlineEditSessionRef.current = null;
+    setOfflineEditSession(null);
+    useComposerDraftStore.getState().setPrompt(active.draftTarget, active.savedPrompt);
+    promptRef.current = active.savedPrompt;
     composerRef.current?.resetCursorState({
-      prompt: restoredPrompt,
-      cursor: restoredPrompt.length,
+      prompt: active.savedPrompt,
+      cursor: active.savedPrompt.length,
     });
   };
   const beginOfflineMessageEdit = (message: WebQueuedThreadMessage) => {
-    offlineEditSavedPromptRef.current =
-      useComposerDraftStore.getState().getComposerDraft(baseComposerDraftTarget)?.prompt ?? "";
-    setEditingOfflineMessageId(message.messageId);
+    const existingForThread =
+      offlineEditSession?.threadKey === routeThreadKey ? offlineEditSession : null;
+    const savedPrompt =
+      existingForThread !== null
+        ? existingForThread.savedPrompt
+        : (useComposerDraftStore.getState().getComposerDraft(baseComposerDraftTarget)?.prompt ??
+          "");
+    const nextSession = {
+      messageId: message.messageId,
+      threadKey: routeThreadKey,
+      draftTarget: baseComposerDraftTarget,
+      savedPrompt,
+    };
+    offlineEditSessionRef.current = nextSession;
+    setOfflineEditSession(nextSession);
     useComposerDraftStore.getState().setPrompt(baseComposerDraftTarget, message.draftText);
     promptRef.current = message.draftText;
     composerRef.current?.resetCursorState({
@@ -750,24 +780,21 @@ export default function ChatView(props: ChatViewProps) {
     readonly text: string;
     readonly draftText: string;
   }) => {
-    const targetId = editingOfflineMessageId;
-    if (targetId === null) return;
-    await updateWebOutboxMessage(targetId, (current) => ({
-      ...current,
-      text: update.text,
-      draftText: update.draftText,
-      status: "queued",
-      failureReason: undefined,
-    }));
-    const restoredPrompt = offlineEditSavedPromptRef.current ?? "";
-    offlineEditSavedPromptRef.current = null;
-    setEditingOfflineMessageId(null);
-    useComposerDraftStore.getState().setPrompt(baseComposerDraftTarget, restoredPrompt);
-    promptRef.current = restoredPrompt;
-    composerRef.current?.resetCursorState({
-      prompt: restoredPrompt,
-      cursor: restoredPrompt.length,
-    });
+    const session = offlineEditSession;
+    if (session === null || session.threadKey !== routeThreadKey) return;
+    await saveEditedWebOutboxMessage(session.messageId, update);
+    // Do not clobber a replacement edit or another thread if the user navigated away while saving.
+    if (offlineEditSessionRef.current !== session) return;
+    offlineEditSessionRef.current = null;
+    setOfflineEditSession(null);
+    useComposerDraftStore.getState().setPrompt(session.draftTarget, session.savedPrompt);
+    if (currentRouteThreadKeyRef.current === session.threadKey) {
+      promptRef.current = session.savedPrompt;
+      composerRef.current?.resetCursorState({
+        prompt: session.savedPrompt,
+        cursor: session.savedPrompt.length,
+      });
+    }
   };
   const composerDraftTarget = queuedRunEdit.draftTarget;
   const reportedModelSelection = serverProjection
@@ -1761,6 +1788,7 @@ export default function ChatView(props: ChatViewProps) {
     hasMultipleRegisteredEnvironments: environments.length > 1,
     automaticEnvironment,
     autoUpdateEnvironments,
+    canQueueOffline: isServerThread && canOperateThread,
   });
   const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,

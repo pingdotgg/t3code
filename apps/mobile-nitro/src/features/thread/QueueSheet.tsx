@@ -234,7 +234,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {editBlockedReason}
         </Text>
       ) : null}
-      {queuedRuns.length === 0 ? (
+      {queuedRuns.length === 0 && offlineMessages.length === 0 ? (
         <Text
           key="empty"
           fontSize={14}
@@ -420,14 +420,30 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   label={m(msg("Retry"))}
                   tone="secondary"
                   disabled={sending}
-                  onPress={() => void retryQueuedMessage(entry.messageId)}
+                  onPress={() => {
+                    setFailure(null);
+                    void retryQueuedMessage(entry.messageId).catch(() => {
+                      setFailure({
+                        reason: mNow(msg("Could not retry queued message.")),
+                        move: true,
+                      });
+                    });
+                  }}
                 />
               ) : null}
               <Button
                 label={m(msg("Remove"))}
                 tone="danger"
                 disabled={sending}
-                onPress={() => void removeQueuedMessage(entry.messageId)}
+                onPress={() => {
+                  setFailure(null);
+                  void removeQueuedMessage(entry.messageId).catch(() => {
+                    setFailure({
+                      reason: mNow(msg("Could not remove queued message.")),
+                      move: true,
+                    });
+                  });
+                }}
               />
             </View>
             <View layout={{ height: 1 }} style={{ background: theme.border }} />

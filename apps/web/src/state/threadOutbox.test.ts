@@ -57,26 +57,26 @@ describe("web threadOutbox", () => {
     resetWebThreadOutboxForTest(createMemoryWebOutboxStorage());
   });
 
-  it("enqueues in FIFO order by createdAt and tracks backlog", async () => {
+  it("enqueues in FIFO append order even if device clock moves backward", async () => {
     await enqueueWebOutboxMessage(
       makeDraft({
-        messageId: MessageId.make("msg-2"),
-        text: "second",
-        draftText: "second",
+        messageId: MessageId.make("msg-first"),
+        text: "first",
+        draftText: "first",
         createdAt: "2026-12-18T10:01:00.000Z",
       }),
     );
     await enqueueWebOutboxMessage(
       makeDraft({
-        messageId: MessageId.make("msg-1"),
-        text: "first",
-        draftText: "first",
+        messageId: MessageId.make("msg-second"),
+        text: "second",
+        draftText: "second",
         createdAt: "2026-12-18T10:00:00.000Z",
       }),
     );
 
     const queued = appAtomRegistry.get(webOutboxForThreadAtom(`${ENV_A}:${THREAD_1}`));
-    expect(queued.map((entry) => entry.messageId)).toEqual(["msg-1", "msg-2"]);
+    expect(queued.map((entry) => entry.messageId)).toEqual(["msg-first", "msg-second"]);
     expect(hasWebOutboxBacklog(ENV_A, THREAD_1)).toBe(true);
   });
 
