@@ -2899,7 +2899,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               .workspaceStrategy;
             assert.deepInclude(
               workspaceStrategy,
-              { repositories: nested },
+              { repositories: nested, discoveredOptional: true },
               `the child launched without the project's nested repositories: ${JSON.stringify(workspaceStrategy)}`,
             );
           }).pipe(
