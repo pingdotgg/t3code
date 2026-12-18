@@ -2,7 +2,7 @@ import type { IssueListEntry } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
 import { GhostBar } from "../pullRequest/PullRequestGhosts";
-import { IssueDetailHeader, IssueDetailTitle } from "./IssueDetailLayout";
+import { IssueDetailHeader, IssueDetailMetaRows, IssueDetailTitle } from "./IssueDetailLayout";
 
 /** The issue panel while its detail loads, showing what the list row already knows. */
 export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
@@ -16,8 +16,12 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
       {seed ? (
         <>
           <IssueDetailHeader issue={seed} title={<IssueDetailTitle title={seed.title} />} />
-          <div className="motion-safe:animate-skeleton px-4 pt-4 pb-4">
-            <IssueDetailBodyGhost />
+          <div className="motion-safe:animate-skeleton px-4 pt-4 pb-3">
+            <IssueDetailDescriptionGhost />
+          </div>
+          <IssueDetailMetaRows issue={seed} />
+          <div className="motion-safe:animate-skeleton px-4 pt-1 pb-4">
+            <IssueDetailActivityGhost />
           </div>
         </>
       ) : (
@@ -30,23 +34,29 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
           <GhostBar className="h-5 w-3/4" />
           <GhostBar className="w-48" />
           <GhostBar className="w-32" />
-          <IssueDetailBodyGhost />
+          <IssueDetailDescriptionGhost />
+          <IssueDetailActivityGhost />
         </div>
       )}
     </div>
   );
 }
 
-function IssueDetailBodyGhost() {
+function IssueDetailDescriptionGhost() {
+  return (
+    <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 p-3">
+      <GhostBar className="w-20" />
+      <GhostBar className="h-3.5 w-full" />
+      <GhostBar className="h-3.5 w-5/6" />
+      <GhostBar className="h-3.5 w-2/3" />
+      <GhostBar className="h-3.5 w-3/4" />
+    </div>
+  );
+}
+
+function IssueDetailActivityGhost() {
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 p-3">
-        <GhostBar className="w-20" />
-        <GhostBar className="h-3.5 w-full" />
-        <GhostBar className="h-3.5 w-5/6" />
-        <GhostBar className="h-3.5 w-2/3" />
-        <GhostBar className="h-3.5 w-3/4" />
-      </div>
       <GhostBar className="w-16" />
       {[0, 1].map((row) => (
         <div key={row} className="flex items-start gap-2">

@@ -4,6 +4,7 @@ import { ExternalLinkIcon, TagIcon, UsersIcon } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 
 import { InlineButton } from "../ui/button";
@@ -19,7 +20,12 @@ import { issueStatePresentation, issueTrackerPresentation } from "./issuePresent
 export function IssueDetailTitle({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <PullRequestDetailTitleRow className="group mt-1 gap-1">
-      <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug">{title}</h2>
+      <h2
+        className="min-w-0 flex-1 text-base font-semibold leading-snug"
+        dir={textDirection(title)}
+      >
+        {title}
+      </h2>
       {/* Editability is only known once detail loads, so the edit button's slot is always held. */}
       {children ?? <span aria-hidden className="size-7 shrink-0 sm:size-6" />}
     </PullRequestDetailTitleRow>
@@ -34,8 +40,6 @@ export function IssueDetailHeader({
   title,
   readOnly = false,
   about,
-  labelPicker,
-  assigneePicker,
 }: {
   issue: IssueSummary;
   onOpenLink?: (event: MouseEvent<HTMLButtonElement>) => void;
@@ -44,8 +48,6 @@ export function IssueDetailHeader({
   title: ReactNode;
   readOnly?: boolean;
   about?: ReactNode;
-  labelPicker?: ReactNode;
-  assigneePicker?: ReactNode;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -90,41 +92,55 @@ export function IssueDetailHeader({
         ) : null}
       </PullRequestMetaLine>
       {about}
-      <div className="mt-4 space-y-2">
-        <PullRequestMetaRow icon={<TagIcon className="size-3.5" />} label={gt`Labels`}>
-          <span className="flex min-w-0 flex-wrap items-center gap-1">
-            {issue.labels.length === 0 ? (
-              <span className="text-muted-foreground">
-                <T context="no labels">None</T>
-              </span>
-            ) : (
-              issue.labels.map((label) => (
-                <PullRequestLabelChip
-                  key={label.name}
-                  label={label}
-                  size="default"
-                  className="max-w-48"
-                />
-              ))
-            )}
-            {labelPicker}
-          </span>
-        </PullRequestMetaRow>
-        <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt`Assignees`}>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            {issue.assignees.length === 0 ? (
-              <span className="text-muted-foreground">
-                <T context="no assignees">None</T>
-              </span>
-            ) : (
-              issue.assignees.map((actor) => (
-                <PullRequestActorLabel key={actor.login} actor={actor} />
-              ))
-            )}
-            {assigneePicker}
-          </span>
-        </PullRequestMetaRow>
-      </div>
+    </div>
+  );
+}
+
+export function IssueDetailMetaRows({
+  issue,
+  labelPicker,
+  assigneePicker,
+}: {
+  issue: IssueSummary;
+  labelPicker?: ReactNode;
+  assigneePicker?: ReactNode;
+}) {
+  const gt = useGT();
+  return (
+    <div className="space-y-2 px-4 pb-3">
+      <PullRequestMetaRow icon={<TagIcon className="size-3.5" />} label={gt`Labels`}>
+        <span className="flex min-w-0 flex-wrap items-center gap-1">
+          {issue.labels.length === 0 ? (
+            <span className="text-muted-foreground">
+              <T context="no labels">None</T>
+            </span>
+          ) : (
+            issue.labels.map((label) => (
+              <PullRequestLabelChip
+                key={label.name}
+                label={label}
+                size="default"
+                className="max-w-48"
+              />
+            ))
+          )}
+          {labelPicker}
+        </span>
+      </PullRequestMetaRow>
+      <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt`Assignees`}>
+        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {issue.assignees.length === 0 ? (
+            <span className="text-muted-foreground">
+              <T context="no assignees">None</T>
+            </span>
+          ) : (
+            issue.assignees.map((actor) => (
+              <PullRequestActorLabel key={actor.login} actor={actor} />
+            ))
+          )}
+          {assigneePicker}
+        </span>
+      </PullRequestMetaRow>
     </div>
   );
 }
