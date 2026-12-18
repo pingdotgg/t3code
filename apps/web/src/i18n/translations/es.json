@@ -6621,6 +6621,10 @@
   "b4166372ce095fd6": "Se agotó el tiempo de espera para volver atrás en el hilo.",
   "2913733011424704": [["reason"], " Inicia un hilo nuevo para usar este modelo."],
   "34fd3a406e968395": ["Revisión: ", ["label"]],
+  "b1d8ff924ddaaab5": "Could not save queued message",
+  "3fbab892c32d79b8": "Your edited text was kept in the composer.",
+  "fcd2d9165abbfb78": "Queued message is already sending",
+  "0294011f719614c2": "Queued message was removed",
   "696b026b87e24dcc": "El cuadro de mensaje no está listo",
   "01988d83c978dcb0": "Prueba a citar la selección cuando se resuelva la conexión o la entrada pendiente.",
   "b10f802fa3f8a882": "Prueba a responder cuando se resuelva la conexión o la entrada pendiente.",
@@ -8402,7 +8406,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8411,7 +8419,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -9227,6 +9239,7 @@
   "19002185afc9bed1": "Publicando el repositorio",
   "a77f3a8c8a54e566": "Preparando el hilo de la pull request",
   "516ba3b741c07f77": "Datos de inicio de terminal no válidos",
+  "7add5408f30060a7": "Failed to send queued message.",
   "49413c094f376c9d": "Este entorno no pudo informar del uso.",
   "78a3c5c5e2ef4710": "Esta conexión no puede cambiar hilos ni proyectos.",
   "6299380f954608f7": "No se pudo acceder a este entorno. Vuelve a intentarlo.",
@@ -9694,6 +9707,7 @@
   "b81daff902d87761": "Pregunta anterior",
   "786e36352b17e2bf": "Anterior",
   "1c536540feb64924": "Actualizar mensaje en cola",
+  "7a148df3fc54e2a6": "Queue message offline",
   "1649ccefd902d891": "Compactar y enviar",
   "cafb1572aed1f86a": "Poner mensaje en cola",
   "5021defe00a6ff4a": "Redirigir con el mensaje",
@@ -10355,6 +10369,8 @@
   "ae51240f58f43cb1": "Se ejecuta por su cuenta",
   "6e213186f9f6f071": "Abrir el principal",
   "660cc8dae49b790d": "No se pudo enviar el mensaje en cola",
+  "fd725c56eb6b7c4f": "Could not retry queued message",
+  "237495fbfce302df": "Could not remove queued message",
   "c2d2854c41d42826": [
     [
       "count",
@@ -10394,6 +10410,7 @@
   "5582011065039481": "Agente",
   "d506b798402041ab": "Enviar ahora",
   "0a390286be34ef82": "Guardando",
+  "4f5dc9c8610b6401": "Failed to send",
   "aa48b4d278b7fae5": "Editando en el cuadro de mensaje",
   "49414ffb9aed57ab": "Quitar de la cola",
   "de5c52c3f47ff209": "Enviado por T3 Code",
@@ -10972,6 +10989,7 @@
   "7aed2deab99c1f43": "Redirección",
   "6e597eeb80483dda": "Editar desde aquí",
   "5b30ae788fdc4fd0": "Enviando…",
+  "d3633b6afb287d83": "Queued offline",
   "835b802a3c6cb7ef": [
     "Descargar ",
     {
@@ -11538,12 +11556,15 @@
   "7c4076aaba473d60": "Varios modelos necesitan un hilo nuevo en un proyecto Git. Cada uno tiene su propio worktree.",
   "84c79b5ed7054100": "Mensaje en cola no actualizado",
   "e18c29458a24c692": "Un mensaje en cola no puede pasar a un chat lateral. Quita /side o /btw para guardarlo.",
+  "90ce1a7909cf7c63": "Offline message edits support text only. Remove added attachments or context to save.",
   "592397da9be96acd": "Inicia primero un hilo de Codex",
   "bae08e8a0a01c39a": "Envía un mensaje antes de enviar comentarios.",
   "7d90f8c7db46c3e9": "Elige primero un proyecto",
   "b9d6cc05ed639b3c": "Este borrador ya no apunta a un proyecto disponible.",
   "6526628c1a28d2a6": "El borrador cambió mientras se preparaba este mensaje. Revísalo y vuelve a enviarlo.",
   "513b28420718a6d7": "Selecciona una rama base antes de enviar en el modo Nuevo worktree.",
+  "aae3d1668d3a0534": "Could not open offline message queue.",
+  "0fb46edb6857b148": "Could not save message to offline queue.",
   "6a9c2e98a1163321": "Reintenta o quita las subidas fallidas antes de enviar.",
   "95954cda3130bded": "Envía los comentarios de aprobación sin adjuntos ni contexto añadido.",
   "71ee8b6390cd3633": "Vuelve a enviar cuando esté listo.",
@@ -11702,6 +11723,46 @@
   "b06850d51cab5711": [["environment"], " está esperando para aprobar este dispositivo"],
   "a6528cf818473317": [["environment"], " se está reconectando"],
   "03f60bfa49fac05f": [["environment"], " no tiene conexión"],
+  "9694ae3866909042": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message queued until reconnected"],
+        "other": [["count"], " messages queued until reconnected"]
+      }
+    ],
+    "; ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs retry."],
+        "other": [["count"], " need retry."]
+      }
+    ]
+  ],
+  "14fc401c8d5c5fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message queued until reconnected."],
+        "other": [["count"], " messages queued until reconnected."]
+      }
+    ]
+  ],
+  "151504880456d96a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " queued message needs retry."],
+        "other": [["count"], " queued messages need retry."]
+      }
+    ]
+  ],
+  "52de3409dd2c55b8": "Messages you send will queue until reconnected.",
   "231ebd12f91c2ba1": "Reintentar ahora",
   "79be67c8885af022": "Volver a conectar",
   "48ce6c77a1a4c1a7": ["No se pudo actualizar el servidor ", ["environment"]],
@@ -13630,7 +13691,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quiere fusionar en ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quiere fusionar en ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "No se pudo guardar el acceso de los mantenedores",
   "0132728080519974": [
     "No se pudo copiar el enlace de la ",
@@ -15287,7 +15358,14 @@
   "90084d8fffa782d8": "Vinculada por ti",
   "d7ed527e069220cf": "Creada desde este hilo",
   "8f6d43742110dd63": "Vinculada por el agente",
-  "a3d03da7c8b9912e": ["vinculada", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculada",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrada en la pila",
   "edd5611a96a67013": "Descartada",
   "3d6039f3e56f6448": "Esperando el estado del host",
@@ -15320,10 +15398,24 @@
   "5f029a6440de2840": "Elementos vinculados no disponibles",
   "f4c3f09d10b451b3": "El entorno del hilo no está disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculada"], "other": [["count"], " vinculadas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculada"],
+        "other": [["count"], " vinculadas"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " abierta"], "other": [["count"], " abiertas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " abierta"],
+        "other": [["count"], " abiertas"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos",
   "15a560968264b0ed": "Abrir",
@@ -16016,7 +16108,16 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -23728,8 +23829,21 @@
   "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
   "6bfbb7478e35f0f6": "diccionario",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " a través de ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "c626556267b04869": "No se envió el dictado. Guarda de forma segura o elimina las claves del borrador original y vuelve a enviarlo.",
@@ -23753,11 +23867,21 @@
     " en la configuración de Control de versiones."
   ],
   "a21254b9f28477f8": ["Cuenta de ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Predeterminada (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Predeterminada (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Predeterminada",
   "9074ac3bf0bf490a": [
     "Este inicio de sesión ya no está activo, así que ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " usa la cuenta predeterminada."
   ],
   "4e1b110c75783939": "Quitar anulación",
