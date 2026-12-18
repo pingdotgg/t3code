@@ -1,6 +1,11 @@
 import { Spinner } from "~/components/ui/spinner";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { AuthProvidersManageScope, type ServerProvider } from "@t3tools/contracts";
 import { CircleCheckIcon, DownloadIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
@@ -16,6 +21,7 @@ import {
 } from "../ProviderUpdateLaunchNotification.logic";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 
 // Matches the pill's `duration-180` class.
 const PROVIDER_UPDATE_PILL_EXIT_MS = 180;
@@ -101,14 +107,30 @@ export function SidebarProviderUpdatePill() {
       return;
     }
     setIsCancelling(true);
-    await Promise.all(
-      cancelTargets.map((target) =>
-        cancelProviderUpdate({
+    const results = await Promise.all(
+      cancelTargets.map(async (target) => ({
+        target,
+        result: await cancelProviderUpdate({
           environmentId: primaryEnvironmentId,
           input: { provider: target.driver, instanceId: target.instanceId },
         }),
-      ),
+      })),
     );
+    for (const { target, result } of results) {
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not cancel ${{ provider: target.providerName }} update`,
+            description:
+              error instanceof Error
+                ? (errorDisplayMessage(error, messages) ?? error.message)
+                : gt`The provider update could not be cancelled.`,
+          }),
+        );
+      }
+    }
     setIsCancelling(false);
   };
   const dismissAfterVisibleMs = displayedView?.dismissAfterVisibleMs;

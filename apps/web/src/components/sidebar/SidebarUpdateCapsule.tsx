@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerUpdateWaitMessage } from "@t3tools/client-runtime/contract-labels";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
   isProviderUpdateCancellable,
@@ -24,6 +29,7 @@ import { collectWaitingUpdateProviders } from "../ProviderUpdateLaunchNotificati
 import { useServerUpdate } from "../ServerUpdateAction";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   describeUpdateCapsule,
   formatUpdateElapsed,
@@ -136,10 +142,23 @@ export function SidebarUpdateCapsule({
       return;
     }
     setCancellingKeys((previous) => new Set(previous).add(key));
-    await cancelProviderUpdate({
+    const result = await cancelProviderUpdate({
       environmentId,
       input: { provider: provider.driver, instanceId: provider.instanceId },
     });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not cancel ${{ provider: PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver }} update`,
+          description:
+            error instanceof Error
+              ? (errorDisplayMessage(error, m) ?? error.message)
+              : gt`The provider update could not be cancelled.`,
+        }),
+      );
+    }
     setCancellingKeys((previous) => {
       if (!previous.has(key)) return previous;
       const next = new Set(previous);

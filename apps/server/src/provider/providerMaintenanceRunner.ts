@@ -898,6 +898,18 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   }
 
                   const runInsideGate = Effect.gen(function* () {
+                    if (waitedForDrain && drainTimeout === undefined) {
+                      // Drain finished; clear stale wait-reason wording while post-drain checks run.
+                      yield* setUpdateState(
+                        makeUpdateState({
+                          status: "running",
+                          startedAt,
+                          finishedAt: null,
+                          message: "Checking for the latest version",
+                          canCancel: true,
+                        }),
+                      ).pipe(Effect.asVoid);
+                    }
                     // The drain can take minutes; recheck ownership before running the command.
                     const current =
                       yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
