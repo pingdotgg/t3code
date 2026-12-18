@@ -50,7 +50,15 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
       destructive: true,
     });
     if (!confirmed) return false;
-    if (await removeQueuedChat(task.messageId)) return true;
+    try {
+      if ((await removeQueuedChat(task.messageId)) === "removed") return true;
+    } catch {
+      alert(
+        mNow(msg("Could not delete pending task")),
+        mNow(msg("The task could not be removed from the outbox.")),
+      );
+      return false;
+    }
     alert(mNow(msg("Could not delete pending task")), mNow(msg("The task is being sent.")));
     return false;
   } finally {

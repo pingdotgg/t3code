@@ -650,6 +650,7 @@
   ],
   "4aaff4a18bbcecf1": "Delete",
   "05c448e34ad034e3": "Could not delete pending task",
+  "680a11b6cadb9076": "The task could not be removed from the outbox.",
   "83a3930d77ed6c30": "The task is being sent.",
   "170a65c89426fe11": "Could not start thread",
   "ee0820e62d23424b": "Sends when its environment reconnects.",

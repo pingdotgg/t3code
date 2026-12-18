@@ -46,6 +46,7 @@ import {
 } from "./threads.ts";
 import { gitEnvironment } from "./vcs.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
+import { createOutboxPersistence, type MessageIdSet } from "./threadOutbox.logic.ts";
 
 /**
  * apps/mobile's thread outbox, for new threads only: a new thread is saved here first and sent
@@ -98,7 +99,6 @@ export const threadOutboxAtom = Atom.make<ReadonlyArray<QueuedNewChat>>([]).pipe
 );
 
 /** Chats waiting out a retry backoff after a transient failure, or held while a delete is confirmed. */
-type MessageIdSet = Readonly<Partial<Record<MessageId, true>>>;
 const retryingAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
 const heldAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
 
@@ -137,11 +137,13 @@ export function readEnvironmentReady(environmentId: EnvironmentId): boolean {
 export const launchingChatsAtom = Atom.make((get) => {
   const retrying = get(retryingAtom);
   const held = get(heldAtom);
+  const removing = get(outboxPersistence.removingAtom);
   return get(threadOutboxAtom).filter(
     (chat) =>
       chat.failure === undefined &&
       retrying[chat.messageId] !== true &&
       held[chat.messageId] !== true &&
+      removing[chat.messageId] !== true &&
       get(environmentReadyAtom(chat.environmentId)),
   );
 }).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
@@ -190,8 +192,6 @@ export function withLaunchingThreads(
   return listed;
 }
 
-let writes: Promise<void> = Promise.resolve();
-
 /** A chat's thread key; passing the chat itself would key by its project. */
 const chatThreadKey = (chat: Pick<QueuedNewChat, "environmentId" | "threadId">) =>
   scopedThreadKey({ environmentId: chat.environmentId, threadId: chat.threadId });
@@ -202,13 +202,26 @@ function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
   appAtomRegistry.set(threadOutboxAtom, chats);
 }
 
-function setOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
-  publishOutbox(chats);
-  writes = writes
-    .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats })));
-  return writes;
+function saveOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
+  return t3Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats }));
 }
+
+const attempts = new Map<MessageId, number>();
+const inFlight = new Set<MessageId>();
+
+const outboxPersistence = createOutboxPersistence<QueuedNewChat>({
+  registry: appAtomRegistry,
+  outboxAtom: threadOutboxAtom,
+  publishOutbox,
+  saveOutbox,
+  isInFlight: (messageId) => inFlight.has(messageId),
+  onRemoved: (chat) => {
+    attempts.delete(chat.messageId);
+    discardAttachmentFiles(chat.attachments);
+  },
+});
+
+const setOutbox = outboxPersistence.setOutbox;
 
 const readOutbox = () => appAtomRegistry.get(threadOutboxAtom);
 
@@ -220,9 +233,6 @@ function replaceChat(messageId: MessageId, change: (chat: QueuedNewChat) => Queu
   });
   return setOutbox(chats);
 }
-
-const attempts = new Map<MessageId, number>();
-const inFlight = new Set<MessageId>();
 
 /**
  * A delivered chat's first message, shown on its thread until the server's projection lists it,
@@ -508,15 +518,9 @@ export function holdQueuedChat(messageId: MessageId): () => void {
   return () => toggle(heldAtom, messageId, false);
 }
 
-/** Drops an unsent chat and its attachment files; false when it is being sent. */
-export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
-  if (inFlight.has(messageId)) return false;
-  const chat = readOutbox().find((entry) => entry.messageId === messageId);
-  if (chat === undefined) return true;
-  attempts.delete(messageId);
-  await replaceChat(messageId, () => null);
-  discardAttachmentFiles(chat.attachments);
-  return true;
+/** Drops an unsent chat and its attachment files after persisting the removal; "sending" when in flight. */
+export function removeQueuedChat(messageId: MessageId): Promise<"removed" | "sending"> {
+  return outboxPersistence.removeQueuedChat(messageId);
 }
 
 // A removed environment's chats are never sent, even if that machine is paired again.

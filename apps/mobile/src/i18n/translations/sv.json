@@ -657,6 +657,7 @@
   "e79a1499ca2576eb": ["”", ["title"], "” har inte skickats än och tas bort från utkorgen."],
   "4aaff4a18bbcecf1": "Ta bort",
   "05c448e34ad034e3": "Kunde inte ta bort den väntande uppgiften",
+  "680a11b6cadb9076": "Uppgiften kunde inte tas bort från utkorgen.",
   "83a3930d77ed6c30": "Uppgiften skickas.",
   "170a65c89426fe11": "Kunde inte starta tråden",
   "ee0820e62d23424b": "Skickas när miljön ansluter igen.",
