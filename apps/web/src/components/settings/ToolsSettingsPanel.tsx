@@ -412,22 +412,18 @@ function ServerStartup({
 }) {
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const update = useAtomCommand(serverEnvironment.updateSettings);
+  const policy = useManagedPolicy(environmentId);
   if (!settings?.mcpGatewayEnabled) return null;
-  const eager = settings.eagerMcpServers ?? [];
   return (
     <label className="mt-1 flex w-fit items-center gap-2 text-xs text-muted-foreground">
       <Switch
         size="sm"
-        disabled={disabled}
-        checked={eager.includes(name)}
-        onCheckedChange={(on) =>
+        disabled={disabled || isManagedSettingPath(policy, "eagerMcpServers")}
+        checked={settings.eagerMcpServers?.includes(name) ?? false}
+        onCheckedChange={(eager) =>
           void update({
             environmentId,
-            input: {
-              patch: {
-                eagerMcpServers: on ? [...eager, name] : eager.filter((entry) => entry !== name),
-              },
-            },
+            input: { patch: { setMcpServerEager: { name, eager } } },
           })
         }
       />
