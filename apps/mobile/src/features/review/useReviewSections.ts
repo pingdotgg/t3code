@@ -11,7 +11,7 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { useCheckpointDiff } from "../../state/queries";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentConnection } from "../../state/presentation";
 import { lastReviewGitSectionsAtom, reviewEnvironment } from "../../state/review";
 import { lastReviewTurnDiffsAtom, reviewTurnDiffText } from "../../state/reviewTurnDiffs";
 import { environmentSession } from "../../state/session";
@@ -56,11 +56,11 @@ export function useReviewSections(input: {
   const fileAccessSession = useEnvironmentQuery(
     environmentId === undefined ? null : environmentSession.sessionStateAtom(environmentId),
   );
-  const fileEnvironment = useEnvironmentPresentation(environmentId ?? null);
+  const fileEnvironment = useEnvironmentConnection(environmentId ?? null);
   const fileAccess = resolveFilesystemReadAccess(
     {
       isCatalogReady: fileEnvironment.isReady,
-      connection: fileEnvironment.presentation?.connection ?? null,
+      connection: fileEnvironment.connection,
       session: fileAccessSession.data,
       sessionError: fileAccessSession.error,
     },

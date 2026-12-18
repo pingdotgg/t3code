@@ -177,3 +177,24 @@ describe("connection presentation", () => {
     }
   });
 });
+
+describe("connection subscriptions", () => {
+  it("does not notify connection readers when only the server config changes", () => {
+    const h = harness();
+    const atom = h.full.connectionAtom(FIRST);
+    let notifications = 0;
+    const stop = h.registry.subscribe(atom, () => {
+      notifications += 1;
+    });
+    try {
+      const connection = h.registry.get(atom);
+      h.registry.set(h.configs(FIRST), config("/elsewhere"));
+      expect(h.registry.get(h.full.presentationAtom(FIRST))?.serverConfig?.cwd).toBe("/elsewhere");
+      expect(h.registry.get(atom)).toBe(connection);
+      expect(notifications).toBe(0);
+    } finally {
+      stop();
+      h.registry.dispose();
+    }
+  });
+});
