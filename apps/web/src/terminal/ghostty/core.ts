@@ -1050,7 +1050,14 @@ export class GhosttyTerminalCore {
     const cursorX = cursorInViewport ? this.getU16(RENDER_DATA.cursorX) : -1;
     const cursorY = cursorInViewport ? this.getU16(RENDER_DATA.cursorY) : -1;
 
-    if (this.rows.length !== rowCount || this.rows.some((row) => row.cells.length !== cols)) {
+    if (dirty === 2 && (this.rows.length !== rowCount || this.rows[0]?.cells.length !== cols)) {
+      // Every row will be replaced below. Avoid constructing a throwaway
+      // empty cell for every position on initial paint and resize.
+      this.rows = [];
+    } else if (
+      this.rows.length !== rowCount ||
+      this.rows.some((row) => row.cells.length !== cols)
+    ) {
       this.rows = Array.from({ length: rowCount }, () => ({
         cells: Array.from({ length: cols }, () => this.emptyCell(foreground, background)),
         text: "",
@@ -1090,6 +1097,14 @@ export class GhosttyTerminalCore {
           );
         }
         rowIndex += 1;
+      }
+      while (this.rows.length < rowCount) {
+        this.rows.push({
+          cells: Array.from({ length: cols }, () => this.emptyCell(foreground, background)),
+          text: "",
+          isWrapContinuation: false,
+          wrapsToNext: false,
+        });
       }
       this.runtime.memoryDataView().setUint32(this.scratch, 0, true);
       this.runtime.call(
