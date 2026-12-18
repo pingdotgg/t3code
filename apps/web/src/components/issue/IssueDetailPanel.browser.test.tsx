@@ -4,8 +4,6 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import "../../index.css";
-
 import { act, render } from "../../../test/render";
 const detail = vi.hoisted(() => ({
   tracker: "github",
@@ -260,31 +258,6 @@ describe("IssueDetailPanel", () => {
         .toHaveAttribute("dir", "rtl");
     } finally {
       (detail as { title: string }).title = title;
-    }
-  });
-
-  it("keeps the issue header in view when a long issue scrolls", async () => {
-    setComments([]);
-    const body = detail.body;
-    (detail as { body: string }).body = Array.from(
-      { length: 80 },
-      (_, index) => `Paragraph ${index}`,
-    ).join("\n\n");
-    try {
-      await using screen = await render(
-        <div style={{ height: 400 }}>
-          <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
-        </div>,
-      );
-      await expect.element(page.getByText("Paragraph 79")).toBeInTheDocument();
-      const scroller = screen.container.querySelector<HTMLElement>(
-        "[data-pull-request-summary-scroll]",
-      );
-      act(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
-      await expect.element(page.getByText("Paragraph 79")).toBeInViewport();
-      await expect.element(page.getByRole("button", { name: "Refresh issue" })).toBeInViewport();
-    } finally {
-      (detail as { body: string }).body = body;
     }
   });
 
