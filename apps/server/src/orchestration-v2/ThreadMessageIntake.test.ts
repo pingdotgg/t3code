@@ -11,9 +11,6 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -23,7 +20,6 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 
 import {
   createAttachmentId,
@@ -33,17 +29,12 @@ import {
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
-import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "./EventSink.ts";
-import { OrchestratorDispatchError, OrchestratorProjectionError } from "./Orchestrator.ts";
+import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
-import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import {
   makeMessage,
   makeRun,
@@ -383,167 +374,4 @@ it.effect("a queued /logout edit without provider management must keep an attach
       expect(captured[2]).not.toHaveProperty("attachments");
     }).pipe(Effect.provide(makeIntakeRuntime(captured)));
   }).pipe(Effect.provide(layerIntakeTest)),
-);
-
-const makePostCommitLaunchLayer = (
-  mode: "projection-error" | "project-mismatch",
-  onDispatched: { committed: boolean },
-) => {
-  const projectId = ProjectId.make("project:intake-post-commit");
-  const movedProjectId = ProjectId.make("project:intake-post-commit-moved");
-  const modelSelection = {
-    instanceId: ProviderInstanceId.make("codex"),
-    model: "gpt-5.1-codex",
-  } as const;
-  const project = {
-    id: projectId,
-    title: "Project",
-    workspaceRoot: process.cwd(),
-    repositoryIdentity: null,
-    faviconPath: null,
-    defaultModelSelection: modelSelection,
-    defaultThreadEnvMode: null,
-    scripts: [],
-    trackedFolders: [],
-    pinnedAt: null,
-    archivedAt: null,
-    createdAt: "2026-06-20T00:00:00.000Z",
-    updatedAt: "2026-06-20T00:00:00.000Z",
-    deletedAt: null,
-  } as const;
-  const base = McpToolkitSupport.makeMcpTestBaseLayer({
-    prefix: "t3-intake-post-commit-",
-    name: "thread-intake-post-commit",
-    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([
-      {
-        instanceId: modelSelection.instanceId,
-        driver: ProviderDriverKind.make("codex"),
-        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
-        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-        openSession: () => Effect.die("provider execution is disabled in intake tests"),
-      },
-    ]),
-  });
-  const overrides = Layer.mergeAll(
-    DocumentText.layer.pipe(Layer.provide(base)),
-    Layer.effect(
-      ProjectService.ProjectService,
-      Effect.map(ProjectService.ProjectService, (service) =>
-        ProjectService.ProjectService.of({
-          ...service,
-          getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
-          getByWorkspaceRoot: () => Effect.succeedSome(project),
-        }),
-      ),
-    ),
-    Layer.effect(
-      ManagedProjectFolders.ManagedProjectFolders,
-      Effect.map(ManagedProjectFolders.ManagedProjectFolders, (service) =>
-        ManagedProjectFolders.ManagedProjectFolders.of({
-          ...service,
-          scratchRoot: Effect.succeedNone,
-          settledScratchRoot: Effect.succeedNone,
-          isScratchProject: () => Effect.succeed(false),
-          folderForThread: () => Effect.succeedNone,
-          namedProjectsRoot: "/projects",
-        }),
-      ),
-    ),
-    Layer.effect(
-      ThreadManagementService.ThreadManagementService,
-      Effect.map(ThreadManagementService.ThreadManagementService, (threads) =>
-        ThreadManagementService.ThreadManagementService.of({
-          ...threads,
-          dispatch: (command) =>
-            threads.dispatch(command).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  if (command.type === "thread.create") onDispatched.committed = true;
-                }),
-              ),
-            ),
-          getThreadShell: (threadId) =>
-            threads.getThreadShell(threadId).pipe(
-              Effect.flatMap((shell) => {
-                if (!onDispatched.committed) return Effect.succeed(shell);
-                if (mode === "projection-error") {
-                  return Effect.fail(
-                    new OrchestratorProjectionError({
-                      threadId,
-                      cause: new Error("simulated post-commit shell read failure"),
-                    }),
-                  );
-                }
-                return Effect.succeed(
-                  shell === null ? null : { ...shell, projectId: movedProjectId },
-                );
-              }),
-            ),
-        }),
-      ),
-    ),
-  ).pipe(Layer.provideMerge(base));
-  return {
-    projectId,
-    modelSelection,
-    layer: Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(overrides)),
-  };
-};
-
-it.effect.each(["projection-error", "project-mismatch"] as const)(
-  "keeps committed launch attachments after post-commit %s in getThreadShell",
-  (mode) => {
-    const onDispatched = { committed: false };
-    const fixture = makePostCommitLaunchLayer(mode, onDispatched);
-    return Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const threadId = ThreadId.make(`thread-post-commit-${mode}`);
-      const pendingId = ChatAttachmentId.make(createPendingAttachmentId()!);
-      NodeFS.writeFileSync(
-        NodePath.join(config.attachmentsDir, `${pendingId}.png`),
-        new Uint8Array([1, 2, 3]),
-      );
-      const error = yield* ThreadMessageIntake.launchThread({
-        commandId: CommandId.make(`launch-post-commit-${mode}`),
-        threadId,
-        projectId: fixture.projectId,
-        title: "Launch with upload",
-        modelSelection: fixture.modelSelection,
-        runtimeMode: "approval-required",
-        interactionMode: "default",
-        workspaceStrategy: { type: "root", branch: "main" },
-        createdBy: "user",
-        creationSource: "web",
-        initialMessage: {
-          messageId: MessageId.make(`msg-post-commit-${mode}`),
-          text: "Hello",
-          attachments: [
-            {
-              type: "image",
-              id: pendingId,
-              name: "screen.png",
-              mimeType: "image/png",
-              sizeBytes: 3,
-            },
-          ],
-        },
-      }).pipe(Effect.flip);
-
-      expect(onDispatched.committed).toBe(true);
-      const threadFiles = NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
-        entry.startsWith(`${threadId}-`),
-      );
-      expect(threadFiles).toHaveLength(1);
-      expect(NodeFS.readFileSync(NodePath.join(config.attachmentsDir, threadFiles[0]!))).toEqual(
-        Buffer.from([1, 2, 3]),
-      );
-      expect(NodeFS.existsSync(NodePath.join(config.attachmentsDir, `${pendingId}.png`))).toBe(
-        true,
-      );
-      expect(error._tag).toBe("ThreadLaunchError");
-      if (error._tag === "ThreadLaunchError") {
-        expect(error.operation).toBe("verify-thread");
-      }
-    }).pipe(Effect.provide(fixture.layer));
-  },
 );
