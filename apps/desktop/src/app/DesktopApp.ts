@@ -214,7 +214,7 @@ const startLocalBackend = Effect.gen(function* () {
   const frontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
   yield* electronProtocol.registerDesktopProtocol({
     custom: frontend.current,
-    customServed: frontend.served,
+    customRequest: frontend.request,
     scheme: ElectronProtocol.getDesktopScheme(environment.isDevelopment),
     ...(environment.isDevelopment
       ? { targetOrigin: Option.getOrThrow(environment.devServerUrl) }

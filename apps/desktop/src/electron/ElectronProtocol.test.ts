@@ -74,7 +74,7 @@ describe("ElectronProtocol", () => {
       yield* protocol.registerDesktopProtocol({
         scheme: "t3code",
         custom: () => undefined,
-        customServed: () => {},
+        customRequest: () => () => Effect.void,
         assetDirectory: directory,
         clerkFrontendApiHostname: undefined,
       });
@@ -133,7 +133,7 @@ describe("ElectronProtocol", () => {
           scheme: "t3code",
           assetDirectory: directory,
           custom: frontend.current,
-          customServed: frontend.served,
+          customRequest: frontend.request,
           clerkFrontendApiHostname: undefined,
         });
         const document = () =>
@@ -176,7 +176,7 @@ describe("ElectronProtocol", () => {
         yield* protocol.registerDesktopProtocol({
           scheme: "t3code",
           custom: frontend.current,
-          customServed: frontend.served,
+          customRequest: frontend.request,
           assetDirectory: directory,
           clerkFrontendApiHostname: undefined,
         });
@@ -208,6 +208,7 @@ describe("ElectronProtocol", () => {
         const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ml-dsa-44");
         const pin = publicKey.export({ format: "der", type: "spki" }).toString("base64url");
         let instance = "vite";
+        const late = new TransformStream<Uint8Array, Uint8Array>();
         netFetchMock.mockImplementation((url: string, init: RequestInit) => {
           const challenge = new Headers(init.headers).get(DESKTOP_FRONTEND_HEADER)!;
           const headers = new Headers({
@@ -225,6 +226,7 @@ describe("ElectronProtocol", () => {
             DESKTOP_FRONTEND_PROOF,
             NodeCrypto.sign(null, proof, privateKey).toString("base64url"),
           );
+          if (path === "/late.js") return Promise.resolve(new Response(late.readable, { headers }));
           if (watch) {
             const valid = url.startsWith("https://dev.example.ts.net/");
             return Promise.resolve(new Response(valid ? stream.readable : "other", { headers }));
@@ -277,12 +279,19 @@ describe("ElectronProtocol", () => {
         // The page asked for something while the server was out of reach, so it is not whole.
         assert.equal((yield* request("/app.js")).status, 503);
         assert.equal(yield* reconnect, 0);
+        // A response still arriving at the reconnect breaks off after it: the page reloads then.
+        assert.equal((yield* loadDocument).status, 200);
+        const interrupted = handler!(new Request("t3code://app/late.js"));
+        assert.equal(yield* reconnect, 1);
+        yield* Effect.promise(() => late.writable.abort());
+        assert.equal((yield* Effect.promise(() => interrupted)).status, 502);
+        assert.equal(reloadMock.mock.calls.length, 2);
         // A Vite restart: the same checkout key answers with a new instance.
         assert.equal((yield* loadDocument).status, 200);
         instance = "vite-2";
-        assert.equal(yield* reconnect, 1);
-        assert.equal((yield* loadDocument).status, 200);
         assert.equal(yield* reconnect, 2);
+        assert.equal((yield* loadDocument).status, 200);
+        assert.equal(yield* reconnect, 3);
         assert.deepEqual((yield* settings.get).customFrontend, { server, publicKey: pin });
         const client = yield* request("/@vite/client");
         assert.include(yield* Effect.promise(() => client.text()), server + "/@vite/client");
@@ -303,7 +312,7 @@ describe("ElectronProtocol", () => {
           yield* protocol.registerDesktopProtocol({
             scheme: "t3code-dev",
             custom: () => undefined,
-            customServed: () => {},
+            customRequest: () => () => Effect.void,
             targetOrigin: new URL("http://127.0.0.1:3773/"),
             clerkFrontendApiHostname: "clerk.t3.codes",
           });

@@ -59,7 +59,7 @@ export type DesktopProtocolRegistrationInput = {
   readonly scheme: string;
   readonly clerkFrontendApiHostname: string | undefined;
   readonly custom: () => CustomFrontendSource | undefined;
-  readonly customServed: (response: "document" | "failed") => void;
+  readonly customRequest: () => (response: "document" | "failed") => Effect.Effect<void>;
 } & ({ readonly assetDirectory: string } | { readonly targetOrigin: URL });
 
 export class ElectronProtocol extends Context.Service<
@@ -219,6 +219,7 @@ export const make = Effect.gen(function* () {
             Electron.protocol.handle(input.scheme, async (request) => {
               const custom = input.custom();
               const source = custom ?? input;
+              const served = custom && input.customRequest();
               const response = await runPromise(
                 "assetDirectory" in source
                   ? serveDesktopAsset(request, source.assetDirectory, !!custom)
@@ -233,10 +234,10 @@ export const make = Effect.gen(function* () {
               );
               const document = request.method === "GET" && isDocumentRequest(request);
               // The proxy answers 502 or 503 for a request the frontend did not answer or sign.
-              if (custom && (response.status === 502 || response.status === 503)) {
-                input.customServed("failed");
-              } else if (custom && document && response.ok) {
-                input.customServed("document");
+              if (served && (response.status === 502 || response.status === 503)) {
+                await runPromise(served("failed"));
+              } else if (served && document && response.ok) {
+                await runPromise(served("document"));
               }
               if (custom && !response.ok && document) {
                 await response.body?.cancel().catch(() => {});

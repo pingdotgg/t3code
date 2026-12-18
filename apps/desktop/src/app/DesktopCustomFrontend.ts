@@ -24,8 +24,8 @@ export class DesktopCustomFrontend extends Context.Service<
   DesktopCustomFrontend,
   {
     readonly current: () => CustomFrontendSource | undefined;
-    /** The protocol reports what it served, so a reconnect knows whether the page is whole. */
-    readonly served: (response: "document" | "failed") => void;
+    /** The protocol brackets each request, so a reconnect knows whether the page is whole. */
+    readonly request: () => (response: "document" | "failed") => Effect.Effect<void>;
     readonly start: Effect.Effect<void>;
     readonly choose: (
       input: FrontendInput,
@@ -47,8 +47,12 @@ const make = Effect.gen(function* () {
   const switches = yield* Semaphore.make(1);
   const listeners = new Set<() => void>();
   let current: CustomFrontendSource | undefined;
-  // A request the frontend did not answer since the window last loaded its document.
-  let incomplete = false;
+  // Requests can outlive a reconnect, so each event takes the next number: a failure
+  // counts only for the open document, and at once if the watch is already back.
+  let clock = 0;
+  let loadedAt = 0;
+  let failedAt = 0;
+  let reconnectedAt = 0;
   const instance = (source: CustomFrontendSource) =>
     "identity" in source ? source.identity.instance : undefined;
 
@@ -113,6 +117,23 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => undefined),
   );
 
+  const recover = Effect.suspend(() => {
+    loadedAt = ++clock;
+    return reload;
+  });
+  const request = () => {
+    const started = ++clock;
+    return (response: "document" | "failed") =>
+      Effect.suspend(() => {
+        if (response === "document") loadedAt = ++clock;
+        else if (started > loadedAt) {
+          if (started < reconnectedAt && current) return recover.pipe(switches.withPermits(1));
+          failedAt = started;
+        }
+        return Effect.void;
+      });
+  };
+
   type Opened = NonNullable<Effect.Success<ReturnType<typeof open>>>;
   // Untraced: both branches are traced operations of their own.
   const open = Effect.fnUntraced(function* (input: FrontendInput | Selection) {
@@ -131,13 +152,14 @@ const make = Effect.gen(function* () {
       yield* next.watch;
       let reopened: Opened | undefined;
       while (!(reopened = yield* open(next.selection))) yield* Effect.sleep("1 second");
-      const stale = incomplete || instance(next.source) !== instance(reopened.source);
+      const stale = failedAt > loadedAt || instance(next.source) !== instance(reopened.source);
       next = reopened;
       yield* Effect.sync(() => {
         current = next.source;
+        reconnectedAt = ++clock;
       }).pipe(
         Effect.andThen(notify),
-        Effect.andThen(stale ? reload : Effect.void),
+        Effect.andThen(stale ? recover : Effect.void),
         switches.withPermits(1),
         Effect.onInterrupt(() => reopened.cancel),
         Effect.withSpan("desktop.customFrontend.reconnect"),
@@ -218,9 +240,7 @@ const make = Effect.gen(function* () {
 
   return DesktopCustomFrontend.of({
     current: () => current,
-    served: (response) => {
-      incomplete = response === "failed";
-    },
+    request,
     start,
     choose,
     restore,
