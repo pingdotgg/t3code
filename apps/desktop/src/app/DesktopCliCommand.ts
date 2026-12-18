@@ -553,7 +553,7 @@ export const make = Effect.gen(function* () {
     })),
   );
 
-  const ensureLauncher = DesktopCliShim.install.pipe(
+  const ensureLauncher = DesktopCliShim.installForSettings.pipe(
     Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.flatMap(

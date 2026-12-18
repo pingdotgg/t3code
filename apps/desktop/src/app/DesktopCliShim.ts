@@ -167,7 +167,7 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
     environment.platform === "win32" ? "t3.cmd" : "t3",
   );
 
-export const install = Effect.gen(function* () {
+const installShim = Effect.fnUntraced(function* (repairMode: boolean) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   if (!environment.isPackaged) return Option.none<string>();
   const fs = yield* FileSystem.FileSystem;
@@ -193,7 +193,10 @@ export const install = Effect.gen(function* () {
       yield* logWarning("leaving a t3 launcher the app did not write", { shimPath });
       return Option.none<string>();
     }
-    if (Option.getOrUndefined(existing) !== content) {
+    if (
+      Option.getOrUndefined(existing) !== content ||
+      (repairMode && !windows && ((yield* fs.stat(shimPath)).mode & 0o111) === 0)
+    ) {
       yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
       // Unique per call: backend startup and the first-launch command install can race here.
       const staging = `${shimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
@@ -211,3 +214,7 @@ export const install = Effect.gen(function* () {
     Effect.withSpan("desktop.cliShim.install"),
   );
 });
+
+export const install = installShim(false);
+/** Settings explicitly asks to restore a usable command; refreshes at startup leave its mode alone. */
+export const installForSettings = installShim(true);

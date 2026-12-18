@@ -23,7 +23,13 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
 const environmentFor = (
   path: Path.Path,
-  input: { home: string; baseDir: string; platform?: NodeJS.Platform; isPackaged?: boolean },
+  input: {
+    home: string;
+    baseDir: string;
+    platform?: NodeJS.Platform;
+    isPackaged?: boolean;
+    serverRoot?: string;
+  },
 ) =>
   DesktopEnvironment.DesktopEnvironment.of({
     path,
@@ -33,7 +39,7 @@ const environmentFor = (
     baseDir: input.baseDir,
     stateDir: path.join(input.baseDir, "userdata"),
     desktopSettingsPath: path.join(input.baseDir, "userdata", "desktop-settings.json"),
-    serverRoot: "/opt/T3 Code/resources/app.asar",
+    serverRoot: input.serverRoot ?? "/opt/T3 Code/resources/app.asar",
     appImagePath: Option.none(),
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 
@@ -41,6 +47,7 @@ const commandIn = (
   input: {
     home: string;
     baseDir?: string;
+    serverRoot?: string;
     platform?: NodeJS.Platform;
     isPackaged?: boolean;
     env?: NodeJS.ProcessEnv;
@@ -202,6 +209,46 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect((yield* upgraded.install).installedPath).toBe(upgradedLink);
       }
     }),
+  );
+
+  it.effect.skipIf(!hasPosixShell)(
+    "an explicit reinstall repairs a launcher restored without its executable bit",
+    () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const directory = path.join(home, ".local", "bin");
+        const entry = path.join(home, "apps", "server", "dist", "bin.mjs");
+        yield* fs.makeDirectory(path.dirname(entry), { recursive: true });
+        yield* fs.writeFileString(entry, 'console.log("CLI ran");');
+        const command = yield* commandIn({
+          home,
+          env: { PATH: directory, SHELL: "/bin/sh" },
+          serverRoot: home,
+        });
+        const { launcherPath, installedPath } = yield* command.install;
+        expect(launcherPath).not.toBeNull();
+        expect(installedPath).not.toBeNull();
+        yield* command.uninstall;
+        yield* fs.chmod(launcherPath!, 0o644);
+        expect(NodeChildProcess.spawnSync(launcherPath!).error).toMatchObject({ code: "EACCES" });
+        const repaired = yield* command.install;
+        expect(repaired.onPath).toBe(true);
+        const child = NodeChildProcess.spawnSync(installedPath!, { encoding: "utf8" });
+        expect(child.status).toBe(0);
+        expect(child.stdout.trim()).toBe("CLI ran");
+
+        // If a backup linked the launcher instead, repairing our path must leave its target alone.
+        yield* command.uninstall;
+        const backup = path.join(home, "saved-launcher");
+        yield* fs.rename(launcherPath!, backup);
+        yield* fs.chmod(backup, 0o644);
+        yield* fs.symlink(backup, launcherPath!);
+        expect((yield* command.install).onPath).toBe(true);
+        expect((yield* fs.stat(backup)).mode & 0o111).toBe(0);
+      }),
   );
 
   it.effect("never replaces or removes a t3 it did not create", () =>
