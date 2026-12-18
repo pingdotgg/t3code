@@ -14,6 +14,7 @@ import { useGT, useMessages } from "gt-react";
 import { GripVerticalIcon } from "lucide-react";
 import { memo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { usePortalContainer } from "../ui/portal-container";
 
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -47,6 +48,7 @@ export function ThreadDetailsBlocks(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const portalContainer = usePortalContainer();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -208,7 +210,7 @@ export function ThreadDetailsBlocks(props: {
             </div>
           ) : null}
         </DragOverlay>,
-        document.body,
+        portalContainer ?? document.body,
       )}
     </DndContext>
   );
@@ -263,7 +265,10 @@ const BlockGrip = memo(function BlockGrip(props: {
         aria-label={gt`Move ${{ name: m(props.block.label) }}`}
         className={cn(
           "z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
-          props.inset === "section" ? "start-0 top-2" : "-start-2 top-0",
+          // A section's grip centers on its first row, which is 24px tall in compact sections.
+          props.inset === "section"
+            ? "start-0 top-2 group-has-[[data-thread-details-compact-rows]]/block:h-6"
+            : "-start-2 top-0",
           isDragging && "opacity-100",
         )}
       >
