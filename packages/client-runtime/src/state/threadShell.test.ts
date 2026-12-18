@@ -744,7 +744,7 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
-  it("lists a task a linked environment runs for a listed thread under that thread", () => {
+  it("lists a remote task under its parent unless the task is pinned", () => {
     const { registry, threads, snapshotAtom, catalogValueAtom } = makeHarness([
       environmentId,
       remoteEnvironmentId,
@@ -788,6 +788,41 @@ describe("v2 thread shell lists", () => {
         .get(threads.navigationThreadShellsAtom)
         .map((thread) => `${thread.environmentId}/${thread.id}`);
     expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+
+    // Pinning moves the approval to the task's row. The parent chat can still answer it.
+    const taskRef = { environmentId: remoteEnvironmentId, threadId: task.id };
+    const asking = { ...task, pendingRuntimeRequest: approval };
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...asking, pinnedAt: v2Now }, helper],
+    });
+    expect(listed()).toEqual([
+      `${environmentId}/${parent.id}`,
+      `${remoteEnvironmentId}/${task.id}`,
+    ]);
+    const visible = filterVisibleThreadListThreads(registry.get(threads.threadShellsAtom), {
+      delegatedUnderParent: registry.get(threads.delegatedUnderParentAtom),
+    });
+    expect(
+      visible.filter((thread) => thread.hasPendingApprovals).map((thread) => thread.id),
+    ).toEqual([task.id]);
+    expect(resolveListedAncestorThreadRef(taskRef, registry.get(threads.threadShellsAtom))).toEqual(
+      taskRef,
+    );
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBeNull();
+    expect(registry.get(inputs).map((thread) => thread.id)).toEqual([task.id]);
+
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...asking, pinnedAt: null }, helper],
+    });
+    expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+    expect(resolveListedAncestorThreadRef(taskRef, registry.get(threads.threadShellsAtom))).toEqual(
+      parentRef,
+    );
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBe(
+      "approval",
+    );
 
     // The helper the task started there asks for approval: the parent here hears of it.
     registry.set(snapshotAtom(remoteEnvironmentId), {
@@ -867,71 +902,6 @@ describe("v2 thread shell lists", () => {
     registry.set(catalogValueAtom, { ...catalog, entries });
     expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
     disposeInputs();
-    disposeParent();
-    disposeNavigation();
-    registry.dispose();
-  });
-
-  it("keeps a pinned task a linked environment runs for a listed thread in its own row", () => {
-    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
-    const parent = v2ThreadShell;
-    const task = {
-      ...v2ThreadShell,
-      id: ThreadId.make("remote-task"),
-      creationSource: "mcp" as const,
-      status: "running" as const,
-      activityRunStatus: "running" as const,
-      pendingRuntimeRequest: {
-        id: RuntimeRequestId.make("cat-file"),
-        kind: "command" as const,
-        createdAt: v2Now,
-      },
-      delegatedFrom: { environmentId, threadId: parent.id, title: parent.title },
-    };
-    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
-    registry.set(snapshotAtom(remoteEnvironmentId), {
-      ...v2ShellSnapshot,
-      threads: [{ ...task, pinnedAt: v2Now }],
-    });
-    const parentRef = { environmentId, threadId: parent.id };
-    const taskRef = { environmentId: remoteEnvironmentId, threadId: task.id };
-    const disposeNavigation = registry.mount(threads.navigationThreadShellsAtom);
-    const disposeParent = registry.mount(threads.threadShellAtom(parentRef));
-    const keyOf = (thread: { environmentId: EnvironmentId; id: ThreadId }) =>
-      `${thread.environmentId}/${thread.id}`;
-    const listed = () => registry.get(threads.navigationThreadShellsAtom).map(keyOf);
-
-    expect(listed()).toEqual([
-      `${environmentId}/${parent.id}`,
-      `${remoteEnvironmentId}/${task.id}`,
-    ]);
-    const visible = filterVisibleThreadListThreads(registry.get(threads.threadShellsAtom), {
-      delegatedUnderParent: registry.get(threads.delegatedUnderParentAtom),
-    });
-    expect(visible.map(keyOf)).toContain(`${remoteEnvironmentId}/${task.id}`);
-    // An open pinned task marks its own row, not its parent's.
-    expect(resolveListedAncestorThreadRef(taskRef, registry.get(threads.threadShellsAtom))).toEqual(
-      taskRef,
-    );
-    // Its approval shows on its own row only, not on its parent's too.
-    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBeNull();
-    // It can still be answered from the parent's chat.
-    expect(registry.get(threads.childThreadInputsAtom(parentRef)).map(keyOf)).toEqual([
-      `${remoteEnvironmentId}/${task.id}`,
-    ]);
-
-    // Unpinned, it goes back under its parent, and the parent hears of its approval.
-    registry.set(snapshotAtom(remoteEnvironmentId), {
-      ...v2ShellSnapshot,
-      threads: [{ ...task, pinnedAt: null }],
-    });
-    expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
-    expect(resolveListedAncestorThreadRef(taskRef, registry.get(threads.threadShellsAtom))).toEqual(
-      parentRef,
-    );
-    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBe(
-      "approval",
-    );
     disposeParent();
     disposeNavigation();
     registry.dispose();

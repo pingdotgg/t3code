@@ -62,7 +62,12 @@ function shell(
   };
 }
 
-it("ranks thread mentions like the palette and leaves out subagent, remote-delegate, and departed threads", () => {
+it("ranks thread mentions like the palette and only offers remote delegates when pinned", () => {
+  const delegatedFrom = {
+    environmentId: EnvironmentId.make("env-parent"),
+    threadId: ThreadId.make("parent"),
+    title: "Model task",
+  };
   const items = matchComposerThreadItems({
     threadOpens: makeThreadOpenLedger(),
     shells: [
@@ -77,12 +82,10 @@ it("ranks thread mentions like the palette and leaves out subagent, remote-deleg
           relationshipToParent: "subagent",
         },
       }),
-      shell("remote-delegate", "Model task", {
-        delegatedFrom: {
-          environmentId: EnvironmentId.make("env-parent"),
-          threadId: ThreadId.make("parent"),
-          title: "Model task",
-        },
+      shell("remote-delegate", "Model task", { delegatedFrom, pinnedAt: null }),
+      shell("pinned-delegate", "Model judge", {
+        delegatedFrom,
+        pinnedAt: "2026-10-02T00:00:00.000Z",
       }),
       shell("departed", "Model handoff", {
         handoff: {
@@ -101,31 +104,11 @@ it("ranks thread mentions like the palette and leaves out subagent, remote-deleg
     query: "model",
     now: Date.parse("2026-10-23T00:00:00.000Z"),
   });
-  expect(items.map((item) => item.thread.threadId)).toEqual(["word", "newer-mid-word"]);
-});
-
-it("offers a pinned remote delegate, which keeps its own row", () => {
-  const delegatedFrom = {
-    environmentId: EnvironmentId.make("env-parent"),
-    threadId: ThreadId.make("parent"),
-    title: "Parent",
-  };
-  const items = matchComposerThreadItems({
-    threadOpens: makeThreadOpenLedger(),
-    shells: [
-      shell("pinned-delegate", "Model judge", {
-        delegatedFrom,
-        pinnedAt: "2026-10-02T00:00:00.000Z",
-      }),
-      shell("unpinned-delegate", "Model task", { delegatedFrom, pinnedAt: null }),
-    ],
-    environmentId,
-    linkedEnvironments: new Map(),
-    excludeThreadId: null,
-    query: "model",
-    now: Date.parse("2026-10-23T00:00:00.000Z"),
-  });
-  expect(items.map((item) => item.thread.threadId)).toEqual(["pinned-delegate"]);
+  expect(items.map((item) => item.thread.threadId)).toEqual([
+    "pinned-delegate",
+    "word",
+    "newer-mid-word",
+  ]);
 });
 
 it("also offers threads on linked machines, naming the machine, but no other machine's", () => {
