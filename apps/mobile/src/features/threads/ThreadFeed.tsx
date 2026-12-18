@@ -2604,6 +2604,7 @@ function renderFeedEntry(
     if (isUser) {
       const enterAnimated = isFreshTimestamp(message.createdAt);
       const visibleText = userMessagePlainText(presentation.text);
+      const bubbleContentMaxWidth = props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2;
       const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
       // A linked environment's agent sent it from a thread there.
       const senderRef =
@@ -2817,10 +2818,16 @@ function renderFeedEntry(
                     </View>
                   ) : null}
                   {presentation.text.trim().length > 0 ? (
-                    <MarkdownImageAvailableWidthContext
-                      value={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
-                    >
+                    <MarkdownImageAvailableWidthContext value={bubbleContentMaxWidth}>
                       <CollapsibleUserMessageBody
+                        foldKey={
+                          // Linked titles can change the line count without updating the message.
+                          hasThreadLinks(presentation.text)
+                            ? null
+                            : `${props.environmentId}\0${message.id}\0${message.updatedAt}\0${presentation.text.length}\0${message.context?.records.length ?? 0}`
+                        }
+                        availableWidth={bubbleContentMaxWidth}
+                        typographyKey={`${props.workRowSizing.textSizeKey}:${styles.nativeTextStyle.fontFamily ?? ""}:${styles.nativeTextStyle.monoFontFamily}`}
                         collapsible={foldRowId === null}
                         expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
                         onToggle={() =>
