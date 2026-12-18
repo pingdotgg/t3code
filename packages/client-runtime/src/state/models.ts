@@ -264,6 +264,16 @@ export interface EnvironmentThreadShell {
   /** Server-tracked open history for search ranking. */
   readonly opens?: import("@t3tools/contracts").OrchestrationV2ThreadOpens | null;
   readonly titleRegeneration?: { readonly requestId: string; readonly startedAt: string } | null;
+  readonly deliveryStatus?: {
+    readonly merged: boolean;
+    readonly deployed: boolean;
+    readonly inReview: boolean;
+    readonly awaitingCommit: boolean;
+    readonly awaitingPush: boolean;
+    readonly awaitingMerge: boolean;
+    readonly messageId: import("@t3tools/contracts").MessageId;
+    readonly evaluatedAt: string;
+  } | null;
   readonly deletedAt: string | null;
   readonly source: OrchestrationV2ThreadShell;
 }
@@ -450,6 +460,19 @@ export function presentThreadShell(
         : {
             requestId: thread.titleRegeneration.requestId,
             startedAt: iso(thread.titleRegeneration.startedAt),
+          },
+    deliveryStatus:
+      thread.deliveryStatus == null
+        ? null
+        : {
+            merged: thread.deliveryStatus.merged,
+            deployed: thread.deliveryStatus.deployed,
+            inReview: thread.deliveryStatus.inReview,
+            awaitingCommit: thread.deliveryStatus.awaitingCommit,
+            awaitingPush: thread.deliveryStatus.awaitingPush,
+            awaitingMerge: thread.deliveryStatus.awaitingMerge,
+            messageId: thread.deliveryStatus.messageId,
+            evaluatedAt: iso(thread.deliveryStatus.evaluatedAt),
           },
     deletedAt: nullableIso(thread.deletedAt),
     source: thread,

@@ -3,6 +3,7 @@ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
+import { hasThreadDeliveryStatus, ThreadDeliveryStatusIcons } from "../ThreadDeliveryStatusBadge";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
@@ -1484,6 +1485,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }}
       />
     ) : null;
+  // The line folds on rows with no delivery status, so the icons must stay null outside the component.
+  const deliveryStatusIcons = hasThreadDeliveryStatus(thread.deliveryStatus) ? (
+    <ThreadDeliveryStatusIcons status={thread.deliveryStatus} />
+  ) : null;
   const terminalStatusIcon = (
     <ThreadTerminalStatusButton
       threadRef={threadRef}
@@ -1704,6 +1709,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return prBadge;
       case "issues":
         return issueBadge;
+      case "deliveryStatus":
+        return deliveryStatusIcons;
       case "agents":
         return (
           <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">
@@ -1991,6 +1998,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
+            {multiline || !shows("deliveryStatus") ? null : deliveryStatusIcons}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>

@@ -17,6 +17,7 @@ import {
   GripVerticalIcon,
   LaptopIcon,
   PlusIcon,
+  RocketIcon,
   ShuffleIcon,
   CpuIcon,
   SquareDashedIcon,
@@ -857,6 +858,7 @@ const ITEM_ICONS: Record<Exclude<SidebarRowItemId, "spacer">, typeof TypeIcon> =
   subagents: BotIcon,
   pullRequest: PullRequestGlyph.pullRequest,
   issues: IssueGlyph.issue,
+  deliveryStatus: RocketIcon,
   agents: CpuIcon,
   time: ClockIcon,
 };

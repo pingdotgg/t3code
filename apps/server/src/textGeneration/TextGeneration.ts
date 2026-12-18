@@ -31,6 +31,8 @@ export type {
   PrContentGenerationResult,
   ReviewGuideGenerationInput,
   ReviewGuideGenerationResult,
+  ThreadDeliveryStatusClassificationInput,
+  ThreadDeliveryStatusClassificationResult,
   ThreadTitleGenerationInput,
   ThreadTitleGenerationResult,
   TranscriptionPostProcessingInput,
@@ -47,7 +49,8 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
-  | "generateTranscriptionPostProcessing";
+  | "generateTranscriptionPostProcessing"
+  | "classifyThreadDeliveryStatus";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -240,6 +243,17 @@ export const make = Effect.gen(function* () {
           }),
       );
     }),
+    classifyThreadDeliveryStatus: Effect.fn("TextGeneration.classifyThreadDeliveryStatus")(
+      function (input) {
+        return generate(
+          "classifyThreadDeliveryStatus",
+          input.modelSelection,
+          input.projectId,
+          (service, modelSelection) =>
+            service.classifyThreadDeliveryStatus({ ...input, modelSelection }),
+        );
+      },
+    ),
   });
 });
 

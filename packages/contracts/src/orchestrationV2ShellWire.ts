@@ -124,6 +124,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   opens: "null",
   titleRegeneration: "null",
   lastTitleRegeneration: "null",
+  deliveryStatus: "null",
   deletedAt: "null",
 } as const satisfies ShellWirePolicy<ThreadShellEncoded, ThreadShellDerivedKey>;
 

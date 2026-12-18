@@ -557,6 +557,18 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+export const OrchestrationV2ThreadDeliveryStatus = Schema.Struct({
+  merged: Schema.Boolean,
+  deployed: Schema.Boolean,
+  inReview: Schema.Boolean,
+  awaitingCommit: Schema.Boolean,
+  awaitingPush: Schema.Boolean,
+  awaitingMerge: Schema.Boolean,
+  messageId: MessageId,
+  evaluatedAt: Schema.DateTimeUtc,
+});
+export type OrchestrationV2ThreadDeliveryStatus = typeof OrchestrationV2ThreadDeliveryStatus.Type;
+
 export const WORKSPACE_MISSING_ERROR_CODE = "t3_workspace_missing";
 
 const MISSING_WORKSPACE_MESSAGE_PREFIX =
@@ -668,6 +680,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
     ),
   ),
   lastTitleRegeneration: Schema.optional(Schema.NullOr(OrchestrationV2LastTitleRegeneration)),
+  deliveryStatus: Schema.optional(Schema.NullOr(OrchestrationV2ThreadDeliveryStatus)),
   /** Set by a rename or a naming launch until a generated title replaces it; absent reads false. */
   titleRenamed: Schema.optional(Schema.Boolean),
   rollbackRequestId: Schema.optional(CommandId),
@@ -2796,6 +2809,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
     ),
   ),
   lastTitleRegeneration: Schema.optional(Schema.NullOr(OrchestrationV2LastTitleRegeneration)),
+  deliveryStatus: Schema.optional(Schema.NullOr(OrchestrationV2ThreadDeliveryStatus)),
   deletedAt: Schema.NullOr(Schema.DateTimeUtc),
 });
 export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
@@ -2878,6 +2892,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
   lastTitleRegeneration: OrchestrationV2ThreadShell.fields.lastTitleRegeneration,
+  deliveryStatus: OrchestrationV2ThreadShell.fields.deliveryStatus,
   deletedAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.deletedAt),
 } satisfies Record<Exclude<keyof typeof OrchestrationV2ThreadShell.fields, "id">, unknown>);
 export type OrchestrationV2ThreadShellPatch = typeof OrchestrationV2ThreadShellPatch.Type;
@@ -3118,6 +3133,14 @@ export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((
       })),
     ),
   ),
+  deliveryStatus: Schema.optional(
+    Schema.NullOr(
+      OrchestrationV2ThreadDeliveryStatus.mapFields((fields) => ({
+        ...fields,
+        evaluatedAt: Schema.DateTimeUtcFromString,
+      })),
+    ),
+  ),
   deletedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
 }));
 export type OrchestrationV2AppThreadJson = typeof OrchestrationV2AppThreadJson.Type;
@@ -3343,6 +3366,14 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
       OrchestrationV2LastTitleRegeneration.mapFields((fields) => ({
         ...fields,
         completedAt: Schema.DateTimeUtcFromString,
+      })),
+    ),
+  ),
+  deliveryStatus: Schema.optional(
+    Schema.NullOr(
+      OrchestrationV2ThreadDeliveryStatus.mapFields((fields) => ({
+        ...fields,
+        evaluatedAt: Schema.DateTimeUtcFromString,
       })),
     ),
   ),
@@ -3821,6 +3852,18 @@ export const OrchestrationV2Command = Schema.Union([
     requestId: CommandId,
     title: Schema.optional(TrimmedNonEmptyString),
     outcome: Schema.optional(ThreadTitleRegenerationOutcome),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.delivery-status.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    messageId: MessageId,
+    merged: Schema.Boolean,
+    deployed: Schema.Boolean,
+    inReview: Schema.Boolean,
+    awaitingCommit: Schema.Boolean,
+    awaitingPush: Schema.Boolean,
+    awaitingMerge: Schema.Boolean,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.runtime-mode.set"),

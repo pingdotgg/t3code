@@ -121,6 +121,25 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface ThreadDeliveryStatusClassificationInput {
+  cwd: string;
+  assistantMessage: string;
+  userMessage?: string | undefined;
+  previousStatus?: { readonly merged: boolean; readonly deployed: boolean } | undefined;
+  modelSelection: ModelSelection;
+  projectId?: ProjectId | null | undefined;
+  responseTimeout?: `${number} ${Duration.Unit}` | undefined;
+}
+
+export interface ThreadDeliveryStatusClassificationResult {
+  merged: boolean;
+  deployed: boolean;
+  inReview: boolean;
+  awaitingCommit: boolean;
+  awaitingPush: boolean;
+  awaitingMerge: boolean;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
@@ -145,4 +164,8 @@ export interface ProviderTextGeneration {
   readonly generateReviewGuide: (
     input: ReviewGuideGenerationInput,
   ) => Effect.Effect<ReviewGuideGenerationResult, TextGenerationError>;
+
+  readonly classifyThreadDeliveryStatus: (
+    input: ThreadDeliveryStatusClassificationInput,
+  ) => Effect.Effect<ThreadDeliveryStatusClassificationResult, TextGenerationError>;
 }

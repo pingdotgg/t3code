@@ -33,8 +33,10 @@ import {
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import {
+  hasAnyThreadDeliveryStatus,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type ThreadDeliveryStatusFlags,
   type ThreadGroup,
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -1155,6 +1157,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
     branch: branch ?? null,
     isWorktree: false,
     issues: undefined,
+    deliveryStatus: null,
     pr: null,
     environmentLabel: props.environmentLabel,
     environmentMachine: props.environmentMachine,
@@ -2174,6 +2177,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     branch: thread.branch,
     isWorktree: Boolean(thread.worktreePath?.trim()),
     issues: thread.issues,
+    deliveryStatus: thread.deliveryStatus ?? null,
     issueAction:
       !props.preview && !selectionMode && issueBadgeLabel
         ? { label: issueBadgeLabel, onPress: handleOpenIssues }
@@ -2371,6 +2375,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const showsSlimIssues =
     Boolean(firstIssue) && !rowLayout.hidden.some((token) => token.id === "issues");
+  const showsSlimDeliveryStatus =
+    hasAnyThreadDeliveryStatus(thread.deliveryStatus) &&
+    !rowLayout.hidden.some((token) => token.id === "deliveryStatus");
   const slimAccessibilityActions = useMemo(
     () => [
       ...(showsSlimIssues && issueBadgeLabel && !props.preview
@@ -2606,6 +2613,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           {showsSlimIssues
             ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent, m)
             : null}
+          {showsSlimDeliveryStatus
+            ? threadRowItemNode(
+                { id: "deliveryStatus", form: null, key: "deliveryStatus" },
+                rowItemContent,
+                m,
+              )
+            : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           {inFolder && statusNode ? (
             fadeCard ? (
@@ -2749,6 +2763,7 @@ export interface ThreadRowItemContent {
   readonly branch: string | null;
   readonly isWorktree?: boolean;
   readonly issues: ReadonlyArray<{ readonly displayKey: string }> | undefined;
+  readonly deliveryStatus?: ThreadDeliveryStatusFlags | null;
   /** Makes the linked issue badge a button; the settings preview leaves it inert. */
   readonly issueAction?: { readonly label: string; readonly onPress: () => void } | null;
   readonly pr: ThreadPrPresentation | null;
@@ -2906,6 +2921,52 @@ export function threadRowItemNode(
         </Pressable>
       ) : (
         <View className="flex-row items-center gap-1">{badge}</View>
+      );
+    }
+    case "deliveryStatus": {
+      const status = content.deliveryStatus;
+      if (!hasAnyThreadDeliveryStatus(status)) return null;
+      return (
+        <View className="flex-row items-center gap-1">
+          {status.awaitingCommit ? (
+            <SymbolView
+              name="git.commit"
+              size={12}
+              tintColorClassName="accent-adaptive-amber-700-300"
+            />
+          ) : null}
+          {status.awaitingPush ? (
+            <SymbolView
+              name="arrow.up.circle"
+              size={12}
+              tintColorClassName="accent-adaptive-amber-700-300"
+            />
+          ) : null}
+          {status.inReview ? (
+            <SymbolView name="eye" size={12} tintColorClassName="accent-adaptive-sky-600-400" />
+          ) : null}
+          {status.awaitingMerge ? (
+            <SymbolView
+              name={PullRequestGlyph.merged}
+              size={12}
+              tintColorClassName="accent-adaptive-amber-700-300"
+            />
+          ) : null}
+          {status.merged ? (
+            <SymbolView
+              name={PullRequestGlyph.merged}
+              size={12}
+              tintColorClassName="accent-adaptive-violet-600-400"
+            />
+          ) : null}
+          {status.deployed ? (
+            <SymbolView
+              name="arrow.up.right.circle"
+              size={12}
+              tintColorClassName="accent-adaptive-emerald-600-400"
+            />
+          ) : null}
+        </View>
       );
     }
     case "pullRequest": {
