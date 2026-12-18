@@ -212,39 +212,35 @@ function buildMessageSearch(
 ): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
-  const trigramTokens = long.filter((token) => Array.from(token).length >= 3);
-  const cjkBigramTokens = long.filter(
-    (token) => Array.from(token).length === 2 && isCjkBigramToken(token),
-  );
-  // Every long token must be indexed before applying the 10k candidate cap, or newer hits on the
-  // indexed token alone could crowd out older matches that also contain an unindexed 2-char token.
-  const canUseTrigram = trigramTokens.length === 0 || hasIndex;
-  const canUseCjk = cjkBigramTokens.length === 0 || hasCjkIndex;
-  const allLongIndexed =
-    canUseTrigram && canUseCjk && trigramTokens.length + cjkBigramTokens.length === long.length;
-  const useTrigramIndex = allLongIndexed && trigramTokens.length > 0;
-  const useCjkIndex = allLongIndexed && cjkBigramTokens.length > 0;
-  const indexed = useTrigramIndex || useCjkIndex;
+  // A CJK pair reads its own index, and every other word is checked as the scan checks it:
+  // trigrams fold fewer Latin letters (ł, đ) than the matcher, so they cannot narrow it.
+  const cjkPairs = hasCjkIndex ? long.filter(isCjkBigramToken) : [];
+  const useCjkIndex = cjkPairs.length > 0;
+  const useTrigramIndex =
+    !useCjkIndex && hasIndex && long.every((token) => Array.from(token).length >= 3);
   const narrowing = short.filter(isLatinSubstringToken);
-  const trigramPhrases = trigramTokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
-  const cjkPhrases = cjkBigramTokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
-  // An exact query's words sit together, so the trigram index reads only hits that hold them that
+  const phrases = (tokens: ReadonlyArray<string>) =>
+    tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
+  // An exact query's words sit together, so the index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
-    useTrigramIndex && exact && trigramTokens.length > 1
+    exact && long.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
   return {
     match: !useTrigramIndex
       ? null
       : near === null
-        ? trigramPhrases
-        : `NEAR(${trigramPhrases}, ${near})`,
-    cjkMatch: !useCjkIndex ? null : cjkPhrases,
+        ? phrases(long)
+        : `NEAR(${phrases(long)}, ${near})`,
+    cjkMatch: useCjkIndex ? phrases(cjkPairs) : null,
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
     hitLimit: exact && words.length > 1 ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_HIT_LIMIT,
-    substrings: (indexed ? narrowing : [...long, ...narrowing]).map((token) => ({
+    substrings: [
+      ...(useTrigramIndex ? [] : long.filter((token) => !cjkPairs.includes(token))),
+      ...narrowing,
+    ].map((token) => ({
       token,
       accentInsensitive: accentInsensitiveGlob(token),
       needsGlob: Array.from(token).some(
@@ -448,15 +444,12 @@ export const messageHitsQuery = (
     excludedThreadIds,
   }: typeof SearchRequest.Encoded,
 ) => {
-  const trigramHits =
-    match === null ? null : ftsRowids(sql, "orchestration_v2_message_search", match);
-  const cjkHits =
-    cjkMatch === null ? null : ftsRowids(sql, "orchestration_v2_message_cjk_search", cjkMatch);
-  // Intersect before the candidate cap, or newer hits on one token could hide older full matches.
   const ftsHits =
-    trigramHits !== null && cjkHits !== null
-      ? sql`SELECT rowid FROM (${cjkHits} INTERSECT ${trigramHits})`
-      : (trigramHits ?? cjkHits);
+    cjkMatch !== null
+      ? ftsRowids(sql, "orchestration_v2_message_cjk_search", cjkMatch)
+      : match !== null
+        ? ftsRowids(sql, "orchestration_v2_message_search", match)
+        : null;
   return sql`
     WITH eligible AS MATERIALIZED (
       SELECT threads.thread_id, threads.project_id
@@ -492,7 +485,7 @@ export const messageHitsQuery = (
             ORDER BY rowid DESC
             -- Two CJK characters hit far more often than a trigram. Reading as many hits as
             -- the scan reads rows keeps every match the scan would have found.
-            LIMIT ${cjkHits === null ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_SCAN_LIMIT}
+            LIMIT ${cjkMatch === null ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_SCAN_LIMIT}
           )
           SELECT
             messages.message_id AS "messageId",

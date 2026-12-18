@@ -716,6 +716,16 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         }
         // The scan strips separate accents as the index does.
         assert.include(yield* threadIds("resume 部署"), decomposed);
+        // Beside a CJK word, other words fold as the scan folds them, strokes included.
+        const strokes = ThreadId.make("thread:strokes");
+        yield* Effect.forEach(
+          [thread(strokes, project), message(strokes, "strokes", "user", "Łódź điện 部署")],
+          projections.apply,
+          { discard: true },
+        );
+        for (const query of ["lodz 部署", "dien 部署"]) {
+          assert.deepEqual(yield* threadIds(query), [strokes], query);
+        }
         // A short word's plain letter still finds that letter written as an accented capital.
         const capitals = ThreadId.make("thread:capitals");
         yield* Effect.forEach(
