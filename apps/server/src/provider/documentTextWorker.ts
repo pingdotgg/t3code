@@ -793,7 +793,7 @@ function mathmlDisplayStyle(ancestors: readonly XmlNode[]) {
       if (parent.name === "math") return parent.attrs.display === "block";
       if (parent.name === "mtable") return false;
     }
-    if (parent.name === "mfrac") return false;
+    if (parent.name === "mfrac" || parent.name === "mscarries") return false;
     if (
       (MATHML_SCRIPTS.has(parent.name) || parent.name === "mroot") &&
       parent.children.find((child) => typeof child !== "string") !== parent.children.at(-1)
