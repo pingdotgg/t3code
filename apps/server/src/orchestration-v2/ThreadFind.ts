@@ -11,6 +11,8 @@ import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
 } from "@t3tools/shared/threadSearch";
+import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
+import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
@@ -45,7 +47,6 @@ interface FindPayload extends FindRow {
   readonly emptyText: boolean;
 }
 interface FindDocument extends FindRow {
-  readonly attachmentId?: string;
   readonly entryId: string;
   readonly runId: OrchestrationV2TurnItem["runId"];
   readonly count: number;
@@ -239,21 +240,14 @@ function resultForSelection(
   selected: ReturnType<typeof selectMatch>,
   documents: readonly FindDocument[],
   snapshotSequence: number,
-  renderCounts: ReadonlyMap<string, number> | undefined,
 ): OrchestrationV2SearchThreadResult {
-  const pending = new Set<string>();
-  if (renderCounts) {
-    for (const { attachmentId } of documents) {
-      if (renderCounts.size + pending.size >= 256) break;
-      if (attachmentId && !renderCounts.has(attachmentId)) pending.add(attachmentId);
-    }
-  }
   let startIndex = 0;
-  const entries = documents.flatMap(({ entryId, runId, count }) => {
-    const entry = { entryId, runId, count, startIndex };
+  const entries: Array<NonNullable<OrchestrationV2SearchThreadResult["navigation"]>[number]> = [];
+  for (const { entryId, runId, count } of documents) {
+    if (count === 0) continue;
+    entries.push({ entryId, runId, count, startIndex });
     startIndex += count;
-    return count > 0 ? [entry] : [];
-  });
+  }
   const selectedEntry = entries.findIndex((entry) => entry.entryId === selected.document?.entryId);
   const navigation =
     entries.length <= 17
@@ -263,7 +257,6 @@ function resultForSelection(
           (_, i) => entries[(selectedEntry + i - 8 + entries.length) % entries.length]!,
         );
   return {
-    ...(pending.size ? { pendingRenders: [...pending] } : {}),
     snapshotSequence,
     totalMatches: selected.totalMatches,
     activeIndex: selected.activeIndex,
@@ -282,9 +275,7 @@ function resultForSelection(
 export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   readIndex: (threadId: ThreadId) => Effect.Effect<
     readonly (Omit<FindRow, "position"> & {
-      readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId"> & {
-        readonly persistentOutput?: boolean;
-      };
+      readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId">;
     })[],
     ProjectionStoreV2Error
   >,
@@ -419,7 +410,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       input: OrchestrationV2SearchThreadInput,
       scans: CompletedScans,
       renderedSnapshot: RenderedSnapshot,
-      renderCounts: ReadonlyMap<string, number> | undefined,
     ) {
       const { threadId, theme } = input;
       const active = yield* sql<{ cwd: string | null }>`
@@ -439,21 +429,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
       if (cached && cached.sequence === (yield* readRevision(cached.sourceThreadIds))) {
-        // Message counts are shared. Render counts can differ across devices and change
-        // without a new thread event.
-        const documents = cached.documents.map((doc) =>
-          doc.attachmentId ? { ...doc, count: renderCounts?.get(doc.attachmentId) ?? 0 } : doc,
-        );
+        const selected = selectMatch(cached.documents, input);
         scans.delete(cacheKey);
         scans.set(cacheKey, cached);
-        return {
-          result: resultForSelection(
-            selectMatch(documents, input),
-            documents,
-            cached.sequence,
-            renderCounts,
-          ),
-        };
+        return { result: resultForSelection(selected, cached.documents, cached.sequence) };
       }
       const documentKey = yield* encodeCacheKey({
         threadId,
@@ -493,7 +472,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         return loaded;
       });
       const payloads = yield* loadAll(candidates);
-      // Inline output and empty reply suppression need tool references. Skip ordinary tool bodies.
+      // Only runs with an empty reply can hide its fallback, so other tool payloads stay unread.
       const emptyReplyRunIds = new Set(
         payloads.flatMap((row) =>
           row.type === "assistant_message" && row.emptyText && row.runId !== null
@@ -507,11 +486,25 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           .filter(
             (row) =>
               row.item.type === "dynamic_tool" &&
-              (row.item.persistentOutput ||
-                (row.item.runId !== null && emptyReplyRunIds.has(row.item.runId))),
+              row.item.runId !== null &&
+              emptyReplyRunIds.has(row.item.runId),
           ),
       );
-      return { payloads, toolPayloads, cwd, sequence, cacheKey, documentKey, sourceThreadIds };
+      const compactedRunIds = new Set(
+        index.flatMap((row) =>
+          row.item.type === "compaction" && row.item.runId !== null ? [row.item.runId] : [],
+        ),
+      );
+      return {
+        payloads,
+        toolPayloads,
+        compactedRunIds,
+        cwd,
+        sequence,
+        cacheKey,
+        documentKey,
+        sourceThreadIds,
+      };
     },
     (effect) => sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
     (effect, input) =>
@@ -528,10 +521,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       Effect.gen(function* () {
         const { scans, rendered: renderedSnapshot, ...textCache } = yield* RcRef.get(findCaches);
         // Release SQLite before decoding and parsing. Both frames describe one snapshot.
-        const renderCounts =
-          input.renderCounts &&
-          new Map(input.renderCounts.map(({ attachmentId, count }) => [attachmentId, count]));
-        const data = yield* snapshot(input, scans, renderedSnapshot, renderCounts);
+        const data = yield* snapshot(input, scans, renderedSnapshot);
         if (data.result) return Stream.succeed(data.result);
         const { cwd, sequence, cacheKey, documentKey, sourceThreadIds } = data;
         const payloads = data.payloads ?? [];
@@ -543,47 +533,60 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               (cause) => new ProjectionStoreReadError({ threadId: input.threadId, cause }),
             ),
           );
-        // Answers rendered inside question cards must not appear as separate matches.
+        // An answered question card shows its questions and answers, including an answer sent
+        // during the same run, which must not match again as its own message.
         const foldedAnswerRunIds = new Map<string, OrchestrationV2TurnItem["runId"]>();
+        const answeredCards = new Map<number, RenderedDocument>();
         for (const payload of payloads) {
           if (payload.type !== "user_input_request") continue;
-          const { item } = yield* decode(payload);
-          if (item.type === "user_input_request" && item.questionAnswer)
-            foldedAnswerRunIds.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
+          const decoded = yield* decode(payload);
+          const { item } = decoded;
+          if (item.type !== "user_input_request" || !item.questionAnswer) continue;
+          foldedAnswerRunIds.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
+          // The timeline replaces an answered Claude resume prompt with its run's compaction.
+          if (
+            item.runId !== null &&
+            data.compactedRunIds?.has(item.runId) &&
+            claudeResumeCompactionAge(item.questionAnswer) !== null
+          )
+            continue;
+          const segments = questionAnswerEntries(item.questionAnswer, item.questions).flatMap(
+            (entry) => [entry.question, entry.text].filter((text): text is string => Boolean(text)),
+          );
+          answeredCards.set(payload.position, {
+            ...documentFor(decoded, 0),
+            segments,
+            sourceLength: segments.reduce((sum, text) => sum + text.length, 0),
+          });
         }
         // The timeline hides an empty reply's fallback when its run shows an HTML render or MCP app.
         const embeddedResultRunIds = new Set<OrchestrationV2TurnItem["runId"]>();
-        const renders: RenderedDocument[] = [];
         for (const payload of toolPayloads) {
           const { item } = yield* decode(payload);
-          if (item.type !== "dynamic_tool") continue;
-          const render = item.status === "completed" && htmlRenderFromToolItem(item);
-          if (render || mcpAppFromToolItem(item)) embeddedResultRunIds.add(item.runId);
-          if (render)
-            renders.push({
-              ...documentFor({ ...payload, item }, 0),
-              attachmentId: render.attachmentId,
-              segments: [],
-              sourceLength: 0,
-            });
+          if (
+            item.type === "dynamic_tool" &&
+            ((item.status === "completed" && htmlRenderFromToolItem(item)) ||
+              mcpAppFromToolItem(item))
+          )
+            embeddedResultRunIds.add(item.runId);
         }
-        const uncachedRows: (FindPayload | RenderedDocument)[] = payloads.filter(
-          (row) =>
-            row.type !== "user_input_request" &&
-            !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
-        );
-        if (renders.length) {
-          uncachedRows.push(...renders);
-          uncachedRows.sort((a, b) => a.position - b.position);
-        }
-        const rows = data.rendered ?? uncachedRows;
+        const rows =
+          data.rendered ??
+          payloads.filter(
+            (row) =>
+              (row.type !== "user_input_request" || answeredCards.has(row.position)) &&
+              !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
+          );
         const documents = new Map<number, FindDocument & RenderedDocument>();
         const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
           const cached = documents.get(row.position);
           if (cached) return cached;
           let rendered: RenderedDocument;
+          const card = "segments" in row ? undefined : answeredCards.get(row.position);
           if ("segments" in row) {
             rendered = row;
+          } else if (card) {
+            rendered = card;
           } else {
             const decoded = yield* decode(row);
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
@@ -600,9 +603,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           }
           const document = {
             ...rendered,
-            count: rendered.attachmentId
-              ? (renderCounts?.get(rendered.attachmentId) ?? 0)
-              : countSegments(rendered.segments, input.query),
+            count: countSegments(rendered.segments, input.query),
           };
           documents.set(row.position, document);
           yield* Effect.yieldNow;
@@ -643,7 +644,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
                 },
               }
             : input;
-          return resultForSelection(selectMatch(ordered, from), ordered, sequence, renderCounts);
+          return resultForSelection(selectMatch(ordered, from), ordered, sequence);
         });
         if (input.index !== undefined || (input.offset ?? 0) !== 0)
           return Stream.fromEffect(finish);

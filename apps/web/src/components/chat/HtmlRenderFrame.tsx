@@ -8,8 +8,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
-import { HtmlRenderFind, renderFindUrl } from "./HtmlRenderFind";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
@@ -37,14 +36,12 @@ function rememberContentHeight(attachmentId: string, height: number) {
 }
 
 export function HtmlRenderFrame(props: {
-  readonly rowId: string;
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
   const gt = useGT();
-  const frameRef = useRef<HTMLIFrameElement>(null);
   const { attachmentId, title } = props.htmlRender;
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   const observeBox = (box: HTMLDivElement) => {
@@ -92,8 +89,7 @@ export function HtmlRenderFrame(props: {
       {src !== null ? (
         <>
           <HtmlRenderDocument
-            src={renderFindUrl(src)}
-            frameRef={frameRef}
+            src={src}
             title={title}
             threadRef={props.threadRef}
             className="block size-full"
@@ -104,7 +100,6 @@ export function HtmlRenderFrame(props: {
             }}
             onFullscreenChange={onFullscreenChange}
           />
-          <HtmlRenderFind frameRef={frameRef} attachmentId={attachmentId} rowId={props.rowId} />
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
             <SharedTooltipTrigger
               render={

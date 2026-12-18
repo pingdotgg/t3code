@@ -23,7 +23,6 @@ import {
   bootstrap,
   escape,
   nativeOpenImage,
-  threadFind,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
 import { graphemeCutIndex } from "./String.ts";
@@ -295,12 +294,6 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
 ].join(" ");
 
 export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
-
-export { HTML_RENDER_FIND_PARAM } from "./htmlRender/protocol.ts";
-
-// Append at serve time so already published renders get the bridge too. The host matches the
-// text and returns offsets into this page only. A page script can observe every message.
-export const HTML_RENDER_FIND_SCRIPT = `<script>${threadFind}</script>`;
 
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;

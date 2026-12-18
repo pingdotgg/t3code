@@ -8,13 +8,17 @@ import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-vi.mock("../platform/native.ts", () => ({
-  randomUUID: () => "00000000-0000-4000-8000-000000000000",
-}));
+vi.mock("../platform/native.ts", () => {
+  let nextUuid = 0;
+  return {
+    randomUUID: () => `00000000-0000-4000-8000-${String(++nextUuid).padStart(12, "0")}`,
+  };
+});
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const { appAtomRegistry } = await import("./registry.ts");
-const { addReviewComment, pendingReviewCommentsAtom } = await import("./reviewComments.ts");
+const { addReviewComment, pendingReviewCommentsAtom, takeReviewComments } =
+  await import("./reviewComments.ts");
 
 const target: ReviewCommentTarget = {
   sectionId: "git:working-tree",
@@ -81,4 +85,33 @@ it("stores oversized file quotes and notes within the draft limits", () => {
   expect(records[0]!.diff).toMatch(/^const first = 1;\nx+\n… truncated …$/);
   expect(records[1]!.diff).toBe(records[0]!.diff);
   expect(records[1]!.text).toHaveLength(COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS);
+});
+
+it("takes only captured review comments and restores them ahead of newer ones", () => {
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("snapshot") };
+
+  const emptySnapshot = new Set(
+    appAtomRegistry.get(pendingReviewCommentsAtom(ref)).map((item) => item.record.contextId),
+  );
+  expect(addReviewComment(ref, target, "before send")).toBe(true);
+  expect(takeReviewComments(ref, "hello", emptySnapshot)).toMatchObject({
+    text: "hello",
+    context: undefined,
+  });
+
+  const capturedIds = new Set(
+    appAtomRegistry.get(pendingReviewCommentsAtom(ref)).map((item) => item.record.contextId),
+  );
+  expect(addReviewComment(ref, target, "added during upload")).toBe(true);
+
+  const taken = takeReviewComments(ref, "hello", capturedIds);
+  expect(taken.context?.records).toMatchObject([{ text: "before send" }]);
+  expect(
+    appAtomRegistry.get(pendingReviewCommentsAtom(ref)).map((item) => item.record.text),
+  ).toEqual(["added during upload"]);
+
+  taken.restore();
+  expect(
+    appAtomRegistry.get(pendingReviewCommentsAtom(ref)).map((item) => item.record.text),
+  ).toEqual(["before send", "added during upload"]);
 });

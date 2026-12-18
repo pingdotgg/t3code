@@ -4,11 +4,13 @@ import {
   MessageId,
   PlanId,
   RunId,
+  RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadHistoryPage,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2DomainEvent,
@@ -312,49 +314,22 @@ describe("V2 thread find", () => {
       const projection = yield* setup;
       yield* putItems([
         item("user", 1, "Check **the build**", "user_message"),
-        {
-          ...item("chart", 2, ""),
-          type: "dynamic_tool",
-          toolName: "mcp__t3-code__html_render",
-          input: { html: "hidden.example" },
-          output: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                htmlRender: { attachmentId: "chart-html", title: "Report", height: 140 },
-              }),
-            },
-          ],
-        },
-        item("assistant", 3, "check the build twice: check the build"),
-        item("plan-item", 4, "# Check the build\nShip it", "proposed_plan"),
-        item("url", 5, "[documentation](https://hidden.example/needle)"),
+        item("assistant", 2, "check the build twice: check the build"),
+        item("plan-item", 3, "# Check the build\nShip it", "proposed_plan"),
+        item("url", 4, "[documentation](https://hidden.example/needle)"),
       ]);
-      const initial = yield* projection.searchThread({
-        threadId,
-        query: "CHECK THE BUILD",
-        renderCounts: [],
-      });
-      assert.deepEqual(initial.pendingRenders, ["chart-html"]);
-      assert.equal(initial.totalMatches, 4);
       const matches = [];
-      for (let index = 0; index < 6; index++) {
+      for (let index = 0; index < 4; index++) {
         const result = yield* projection.searchThread({
           threadId,
           query: "CHECK THE BUILD",
-          renderCounts: [
-            { attachmentId: "chart-html", count: 2 },
-            { attachmentId: "unknown", count: 1 },
-          ],
           index,
         });
-        assert.equal(result.totalMatches, 6);
+        assert.equal(result.totalMatches, 4);
         matches.push(result.match);
       }
       assert.deepEqual(matches, [
         { entryId: "user", runId, occurrence: 0 },
-        { entryId: "chart", runId, occurrence: 0 },
-        { entryId: "chart", runId, occurrence: 1 },
         { entryId: "assistant", runId, occurrence: 0 },
         { entryId: "assistant", runId, occurrence: 1 },
         { entryId: "plan-item", runId, occurrence: 0 },
@@ -366,6 +341,68 @@ describe("V2 thread find", () => {
       assert.equal(
         (yield* projection.searchThread({ threadId, query: "check", index: 99 })).activeIndex,
         3,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("finds the question and same-run answer shown in an answered question card", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const card: OrchestrationV2TurnItem = {
+        ...item("question", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("question"),
+        questions: [
+          {
+            id: "q",
+            header: "Pick",
+            question: "Which zorblatt should I use?",
+            options: [{ label: "Alpha", description: "Use alpha." }],
+          },
+        ],
+        questionAnswer: {
+          requestId: "question",
+          answers: { q: "quixmorn please" },
+          attachmentsByQuestionId: {},
+        },
+      };
+      yield* putItems([
+        card,
+        item("async-answer:question", 2, "quixmorn please", "user_message"),
+        item("reply", 3, "Done."),
+      ]);
+      for (const query of ["zorblatt", "quixmorn"])
+        assert.equal((yield* projection.searchThread({ threadId, query })).totalMatches, 1, query);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("skips an answered Claude resume prompt its run's compaction replaced", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const question =
+        "This session is 2h 5m old and uses 250,000 tokens. Compact it before continuing?";
+      const prompt: OrchestrationV2TurnItem = {
+        ...item("resume", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("resume"),
+        questions: [{ id: "q", header: "Compact", question, options: [] }],
+        questionAnswer: {
+          requestId: "resume",
+          answers: { q: "Compact and continue" },
+          attachmentsByQuestionId: {},
+          questionTextById: { q: question },
+        },
+      };
+      const compaction: OrchestrationV2TurnItem = {
+        ...item("compaction", 2, ""),
+        type: "compaction",
+        driver: ProviderDriverKind.make("claudeAgent"),
+      };
+      yield* putItems([prompt, compaction, item("reply", 3, "Done.")]);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "Compact it before continuing" }))
+          .totalMatches,
+        0,
       );
     }).pipe(Effect.provide(layerTest)),
   );
