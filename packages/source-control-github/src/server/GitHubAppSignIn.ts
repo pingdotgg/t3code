@@ -91,7 +91,8 @@ export class GitHubAppSignIn extends Context.Service<
 
 interface PendingSignIn {
   readonly deferred: Deferred.Deferred<void, SourceControlSignInError>;
-  readonly fiber: Fiber.Fiber<boolean>;
+  readonly fiber: Fiber.Fiber<void>;
+  readonly cancelled: Ref.Ref<boolean>;
 }
 
 const signInError = (host: string, reason: SourceControlSignInFailure, detail: string) =>
@@ -106,6 +107,8 @@ export const make = Effect.gen(function* () {
   const enabled = clientId !== "";
   const scope = yield* Effect.scope;
   const refreshLock = yield* Semaphore.make(1);
+  // Serializes session read-compare-write without holding refreshLock across HTTP I/O.
+  const sessionLock = yield* Semaphore.make(1);
   const refused = yield* Ref.make<ReadonlySet<string>>(new Set());
   const pending = yield* Ref.make<ReadonlyMap<string, PendingSignIn>>(new Map());
 
@@ -126,7 +129,8 @@ export const make = Effect.gen(function* () {
   const readSession = (host: string) =>
     readSignIns.pipe(Effect.map((signIns) => decodeSession(signIns[host] ?? "")));
 
-  const writeSession = Effect.fn("GitHubAppSignIn.writeSession")(function* (
+  // Caller must hold sessionLock.
+  const writeSessionUnlocked = Effect.fn("GitHubAppSignIn.writeSessionUnlocked")(function* (
     host: string,
     session: GitHubAppSession | null,
   ) {
@@ -147,10 +151,14 @@ export const make = Effect.gen(function* () {
     from: GitHubAppSession,
     next: GitHubAppSession | null,
   ) {
-    const current = yield* readSession(host);
-    if (Option.isNone(current) || current.value.accessToken !== from.accessToken) return false;
-    yield* writeSession(host, next);
-    return true;
+    return yield* sessionLock.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* readSession(host);
+        if (Option.isNone(current) || current.value.accessToken !== from.accessToken) return false;
+        yield* writeSessionUnlocked(host, next);
+        return true;
+      }),
+    );
   });
 
   const postForm = <S extends Schema.Top>(
@@ -305,6 +313,8 @@ export const make = Effect.gen(function* () {
     deviceCode: string,
     expiresAt: number,
     initialInterval: number,
+    deferred: Deferred.Deferred<void, SourceControlSignInError>,
+    cancelled: Ref.Ref<boolean>,
   ) {
     let interval = initialInterval;
     while (true) {
@@ -328,21 +338,36 @@ export const make = Effect.gen(function* () {
       const response = answer.value;
       if (response.access_token !== undefined) {
         const accessToken = response.access_token;
-        return yield* writeSession(
-          host,
-          sessionFrom(yield* Clock.currentTimeMillis, { ...response, access_token: accessToken }),
-        ).pipe(
-          Effect.mapError(
-            (cause) =>
-              new SourceControlSignInError({
-                provider: KIND,
-                host,
-                reason: "failed",
-                detail: "The server could not save the sign-in.",
-                cause,
+        // Commit session write, refused reset, and deferred success together so cancel cannot report failure after saving.
+        return yield* sessionLock
+          .withPermits(1)(
+            Effect.uninterruptible(
+              Effect.gen(function* () {
+                if (yield* Ref.get(cancelled)) return;
+                yield* writeSessionUnlocked(
+                  host,
+                  sessionFrom(yield* Clock.currentTimeMillis, {
+                    ...response,
+                    access_token: accessToken,
+                  }),
+                );
+                yield* Ref.set(refused, new Set());
+                yield* Deferred.succeed(deferred, undefined);
               }),
-          ),
-        );
+            ),
+          )
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new SourceControlSignInError({
+                  provider: KIND,
+                  host,
+                  reason: "failed",
+                  detail: "The server could not save the sign-in.",
+                  cause,
+                }),
+            ),
+          );
       }
       switch (response.error) {
         case "authorization_pending":
@@ -414,21 +439,30 @@ export const make = Effect.gen(function* () {
       }
       const expiresAt = (yield* Clock.currentTimeMillis) + code.expires_in * 1_000;
       const deferred = yield* Deferred.make<void, SourceControlSignInError>();
-      const fiber = yield* poll(host, code.device_code, expiresAt, code.interval ?? 5).pipe(
-        Effect.tap(() => Ref.set(refused, new Set())),
-        Deferred.into(deferred),
+      const cancelled = yield* Ref.make(false);
+      const fiber = yield* poll(
+        host,
+        code.device_code,
+        expiresAt,
+        code.interval ?? 5,
+        deferred,
+        cancelled,
+      ).pipe(
+        Effect.tapError((error) => Deferred.fail(deferred, error)),
+        Effect.ignore,
         Effect.forkIn(scope),
       );
       const previous = yield* Ref.modify(pending, (current) => [
         current.get(host),
-        new Map(current).set(host, { deferred, fiber }),
+        new Map(current).set(host, { deferred, fiber, cancelled }),
       ]);
       if (previous !== undefined) {
+        yield* Ref.set(previous.cancelled, true);
+        yield* Fiber.interrupt(previous.fiber);
         yield* Deferred.fail(
           previous.deferred,
           signInError(host, "failed", "A newer sign-in replaced this one."),
         );
-        yield* Fiber.interrupt(previous.fiber);
       }
       return {
         userCode: code.user_code,
@@ -454,11 +488,12 @@ export const make = Effect.gen(function* () {
       const host = rawHost.trim().toLowerCase();
       const current = (yield* Ref.get(pending)).get(host);
       if (current === undefined) return;
+      yield* Ref.set(current.cancelled, true);
+      yield* Fiber.interrupt(current.fiber);
       yield* Deferred.fail(
         current.deferred,
         signInError(host, "cancelled", "The sign-in was cancelled."),
       );
-      yield* Fiber.interrupt(current.fiber);
     },
   );
 
