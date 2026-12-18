@@ -1,9 +1,10 @@
-export const LOADING_DELAY_MS = 150;
-export const MIN_LOADING_VISIBLE_MS = 300;
+const LOADING_DELAY_MS = 150;
+const MIN_LOADING_VISIBLE_MS = 300;
 export const SUCCESS_TIMEOUT_MS = 3000;
 export const COPY_IMAGE_TOAST_ID = "copy-image-feedback";
 
 let latestCopyImageRun = 0;
+let loadingVisibleUntil = 0;
 
 /** The newest copy-image attempt owns the shared toast; older runs must not overwrite it. */
 export function beginCopyImageToastRun(): { readonly isCurrent: () => boolean } {
@@ -11,75 +12,51 @@ export function beginCopyImageToastRun(): { readonly isCurrent: () => boolean } 
   return { isCurrent: () => run === latestCopyImageRun };
 }
 
-export interface DelayedToastTimers {
-  readonly now: () => number;
-  readonly setTimeout: (callback: () => void, delayMs: number) => unknown;
-  readonly clearTimeout: (handle: unknown) => void;
-}
-
-export interface DelayedProgressToastOptions {
-  readonly loadingDelayMs?: number;
-  readonly minLoadingVisibleMs?: number;
+interface DelayedProgressToastOptions {
+  readonly isCurrent: () => boolean;
   readonly onLoading: () => void;
   readonly onSuccess: () => void;
-  readonly isCurrent?: () => boolean;
-  readonly timers?: DelayedToastTimers;
 }
-
-const defaultTimers: DelayedToastTimers = {
-  now: () => Date.now(),
-  setTimeout: (callback, delayMs) => globalThis.setTimeout(callback, delayMs),
-  clearTimeout: (handle) =>
-    globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>),
-};
 
 export async function runDelayedProgressToast<T>(
   task: () => Promise<T>,
   options: DelayedProgressToastOptions,
 ): Promise<T> {
-  const timers = options.timers ?? defaultTimers;
-  const loadingDelayMs = options.loadingDelayMs ?? LOADING_DELAY_MS;
-  const minLoadingVisibleMs = options.minLoadingVisibleMs ?? MIN_LOADING_VISIBLE_MS;
-  const isCurrent = () => options.isCurrent?.() !== false;
-
-  let settled = false;
-  let loadingShown = false;
-  let loadingShownAt = 0;
-  let loadingTimer: { readonly handle: unknown } | null = null;
+  let loadingTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
 
   const clearLoadingTimer = () => {
     if (loadingTimer === null) return;
-    timers.clearTimeout(loadingTimer.handle);
+    globalThis.clearTimeout(loadingTimer);
     loadingTimer = null;
   };
 
-  const showLoading = () => {
+  loadingTimer = globalThis.setTimeout(() => {
     loadingTimer = null;
-    if (settled || loadingShown || !isCurrent()) return;
-    loadingShown = true;
-    loadingShownAt = timers.now();
+    if (!options.isCurrent()) return;
+    // All copy attempts share one toast, so its minimum visible time is shared too.
+    loadingVisibleUntil = Math.max(loadingVisibleUntil, Date.now() + MIN_LOADING_VISIBLE_MS);
     options.onLoading();
-  };
-
-  loadingTimer = { handle: timers.setTimeout(showLoading, loadingDelayMs) };
+  }, LOADING_DELAY_MS);
 
   try {
     const value = await task();
-    settled = true;
     clearLoadingTimer();
-    if (loadingShown && isCurrent()) {
-      const remainingMs = minLoadingVisibleMs - (timers.now() - loadingShownAt);
+    if (options.isCurrent()) {
+      const remainingMs = loadingVisibleUntil - Date.now();
       if (remainingMs > 0) {
         await new Promise<void>((resolve) => {
-          timers.setTimeout(resolve, remainingMs);
+          globalThis.setTimeout(resolve, remainingMs);
         });
       }
+      if (options.isCurrent()) {
+        loadingVisibleUntil = 0;
+        options.onSuccess();
+      }
     }
-    if (isCurrent()) options.onSuccess();
     return value;
   } catch (error) {
-    settled = true;
     clearLoadingTimer();
+    if (options.isCurrent()) loadingVisibleUntil = 0;
     throw error;
   }
 }
