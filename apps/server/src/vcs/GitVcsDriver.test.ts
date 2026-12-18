@@ -1722,7 +1722,7 @@ it.effect.each(
 const captureRecordingGitCommands = Effect.fn("test.captureRecordingGitCommands")(function* (
   cwd: string,
   checkpointRef: CheckpointRef,
-  preparation: "prepared" | "configured hook" | "committed" | "unborn",
+  preparation: "prepared" | "configured hook" | "committed" | "clean" | "unborn",
 ) {
   const liveProcess = yield* VcsProcess.VcsProcess;
   const commands: Array<string | undefined> = [];
@@ -1738,17 +1738,17 @@ const captureRecordingGitCommands = Effect.fn("test.captureRecordingGitCommands"
       },
     }),
   );
-  if (preparation === "prepared" || preparation === "configured hook") {
+  if (preparation !== "committed" && preparation !== "unborn") {
     yield* driver.checkpoints.prepareCheckpoint!(cwd);
     assert.deepStrictEqual([...operations], ["GitVcsDriver.checkpoints.prepareCheckpoint"]);
-    assert.strictEqual(commands.includes("read-tree"), preparation === "prepared");
+    assert.strictEqual(commands.includes("read-tree"), preparation !== "configured hook");
     commands.length = 0;
   }
   yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
   return commands;
 });
 
-it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
+it.effect.each(["committed", "clean", "prepared", "configured hook", "unborn"] as const)(
   "checkpoint capture reads the repository with one rev-parse (HEAD=%s)",
   (head) =>
     Effect.gen(function* () {
@@ -1761,13 +1761,24 @@ it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
       const git = (args: ReadonlyArray<string>) =>
         driver.execute({ operation: "checkpoint-test", cwd, args });
       const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/test");
-      if (head !== "unborn") {
+      if (head === "clean") {
+        yield* git(["init"]);
+        yield* git(["config", "user.name", "Test"]);
+        yield* git(["config", "user.email", "test@test.com"]);
+        yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "initial\n");
+        yield* git(["add", "."]);
+        yield* git(["commit", "-m", "initial"]);
+      } else if (head !== "unborn") {
         yield* makeCheckpointFixture(driver, cwd);
       } else {
         yield* git(["init"]);
         yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "unstaged\n");
       }
 
+      if (head === "clean") {
+        // An installed filter no file uses must not cost the clean fast path.
+        yield* git(["config", "filter.lfs.process", "git-lfs filter-process"]);
+      }
       if (head === "configured hook") {
         yield* git(["config", "hook.example.event", "post-index-change"]);
         yield* git(["config", "hook.example.command", "true"]);
@@ -1778,13 +1789,20 @@ it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
         "rev-parse",
         ...(head !== "unborn" ? ["log"] : []),
         "config",
-        ...(head === "committed" || head === "configured hook" ? ["read-tree", "ls-files"] : []),
-        "add",
-        "write-tree",
+        ...(head === "clean"
+          ? ["status"]
+          : head === "prepared"
+            ? ["status", "add", "write-tree"]
+            : head === "committed" || head === "configured hook"
+              ? ["diff-index", "read-tree", "ls-files", "add", "write-tree"]
+              : ["add", "write-tree"]),
         "commit-tree",
         "update-ref",
       ]);
-      assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "unstaged\n");
+      assert.strictEqual(
+        (yield* git(["show", `${checkpointRef}:file.txt`])).stdout,
+        head === "clean" ? "initial\n" : "unstaged\n",
+      );
       const [, ...parents] = (yield* git([
         "rev-list",
         "--parents",
@@ -1798,6 +1816,151 @@ it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
         parents,
         head !== "unborn" ? [(yield* git(["rev-parse", "HEAD"])).stdout.trim()] : [],
       );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+interface WorktreeBaselineContext {
+  readonly fs: FileSystem.FileSystem;
+  readonly path: Path.Path;
+  readonly cwd: string;
+  readonly repo: string;
+  readonly timestamp: number;
+  readonly git: (
+    args: ReadonlyArray<string>,
+  ) => Effect.Effect<GitVcsDriver.ExecuteGitResult, VcsError>;
+}
+
+const capturedFile = (ctx: WorktreeBaselineContext, file: string) =>
+  ctx
+    .git(["show", `refs/t3/checkpoints/worktree-baseline/0:${file}`])
+    .pipe(Effect.map((result) => result.stdout));
+
+it.effect.each([
+  {
+    name: "clean fresh worktree skips read-tree, add, write-tree and kept index",
+    fastPath: true,
+    mutate: (_: WorktreeBaselineContext) => Effect.void,
+    verify: (ctx: WorktreeBaselineContext) =>
+      Effect.gen(function* () {
+        assert.strictEqual(yield* capturedFile(ctx, "file.txt"), "before\n");
+        assert.isFalse(
+          yield* ctx.fs.exists(ctx.path.join(ctx.repo, ".git", "t3-checkpoint-indexes")),
+        );
+      }),
+  },
+  {
+    name: "same-second same-size racy edit falls back and captures the edit",
+    fastPath: false,
+    mutate: ({ fs, path, cwd, timestamp }: WorktreeBaselineContext) =>
+      fs
+        .writeFileString(path.join(cwd, "file.txt"), "after!\n")
+        .pipe(Effect.andThen(fs.utimes(path.join(cwd, "file.txt"), timestamp, timestamp))),
+    verify: (ctx: WorktreeBaselineContext) =>
+      Effect.map(capturedFile(ctx, "file.txt"), (text) => assert.strictEqual(text, "after!\n")),
+  },
+  {
+    name: "assume-unchanged edit falls back and captures the edit",
+    fastPath: false,
+    mutate: ({ fs, path, cwd, git }: WorktreeBaselineContext) =>
+      git(["update-index", "--assume-unchanged", "file.txt"]).pipe(
+        Effect.andThen(fs.writeFileString(path.join(cwd, "file.txt"), "flagged\n")),
+      ),
+    verify: (ctx: WorktreeBaselineContext) =>
+      Effect.map(capturedFile(ctx, "file.txt"), (text) => assert.strictEqual(text, "flagged\n")),
+  },
+  {
+    name: "untracked file falls back without read-tree and captures the file",
+    fastPath: false,
+    skipsReadTree: true,
+    mutate: ({ fs, path, cwd }: WorktreeBaselineContext) =>
+      fs.writeFileString(path.join(cwd, "added.txt"), "untracked\n"),
+    verify: (ctx: WorktreeBaselineContext) =>
+      Effect.map(capturedFile(ctx, "added.txt"), (text) => assert.strictEqual(text, "untracked\n")),
+  },
+  {
+    name: "staged change reverted on disk falls back and preserves the working tree",
+    fastPath: false,
+    mutate: ({ fs, path, cwd, git }: WorktreeBaselineContext) =>
+      fs
+        .writeFileString(path.join(cwd, "file.txt"), "staged\n")
+        .pipe(
+          Effect.andThen(git(["add", "file.txt"])),
+          Effect.andThen(fs.writeFileString(path.join(cwd, "file.txt"), "before\n")),
+        ),
+    verify: (ctx: WorktreeBaselineContext) =>
+      Effect.map(capturedFile(ctx, "file.txt"), (text) => assert.strictEqual(text, "before\n")),
+  },
+])(
+  "first worktree checkpoint baseline: $name",
+  ({ fastPath, skipsReadTree = false, mutate, verify }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      const commands: Array<string | undefined> = [];
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) => {
+            if (input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION) {
+              let index = 0;
+              while (input.args[index] === "-C" || input.args[index] === "-c") index += 2;
+              commands.push(input.args[index]);
+            }
+            return liveProcess.run(input);
+          },
+        }),
+      );
+      const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-worktree-baseline-" });
+      const repo = path.join(sandbox, "repo");
+      yield* fs.makeDirectory(repo);
+      const gitRepo = (args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "test", cwd: repo, args });
+      yield* gitRepo(["init", "-b", "main"]);
+      yield* gitRepo(["config", "user.name", "Test"]);
+      yield* gitRepo(["config", "user.email", "test@test.com"]);
+      yield* gitRepo(["config", "core.trustctime", "false"]);
+      yield* gitRepo(["config", "core.checkStat", "minimal"]);
+      yield* fs.writeFileString(path.join(repo, ".gitignore"), "*.log\n");
+      yield* fs.writeFileString(path.join(repo, "file.txt"), "before\n");
+      yield* gitRepo(["add", "."]);
+      yield* gitRepo(["commit", "-m", "initial"]);
+
+      const cwd = path.join(sandbox, "linked");
+      yield* gitRepo(["worktree", "add", "-b", "topic", cwd, "main"]);
+      const git = (args: ReadonlyArray<string>) => driver.execute({ operation: "test", cwd, args });
+      const indexPath = (yield* git([
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "index",
+      ])).stdout.trim();
+      const timestamp = 1_700_000_000;
+      yield* fs.utimes(path.join(cwd, "file.txt"), timestamp, timestamp);
+      // Cache the backdated stat, so only the index's racy timestamp can reveal a same-second edit.
+      yield* git(["update-index", "--refresh"]);
+      yield* fs.utimes(indexPath, timestamp, timestamp);
+      const originalIndex = yield* fs.readFile(indexPath);
+      const originalMtime = (yield* fs.stat(indexPath)).mtime;
+
+      const ctx = { fs, path, cwd, repo, timestamp, git };
+      yield* mutate(ctx);
+      const indexBeforeCapture = yield* fs.readFile(indexPath);
+      const mtimeBeforeCapture = (yield* fs.stat(indexPath)).mtime;
+      commands.length = 0;
+
+      const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/worktree-baseline/0");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+      yield* verify(ctx);
+      assert.strictEqual(commands.includes("add"), !fastPath);
+      assert.strictEqual(commands.includes("write-tree"), !fastPath);
+      if (fastPath || skipsReadTree) assert.isFalse(commands.includes("read-tree"));
+      assert.deepEqual(yield* fs.readFile(indexPath), indexBeforeCapture);
+      assert.deepEqual((yield* fs.stat(indexPath)).mtime, mtimeBeforeCapture);
+      if (fastPath) {
+        assert.deepEqual(yield* fs.readFile(indexPath), originalIndex);
+        assert.deepEqual((yield* fs.stat(indexPath)).mtime, originalMtime);
+      }
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
