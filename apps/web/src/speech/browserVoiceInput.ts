@@ -1,5 +1,5 @@
 import {
-  cloudSpeechLanguages,
+  cloudSpeechLanguagesFor,
   effectiveSpeechLanguage,
   encodeSpeechPcm16,
 } from "@t3tools/shared/speech";
@@ -107,7 +107,10 @@ export function createBrowserVoiceInputPlatform(input: {
       );
       throwIfVoiceTranscriptionAborted(options.signal);
       return {
-        locale: effectiveSpeechLanguage(cloudSpeechLanguages, recordingOptions.speechLanguage),
+        locale: effectiveSpeechLanguage(
+          cloudSpeechLanguagesFor(input.cloudProvider),
+          recordingOptions.speechLanguage,
+        ),
         transcribe: transcribeRecording,
       };
     }

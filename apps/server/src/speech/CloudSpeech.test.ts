@@ -21,7 +21,7 @@ const sentKey = (init: RequestInit | undefined) => {
   return headers.get("xi-api-key") ?? headers.get("authorization")?.replace(/^Bearer /, "");
 };
 
-it.effect.each(["openai", "xai", "elevenlabs"] as const)(
+it.effect.each(["openai", "xai", "elevenlabs", "mistral"] as const)(
   "sends only to %s using its own saved key",
   (provider) =>
     Effect.gen(function* () {
@@ -71,9 +71,10 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       yield* service.setKey(provider, Redacted.make("chosen"));
       expect(yield* service.configured()).toEqual({
         openai: true,
-        xai: provider !== "elevenlabs",
+        xai: provider === "openai" || provider === "xai",
         openrouter: false,
         elevenlabs: provider === "elevenlabs",
+        mistral: provider === "mistral",
       });
       yield* Effect.flip(transcribe(new Uint8Array(3)));
       expect(upstream).not.toHaveBeenCalled();
@@ -84,6 +85,7 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
           openai: "https://api.openai.com/v1/audio/transcriptions",
           xai: "https://api.x.ai/v1/stt",
           elevenlabs: "https://api.elevenlabs.io/v1/speech-to-text",
+          mistral: "https://api.mistral.ai/v1/audio/transcriptions",
         }[provider],
       );
       expect(init?.redirect).toBe("error");
@@ -95,11 +97,15 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
         openai: { model: "model", keyterms: "keywords[]", language: "languages[]" },
         xai: { model: "model", keyterms: "keyterm", language: "language" },
         elevenlabs: { model: "model_id", keyterms: "keyterms", language: "language_code" },
+        mistral: { model: "model", keyterms: "context_bias", language: "language" },
       }[provider];
       expect(form.get(fields.model)).toBe(
-        { openai: "gpt-transcribe", xai: "grok-voice-transcribe-2.0", elevenlabs: "scribe_v3" }[
-          provider
-        ],
+        {
+          openai: "gpt-transcribe",
+          xai: "grok-voice-transcribe-2.0",
+          elevenlabs: "scribe_v3",
+          mistral: "voxtral-small-transcribe-3-0",
+        }[provider],
       );
       expect(form.getAll(fields.keyterms)).toEqual(["Server", "T3 Code", ...words.slice(0, 98)]);
       expect(form.get(fields.language)).toBe("en");

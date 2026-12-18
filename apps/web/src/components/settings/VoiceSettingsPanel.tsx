@@ -36,7 +36,7 @@ import * as Option from "effect/Option";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import {
-  cloudSpeechLanguages,
+  cloudSpeechLanguagesFor,
   chooseSetupSpeechModel,
   recommendSpeechModels,
   speechModelDownloadPercent,
@@ -1784,7 +1784,7 @@ export function VoiceSettingsPanel() {
                   destination.device
                     ? { languages: appleSpeechLanguages, supportsLanguageDetection: true }
                     : destination.cloudProvider
-                      ? cloudSpeechLanguages
+                      ? cloudSpeechLanguagesFor(destination.cloudProvider)
                       : model
                 }
               />

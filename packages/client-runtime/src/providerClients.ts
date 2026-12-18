@@ -33,6 +33,17 @@ export const elevenLabsIcon: ProviderIcon = {
   paths: [{ d: "M7 3h3.5v18H7zM13.5 3H17v18h-3.5z" }],
 };
 
+// Mistral's "M" mark, used by its speech API.
+export const mistralIcon: ProviderIcon = {
+  viewBox: "0 0 24 24",
+  fill: { light: "#FA520F", dark: "#FA520F" },
+  paths: [
+    {
+      d: "M17.143 3.429v3.428h-3.429v3.429h-3.428V6.857H6.857V3.43H3.43v13.714H0v3.428h10.286v-3.428H6.857v-3.429h3.429v3.429h3.429v-3.429h3.428v3.429h-3.428v3.428H24v-3.428h-3.43V3.429z",
+    },
+  ],
+};
+
 // xAI's mark, used by its speech APIs.
 export const xaiIcon: ProviderIcon = {
   viewBox: "0 0 24 24",
