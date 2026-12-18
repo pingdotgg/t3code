@@ -53,7 +53,11 @@ interface SourceFileSurfaceProps {
   readonly initialLine?: number | null;
   readonly headerInsetTop?: number;
   readonly selectable?: boolean;
-  readonly onLongPressLine?: (line: number) => void;
+  readonly selectedRowIds?: ReadonlyArray<string>;
+  readonly onPressLine?: (input: {
+    readonly rowId: string;
+    readonly gesture: "tap" | "longPress";
+  }) => void;
   readonly onRefresh?: () => Promise<void> | void;
 }
 
@@ -66,10 +70,11 @@ const HighlightedSourceLine = function HighlightedSourceLine(props: {
   readonly tokens: ReadonlyArray<HighlightedToken> | null;
   readonly highlighted: boolean;
   readonly wordBreak: boolean;
+  readonly onPress?: () => void;
   readonly onLongPress?: () => void;
 }) {
   const gt = useGT();
-  const selectable = props.onLongPress === undefined;
+  const selectable = props.onPress === undefined && props.onLongPress === undefined;
   const row = (
     <View
       className={cn("flex-row", props.highlighted && "bg-primary/10")}
@@ -134,13 +139,19 @@ const HighlightedSourceLine = function HighlightedSourceLine(props: {
       </NativeText>
     </View>
   );
+  const onPress = props.onPress;
   const onLongPress = props.onLongPress;
-  return onLongPress ? (
+  return onPress || onLongPress ? (
     <Pressable
+      onPress={onPress}
       onLongPress={onLongPress}
-      accessibilityActions={[{ name: "longpress", label: gt`Select text` }]}
+      accessibilityActions={[
+        ...(onPress ? [{ name: "activate", label: gt`Select line` }] : []),
+        ...(onLongPress ? [{ name: "longpress", label: gt`Select line range` }] : []),
+      ]}
       onAccessibilityAction={(event) => {
-        if (event.nativeEvent.actionName === "longpress") onLongPress();
+        if (event.nativeEvent.actionName === "activate") onPress?.();
+        if (event.nativeEvent.actionName === "longpress") onLongPress?.();
       }}
     >
       {row}
@@ -209,7 +220,7 @@ function NativeSourceFileSurface(
     readonly NativeView: ComponentType<NativeReviewDiffViewProps>;
   },
 ) {
-  const { NativeView, onLongPressLine, onRefresh } = props;
+  const { NativeView, onPressLine, onRefresh, selectedRowIds } = props;
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
   const safeArea = columnMetrics?.safeArea ?? insets;
@@ -220,8 +231,9 @@ function NativeSourceFileSurface(
   const { rowsJson, status, targetIndex, tokens } = useSourceFileModel(props);
   const { isPullRefreshing, handlePullToRefresh } = useSourceFileRefresh(onRefresh);
   const tokensJson = JSON.stringify(buildNativeSourceTokens(tokens));
+  const hasSelection = (selectedRowIds?.length ?? 0) > 0;
   const selectedRowIdsJson = JSON.stringify(
-    targetIndex === null ? [] : [nativeSourceRowId(targetIndex)],
+    hasSelection ? selectedRowIds : targetIndex === null ? [] : [nativeSourceRowId(targetIndex)],
   );
   const themeJson = JSON.stringify(createNativeReviewDiffTheme(themeAppearance, themeId, appTheme));
   const styleJson = JSON.stringify(nativeSourceStyle);
@@ -240,7 +252,7 @@ function NativeSourceFileSurface(
         contentResetKey={props.path}
         contentWidth={contentWidth}
         contentInsetTop={props.embedded ? 0 : (props.headerInsetTop ?? safeArea.top)}
-        contentInsetBottom={props.embedded ? 0 : safeArea.bottom + 8}
+        contentInsetBottom={props.embedded ? 0 : safeArea.bottom + (hasSelection ? 128 : 8)}
         initialRowIndex={targetIndex ?? -1}
         rowHeight={nativeSourceStyle.rowHeight ?? codeSurface.rowHeight}
         rowsJson={rowsJson}
@@ -249,8 +261,8 @@ function NativeSourceFileSurface(
         themeJson={themeJson}
         tokensJson={tokensJson}
         onPressLine={({ nativeEvent }) => {
-          if (nativeEvent.gesture === "longPress" && nativeEvent.newLineNumber !== undefined) {
-            onLongPressLine?.(nativeEvent.newLineNumber);
+          if (nativeEvent.rowId && nativeEvent.gesture) {
+            onPressLine?.({ rowId: nativeEvent.rowId, gesture: nativeEvent.gesture });
           }
         }}
         {...(onRefresh
@@ -266,6 +278,7 @@ function NativeSourceFileSurface(
 
 function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   const usesAutomaticInsets = Platform.OS === "ios" && !props.embedded;
+  const insets = useSafeAreaInsets();
   const appTheme = useUniwindTheme();
   const foreground = appTheme["--color-foreground"];
   const { codeSurface, codeWordBreak, monoFontFamily } = useAppearanceCodeSurface();
@@ -299,18 +312,24 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Opening another file at the same line index, or leaving selection mode, scrolls the remounted list to it.
   }, [props.path, targetIndex, usesLineList]);
 
-  const { onLongPressLine } = props;
-  const renderLine = ({ item, index }: { item: string; index: number }) => (
-    <HighlightedSourceLine
-      codeSurface={codeSurface}
-      index={index}
-      line={item}
-      tokens={tokens?.[index] ?? null}
-      highlighted={index === targetIndex}
-      wordBreak={codeWordBreak}
-      onLongPress={onLongPressLine ? () => onLongPressLine(index + 1) : undefined}
-    />
-  );
+  const { onPressLine, selectedRowIds } = props;
+  const selectedRowIdSet = new Set(selectedRowIds ?? []);
+  const hasSelection = selectedRowIdSet.size > 0;
+  const renderLine = ({ item, index }: { item: string; index: number }) => {
+    const rowId = nativeSourceRowId(index);
+    return (
+      <HighlightedSourceLine
+        codeSurface={codeSurface}
+        index={index}
+        line={item}
+        tokens={tokens?.[index] ?? null}
+        highlighted={hasSelection ? selectedRowIdSet.has(rowId) : index === targetIndex}
+        wordBreak={codeWordBreak}
+        onPress={onPressLine ? () => onPressLine({ rowId, gesture: "tap" }) : undefined}
+        onLongPress={onPressLine ? () => onPressLine({ rowId, gesture: "longPress" }) : undefined}
+      />
+    );
+  };
 
   // One native text view permits document-wide selection; virtualized rows cannot.
   const selectableBlock = usesTextSelection ? (
@@ -400,14 +419,16 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
       refreshControl={refreshControl}
       data={lines}
       keyExtractor={(_line, index) => String(index)}
-      extraData={{ tokens, targetIndex, codeSurface, codeWordBreak, onLongPressLine }}
+      extraData={{ tokens, targetIndex, codeSurface, codeWordBreak, selectedRowIds, onPressLine }}
       estimatedItemSize={codeSurface.rowHeight}
       getFixedItemSize={codeWordBreak ? undefined : () => codeSurface.rowHeight}
       drawDistance={codeSurface.rowHeight * 40}
       recycleItems
       contentContainerStyle={{
         minWidth: codeWordBreak ? undefined : "100%",
-        paddingBottom: codeSurface.rowHeight,
+        paddingBottom:
+          codeSurface.rowHeight +
+          (hasSelection ? 128 + (usesAutomaticInsets ? 0 : insets.bottom) : 0),
         paddingTop: 8,
       }}
       renderItem={renderLine}

@@ -28,7 +28,7 @@ export function resolveSelectionToolbarPosition(
   options: SelectionToolbarSpace & {
     selection: { top: number; bottom: number };
     anchorLeft: number;
-    release: SelectionPoint | null;
+    release?: SelectionPoint | null;
     size: { width: number; height: number };
   },
 ) {

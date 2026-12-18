@@ -3,22 +3,23 @@ import {
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
+import type { SpeechPcm } from "@t3tools/shared/speech";
 import { msg } from "gt-i18n";
 
-import { m } from "../../i18n/messages.ts";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
 
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;
   readonly prepare: (signal: AbortSignal) => Promise<string>;
   readonly decode: (path: string) => Promise<Uint8Array>;
-  readonly upload: (pcm: Uint8Array, signal: AbortSignal) => Promise<string>;
+  readonly upload: (pcm: SpeechPcm, signal: AbortSignal) => Promise<string>;
 }): VoiceTranscriber {
   function check(signal: AbortSignal) {
     throwIfVoiceTranscriptionAborted(signal);
     if (!input.canSend()) {
       throw new VoiceTranscriptionError({
         code: "cancelled",
-        message: m(msg("Your transcription choice changed.")),
+        ...translatableMessage(msg("Your transcription choice changed.")),
       });
     }
   }
@@ -48,16 +49,10 @@ export function createEnvironmentTranscriber(input: {
           if (!decoded.length || decoded.length % 2) {
             throw new VoiceTranscriptionError({
               code: "transcription-failed",
-              message: m(msg("This recording couldn’t be read. Try recording again.")),
+              ...translatableMessage(msg("This recording couldn’t be read. Try recording again.")),
             });
           }
-          const samples =
-            decoded.byteOffset % 2 === 0
-              ? new Int16Array(decoded.buffer, decoded.byteOffset, decoded.byteLength / 2)
-              : new Int16Array(Uint8Array.from(decoded).buffer);
-          const pcm = new Float32Array(samples.length);
-          for (let i = 0; i < samples.length; i++) pcm[i] = samples[i]! / 32768;
-          const text = await input.upload(new Uint8Array(pcm.buffer), transcribeSignal);
+          const text = await input.upload({ s16le: decoded }, transcribeSignal);
           check(transcribeSignal);
           return text;
         },
