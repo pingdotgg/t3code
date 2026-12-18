@@ -912,33 +912,45 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               commands: (yield* thread.takeGitCommands).map(gitSubcommand),
             };
           });
-        // Turn 1 kept the scope's index and already copied HEAD into the shadow, so nothing
-        // rebuilds the index and nothing is packed until a commit moves HEAD.
-        const snapshot = [
+        const stageWithRetainedIndex = [
           "rev-parse",
           "log",
           "config",
           "diff-tree",
           "cat-file",
           "add",
-          "write-tree",
-          "diff-tree",
+        ];
+        const publishToShadow = [
           "rev-parse",
           "log",
           "commit-tree",
           "rev-list",
-          "for-each-ref",
           "rev-list",
           "cat-file",
           "update-ref",
         ];
+        const captureChangedTree = [
+          ...stageWithRetainedIndex,
+          "write-tree",
+          "diff-tree",
+          ...publishToShadow,
+        ];
 
         assert.deepEqual(yield* capture(2, thread.write(`${root}/README.md`, "# two\n")), {
           files: ["README.md"],
-          commands: [...snapshot, "rev-parse", "diff", "rev-parse"],
+          commands: [...captureChangedTree, "rev-parse", "diff", "rev-parse"],
         });
-        // Nothing changed, so there is nothing to diff.
-        assert.deepEqual(yield* capture(3, Effect.void), { files: [], commands: snapshot });
+        // Some Git versions invalidate the index's TREE extension even on a no-op add.
+        // That costs a write-tree, but identical trees never need an attributes diff.
+        const unchanged = yield* capture(3, Effect.void);
+        assert.deepEqual(unchanged.files, []);
+        assert.deepInclude(
+          [
+            [...stageWithRetainedIndex, ...publishToShadow],
+            [...stageWithRetainedIndex, "write-tree", ...publishToShadow],
+          ],
+          unchanged.commands,
+        );
         // A commit moves HEAD; its paths are read without resolving the range again.
         const committed = yield* capture(
           4,
@@ -951,7 +963,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         assert.deepEqual(
           committed.commands.toSorted(),
           [
-            ...snapshot,
+            ...captureChangedTree,
             "pack-objects",
             "rev-parse",
             "diff",

@@ -145,6 +145,11 @@ export class TaskFolders extends Context.Service<
       readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
       /** For a launch nobody chooses repositories for: the default takes them all, however many. */
       readonly uncapped?: boolean | undefined;
+      /**
+       * `repositories` were picked for an agent that could not name them, so a discovered one
+       * among them is skipped when it fails, as in a default selection.
+       */
+      readonly discoveredOptional?: boolean | undefined;
     }) => Effect.Effect<TaskFolderPlan | null, TaskFolderError>;
     /**
      * Creates the folder and every worktree on one branch name, which is `branch` unless a
@@ -749,7 +754,7 @@ const make = Effect.gen(function* () {
         { concurrency: REPOSITORY_CONCURRENCY },
       );
     let repositories: ReadonlyArray<ProjectTrackedFolder>;
-    // Only a default selection has optional ones: a repository someone named must get its worktree.
+    // A repository a person named must get its worktree; only ones nobody chose are optional.
     let optionalRepositories: ReadonlyArray<string> = [];
     if (input.repositories === undefined) {
       // Counted after the unborn ones go, as the clients' checklist counts them.
@@ -791,6 +796,10 @@ const make = Effect.gen(function* () {
         selected.set(folder.path, folder);
       }
       repositories = yield* withCommits([...selected.values()]);
+      if (input.discoveredOptional === true)
+        optionalRepositories = repositories
+          .filter((folder) => folder.discovered)
+          .map((folder) => folder.path);
     }
     return {
       projectId: project.projectId,
@@ -819,8 +828,12 @@ const make = Effect.gen(function* () {
     branch: string,
     names: ReadonlyArray<ReadonlyArray<string>>,
   ) => {
+    // A branch named like a parent path blocks every suffix beneath it, so flatten to a sibling.
+    const desired = names.some((list) => list.some((existing) => branch.startsWith(`${existing}/`)))
+      ? branch.replaceAll("/", "-")
+      : branch;
     for (let attempt = 1; attempt <= BRANCH_NAME_ATTEMPTS; attempt++) {
-      const candidate = attempt === 1 ? branch : `${branch}-${attempt}`;
+      const candidate = attempt === 1 ? desired : `${desired}-${attempt}`;
       if (!names.some((list) => list.some((existing) => collides(existing, candidate))))
         return Effect.succeed(candidate);
     }

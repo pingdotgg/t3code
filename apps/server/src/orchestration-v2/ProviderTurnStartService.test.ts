@@ -51,6 +51,8 @@ import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EventSink from "./EventSink.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -1362,6 +1364,7 @@ function makeLocalCommandHarness(input: {
             }),
         }),
         BackgroundCompactionService.layer,
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
         IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
           allocate: () => Effect.succeed(run.ordinal * 100 - 1),

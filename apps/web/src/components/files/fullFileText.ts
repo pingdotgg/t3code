@@ -23,7 +23,7 @@ interface Downloaded {
   readonly cr: boolean;
 }
 
-function countLineBreaks(text: string, prevCr = false): number {
+export function countLineBreaks(text: string, prevCr = false): number {
   let lines = 0;
   if (!text.includes("\r")) {
     for (let i = prevCr ? 1 : 0; (i = text.indexOf("\n", i)) !== -1; i++) lines++;

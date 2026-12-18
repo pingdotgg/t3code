@@ -129,6 +129,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   pushedAt: Schema.optional(IsoDateTime),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
+  /** Set on an ended watch when Stop cleared it, so the next turn is told once. */
+  stoppedAt: Schema.optional(IsoDateTime),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 

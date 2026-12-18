@@ -5,6 +5,7 @@ it("finds non-overlapping occurrences without invalidating Unicode offsets", () 
   expect(findThreadSearchOccurrences("Deploy the Deployment", "deploy")).toEqual([0, 11]);
   expect(findThreadSearchOccurrences("aaaa", "aa")).toEqual([0, 2]);
   expect(findThreadSearchOccurrences("İİİ needle", "needle")).toEqual([4]);
+  expect(findThreadSearchOccurrences("Visit İstanbul", "istanbul")).toEqual([6]);
   expect(findThreadSearchOccurrences('Add "use client" at the top', "“use client”")).toEqual([4]);
   expect(findThreadSearchOccurrences("Add “use client” at the top", '"use client"')).toEqual([4]);
   const lengths: number[] = [];
@@ -16,6 +17,9 @@ it("finds non-overlapping occurrences without invalidating Unicode offsets", () 
   const decomposed = "café cafe cafétéria cafeteria".normalize("NFD");
   expect(findThreadSearchOccurrences(decomposed, "cafe")).toEqual([6, 23]);
   expect(findThreadSearchOccurrences("le café".normalize("NFD"), "le cafe")).toEqual([]);
+  const mixedLengths: number[] = [];
+  expect(findThreadSearchOccurrences("x é e\u0301 ê\u0301", "é é ế", mixedLengths)).toEqual([2]);
+  expect(mixedLengths).toEqual([7]);
   // A rejected hit must not swallow a valid match that overlaps it.
   expect(findThreadSearchOccurrences("ée\u0301e", "ée")).toEqual([1]);
   const marked = "กิน नमस्ते ❤\uFE0F";

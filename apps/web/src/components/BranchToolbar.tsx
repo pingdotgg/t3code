@@ -163,6 +163,7 @@ interface BranchToolbarProps {
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
+  machineLocked?: boolean;
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest?: () => void;
   composerTarget?: ComposerThreadTarget | undefined;
@@ -762,6 +763,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   autoEnvironmentLabel,
   onAutoEnvironment,
   envLocked,
+  machineLocked = envLocked,
   onCheckoutPullRequestRequest,
   onComposerFocusRequest,
   composerTarget,
@@ -821,16 +823,19 @@ export const BranchToolbar = memo(function BranchToolbar({
     ],
   );
 
-  const addTargets = useAddProjectTargets(activeProject, availableEnvironments);
+  const cloneTargets = useAddProjectTargets(activeProject, availableEnvironments);
+  const addTargets = machineLocked ? [] : cloneTargets;
   const onAddToMachine = (targetEnvironmentId: EnvironmentId | null) =>
     openAddProjectToMachine({ projectRef: activeProjectRef, targetEnvironmentId });
   // A project on one machine still gets the picker when it can be added to another.
   const hasMultipleEnvironments = (availableEnvironments?.length ?? 0) > 1 || addTargets.length > 0;
-  const showEnvironmentPicker = RunOnCloud.shouldOfferEnvironmentChoice({
-    environmentCount: availableEnvironments?.length ?? 0,
-    canChangeEnvironment: Boolean(availableEnvironments && onEnvironmentChange),
-    canCreateEnvironment: cloudRunOn !== undefined || addTargets.length > 0,
-  });
+  const showEnvironmentPicker =
+    !machineLocked &&
+    RunOnCloud.shouldOfferEnvironmentChoice({
+      environmentCount: availableEnvironments?.length ?? 0,
+      canChangeEnvironment: Boolean(availableEnvironments && onEnvironmentChange),
+      canCreateEnvironment: cloudRunOn !== undefined || addTargets.length > 0,
+    });
   const activeEnvironmentOption =
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
   // Started threads get no handler but still show which machine they run on,
@@ -946,7 +951,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               <BranchToolbarEnvironmentSelector
                 autoEnvironmentLabel={autoEnvironmentLabel}
                 onAutoEnvironment={onAutoEnvironment}
-                envLocked={envLocked}
+                envLocked={machineLocked}
                 environmentId={environmentId}
                 availableEnvironments={availableEnvironments}
                 {...(showEnvironmentPicker && onEnvironmentChange ? { onEnvironmentChange } : {})}

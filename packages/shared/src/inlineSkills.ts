@@ -38,7 +38,7 @@ export function dedupeProviderSkillsByName(
 ): ServerProviderSkill[] {
   const seenNames = new Set<string>();
   return skills.filter((skill) => {
-    const normalizedName = skill.name.trim().toLowerCase();
+    const normalizedName = skill.name.trim().toLowerCase().normalize("NFC");
     if (seenNames.has(normalizedName)) {
       return false;
     }

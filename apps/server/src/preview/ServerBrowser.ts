@@ -1016,6 +1016,12 @@ const make = Effect.gen(function* () {
     ]);
   };
 
+  // A tab's page starts on about:blank; going back there shows a blank page under the old URL.
+  const canGoBack = (history: { currentIndex: number; entries: Array<{ url: string }> } | null) =>
+    history !== null &&
+    history.currentIndex > 0 &&
+    !(history.currentIndex === 1 && history.entries[0]?.url === "about:blank");
+
   const report = (tab: ServerTab, navStatus: PreviewNavStatus) => {
     const generation = tab.navigationGeneration;
     const loadError = tab.loadError;
@@ -1037,7 +1043,7 @@ const make = Effect.gen(function* () {
           tabId: tab.tabId,
           serverControlled: true,
           navStatus,
-          canGoBack: index > 0,
+          canGoBack: canGoBack(history),
           canGoForward: index < count - 1,
         };
         if (NodeUtil.isDeepStrictEqual(tab.lastReport, input)) return;
@@ -3745,6 +3751,11 @@ const make = Effect.gen(function* () {
         }
         return;
       case "history":
+        if (
+          num(message.delta) < 0 &&
+          !canGoBack(await tab.cdp.send("Page.getNavigationHistory").catch(() => null))
+        )
+          return;
         tab.pendingInitialRequestUrl = null;
         await leaveBusyPage(tab, session);
         tab.control.trackUntilHandoff(

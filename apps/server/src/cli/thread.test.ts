@@ -375,6 +375,11 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       // Provider values that differ only in whitespace stay distinct.
       { question: fixed, message: " blue ", answer: " blue " },
       { question: { ...fixed, multiSelect: true }, message: "blue", answer: ["blue"] },
+      {
+        question: { ...fixed, multiSelect: true, allowCustomAnswer: true },
+        message: "Blue",
+        answer: ["blue"],
+      },
     ]) {
       questions = [question];
       yield* send(message);
@@ -556,6 +561,21 @@ it.effect(
         Effect.flip,
       );
       assert.strictEqual(outsideError._tag, "ThreadProjectNotFoundError");
+
+      const unknownIdError = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+        "start",
+        "00000000-0000-4000-8000-000000000000",
+        "Inspect this project",
+        "--json",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        withSession,
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.WorkingDirectory, cwd),
+        Effect.flip,
+      );
+      assert.strictEqual(unknownIdError._tag, "ThreadProjectNotFoundError");
     }).pipe(
       Effect.scoped,
       Effect.provide(

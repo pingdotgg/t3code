@@ -33,7 +33,7 @@ import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import { type EnvironmentShellState, makeEnvironmentShellState } from "./shell.ts";
+import { type EnvironmentShellState, makeEnvironmentShellState } from "./environmentShells.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 
 const TARGET = new PrimaryConnectionTarget({
@@ -111,12 +111,14 @@ function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
   };
 }
 
-const registryWith = (
+const registryWith = Effect.fnUntraced(function* (
   hostChats: SubscriptionRef.SubscriptionRef<ReadonlyMap<EnvironmentId, HostChat>>,
-) =>
-  EnvironmentRegistry.EnvironmentRegistry.of({
+) {
+  return EnvironmentRegistry.EnvironmentRegistry.of({
+    entries: yield* SubscriptionRef.make(new Map()),
     hostChats,
   } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+});
 
 /** The host lists a newer read of this box's chat. */
 const offerChat = (
@@ -154,7 +156,10 @@ describe("cloud box shell synchronization", () => {
         } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
         const shellState = yield* makeEnvironmentShellState().pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-          Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registryWith(hostChats)),
+          Effect.provideService(
+            EnvironmentRegistry.EnvironmentRegistry,
+            yield* registryWith(hostChats),
+          ),
           Effect.provideService(
             Persistence.EnvironmentCacheStore,
             Persistence.EnvironmentCacheStore.of({
@@ -255,7 +260,10 @@ describe("cloud box shell synchronization", () => {
         const loads = yield* Ref.make(0);
         const shellState = yield* makeEnvironmentShellState().pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-          Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registryWith(hostChats)),
+          Effect.provideService(
+            EnvironmentRegistry.EnvironmentRegistry,
+            yield* registryWith(hostChats),
+          ),
           Effect.provideService(
             Persistence.EnvironmentCacheStore,
             Persistence.EnvironmentCacheStore.of(EMPTY_CACHE),

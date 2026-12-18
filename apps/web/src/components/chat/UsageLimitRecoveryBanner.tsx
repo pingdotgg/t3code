@@ -186,7 +186,8 @@ function RecoveryActions({
   });
   const m = useMessages();
   const gt = useGT();
-  const [pending, setPending] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"resume" | "snooze" | "fallback" | null>(null);
+  const pending = pendingAction !== null;
   const [switching, setSwitching] = useState(false);
 
   const scheduled =
@@ -208,7 +209,7 @@ function RecoveryActions({
       deadlineStore(Date.parse(resetAt)).refresh();
       return;
     }
-    setPending(true);
+    setPendingAction(action);
     try {
       await onChange({
         runId,
@@ -225,11 +226,11 @@ function RecoveryActions({
         description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
       });
     }
-    setPending(false);
+    setPendingAction(null);
   }
   async function setModelFallback(allowed: boolean) {
     if (modelFallback === null) return;
-    setPending(true);
+    setPendingAction("fallback");
     try {
       await modelFallback.onChange(allowed);
     } catch (cause) {
@@ -239,7 +240,7 @@ function RecoveryActions({
         description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
       });
     }
-    setPending(false);
+    setPendingAction(null);
   }
   // Failures go to a toast: inline errors would widen the actions column and crush the title.
   async function moveToAnotherAccount() {
@@ -268,7 +269,7 @@ function RecoveryActions({
           disabled={pending || switching}
           onClick={() => void toggle("resume")}
         >
-          {pending
+          {pendingAction === "resume"
             ? gt`Saving...`
             : scheduled
               ? gt`Cancel auto-resume`
@@ -283,7 +284,11 @@ function RecoveryActions({
           disabled={pending || switching || (!snoozed && resetPassed)}
           onClick={() => void toggle("snooze")}
         >
-          {pending ? gt`Saving...` : snoozed ? gt`Wake now` : gt`Snooze until reset`}
+          {pendingAction === "snooze"
+            ? gt`Saving...`
+            : snoozed
+              ? gt`Wake now`
+              : gt`Snooze until reset`}
         </InlineButton>
       ) : null}
       {accountSwitch !== null ? (

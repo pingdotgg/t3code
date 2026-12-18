@@ -285,6 +285,8 @@ export function filterPullRequestList<
   const hasLabelFilter =
     (filters.labels !== undefined && filters.labels.length > 0) ||
     (filters.excludedLabels !== undefined && filters.excludedLabels.length > 0);
+  const included = filters.labels?.map((group) => group.map(normalize));
+  const excluded = filters.excludedLabels?.map(normalize);
   const filtered = entries.filter((entry) => {
     if (controls.state !== "all" && entry.state !== controls.state) return false;
     if (controls.projectId && entry.projectId !== controls.projectId) return false;
@@ -310,9 +312,8 @@ export function filterPullRequestList<
     if (filters.checks && entry.checksState && entry.checksState !== filters.checks) return false;
     if (hasLabelFilter) {
       const labels = new Set(entry.labels.map((label) => normalize(label.name)));
-      if (filters.labels?.some((group) => !group.some((label) => labels.has(normalize(label)))))
-        return false;
-      if (filters.excludedLabels?.some((label) => labels.has(normalize(label)))) return false;
+      if (included?.some((group) => !group.some((label) => labels.has(label)))) return false;
+      if (excluded?.some((label) => labels.has(label))) return false;
     }
     if (words.length && localSearchHosts.has(viewerKey)) {
       const text = foldPullRequestCompletionSearch(
