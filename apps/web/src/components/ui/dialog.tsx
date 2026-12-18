@@ -141,14 +141,16 @@ type DialogPopupProps = DialogPrimitive.Popup.Props & {
   mediaControlsPlacement?: "inside" | "outside";
 };
 
+/** Stays true once `open` has been true, so a dialog keeps its exit transition after first use. */
+function useHasOpened(open: boolean): boolean {
+  const [hasOpened, setHasOpened] = useState(open);
+  if (open && !hasOpened) setHasOpened(true);
+  return hasOpened;
+}
+
 function DialogPopup(props: DialogPopupProps) {
-  const controlledOpen = use(ControlledOpenContext);
-  const [everOpened, setEverOpened] = useState(controlledOpen !== false);
-  if (controlledOpen !== false && !everOpened) {
-    setEverOpened(true);
-  }
   // Controlled dialogs that have never opened have no exit transition to preserve.
-  if (!everOpened) return null;
+  if (!useHasOpened(use(ControlledOpenContext) !== false)) return null;
   return <DialogPopupContent {...props} />;
 }
 
@@ -322,6 +324,7 @@ function DialogPanel({
 
 export {
   ControlledOpenContext,
+  useHasOpened,
   renderRetainedPopup,
   Dialog,
   DialogTrigger,
