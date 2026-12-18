@@ -328,6 +328,60 @@ it.effect("a short account hold does not hide a longer model reset from new dele
   }).pipe(Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(instances))));
 });
 
+it.effect("a long OpenCode reset on a workspace-only model refuses new delegations to it", () => {
+  const instanceId = ProviderInstanceId.make("opencode");
+  const instance = {
+    instanceId,
+    driverKind: "opencode",
+    snapshot: { getSnapshot: Effect.succeed({ models: [] }) },
+  } as unknown as ProviderInstance;
+  const instances = Layer.effect(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+    Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) => ({
+      ...empty,
+      getInstance: () => Effect.succeed(instance),
+      listInstances: Effect.succeed([instance]),
+    })),
+  ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
+  return Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { days: 3 }));
+    yield* launches.observe(
+      instanceId,
+      {
+        id: TurnItemId.make("limit:workspace-model"),
+        providerThreadId,
+        startedAt: now,
+        status: "failed",
+        updatedAt: now,
+        failure: {
+          class: "usage_limit",
+          code: null,
+          message: "Rate limit reached.",
+          retryable: false,
+          resetAt,
+        },
+      },
+      { timedRetries: new Map(), model: "project/model" },
+    );
+    const refused = yield* launches.refusedUntil(instanceId);
+    assert.equal(refused("project/model"), Date.parse(resetAt));
+    assert.isUndefined(refused("other/model"));
+    assert.isUndefined(refused());
+    const admission = yield* launches
+      .acquire(
+        instanceId,
+        threadId,
+        RunAttemptId.make("workspace-model"),
+        { capacity: 4, release: Effect.void },
+        "project/model",
+      )
+      .pipe(Effect.scoped);
+    assert.equal(admission.limitedUntil, Date.parse(resetAt));
+  }).pipe(Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(instances))));
+});
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");

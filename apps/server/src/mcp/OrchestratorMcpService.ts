@@ -1614,34 +1614,26 @@ const make = Effect.gen(function* () {
   const launches = Option.getOrUndefined(
     yield* Effect.serviceOption(DelegateLaunches.DelegateLaunches),
   );
-  const usageLimitResets = Effect.map(launches?.quotaBlocks ?? Effect.succeed([]), (blocks) => {
-    const refusedUntil = (
-      instanceId: ModelSelection["instanceId"],
-      matches: (model: string | null) => boolean,
-    ) => {
-      const until = blocks.reduce(
-        (latest, [blocked, model, refused]) =>
-          blocked === instanceId && refused !== null && matches(model)
-            ? Math.max(latest, refused)
-            : latest,
-        0,
-      );
-      return until === 0 ? undefined : DateTime.formatIso(DateTime.makeUnsafe(until));
-    };
-    return {
-      /** Every model of the instance is refused until then. */
-      instance: (instanceId: ModelSelection["instanceId"]) =>
-        refusedUntil(instanceId, (model) => model === null),
-      /** This model alone is refused until then. */
-      model: (instanceId: ModelSelection["instanceId"], model: string) =>
-        refusedUntil(instanceId, (blocked) => blocked === model),
-      target: ({ instanceId, model }: Pick<ModelSelection, "instanceId" | "model">) =>
-        // A typed alias resolves whatever its case.
-        refusedUntil(
-          instanceId,
-          (blocked) => blocked === null || blocked.toLowerCase() === model.toLowerCase(),
-        ),
-    };
+  const isoReset = (until: number | undefined) =>
+    until === undefined ? undefined : DateTime.formatIso(DateTime.makeUnsafe(until));
+  const refusedUntil = (instanceId: ModelSelection["instanceId"]) =>
+    launches?.refusedUntil(instanceId) ?? Effect.succeed(() => undefined);
+  const targetRefusedUntil = Effect.fnUntraced(function* ({
+    instanceId,
+    model,
+  }: Pick<ModelSelection, "instanceId" | "model">) {
+    const direct = (yield* refusedUntil(instanceId))(model);
+    // A typed alias resolves whatever its case, so also match the listed spellings.
+    const listed = (yield* launches?.quotaBlocks ?? Effect.succeed([])).reduce(
+      (latest, [blocked, blockedModel, until]) =>
+        blocked === instanceId &&
+        until !== null &&
+        (blockedModel === null || blockedModel.toLowerCase() === model.toLowerCase())
+          ? Math.max(latest, until)
+          : latest,
+      direct ?? 0,
+    );
+    return isoReset(listed === 0 ? undefined : listed);
   });
 
   const requireProject = (projectId: ProjectId) =>
@@ -3305,9 +3297,16 @@ const make = Effect.gen(function* () {
         cwd,
       );
       const inherited = parent?.thread.modelSelection;
-      const usageLimits = yield* usageLimitResets;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const refusals = new Map(
+        yield* Effect.forEach(providers, (provider) =>
+          Effect.map(
+            refusedUntil(provider.instanceId),
+            (until) => [provider.instanceId, until] as const,
+          ),
+        ),
+      );
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3334,6 +3333,13 @@ const make = Effect.gen(function* () {
                 favorite.provider === provider.instanceId &&
                 resolveModelFavoriteSlug([provider], favorite) === model.slug,
             );
+          const refused = refusals.get(provider.instanceId) ?? (() => undefined);
+          const instanceReset = refused();
+          // A model only reports a reset the whole instance does not already have.
+          const modelReset = (slug: string) => {
+            const until = refused(slug);
+            return until === instanceReset ? undefined : isoReset(until);
+          };
           const { listed, omitted } = listCapabilityModels({
             provider,
             preferences: settings.providerModelPreferences?.[provider.instanceId],
@@ -3356,7 +3362,7 @@ const make = Effect.gen(function* () {
                   : { label: model.name }),
                 ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
                 ...(isFavorite(model) ? { favorite: true as const } : {}),
-                ...resetField(usageLimits.model(provider.instanceId, model.slug)),
+                ...resetField(modelReset(model.slug)),
               };
             }),
             ...(omitted === 0 ? {} : { omittedModels: omitted }),
@@ -3367,7 +3373,7 @@ const make = Effect.gen(function* () {
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
             constraints: [...constraints],
-            ...resetField(usageLimits.instance(provider.instanceId)),
+            ...resetField(isoReset(instanceReset)),
           };
         }),
         features: {
@@ -3443,7 +3449,7 @@ const make = Effect.gen(function* () {
       // A replay starts nothing, so only a new child is refused for a limit.
       const limitedUntil = isRetryOfAcceptedDelegation
         ? undefined
-        : (yield* usageLimitResets).target(target.modelSelection);
+        : yield* targetRefusedUntil(target.modelSelection);
       if (limitedUntil !== undefined) {
         return yield* failure(
           "provider_unavailable",
