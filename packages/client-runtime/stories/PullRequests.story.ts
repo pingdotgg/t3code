@@ -101,7 +101,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           PullRequests.resetTraces(),
           PullRequests.route(ORIGIN_HOST, "runAction", ROUTING_MERGE),
           PullRequests.expectTrace({
-            localIdentityInputs: [{ host: "github.com" }],
+            localIdentityInputs: [{ host: "github.com", repository: ROUTING_REF.repository }],
             mutationCalls: ["local:mutation"],
             includesCall: "origin:invalidate",
             mutationInputs: [{ ...ROUTING_MERGE, expectedAccountId: "123" }],
