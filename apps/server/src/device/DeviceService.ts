@@ -1411,6 +1411,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     if (candidates.length === 0) return;
     const ready = yield* currentReadiness(LOCAL_DEVICE_HOST_ID);
     if (!ready) return;
+    const listing = yield* fetchDevices(ready);
     let didShutdown = false;
     const [, failures] = yield* Effect.partition(candidates, (deviceId) =>
       lifecycleLock.withPermit(
@@ -1439,7 +1440,6 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           }
           const idleSince = (managed.idleSince ??= now);
           if (now - idleSince < idleMinutes * 60_000) return;
-          const listing = yield* fetchDevices(ready);
           if (
             listing.incompletePlatforms.includes(platform) ||
             (platform === "android" && listing.androidDiscoveryIncomplete)
