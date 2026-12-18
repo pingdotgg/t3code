@@ -17,7 +17,11 @@
   }
 }
 
-:is([data-broadcast-mask]:not(input, textarea), [data-broadcast-private]) {
+[data-broadcast-private] {
+  visibility: hidden;
+}
+
+[data-broadcast-mask]:not(input, textarea) {
   clip-path: inset(50%);
   pointer-events: none;
 }
