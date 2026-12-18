@@ -55,7 +55,11 @@ import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import {
+  normalizePreviewUrl,
+  previewEditingCommand,
+  previewEditableAtPoint,
+} from "@t3tools/shared/preview";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -189,22 +193,6 @@ const awaitViewer = async (tab: ServerTab, timeoutMs: number) => {
   clearTimeout(timer);
 };
 
-const EDITABLE_AT_POINT_SCRIPT = `(x, y) => {
-  let element = document.elementFromPoint(x, y);
-  while (element && element.shadowRoot) {
-    const inner = element.shadowRoot.elementFromPoint(x, y);
-    if (!inner || inner === element) break;
-    element = inner;
-  }
-  if (element && element.tagName === "LABEL" && element.control) element = element.control;
-  if (!element) return false;
-  if (element.tagName === "IFRAME" || element.tagName === "FRAME") return true;
-  if (element.isContentEditable) return true;
-  if (element.tagName === "TEXTAREA") return !element.disabled && !element.readOnly;
-  if (element.tagName !== "INPUT") return false;
-  const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
-  return !nonText.includes(element.type) && !element.disabled && !element.readOnly;
-}`;
 // Larger selects keep the real press: their options would not fit the 8 MB viewer socket bound.
 const SELECT_MENU_OPTION_LIMIT = 10_000;
 const SELECT_MENU_LABEL_LIMIT = 150;
@@ -668,28 +656,6 @@ const modifiersOf = (message: Record<string, unknown>) => {
   return Number.isInteger(value) && value >= 0 && value < 16 ? value : 0;
 };
 
-// Linux/headless Chromium needs commands for Cmd editing shortcuts and Ctrl copy/cut.
-const editingCommand = (key: string, modifiers: number) => {
-  const modifier = modifiers & 0b0111;
-  if (modifier !== 2 && modifier !== 4) return null;
-  const lower = key.toLowerCase();
-  const command =
-    lower === "c"
-      ? "copy"
-      : lower === "x"
-        ? "cut"
-        : modifier !== 4
-          ? null
-          : lower === "a"
-            ? "selectAll"
-            : lower === "z"
-              ? modifiers & 8
-                ? "redo"
-                : "undo"
-              : null;
-  return command ? { commands: [command] } : null;
-};
-
 const TITLE_WORLD = "t3-preview-title";
 const TITLE_BINDING = "__t3PreviewTitleChanged";
 // Observe root replacement without subscribing to body subtree mutations.
@@ -737,9 +703,9 @@ const CLIPBOARD_SCRIPT = `(() => {
   let keying = false;
   // One entry per copy or cut key, oldest first, so a later key cannot overwrite an unread copy.
   const copies = [];
-  // The same Ctrl or Cmd + C or X that editingCommand sends as copy or cut.
+  // The same Ctrl or Cmd + C or X that previewEditingCommand sends as copy or cut.
   addEventListener("keydown", (event) => {
-    if (!event.isTrusted || event.altKey || event.ctrlKey === event.metaKey) return;
+    if (!event.isTrusted || event.altKey || event.shiftKey || event.ctrlKey === event.metaKey) return;
     const key = event.key.toLowerCase();
     if (key !== "c" && key !== "x") return;
     keying = true;
@@ -3669,7 +3635,7 @@ const make = Effect.gen(function* () {
           viewer.pressedKeys.delete(code || key);
           return;
         }
-        const command = editingCommand(key, modifiers);
+        const command = previewEditingCommand(key, modifiers);
         const copying =
           !tab.desktop && (command?.commands[0] === "copy" || command?.commands[0] === "cut");
 
@@ -3803,7 +3769,7 @@ const make = Effect.gen(function* () {
         const x = num(message.x);
         const y = num(message.y);
         const result = await session.send("Runtime.evaluate", {
-          expression: `(${EDITABLE_AT_POINT_SCRIPT})(${x}, ${y})`,
+          expression: previewEditableAtPoint(x, y),
           returnByValue: true,
         });
         viewer.push({ _tag: "probe", x, y, editable: result.result.value === true });

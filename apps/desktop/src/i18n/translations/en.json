@@ -128,8 +128,6 @@
   "21da1557b49dac2b": "Stay",
   "91e43e48467582a4": "Leave this page?",
   "024cc23f99870bbd": "Changes you made may not be saved.",
-  "2605288cfd106cc8": ["Preview · ", ["title"]],
-  "5fc83e63e028cfed": "Browser preview",
   "9a977b37cce7d9ea": "Unnamed passkey",
   "8cfcc2b2943aae3e": "Choose a passkey",
   "1cf3eda3c00343a1": "If you extracted an AppImage, point your shortcut to the original AppImage or install the .deb on Ubuntu or Debian. If you used a package manager, update through it.",

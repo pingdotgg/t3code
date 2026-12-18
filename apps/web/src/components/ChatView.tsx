@@ -223,6 +223,7 @@ import {
 } from "../rightPanelStore";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
 import { ThreadPreviewMiniPlayerHost } from "./preview/ThreadPreviewMiniPlayerHost";
+import { useBindBrowserPopoutChat } from "../browser/browserPopoutStore";
 import { useThreadPreviewCanvasSource } from "./preview/threadPreviewMiniPlayerState";
 import {
   createChatCanvasStore,
@@ -3688,6 +3689,11 @@ export default function ChatView(props: ChatViewProps) {
     void onSend(undefined, "auto", "foreground", { annotation, image });
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
+  useBindBrowserPopoutChat(activeThreadRef, {
+    composer: composerRef,
+    scripts: activeProjectScripts,
+    onSendAnnotation: sendPreviewAnnotationStable,
+  });
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Rebuilt on every item update but only read from key handlers, so the composer can skip those.

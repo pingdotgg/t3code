@@ -251,3 +251,38 @@ export function normalizePreviewUrl(rawUrl: string): string {
   }
   return parsed.href;
 }
+
+// Linux/headless Chromium needs commands for Cmd editing shortcuts and Ctrl copy/cut.
+export const previewEditingCommand = (key: string, modifiers: number) => {
+  const ctrl = 2;
+  const meta = 4;
+  const shift = 8;
+  const lower = key.toLowerCase();
+  if (modifiers === (meta | shift) && lower === "z") return { commands: ["redo"] };
+  if (modifiers !== ctrl && modifiers !== meta) return null;
+  if (lower === "c") return { commands: ["copy"] };
+  if (lower === "x") return { commands: ["cut"] };
+  if (modifiers === meta && lower === "a") return { commands: ["selectAll"] };
+  if (modifiers === meta && lower === "z") return { commands: ["undo"] };
+  return null;
+};
+
+const EDITABLE_AT_POINT_SCRIPT = `(x, y) => {
+  let element = document.elementFromPoint(x, y);
+  while (element && element.shadowRoot) {
+    const inner = element.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === element) break;
+    element = inner;
+  }
+  if (element && element.tagName === "LABEL" && element.control) element = element.control;
+  if (!element) return false;
+  if (element.tagName === "IFRAME" || element.tagName === "FRAME") return true;
+  if (element.isContentEditable) return true;
+  if (element.tagName === "TEXTAREA") return !element.disabled && !element.readOnly;
+  if (element.tagName !== "INPUT") return false;
+  const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
+  return !nonText.includes(element.type) && !element.disabled && !element.readOnly;
+}`;
+
+export const previewEditableAtPoint = (x: number, y: number) =>
+  `(${EDITABLE_AT_POINT_SCRIPT})(${x}, ${y})`;

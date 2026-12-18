@@ -6,6 +6,7 @@ import { FILL_PREVIEW_VIEWPORT, type ScopedThreadRef } from "@t3tools/contracts"
 import { Atom } from "effect/reactivity";
 import { create } from "zustand";
 
+import { useBrowserPopout } from "~/browser/browserPopoutStore";
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
@@ -69,6 +70,7 @@ export function useBrowserMiniPlayerSource(
     threadRef && tabId !== null
       ? previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId)
       : null;
+  const popout = useBrowserPopout(runtimeTabId);
   const desktopOverlay = tabId === null ? null : (previewState.desktopByTabId[tabId] ?? null);
   const layoutZoomFactor = useBrowserLayoutZoomFactor(desktopOverlay?.zoomFactor ?? 1);
   const fittedSourceContent = useBrowserSurfaceStore((state) =>
@@ -95,7 +97,14 @@ export function useBrowserMiniPlayerSource(
           fittedSourceContent,
           layoutZoomFactor,
         );
-  return { serverEpoch: previewState.serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize };
+  return {
+    serverEpoch: previewState.serverEpoch,
+    snapshot,
+    desktopOverlay,
+    serverTab,
+    sourceSize,
+    popout,
+  };
 }
 
 /** The mini player as the chat canvas lays it out; null when no player renders. */

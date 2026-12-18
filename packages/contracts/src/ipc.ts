@@ -748,13 +748,46 @@ export const DesktopPreviewAnnotationThemeSchema: Schema.Codec<DesktopPreviewAnn
     fontMono: Schema.String,
   });
 
-export interface DesktopPreviewRecordingFrame {
-  tabId: string;
-  data: string;
-  width: number;
-  height: number;
-  receivedAt: string;
+export interface DesktopPreviewPopoutFrame {
+  readonly tabId: string;
+  readonly png: ArrayBuffer;
+  readonly width: number;
+  readonly height: number;
 }
+
+export const DesktopPreviewPopoutInput = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("probe"), x: Schema.Finite, y: Schema.Finite }),
+  Schema.Struct({
+    type: Schema.Literal("mouse"),
+    action: Schema.Literals(["move", "down", "up"]),
+    x: Schema.Finite,
+    y: Schema.Finite,
+    button: Schema.Literals(["left", "middle", "right", "none"]),
+    buttons: Schema.Int,
+    clickCount: Schema.Int,
+    modifiers: Schema.Int,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("wheel"),
+    x: Schema.Finite,
+    y: Schema.Finite,
+    deltaX: Schema.Finite,
+    deltaY: Schema.Finite,
+    modifiers: Schema.Int,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("key"),
+    action: Schema.Literals(["down", "up"]),
+    key: Schema.String,
+    code: Schema.String,
+    keyCode: Schema.optionalKey(Schema.Int),
+    text: Schema.optionalKey(Schema.String),
+    modifiers: Schema.Int,
+  }),
+  Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("resize"), width: Schema.Int, height: Schema.Int }),
+]);
+export type DesktopPreviewPopoutInput = typeof DesktopPreviewPopoutInput.Type;
 
 export interface DesktopPreviewRecordingArtifact {
   id: string;
@@ -1160,6 +1193,11 @@ export interface DesktopBridge {
    */
   allowThreadPopout: (name: string) => Promise<void>;
   revealThreadPopout: (name: string) => Promise<void>;
+  fitBrowserPopout: (
+    name: string,
+    aspectRatio: number | null,
+    toolbarHeight: number,
+  ) => Promise<void>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so
@@ -1452,6 +1490,12 @@ export interface DesktopPreviewBridge {
   /** Reads a capture this app saved, by its artifact id; rejects files over `maxBytes`. */
   readArtifact: (artifactId: string, maxBytes: number) => Promise<Uint8Array>;
   pictureInPicture: {
+    onFrame: (listener: (frame: DesktopPreviewPopoutFrame) => void) => () => void;
+    input: (
+      tabId: string,
+      input: DesktopPreviewPopoutInput,
+      annotationSessionId?: string,
+    ) => Promise<boolean | void>;
     open: (tabId: string) => Promise<void>;
     close: (tabId: string) => Promise<void>;
   };

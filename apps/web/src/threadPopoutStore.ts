@@ -226,7 +226,12 @@ function makeNodesWithThisDocument(child: Document): void {
   });
 }
 
-function createPopoutContainer(child: Document): HTMLElement {
+export function preparePopoutDocument(child: Document): () => void {
+  makeNodesWithThisDocument(child);
+  return mirrorDocumentStyles(child);
+}
+
+export function createPopoutContainer(child: Document): HTMLElement {
   const container = document.createElement("div");
   child.body.appendChild(container);
   return container;
@@ -287,8 +292,7 @@ export async function openThreadPopout(
     if (cancelled) return true;
     const child = window.open("about:blank", name, "popup");
     if (child === null) return false;
-    makeNodesWithThisDocument(child.document);
-    const stopMirroringDocument = mirrorDocumentStyles(child.document);
+    const stopMirroringDocument = preparePopoutDocument(child.document);
     const stopTrackingWindowButtons = trackWindowButtons(child.document, name);
     const stopMirroringStyles = () => {
       stopMirroringDocument();

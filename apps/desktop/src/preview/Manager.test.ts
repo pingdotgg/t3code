@@ -83,7 +83,6 @@ describe("previewWindowOpenAction", () => {
 });
 
 const {
-  browserWindowConstructor,
   clipboardItemConstructor,
   createFromPath,
   fromId,
@@ -98,7 +97,6 @@ const {
 } = vi.hoisted(() => ({
   /** The Leave/Stay box; 0 is Leave. */
   showMessageBoxSync: vi.fn((_options: Electron.MessageBoxSyncOptions) => 0),
-  browserWindowConstructor: vi.fn(),
   clipboardItemConstructor: vi.fn(),
   createFromPath: vi.fn((): { readonly isEmpty: () => boolean; readonly toPNG: () => Buffer } => ({
     isEmpty: () => false,
@@ -116,7 +114,6 @@ const {
 
 vi.mock("electron", () => ({
   app: { getPath: vi.fn() },
-  BrowserWindow: browserWindowConstructor,
   // oxlint-disable-next-line typescript/no-extraneous-class -- This constructor-only mock implements the browser ClipboardItem API.
   ClipboardItem: class {
     constructor(data: Record<string, unknown>) {
@@ -129,6 +126,7 @@ vi.mock("electron", () => ({
   nativeImage: {
     createFromPath,
   },
+  screen: { getDisplayMatching: () => ({ scaleFactor: 2 }) },
   shell: {
     showItemInFolder,
   },
@@ -287,6 +285,7 @@ const makeTestPreviewWebContents = (
   return {
     id,
     mainFrame: { routingId: id },
+    focusedFrame: { routingId: id },
     hostWebContents,
     executeJavaScript: vi.fn(async () => ({ width: 1280, height: 720 })),
     isDestroyed: () => false,
@@ -523,50 +522,8 @@ const makeChangeSignal = () => {
 };
 type ChangeSignal = ReturnType<typeof makeChangeSignal>;
 
-const makeTestPictureInPictureWindow = (loadURL: () => Promise<void> = async () => undefined) => {
-  const listeners = new Map<string, () => void>();
-  const webContentsListeners = new Map<string, () => void>();
-  const send = vi.fn();
-  let destroyed = false;
-  const webContents = {
-    on: vi.fn((event: string, listener: () => void) => {
-      webContentsListeners.set(event, listener);
-    }),
-    off: vi.fn((event: string) => {
-      webContentsListeners.delete(event);
-    }),
-    send,
-  };
-  const pictureInPictureWindow = {
-    isDestroyed: vi.fn(() => destroyed),
-    once: vi.fn((event: string, listener: () => void) => {
-      listeners.set(event, listener);
-    }),
-    setAlwaysOnTop: vi.fn(),
-    setVisibleOnAllWorkspaces: vi.fn(),
-    setAspectRatio: vi.fn(),
-    getContentSize: vi.fn(() => [480, 320]),
-    setContentSize: vi.fn(),
-    loadURL: vi.fn(loadURL),
-    showInactive: vi.fn(() => {
-      if (destroyed) throw new Error("Picture-in-picture window is closed.");
-    }),
-    close: vi.fn(() => {
-      if (destroyed) return;
-      destroyed = true;
-      listeners.get("closed")?.();
-    }),
-    get webContents() {
-      if (destroyed) throw new Error("Picture-in-picture window is closed.");
-      return webContents;
-    },
-  };
-  return { pictureInPictureWindow, send, webContentsListeners };
-};
-
 describe("PreviewManager", () => {
   beforeEach(() => {
-    browserWindowConstructor.mockReset();
     fromId.mockClear();
     getFocusedWebContents.mockReset();
     getFocusedWebContents.mockReturnValue(null);
@@ -2076,77 +2033,167 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("closes an initializing picture-in-picture without blocking later opens", () =>
+  const emitScreencastFrame = (wc: TestPreviewWebContents, width: number, height: number) => {
+    const listener = vi
+      .mocked(wc.debugger.on)
+      .mock.calls.findLast(([event]) => event === "message")?.[1] as
+      | ((event: unknown, method: string, params: unknown) => void)
+      | undefined;
+    listener?.({}, "Page.screencastFrame", {
+      sessionId: 7,
+      data: Buffer.from("png").toString("base64"),
+      metadata: { deviceWidth: width, deviceHeight: height },
+    });
+  };
+
+  effectIt.effect(
+    "streams a popped-out webview to its host and accepts input only while open",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const send = vi.fn();
+          const capturePage = vi.fn(async () => makeStillImage());
+          const host = { ...makeTestHostWebContents(), send, setBackgroundThrottling: vi.fn() };
+          const contents = makeTestStillImageWebContents(capturePage, 42, host);
+          let zoom = 1;
+          Object.assign(contents, {
+            once: vi.fn(),
+            openDevTools: vi.fn(),
+            getZoomFactor: () => zoom,
+            setZoomFactor: (next: number) => {
+              zoom = next;
+            },
+          });
+          fromId.mockReturnValue(contents);
+          yield* manager.setMainWindow({
+            isDestroyed: () => false,
+            once: vi.fn(),
+            getBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+            webContents: host,
+          } as never);
+          const tabId = "tab_popout";
+          const input = { type: "text", text: "typed in the pop-out" } as const;
+          yield* manager.createTab(tabId);
+          yield* manager.registerWebview(tabId, 42);
+          yield* manager.pictureInPictureInput(tabId, input);
+          expect(contents.debugger.sendCommand).not.toHaveBeenCalledWith(
+            "Input.insertText",
+            expect.anything(),
+          );
+
+          yield* manager.openPictureInPicture(tabId);
+          expect(contents.debugger.sendCommand).toHaveBeenCalledWith(
+            "Page.startScreencast",
+            expect.objectContaining({ format: "png" }),
+          );
+          emitScreencastFrame(contents, 50, 40);
+          expect(send).toHaveBeenCalledExactlyOnceWith(
+            "desktop:preview-pip-frame",
+            expect.objectContaining({ tabId, width: 50, height: 40, png: expect.any(ArrayBuffer) }),
+          );
+          expect(contents.debugger.sendCommand).toHaveBeenCalledWith("Page.screencastFrameAck", {
+            sessionId: 7,
+          });
+          // An unchanged page sends no new frame after zoom, so the last one is resent at the new CSS size.
+          yield* manager.setZoomFactor(tabId, 1.25);
+          expect(send).toHaveBeenLastCalledWith(
+            "desktop:preview-pip-frame",
+            expect.objectContaining({ tabId, width: 40, height: 32 }),
+          );
+          yield* manager.openDevTools(tabId);
+          yield* manager.pictureInPictureInput(tabId, input);
+          expect(contents.debugger.sendCommand).toHaveBeenCalledWith("Input.insertText", {
+            text: input.text,
+          });
+
+          yield* manager.closePictureInPicture(tabId);
+          expect(contents.debugger.sendCommand).toHaveBeenCalledWith("Page.stopScreencast");
+          vi.mocked(contents.debugger.sendCommand).mockClear();
+          send.mockClear();
+          yield* manager.pictureInPictureInput(tabId, input);
+          expect(contents.debugger.sendCommand).not.toHaveBeenCalledWith(
+            "Input.insertText",
+            expect.anything(),
+          );
+          emitScreencastFrame(contents, 50, 40);
+          expect(send).not.toHaveBeenCalled();
+        }),
+      ),
+  );
+
+  effectIt.effect(
+    "stops the screencast and permits a retry after pop-out input setup times out",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const { wc } = yield* setupStill(manager);
+          const attaching = yield* Deferred.make<void>();
+          const first = Promise.withResolvers<void>();
+          vi.mocked(wc.debugger.sendCommand).mockImplementation(async (method, params) => {
+            if (method === "Target.setAutoAttach" && params?.autoAttach) {
+              Deferred.doneUnsafe(attaching, Effect.void);
+              return first.promise;
+            }
+          });
+          const open = manager.openPictureInPicture("tab_still");
+          const opening = yield* open.pipe(Effect.exit, Effect.forkChild);
+          yield* Deferred.await(attaching);
+          yield* TestClock.adjust(1_001);
+          first.resolve();
+          expect(Exit.isFailure(yield* Fiber.join(opening))).toBe(true);
+          expect(wc.debugger.sendCommand).toHaveBeenLastCalledWith("Page.stopScreencast");
+          vi.mocked(wc.debugger.sendCommand).mockClear();
+          yield* open;
+          expect(wc.debugger.sendCommand).toHaveBeenCalledWith(
+            "Page.startScreencast",
+            expect.anything(),
+          );
+          yield* manager.closePictureInPicture("tab_still");
+        }),
+      ),
+  );
+
+  effectIt.effect("a paste waits for the pop-out click that focuses its field", () =>
     withManager((manager) =>
       Effect.gen(function* () {
-        const capturePage = vi.fn(async () => ({
-          toJPEG: () => Buffer.from("serialized-preview-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        }));
-        fromId.mockReturnValue(makeTestPreviewWebContents(capturePage));
-        const { pictureInPictureWindow: initializingWindow } = makeTestPictureInPictureWindow(
-          () => new Promise<void>(() => {}),
-        );
-        const { pictureInPictureWindow: reopenedWindow } = makeTestPictureInPictureWindow();
-        browserWindowConstructor
-          .mockImplementationOnce(function () {
-            return initializingWindow;
+        const { wc } = yield* setupStill(manager);
+        yield* manager.openPictureInPicture("tab_still");
+        const pressed = yield* Deferred.make<void>();
+        const focus = Promise.withResolvers<void>();
+        let field = "previous";
+        const typed: string[] = [];
+        vi.mocked(wc.debugger.sendCommand).mockImplementation(async (method) => {
+          if (method === "Input.dispatchMouseEvent") {
+            Deferred.doneUnsafe(pressed, Effect.void);
+            await focus.promise;
+            field = "clicked";
+          }
+          if (method === "Input.insertText") typed.push(field);
+        });
+        const click = yield* manager
+          .pictureInPictureInput("tab_still", {
+            type: "mouse",
+            action: "down",
+            x: 10,
+            y: 20,
+            button: "left",
+            buttons: 1,
+            clickCount: 1,
+            modifiers: 0,
           })
-          .mockImplementationOnce(function () {
-            return reopenedWindow;
-          });
-        const states: PreviewManager.PreviewTabState[] = [];
-        yield* manager.subscribeStateChanges((_tabId, state) =>
-          Effect.sync(() => {
-            states.push(state);
-          }),
-        );
-        yield* manager.createTab("tab_concurrent_pip");
-        yield* manager.registerWebview("tab_concurrent_pip", 42);
-
-        const firstOpen = yield* manager
-          .openPictureInPicture("tab_concurrent_pip")
           .pipe(Effect.forkChild);
-        yield* Effect.yieldNow;
-        const secondOpen = yield* manager
-          .openPictureInPicture("tab_concurrent_pip")
-          .pipe(Effect.forkChild);
-        yield* Effect.yieldNow;
-        const close = yield* manager
-          .closePictureInPicture("tab_concurrent_pip")
-          .pipe(Effect.forkChild);
-        yield* Effect.yieldNow;
-
-        expect(browserWindowConstructor).toHaveBeenCalledOnce();
-        expect(initializingWindow.loadURL).toHaveBeenCalledOnce();
-        expect(initializingWindow.close).toHaveBeenCalledOnce();
-        const [firstOpenExit, secondOpenExit] = yield* Effect.all([
-          Fiber.await(firstOpen),
-          Fiber.await(secondOpen),
-        ]);
-        yield* Fiber.join(close);
-
-        expect(Exit.hasInterrupts(firstOpenExit)).toBe(true);
-        expect(Exit.hasInterrupts(secondOpenExit)).toBe(true);
-        expect(initializingWindow.showInactive).not.toHaveBeenCalled();
-        expect(capturePage).not.toHaveBeenCalled();
-        expect(states.at(-1)?.pictureInPicture).toBe(false);
-
-        yield* manager.openPictureInPicture("tab_concurrent_pip");
-
-        expect(browserWindowConstructor).toHaveBeenCalledTimes(2);
-        expect(reopenedWindow.showInactive).toHaveBeenCalledOnce();
-        expect(capturePage).toHaveBeenCalledOnce();
-        expect(states.at(-1)?.pictureInPicture).toBe(true);
-
-        yield* manager.closePictureInPicture("tab_concurrent_pip");
-
-        expect(browserWindowConstructor).toHaveBeenCalledTimes(2);
-        expect(reopenedWindow.close).toHaveBeenCalledOnce();
-        expect(states.at(-1)?.pictureInPicture).toBe(false);
-        const capturesAfterClose = capturePage.mock.calls.length;
-        yield* TestClock.adjust(200);
-        expect(capturePage).toHaveBeenCalledTimes(capturesAfterClose);
+        yield* Deferred.await(pressed);
+        const paste = yield* manager
+          .pictureInPictureInput("tab_still", {
+            type: "text",
+            text: "pasted",
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        focus.resolve();
+        yield* Fiber.join(click);
+        yield* Fiber.join(paste);
+        expect(typed).toEqual(["clicked"]);
+        yield* manager.closePictureInPicture("tab_still");
       }),
     ),
   );
@@ -2228,8 +2275,9 @@ describe("PreviewManager", () => {
           ...makeStillImage(),
           getSize: () => ({ width: 0, height: 0 }),
         });
+        const contents = makeTestStillImageWebContents(capturePage);
         fromId.mockReturnValue(
-          Object.assign(makeTestPreviewWebContents(capturePage), {
+          Object.assign(contents, {
             on: guest.on.bind(guest),
             once: guest.once.bind(guest),
             off: guest.off.bind(guest),
@@ -2242,7 +2290,10 @@ describe("PreviewManager", () => {
         );
         yield* manager.createTab("tab_1");
         yield* manager.registerWebview("tab_1", 42);
-        const pick = yield* manager.pickElement("tab_1").pipe(Effect.forkChild);
+        const sessionId = "popout-pick";
+        const pick = yield* manager
+          .pickElement("tab_1", { sessionId, shortcuts: [] })
+          .pipe(Effect.forkChild);
         yield* Deferred.await(started);
 
         const url = "https://example.com/#details";
@@ -2250,6 +2301,27 @@ describe("PreviewManager", () => {
         yield* Effect.yieldNow;
         expect(pick.pollUnsafe()).toBeUndefined();
 
+        const input = { type: "text", text: "Check this section" } as const;
+        yield* manager.pictureInPictureInput("tab_1", input, sessionId);
+        expect(contents.debugger.sendCommand).toHaveBeenCalledWith("Input.insertText", {
+          text: input.text,
+        });
+
+        const probing = yield* Deferred.make<void>();
+        const focus = Promise.withResolvers<void>();
+        const insertText = vi.fn();
+        Object.assign(contents, { focusedFrame: null, insertText });
+        vi.mocked(contents.debugger.sendCommand).mockImplementation(async (method) => {
+          if (method === "Runtime.evaluate") {
+            Deferred.doneUnsafe(probing, Effect.void);
+            await focus.promise;
+            return { result: { type: "object", subtype: "null" } };
+          }
+        });
+        const pending = yield* manager
+          .pictureInPictureInput("tab_1", input, sessionId)
+          .pipe(Effect.ignore, Effect.forkChild);
+        yield* Deferred.await(probing);
         const rect = { x: 10, y: 10, width: 100, height: 80 };
         ipc.emit(
           ELEMENT_PICKED_CHANNEL,
@@ -2270,6 +2342,15 @@ describe("PreviewManager", () => {
           "attach",
         );
         expect((yield* Fiber.join(pick))?.annotation.comment).toBe("Check this section");
+        focus.resolve();
+        yield* Fiber.join(pending);
+        expect(insertText).not.toHaveBeenCalled();
+        vi.mocked(contents.debugger.sendCommand).mockClear();
+        yield* manager.pictureInPictureInput("tab_1", input, sessionId);
+        expect(contents.debugger.sendCommand).not.toHaveBeenCalledWith(
+          "Input.insertText",
+          expect.anything(),
+        );
       }),
     ),
   );

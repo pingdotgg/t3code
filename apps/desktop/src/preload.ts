@@ -4,6 +4,7 @@ import type {
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
   DesktopPreviewPointerEvent,
+  DesktopPreviewPopoutFrame,
   DesktopPreviewRecordingInputEvent,
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
@@ -152,6 +153,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => ipcRenderer.removeListener(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
   },
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
+  fitBrowserPopout: (name, aspectRatio, toolbarHeight) =>
+    ipcRenderer.invoke(IpcChannels.FIT_BROWSER_POPOUT_CHANNEL, {
+      name,
+      aspectRatio,
+      toolbarHeight,
+    }),
   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
@@ -540,6 +547,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     readArtifact: (artifactId, maxBytes) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_READ_ARTIFACT_CHANNEL, { artifactId, maxBytes }),
     pictureInPicture: {
+      onFrame: (listener) => {
+        const onFrame = (_event: Electron.IpcRendererEvent, frame: DesktopPreviewPopoutFrame) =>
+          listener(frame);
+        ipcRenderer.on(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL, onFrame);
+        return () =>
+          ipcRenderer.removeListener(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL, onFrame);
+      },
+      input: (tabId, input, annotationSessionId) =>
+        ipcRenderer.invoke(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_INPUT_CHANNEL, {
+          tabId,
+          input,
+          annotationSessionId,
+        }),
       open: (tabId) =>
         ipcRenderer.invoke(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_OPEN_CHANNEL, { tabId }),
       close: (tabId) =>

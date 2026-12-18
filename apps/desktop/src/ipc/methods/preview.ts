@@ -3,6 +3,8 @@ import {
   DesktopPreviewAnnotationThemeInputSchema,
   DesktopPreviewAnnotationVoiceStateSchema,
   DesktopPreviewPickElementInputSchema,
+  DesktopPreviewPopoutInput,
+  DesktopPreviewTabIdSchema,
   DesktopPreviewArtifactInputSchema,
   DesktopPreviewConfigInputSchema,
   DesktopPreviewFindInPageInputSchema,
@@ -295,6 +297,22 @@ const openPictureInPicture = tabMethod(
   "desktop.ipc.preview.openPictureInPicture",
   (manager, tabId) => manager.openPictureInPicture(tabId),
 );
+const pictureInPictureInput = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_PICTURE_IN_PICTURE_INPUT_CHANNEL,
+  payload: Schema.Struct({
+    tabId: DesktopPreviewTabIdSchema,
+    input: DesktopPreviewPopoutInput,
+    annotationSessionId: Schema.optional(Schema.String),
+  }),
+  result: Schema.Union([Schema.Boolean, Schema.Void]),
+  handler: Effect.fnUntraced(function* ({ tabId, input, annotationSessionId }) {
+    return yield* (yield* PreviewManager.PreviewManager).pictureInPictureInput(
+      tabId,
+      input,
+      annotationSessionId,
+    );
+  }),
+});
 const closePictureInPicture = tabMethod(
   IpcChannels.PREVIEW_PICTURE_IN_PICTURE_CLOSE_CHANNEL,
   "desktop.ipc.preview.closePictureInPicture",
@@ -596,6 +614,7 @@ export const methods = [
   copyArtifactToClipboard,
   readArtifact,
   openPictureInPicture,
+  pictureInPictureInput,
   closePictureInPicture,
   startRecording,
   stopRecording,

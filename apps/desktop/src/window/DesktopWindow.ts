@@ -104,6 +104,8 @@ const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 // Wide enough for the right panel to sit beside the chat instead of opening as a sheet.
 const THREAD_POPOUT_SIZE = { width: 1080, height: 800 } as const;
+const BROWSER_POPOUT_MIN_SIZE = { width: 240, height: 160 } as const;
+const isBrowserPopout = (name: string) => name.startsWith("t3-browser-popout:");
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 3;
@@ -161,6 +163,11 @@ export class DesktopWindow extends Context.Service<
     /** Lets the app's next `window.open("about:blank", name)` become a thread pop-out window. */
     readonly allowThreadPopout: (name: string) => Effect.Effect<void>;
     readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
+    readonly fitBrowserPopout: (
+      name: string,
+      aspectRatio: number | null,
+      toolbarHeight: number,
+    ) => Effect.Effect<void>;
     /** The open thread pop-out window that was admitted under `name`. */
     readonly threadPopout: (name: string) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly runMainContentsCommand: (command: MainWindowContentsCommand) => Effect.Effect<void>;
@@ -470,9 +477,10 @@ export const make = Effect.gen(function* () {
       direction === "reset" ? 0 : webContents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5),
     );
     if (environment.platform === "darwin") syncMacosWindowButtons(window);
-    for (const popout of threadPopouts.values()) {
+    for (const [name, popout] of threadPopouts) {
       popout.webContents.setZoomLevel(webContents.getZoomLevel());
-      if (environment.platform === "darwin") syncMacosWindowButtons(popout);
+      if (environment.platform === "darwin" && !isBrowserPopout(name))
+        syncMacosWindowButtons(popout);
     }
     // App zoom propagates to guests; restore each preview's own zoom.
     yield* previewManager.reapplyZoom();
@@ -829,18 +837,27 @@ export const make = Effect.gen(function* () {
         return openWebLink(details);
       }
       const { workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
+      const browser = isBrowserPopout(details.frameName);
+      const minimum = browser ? BROWSER_POPOUT_MIN_SIZE : DesktopAppSettings.MIN_MAIN_WINDOW_SIZE;
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
-          width: Math.min(THREAD_POPOUT_SIZE.width, workAreaSize.width),
+          width: Math.min(browser ? 1200 : THREAD_POPOUT_SIZE.width, workAreaSize.width),
           height: Math.min(THREAD_POPOUT_SIZE.height, workAreaSize.height),
-          minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
-          minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
+          minWidth: minimum.width,
+          minHeight: minimum.height,
           autoHideMenuBar: true,
           backgroundColor: window.getBackgroundColor(),
           ...iconOption,
-          // The chat draws its own header, like the main window.
-          ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+          // Only a chat draws its own title bar. A browser needs its entire toolbar for navigation.
+          ...(browser
+            ? {
+                show: false,
+                alwaysOnTop: true,
+                skipTaskbar: true,
+                ...(environment.platform === "darwin" ? { type: "panel" as const } : {}),
+              }
+            : getWindowTitleBarOptions(shouldUseDarkColors, environment.platform)),
         },
       };
     });
@@ -909,7 +926,16 @@ export const make = Effect.gen(function* () {
       // timers and resize observers, which would freeze every pop-out it draws.
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);
       popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
-      if (environment.platform === "darwin") {
+      if (isBrowserPopout(frameName)) {
+        if (environment.platform === "darwin") {
+          popout.setAlwaysOnTop(true, "floating");
+          popout.setVisibleOnAllWorkspaces(true, {
+            visibleOnFullScreen: true,
+            skipTransformProcessType: true,
+          });
+        }
+        popout.showInactive();
+      } else if (environment.platform === "darwin") {
         syncMacosWindowButtons(popout);
         // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
         // A pop-out opened from a full screen window starts full screen without an enter event.
@@ -1452,6 +1478,48 @@ export const make = Effect.gen(function* () {
         allowedThreadPopoutNames.add(name);
       });
     }),
+    fitBrowserPopout: Effect.fn("desktop.window.fitBrowserPopout")(
+      (name, aspectRatio, toolbarHeight) =>
+        Effect.sync(() => {
+          if (!isBrowserPopout(name)) return;
+          const win = threadPopouts.get(name);
+          if (!win || win.isDestroyed()) return;
+          const { width, height } = win.getContentBounds();
+          if (aspectRatio === null) {
+            // A fill page already follows its window. Keep the initial window proportions.
+            win.setAspectRatio(width / height);
+            return;
+          }
+          const extra = Math.round(toolbarHeight * win.webContents.getZoomFactor());
+          const bounds = win.getBounds();
+          const area = Electron.screen.getDisplayMatching(bounds).workAreaSize;
+          const maxWidth = area.width - (bounds.width - width);
+          const maxHeight = area.height - (bounds.height - height) - extra;
+          // Preserve page area across device rotations, capped to the current display.
+          const pageHeight = Math.min(
+            Math.sqrt((width * Math.max(1, height - extra)) / aspectRatio),
+            maxHeight,
+            maxWidth / aspectRatio,
+          );
+          if (pageHeight <= 0) return;
+          const nextWidth = Math.max(
+            BROWSER_POPOUT_MIN_SIZE.width,
+            Math.round(pageHeight * aspectRatio),
+          );
+          const nextHeight = Math.max(
+            BROWSER_POPOUT_MIN_SIZE.height,
+            Math.round(pageHeight) + extra,
+          );
+          if (!win.isMaximized() && !win.isFullScreen()) {
+            win.setAspectRatio(0);
+            win.setContentSize(nextWidth, nextHeight);
+          }
+          // Only macOS subtracts extraSize when constraining a manual resize.
+          if (environment.platform === "darwin")
+            win.setAspectRatio(aspectRatio, { width: 0, height: extra });
+          else win.setAspectRatio(nextWidth / nextHeight);
+        }),
+    ),
     revealThreadPopout: Effect.fn("desktop.window.revealThreadPopout")(function* (name) {
       const popout = threadPopouts.get(name);
       if (popout && !popout.isDestroyed()) yield* electronWindow.reveal(popout);
@@ -1476,8 +1544,13 @@ export const make = Effect.gen(function* () {
         syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
       );
       // Chromium makes a pop-out's window, so ElectronWindow does not know it has an overlay.
-      for (const popout of threadPopouts.values()) {
-        yield* syncWindowAppearance(popout, true, shouldUseDarkColors, environment.platform);
+      for (const [name, popout] of threadPopouts) {
+        yield* syncWindowAppearance(
+          popout,
+          !isBrowserPopout(name),
+          shouldUseDarkColors,
+          environment.platform,
+        );
       }
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });

@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
@@ -13,7 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useMessages, T, useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
@@ -23,16 +22,9 @@ import {
 } from "~/browser/browserRecording";
 import type { BrowserViewportResizeDirection } from "~/browser/browserViewportLayout";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
-import { type ServerBrowserHandle, ServerBrowserSurface } from "~/browser/ServerBrowserSurface";
-import {
-  closeServerPictureInPicture,
-  openServerPictureInPicture,
-  serverPictureInPictureKey,
-  supportsServerPictureInPicture,
-  useServerPictureInPictureKey,
-} from "~/browser/serverPictureInPicture";
+import { ServerBrowserSurface } from "~/browser/ServerBrowserSurface";
+import { useOpenBrowserPopout } from "./useOpenBrowserPopout";
 import { Button } from "~/components/ui/button";
-import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
@@ -119,21 +111,18 @@ function BrowserMiniPlayer({
   tabId,
   miniPlayer,
 }: Props & { readonly tabId: string }) {
-  const m = useMessages();
   const gt = useGT();
   const threadRef = previewMiniPlayerSourceThreadRef(hostRef, miniPlayer.source);
   const foreign = threadRef !== hostRef;
   const httpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
-  const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =
+  const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize, popout } =
     useBrowserMiniPlayerSource(threadRef, tabId);
   const runtimeTabId = previewRuntimeTabId(threadRef, serverEpoch, tabId);
   const recordingTabIds = useActiveBrowserRecordingTabIds();
   const recording =
     recordingTabIds.has(runtimeTabId) ||
     findActiveBrowserRecordingRuntimeTabId(threadRef, tabId) !== null;
-  const serverSurfaceRef = useRef<ServerBrowserHandle | null>(null);
-  const serverPictureInPicture =
-    useServerPictureInPictureKey() === serverPictureInPictureKey(threadRef.threadId, tabId);
+  const openPopout = useOpenBrowserPopout(threadRef, tabId, runtimeTabId, hostRef);
   const viewportKey = streamedSourceKey(
     threadRef,
     previewMiniPlayerSourceKey(browserMiniPlayerSource(tabId)),
@@ -144,41 +133,12 @@ function BrowserMiniPlayer({
     useRightPanelStore.getState().openBrowser(hostRef, tabId);
   };
 
-  const toggleNativePictureInPicture = async () => {
-    try {
-      if (serverTab) {
-        if (serverPictureInPicture) closeServerPictureInPicture();
-        else
-          await openServerPictureInPicture({
-            ...threadRef,
-            tabId,
-            seed: serverSurfaceRef.current?.canvas() ?? null,
-          });
-      } else if (previewBridge) {
-        const operation = desktopOverlay?.pictureInPicture
-          ? previewBridge.pictureInPicture.close
-          : previewBridge.pictureInPicture.open;
-        await operation(runtimeTabId);
-      }
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: serverTab ? gt`Unable to pop out preview` : gt`Unable to update popped-out preview`,
-        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
-      });
-    }
-  };
-
   if (!snapshot) return null;
   const pdfUrl =
     snapshot.navStatus._tag === "Success"
       ? previewPdfAssetUrl(snapshot.navStatus.url, httpBaseUrl)
       : null;
   const loadFailed = snapshot.navStatus._tag === "LoadFailed" ? snapshot.navStatus : null;
-  const poppedOut = serverTab ? serverPictureInPicture : Boolean(desktopOverlay?.pictureInPicture);
-  const canPopOut = serverTab
-    ? poppedOut || (pdfUrl === null && supportsServerPictureInPicture())
-    : true;
 
   return (
     <MiniPlayerShell
@@ -189,35 +149,47 @@ function BrowserMiniPlayer({
       recording={recording}
       onOpenInPanel={foreign ? undefined : openInPanel}
       pillActions={
-        canPopOut ? (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                variant={poppedOut ? "secondary" : "ghost"}
-                size="icon-xs"
-                aria-label={
-                  poppedOut ? gt`Close popped-out preview` : gt`Pop preview into separate window`
-                }
-                disabled={!serverTab && !desktopOverlay?.hasWebContents}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={toggleNativePictureInPicture}
-              />
-            }
-            label={poppedOut ? gt`Close separate window` : gt`Pop into separate window`}
-          >
-            <PictureInPicture2 />
-          </SharedTooltipTrigger>
-        ) : null
+        <SharedTooltipTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={
+                popout ? gt`Close separate preview window` : gt`Pop preview into separate window`
+              }
+              disabled={!popout && !serverTab && !desktopOverlay?.hasWebContents}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={popout?.close ?? openPopout}
+            />
+          }
+          label={popout ? gt`Close separate preview window` : gt`Pop into separate window`}
+        >
+          <PictureInPicture2 />
+        </SharedTooltipTrigger>
       }
     >
       {(frame) =>
-        serverTab ? (
+        popout ? (
+          <button
+            type="button"
+            className="pointer-events-auto absolute inset-0 z-[48] overflow-hidden rounded-[inherit]"
+            onClick={popout.reveal}
+          >
+            <span className="sr-only">
+              <T>Show window</T>
+            </span>
+            <canvas
+              ref={popout.mirror.attach}
+              className="size-full object-contain"
+              data-preview-mirror
+            />
+          </button>
+        ) : serverTab ? (
           <div
             className="pointer-events-auto absolute inset-0 overflow-hidden rounded-[inherit]"
             style={{ zIndex: PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX }}
           >
             <ServerBrowserSurface
-              ref={serverSurfaceRef}
               environmentId={threadRef.environmentId}
               threadId={threadRef.threadId}
               tabId={tabId}
