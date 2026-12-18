@@ -4,12 +4,18 @@ import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { useState, type CSSProperties } from "react";
 
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
+import {
+  MEDIA_VIDEO_ANCHOR_CLASS_NAME,
+  MediaVideoControls,
+  supportsMediaVideoControls,
+} from "./MediaVideoControls";
 
 interface MediaVideoPlayerProps {
   readonly src: string | null;
@@ -58,6 +64,10 @@ export function MediaVideoPlayer({
   const [retrying, setRetrying] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [preloadedSrc, setPreloadedSrc] = useState<string | null>(null);
+  const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
+  // Touch browsers keep their own controls, which already fit a finger and the system player.
+  const finePointer = useMediaQuery({ pointer: "fine" });
+  const customControls = !onOpen && finePointer && supportsMediaVideoControls;
   const src = playbackSource?.src ?? latestSrc;
   const sourceRevision = playbackSource === null ? revision : playbackSource.revision;
   const failed = src !== null ? failedSrc === src : sourceFailed;
@@ -77,6 +87,7 @@ export function MediaVideoPlayer({
 
   // Retry and failure remount the element, so its listeners live and die with it.
   const attachVideo = (video: HTMLVideoElement) => {
+    setVideoElement(video);
     const pauseWhenHidden = () => {
       // Native fullscreen can hide the inline page while this video is still visible.
       const fullscreen =
@@ -100,6 +111,7 @@ export function MediaVideoPlayer({
       });
       // A detached element's pause event never reaches onPause.
       setPlaying(false);
+      setVideoElement(null);
     };
   };
 
@@ -134,7 +146,10 @@ export function MediaVideoPlayer({
   const player = (
     <span
       ref={observePreload}
-      className={cn("relative inline-block align-middle", className)}
+      className={cn(
+        "relative inline-block align-middle [&:fullscreen]:flex! [&:fullscreen]:items-center [&:fullscreen]:justify-center [&:fullscreen]:bg-black",
+        className,
+      )}
       style={style}
       data-markdown-copy={copyMarkdown}
     >
@@ -173,13 +188,18 @@ export function MediaVideoPlayer({
           aria-label={label || gt`Video preview`}
           aria-hidden={onOpen ? true : undefined}
           autoPlay={onOpen ? false : autoPlay}
-          controls={!onOpen}
+          controls={!onOpen && !customControls}
           muted={onOpen ? true : undefined}
           playsInline
           preload={preload === "metadata" || preloaded ? "metadata" : "none"}
           className={cn(
             "aspect-video max-h-full w-full bg-black object-contain",
             onOpen && "pointer-events-none",
+            customControls &&
+              cn(
+                MEDIA_VIDEO_ANCHOR_CLASS_NAME,
+                "[:fullscreen>&]:aspect-auto! [:fullscreen>&]:size-full! [:fullscreen>&]:max-h-none! [:fullscreen>&]:max-w-none! [:fullscreen>&]:rounded-none! [:fullscreen>&]:border-0!",
+              ),
             videoClassName,
           )}
           style={style}
@@ -207,6 +227,9 @@ export function MediaVideoPlayer({
           style={style}
         />
       )}
+      {customControls && videoElement !== null && src !== null && !failed ? (
+        <MediaVideoControls video={videoElement} />
+      ) : null}
       {onOpen ? (
         <button
           type="button"
