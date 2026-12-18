@@ -158,15 +158,14 @@ export function useRefreshAssetUrlSuccess(
   };
 }
 
-/**
- * {@link useRefreshAssetUrl} for async tasks that resolve several resources at once. Resolves
- * null without a connection and rejects with the server's error when it refuses the URL.
- */
-export async function refreshAssetUrl(
+type SignedAssetUrl = Parameters<typeof assetUrlStateFromResult>[0];
+
+/** Resolves null without a connection and rejects with the server's error when it refuses. */
+async function signAssetUrl(
   environmentId: EnvironmentId,
   resource: AssetResource,
   signal?: AbortSignal,
-): Promise<string | null> {
+): Promise<SignedAssetUrl | null> {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
@@ -177,11 +176,56 @@ export async function refreshAssetUrl(
     ...(signal ? { signal } : {}),
   });
   if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-  // A route can change while the query runs; resolve against the connection now current.
-  const connection = appAtomRegistry.get(connectionAtom);
-  if (connection._tag === "None") return null;
-  const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
+  return result;
+}
+
+// A route can change after signing; resolve against the connection current when called.
+function signedAssetUrl(environmentId: EnvironmentId, signed: SignedAssetUrl | null) {
+  const connection = appAtomRegistry.get(
+    environmentSession.preparedConnectionValueAtom(environmentId),
+  );
+  if (signed === null || connection._tag === "None") return null;
+  const state = assetUrlStateFromResult(signed, connection.value.httpBaseUrl);
   return state._tag === "Success" ? state.url : null;
+}
+
+/**
+ * {@link useRefreshAssetUrl} for async tasks that resolve several resources at once. Resolves
+ * null without a connection and rejects with the server's error when it refuses the URL.
+ */
+export async function refreshAssetUrl(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  return signedAssetUrl(environmentId, await signAssetUrl(environmentId, resource, signal));
+}
+
+interface TapPlaybackSource {
+  readonly environmentId: EnvironmentId;
+  readonly resource: AssetResource;
+}
+
+const tapPlaybackUrls = new WeakMap<TapPlaybackSource, Promise<SignedAssetUrl | null>>();
+
+/**
+ * Signs a video at the tap, alongside the file lookup. Only the preview opened with this
+ * `source` object takes it; any other playback signs at Play, as the file may have changed.
+ * Not cancelled with the tap: its preview may still be waiting when the next tap arrives.
+ */
+export function startTapPlaybackAssetUrl(source: TapPlaybackSource): void {
+  tapPlaybackUrls.set(
+    source,
+    signAssetUrl(source.environmentId, source.resource).catch(() => null),
+  );
+}
+
+/** Yields the tap's URL once; null when none was signed, so the caller signs as usual. */
+export async function takeTapPlaybackAssetUrl(source: TapPlaybackSource): Promise<string | null> {
+  const signed = tapPlaybackUrls.get(source);
+  if (signed === undefined) return null;
+  tapPlaybackUrls.delete(source);
+  return signedAssetUrl(source.environmentId, await signed);
 }
 
 export interface AuthorizedAssetUrl {

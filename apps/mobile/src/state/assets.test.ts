@@ -4,7 +4,7 @@ import {
   ThreadId,
   type AuthSessionState,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -61,7 +61,8 @@ vi.mock("gt-react-native", async (importOriginal) => {
   return { ...gt, useMessages: () => gt.mSource };
 });
 
-import { useAssetUrlState } from "./assets";
+import { startTapPlaybackAssetUrl, takeTapPlaybackAssetUrl, useAssetUrlState } from "./assets";
+import { appAtomRegistry } from "./atom-registry";
 
 const environmentId = EnvironmentId.make("asset-environment");
 const threadId = ThreadId.make("asset-thread");
@@ -100,4 +101,31 @@ it("hides host assets with a denied grant while preserving attachments", () => {
     expiresAt: 1,
     url: "https://host.test/api/assets/image.png",
   });
+});
+
+it("hands a tap's signed URL to the preview that tap opens, on the route then current", async () => {
+  const connection = Atom.make({ _tag: "Some", value: { httpBaseUrl: "https://lan.test" } });
+  state.preparedConnectionAtom = connection;
+  const signing = Promise.withResolvers<unknown>();
+  state.executeQuery.mockReset().mockReturnValueOnce(signing.promise);
+  const tapped = { environmentId, resource };
+  const tappedNext = { environmentId, resource };
+  startTapPlaybackAssetUrl(tapped);
+  const taken = takeTapPlaybackAssetUrl(tapped);
+  // The next tap must not cancel a signature its predecessor's preview is waiting for.
+  state.executeQuery.mockResolvedValueOnce(
+    AsyncResult.success({ relativeUrl: "/signed/next", expiresAt: 1 }),
+  );
+  startTapPlaybackAssetUrl(tappedNext);
+  signing.resolve(AsyncResult.success({ relativeUrl: "/signed/tap", expiresAt: 1 }));
+  await signing.promise;
+  appAtomRegistry.set(connection, { _tag: "Some", value: { httpBaseUrl: "https://relay.test" } });
+  expect(await taken).toBe("https://relay.test/signed/tap");
+  expect(await takeTapPlaybackAssetUrl(tappedNext)).toBe("https://relay.test/signed/next");
+  // Every later open signs again: the path may point at another file by then.
+  expect(await takeTapPlaybackAssetUrl(tapped)).toBeNull();
+  expect(state.executeQuery.mock.calls.map(([, , options]) => options.signal)).toEqual([
+    undefined,
+    undefined,
+  ]);
 });

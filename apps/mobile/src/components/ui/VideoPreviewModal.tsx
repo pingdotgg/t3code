@@ -11,7 +11,7 @@ import { usePreviewPresentation, videoPreviewKey } from "../../lib/previewPresen
 import { fullscreenVideoClosed, fullscreenVideoOpened } from "../../lib/videoAudioSession";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { mediaVideoPreviewUri, type VideoPreviewSource } from "../../lib/videoPreviewSource";
-import { refreshAssetUrl } from "../../state/assets";
+import { refreshAssetUrl, takeTapPlaybackAssetUrl } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
 import {
   acquireAudioSession,
@@ -36,6 +36,9 @@ const NativeControls = requireNativeModule<{
   ): { remove(): void };
 }>("T3NativeControls");
 
+// presentVideo rejects while another video is up, and settles once UIKit has dismissed its own.
+let nativePresentation: Promise<unknown> = Promise.resolve();
+
 function NativeVideoPreview(props: {
   readonly source: VideoPreviewSource;
   readonly onRequestClose: () => void;
@@ -55,7 +58,9 @@ function NativeVideoPreview(props: {
   const resolvePlaybackUrl = useEffectEvent(async (): Promise<string> => {
     if (source.type !== "media") throw new Error(m(msg("Could not load this video.")));
     if (!("resource" in source)) return source.uri;
-    const url = await refreshAssetUrl(source.environmentId, source.resource).catch(() => null);
+    const url =
+      (await takeTapPlaybackAssetUrl(source)) ??
+      (await refreshAssetUrl(source.environmentId, source.resource).catch(() => null));
     const playbackUrl = mediaVideoPreviewUri(source, url);
     if (playbackUrl !== null) return playbackUrl;
     throw new Error(
@@ -109,24 +114,32 @@ function NativeVideoPreview(props: {
         file?.dispose();
         return;
       }
-      const current = acquire();
-      if (
-        !current ||
-        !(await activateAudioSession(current, { nativePlayback: true })) ||
-        controller.signal.aborted
-      ) {
-        release();
-        file?.dispose();
-        if (!controller.signal.aborted) onRequestClose();
-        return;
-      }
-      ready = true;
-      const presented = await settlePromise(() =>
-        NativeControls.presentVideo(uri, name, source.sourceIdentifier ?? "", identifier),
-      );
+      const previous = nativePresentation;
+      const presentation = (async () => {
+        await previous;
+        if (controller.signal.aborted) return null;
+        const current = acquire();
+        if (
+          !current ||
+          !(await activateAudioSession(current, { nativePlayback: true })) ||
+          controller.signal.aborted
+        ) {
+          return null;
+        }
+        ready = true;
+        return settlePromise(() =>
+          NativeControls.presentVideo(uri, name, source.sourceIdentifier ?? "", identifier),
+        );
+      })();
+      nativePresentation = presentation.catch(() => {});
+      const presented = await presentation;
       // Native completion follows dismissal, so local playback keeps its file lease.
       file?.dispose();
       release();
+      if (presented === null) {
+        if (!controller.signal.aborted) onRequestClose();
+        return;
+      }
       if (AsyncResult.isFailure(presented)) throw squashAtomCommandFailure(presented);
       if (!controller.signal.aborted) onRequestClose();
     })().catch((error: unknown) => {
@@ -171,5 +184,11 @@ export function VideoPreviewModal(props: {
     props.onRequestClose,
   );
   if (!props.source) return null;
-  return <NativeVideoPreview source={props.source} onRequestClose={props.onRequestClose} />;
+  return (
+    <NativeVideoPreview
+      key={videoPreviewKey(props.source)}
+      source={props.source}
+      onRequestClose={props.onRequestClose}
+    />
+  );
 }
