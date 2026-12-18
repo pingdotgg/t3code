@@ -2467,6 +2467,50 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("an interval schedule stays anchored to its due time after delayed sweeps", () =>
+  Effect.gen(function* () {
+    const { boot, database } = yield* harness();
+    const db = <A, E>(query: (sql: SqlClient.SqlClient) => Effect.Effect<A, E>) =>
+      Effect.flatMap(SqlClient.SqlClient, query).pipe(Effect.provide(database));
+    const hourly = [
+      workflow(
+        "hourly",
+        { version: 1, payload: Tick, triggers: [every("1 hour")] },
+        () => Effect.void,
+      ),
+    ];
+    const sweep = Effect.flatMap(Workflows.Workflows, (workflows) => workflows.sweep);
+    const saved = db(
+      (sql) => sql<{ trigger_id: string; next_at: string }>`SELECT * FROM workflow_triggers`,
+    );
+    const started = db(
+      (sql) => sql<{ idempotency_key: string }>`SELECT idempotency_key FROM workflow_runs`,
+    );
+    yield* boot(sweep, hourly);
+    const [first] = yield* saved;
+    const firstAt = DateTime.makeUnsafe(first!.next_at);
+    const firstMs = DateTime.toEpochMillis(firstAt);
+    const at = (ms: number) => DateTime.formatIso(DateTime.add(firstAt, { milliseconds: ms }));
+
+    // Late by 7 minutes: next run stays anchored to the interval grid instead of drifting by 7m.
+    yield* TestClock.setTime(firstMs + 7 * 60_000);
+    yield* boot(sweep, hourly);
+    const [afterLate] = yield* saved;
+    assert.equal(afterLate!.next_at, at(60 * 60_000));
+
+    // Skip across multiple intervals and land 12 minutes past slot 4: stays on slot 5.
+    yield* TestClock.setTime(firstMs + (3 * 60 + 12) * 60_000);
+    yield* boot(sweep, hourly);
+    const [afterSkip] = yield* saved;
+    assert.equal(afterSkip!.next_at, at(4 * 60 * 60_000));
+
+    assert.sameMembers(
+      (yield* started).map((run) => run.idempotency_key),
+      [`trigger:${first!.trigger_id}:${at(0)}`, `trigger:${first!.trigger_id}:${at(60 * 60_000)}`],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("an issue opened after the workflow loaded starts one run, which can comment on it", () =>
   Effect.gen(function* () {
     const starts: Array<string> = [];
