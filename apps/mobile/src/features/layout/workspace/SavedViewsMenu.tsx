@@ -6,9 +6,10 @@ import {
 import { useGT, useMessages, select } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
-import { Alert } from "react-native";
-
-import { prompt as showTextInputDialog } from "../../../components/ui/Dialog";
+import {
+  alert as showAlertDialog,
+  prompt as showTextInputDialog,
+} from "../../../components/ui/Dialog";
 import type { MenuProps } from "../../../components/ui/Menu.types";
 import { uuidv4 } from "../../../lib/uuid";
 import type { Preferences } from "../../../persistence/mobile-preferences";
@@ -60,7 +61,7 @@ export function SavedViewsMenu<Scope extends object>({
       await onApply(view);
       setSelectedId(view.id);
     } catch {
-      Alert.alert(
+      showAlertDialog(
         gt`${select(
           { list },
           {
@@ -83,7 +84,7 @@ export function SavedViewsMenu<Scope extends object>({
         })
       )._tag === "Success";
     if (!saved) {
-      Alert.alert(
+      showAlertDialog(
         gt`${select(
           { list },
           {
@@ -120,7 +121,7 @@ export function SavedViewsMenu<Scope extends object>({
       onConfirm: (value) => {
         const error = savedViewNameError(value, views, view?.id, messages);
         if (error) {
-          Alert.alert(gt`Could not save view`, error);
+          showAlertDialog(gt`Could not save view`, error);
           return;
         }
         const id = view?.id ?? uuidv4();
