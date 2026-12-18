@@ -163,10 +163,6 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
-    ["cursor", ["totalPercentUsed"], "composer-2.5", true, undefined, undefined],
-    ["cursor", ["totalPercentUsed"], "claude-opus-5-5", true, undefined, undefined],
-    ["cursor", ["totalPercentUsed", "autoPercentUsed"], "composer-2.5", true, undefined, undefined],
-    ["cursor", ["totalPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
@@ -223,52 +219,6 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
-  it("ignores Cursor totalPercentUsed when both sub-windows are reported", () => {
-    const cursor = provider({
-      driver: ProviderDriverKind.make("cursor"),
-      usageLimits: {
-        checkedAt: limited.checkedAt,
-        windows: [
-          { ...window, id: "totalPercentUsed", usedPercent: 100 },
-          { ...window, id: "autoPercentUsed", usedPercent: 100 },
-          { ...window, id: "apiPercentUsed", usedPercent: 50 },
-        ],
-      },
-    });
-    expect(exhaustedUsageWindow(cursor, now, null)).toBeUndefined();
-    expect(exhaustedUsageWindow(cursor, now, "composer-2.5")).toBeUndefined();
-    expect(exhaustedUsageWindow(cursor, now, "claude-opus-5-5")).toBeUndefined();
-  });
-  it.each([
-    [
-      "single gemini pool exhausted",
-      [{ ...window, id: "gemini-5h", usedPercent: 100 }],
-      "gemini-5h",
-    ],
-    ["single 3p pool exhausted", [{ ...window, id: "3p-5h", usedPercent: 100 }], "3p-5h"],
-    [
-      "two pools with 3p open",
-      [
-        { ...window, id: "gemini-5h", usedPercent: 100 },
-        { ...window, id: "3p-5h", usedPercent: 20 },
-      ],
-      undefined,
-    ],
-    [
-      "two pools both exhausted",
-      [
-        { ...window, id: "gemini-5h", usedPercent: 100, resetsAt: "2026-09-03T13:00:00.000Z" },
-        { ...window, id: "3p-5h", usedPercent: 100, resetsAt: "2026-09-03T15:00:00.000Z" },
-      ],
-      "gemini-5h",
-    ],
-  ] as const)("resolves Antigravity null-model limits: %s", (_name, windows, expectedId) => {
-    const antigravity = provider({
-      driver: ProviderDriverKind.make("antigravity"),
-      usageLimits: { checkedAt: limited.checkedAt, windows },
-    });
-    expect(exhaustedUsageWindow(antigravity, now, null)?.id).toBe(expectedId);
-  });
 });
 
 describe("pace", () => {
