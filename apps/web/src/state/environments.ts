@@ -134,6 +134,10 @@ export function useRetainedRelayEnvironments() {
   return emptied ? seen : discovery.environments;
 }
 
+export function useEnvironmentCatalogReady() {
+  return useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
+}
+
 export function useEnvironmentIdentities() {
   return useAtomValue(environmentSummaries.identitiesAtom);
 }
