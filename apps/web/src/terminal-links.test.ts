@@ -428,6 +428,24 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
   });
 
+  it.each([
+    [
+      "README.rst:4: (WARNING/2) Inline interpreted text or phrase reference start-string without end-string.",
+      "README.rst:4",
+    ],
+    [
+      'notes.txt:3: (ERROR/3) Content block expected for the "note" directive; none found.',
+      "notes.txt:3",
+    ],
+  ])("opens the file of the Docutils message %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toContainEqual({
+      kind: "path",
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
