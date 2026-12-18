@@ -77,6 +77,7 @@ import {
   buildHomeProjectScopes,
   homeProjectIconFallbacksByKey,
   resolveHomeProjectFilterSelection,
+  shouldBatchThreadUpdates,
   sortHomeProjectScopes,
 } from "../home/homeThreadList";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
@@ -183,7 +184,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const searching = props.searchQuery.trim().length > 0;
   // The workspace keeps a hidden sidebar mounted. Search results read live rows, so the held
   // list is off screen and catches up meanwhile.
-  useThreadListOnScreen(tabActive && props.visible && !searching);
   const rawThreads = useAtomValueWhileVisible(
     searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
     tabActive,
@@ -300,6 +300,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         projectGroupingMode,
       }),
     [projectScopes, projects, selectedProjectKeys, projectGroupingMode],
+  );
+  useThreadListOnScreen(
+    tabActive &&
+      props.visible &&
+      !searching &&
+      shouldBatchThreadUpdates(
+        selectedProjectScopes.length ? selectedProjectScopes : projectScopes,
+      ),
   );
   // Folder grouping and the list anchor narrow to one selection; several selections show all.
   const selectedProjectScope =
