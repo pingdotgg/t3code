@@ -10886,6 +10886,7 @@
   "7c4076aaba473d60": "여러 모델을 사용하려면 Git 프로젝트에 새 스레드가 필요합니다. 각 모델은 자체 워크트리를 받습니다.",
   "84c79b5ed7054100": "대기열 메시지가 업데이트되지 않음",
   "e18c29458a24c692": "대기열 메시지는 사이드 채팅으로 옮길 수 없습니다. 저장하려면 /side 또는 /btw를 제거하세요.",
+  "90ce1a7909cf7c63": "Offline message edits support text only. Remove added attachments or context to save.",
   "592397da9be96acd": "먼저 Codex 스레드를 시작하세요",
   "bae08e8a0a01c39a": "피드백을 제출하기 전에 메시지를 보내세요.",
   "7d90f8c7db46c3e9": "먼저 프로젝트를 선택하세요",

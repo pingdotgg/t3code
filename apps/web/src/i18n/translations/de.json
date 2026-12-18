@@ -11681,6 +11681,7 @@
   "7c4076aaba473d60": "Mehrere Modelle brauchen einen neuen Thread in einem Git-Projekt. Jedes erhält einen eigenen Worktree.",
   "84c79b5ed7054100": "Nachricht in der Warteschlange nicht aktualisiert",
   "e18c29458a24c692": "Eine eingereihte Nachricht kann nicht in einen Nebenchat verschoben werden. Entferne /side oder /btw, um sie zu speichern.",
+  "90ce1a7909cf7c63": "Offline message edits support text only. Remove added attachments or context to save.",
   "592397da9be96acd": "Starte zuerst einen Codex-Thread",
   "bae08e8a0a01c39a": "Sende eine Nachricht, bevor du Feedback gibst.",
   "7d90f8c7db46c3e9": "Wähle zuerst ein Projekt",

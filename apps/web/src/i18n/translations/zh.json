@@ -10656,6 +10656,7 @@
   "7c4076aaba473d60": "多模型需要在 Git 项目中新建会话，每个模型各有自己的工作树。",
   "84c79b5ed7054100": "排队消息未更新",
   "e18c29458a24c692": "排队消息无法移到侧聊。请移除 /side 或 /btw 后保存。",
+  "90ce1a7909cf7c63": "Offline message edits support text only. Remove added attachments or context to save.",
   "592397da9be96acd": "请先开始一个 Codex 会话",
   "bae08e8a0a01c39a": "提交反馈前请先发送一条消息。",
   "7d90f8c7db46c3e9": "请先选择项目",

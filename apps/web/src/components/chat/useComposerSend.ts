@@ -975,6 +975,29 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     if (isEditingOfflineMessage && offlineMessageEdit) {
+      const hasUnsupportedOfflineEditAdditions =
+        composerImages.length > 0 ||
+        composerFiles.length > 0 ||
+        composerTerminalContexts.length > 0 ||
+        composerReviewComments.length > 0 ||
+        composerPreviewAnnotations.length > 0 ||
+        composerThreadContexts.length > 0 ||
+        composerEnvironmentContexts.length > 0 ||
+        replyTo !== null;
+      if (hasUnsupportedOfflineEditAdditions) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg("Queued message not updated")),
+            description: m(
+              msg(
+                "Offline message edits support text only. Remove added attachments or context to save.",
+              ),
+            ),
+          }),
+        );
+        return;
+      }
       const formattedEditText = formatOutgoingPrompt({
         provider: ctxSelectedProvider,
         model: ctxSelectedModel,
