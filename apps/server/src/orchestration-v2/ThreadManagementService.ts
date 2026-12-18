@@ -20,6 +20,7 @@ import {
   MessageId,
   type OrchestrationV2CommandProgressHint,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ProviderThread,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
   OrchestrationV2ForceStopThreadError,
@@ -2151,10 +2152,21 @@ const make = Effect.gen(function* () {
     // Unmarking drops a hint too, so a wrong one has a way out.
     if (hint !== undefined || !input.awaited) {
       const targetIds = input.awaited ? matchedIds : new Set(input.taskIds);
-      yield* Effect.forEach(
-        (providerThread.pendingBackgroundTasks ?? []).filter(
+      const commands = (thread: OrchestrationV2ProviderThread) =>
+        (thread.pendingBackgroundTasks ?? []).filter(
           (task) => targetIds.has(task.taskId) && task.itemId !== undefined,
-        ),
+        );
+      let targets = commands(providerThread);
+      if (hint !== undefined && targets.length < targetIds.size) {
+        // The adapter matched its live roster; the projection read above can trail a new task.
+        const latest = yield* orchestrator
+          .getThreadRecords(input.threadId, ["providerThreads"])
+          .pipe(Effect.mapError(unavailable));
+        const current = latest.providerThreads.find((thread) => thread.id === providerThread.id);
+        if (current !== undefined) targets = commands(current);
+      }
+      yield* Effect.forEach(
+        targets,
         (task) =>
           commandOutput.setProgressHint({
             threadId: task.sourceThreadId ?? input.threadId,

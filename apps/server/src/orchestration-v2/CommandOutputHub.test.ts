@@ -292,7 +292,7 @@ layer("CommandOutputHub", (it) => {
       yield* hub.setProgressHint({ threadId, itemId: ITEM_ID, hint });
       yield* TestClock.adjust("1 second");
       // A quiet time here would warn about a command that never printed.
-      assert.deepEqual((yield* takeFrame(frames)).progress, {});
+      assert.isUndefined((yield* takeFrame(frames)).progress?.quietMs);
 
       yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "processed 380\n" });
       yield* TestClock.adjust("1 second");

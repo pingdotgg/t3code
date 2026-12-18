@@ -59,6 +59,8 @@ const COMMAND_PROGRESS_SCAN_CHARS = 4096;
 const COMMAND_PROGRESS_OSC94_STALE_MS = 30_000;
 /** Longer than any OSC 9;4 report, so one split across chunks is found. */
 const OSC94_CARRY_CHARS = 16;
+/** Agents hint a few commands each; kept apart so busy output cannot evict a quiet one's hint. */
+const MAX_HINTED_COMMANDS = 256;
 
 interface Subscriber {
   /** Receives parsed progress only, never output text. */
@@ -150,17 +152,20 @@ export const make = Effect.gen(function* () {
     {
       /** Absent until the command prints, so a hint alone never reads as quiet output. */
       lastOutputAt?: number | undefined;
-      hint?: CompiledCommandProgressHint | undefined;
       osc94?: Osc94Progress | undefined;
       osc94At?: number | undefined;
       oscCarry?: string | undefined;
       parsedTail?: TerminalOutputScreenState;
       sample?: CommandProgressSample;
-      /** Where the current climb of `fraction` began; a drop starts a new one. */
-      climb?: { readonly at: number; readonly fraction: number } | undefined;
+      /** Where the current climb of `fraction` began; a drop or a new source starts another. */
+      climb?:
+        | { readonly at: number; readonly fraction: number; readonly recognizer?: string }
+        | undefined;
+      lastFraction?: number | undefined;
       etaSeconds?: number | undefined;
     }
   >();
+  const hints = new Map<string, CompiledCommandProgressHint>();
 
   const progressOf = (key: string, now: number) => {
     const entry = progress.get(key);
@@ -180,15 +185,24 @@ export const make = Effect.gen(function* () {
         screen,
         entry.sample,
         osc94Fresh ? entry.osc94 : undefined,
-        entry.hint,
+        hints.get(key),
       );
       entry.parsedTail = tail;
       const fraction = entry.sample.progress?.fraction;
+      const recognizer = entry.sample.progress?.recognizer;
       const climb = entry.climb;
       const at = entry.lastOutputAt ?? now;
       entry.etaSeconds = undefined;
-      if (fraction === undefined || climb === undefined || fraction < climb.fraction) {
-        entry.climb = fraction === undefined ? undefined : { at, fraction };
+      if (
+        fraction === undefined ||
+        climb === undefined ||
+        fraction < (entry.lastFraction ?? 0) ||
+        recognizer !== climb.recognizer
+      ) {
+        entry.climb =
+          fraction === undefined
+            ? undefined
+            : { at, fraction, ...(recognizer === undefined ? {} : { recognizer }) };
       } else if (
         fraction > climb.fraction &&
         fraction < 1 &&
@@ -198,6 +212,7 @@ export const make = Effect.gen(function* () {
           ((1 - fraction) * (at - climb.at)) / (fraction - climb.fraction) / 1000,
         );
       }
+      entry.lastFraction = fraction;
     }
     return {
       ...entry.sample?.progress,
@@ -236,16 +251,23 @@ export const make = Effect.gen(function* () {
       if (chunk.length === 0) return Effect.void;
       const key = commandKey(target);
       // A backgrounded Claude command settles its row first and keeps writing afterwards.
+      const live = tails.get(key);
       const tail = appendTerminalOutputScreen(
         replace === true
           ? EMPTY_TERMINAL_OUTPUT_SCREEN
-          : (tails.get(key) ?? finished.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
+          : (live ?? finished.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
         chunk,
       );
+      // The live tail supersedes the settled snapshot; an evicted tail must not fall back to it.
+      if (live === undefined) finished.delete(key);
       const entry = progress.get(key);
-      const osc94 = scanOsc94Progress(chunk, replace === true ? "" : entry?.oscCarry);
+      const carry = replace === true ? "" : (entry?.oscCarry ?? "");
+      const osc94 = scanOsc94Progress(chunk, carry);
       const osc = {
-        oscCarry: chunk.slice(-OSC94_CARRY_CHARS),
+        oscCarry:
+          chunk.length >= OSC94_CARRY_CHARS
+            ? chunk.slice(-OSC94_CARRY_CHARS)
+            : (carry + chunk).slice(-OSC94_CARRY_CHARS),
         ...(osc94 === undefined ? {} : { osc94, osc94At: now }),
       };
       setBounded(
@@ -273,17 +295,16 @@ export const make = Effect.gen(function* () {
   const setProgressHint: CommandOutputHubShape["setProgressHint"] = ({ hint, ...target }) =>
     Effect.suspend(() => {
       const key = commandKey(target);
+      if (hint === undefined) {
+        if (!hints.delete(key)) return Effect.void;
+      } else {
+        setBounded(hints, key, hint, MAX_HINTED_COMMANDS);
+      }
+      // Reparse with the new hint, keeping what the run printed once; the estimate restarts.
       const entry = progress.get(key);
-      if (entry === undefined && hint === undefined) return Effect.void;
-      // Dropping the parsed tail makes the next progress frame parse with the new hint.
-      setBounded(
-        progress,
-        key,
-        entry === undefined
-          ? { hint }
-          : Object.assign(entry, { hint, parsedTail: undefined, sample: undefined }),
-        MAX_LIVE_COMMANDS,
-      );
+      if (entry !== undefined) {
+        Object.assign(entry, { parsedTail: undefined, climb: undefined, etaSeconds: undefined });
+      }
       return Effect.forEach(
         subscribers.get(key) ?? [],
         (subscriber) =>
@@ -343,7 +364,7 @@ export const make = Effect.gen(function* () {
               yield* Queue.take(wake);
               if (
                 (tails.get(key) ?? finished.get(key)) === sentTail &&
-                progress.get(key)?.hint === sentHint
+                hints.get(key) === sentHint
               ) {
                 return undefined;
               }
@@ -354,7 +375,7 @@ export const make = Effect.gen(function* () {
             }
             sentAt = yield* Clock.currentTimeMillis;
             sentTail = tails.get(key) ?? finished.get(key);
-            sentHint = progress.get(key)?.hint;
+            sentHint = hints.get(key);
             const frame: OrchestrationV2CommandOutputFrame = {
               kind: "progress",
               text: "",
