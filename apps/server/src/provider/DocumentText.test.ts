@@ -287,8 +287,9 @@ describe("DocumentText", () => {
         [
           "word-unicode-minus",
           // Word splits a raised −3 in two and prefixes East Asian fonts with a long run of controls.
-          String.raw`{\rtf1\ansi 10}{\super\insrsid1\charrsid1 \u8722\'2d}{\super 3}{, SO}{\sub 4}{\super 2\u8722\'2d}{, 10}{\super\loch\af59\hich\af59\dbch\af11\insrsid2490633\charrsid2490633 \loch\af59\dbch\af11\hich\f59 \u8722\'2d}{\super 6}{, 10}{\super\uc2\u8722\'81\'7c9}{, 10}{\super\uc0\u8722 7}{, x}{\super\u8722\'2dn}{, 10}{\super 2\u8722\'2d\'b5}{, 5 \u8722\'2d 3\par}`,
-          "10⁻³, SO₄²⁻, 10⁻⁶, 10⁻⁹, 10⁻⁷, x−n, 102−µ, 5 − 3",
+          // With \uc0 nothing after \u8722 is fallback text, so a literal µ keeps the run unraised.
+          String.raw`{\rtf1\ansi 10}{\super\insrsid1\charrsid1 \u8722\'2d}{\super 3}{, SO}{\sub 4}{\super 2\u8722\'2d}{, 10}{\super\loch\af59\hich\af59\dbch\af11\insrsid2490633\charrsid2490633 \loch\af59\dbch\af11\hich\f59 \u8722\'2d}{\super 6}{, 10}{\super\uc2\u8722\'81\'7c9}{, 10}{\super\uc0\u8722 7}{, x}{\super\u8722\'2dn}{, 10}{\super\uc0\u8722\'b5}{, 5 \u8722\'2d 3\par}`,
+          "10⁻³, SO₄²⁻, 10⁻⁶, 10⁻⁹, 10⁻⁷, x−n, 10−µ, 5 − 3",
         ],
       ] as const;
 

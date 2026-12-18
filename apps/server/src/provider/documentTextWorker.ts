@@ -2583,12 +2583,37 @@ function rtfUnicodeDestination(
 
 const RTF_NESTED_CELL_END = Symbol("rtf-nested-cell-end");
 const RTF_NON_WHITESPACE = /[\S\uFEFF]/u;
-// Word writes a minus sign as \u8722 and a fallback character of one byte, or two in East Asian code pages.
-const RTF_SIGN = String.raw`(?:[+-]|\\u8722(?!\d) ?(?:(?:\\'[89a-fA-F][\da-fA-F])?\\'[\da-fA-F]{2}|[?-])?)`;
-// A raised or lowered run that holds only a number, e.g. LibreOffice's `{\cs22\super\r\n2+}`.
-const RTF_SCRIPT_NUMBER = new RegExp(
-  String.raw`^(?:[\r\n]|\\[a-z]+-?\d* ?)*(?:${RTF_SIGN}?\d+${RTF_SIGN}?|${RTF_SIGN})[\r\n]*(?=\}|\\(?:nosupersub|plain|up0|dn0)(?![a-z\d]))`,
-);
+// A raised or lowered run that holds only a number, e.g. LibreOffice's `{\cs22\super\r\n2+}` or
+// Word's `{\super\u8722\'2d3}`. Fallback text after \u is skipped by the \uc count in effect.
+const RTF_SCRIPT_TOKEN = /\\([a-z]+)(-?\d+)? ?|\\'([\da-fA-F]{2})|[^\\{}]/y;
+const RTF_SCRIPT_END = /^(?:nosupersub|plain|up0|dn0)$/;
+const RTF_SCRIPT_TEXT = /^(?:[+\u2212-]?\d+[+\u2212-]?|[+\u2212-])$/;
+
+function isRtfScriptNumber(run: string, uc: number) {
+  let text = "";
+  let fallback = 0;
+  let i = 0;
+  for (let token; (RTF_SCRIPT_TOKEN.lastIndex = i), (token = RTF_SCRIPT_TOKEN.exec(run));) {
+    i = RTF_SCRIPT_TOKEN.lastIndex;
+    const [raw, control, value, hex] = token;
+    if (raw === "\r" || raw === "\n") continue;
+    if (fallback) {
+      fallback--;
+      continue;
+    }
+    if (control === "u") {
+      const code = Number(value);
+      text += String.fromCharCode(code < 0 ? code + 65536 : code);
+      fallback = uc;
+    } else if (control === "uc") uc = Number(value);
+    else if (control && RTF_SCRIPT_END.test(control + (value ?? "")))
+      return RTF_SCRIPT_TEXT.test(text);
+    else if (control) {
+      if (text) return false;
+    } else text += hex ? String.fromCharCode(Number.parseInt(hex, 16)) : raw;
+  }
+  return run[i] === "}" && RTF_SCRIPT_TEXT.test(text);
+}
 
 function* rtf(source: string): Generator<TextPart, void> {
   // \nestcell ends a nested cell without a delimiter; space it only from adjacent text.
@@ -2811,7 +2836,7 @@ function* rtfParts(
         // Like Word and ODF runs, a raised or lowered run keeps its position only when it is a number.
         if (["super", "sub", "up", "dn"].includes(control))
           state.script =
-            value !== 0 && RTF_SCRIPT_NUMBER.test(source.slice(i + 1, i + 200))
+            value !== 0 && isRtfScriptNumber(source.slice(i + 1, i + 200), state.uc)
               ? control === "sub" || control === "dn"
                 ? "subscript"
                 : "superscript"
