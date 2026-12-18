@@ -1213,8 +1213,14 @@ it.effect("resolves one primary remote for every worktree of a repository per sw
     const report = yield* fixture.service.runNow;
     expect(fixture.workspaceRemovals()).toBe(1);
     expect(report.entries.some((entry) => entry.outcome === "removed")).toBe(true);
-    // Both worktrees were checked, but share one primary repository remote in this sweep.
-    expect(fixture.integratedBranchChecks()).toBe(2);
+    // Both worktrees were checked at HEAD === base (short-circuiting merge-base) and share one primary remote.
+    const headChecks = fixture
+      .resolveCommitCalls()
+      .filter((call) => call.revision === "HEAD")
+      .map((call) => call.cwd);
+    expect(headChecks).toContain(yield* fixture.fs.realPath(fixture.worktree));
+    expect(headChecks).toContain(yield* fixture.fs.realPath(second));
+    expect(fixture.integratedBranchChecks()).toBe(0);
     expect(fixture.remoteListCalls()).toBe(1);
     expect(fixture.primaryRemoteCalls()).toBe(1);
   }).pipe(Effect.provide(cleanupTestLayer)),
@@ -10777,6 +10783,298 @@ it.effect(
         yield* Deferred.await(delivered[4]!);
         yield* fixture.service.drain;
         expect(fixture.pullRequestListCalls()).toBe(5);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
+
+it.effect(
+  "reuses sweepMergedCommitsByBase across branch and worktree cleanup and short-circuits head === base",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture({
+          ...disabledCleanup,
+          worktreeUnchanged: true,
+          worktreeOnMerge: true,
+          worktreeSettledAfterDays: null,
+        });
+        const { repo, worktree, command, fs } = fixture;
+        const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+        yield* command(remote, ["init", "--bare", "-b", "main"]);
+        yield* command(repo, ["remote", "add", "origin", remote]);
+
+        // Worktree 1 (`feature`): sits at `main` (head === base).
+        // Worktrees 2..4 (`merged-1..3`): distinct commits merged via --no-ff so head !== base.
+        const merged1 = `${fixture.config.worktreesDir}/merged-1`;
+        const merged2 = `${fixture.config.worktreesDir}/merged-2`;
+        const merged3 = `${fixture.config.worktreesDir}/merged-3`;
+        const detachedMerged = `${fixture.config.worktreesDir}/detached-merged`;
+        const unmerged = `${fixture.config.worktreesDir}/unmerged`;
+
+        yield* command(repo, ["worktree", "add", "-b", "merged-1", merged1]);
+        yield* fs.writeFileString(`${merged1}/m1a.txt`, "m1a\n");
+        yield* command(merged1, ["add", "."]);
+        yield* command(merged1, ["commit", "-m", "merged 1a"]);
+        const detachedMergedSha = (yield* command(merged1, ["rev-parse", "HEAD"])).stdout.trim();
+        yield* fs.writeFileString(`${merged1}/m1b.txt`, "m1b\n");
+        yield* command(merged1, ["add", "."]);
+        yield* command(merged1, ["commit", "-m", "merged 1b"]);
+
+        yield* command(repo, ["worktree", "add", "-b", "merged-2", merged2]);
+        yield* fs.writeFileString(`${merged2}/m2.txt`, "m2\n");
+        yield* command(merged2, ["add", "."]);
+        yield* command(merged2, ["commit", "-m", "merged 2"]);
+
+        yield* command(repo, ["worktree", "add", "-b", "merged-3", merged3]);
+        yield* fs.writeFileString(`${merged3}/m3.txt`, "m3\n");
+        yield* command(merged3, ["add", "."]);
+        yield* command(merged3, ["commit", "-m", "merged 3"]);
+
+        yield* command(repo, ["merge", "--no-ff", "merged-1", "-m", "merge merged-1"]);
+        yield* command(repo, ["merge", "--no-ff", "merged-2", "-m", "merge merged-2"]);
+        yield* command(repo, ["merge", "--no-ff", "merged-3", "-m", "merge merged-3"]);
+        yield* command(repo, ["push", "-u", "origin", "main"]);
+        yield* command(repo, ["remote", "set-head", "origin", "main"]);
+
+        // Detached at an intermediate commit of `merged-1`: merged into `main`, not in `refs/heads/*`.
+        yield* command(repo, ["worktree", "add", "--detach", detachedMerged, detachedMergedSha]);
+
+        yield* command(repo, ["worktree", "add", "-b", "unmerged", unmerged]);
+        yield* fs.writeFileString(`${unmerged}/u.txt`, "unmerged\n");
+        yield* command(unmerged, ["add", "."]);
+        yield* command(unmerged, ["commit", "-m", "unmerged"]);
+
+        const threadSpecs = [
+          { id: "thread-same", branch: "feature", worktreePath: worktree },
+          { id: "thread-m1", branch: "merged-1", worktreePath: merged1 },
+          { id: "thread-m2", branch: "merged-2", worktreePath: merged2 },
+          { id: "thread-m3", branch: "merged-3", worktreePath: merged3 },
+          { id: "thread-detached", branch: "detached-merged", worktreePath: detachedMerged },
+          { id: "thread-unmerged", branch: "unmerged", worktreePath: unmerged },
+        ] as const;
+
+        fixture.setThreads(
+          threadSpecs.map((spec) =>
+            shell({
+              id: ThreadId.make(spec.id),
+              branch: spec.branch,
+              worktreePath: spec.worktreePath,
+              status: "completed",
+              settledAt: at(-2 * DAY_MS),
+            }),
+          ),
+        );
+
+        let mergedWorktreeCommitsCalls = 0;
+        let mergedBranchesCalls = 0;
+        let integratedBranchCalls = 0;
+        fixture.setBeforeGitExecute((input) =>
+          Effect.sync(() => {
+            if (input.operation === "StorageCleanup.mergedWorktreeCommits") {
+              mergedWorktreeCommitsCalls += 1;
+            }
+            if (input.operation === "StorageCleanup.mergedBranches") {
+              mergedBranchesCalls += 1;
+            }
+            if (input.operation === "StorageCleanup.integratedBranch") {
+              integratedBranchCalls += 1;
+            }
+          }),
+        );
+
+        // Phase 1: cleanWorktrees-only lazy batch prefetch after >= 2 non-trivial ancestor checks.
+        const lazyReport = yield* fixture.service.runNow;
+        expect(lazyReport.counts.failed).toBe(0);
+        expect(mergedBranchesCalls).toBe(0);
+        expect(mergedWorktreeCommitsCalls).toBe(1);
+        // `head === base` skips merge-base and at least 2 of the 3 merged branches reuse the batch set.
+        expect(integratedBranchCalls).toBeLessThanOrEqual(3);
+        expect(yield* fs.exists(worktree)).toBe(false);
+        expect(yield* fs.exists(merged1)).toBe(false);
+        expect(yield* fs.exists(merged2)).toBe(false);
+        expect(yield* fs.exists(merged3)).toBe(false);
+        expect(yield* fs.exists(detachedMerged)).toBe(false);
+        expect(yield* fs.exists(unmerged)).toBe(true);
+
+        // Phase 2: recreate merged worktrees and enable cleanMergedBranches so cleanWorktrees reuses
+        // `sweepMergedCommitsByBase` from `cleanMergedBranches` with zero extra `for-each-ref` or
+        // `merge-base` calls for merged branch worktrees.
+        const mergedA = `${fixture.config.worktreesDir}/merged-a`;
+        const mergedB = `${fixture.config.worktreesDir}/merged-b`;
+        yield* command(repo, ["worktree", "add", "-B", "merged-1", mergedA, "merged-1"]);
+        yield* command(repo, ["worktree", "add", "-B", "merged-2", mergedB, "merged-2"]);
+        fixture.setThreads([
+          shell({
+            id: ThreadId.make("thread-ma"),
+            branch: "merged-1",
+            worktreePath: mergedA,
+            status: "completed",
+            settledAt: at(-2 * DAY_MS),
+          }),
+          shell({
+            id: ThreadId.make("thread-mb"),
+            branch: "merged-2",
+            worktreePath: mergedB,
+            status: "completed",
+            settledAt: at(-2 * DAY_MS),
+          }),
+          shell({
+            id: ThreadId.make("thread-unmerged"),
+            branch: "unmerged",
+            worktreePath: unmerged,
+            status: "completed",
+            settledAt: at(-2 * DAY_MS),
+          }),
+        ]);
+        fixture.setSettings({ autoDeleteMergedBranches: true });
+        mergedWorktreeCommitsCalls = 0;
+        mergedBranchesCalls = 0;
+        integratedBranchCalls = 0;
+
+        const sharedReport = yield* fixture.service.runNow;
+        expect(sharedReport.counts.failed).toBe(0);
+        expect(mergedBranchesCalls).toBeGreaterThanOrEqual(1);
+        expect(mergedWorktreeCommitsCalls).toBe(0);
+        // Only the unmerged worktree falls back to `StorageCleanup.integratedBranch`.
+        expect(integratedBranchCalls).toBe(1);
+        expect(yield* fs.exists(mergedA)).toBe(false);
+        expect(yield* fs.exists(mergedB)).toBe(false);
+        expect(yield* fs.exists(unmerged)).toBe(true);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
+
+it.effect(
+  "reuses remoteDefaultBranchCache across automatic sweeps until TTL expiry or manual runNow",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        let allowPeriodicSweep = true;
+        const fixture = yield* cleanupFixture({
+          ...disabledCleanup,
+          worktreeOnMerge: true,
+          worktreeUnchanged: true,
+          worktreeSettledAfterDays: null,
+        }).pipe(
+          Effect.provideService(BackgroundPolicy.BackgroundPolicy, {
+            shouldRunHostWork: Effect.sync(() => allowPeriodicSweep),
+          } as unknown as BackgroundPolicy.BackgroundPolicy["Service"]),
+        );
+        const { repo, worktree, command, fs } = fixture;
+        const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+        yield* command(remote, ["init", "--bare", "-b", "main"]);
+        yield* command(repo, ["remote", "add", "origin", remote]);
+        // Push without `remote set-head` so `refs/remotes/origin/HEAD` stays absent.
+        yield* command(repo, ["push", "origin", "main"]);
+
+        yield* fs.writeFileString(`${worktree}/wip.txt`, "unmerged\n");
+        yield* command(worktree, ["add", "."]);
+        yield* command(worktree, ["commit", "-m", "unmerged wip"]);
+
+        fixture.setThreads([
+          shell({
+            id: ThreadId.make("thread-1"),
+            branch: "feature",
+            worktreePath: worktree,
+            status: "completed",
+            settledAt: at(-2 * DAY_MS),
+          }),
+        ]);
+
+        let resolveDefaultBranchCalls = 0;
+        fixture.setBeforeGitExecute((input) =>
+          Effect.sync(() => {
+            if (input.operation === "StorageCleanup.resolveDefaultBranch") {
+              resolveDefaultBranchCalls += 1;
+            }
+          }),
+        );
+
+        const sweepQueue = yield* Queue.unbounded<{
+          readonly event: OrchestrationV2DomainEvent;
+          readonly delivered: Deferred.Deferred<void>;
+        }>();
+        let sweepCounter = 0;
+        const triggerAutomaticSweep = Effect.gen(function* () {
+          sweepCounter += 1;
+          const delivered = yield* Deferred.make<void>();
+          const id = `event:remote-default-cache-${sweepCounter}`;
+          yield* Queue.offer(sweepQueue, {
+            event: {
+              id: EventId.make(id),
+              type: "thread.deleted",
+              threadId: ThreadId.make(id),
+              occurredAt: at(0),
+              payload: shell({ id: ThreadId.make(id) }),
+            } as unknown as OrchestrationV2DomainEvent,
+            delivered,
+          });
+          yield* Deferred.await(delivered);
+          yield* fixture.service.drain;
+        });
+
+        yield* fixture.activate(
+          Stream.fromQueue(sweepQueue).pipe(
+            Stream.flatMap(({ event, delivered }) =>
+              Stream.make(event).pipe(
+                Stream.concat(
+                  Stream.fromEffect(Deferred.succeed(delivered, undefined)).pipe(Stream.drain),
+                ),
+              ),
+            ),
+          ),
+        );
+        yield* fixture.service.reports.pipe(
+          Stream.filter((report) => report !== null),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        yield* fixture.service.drain;
+        expect(resolveDefaultBranchCalls).toBe(1);
+
+        // Consecutive periodic automatic sweep reuses `remoteDefaultBranchCache`.
+        yield* TestClock.adjust("30 minutes");
+        yield* fixture.service.drain;
+        expect(resolveDefaultBranchCalls).toBe(1);
+
+        // Prevent timer sweeps so jumping across the 6h TTL exercises one automatic sweep.
+        allowPeriodicSweep = false;
+        yield* TestClock.setTime(NOW_MS + 5 * 60 * 60_000);
+        yield* triggerAutomaticSweep;
+        expect(resolveDefaultBranchCalls).toBe(1);
+
+        // Expired entry re-probes `ls-remote --symref`.
+        yield* TestClock.setTime(NOW_MS + 6 * 60 * 60_000);
+        yield* triggerAutomaticSweep;
+        expect(resolveDefaultBranchCalls).toBe(2);
+
+        // Manual runNow clears and bypasses `remoteDefaultBranchCache` without populating it.
+        yield* fixture.service.runNow;
+        expect(resolveDefaultBranchCalls).toBe(3);
+
+        // Next automatic sweep repopulates the cache, then a subsequent automatic sweep hits it.
+        yield* TestClock.setTime(NOW_MS + 6 * 60 * 60_000 + 60_000);
+        yield* triggerAutomaticSweep;
+        expect(resolveDefaultBranchCalls).toBe(4);
+
+        yield* TestClock.setTime(NOW_MS + 6 * 60 * 60_000 + 120_000);
+        yield* triggerAutomaticSweep;
+        expect(resolveDefaultBranchCalls).toBe(4);
+
+        // If the remote renames its default branch, a failed fetch evicts the stale cache entry so
+        // the next automatic sweep re-probes `ls-remote --symref` instead of failing for the full TTL.
+        yield* command(repo, ["push", "origin", "main:trunk"]);
+        yield* fs.writeFileString(`${remote}/HEAD`, "ref: refs/heads/trunk\n");
+        yield* command(repo, ["push", "origin", ":main"]);
+        yield* TestClock.setTime(NOW_MS + 6 * 60 * 60_000 + 180_000);
+        yield* triggerAutomaticSweep;
+        expect(resolveDefaultBranchCalls).toBe(4);
+
+        yield* TestClock.setTime(NOW_MS + 6 * 60 * 60_000 + 240_000);
+        yield* triggerAutomaticSweep;
+        expect(resolveDefaultBranchCalls).toBe(5);
       }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
     ),
 );
