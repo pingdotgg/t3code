@@ -4923,6 +4923,7 @@ export default function ChatView(props: ChatViewProps) {
       <ThreadVisitWatermark threadRef={routeThreadRef} />
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
+        dismissOnBack={!isElectron && !embedded && !backgroundThread && !poppedOut}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
       />
     </div>

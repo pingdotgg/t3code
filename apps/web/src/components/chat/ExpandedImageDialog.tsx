@@ -1,5 +1,6 @@
 import { memo, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
+import { Block } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
   ChevronLeftIcon,
@@ -10,6 +11,7 @@ import {
   TextIcon,
   XIcon,
 } from "lucide-react";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -46,6 +48,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
   onClose: () => void;
+  dismissOnBack?: boolean;
   onAttachFile?: AttachPreviewFile | undefined;
 }
 
@@ -131,9 +134,11 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
 export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   preview,
   onClose,
+  dismissOnBack,
   onAttachFile,
 }: ExpandedImageDialogProps) {
   const gt = useGT();
+  const narrow = useMediaQuery("max-md");
   const [imageOffset, setImageOffset] = useState(0);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
@@ -279,6 +284,16 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         close();
       }}
     >
+      {dismissOnBack && narrow && !isVideo && !editing && (
+        <Block
+          enableBeforeUnload={false}
+          shouldBlockFn={({ action }) => {
+            if (action !== "BACK") return false;
+            close();
+            return true;
+          }}
+        />
+      )}
       <DialogPopup
         {...composerFloatingLayerProps}
         variant="media"
@@ -519,9 +534,11 @@ registerChatOverlay((shown) => {
 
 export function ExpandedImageDialogHost({
   threadKey,
+  dismissOnBack,
   onAttachFile,
 }: {
   readonly threadKey: string;
+  readonly dismissOnBack: boolean;
   readonly onAttachFile?: AttachPreviewFile | undefined;
 }) {
   const state = useAtomValue(expandedImagePreviewAtom);
@@ -532,6 +549,7 @@ export function ExpandedImageDialogHost({
       key={expandedImageKey(preview)}
       preview={preview}
       onClose={closeExpandedImagePreview}
+      dismissOnBack={fromTimeline && dismissOnBack}
       onAttachFile={fromTimeline ? onAttachFile : undefined}
     />
   );
