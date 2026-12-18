@@ -25,8 +25,10 @@ export interface RememberedProgress {
   readonly ffmpegSeconds?: number;
   /** BuildKit steps by their `#N` id; a step's log lines carry only that id. */
   readonly dockerSteps?: ReadonlyMap<string, Determinate>;
-  /** Failures per finished pytest progress line, so each line counts once. */
-  readonly pytestFailures?: ReadonlyMap<string, number>;
+  /** Finished pytest progress lines already counted, so each counts once. */
+  readonly pytestCounted?: ReadonlySet<string>;
+  readonly pytestFailed?: number;
+  readonly pytestPercent?: number;
 }
 
 /** One parse result plus what the next parse needs. */
@@ -37,16 +39,24 @@ export interface CommandProgressSample {
   readonly remembered?: RememberedProgress;
 }
 
+/** A recognizer's reading and the line it came from; the most recent line wins. */
+interface Found {
+  readonly progress: Determinate;
+  readonly at: number;
+}
+
 interface Recognizer {
   readonly id: string;
   readonly parse: (
     lines: ReadonlyArray<string>,
     remembered: RememberedProgress,
-  ) => Determinate | undefined;
+  ) => Found | undefined;
 }
 
 const MAX_LINE_CHARS = 160;
 const SCAN_LINES = 40;
+/** Progress fits well inside this; longer lines only cost regex time. */
+const MAX_SCAN_LINE_CHARS = 512;
 const MAX_REMEMBERED_ENTRIES = 500;
 /** Agent templates are matched on the server every second, so they and their input stay small. */
 const MAX_HINT_TEMPLATE_CHARS = 200;
@@ -57,19 +67,22 @@ const HINT_BYTES = String.raw`\d[\d.,]*\s?(?:[KMGTkmgt]i?B?|B)?`;
 
 const BUILDKIT_STEP = /^#(\d+) \[(?:[\w.-]+ )?\s*(\d+)\/(\d+)\] (.+)$/u;
 const BUILDKIT_LINE = /^#(\d+) /u;
-const PYTEST_COLLECTED = /\bcollected (\d+) items?\b/u;
+const PYTEST_COLLECTED =
+  /\bcollected (\d+) items?(?: \/ (\d+) deselected)?(?: \/ (\d+) selected)?/u;
 const PYTEST_PERCENT = /\[\s*(\d{1,3})%\]\s*$/u;
 // Default output: "tests/test_a.py ..F.  [ 10%]"; -q prints the dots alone.
 const PYTEST_DOTS = /^(?:\S+\s+)?([.FEsxX]+)\s+\[\s*\d{1,3}%\]\s*$/u;
 const FFMPEG_DURATION = /Duration: (\d+:\d{2}:\d{2}(?:\.\d+)?)/u;
 
-const OSC94 = /\u001b\]9;4;(\d)(?:;(\d{1,3}))?(?:\u0007|\u001b\\)/gu;
+// The percent may be empty (`9;4;0;`), which some tools send to clear.
+const OSC94 = /\u001b\]9;4;(\d)(?:;(\d{0,3}))?(?:\u0007|\u001b\\)/gu;
 
 /**
  * Scans a raw chunk for the last OSC 9;4 report, which normalized output no longer carries.
  * `carry` is the previous chunk's end, so a report split across chunks is still found once.
  */
 export function scanOsc94Progress(chunk: string, carry = ""): Osc94Progress | undefined {
+  if (!chunk.includes("\u001b") && !carry.includes("\u001b")) return undefined;
   const text = carry + chunk;
   if (!text.includes("\u001b]9;4;")) return undefined;
   let last: Osc94Progress | undefined;
@@ -80,14 +93,7 @@ export function scanOsc94Progress(chunk: string, carry = ""): Osc94Progress | un
   return last;
 }
 
-const SIZE_UNITS: Record<string, number> = {
-  "": 1,
-  b: 1,
-  k: 1024,
-  m: 1024 ** 2,
-  g: 1024 ** 3,
-  t: 1024 ** 4,
-};
+const SIZE_UNITS: Record<string, number> = { "": 0, b: 0, k: 1, m: 2, g: 3, t: 4 };
 
 /** Reads `1,234.5`, and `8,00` or `1.234,56` as some locales print them. */
 function parseLocaleNumber(text: string): number {
@@ -98,12 +104,14 @@ function parseLocaleNumber(text: string): number {
   return Number(text.replaceAll(",", ""));
 }
 
-function parseSize(text: string): number | undefined {
-  const match = /^([\d.,]+)\s*([kmgt]?)(?:i?b)?$/iu.exec(text.trim());
+/** tqdm scales by 1000 unless told otherwise; curl, wget and an `i` in the unit scale by 1024. */
+function parseSize(text: string, base: 1000 | 1024 = 1024): number | undefined {
+  const match = /^([\d.,]+)\s*([kmgt]?)(i?)b?$/iu.exec(text.trim());
   if (!match) return undefined;
   const value = parseLocaleNumber(match[1]!);
-  const scale = SIZE_UNITS[match[2]!.toLowerCase()];
-  return Number.isFinite(value) && scale !== undefined ? value * scale : undefined;
+  const power = SIZE_UNITS[match[2]!.toLowerCase()];
+  const scale = match[3] === "" ? base : 1024;
+  return Number.isFinite(value) && power !== undefined ? value * scale ** power : undefined;
 }
 
 function parseClock(text: string): number {
@@ -115,11 +123,22 @@ function clampFraction(value: number): number {
 }
 
 function lastMatch(lines: ReadonlyArray<string>, pattern: RegExp): RegExpExecArray | undefined {
+  return lastMatchAt(lines, pattern)?.[0];
+}
+
+function lastMatchAt(
+  lines: ReadonlyArray<string>,
+  pattern: RegExp,
+): readonly [RegExpExecArray, number] | undefined {
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const match = pattern.exec(lines[index]!);
-    if (match) return match;
+    if (match) return [match, index];
   }
   return undefined;
+}
+
+function found(progress: Determinate | undefined, at: number): Found | undefined {
+  return progress === undefined ? undefined : { progress, at };
 }
 
 function counter(current: number, total: number, rest: Determinate = {}): Determinate | undefined {
@@ -137,35 +156,55 @@ function dockerStep(current: string, total: string, phase: string): Determinate 
 const docker: Recognizer = {
   id: "docker",
   parse: (lines, remembered) => {
-    const id = BUILDKIT_LINE.exec(lines.at(-1) ?? "")?.[1];
+    const last = lines.length - 1;
+    const id = BUILDKIT_LINE.exec(lines[last] ?? "")?.[1];
     const running = id === undefined ? undefined : remembered.dockerSteps?.get(id);
-    if (running) return running;
-    const buildkit = lastMatch(lines, BUILDKIT_STEP);
-    if (buildkit) return dockerStep(buildkit[2]!, buildkit[3]!, buildkit[4]!);
-    const classic = lastMatch(lines, /^Step (\d+)\/(\d+) : (.+)$/u);
-    return classic ? dockerStep(classic[1]!, classic[2]!, classic[3]!) : undefined;
+    if (running) return { progress: running, at: last };
+    const buildkit = lastMatchAt(lines, BUILDKIT_STEP);
+    if (buildkit) {
+      const [match, at] = buildkit;
+      return found(dockerStep(match[2]!, match[3]!, match[4]!), at);
+    }
+    const classic = lastMatchAt(lines, /^Step (\d+)\/(\d+) : (.+)$/u);
+    return classic
+      ? found(dockerStep(classic[0][1]!, classic[0][2]!, classic[0][3]!), classic[1])
+      : undefined;
   },
 };
+
+const TEST_COUNT = String.raw`\d+ (?:failed|passed|skipped|todo)`;
 
 const testSummary: Recognizer = {
   id: "tests",
   parse: (lines) => {
     // vitest: "Tests  3 failed | 1281 passed (2031)"; jest: "Tests: 3 failed, 1281 passed, 2031 total".
-    const vitest = lastMatch(lines, /^\s*Tests\s+(.+?)\s+\((\d+)\)\s*$/u);
-    const jest = vitest ? undefined : lastMatch(lines, /^\s*Tests:\s+(.+?),\s+(\d+) total\s*$/u);
-    const match = vitest ?? jest;
-    if (!match) return undefined;
+    const vitest = lastMatchAt(
+      lines,
+      new RegExp(String.raw`^\s*Tests\s+(${TEST_COUNT}(?: \| ${TEST_COUNT})*) \((\d+)\)\s*$`, "u"),
+    );
+    const jest = vitest
+      ? undefined
+      : lastMatchAt(
+          lines,
+          new RegExp(String.raw`^\s*Tests:\s+((?:${TEST_COUNT}, )+)(\d+) total\s*$`, "u"),
+        );
+    const hit = vitest ?? jest;
+    if (!hit) return undefined;
+    const [match, at] = hit;
     let done = 0;
     let failed = 0;
     for (const part of match[1]!.matchAll(/(\d+) (failed|passed|skipped|todo)/gu)) {
       done += Number(part[1]);
       if (part[2] === "failed") failed += Number(part[1]);
     }
-    return counter(done, Number(match[2]), {
-      unit: "items",
-      noun: "tests",
-      ...(failed > 0 ? { counts: { failed } } : {}),
-    });
+    return found(
+      counter(done, Number(match[2]), {
+        unit: "items",
+        noun: "tests",
+        ...(failed > 0 ? { counts: { failed } } : {}),
+      }),
+      at,
+    );
   },
 };
 
@@ -178,19 +217,21 @@ function pytestLineFailures(line: string): number {
 const pytest: Recognizer = {
   id: "pytest",
   parse: (lines, remembered) => {
-    const percent = lastMatch(lines, PYTEST_PERCENT);
+    const hit = lastMatchAt(lines, PYTEST_PERCENT);
     const total = remembered.pytestTotal;
-    if (!percent || total === undefined) return undefined;
-    let failed = 0;
-    for (const count of remembered.pytestFailures?.values() ?? []) failed += count;
-    const fraction = clampFraction(Number(percent[1]) / 100);
+    if (!hit || total === undefined) return undefined;
+    const failed = remembered.pytestFailed ?? 0;
+    const fraction = clampFraction(Number(hit[0][1]) / 100);
     return {
-      fraction,
-      current: Math.round(fraction * total),
-      total,
-      unit: "items",
-      noun: "tests",
-      ...(failed > 0 ? { counts: { failed } } : {}),
+      progress: {
+        fraction,
+        current: Math.round(fraction * total),
+        total,
+        unit: "items",
+        noun: "tests",
+        ...(failed > 0 ? { counts: { failed } } : {}),
+      },
+      at: hit[1],
     };
   },
 };
@@ -198,40 +239,53 @@ const pytest: Recognizer = {
 const tqdm: Recognizer = {
   id: "tqdm",
   parse: (lines) => {
-    const match = lastMatch(
+    const hit = lastMatchAt(
       lines,
       /(\d{1,3})%\|[^|]*\|\s*([\d.]+[kMGT]?)\/([\d.]+[kMGT]?)\s*\[[^\]]*?(B\/s)?\]/u,
     );
-    if (!match) return undefined;
+    if (!hit) return undefined;
+    const [match, at] = hit;
     const bytes = match[4] !== undefined;
-    const current = bytes ? parseSize(match[2]!) : Number(match[2]);
-    const total = bytes ? parseSize(match[3]!) : Number(match[3]);
+    const current = bytes ? parseSize(match[2]!, 1000) : Number(match[2]);
+    const total = bytes ? parseSize(match[3]!, 1000) : Number(match[3]);
     const fraction = clampFraction(Number(match[1]) / 100);
-    return current !== undefined && total !== undefined && Number.isFinite(current + total)
-      ? { fraction, current, total, unit: bytes ? "bytes" : "items" }
-      : { fraction };
+    return {
+      progress:
+        current !== undefined && total !== undefined && Number.isFinite(current + total)
+          ? { fraction, current, total, unit: bytes ? "bytes" : "items" }
+          : { fraction },
+      at,
+    };
   },
 };
 
 const curl: Recognizer = {
   id: "curl",
   parse: (lines) => {
-    // " 38 16.0G   38 6144M    0     0  92.0M      0  0:02:57  0:01:06  0:01:51 92.1M"
-    const meter = lastMatch(
+    // "% Total, Total, % Received, Received, % Xferd, Xferd, ...": an upload counts in Xferd.
+    const meter = lastMatchAt(
       lines,
-      /^\s*(\d{1,3})\s+([\d.]+[kMGT]?)\s+(\d{1,3})\s+([\d.]+[kMGT]?)\s+\d+\s+[\d.]+[kMGT]?\s+[\d.]+[kMGT]?\s+[\d.]+[kMGT]?\s+[\d:-]+\s+[\d:-]+\s+[\d:-]+\s+[\d.]+[kMGT]?\s*$/u,
+      /^\s*(\d{1,3})\s+([\d.]+[kMGT]?)\s+\d{1,3}\s+([\d.]+[kMGT]?)\s+\d{1,3}\s+([\d.]+[kMGT]?)\s+[\d.]+[kMGT]?\s+[\d.]+[kMGT]?\s+[\d:-]+\s+[\d:-]+\s+[\d:-]+\s+[\d.]+[kMGT]?\s*$/u,
     );
     if (meter) {
-      const total = parseSize(meter[2]!);
-      const current = parseSize(meter[4]!);
-      const fraction = clampFraction(Number(meter[3]) / 100);
-      return total && current !== undefined
-        ? { fraction, current, total, unit: "bytes" }
-        : { fraction };
+      const [match, at] = meter;
+      const total = parseSize(match[2]!);
+      const received = parseSize(match[3]!);
+      const sent = parseSize(match[4]!);
+      const fraction = clampFraction(Number(match[1]) / 100);
+      return {
+        progress:
+          total && received !== undefined && sent !== undefined
+            ? { fraction, current: Math.max(received, sent), total, unit: "bytes" }
+            : { fraction },
+        at,
+      };
     }
     // curl -#: "################                         38.2%"
-    const bar = lastMatch(lines, /^#+\s*(\d{1,3}(?:\.\d)?)%\s*$/u);
-    return bar ? { fraction: clampFraction(Number(bar[1]) / 100) } : undefined;
+    const bar = lastMatchAt(lines, /^#+\s*(\d{1,3}(?:\.\d)?)%\s*$/u);
+    return bar
+      ? { progress: { fraction: clampFraction(Number(bar[0][1]) / 100) }, at: bar[1] }
+      : undefined;
   },
 };
 
@@ -239,13 +293,18 @@ const wget: Recognizer = {
   id: "wget",
   parse: (lines) => {
     // "model.gguf   38%[=====>       ]   6.10G  92.0MB/s    eta 2m 3s"
-    const match = lastMatch(lines, /\s(\d{1,3})%\[[=> ]*\]\s+([\d.,]+[KMGT]?)\s/u);
-    if (!match) return undefined;
+    const hit = lastMatchAt(lines, /\s(\d{1,3})%\[[=> ]*\]\s+([\d.,]+[KMGT]?)\s/u);
+    if (!hit) return undefined;
+    const [match, at] = hit;
     const fraction = clampFraction(Number(match[1]) / 100);
     const current = parseSize(match[2]!);
-    return current === undefined || fraction === 0
-      ? { fraction }
-      : { fraction, current, total: Math.round(current / fraction), unit: "bytes" };
+    return {
+      progress:
+        current === undefined || fraction === 0
+          ? { fraction }
+          : { fraction, current, total: Math.round(current / fraction), unit: "bytes" },
+      at,
+    };
   },
 };
 
@@ -253,27 +312,32 @@ const rsync: Recognizer = {
   id: "rsync",
   parse: (lines) => {
     // "  6,144,000,000  38%   92.00MB/s    0:02:57"
-    const match = lastMatch(
+    const hit = lastMatchAt(
       lines,
       /^\s*([\d,]+)\s+(\d{1,3})%\s+[\d.]+[kMGT]?B\/s\s+\d+:\d{2}:\d{2}/u,
     );
-    if (!match) return undefined;
+    if (!hit) return undefined;
+    const [match, at] = hit;
     const fraction = clampFraction(Number(match[2]) / 100);
     const current = Number(match[1]!.replaceAll(",", ""));
-    return fraction === 0
-      ? { fraction }
-      : { fraction, current, total: Math.round(current / fraction), unit: "bytes" };
+    return {
+      progress:
+        fraction === 0
+          ? { fraction }
+          : { fraction, current, total: Math.round(current / fraction), unit: "bytes" },
+      at,
+    };
   },
 };
 
 const ffmpeg: Recognizer = {
   id: "ffmpeg",
   parse: (lines, remembered) => {
-    const time = lastMatch(lines, /\btime=(\d+:\d{2}:\d{2}(?:\.\d+)?)/u);
+    const hit = lastMatchAt(lines, /\btime=(\d+:\d{2}:\d{2}(?:\.\d+)?)/u);
     const total = remembered.ffmpegSeconds;
-    if (!time || total === undefined) return undefined;
-    const current = Math.min(total, parseClock(time[1]!));
-    return counter(current, total, { unit: "seconds" });
+    if (!hit || total === undefined) return undefined;
+    const current = Math.min(total, parseClock(hit[0][1]!));
+    return found(counter(current, total, { unit: "seconds" }), hit[1]);
   },
 };
 
@@ -345,9 +409,11 @@ function hinted(
   return undefined;
 }
 
-function bounded<V>(map: Map<string, V>): Map<string, V> {
-  while (map.size > MAX_REMEMBERED_ENTRIES) map.delete(map.keys().next().value!);
-  return map;
+function bounded<C extends Map<string, unknown> | Set<string>>(collection: C): C {
+  while (collection.size > MAX_REMEMBERED_ENTRIES) {
+    collection.delete(collection.keys().next().value!);
+  }
+  return collection;
 }
 
 function remember(
@@ -357,28 +423,52 @@ function remember(
   const collected = lastMatch(lines, PYTEST_COLLECTED);
   const duration = lastMatch(lines, FFMPEG_DURATION);
   const dockerSteps = new Map(previous.dockerSteps);
-  const pytestFailures = new Map(previous.pytestFailures);
+  // Evicting an old line keeps its failures in the total; only the newest lines are seen again.
+  let pytestCounted = new Set(previous.pytestCounted);
+  let pytestFailed = previous.pytestFailed ?? 0;
+  // A new pytest session (a `collected` line, or a percent lower than the last) starts its count.
+  let pytestPercent = previous.pytestPercent;
   for (const raw of lines) {
     const line = raw.trim();
     const step = BUILDKIT_STEP.exec(line);
     const progress = step ? dockerStep(step[2]!, step[3]!, step[4]!) : undefined;
     if (step && progress) dockerSteps.set(step[1]!, progress);
-    if (PYTEST_PERCENT.test(line)) {
-      const failed = pytestLineFailures(line);
-      if (failed > 0) pytestFailures.set(line, failed);
+    // Everything after a `collected` line in view is in view too, so recounting from it is exact.
+    if (PYTEST_COLLECTED.test(line)) {
+      pytestCounted = new Set();
+      pytestFailed = 0;
+      pytestPercent = undefined;
+      continue;
+    }
+    const percent = PYTEST_PERCENT.exec(line);
+    if (!percent) continue;
+    const value = Number(percent[1]);
+    if (pytestPercent !== undefined && value < pytestPercent) {
+      pytestCounted = new Set();
+      pytestFailed = 0;
+    }
+    pytestPercent = value;
+    if (pytestCounted.has(line)) continue;
+    const failed = pytestLineFailures(line);
+    if (failed > 0) {
+      pytestCounted.add(line);
+      pytestFailed += failed;
     }
   }
-  const pytestTotal = collected ? Number(collected[1]) : previous.pytestTotal;
+  const pytestTotal = collected
+    ? Number(collected[3] ?? Number(collected[1]) - Number(collected[2] ?? 0))
+    : previous.pytestTotal;
   const ffmpegSeconds = duration ? parseClock(duration[1]!) : previous.ffmpegSeconds;
   return {
     ...(pytestTotal === undefined ? {} : { pytestTotal }),
     ...(ffmpegSeconds === undefined ? {} : { ffmpegSeconds }),
     ...(dockerSteps.size > 0 ? { dockerSteps: bounded(dockerSteps) } : {}),
-    ...(pytestFailures.size > 0 ? { pytestFailures: bounded(pytestFailures) } : {}),
+    ...(pytestCounted.size > 0 ? { pytestCounted: bounded(pytestCounted), pytestFailed } : {}),
+    ...(pytestPercent === undefined ? {} : { pytestPercent }),
   };
 }
 
-/** Specific formats are trusted on the first frame. */
+/** Specific formats are trusted on the first frame; on the same line, the earlier one wins. */
 const RECOGNIZERS: ReadonlyArray<Recognizer> = [
   docker,
   testSummary,
@@ -425,7 +515,9 @@ export function parseCommandProgress(
   osc94?: Osc94Progress,
   hint?: CompiledCommandProgressHint,
 ): CommandProgressSample {
-  const all = screenTail.split("\n");
+  const all = screenTail
+    .split("\n")
+    .map((line) => (line.length > MAX_SCAN_LINE_CHARS ? line.slice(-MAX_SCAN_LINE_CHARS) : line));
   const remembered = remember(all, previous?.remembered);
   const lines = all.slice(-SCAN_LINES);
   while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") lines.pop();
@@ -440,11 +532,18 @@ export function parseCommandProgress(
   if (fromHint) {
     return { progress: compact({ ...fromHint, lastLine, recognizer: "hint" }), remembered };
   }
+  let latest: (Found & { readonly id: string }) | undefined;
   for (const recognizer of RECOGNIZERS) {
-    const found = recognizer.parse(lines, remembered);
-    if (found) {
-      return { progress: compact({ ...found, lastLine, recognizer: recognizer.id }), remembered };
+    const reading = recognizer.parse(lines, remembered);
+    if (reading && (latest === undefined || reading.at > latest.at)) {
+      latest = { ...reading, id: recognizer.id };
     }
+  }
+  if (latest) {
+    return {
+      progress: compact({ ...latest.progress, lastLine, recognizer: latest.id }),
+      remembered,
+    };
   }
   const generic = lastLine === undefined ? undefined : genericMatch(lastLine);
   if (generic) {

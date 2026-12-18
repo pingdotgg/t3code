@@ -82,7 +82,8 @@ describe("parseCommandProgress", () => {
     [
       "tqdm bytes",
       "model.bin:  38%|███▊      | 6.10G/16.0G [01:06<01:47, 92.0MB/s]",
-      { fraction: 0.38, current: 6.1 * GB, total: 16 * GB, unit: "bytes", recognizer: "tqdm" },
+      // tqdm's unit_scale divides by 1000.
+      { fraction: 0.38, current: 6.1e9, total: 16e9, unit: "bytes", recognizer: "tqdm" },
     ],
     [
       "curl meter",
@@ -112,6 +113,21 @@ describe("parseCommandProgress", () => {
       "pytest default output with a failure",
       "collected 30 items\n\ntests/test_a.py ..F.......                                [ 33%]",
       { current: 10, total: 30, counts: { failed: 1 }, recognizer: "pytest" },
+    ],
+    [
+      "pytest with deselected tests",
+      "collected 100 items / 90 deselected / 10 selected\n\n.....                [ 50%]",
+      { current: 5, total: 10, recognizer: "pytest" },
+    ],
+    [
+      "a curl upload",
+      "  50  1000    0     0   50   500      0    250  0:00:04  0:00:02  0:00:02   250",
+      { fraction: 0.5, current: 500, total: 1000, unit: "bytes", recognizer: "curl" },
+    ],
+    [
+      "a later tool's progress over an earlier summary",
+      "      Tests  1 passed (1)\nmodel.bin:  50%|█████     | 5/10 [00:05<00:05, 1.00it/s]",
+      { fraction: 0.5, current: 5, total: 10, recognizer: "tqdm" },
     ],
     [
       "rsync progress2",
@@ -156,6 +172,17 @@ describe("parseCommandProgress", () => {
   ])("keeps the %s after it scrolls away", (_name, first, later, expected) => {
     const sample = parseCommandProgress(first);
     expect(parseCommandProgress(later, sample).progress).toMatchObject(expected);
+  });
+
+  it("counts only the latest pytest session's failures", () => {
+    const tail = [
+      "collected 2 items",
+      "tests/test_a.py F.                                                   [100%]",
+      "1 failed, 1 passed in 0.12s",
+      "collected 1 item",
+      "tests/test_b.py .                                                    [100%]",
+    ].join("\n");
+    expect(parseCommandProgress(tail).progress?.counts).toBeUndefined();
   });
 
   it("shows a generic count as a bar only after a second frame confirms it", () => {
@@ -212,6 +239,7 @@ describe("scanOsc94Progress", () => {
     expect(scanOsc94Progress("plain text")).toBeUndefined();
     expect(scanOsc94Progress("4;1;55\u0007", "\u001b]9;")).toEqual({ state: 1, percent: 55 });
     expect(scanOsc94Progress("plain", "\u001b]9;4;1;40\u0007")).toBeUndefined();
+    expect(scanOsc94Progress("\u001b]9;4;0;\u0007")).toEqual({ state: 0, percent: 0 });
   });
 });
 
