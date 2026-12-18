@@ -17,6 +17,7 @@ const canonicalizeLeaseKey = (cwd: string, isWindows: boolean): string => {
   const resolved = NodePath.resolve(cwd);
   let candidate = cwd;
   const missingSuffix: Array<string> = [];
+  const seen = new Set<string>();
   let canonical = resolved;
   while (true) {
     try {
@@ -25,6 +26,17 @@ const canonicalizeLeaseKey = (cwd: string, isWindows: boolean): string => {
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
         break;
+      }
+      try {
+        const linkPath = candidate.replace(/[/\\]+$/, "") || candidate;
+        if (NodeFS.lstatSync(linkPath).isSymbolicLink()) {
+          if (seen.has(linkPath)) break;
+          seen.add(linkPath);
+          candidate = NodePath.resolve(NodePath.dirname(linkPath), NodeFS.readlinkSync(linkPath));
+          continue;
+        }
+      } catch {
+        // Not a readable symlink; walk up to the nearest existing ancestor.
       }
       const parent = NodePath.dirname(candidate);
       if (parent === candidate) break;
