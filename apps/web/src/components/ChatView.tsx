@@ -718,26 +718,22 @@ export default function ChatView(props: ChatViewProps) {
   const [offlineEditSession, setOfflineEditSession] = useState<{
     readonly messageId: MessageId;
     readonly threadKey: string;
-    readonly draftTarget: typeof baseComposerDraftTarget;
-    readonly savedPrompt: string;
+    readonly editDraftId: DraftId;
   } | null>(null);
   const offlineEditSessionRef = useRef(offlineEditSession);
   const editingOfflineMessageId =
     offlineEditSession?.threadKey === routeThreadKey ? offlineEditSession.messageId : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the outbox message in the external registry and restores the original thread's draft when leaving or unmounting
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the outbox message in the external registry and clears the ephemeral edit draft when leaving or unmounting
   useEffect(() => {
     if (offlineEditSession === null || offlineEditSession.threadKey !== routeThreadKey) return;
     offlineEditSessionRef.current = offlineEditSession;
     const releaseHold = holdWebOutboxMessage(offlineEditSession.messageId, routeThreadKey);
     return () => {
       releaseHold();
-      // If leaving this thread or unmounting while this edit session is still active, restore its saved draft.
       if (offlineEditSessionRef.current === offlineEditSession) {
         offlineEditSessionRef.current = null;
         setOfflineEditSession(null);
-        useComposerDraftStore
-          .getState()
-          .setPrompt(offlineEditSession.draftTarget, offlineEditSession.savedPrompt);
+        useComposerDraftStore.getState().clearComposerContent(offlineEditSession.editDraftId);
       }
     };
   }, [offlineEditSession, routeThreadKey]);
@@ -746,30 +742,30 @@ export default function ChatView(props: ChatViewProps) {
     if (active === null || active.threadKey !== routeThreadKey) return;
     offlineEditSessionRef.current = null;
     setOfflineEditSession(null);
-    useComposerDraftStore.getState().setPrompt(active.draftTarget, active.savedPrompt);
-    promptRef.current = active.savedPrompt;
+    useComposerDraftStore.getState().clearComposerContent(active.editDraftId);
+    const restoredPrompt =
+      useComposerDraftStore.getState().getComposerDraft(baseComposerDraftTarget)?.prompt ?? "";
+    promptRef.current = restoredPrompt;
     composerRef.current?.resetCursorState({
-      prompt: active.savedPrompt,
-      cursor: active.savedPrompt.length,
+      prompt: restoredPrompt,
+      cursor: restoredPrompt.length,
     });
   };
   const beginOfflineMessageEdit = (message: WebQueuedThreadMessage) => {
-    const existingForThread =
-      offlineEditSession?.threadKey === routeThreadKey ? offlineEditSession : null;
-    const savedPrompt =
-      existingForThread !== null
-        ? existingForThread.savedPrompt
-        : (useComposerDraftStore.getState().getComposerDraft(baseComposerDraftTarget)?.prompt ??
-          "");
+    if (offlineEditSession !== null && offlineEditSession.messageId !== message.messageId) {
+      useComposerDraftStore.getState().clearComposerContent(offlineEditSession.editDraftId);
+    }
+    // Use an isolated ephemeral draft target so the user's persisted thread draft is never
+    // overwritten or lost if the browser restarts mid-edit.
+    const editDraftId = DraftId.make(`offline-edit:${routeThreadKey}:${message.messageId}`);
     const nextSession = {
       messageId: message.messageId,
       threadKey: routeThreadKey,
-      draftTarget: baseComposerDraftTarget,
-      savedPrompt,
+      editDraftId,
     };
     offlineEditSessionRef.current = nextSession;
     setOfflineEditSession(nextSession);
-    useComposerDraftStore.getState().setPrompt(baseComposerDraftTarget, message.draftText);
+    useComposerDraftStore.getState().setPrompt(editDraftId, message.draftText);
     promptRef.current = message.draftText;
     composerRef.current?.resetCursorState({
       prompt: message.draftText,
@@ -797,9 +793,9 @@ export default function ChatView(props: ChatViewProps) {
     }
     // Do not clobber a replacement edit or another thread if the user navigated away while saving.
     if (offlineEditSessionRef.current !== session) return;
-    offlineEditSessionRef.current = null;
-    setOfflineEditSession(null);
     if (result._tag !== "saved") {
+      // Keep the ephemeral edit draft open on conflict/removal so neither the edit nor the
+      // underlying thread draft is lost.
       toastManager.add({
         type: "warning",
         title:
@@ -810,23 +806,30 @@ export default function ChatView(props: ChatViewProps) {
       });
       return;
     }
-    // Preserve text typed while IndexedDB was writing.
+    // Preserve text typed into the edit draft while IndexedDB was writing.
     if (
       currentRouteThreadKeyRef.current === session.threadKey &&
       promptRef.current !== submittedRawPrompt
     ) {
       return;
     }
-    useComposerDraftStore.getState().setPrompt(session.draftTarget, session.savedPrompt);
+    offlineEditSessionRef.current = null;
+    setOfflineEditSession(null);
+    useComposerDraftStore.getState().clearComposerContent(session.editDraftId);
     if (currentRouteThreadKeyRef.current === session.threadKey) {
-      promptRef.current = session.savedPrompt;
+      const restoredPrompt =
+        useComposerDraftStore.getState().getComposerDraft(baseComposerDraftTarget)?.prompt ?? "";
+      promptRef.current = restoredPrompt;
       composerRef.current?.resetCursorState({
-        prompt: session.savedPrompt,
-        cursor: session.savedPrompt.length,
+        prompt: restoredPrompt,
+        cursor: restoredPrompt.length,
       });
     }
   };
-  const composerDraftTarget = queuedRunEdit.draftTarget;
+  const composerDraftTarget =
+    offlineEditSession?.threadKey === routeThreadKey
+      ? offlineEditSession.editDraftId
+      : queuedRunEdit.draftTarget;
   const reportedModelSelection = serverProjection
     ? deriveReportedModelSelection(serverProjection)
     : null;
