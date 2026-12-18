@@ -31,7 +31,9 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   each generation in order ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)). A key
   the newest manifest leaves out stops working, the pinned key included. The relay keeps serving
   every generation so environments that fell behind can catch up.
-- **Rotating the mint key.**
+- **Rotating the mint key.** Only server builds with manifest support
+  ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)) follow a rotation on their
+  own, so ship that release first and give users time to update before step 3.
   1. Publish a manifest with the old and new keys, signed by the old key. Builds that do not
      support the new key's algorithm keep it and ignore it, so a post-quantum key can be published
      before every build supports it.
@@ -40,6 +42,13 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   4. Publish a manifest with only the new key, signed by the new key. Webhooks held in the offline
      inbox are not stranded: the inbox signs each one again when it sends it
      ([`deliveryProof.ts`](../../infra/relay/src/hooks/deliveryProof.ts)).
+
+  Older builds never fetch manifests: from step 3 they reject every relay token, so T3 Connect
+  stops working for them. Updating fixes that on its own, because the updated server follows the
+  manifests from the key it pinned. Otherwise the user must relink (`t3 connect link`), which pins
+  the relay's current key. Relinking does not help once the relay signs only with a post-quantum
+  key, since links still pin an Ed25519 key, so those builds must update.
+
 - **An unknown key means "retry", not "forged".** When a token names a key the environment has not
   discovered yet, webhooks get 503 so the relay retries with the same delivery id, and health and
   mint requests get 500 instead of 401.
