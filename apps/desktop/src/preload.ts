@@ -161,8 +161,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_FRAME_CHANNEL, frame),
   setFloatingBotIgnoreMouseEvents: (ignore) =>
     ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL, ignore),
-  moveFloatingBotBy: (deltaX, deltaY) =>
-    ipcRenderer.send(IpcChannels.MOVE_FLOATING_BOT_BY_CHANNEL, { deltaX, deltaY }),
+  setFloatingBotDrag: (active) =>
+    ipcRenderer.send(IpcChannels.SET_FLOATING_BOT_DRAG_CHANNEL, active),
   setFloatingBotShortcut: (accelerator) =>
     ipcRenderer.invoke(IpcChannels.SET_FLOATING_BOT_SHORTCUT_CHANNEL, accelerator),
   onFloatingBotToggle: (listener) => {

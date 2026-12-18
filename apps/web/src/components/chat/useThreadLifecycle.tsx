@@ -35,13 +35,14 @@ import {
   isBackgroundWorkStopPending,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { useMarkThreadVisited, useThreadActions } from "../../hooks/useThreadActions";
+import { SideThreadPanelContext } from "../../hooks/useSideThreadTrigger";
 import { settleAndAdvance } from "../../settleAndAdvance";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type SetStateAction, useRef, useState } from "react";
+import { type SetStateAction, use, useRef, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -203,6 +204,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const navigate = useNavigate();
   const view = useOwnerWindow();
   const router = useRouter();
+  const hasSideThreadPanel = use(SideThreadPanelContext);
   const { settleThread, pinThread, confirmAndUnpinThread, markThreadUnread } = useThreadActions();
   const returnToMainWindow = useReturnToMainWindow();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
@@ -534,7 +536,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     ) {
       openSideThread({
         threadRef,
-        panelRef: activeThreadRef,
+        panelRef: hasSideThreadPanel ? activeThreadRef : null,
         intent: intent ?? "primary",
         navigate: (ref) =>
           void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),

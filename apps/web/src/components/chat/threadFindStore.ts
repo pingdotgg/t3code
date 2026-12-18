@@ -69,15 +69,17 @@ export function threadFindStoreOf(view: Window): typeof useThreadFindStore {
 }
 
 /** The find of the window that shows the thread. */
-function findStoreFor(threadKey: string): typeof useThreadFindStore {
+function findStoreFor(threadKey: string, view?: Window): typeof useThreadFindStore {
+  if (view !== undefined) return threadFindStoreOf(view);
   const threadRef = parseScopedThreadKey(threadKey);
-  const view = threadRef ? threadPopoutWindow(threadRef) : undefined;
-  return view ? threadFindStoreOf(view) : useThreadFindStore;
+  const popout = threadRef ? threadPopoutWindow(threadRef) : undefined;
+  return popout ? threadFindStoreOf(popout) : useThreadFindStore;
 }
 
 /** What find needs from the timeline that shows a thread. */
 interface ThreadFindTimeline {
   readonly threadKey: string;
+  readonly view?: Window | undefined;
   readonly readPosition: ThreadFindPositionReader;
   /** Opening find is manual navigation: it releases live follow. */
   readonly navigate: () => void;
@@ -86,9 +88,16 @@ interface ThreadFindTimeline {
 // One per mounted timeline, as a side chat shows its own beside the thread's.
 const attachedTimelines = new Set<ThreadFindTimeline>();
 
-function timelineFor(threadKey: string): ThreadFindTimeline | null {
+function timelineFor(threadKey: string, view?: Window): ThreadFindTimeline | null {
+  const threadRef = view === undefined ? parseScopedThreadKey(threadKey) : null;
+  const targetView =
+    view ?? (threadRef ? threadPopoutWindow(threadRef) : undefined) ?? globalThis.window;
   let found: ThreadFindTimeline | null = null;
-  for (const timeline of attachedTimelines) if (timeline.threadKey === threadKey) found = timeline;
+  for (const timeline of attachedTimelines) {
+    if (timeline.threadKey !== threadKey) continue;
+    if (timeline.view !== undefined && timeline.view !== targetView) continue;
+    found = timeline;
+  }
   return found;
 }
 
@@ -100,8 +109,12 @@ export function attachThreadFindTimeline(timeline: ThreadFindTimeline): () => vo
   };
 }
 
-function readThreadFindPosition(threadKey: string, query: string): ThreadFindStart | undefined {
-  return timelineFor(threadKey)?.readPosition(query);
+function readThreadFindPosition(
+  threadKey: string,
+  query: string,
+  view?: Window,
+): ThreadFindStart | undefined {
+  return timelineFor(threadKey, view)?.readPosition(query);
 }
 
 /**
@@ -110,19 +123,19 @@ function readThreadFindPosition(threadKey: string, query: string): ThreadFindSta
  * before the route switched or the thread painted) releases follow itself as
  * it opens on the thread.
  */
-function announceOpening(previous: ThreadFindState, threadKey: string): void {
-  if (previous.threadKey !== threadKey) timelineFor(threadKey)?.navigate();
+function announceOpening(previous: ThreadFindState, threadKey: string, view?: Window): void {
+  if (previous.threadKey !== threadKey) timelineFor(threadKey, view)?.navigate();
 }
 
 /** Opens find, or refocuses it and restarts its search from the viewport when already open. */
-export function openThreadFind(threadKey: string): void {
-  const store = findStoreFor(threadKey);
+export function openThreadFind(threadKey: string, view?: Window): void {
+  const store = findStoreFor(threadKey, view);
   const previous = store.getState();
   const current = previous.threadKey === threadKey ? previous : CLOSED_THREAD_FIND;
   const value = previous.seed?.threadKey === threadKey ? previous.seed.query : current.query;
   const query = value.trim();
-  const start = query ? readThreadFindPosition(threadKey, query) : undefined;
-  announceOpening(previous, threadKey);
+  const start = query ? readThreadFindPosition(threadKey, query, view) : undefined;
+  announceOpening(previous, threadKey, view);
   store.setState({
     ...current,
     threadKey,
@@ -172,15 +185,15 @@ export function openThreadFindOnQuery(threadKey: string, find: PendingThreadFind
 }
 
 /** Cmd+E changes the query without opening or focusing Find. */
-export function setThreadFindSelection(threadKey: string, query: string): void {
-  const store = findStoreFor(threadKey);
-  if (store.getState().threadKey === threadKey) setThreadFindQuery(threadKey, query);
+export function setThreadFindSelection(threadKey: string, query: string, view?: Window): void {
+  const store = findStoreFor(threadKey, view);
+  if (store.getState().threadKey === threadKey) setThreadFindQuery(threadKey, query, view);
   else store.setState({ seed: { threadKey, query } });
 }
 
-export function setThreadFindQuery(threadKey: string, query: string): void {
-  const start = readThreadFindPosition(threadKey, query.trim());
-  findStoreFor(threadKey).setState((previous) => ({
+export function setThreadFindQuery(threadKey: string, query: string, view?: Window): void {
+  const start = readThreadFindPosition(threadKey, query.trim(), view);
+  findStoreFor(threadKey, view).setState((previous) => ({
     query,
     offset: 0,
     start,
@@ -196,8 +209,8 @@ export function closeThreadFind(): void {
 }
 
 /** Closes find if it is open in `threadKey`, leaving another thread's find alone. */
-export function closeThreadFindIn(threadKey: string): void {
-  const store = findStoreFor(threadKey);
+export function closeThreadFindIn(threadKey: string, view?: Window): void {
+  const store = findStoreFor(threadKey, view);
   const state = store.getState();
   if (state.threadKey === threadKey) store.setState({ ...CLOSED_THREAD_FIND, seed: state.seed });
   else if (state.seed?.threadKey === threadKey) store.setState({ seed: null });

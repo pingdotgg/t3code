@@ -9,6 +9,7 @@ export const DEFAULT_FLOATING_BOT_ACCELERATOR = "Alt+`";
 export interface FloatingBotNativeGlass {
   readonly kind: FloatingBotNativeGlassKind;
   readonly updateFrame: (frame: FloatingBotGlassFrame, contentHeight: number) => void;
+  readonly isPrimaryMouseButtonDown: () => boolean | null;
   readonly dispose: () => void;
 }
 
@@ -55,6 +56,63 @@ export function computeFloatingBotPanelBounds(
       : { x: workArea.x + rememberedOffset.x, y: workArea.y + rememberedOffset.y };
   const clamped = clampFloatingBotPosition(desired, { width, height }, workArea);
   return { x: clamped.x, y: clamped.y, width, height };
+}
+
+export function computeFloatingBotDraggedPosition(
+  startCursor: FloatingBotPoint,
+  currentCursor: FloatingBotPoint,
+  startBounds: FloatingBotRect,
+  activeWorkArea: FloatingBotRect,
+  allWorkAreas: ReadonlyArray<FloatingBotRect> = [activeWorkArea],
+  visibleTopInset = 0,
+): FloatingBotPoint {
+  const workAreas = allWorkAreas.length > 0 ? allWorkAreas : [activeWorkArea];
+  let minX = workAreas[0]!.x;
+  let maxRight = workAreas[0]!.x + workAreas[0]!.width;
+  for (const area of workAreas) {
+    if (area.x < minX) minX = area.x;
+    const right = area.x + area.width;
+    if (right > maxRight) maxRight = right;
+  }
+  const maxX = Math.max(minX, maxRight - startBounds.width);
+  const rawX = startBounds.x + (currentCursor.x - startCursor.x);
+  const clampedX = Math.round(Math.min(Math.max(rawX, minX), maxX));
+
+  const overlapping = workAreas.filter(
+    (area) => area.x < clampedX + startBounds.width && area.x + area.width > clampedX,
+  );
+  const verticalAreas = overlapping.length > 0 ? overlapping : [activeWorkArea];
+  let topMostY = verticalAreas[0]!.y;
+  let bottomMostY = verticalAreas[0]!.y + verticalAreas[0]!.height;
+  for (const area of verticalAreas) {
+    if (area.y < topMostY) topMostY = area.y;
+    const bottom = area.y + area.height;
+    if (bottom > bottomMostY) bottomMostY = bottom;
+  }
+  const clampedInset = Math.max(0, Math.min(startBounds.height - 64, visibleTopInset));
+  const minY = topMostY - clampedInset;
+  const maxY = Math.max(minY, bottomMostY - startBounds.height);
+  const rawY = startBounds.y + (currentCursor.y - startCursor.y);
+  return {
+    x: clampedX,
+    y: Math.round(Math.min(Math.max(rawY, minY), maxY)),
+  };
+}
+
+export function isPointInsideFloatingBotFrame(
+  point: FloatingBotPoint,
+  windowBounds: Pick<FloatingBotRect, "x" | "y">,
+  frame: Pick<FloatingBotGlassFrame, "x" | "y" | "width" | "height">,
+  padding: number,
+): boolean {
+  const localX = point.x - windowBounds.x;
+  const localY = point.y - windowBounds.y;
+  return (
+    localX >= frame.x - padding &&
+    localX <= frame.x + frame.width + padding &&
+    localY >= frame.y - padding &&
+    localY <= frame.y + frame.height + padding
+  );
 }
 
 export function toAppKitViewRect(
@@ -123,6 +181,7 @@ interface MacObjcRuntime {
   readonly msgSendPtrCStr: (target: unknown, sel: unknown, arg1: string) => unknown;
   readonly msgSendPtrRect: (target: unknown, sel: unknown, rect: CGRectValue) => unknown;
   readonly msgSendBool: (target: unknown, sel: unknown) => boolean;
+  readonly msgSendUInt64: (target: unknown, sel: unknown) => number | bigint;
   readonly msgSendVoid: (target: unknown, sel: unknown) => void;
   readonly msgSendVoidPtr: (target: unknown, sel: unknown, arg1: unknown) => void;
   readonly msgSendVoidBool: (target: unknown, sel: unknown, arg1: boolean) => void;
@@ -184,6 +243,7 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
           "void* objc_msgSend(void* target, void* sel, T3FloatingBotCGRect rect)",
         ),
         msgSendBool: objc.func("bool objc_msgSend(void* target, void* sel)"),
+        msgSendUInt64: objc.func("uint64_t objc_msgSend(void* target, void* sel)"),
         msgSendVoid: objc.func("void objc_msgSend(void* target, void* sel)"),
         msgSendVoidPtr: objc.func("void objc_msgSend(void* target, void* sel, void* arg1)"),
         msgSendVoidBool: objc.func("void objc_msgSend(void* target, void* sel, bool arg1)"),
@@ -207,6 +267,7 @@ function makeNoopGlass(kind: FloatingBotNativeGlassKind): FloatingBotNativeGlass
   return {
     kind,
     updateFrame: () => {},
+    isPrimaryMouseButtonDown: () => null,
     dispose: () => {},
   };
 }
@@ -231,6 +292,7 @@ export async function attachFloatingBotNativeGlass(
     const nsColorClass = rt.objcGetClass("NSColor");
     const nsStringClass = rt.objcGetClass("NSString");
     const nsAppearanceClass = rt.objcGetClass("NSAppearance");
+    const nsEventClass = rt.objcGetClass("NSEvent");
     const caTransactionClass = rt.objcGetClass("CATransaction");
     const glassClass = rt.objcGetClass("NSGlassEffectView");
     const visualClass = rt.objcGetClass("NSVisualEffectView");
@@ -331,6 +393,15 @@ export async function attachFloatingBotNativeGlass(
         }
         if (caTransactionClass) {
           rt.msgSendVoid(caTransactionClass, rt.sel("commit"));
+        }
+      },
+      isPrimaryMouseButtonDown: () => {
+        if (disposed || !nsEventClass) return null;
+        try {
+          const pressed = rt.msgSendUInt64(nsEventClass, rt.sel("pressedMouseButtons"));
+          return (BigInt(pressed) & 1n) !== 0n;
+        } catch {
+          return null;
         }
       },
       dispose: () => {

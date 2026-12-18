@@ -2,10 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   clampFloatingBotPosition,
+  computeFloatingBotDraggedPosition,
   computeFloatingBotPanelBounds,
   FLOATING_BOT_BOTTOM_MARGIN,
   FLOATING_BOT_PANEL_HEIGHT,
   FLOATING_BOT_PANEL_WIDTH,
+  isPointInsideFloatingBotFrame,
   parseFloatingBotGlassFrame,
   toAppKitViewRect,
 } from "./FloatingBotGlass.ts";
@@ -34,6 +36,58 @@ describe("FloatingBotGlass", () => {
       workArea,
     );
     expect(clamped).toEqual({ x: 100, y: 40 + 900 - 640 });
+
+    // Absolute cursor tracking keeps drag positions drift-free and clamped to the cursor display.
+    expect(
+      computeFloatingBotDraggedPosition(
+        { x: 500, y: 600 },
+        { x: 420, y: 540 },
+        { x: 300, y: 200, width: 496, height: 640 },
+        workArea,
+      ),
+    ).toEqual({ x: 220, y: 140 });
+
+    // Multi-monitor dragging straddles both horizontal and vertically stacked seams smoothly.
+    const secondDisplay = { x: 1540, y: 40, width: 1440, height: 900 };
+    expect(
+      computeFloatingBotDraggedPosition(
+        { x: 1300, y: 700 },
+        { x: 1580, y: 200 },
+        { x: 1044, y: 300, width: 496, height: 640 },
+        secondDisplay,
+        [workArea, secondDisplay],
+        412,
+      ),
+    ).toEqual({ x: 1324, y: -200 });
+
+    const upperDisplay = { x: 100, y: -860, width: 1440, height: 900 };
+    expect(
+      computeFloatingBotDraggedPosition(
+        { x: 500, y: 200 },
+        { x: 500, y: -40 },
+        { x: 300, y: 120, width: 496, height: 640 },
+        upperDisplay,
+        [upperDisplay, workArea],
+        0,
+      ),
+    ).toEqual({ x: 300, y: -120 });
+
+    expect(
+      isPointInsideFloatingBotFrame(
+        { x: 315, y: 640 },
+        { x: 300, y: 200 },
+        { x: 20, y: 452, width: 456, height: 164 },
+        24,
+      ),
+    ).toBe(true);
+    expect(
+      isPointInsideFloatingBotFrame(
+        { x: 315, y: 300 },
+        { x: 300, y: 200 },
+        { x: 20, y: 452, width: 456, height: 164 },
+        24,
+      ),
+    ).toBe(false);
   });
 
   it("converts CSS top-down coordinates to AppKit bottom-up coordinates when unflipped", () => {

@@ -9,8 +9,10 @@ import {
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { use } from "react";
 
 import type { TurnItemSource } from "../components/chat/timelineRowContext";
+import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
 import {
   selectActiveRightPanelSurface,
   selectThreadRightPanelState,
@@ -45,6 +47,7 @@ export function useLinkedThreadOpener(
   readonly open: (intent: SideThreadOpenIntent) => void;
 } | null {
   const navigate = useNavigate();
+  const hasSideThreadPanel = use(SideThreadPanelContext);
   const viaEnvironmentId = panelRef.environmentId;
   const own = useEnvironment(thread?.environmentId ?? null);
   const connected = own?.connection.phase === "connected";
@@ -65,7 +68,7 @@ export function useLinkedThreadOpener(
     open: (intent) => {
       if (mode === "linked") {
         openLinkedThreadRead({
-          panelRef,
+          panelRef: hasSideThreadPanel ? panelRef : null,
           target: {
             viaEnvironmentId,
             environmentId: thread.environmentId,
