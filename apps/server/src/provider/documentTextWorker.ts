@@ -43,6 +43,9 @@ const OFFICE_MATH_NAMESPACES = new Set([
 const OFFICE_MATH_ELEMENTS = new Set([
   "acc",
   "accPr",
+  "bar",
+  "barPr",
+  "pos",
   "phant",
   "phantPr",
   "show",
@@ -57,6 +60,7 @@ const OFFICE_MATH_ELEMENTS = new Set([
   "begChr",
   "sepChr",
   "endChr",
+  "eqArr",
   "m",
   "mr",
   "f",
@@ -69,6 +73,10 @@ const OFFICE_MATH_ELEMENTS = new Set([
   "e",
   "radPr",
   "degHide",
+  "limLow",
+  "limUpp",
+  "lim",
+  "sPre",
   "sSub",
   "sSubSup",
   "sSup",
@@ -81,6 +89,8 @@ const WORD_DRAWING_NAMESPACES = new Set([
 ]);
 const IMAGE_PATH =
   /^(?:file:|[a-z]:[\\/]|[\\/]|\.{1,2}[\\/])|^(?:\S+|[^\\/]*[\\/].*)\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
+// Only a lone file name or path: prose can mention a path, like "Wiring is in diagrams/flow.png".
+const IMAGE_FILE = /^\S+\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
 const DRAWING_PICTURE_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/drawingml/2006/picture",
   "http://purl.oclc.org/ooxml/drawingml/picture",
@@ -415,6 +425,17 @@ function formatOfficeMathFraction(node: XmlNode) {
   }
 }
 
+// Equation arrays stack aligned equations and cases, like MathML table rows.
+function formatOfficeMathEquationArray(node: XmlNode) {
+  const rows = children(node).filter(
+    (child) => child.name === "e" && child.officeMath === "element" && child.hasText,
+  );
+  if (!rows.length || node.children.some((child) => typeof child === "string")) return;
+  if (children(node).some((child) => child.hasText && !rows.includes(child))) return;
+  node.mathExpression = true;
+  node.children = rows.flatMap((row, index) => (index ? ["; ", row] : [row]));
+}
+
 function formatOfficeMathMatrix(node: XmlNode) {
   if (!node.hasText) return;
   const matrix: XmlNode["children"] = ["["];
@@ -506,15 +527,21 @@ function isPrimeScript(node: XmlNode) {
 
 function formatOfficeMathAccent(node: XmlNode) {
   const parts = children(node).filter((part) => part.officeMath === "element");
-  const properties = parts.find((part) => part.name === "accPr");
+  const properties = parts.find((part) => part.name === "accPr" || part.name === "barPr");
   const base = parts.find((part) => part.name === "e");
   if (!base || properties?.hasText || !hasVisibleText(base)) return;
   if (node.children.some((part) => part !== properties && part !== base)) return;
 
   // An omitted chr supplies a circumflex. An explicit empty chr omits the accent.
+  // A bar is an overline with pos top, else an underline.
   const mark =
-    children(properties).find((part) => part.name === "chr" && part.officeMathChar !== undefined)
-      ?.officeMathChar ?? "\u0302";
+    node.name === "bar"
+      ? children(properties).find((part) => part.name === "pos")?.attrs.val === "top"
+        ? "\u0305"
+        : "\u0332"
+      : (children(properties).find(
+          (part) => part.name === "chr" && part.officeMathChar !== undefined,
+        )?.officeMathChar ?? "\u0302");
   if (!mark) return;
 
   // A combining mark after x+y would apply to y alone. Show its scope explicitly instead.
@@ -546,11 +573,13 @@ function formatOfficeMathPhantom(node: XmlNode) {
 function formatOfficeMathScript(node: XmlNode) {
   const parts = children(node).filter((child) => child.officeMath === "element");
   const base = parts.find((child) => child.name === "e");
-  const sub = parts.find((child) => child.name === "sub");
-  const sup = parts.find((child) => child.name === "sup");
+  // A display limit sits under or over its base but reads like a script.
+  const limit = parts.find((child) => child.name === "lim");
+  const sub = node.name === "limLow" ? limit : parts.find((child) => child.name === "sub");
+  const sup = node.name === "limUpp" ? limit : parts.find((child) => child.name === "sup");
   if (!base || !hasVisibleText(base)) return;
-  if (node.name === "sSup" ? sub !== undefined : !sub) return;
-  if (node.name === "sSub" ? sup !== undefined : !sup) return;
+  if (node.name === "sSup" || node.name === "limUpp" ? sub !== undefined : !sub) return;
+  if (node.name === "sSub" || node.name === "limLow" ? sup !== undefined : !sup) return;
   for (const child of node.children) {
     if (child === base || child === sub || child === sup) continue;
     if (typeof child === "string" || child.hasText) return;
@@ -559,13 +588,16 @@ function formatOfficeMathScript(node: XmlNode) {
   const showSub = sub && hasVisibleText(sub);
   const showSup = sup && hasVisibleText(sup);
   if (!showSub && !showSup) return;
-  const prime = showSup && isPrimeScript(sup);
+  const leading = node.name === "sPre";
+  const prime = !leading && showSup && isPrimeScript(sup);
   if (prime && !showSub) return;
   node.mathExpression = true;
-  node.children = groupOfficeMathOperand(base);
+  // An empty base before the scripts marks them as belonging to the following operand.
+  node.children = leading ? ["{}"] : groupOfficeMathOperand(base);
   if (showSub) node.children.push("_", ...groupOfficeMathOperand(sub));
   if (prime) node.children.push(sup);
   else if (showSup) node.children.push("^", ...groupOfficeMathOperand(sup));
+  if (leading) node.children.push(" ", ...groupOfficeMathOperand(base));
 }
 
 const EMPTY_MATHML_CELL = "[empty]";
@@ -1214,7 +1246,8 @@ function xml(
     ) {
       const value = node.children.join("");
       const number = value.trim();
-      if (/^(?:[+−-]?\d+|[+−-])$/u.test(number))
+      // A sign can follow the digits, as in Ca²⁺.
+      if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
         node.children = [value.replace(number, scriptNumber(number, parent.wordScript))];
     }
     if (extension === ".pptx" && parent.name === "r") {
@@ -1239,7 +1272,7 @@ function xml(
       ) {
         const value = node.children.join("");
         if (/^[+−-]$/u.test(value)) parent.pptxScriptSign = node;
-        else if (/^[+−-]?\d+$/u.test(value)) {
+        else if (/^[+−-]?\d+[+−-]?$/u.test(value)) {
           // Preserve the printed digits without guessing whether this is a power or a note.
           node.children = [scriptNumber(value, parent.pptxScript)];
           // A formatting change can split the shifted sign and digits into adjacent runs.
@@ -1485,13 +1518,14 @@ function xml(
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
         const characterProperty = node.name === "chr" || node.name.endsWith("Chr");
         if (node.name === "nary") formatOfficeMathNary(node);
-        else if (node.name === "acc") formatOfficeMathAccent(node);
+        else if (node.name === "acc" || node.name === "bar") formatOfficeMathAccent(node);
         else if (node.name === "phant") formatOfficeMathPhantom(node);
         else if (node.name === "d") formatOfficeMathDelimiter(node);
         else if (node.name === "f") formatOfficeMathFraction(node);
         else if (node.name === "m") formatOfficeMathMatrix(node);
+        else if (node.name === "eqArr") formatOfficeMathEquationArray(node);
         else if (node.name === "rad") formatOfficeMathRadical(node);
-        else if (node.name === "sSup" || node.name === "sSub" || node.name === "sSubSup")
+        else if (["sSup", "sSub", "sSubSup", "sPre", "limLow", "limUpp"].includes(node.name))
           formatOfficeMathScript(node);
         else if (
           node.name === "type" ||
@@ -1541,10 +1575,12 @@ function xml(
       );
       const description = labels
         .map((child) => child.children.filter((part) => typeof part === "string").join(""))
+        // A picture's file name is not its description, such as PowerPoint's descr kept by Impress.
+        .filter((label) => !IMAGE_FILE.test(label.trim()))
         .join(" ")
         .replaceAll(/\s+/g, " ")
         .trim();
-      if (description) {
+      if (labels.length) {
         const altText: XmlNode = {
           name: "desc",
           attrs: {},
@@ -1555,7 +1591,7 @@ function xml(
         node.children = node.children.flatMap((child) =>
           typeof child === "string" || !labels.includes(child)
             ? [child]
-            : child === labels[0]
+            : child === labels[0] && description
               ? [altText]
               : [],
         );
@@ -1581,7 +1617,7 @@ function xml(
     if (node.odfSpanHidden) return;
     // Keep raised and lowered numbers distinct from adjacent digits without interpreting them as powers.
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
-    if (node.odfScript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+|[+−-])$/.test(value))
+    if (node.odfScript && value.length <= MAX_OUTPUT && /^(?:[+−-]?\d+[+−-]?|[+−-])$/.test(value))
       value = scriptNumber(value, node.odfScript);
     // XHTML can place the sign on either side of the digits, as in 10⁻³ and Ca²⁺.
     if (node.epubScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value))
@@ -2489,6 +2525,9 @@ function rtfUnicodeDestination(
 
 const RTF_NESTED_CELL_END = Symbol("rtf-nested-cell-end");
 const RTF_NON_WHITESPACE = /[\S\uFEFF]/u;
+// A raised or lowered run that holds only a number, e.g. LibreOffice's `{\cs22\super\r\n2+}`.
+const RTF_SCRIPT_NUMBER =
+  /^(?:[\r\n]|\\[a-z]+-?\d* ?)*(?:[+-]?\d+[+-]?|[+-])[\r\n]*(?=\}|\\(?:nosupersub|plain|up0|dn0)(?![a-z\d]))/;
 
 function* rtf(source: string): Generator<TextPart, void> {
   // \nestcell ends a nested cell without a delimiter; space it only from adjacent text.
@@ -2532,6 +2571,7 @@ function* rtfParts(
     fontTable: false,
     fontFile: false,
     decoder: ansiDecoder,
+    script: false as OdfScript,
   };
   const stack: Array<typeof state> = [];
   const openGroup = () => {
@@ -2555,8 +2595,10 @@ function* rtfParts(
     yield decoder().decode(chunk);
   }
   // Only \cell emits a column separator inside a table.
-  const textCharacter = (code: number) =>
-    state.inTable && code === 9 ? " " : String.fromCharCode(code);
+  const textCharacter = (code: number) => {
+    const char = state.inTable && code === 9 ? " " : String.fromCharCode(code);
+    return state.script ? scriptNumber(char, state.script) : char;
+  };
   function* emitByte(byte: number): Generator<string, void> {
     // No supported multibyte code page uses bytes below 0x30 as trail bytes.
     if ((!encodedLength && byte < 128) || (encodedLength && byte < 0x30)) {
@@ -2705,12 +2747,22 @@ function* rtfParts(
         // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
         if (control === "intbl") state.inTable = true;
         else if (control === "pard") state.inTable = false;
+        // Like Word and ODF runs, a raised or lowered run keeps its position only when it is a number.
+        if (["super", "sub", "up", "dn"].includes(control))
+          state.script =
+            value !== 0 && RTF_SCRIPT_NUMBER.test(source.slice(i + 1, i + 80))
+              ? control === "sub" || control === "dn"
+                ? "subscript"
+                : "superscript"
+              : false;
+        else if (control === "nosupersub") state.script = false;
         if (control === "deleted") state.deleted = value !== 0;
         else if (control === "v") state.hiddenText = value !== 0;
         else if (control === "plain") {
           state.deleted = false;
           state.hiddenText = false;
           state.font = defaultFont;
+          state.script = false;
         }
         if (control === "mac") state.decoder = new TextDecoder("macintosh");
         else if (control === "ansicpg") {

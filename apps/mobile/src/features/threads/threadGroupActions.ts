@@ -3,7 +3,6 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
-  listedThreadGroups,
   threadGroupEditTargets,
   threadGroupName,
 } from "@t3tools/client-runtime/state/thread-groups";
@@ -85,7 +84,11 @@ async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
   );
 }
 
-export function joinThreadGroup(input: Thread, group: ThreadGroup, m: M) {
+export function joinThreadGroup(input: Thread, groupId: string, m: M) {
+  const group = appAtomRegistry
+    .get(environmentThreadShells.listedThreadGroupsAtom)
+    .find((candidate) => candidate.id === groupId);
+  if (!group) return;
   const thread = liveThread(input);
   if (thread.group?.id === group.id || !canChange([thread], m)) return;
   void setThreadGroups([{ thread, group }]);
@@ -112,9 +115,12 @@ export function addThreadToNewGroup(input: Thread, m: M) {
       const name = threadGroupName(value);
       if (name === null) return;
       // Match only offered groups so typing a name cannot silently reopen a settled group.
-      const group = listedThreadGroups(liveThreads()).find(
-        (listed) => listed.name.toLowerCase() === name.toLowerCase(),
-      ) ?? { id: uuidv4(), name };
+      const group = appAtomRegistry
+        .get(environmentThreadShells.listedThreadGroupsAtom)
+        .find((listed) => listed.name.toLowerCase() === name.toLowerCase()) ?? {
+        id: uuidv4(),
+        name,
+      };
       if (thread.group?.id === group.id) return;
       void setThreadGroups([{ thread, group }]);
     },
