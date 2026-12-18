@@ -83,14 +83,15 @@ export function OfficePages(props: {
     pendingScroll.current = undefined;
     restoring.current = undefined;
   };
+  /** Whether the scroll reached its target; pages not mounted yet can leave it short. */
   const scrollToRow = (row: HTMLDivElement, page: PageSize, y: number) => {
     const root = scroller.current;
-    if (!root) return;
+    if (!root) return false;
     const before = root.scrollTop;
-    root.scrollTo({
-      top: row.offsetTop + y * Math.min(1, Math.max(0, width - 48) / page.width) - 24,
-    });
+    const top = row.offsetTop + y * Math.min(1, Math.max(0, width - 48) / page.width) - 24;
+    root.scrollTo({ top });
     if (root.scrollTop !== before) programmaticScrollTop.current = root.scrollTop;
+    return Math.abs(root.scrollTop - Math.max(0, top)) <= 1;
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scroll a reopened document back to its saved page once that page is laid out, mounted and sized; a no-op once restored.
   useLayoutEffect(() => {
@@ -98,8 +99,9 @@ export function OfficePages(props: {
     const row = saved && rows.current.get(saved.index);
     const page = saved && props.pages[saved.index];
     if (!saved || !row || !page || width === 0) return;
-    restoring.current = undefined;
-    scrollToRow(row, page, saved.y);
+    // A target below the pages mounted so far is clamped; the next batch tries again.
+    if (scrollToRow(row, page, saved.y) || mounted >= props.pages.length)
+      restoring.current = undefined;
   });
   const savePosition = (root: HTMLDivElement) => {
     if (props.positionKey == null || restoring.current) return;

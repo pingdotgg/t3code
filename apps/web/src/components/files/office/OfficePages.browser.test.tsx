@@ -23,11 +23,11 @@ async function open(positionKey: string) {
   return { screen, scroller };
 }
 
-async function readTo(positionKey: string, page: number) {
+async function readTo(positionKey: string, page: number, offset: number) {
   const { screen, scroller } = await open(positionKey);
-  await vi.waitFor(() => expect(screen.getByRole("group", { name: `Page ${page}` })).toBeTruthy());
+  await vi.waitFor(() => expect(screen.getByRole("group", { name: "Page 60" })).toBeTruthy());
   const row = screen.getByRole("group", { name: `Page ${page}` }).element() as HTMLElement;
-  scroller.scrollTop = row.offsetTop + 100;
+  scroller.scrollTop = row.offsetTop + offset;
   scroller.dispatchEvent(new Event("scroll"));
   const top = scroller.scrollTop;
   await screen[Symbol.asyncDispose]();
@@ -35,13 +35,17 @@ async function readTo(positionKey: string, page: number) {
 }
 
 it("reopens each document at the page and offset its reader left", async () => {
-  const alpha = await readTo("alpha", 41);
-  const beta = await readTo("beta", 21);
+  const alpha = await readTo("alpha", 41, 100);
+  const beta = await readTo("beta", 21, 100);
+  // Past the bottom of the first 56 mounted pages, so the restore has to wait for the last batch.
+  const gamma = await readTo("gamma", 56, 450);
   expect(alpha).toBeGreaterThan(beta);
+  expect(gamma).toBeGreaterThan(alpha);
 
   for (const [key, top] of [
     ["alpha", alpha],
     ["beta", beta],
+    ["gamma", gamma],
     ["alpha", alpha],
   ] as const) {
     const { screen, scroller } = await open(key);
