@@ -28,9 +28,9 @@ model.
 - **WebSocket upgrades and per-RPC authorization.** React Native on Android and Nitro on both
   platforms can send a DPoP token and a fresh proof in upgrade headers to a
   [known HTTPS host](./05_remote.md#identity-is-independent-of-the-route).
-  React Native on iOS checks for `connectWithHeaders` in the installed native module. An
-  over-the-air update cannot add that method. Until a store build provides it, iPhones use
-  short-lived tickets over authenticated HTTP, as browsers do. DPoP tickets stay proof-key
+  React Native on iOS can send these headers only if the installed native module provides
+  `connectWithHeaders`. An over-the-air update cannot add that method. Without it, the client
+  uses short-lived tickets over authenticated HTTP, as browsers do. DPoP tickets stay proof-key
   bound at upgrade. Long-lived tokens never appear in socket URLs. Every RPC still checks its
   required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
