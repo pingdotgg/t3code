@@ -3,6 +3,7 @@ package com.margelo.nitro.app.t3uikit
 import android.Manifest
 import android.content.ContentValues
 import android.content.Context
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -478,32 +479,36 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               if (cont.isActive) cont.resume(0.0)
             }
           } else if (buttons.size <= 3) {
-            fun listener(index: Int) = android.content.DialogInterface.OnClickListener { _, _ ->
-              resolved = true
-              if (cont.isActive) cont.resume(index.toDouble())
+            // A dialog has one button per slot, so a second button wanting a taken slot gets a free one.
+            val preferredSlots = buttons.mapIndexed { index, button ->
+              when {
+                button.style == "cancel" -> DialogInterface.BUTTON_NEGATIVE
+                index == buttons.lastIndex -> DialogInterface.BUTTON_POSITIVE
+                else -> DialogInterface.BUTTON_NEUTRAL
+              }
             }
-            val cancelIndex = buttons.indexOfFirst { it.style == "cancel" }
-            val negativeIndex: Int
-            val positiveIndex: Int
-            val neutralIndex: Int
-            if (cancelIndex >= 0) {
-              negativeIndex = cancelIndex
-              val others = buttons.indices.filter { it != cancelIndex }
-              positiveIndex = others.lastOrNull() ?: -1
-              neutralIndex = if (others.size >= 2) others.first() else -1
-            } else {
-              positiveIndex = buttons.lastIndex
-              negativeIndex = if (buttons.size >= 2) buttons.lastIndex - 1 else -1
-              neutralIndex = if (buttons.size == 3) 0 else -1
+            val buttonBySlot = mutableMapOf<Int, Int>()
+            preferredSlots.forEachIndexed { index, slot -> buttonBySlot.putIfAbsent(slot, index) }
+            buttons.indices.filter { it !in buttonBySlot.values }.forEach { index ->
+              val freeSlot =
+                listOf(
+                  DialogInterface.BUTTON_POSITIVE,
+                  DialogInterface.BUTTON_NEGATIVE,
+                  DialogInterface.BUTTON_NEUTRAL,
+                ).first { it !in buttonBySlot }
+              buttonBySlot[freeSlot] = index
             }
-            if (neutralIndex >= 0) {
-              builder.setNeutralButton(buttons[neutralIndex].title, listener(neutralIndex))
-            }
-            if (negativeIndex >= 0) {
-              builder.setNegativeButton(buttons[negativeIndex].title, listener(negativeIndex))
-            }
-            if (positiveIndex >= 0) {
-              builder.setPositiveButton(buttons[positiveIndex].title, listener(positiveIndex))
+            buttonBySlot.forEach { (slot, index) ->
+              val title = buttons[index].title
+              val listener = DialogInterface.OnClickListener { _, _ ->
+                resolved = true
+                if (cont.isActive) cont.resume(index.toDouble())
+              }
+              when (slot) {
+                DialogInterface.BUTTON_POSITIVE -> builder.setPositiveButton(title, listener)
+                DialogInterface.BUTTON_NEGATIVE -> builder.setNegativeButton(title, listener)
+                else -> builder.setNeutralButton(title, listener)
+              }
             }
           } else {
             val labels = buttons.map { it.title }.toTypedArray()
