@@ -1,6 +1,8 @@
 // What a Chromium trace of client-metrics.ts says about each measured step: the input's
 // task, the style and layout scripts forced inside it, where its JS time went by original source,
 // and the long tasks that followed. Pure, so it is tested on synthetic events.
+import type * as NodeModule from "node:module";
+
 import * as Schema from "effect/Schema";
 
 import { round } from "../core/report.ts";
@@ -66,6 +68,14 @@ export type SourceMapper = (
   line: number,
   column: number,
 ) => { readonly source: string; readonly line: number } | undefined;
+
+/** A 0-based generated position's original source and line, if the map gives one. */
+export function originalPosition(map: NodeModule.SourceMap, line: number, column: number) {
+  const entry = map.findEntry(line, column);
+  // Node returns an undefined source for a generated-only segment, despite its types.
+  if (!("originalSource" in entry) || entry.originalSource === undefined) return undefined;
+  return { source: entry.originalSource, line: entry.originalLine };
+}
 
 /**
  * Steps are marked in the page with `performance.mark(MARK_PREFIX + label)` before their input,
@@ -145,12 +155,14 @@ interface Thread {
   readonly tid: number;
 }
 
-/** The renderer main thread with the most events: the page's. */
+/** The page's renderer main thread: the one with the step marks, else the busiest. */
 function mainThread(events: ReadonlyArray<TraceEvent>): Thread | undefined {
   const names = new Map<string, string>();
   const counts = new Map<string, number>();
+  const marked = new Set<string>();
   for (const event of events) {
     const key = `${event.pid}:${event.tid}`;
+    if (event.name?.startsWith(MARK_PREFIX)) marked.add(key);
     counts.set(key, (counts.get(key) ?? 0) + 1);
     if (event.ph === "M" && event.name === "thread_name" && event.args?.name !== undefined) {
       names.set(key, event.args.name);
@@ -158,7 +170,7 @@ function mainThread(events: ReadonlyArray<TraceEvent>): Thread | undefined {
   }
   const key = [...counts]
     .filter(([entry]) => names.get(entry) === "CrRendererMain")
-    .toSorted((a, b) => b[1] - a[1])[0]?.[0];
+    .toSorted((a, b) => Number(marked.has(b[0])) - Number(marked.has(a[0])) || b[1] - a[1])[0]?.[0];
   if (key === undefined) return undefined;
   const [pid, tid] = key.split(":").map(Number);
   return {
@@ -182,7 +194,9 @@ export function cpuProfile(events: ReadonlyArray<TraceEvent>, thread: Thread): P
     if (event.pid !== thread.pid || event.id === undefined) continue;
     if (event.name !== "Profile" && event.name !== "ProfileChunk") continue;
     const id = String(event.id);
-    byId.set(id, [...(byId.get(id) ?? []), event]);
+    const entries = byId.get(id);
+    if (entries) entries.push(event);
+    else byId.set(id, [event]);
   }
   // A page can have worker profiles too; only one started on the main thread is its.
   const chunks = [...byId.values()].find((entries) =>
@@ -272,19 +286,31 @@ export function analyzeTrace(
       if (samples[middle]![0] < start) low = middle + 1;
       else high = middle;
     }
-    for (let index = low; index < samples.length - 1; index++) {
+    for (let index = Math.max(0, low - 1); index < samples.length - 1; index++) {
       const [ts, id] = samples[index]!;
-      if (ts > end) break;
-      out.push([id, Math.min(samples[index + 1]![0] - ts, 2_000) / 1_000]);
+      if (ts >= end) break;
+      const overlap = Math.min(end, samples[index + 1]![0], ts + 2_000) - Math.max(start, ts);
+      if (overlap > 0) out.push([id, overlap / 1_000]);
     }
     return out;
   };
+  const stacks = new Map<number, { self: string; sources: Set<string>; packages: Set<string> }>();
   const stackOf = (id: number) => {
+    const cached = stacks.get(id);
+    if (cached) return cached;
     const stack: string[] = [];
     for (let node: number | undefined = id; node !== undefined; node = profile.parents.get(node)) {
       stack.push(sourceOf(node));
     }
-    return stack;
+    const info = {
+      self: packageOf(stack[0]!),
+      sources: new Set(stack),
+      packages: new Set(stack.map(packageOf)),
+    };
+    // Bound retained stacks when a trace visits many unique nodes.
+    if (stacks.size === 256) stacks.clear();
+    stacks.set(id, info);
+    return info;
   };
 
   const marks = new Map<string, { label: string; ts: number }>();
@@ -300,6 +326,11 @@ export function analyzeTrace(
     (mark) => mark.label !== END_LABEL && !options.skipCases?.has(mark.label.split(":")[0]!),
   );
   const tasks = onMain.filter((event) => event.name === "RunTask" && event.ph === "X");
+  // Preserve trace order: events from different chunks need not be timestamp-sorted.
+  const inputs = onMain.filter((event) => event.name === "EventDispatch");
+  const layouts = onMain.filter(
+    (event) => event.ph === "X" && (event.name === "UpdateLayoutTree" || event.name === "Layout"),
+  );
   const taskAt = (at: number) =>
     tasks.find((task) => task.ts! <= at && task.ts! + (task.dur ?? 0) >= at);
   const sites = new Map<string, { ms: number; count: number }>();
@@ -318,12 +349,9 @@ export function analyzeTrace(
   for (const mark of starts) {
     const next = ordered.find((candidate) => candidate.ts > mark.ts);
     const end = Math.min(next?.ts ?? Infinity, mark.ts + STEP_WINDOW_MS * 1_000);
-    const input = onMain.find(
+    const input = inputs.find(
       (event) =>
-        event.name === "EventDispatch" &&
-        event.ts! >= mark.ts &&
-        event.ts! < end &&
-        INPUT_EVENTS.has(event.args?.data?.type ?? ""),
+        event.ts! >= mark.ts && event.ts! < end && INPUT_EVENTS.has(event.args?.data?.type ?? ""),
     );
     const task = input === undefined ? undefined : taskAt(input.ts!);
     const window: Window = {
@@ -340,9 +368,8 @@ export function analyzeTrace(
       const start = task.ts!;
       const stop = start + (task.dur ?? 0);
       window.inputTaskMs = (task.dur ?? 0) / 1_000;
-      for (const event of onMain) {
-        if (event.ph !== "X" || event.ts! < start || event.ts! > stop) continue;
-        if (event.name !== "UpdateLayoutTree" && event.name !== "Layout") continue;
+      for (const event of layouts) {
+        if (event.ts! < start || event.ts! > stop) continue;
         // Frames without a URL are the harness's own injected scripts (Playwright's hit tests).
         const stack = event.args?.beginData?.stackTrace ?? [];
         if (!stack.some((frame) => frame.url !== "")) continue;
@@ -367,11 +394,11 @@ export function analyzeTrace(
       for (const [id, ms] of sampleWeights(start, stop)) {
         window.sampled += ms;
         const stack = stackOf(id);
-        add(window.self, packageOf(stack[0]!), ms);
-        for (const source of new Set(stack)) {
+        add(window.self, stack.self, ms);
+        for (const source of stack.sources) {
           if (!WRAPPERS.test(source)) add(window.bySource, source, ms);
         }
-        for (const name of new Set(stack.map(packageOf))) {
+        for (const name of stack.packages) {
           if (!WRAPPERS.test(name)) add(window.byPackage, name, ms);
         }
       }
@@ -382,7 +409,7 @@ export function analyzeTrace(
       if ((later.dur ?? 0) / 1_000 < LONG_TASK_MS) continue;
       const totals = new Map<string, number>();
       for (const [id, ms] of sampleWeights(later.ts!, later.ts! + (later.dur ?? 0))) {
-        for (const source of new Set(stackOf(id))) {
+        for (const source of stackOf(id).sources) {
           if (!WRAPPERS.test(source)) add(totals, source, ms);
         }
       }

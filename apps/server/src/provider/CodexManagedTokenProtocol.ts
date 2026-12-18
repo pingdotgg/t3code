@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Private local IPC framing, shared by server and lean CLI.
 import type * as NodeNet from "node:net";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -18,6 +17,10 @@ export const RESPONSE_BYTES = 64 * 1024;
 export const SOCKET_IDLE_MS = 5_000;
 // Existing lock retry (40s), OAuth (20s), plus startup/store headroom (20s).
 export const COMMAND_TIMEOUT_MS = 80_000;
+// 0 disables proactive refresh in Codex, wedging on /v1/responses (400 instead of 401) and /v1/models.
+export const TOKEN_REFRESH_INTERVAL_MS = 30_000;
+// Renew well ahead of Codex's cache window plus helper timeout and clock skew.
+export const TOKEN_RENEWAL_MARGIN_MS = 3 * 60_000;
 class ProtocolError extends Schema.TaggedError<ProtocolError>()("ManagedTokenProtocolError", {}) {
   override get message(): string {
     return "The managed token frame was invalid or incomplete.";

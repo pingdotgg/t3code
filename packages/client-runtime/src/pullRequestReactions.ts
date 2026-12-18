@@ -1,4 +1,4 @@
-import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
+import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
 import type {
@@ -57,7 +57,7 @@ export function pullRequestReactionEmoji(content: PullRequestReactionContent): s
 
 export function pullRequestReactionName(
   content: PullRequestReactionContent,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return resolve(REACTION_NAME[content]);
 }
@@ -110,7 +110,7 @@ function reactedWith(content: PullRequestReactionContent, names: string, resolve
 /** Hosts omit the viewer from actors; add You only if count has room, since viewer login is unavailable. */
 export function pullRequestReactionTooltip(
   reaction: PullRequestReaction,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale = "en",
 ): string {
   const viewerHasRoom = reaction.actors.length < reaction.count;
@@ -142,6 +142,23 @@ export function pullRequestReactionsSignature(
 /** One toggle awaiting the host. Its identity tells it apart from a later toggle of the same reaction. */
 export interface PendingPullRequestReaction {
   readonly reacted: boolean;
+  /** The host saved it, so the next reactions it reports already account for it. */
+  readonly saved?: boolean;
+}
+
+/** The toggles still worth showing once the host reports new reactions. */
+export function retainPendingPullRequestReactions(
+  reactions: ReadonlyArray<PullRequestReaction>,
+  pending: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>,
+): ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> {
+  const reacted = new Set(
+    reactions.filter((reaction) => reaction.viewerHasReacted).map((reaction) => reaction.content),
+  );
+  return new Map(
+    [...pending].filter(
+      ([content, entry]) => !entry.saved && reacted.has(content) !== entry.reacted,
+    ),
+  );
 }
 
 export function applyPendingPullRequestReactions(
