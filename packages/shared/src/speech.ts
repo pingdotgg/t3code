@@ -247,6 +247,16 @@ export function voiceM4aMode(capabilities: object | undefined) {
 
 const acceptsM4a = (driver: string | undefined) => driver === "codex" || driver === "antigravity";
 
+export interface SelectableAudioModel {
+  readonly driver: string;
+  readonly supportsAudioInput?: boolean | undefined;
+}
+
+// ACP registry agents report audio support only after their session starts.
+const needsWav = (model: SelectableAudioModel) =>
+  (model.supportsAudioInput === true || model.driver === "acpRegistry") &&
+  !acceptsM4a(model.driver);
+
 // The attachment can upload before the user switches agents. Without host conversion,
 // keep it playable by every selectable audio model.
 export function m4aRecordingName(
@@ -255,12 +265,12 @@ export function m4aRecordingName(
   durationMillis: number | undefined,
   createdAt: number,
   capabilities?: object,
-  audioDrivers: readonly string[] = [],
+  selectableModels: readonly SelectableAudioModel[] = [],
 ) {
   if (
     !path.endsWith(".m4a") ||
     (voiceM4aMode(capabilities) !== "decode" &&
-      (!acceptsM4a(driver) || !audioDrivers.every(acceptsM4a)))
+      (!acceptsM4a(driver) || selectableModels.some(needsWav)))
   )
     return null;
   const ms = Math.round(durationMillis ?? 0);

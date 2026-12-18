@@ -4,6 +4,7 @@ import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_MAX_OPTIONS_BYTES } from "
 import {
   chooseSetupSpeechModel,
   m4aRecordingName,
+  type SelectableAudioModel,
   voiceMessageDuration,
   recommendSpeechModels,
   decodeSpeechPcmRequest,
@@ -201,11 +202,16 @@ describe("recommendSpeechModels", () => {
 });
 
 it("keeps a voice draft playable when switching from Codex to a WAV-only agent", () => {
-  const name = (mode: string, drivers: string[]) =>
-    m4aRecordingName("clip.m4a", "codex", 51408, 1734300000000, { voiceM4a: mode }, drivers);
-  expect(name("passthrough", ["codex", "acp"])).toBeNull();
-  expect(name("passthrough", ["codex", "antigravity"])).toMatch(/\.m4a$/);
-  const recording = name("decode", ["codex", "acp"]);
+  const name = (mode: string, models: SelectableAudioModel[]) =>
+    m4aRecordingName("clip.m4a", "codex", 51408, 1734300000000, { voiceM4a: mode }, models);
+  const codex = { driver: "codex", supportsAudioInput: true };
+  // An ACP registry agent that has not started yet has not reported audio support.
+  const unstartedAcp = { driver: "acpRegistry" };
+  expect(name("passthrough", [codex, unstartedAcp])).toBeNull();
+  expect(
+    name("passthrough", [codex, { driver: "antigravity" }, { driver: "claudeAgent" }]),
+  ).toMatch(/\.m4a$/);
+  const recording = name("decode", [codex, unstartedAcp]);
   expect(voiceMessageDuration({ name: recording!, mimeType: "audio/mp4", sizeBytes: 436537 })).toBe(
     51.408,
   );

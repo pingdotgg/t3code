@@ -4,7 +4,11 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
-import { encodeSpeechWav, m4aRecordingName } from "@t3tools/shared/speech";
+import {
+  encodeSpeechWav,
+  m4aRecordingName,
+  type SelectableAudioModel,
+} from "@t3tools/shared/speech";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { getMessages, msg } from "gt-react-native";
 
@@ -22,7 +26,7 @@ export async function attachVoiceRecording(input: {
   readonly draftKey: string;
   readonly uri: string;
   readonly driver: string | undefined;
-  readonly audioDrivers: readonly string[];
+  readonly selectableModels: readonly SelectableAudioModel[];
   readonly capabilities: object | undefined;
   readonly durationMillis: number | undefined;
   readonly signal: AbortSignal;
@@ -39,7 +43,7 @@ export async function attachVoiceRecording(input: {
       input.durationMillis,
       Date.now(),
       input.capabilities,
-      input.audioDrivers,
+      input.selectableModels,
     );
     const attachment = name
       ? await createComposerFileAttachment({
