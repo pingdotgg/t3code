@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  type LimitPresentations,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
@@ -1292,7 +1293,6 @@ describe("/usage-limits", () => {
 
 describe("withRemoteHubs", () => {
   const local = EnvironmentId.make("local");
-  const remote = EnvironmentId.make("remote");
   const limits = { checkedAt: "2026-09-03T11:00:00.000Z", windows: [window] };
   const hubAt = (endpoint: string) => ({
     id: UsageLimitSourceId.make("hub"),
@@ -1318,27 +1318,26 @@ describe("withRemoteHubs", () => {
       },
       auth: { status: "authenticated", type: "customEndpoint", endpoint },
     });
+  const failedAt = (endpoint: string) => ({
+    ...hubAt(endpoint),
+    checkedAt: "2026-09-03T11:30:00.000Z",
+    accounts: [],
+    error: "Management key rejected",
+  });
   const shown = (
     endpoint: string,
     localSources: ReturnType<typeof hubAt>[],
-    remoteSources: ReturnType<typeof hubAt>[],
+    ...remoteSources: ReturnType<typeof hubAt>[][]
   ) => {
-    const presentations = new Map([
-      [
-        local,
+    const presentations: LimitPresentations = new Map(
+      [localSources, ...remoteSources].map((usageLimitSources, index) => [
+        index === 0 ? local : EnvironmentId.make(`remote-${index}`),
         {
-          entry: { target: { label: "Local" } },
-          serverConfig: { providers: [], usageLimitSources: localSources },
+          entry: { target: { label: index === 0 ? "Local" : "Remote" } },
+          serverConfig: { providers: [], usageLimitSources },
         },
-      ],
-      [
-        remote,
-        {
-          entry: { target: { label: "Remote" } },
-          serverConfig: { providers: [], usageLimitSources: remoteSources },
-        },
-      ],
-    ]);
+      ]),
+    );
     const selected = routed(endpoint);
     return collectProviderUsageLimits(
       selected.instanceId,
@@ -1350,8 +1349,10 @@ describe("withRemoteHubs", () => {
 
   it("reads another environment's hub at this instance's remote endpoint, once", () => {
     const proxy = "https://proxy.example.com";
-    // Only the environment that reads the hub can redeem its credits.
-    expect(shown(proxy, [], [hubAt(proxy)])).toEqual([["hub:pool", null]]);
+    // Only the environment that reads the hub can redeem its credits, and the copy's id is not
+    // that environment's source id, which a different hub here may share.
+    expect(shown(proxy, [], [hubAt(proxy)])).toEqual([[`${proxy}:pool`, null]]);
+    expect(shown(proxy, [], [failedAt(proxy)], [hubAt(proxy)])).toEqual([[`${proxy}:pool`, null]]);
     expect(shown(proxy, [hubAt(proxy)], [hubAt(proxy)])).toEqual([
       ["hub:pool", { sourceId: "hub", accountId: "pool", creditId: "credit" }],
     ]);
