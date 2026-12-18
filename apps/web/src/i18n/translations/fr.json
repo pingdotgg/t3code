@@ -6888,6 +6888,7 @@
   "1de6212ff6182dce": "Restore the default Cue theme and pause custom panels (Cmd+Option+Shift+Esc)",
   "359f8d6475fe1e48": "Cue UI reset to defaults",
   "d04b690b77bc241c": "Restored the default theme and paused custom panels for this session.",
+  "44e53d60ca30740e": "Open Studios",
   "534ca1f3a56c84db": "Ouvrir les paramètres",
   "61baf378ec5ec79b": "Désépingler le projet",
   "518bcedca1107e81": "Épingler le projet",
@@ -9813,8 +9814,19 @@
   "12d945ad7b7a06ac": "Link project",
   "7299e21472c048ce": "No matching projects",
   "bffba7ac87e88235": "No coding projects added yet",
+  "b7c8e3cef59ad0ba": "Converted back to a regular project",
+  "7e44e36c318c6f70": "All threads and files were kept.",
+  "c1af4dd9b9d8218d": ["Delete Studio \"", ["title"], "\"?"],
+  "3cd56b798f60aaba": [
+    "This removes the Studio and its ",
+    ["count"],
+    " threads from Cue. Files on disk are kept."
+  ],
+  "b4692caba245b96c": "This removes the Studio from Cue. Files on disk are kept.",
+  "ecb350d90740c8e6": "Could not delete Studio",
   "7cb714ddbcb245c5": "Studios",
   "f047a70ab0d27077": "New Studio",
+  "6b47af1a28de0642": "Studio",
   "51725046aa64ebc9": "All studios",
   "6299380f954608f7": "Impossible de joindre cet environnement. Réessayez.",
   "697606d455431465": "Ce lien de connexion est incomplet",
@@ -11618,6 +11630,9 @@
   "2263d9174fc07d1d": "Resolved",
   "4ded69266072369e": "Working…",
   "6bd3bbd246f0f5e5": "Studio thread",
+  "45afcc05b598dab7": "Side tab",
+  "4d3abcce1904a432": "Reopen thread",
+  "2cb207fdcf52b892": "Mark resolved",
   "564e34afb30c7f9c": "Open full thread",
   "923f23c203c37117": "Tâches",
   "4fe2e7eaec4b8f59": "Loading tasks…",
@@ -14523,6 +14538,15 @@
   ],
   "41c978af6006ea19": "Plus d’agents dans l’ACP Registry",
   "2e2db5059c528f47": "Parcourir",
+  "baaf07d893736ec8": "Create",
+  "52e7296607092fcd": [
+    "Drop text or markdown files here, create a note, or let agents save deliverables to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "53d6f3510e1d2505": "Importez vos projets",
   "144c0901393aaa05": [
     "Cue can read your ",
@@ -19486,6 +19510,9 @@
   "111a44209dc6e701": "Supprimer",
   "daafb41c2b3c066f": "Dans le fichier d’espace de travail",
   "2c5c798252f91fdc": "Ajouter",
+  "f0a8f412b1d203dc": "Files & notes",
+  "16062ac4bcd9ab9e": "Note",
+  "0fb7d77d920191f9": "Upload",
   "7e4d1ce9725c2327": "Suivez un dépôt ou un dossier situé n’importe où sur la machine de ce projet.",
   "477d4252dc7c3df4": "Chemin du dossier",
   "d00aa47a947923ee": "Chargement des dossiers…",
@@ -19526,6 +19553,9 @@
   "ae211d5b43d0bd29": "Masque le projet dans les sélecteurs de projet. Les fils et les fichiers sont conservés.",
   "40149cfc72f02040": "Échec de l’archivage du projet",
   "1e8868890c6605c5": "Archiver",
+  "e8606387c3e3287b": "One main chat coordinates this Studio and splits bigger work into parallel threads.",
+  "a3c5bad8bcf2aa5a": "Add a main coordinator chat to run this project as a Studio. Existing threads and files stay intact.",
+  "05098ab2399b90e1": "Failed to convert Studio back to project",
   "49acdb7e15af8e7b": "Zone dangereuse",
   "a7e28cc09bb85621": "Supprimer le checkout",
   "728196a992e71c49": "Supprimer ce projet partout",
@@ -19551,6 +19581,9 @@
   "d2ad2df4c015f417": "La règle de regroupement décide comment chaque checkout rejoint les groupes de projets de la barre latérale. La modifier peut déplacer un checkout vers un autre projet.",
   "0bdf6ae2117b6c23": "Vous ne trouvez pas un paramètre ? Gardez ce projet sélectionné ci-dessus et passez à n’importe quelle autre page de paramètres.",
   "3310e10f1efdc9bd": "Choisir une icône",
+  "e4eb359dddf73a25": "Open Studio",
+  "aa8650cda88a6732": "Converting…",
+  "679c78cf4ac03e17": "Convert to Studio",
   "c2a156c79373dce9": "Commande de création",
   "bdcdd717b7d6bdb4": "Commande de suppression",
   "fde32582280275c3": "Disposition des worktrees",
@@ -22096,11 +22129,25 @@
   "4072158758ac1486": "Ask the main chat to tackle bigger work and it will spin up parallel threads here, or start one yourself.",
   "56111ac715a96d4c": "Try clearing your search or switching filters.",
   "f1eaf6e22c3201c7": "Could not create Studio",
+  "3d2e6471290496ac": "Enable a provider in Settings first",
+  "3237a2f8d26877fc": "Could not convert project to Studio",
   "9ca9cb271e08a3f3": "Filter Studios…",
+  "8499f876ce604cd4": "Search projects to move…",
   "a0e1aa70984db68b": "e.g. Frankie v2 Launch, Spring Offsite, Content Pipeline",
   "4c9315a9175e0acd": "Shared rules, context, or goals for the main chat and every thread it spins up.",
   "186e0f3b24022dfc": "Studios",
   "3fd506d309537506": "One main chat runs each Studio, splits bigger work into parallel threads, and keeps files, instructions, and schedules together.",
+  "31671d601ccdad2d": "Move project",
+  "86ebb135741276c5": "Move a project into Studios",
+  "d61ff3c3da4c67ef": "Adds a main coordinator chat to an existing project. All existing threads, files, and settings come with it.",
+  "c235142cdebb197f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " existing threads"
+  ],
+  "8fe9fce5c6d47b60": "Moving…",
   "49b29e10cb87f5ab": "Create a Studio",
   "5b2ce8a5baca51ff": "Instructions (optional)",
   "a9259586993dea80": "Creating…",
@@ -22113,6 +22160,18 @@
     },
     " threads"
   ],
+  "9691761864f0d4aa": "In the Threads panel",
+  "4f1a25ca9cd9eef7": "Pick up where you left off",
+  "1b7c524fccf06537": "Needs you",
+  "cd510d9826cff631": "Question",
+  "85e7a144a8dca65b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Studio thread needs you"
+  ],
+  "178e0f62e7514791": "View all",
   "ff2c58ffad9ec73c": [
     {
       "i": 1,
@@ -22120,7 +22179,9 @@
     },
     " linked projects"
   ],
-  "79b0c34211478197": "Edit instructions, files, and linked projects",
+  "743e9c63954e2002": "Edit name, icon, instructions, files, and linked projects",
+  "42a77ea8ef78e55b": "To project",
+  "20f03a3fb4e4f4ee": "Convert back to a regular project (keeps all threads)",
   "c6e1d4f94545dc5a": "Archive",
   "5db050c3558b09d4": "No Studios match your search.",
   "b55d5b2906e6dd6d": [
@@ -22132,6 +22193,8 @@
     ")"
   ],
   "4fc630d6b2bf647f": "Restore",
+  "8d01ed931a4c5812": "Deleting…",
+  "aba29e77e52bca46": "Delete",
   "e0db00ad91271491": "Could not move thread",
   "6ea174a9b46821d4": "This connection cannot change threads.",
   "090504d584e7ad18": "Moved to No project",
@@ -22228,12 +22291,12 @@
   ],
   "97585565390197f6": "Abandonner",
   "212001feef0dc379": "Linked projects & folders",
-  "9d3c51419e889050": "Browse folder",
-  "48f2433c16b09b98": "Files saved in this Studio's folder appear here. Open the folder browser to inspect or create notes.",
   "df1fb90eb9a77fbf": "Scheduled tasks",
   "9f90d63bcad3e2a7": "Manage",
   "5fa409640c084cb4": "No recurring tasks for this Studio yet.",
+  "b2a0ee1642fa3dd4": "Manage Studio",
   "a38f2f1647c48335": "Open Studio threads",
+  "0b14253833dffd58": "Studio main chat",
   "b8eda28bdcb0dfd6": [
     {
       "i": 1,
@@ -22263,7 +22326,39 @@
   "d8ca360cfa5e87ad": "Studio",
   "7de6cc7b1fe0d9e6": "Threads",
   "e398ffac9e373fe3": "Context",
+  "809ed9461ac3e110": ["Inspect ", ["title"], " side by side"],
+  "a0a65cfb5d2847a8": "Tell this chat what you need. Cue splits bigger work into parallel threads, keeps files and instructions shared, and flags anything that needs you.",
+  "64e1a051c994d0c7": "Your context",
+  "6c7ad8802b0331ca": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " linked projects & folders"
+  ],
+  "b532a1db3098c7bf": "No linked projects yet",
+  "630b52fce2da4d1c": "In the Context tab",
+  "3a9e6821f38b508f": "Studio instructions active",
+  "a459ae33e3161061": "Add shared instructions",
+  "6a3d23b93481af04": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Studio files"
+  ],
+  "d78eb7b21787014d": "Studio files folder",
+  "555f647614d2403f": "Browse files",
+  "1b4686460ed4eaef": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " scheduled tasks"
+  ],
   "4ca2baf7556ee2af": "Waiting for input",
+  "27d2e730321e3af4": ["Reopen ", ["title"]],
+  "38cf8d4cfb3f039a": ["Resolve ", ["title"]],
   "edc6db5d05f198c8": ["Open ", ["title"], " full screen"],
   "b57ddacaa88414fa": "Search Studio threads…",
   "9d751177d2dfe094": "Connexion",
@@ -24694,11 +24789,27 @@
   "fe729cba96a5332c": ["Actions for ", ["studio"]],
   "7872541b13cf6752": "All studios",
   "dd7e29f56d6b0ba2": "Context & instructions",
+  "ed0f2cbb99464d79": "Convert to project",
   "b987915f69ff6c13": "Archive Studio",
+  "79e4bb3dbfc18e71": "Delete Studio",
   "364173934b7bea66": "New Studio",
   "72cd860e4ccdaf22": "Studio instructions saved",
+  "014a8ff871c29dba": "Could not create file",
+  "1bd8889e42256a47": "File too large",
+  "91dee2838b314c13": [["name"], " exceeds the 1 MB text upload limit."],
+  "8f8a14b76775ab7e": ["Could not save ", ["name"]],
+  "029b88fb9b54b4d1": ["Added ", ["count"], " files to Studio"],
+  "584ee0b90e6a53e9": "Change Studio icon",
+  "4da6e040d1b01cac": "Save name",
+  "6e981fbe3388f56a": "Cancel rename",
+  "7f6998e1cae80149": "Rename Studio",
   "9d7797a29f85175d": "Add context, rules, or goals for this Studio…",
+  "fd4d6f910c62e05c": "/path/to/local/folder",
+  "e2f5deed4583ed68": ["Remove folder ", ["name"]],
+  "b0409da8f2b7ed78": "e.g. launch-checklist.md",
   "6638e46e14af70ba": "Studio context unavailable.",
+  "918a19298ead847a": "Change icon",
+  "ae0d793a9028fec2": "Rename Studio",
   "05d5f7b831d3cb3e": "Shared with all threads",
   "eea200a1bede92b3": [["count"], " en attente"],
   "417e75621733422e": [["count"], " répondues"],

@@ -324,6 +324,7 @@ import {
 import {
   ProjectCreateNewInput,
   ProjectCreateNewResult,
+  StudioConvertProjectInput,
   StudioCreateInput,
   StudioCreateResult,
   ProjectCreateFromThreadInput,
@@ -557,6 +558,7 @@ export const WS_METHODS = {
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   studiosCreate: "studios.create",
+  studiosConvertProject: "studios.convertProject",
   projectsCreateFromThread: "projects.createFromThread",
   threadsMoveWorkspace: "threads.moveWorkspace",
 
@@ -1918,6 +1920,12 @@ const WsStudiosCreateRpc = Rpc.make(WS_METHODS.studiosCreate, {
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsStudiosConvertProjectRpc = Rpc.make(WS_METHODS.studiosConvertProject, {
+  payload: StudioConvertProjectInput,
+  success: StudioCreateResult,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThread, {
   payload: ProjectCreateFromThreadInput,
   success: ProjectCreateFromThreadResult,
@@ -3003,6 +3011,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsEnsureScratchRpc,
   WsProjectsCreateNewRpc,
   WsStudiosCreateRpc,
+  WsStudiosConvertProjectRpc,
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,

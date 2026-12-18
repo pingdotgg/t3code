@@ -2,6 +2,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { StudioMainChatWelcome } from "~/studios/StudioMainChatWelcome";
+import { StudioNeedsYouBar } from "~/studios/StudioNeedsYouBar";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -2637,13 +2639,21 @@ export default function ChatView(props: ChatViewProps) {
   }, [activeThreadRef, embedded, prefersPlanSidebarSheet]);
   const isStudioMainChat =
     activeProject !== null && activeProject.studioMainThreadId === activeThread?.id;
+  const studioWorkspaceOpenedKeysRef = useRef<Set<string>>(new Set());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens a Studio main chat's Threads and Context tabs once on first visit
   useEffect(() => {
     if (embedded || prefersPlanSidebarSheet || activeThreadRef === null || !isStudioMainChat) {
       return;
     }
-    const existing = useRightPanelStore.getState().byThreadKey[scopedThreadKey(activeThreadRef)];
-    if (existing && existing.surfaces.length > 0) return;
+    const threadKey = scopedThreadKey(activeThreadRef);
+    if (studioWorkspaceOpenedKeysRef.current.has(threadKey)) return;
+    studioWorkspaceOpenedKeysRef.current.add(threadKey);
+    const existing = useRightPanelStore.getState().byThreadKey[threadKey];
+    const hasStudioTabs =
+      existing?.surfaces.some(
+        (surface) => surface.id === "studio-threads" || surface.id === "studio-context",
+      ) ?? false;
+    if (hasStudioTabs) return;
     useRightPanelStore.getState().openStudioWorkspace(activeThreadRef, "studio-threads");
   }, [activeThreadRef, embedded, isStudioMainChat, prefersPlanSidebarSheet]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
@@ -4200,7 +4210,14 @@ export default function ChatView(props: ChatViewProps) {
       onSendAnnotation={sendPreviewAnnotationStable}
       onCloseSurface={closeRightPanelSurface}
       sideChatParentPanel={sideChatParentPanel}
-      onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
+      onBackToSubagents={
+        isStudioMainChat && activeThreadRef
+          ? () =>
+              useRightPanelStore.getState().openStudioWorkspace(activeThreadRef, "studio-threads")
+          : subagentsSurfaceAvailable
+            ? addSubagentsSurfaceStable
+            : undefined
+      }
       onOpenInMainView={openSurfaceInMainView}
       terminal={{
         launchContext: activeTerminalLaunchContext ?? null,
@@ -4550,6 +4567,15 @@ export default function ChatView(props: ChatViewProps) {
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                  emptyContent={
+                    isStudioMainChat && activeThreadRef && activeProject ? (
+                      <StudioMainChatWelcome
+                        threadRef={activeThreadRef}
+                        environmentId={activeThread.environmentId}
+                        projectId={activeProject.id}
+                      />
+                    ) : undefined
+                  }
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
                   {...(threadHistoryControls === undefined
@@ -4625,6 +4651,13 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {isStudioMainChat ? (
+                      <StudioNeedsYouBar
+                        threadRef={activeThreadRef}
+                        environmentId={activeThread.environmentId}
+                        projectId={activeProject?.id ?? null}
+                      />
+                    ) : null}
                     <div className="relative">
                       <ComposerSurface.Shell
                         contextRow={showComposerContextStrip}

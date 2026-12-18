@@ -1,6 +1,7 @@
 import {
   CommandId,
   ProjectId,
+  type StudioConvertProjectInput,
   type StudioCreateInput,
   type StudioCreateResult,
   ThreadId,
@@ -19,6 +20,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { scratchFolderRoot } from "./ManagedProjectFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 const MAX_STUDIO_FOLDER_ATTEMPTS = 100;
@@ -85,13 +87,29 @@ export class StudioCreateError extends Schema.TaggedError<StudioCreateError>()(
   }
 }
 
-export type StudioServiceError = StudioFolderError | StudioCreateError;
+export class StudioConvertError extends Schema.TaggedError<StudioConvertError>()(
+  "StudioConvertError",
+  {
+    projectId: ProjectId,
+    reason: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+export type StudioServiceError = StudioFolderError | StudioCreateError | StudioConvertError;
 
 export class StudioService extends Context.Service<
   StudioService,
   {
     readonly createStudio: (
       input: StudioCreateInput,
+    ) => Effect.Effect<StudioCreateResult, StudioServiceError>;
+    readonly convertProjectToStudio: (
+      input: StudioConvertProjectInput,
     ) => Effect.Effect<StudioCreateResult, StudioServiceError>;
   }
 >()("t3/project/StudioService") {}
@@ -224,8 +242,132 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const convertProjectToStudio: StudioService["Service"]["convertProjectToStudio"] = Effect.fn(
+    "StudioService.convertProjectToStudio",
+  )(function* (input) {
+    const stored = yield* projects.getById(input.projectId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new StudioConvertError({
+            projectId: input.projectId,
+            reason: "Failed to load the project.",
+            cause,
+          }),
+      ),
+    );
+    if (Option.isNone(stored) || stored.value.deletedAt !== null) {
+      return yield* new StudioConvertError({
+        projectId: input.projectId,
+        reason: "Project not found.",
+      });
+    }
+    const project = stored.value;
+    const resolvedScratch = scratchFolderRoot(config.baseDir, path);
+    const resolvedWorkspace = path.resolve(project.workspaceRoot);
+    const realWorkspace = yield* fileSystem
+      .realPath(resolvedWorkspace)
+      .pipe(Effect.orElseSucceed(() => resolvedWorkspace));
+    const realScratch = yield* fileSystem
+      .realPath(resolvedScratch)
+      .pipe(Effect.orElseSucceed(() => resolvedScratch));
+    if (resolvedWorkspace === resolvedScratch || realWorkspace === realScratch) {
+      return yield* new StudioConvertError({
+        projectId: input.projectId,
+        reason: "Cannot convert the scratch workspace into a Studio.",
+      });
+    }
+    if (project.studioMainThreadId != null) {
+      return {
+        projectId: project.id,
+        mainThreadId: project.studioMainThreadId,
+        workspaceRoot: project.workspaceRoot,
+      };
+    }
+
+    const threadUuid = yield* random.uuidV4().pipe(
+      Effect.mapError(
+        (cause) =>
+          new StudioConvertError({
+            projectId: project.id,
+            reason: "Failed to allocate a main chat thread for this Studio.",
+            cause,
+          }),
+      ),
+    );
+    const mainThreadId = ThreadId.make(threadUuid);
+
+    yield* orchestrator
+      .dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`studio-convert-thread:${project.id}:${mainThreadId}`),
+        threadId: mainThreadId,
+        projectId: project.id,
+        title: project.title,
+        modelSelection: input.modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new StudioConvertError({
+              projectId: project.id,
+              reason: "Failed to create the Studio main chat thread.",
+              cause,
+            }),
+        ),
+      );
+
+    yield* projects
+      .update({
+        commandId: CommandId.make(`studio-convert-project:${project.id}:${mainThreadId}`),
+        projectId: project.id,
+        studioMainThreadId: mainThreadId,
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new StudioConvertError({
+              projectId: project.id,
+              reason: "Failed to enable Studio mode on this project.",
+              cause,
+            }),
+        ),
+      );
+
+    const trimmedInstructions = input.instructions?.trim();
+    if (trimmedInstructions) {
+      yield* fileSystem
+        .writeFileString(
+          path.join(project.workspaceRoot, STUDIO_INSTRUCTIONS_FILE),
+          `${trimmedInstructions}\n`,
+        )
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new StudioConvertError({
+                projectId: project.id,
+                reason: "Failed to save Studio instructions.",
+                cause,
+              }),
+          ),
+        );
+    }
+
+    return {
+      projectId: project.id,
+      mainThreadId,
+      workspaceRoot: project.workspaceRoot,
+    };
+  });
+
   return StudioService.of({
     createStudio,
+    convertProjectToStudio,
   });
 });
 

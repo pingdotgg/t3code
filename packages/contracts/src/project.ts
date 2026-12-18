@@ -612,6 +612,13 @@ export const StudioCreateResult = Schema.Struct({
 });
 export type StudioCreateResult = typeof StudioCreateResult.Type;
 
+export const StudioConvertProjectInput = Schema.Struct({
+  projectId: ProjectId,
+  modelSelection: ModelSelection,
+  instructions: Schema.optionalKey(TrimmedString.check(Schema.isMaxLength(20_000))),
+});
+export type StudioConvertProjectInput = typeof StudioConvertProjectInput.Type;
+
 export const ProjectCreateFromThreadInput = Schema.Struct({
   threadId: ThreadId,
 });

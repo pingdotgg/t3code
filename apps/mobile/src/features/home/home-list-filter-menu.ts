@@ -42,6 +42,7 @@ export function homeListFilterEnvironments(
 export interface HomeListFilterMenuProject {
   readonly key: string;
   readonly label: string;
+  readonly isStudio?: boolean;
 }
 
 export function buildHomeListFilterMenuItems(
@@ -89,6 +90,21 @@ export function buildHomeListFilterMenuItems(
   ];
 
   if (props.projects.length > 0) {
+    const studioProjects = props.projects.filter((project) => project.isStudio === true);
+    const regularProjects = props.projects.filter((project) => project.isStudio !== true);
+    if (studioProjects.length > 0) {
+      items.push({
+        id: "studio",
+        title: resolve(msg({ context: "filter menu heading" })`Studios`),
+        items: studioProjects.map((project) => ({
+          id: `project:${project.key}`,
+          title: project.label,
+          icon: "square.stack.3d.up",
+          selected: props.selectedProjectKey === project.key,
+          onPress: () => props.onProjectChange(project.key),
+        })),
+      });
+    }
     items.push({
       id: "project",
       title: resolve(msg({ context: "filter menu heading" })`Project`),
@@ -99,7 +115,7 @@ export function buildHomeListFilterMenuItems(
           selected: props.selectedProjectKey === null,
           onPress: () => props.onProjectChange(null),
         },
-        ...props.projects.map((project) => ({
+        ...regularProjects.map((project) => ({
           id: `project:${project.key}`,
           title: project.label,
           selected: props.selectedProjectKey === project.key,

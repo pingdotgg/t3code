@@ -133,6 +133,33 @@ describe("StudioService", () => {
             },
           });
           assert.notStrictEqual(duplicate.workspaceRoot, created.workspaceRoot);
+
+          const converted = yield* studios.convertProjectToStudio({
+            projectId: linkedRepo.id,
+            modelSelection: {
+              instanceId,
+              model: "gpt-5.4",
+            },
+          });
+          assert.strictEqual(converted.projectId, linkedRepo.id);
+          assert.strictEqual(converted.workspaceRoot, repoDir);
+          assert.isFalse(
+            yield* fileSystem.exists(path.join(repoDir, StudioService.STUDIO_FILES_DIR)),
+          );
+          const convertedProject = yield* projects.getById(linkedRepo.id);
+          assert.isTrue(Option.isSome(convertedProject));
+          if (Option.isSome(convertedProject)) {
+            assert.strictEqual(convertedProject.value.studioMainThreadId, converted.mainThreadId);
+          }
+
+          const convertedAgain = yield* studios.convertProjectToStudio({
+            projectId: linkedRepo.id,
+            modelSelection: {
+              instanceId,
+              model: "gpt-5.4",
+            },
+          });
+          assert.strictEqual(convertedAgain.mainThreadId, converted.mainThreadId);
         }).pipe(Effect.provide(testLayer));
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );

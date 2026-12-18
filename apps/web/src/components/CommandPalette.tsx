@@ -53,6 +53,7 @@ import {
   type DesktopWslState,
   type EnvironmentId,
   type FilesystemBrowseResult,
+  isStudioProject,
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type Project,
@@ -76,6 +77,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   GlobeIcon,
+  LayersIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -2254,6 +2256,56 @@ function OpenCommandPaletteDialog(props: {
       );
     },
   });
+
+  actionItems.push(
+    {
+      kind: "action",
+      value: "action:studios-home",
+      searchTerms: ["studio", "studios", "workspace", "coordinator", "projects"],
+      title: gt`Open Studios`,
+      icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/studios", search: {} });
+      },
+    },
+    {
+      kind: "action",
+      value: "action:studios-new",
+      searchTerms: ["new", "create", "studio", "studios"],
+      title: gt`New Studio`,
+      icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/studios", search: { create: true } });
+      },
+    },
+  );
+
+  for (const studio of projects) {
+    if (
+      studio.archivedAt != null ||
+      !isStudioProject(studio) ||
+      studio.studioMainThreadId == null
+    ) {
+      continue;
+    }
+    const studioMainThreadId = studio.studioMainThreadId;
+    actionItems.push({
+      kind: "action",
+      value: `action:studio:${studio.environmentId}:${studio.id}`,
+      searchTerms: ["studio", studio.title],
+      title: studio.title,
+      description: gt`Studio`,
+      icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        const ref = scopeThreadRef(studio.environmentId, studioMainThreadId);
+        useRightPanelStore.getState().openStudioWorkspace(ref, "studio-threads");
+        await navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(ref),
+        });
+      },
+    });
+  }
 
   actionItems.push({
     kind: "action",

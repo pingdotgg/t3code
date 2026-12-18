@@ -1,4 +1,10 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { plainErrorSentence } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   isStudioProject,
@@ -9,12 +15,20 @@ import {
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
-import { ArchiveIcon, LayersIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  LayersIcon,
+  PlusIcon,
+  SlidersHorizontalIcon,
+  Trash2Icon,
+  Undo2Icon,
+} from "lucide-react";
 
 import { SidebarCompactTooltip } from "~/adaptiveSidebar/adaptiveSidebar";
 import { ProjectFavicon } from "~/components/ProjectFavicon";
 import { Collapsible, CollapsiblePanel } from "~/components/ui/collapsible";
 import { MenuItem } from "~/components/ui/menu";
+import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import {
   SidebarMenu,
   SidebarMenuButton,
@@ -24,6 +38,7 @@ import {
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
+import { readLocalApi } from "~/localApi";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   SIDEBAR_MENU_SCOPE,
@@ -49,6 +64,7 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
   const { isMobile, setOpenMobile } = useSidebar();
   const handleNewThread = useNewThreadHandler();
   const updateProject = useAtomCommand(projectEnvironment.update);
+  const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
   const [open, setOpen] = useLocalStorage(SIDEBAR_STUDIOS_OPEN_STORAGE_KEY, true, Schema.Boolean);
 
   const projects = useProjects();
@@ -88,6 +104,57 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
         archived: true,
       },
     });
+  };
+
+  const convertBackToProject = (environmentId: EnvironmentId, projectId: ProjectId) => {
+    void updateProject({
+      environmentId,
+      input: {
+        projectId,
+        studioMainThreadId: null,
+      },
+    });
+    toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title: gt`Converted back to a regular project`,
+        description: gt`All threads and files were kept.`,
+      }),
+    );
+  };
+
+  const handleDeleteStudio = async (
+    environmentId: EnvironmentId,
+    projectId: ProjectId,
+    title: string,
+  ) => {
+    const studioThreadCount = threads.filter(
+      (thread) => thread.environmentId === environmentId && thread.projectId === projectId,
+    ).length;
+    const confirmText = [
+      gt`Delete Studio "${{ title }}"?`,
+      studioThreadCount > 0
+        ? gt`This removes the Studio and its ${{ count: studioThreadCount }} threads from Cue. Files on disk are kept.`
+        : gt`This removes the Studio from Cue. Files on disk are kept.`,
+    ].join("\n");
+    const api = readLocalApi();
+    const confirmed = api
+      ? await settlePromise(() => api.dialogs.confirm(confirmText, { variant: "destructive" }))
+      : { _tag: "Success" as const, value: window.confirm(confirmText) };
+    if (confirmed._tag === "Failure" || !confirmed.value) return;
+    const result = await deleteProject({
+      environmentId,
+      input: { projectId },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not delete Studio`,
+          description: plainErrorSentence(squashAtomCommandFailure(result)),
+        }),
+      );
+    }
   };
 
   return (
@@ -200,9 +267,24 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
                             <SlidersHorizontalIcon className="size-4" />
                             <T>Context &amp; instructions</T>
                           </MenuItem>
+                          <MenuItem
+                            onClick={() => convertBackToProject(studio.environmentId, studio.id)}
+                          >
+                            <Undo2Icon className="size-4" />
+                            <T>Convert to project</T>
+                          </MenuItem>
                           <MenuItem onClick={() => archiveStudio(studio.environmentId, studio.id)}>
                             <ArchiveIcon className="size-4" />
                             <T>Archive Studio</T>
+                          </MenuItem>
+                          <MenuItem
+                            variant="destructive"
+                            onClick={() =>
+                              void handleDeleteStudio(studio.environmentId, studio.id, studio.title)
+                            }
+                          >
+                            <Trash2Icon className="size-4" />
+                            <T>Delete Studio</T>
                           </MenuItem>
                         </>
                       }

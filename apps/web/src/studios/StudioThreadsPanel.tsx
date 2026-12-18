@@ -1,4 +1,8 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -13,6 +17,7 @@ import {
   ChevronRightIcon,
   ClockIcon,
   PlusIcon,
+  RotateCcwIcon,
   SearchIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -26,6 +31,8 @@ import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useVisibleThreadShells } from "~/state/entities";
+import { threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
 type StudioThreadFilter = "all" | "needs-you" | "running" | "resolved";
@@ -97,8 +104,17 @@ export function StudioThreadsPanel({
   const gt = useGT();
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
+  const settleThread = useAtomCommand(threadEnvironment.settle);
+  const unsettleThread = useAtomCommand(threadEnvironment.unsettle);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<StudioThreadFilter>("all");
+
+  const panelState = useRightPanelStore((state) => state.byThreadKey[scopedThreadKey(threadRef)]);
+  const openSideThreadIds = new Set(
+    (panelState?.surfaces ?? [])
+      .filter((surface) => surface.kind === "thread")
+      .map((surface) => surface.threadId),
+  );
 
   const allThreads = useVisibleThreadShells();
   const studioThreads = allThreads
@@ -136,8 +152,23 @@ export function StudioThreadsPanel({
     });
   };
 
+  const toggleSettled = (thread: EnvironmentThreadShell) => {
+    if (thread.settledAt !== null) {
+      void unsettleThread({
+        environmentId: thread.environmentId,
+        input: { threadId: thread.id, reason: "user" },
+      });
+    } else {
+      void settleThread({
+        environmentId: thread.environmentId,
+        input: { threadId: thread.id },
+      });
+    }
+  };
+
   const renderRow = (thread: EnvironmentThreadShell) => {
     const bucket = threadBucket(thread);
+    const isOpenInPane = openSideThreadIds.has(thread.id);
     const attention = thread.hasPendingApprovals
       ? gt`Approval needed`
       : thread.hasPendingUserInput
@@ -147,8 +178,12 @@ export function StudioThreadsPanel({
       <div
         key={thread.id}
         className={cn(
-          "group flex items-start gap-2 rounded-lg border bg-card px-2.5 py-2 transition-colors hover:border-border/80",
-          bucket === "needs-you" ? "border-warning/50" : "border-border/60",
+          "group flex items-start gap-1.5 rounded-lg border px-2.5 py-2 transition-colors hover:border-border/80",
+          bucket === "needs-you"
+            ? "border-warning/50 bg-card"
+            : isOpenInPane
+              ? "border-primary/40 bg-secondary/40"
+              : "border-border/60 bg-card",
         )}
       >
         <button
@@ -186,26 +221,60 @@ export function StudioThreadsPanel({
               ) : (
                 <T>Studio thread</T>
               )}
+              {isOpenInPane ? (
+                <span className="rounded-sm bg-secondary px-1 py-0.5 text-3xs font-medium text-foreground">
+                  <T>Side tab</T>
+                </span>
+              ) : null}
             </span>
           </span>
         </button>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                aria-label={gt`Open ${{ title: thread.title }} full screen`}
-                onClick={() => openFullScreen(thread)}
-                className="mt-0.5 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-secondary hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
-              />
-            }
-          >
-            <ArrowUpRightIcon className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipPopup side="top">
-            <T>Open full thread</T>
-          </TooltipPopup>
-        </Tooltip>
+        <div className="mt-0.5 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+          {bucket !== "running" ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={
+                      bucket === "resolved"
+                        ? gt`Reopen ${{ title: thread.title }}`
+                        : gt`Resolve ${{ title: thread.title }}`
+                    }
+                    onClick={() => toggleSettled(thread)}
+                    className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  />
+                }
+              >
+                {bucket === "resolved" ? (
+                  <RotateCcwIcon className="size-3.5" />
+                ) : (
+                  <CheckCircle2Icon className="size-3.5" />
+                )}
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                {bucket === "resolved" ? <T>Reopen thread</T> : <T>Mark resolved</T>}
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={gt`Open ${{ title: thread.title }} full screen`}
+                  onClick={() => openFullScreen(thread)}
+                  className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
+                />
+              }
+            >
+              <ArrowUpRightIcon className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipPopup side="top">
+              <T>Open full thread</T>
+            </TooltipPopup>
+          </Tooltip>
+        </div>
       </div>
     );
   };

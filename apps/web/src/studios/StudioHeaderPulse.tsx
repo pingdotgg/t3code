@@ -1,26 +1,32 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { useRouter } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { BookOpenIcon, LayersIcon, ListTodoIcon } from "lucide-react";
+import { ArrowLeftIcon, BookOpenIcon, LayersIcon, ListTodoIcon } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useVisibleThreadShells } from "~/state/entities";
+import { buildThreadRouteParams } from "~/threadRoutes";
 
 export function StudioHeaderPulse({
   threadRef,
   environmentId,
   projectId,
   mainThreadId,
+  isMainChat,
   rightPanelOpen,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly mainThreadId: ThreadId;
+  readonly isMainChat: boolean;
   readonly rightPanelOpen: boolean;
 }) {
   const gt = useGT();
+  const router = useRouter();
   const threads = useVisibleThreadShells();
   const childThreads = threads.filter(
     (thread) =>
@@ -38,6 +44,29 @@ export function StudioHeaderPulse({
   const openTab = (tab: "studio-threads" | "studio-context") => {
     useRightPanelStore.getState().openStudioWorkspace(threadRef, tab);
   };
+
+  if (!isMainChat) {
+    const mainRef = scopeThreadRef(environmentId, mainThreadId);
+    return (
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          onClick={() => {
+            useRightPanelStore.getState().openStudioWorkspace(mainRef, "studio-threads");
+            void router.navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(mainRef),
+            });
+          }}
+        >
+          <ArrowLeftIcon className="size-3.5" />
+          <T>Studio main chat</T>
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div className="flex shrink-0 items-center gap-1.5">

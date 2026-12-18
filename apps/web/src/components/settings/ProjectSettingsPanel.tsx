@@ -1,12 +1,20 @@
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  DEFAULT_SERVER_SETTINGS,
+  type EnvironmentId,
+  type SidebarProjectGroupingMode,
+} from "@t3tools/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  mapAtomCommandResult,
+  settlePromise,
+} from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
-import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import {
   checkProjectAccess,
   reportProjectFailure,
@@ -14,7 +22,7 @@ import {
   type ProjectGroupUpdate,
 } from "../../hooks/useProjectGroupUpdate";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import { InfoIcon, Trash2Icon } from "lucide-react";
+import { InfoIcon, LayersIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 
@@ -32,7 +40,14 @@ import {
   type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
-import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import {
+  useEnvironmentProviders,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
+import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { readThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
@@ -291,6 +306,11 @@ function ProjectDetail({
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
     reportFailure: false,
   });
+  const convertToStudio = useOrchestrationCommand(projectEnvironment.convertToStudio, {
+    reportFailure: false,
+  });
+  const providersByEnvironment = useEnvironmentProviders();
+  const [convertingStudio, setConvertingStudio] = useState(false);
   const projectNameEditedRef = useRef(false);
 
   const faviconPath = group.faviconPath ?? null;
@@ -705,6 +725,113 @@ function ProjectDetail({
                   </Button>
                 }
               />
+              {!group.isScratch && group.memberProjects.length === 1 ? (
+                <SettingsRow
+                  title={gt`Studio`}
+                  description={
+                    group.memberProjects[0]!.studioMainThreadId != null
+                      ? gt`One main chat coordinates this Studio and splits bigger work into parallel threads.`
+                      : gt`Add a main coordinator chat to run this project as a Studio. Existing threads and files stay intact.`
+                  }
+                  control={
+                    group.memberProjects[0]!.studioMainThreadId != null ? (
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            const member = group.memberProjects[0]!;
+                            const mainThreadId = member.studioMainThreadId;
+                            if (!mainThreadId) return;
+                            const ref = scopeThreadRef(member.environmentId, mainThreadId);
+                            useRightPanelStore
+                              .getState()
+                              .openStudioWorkspace(ref, "studio-threads");
+                            void navigate({
+                              to: "/$environmentId/$threadId",
+                              params: buildThreadRouteParams(ref),
+                            });
+                          }}
+                        >
+                          <LayersIcon />
+                          <T>Open Studio</T>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isOrganizing}
+                          onClick={() =>
+                            void organize(
+                              { studioMainThreadId: null },
+                              gt`Failed to convert Studio back to project`,
+                            )
+                          }
+                        >
+                          <T>Convert to project</T>
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={convertingStudio}
+                        onClick={() => {
+                          const member = group.memberProjects[0]!;
+                          const providers = providersByEnvironment.get(member.environmentId) ?? [];
+                          const serverSettings =
+                            environmentById.get(member.environmentId)?.serverConfig?.settings ??
+                            DEFAULT_SERVER_SETTINGS;
+                          const modelSelection = resolveProjectDefaultProviderModelSelection(
+                            providers,
+                            serverSettings,
+                            null,
+                          );
+                          if (!modelSelection) {
+                            toastManager.add(
+                              stackedThreadToast({
+                                type: "error",
+                                title: gt`Enable a provider in Settings first`,
+                              }),
+                            );
+                            return;
+                          }
+                          setConvertingStudio(true);
+                          void convertToStudio({
+                            environmentId: member.environmentId,
+                            input: { projectId: member.id, modelSelection },
+                          }).then((result) => {
+                            setConvertingStudio(false);
+                            if (result._tag === "Failure") {
+                              if (!isAtomCommandInterrupted(result)) {
+                                reportProjectFailure(
+                                  gt`Could not convert project to Studio`,
+                                  result,
+                                  resolveMessage,
+                                );
+                              }
+                              return;
+                            }
+                            const ref = scopeThreadRef(
+                              member.environmentId,
+                              result.value.mainThreadId,
+                            );
+                            useRightPanelStore
+                              .getState()
+                              .openStudioWorkspace(ref, "studio-threads");
+                            void navigate({
+                              to: "/$environmentId/$threadId",
+                              params: buildThreadRouteParams(ref),
+                            });
+                          });
+                        }}
+                      >
+                        <LayersIcon />
+                        {convertingStudio ? <T>Converting…</T> : <T>Convert to Studio</T>}
+                      </Button>
+                    )
+                  }
+                />
+              ) : null}
             </>
           ) : null}
         </SettingsSection>

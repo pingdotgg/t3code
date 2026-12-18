@@ -474,14 +474,13 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {isServerThread &&
-      activeProject !== null &&
-      activeProject.studioMainThreadId === activeThreadId ? (
+      {isServerThread && activeProject !== null && activeProject.studioMainThreadId != null ? (
         <StudioHeaderPulse
           threadRef={activeThreadRef}
           environmentId={activeThreadEnvironmentId}
           projectId={activeProject.id}
-          mainThreadId={activeThreadId}
+          mainThreadId={activeProject.studioMainThreadId}
+          isMainChat={activeProject.studioMainThreadId === activeThreadId}
           rightPanelOpen={rightPanelOpen}
         />
       ) : null}

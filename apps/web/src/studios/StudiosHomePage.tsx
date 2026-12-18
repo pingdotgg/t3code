@@ -1,7 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { plainErrorSentence } from "@t3tools/client-runtime/errors";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
+  settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
@@ -17,14 +19,18 @@ import { T, useGT, Var } from "gt-react";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
+  ArrowRightIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  FolderInputIcon,
   GitBranchIcon,
   LayersIcon,
   MessageSquareIcon,
   PlusIcon,
   SearchIcon,
   SlidersHorizontalIcon,
+  Trash2Icon,
+  Undo2Icon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -48,6 +54,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { readLocalApi } from "~/localApi";
 import { resolveProjectDefaultProviderModelSelection } from "~/providerInstances";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useProjects, useServerConfigs, useVisibleThreadShells } from "~/state/entities";
@@ -80,7 +87,11 @@ export function StudiosHomePage() {
   const providersByEnvironment = useEnvironmentProviders();
   const serverConfigs = useServerConfigs();
   const createStudio = useAtomCommand(projectEnvironment.createStudio, { reportFailure: false });
+  const convertToStudio = useAtomCommand(projectEnvironment.convertToStudio, {
+    reportFailure: false,
+  });
   const updateProject = useAtomCommand(projectEnvironment.update);
+  const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
 
   const activeStudios = projects
     .filter((project) => project.archivedAt == null && isStudioProject(project))
@@ -89,7 +100,18 @@ export function StudiosHomePage() {
     .filter((project) => project.archivedAt != null && isStudioProject(project))
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 
+  const convertibleProjects = projects
+    .filter((project) => {
+      if (project.archivedAt != null || isStudioProject(project)) return false;
+      const scratchRoot = serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot;
+      return !isScratchProject(project, scratchRoot);
+    })
+    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+
   const [composerToggle, setComposerToggle] = useState<boolean | null>(null);
+  const [movePickerOpen, setMovePickerOpen] = useState(false);
+  const [moveQuery, setMoveQuery] = useState("");
+  const [convertingProjectId, setConvertingProjectId] = useState<ProjectId | null>(null);
   const composerOpen = composerToggle ?? (search.create === true || activeStudios.length === 0);
 
   const [query, setQuery] = useState("");
@@ -99,17 +121,15 @@ export function StudiosHomePage() {
   const [linkedProjectIds, setLinkedProjectIds] = useState<ReadonlyArray<ProjectId>>([]);
   const [creating, setCreating] = useState(false);
 
-  const providers = targetEnvironmentId
-    ? (providersByEnvironment.get(targetEnvironmentId) ?? [])
-    : [];
-  const serverSettings =
-    (targetEnvironmentId ? serverConfigs.get(targetEnvironmentId)?.settings : undefined) ??
-    DEFAULT_SERVER_SETTINGS;
-  const defaultModelSelection = resolveProjectDefaultProviderModelSelection(
-    providers,
-    serverSettings,
-    null,
-  );
+  const resolveModelForEnvironment = (environmentId: EnvironmentId) => {
+    const providers = providersByEnvironment.get(environmentId) ?? [];
+    const serverSettings = serverConfigs.get(environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
+    return resolveProjectDefaultProviderModelSelection(providers, serverSettings, null);
+  };
+
+  const defaultModelSelection = targetEnvironmentId
+    ? resolveModelForEnvironment(targetEnvironmentId)
+    : null;
 
   const toggleProject = (projectId: ProjectId) => {
     setLinkedProjectIds((current) =>
@@ -125,6 +145,19 @@ export function StudiosHomePage() {
     trimmedName.length > 0 &&
     targetEnvironmentId !== null &&
     defaultModelSelection !== null;
+
+  const openStudio = (
+    environmentId: EnvironmentId,
+    mainThreadId: ThreadId,
+    tab?: "studio-threads" | "studio-context",
+  ) => {
+    const ref = scopeThreadRef(environmentId, mainThreadId);
+    useRightPanelStore.getState().openStudioWorkspace(ref, tab);
+    void router.navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(ref),
+    });
+  };
 
   const handleCreate = async () => {
     if (!canCreate || targetEnvironmentId === null || defaultModelSelection === null) return;
@@ -157,25 +190,44 @@ export function StudiosHomePage() {
     setInstructions("");
     setLinkedProjectIds([]);
     setComposerToggle(false);
-    const mainRef = scopeThreadRef(targetEnvironmentId, result.value.mainThreadId);
-    useRightPanelStore.getState().openStudioWorkspace(mainRef, "studio-threads");
-    void router.navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(mainRef),
-    });
+    openStudio(targetEnvironmentId, result.value.mainThreadId, "studio-threads");
   };
 
-  const openStudio = (
-    environmentId: EnvironmentId,
-    mainThreadId: ThreadId,
-    tab?: "studio-threads" | "studio-context",
-  ) => {
-    const ref = scopeThreadRef(environmentId, mainThreadId);
-    useRightPanelStore.getState().openStudioWorkspace(ref, tab);
-    void router.navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(ref),
+  const handleConvertProject = async (environmentId: EnvironmentId, projectId: ProjectId) => {
+    const modelSelection = resolveModelForEnvironment(environmentId);
+    if (!modelSelection) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Enable a provider in Settings first`,
+        }),
+      );
+      return;
+    }
+    setConvertingProjectId(projectId);
+    const result = await convertToStudio({
+      environmentId,
+      input: {
+        projectId,
+        modelSelection,
+      },
     });
+    setConvertingProjectId(null);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not convert project to Studio`,
+            description: plainErrorSentence(squashAtomCommandFailure(result)),
+          }),
+        );
+      }
+      return;
+    }
+    setMovePickerOpen(false);
+    setMoveQuery("");
+    openStudio(environmentId, result.value.mainThreadId, "studio-threads");
   };
 
   const setStudioArchived = (
@@ -192,10 +244,70 @@ export function StudiosHomePage() {
     });
   };
 
+  const convertBackToProject = (environmentId: EnvironmentId, projectId: ProjectId) => {
+    void updateProject({
+      environmentId,
+      input: {
+        projectId,
+        studioMainThreadId: null,
+      },
+    });
+    toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title: gt`Converted back to a regular project`,
+        description: gt`All threads and files were kept.`,
+      }),
+    );
+  };
+
+  const handleDeleteStudio = async (
+    environmentId: EnvironmentId,
+    projectId: ProjectId,
+    title: string,
+  ) => {
+    const studioThreadCount = threads.filter(
+      (thread) => thread.environmentId === environmentId && thread.projectId === projectId,
+    ).length;
+    const confirmText = [
+      gt`Delete Studio "${{ title }}"?`,
+      studioThreadCount > 0
+        ? gt`This removes the Studio and its ${{ count: studioThreadCount }} threads from Cue. Files on disk are kept.`
+        : gt`This removes the Studio from Cue. Files on disk are kept.`,
+    ].join("\n");
+    const api = readLocalApi();
+    const confirmed = api
+      ? await settlePromise(() => api.dialogs.confirm(confirmText, { variant: "destructive" }))
+      : { _tag: "Success" as const, value: window.confirm(confirmText) };
+    if (confirmed._tag === "Failure" || !confirmed.value) return;
+    const result = await deleteProject({
+      environmentId,
+      input: { projectId },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not delete Studio`,
+          description: plainErrorSentence(squashAtomCommandFailure(result)),
+        }),
+      );
+    }
+  };
+
   const normalizedQuery = query.trim().toLowerCase();
   const visibleStudios = normalizedQuery
     ? activeStudios.filter((studio) => studio.title.toLowerCase().includes(normalizedQuery))
     : activeStudios;
+
+  const normalizedMoveQuery = moveQuery.trim().toLowerCase();
+  const visibleConvertible = normalizedMoveQuery
+    ? convertibleProjects.filter(
+        (project) =>
+          project.title.toLowerCase().includes(normalizedMoveQuery) ||
+          project.workspaceRoot.toLowerCase().includes(normalizedMoveQuery),
+      )
+    : convertibleProjects;
 
   return (
     <SidebarInset
@@ -215,7 +327,7 @@ export function StudiosHomePage() {
 
       <ScrollArea className="min-h-0 flex-1">
         <WorkspacePageContainer width="wide">
-          {/* Header & primary action */}
+          {/* Header & primary actions */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="flex flex-col gap-1">
               <h1 className="text-2xl font-semibold tracking-tight text-foreground">
@@ -228,7 +340,7 @@ export function StudiosHomePage() {
                 </T>
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {activeStudios.length > 3 ? (
                 <div className="flex w-52 items-center gap-1.5">
                   <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -240,14 +352,122 @@ export function StudiosHomePage() {
                   />
                 </div>
               ) : null}
+              {convertibleProjects.length > 0 ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setMovePickerOpen((value) => !value);
+                    if (!movePickerOpen) setComposerToggle(false);
+                  }}
+                >
+                  <FolderInputIcon className="size-4" />
+                  <T>Move project</T>
+                </Button>
+              ) : null}
               {!composerOpen ? (
-                <Button type="button" onClick={() => setComposerToggle(true)}>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setMovePickerOpen(false);
+                    setComposerToggle(true);
+                  }}
+                >
                   <PlusIcon className="size-4" />
                   <T>New Studio</T>
                 </Button>
               ) : null}
             </div>
           </div>
+
+          {/* Convert existing project to Studio */}
+          {movePickerOpen ? (
+            <section
+              data-testid="studio-convert-project-card"
+              className="flex flex-col gap-3 rounded-xl border border-border/80 bg-card p-5 shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-foreground">
+                    <T>Move a project into Studios</T>
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    <T>
+                      Adds a main coordinator chat to an existing project. All existing threads,
+                      files, and settings come with it.
+                    </T>
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setMovePickerOpen(false)}
+                >
+                  <T>Close</T>
+                </Button>
+              </div>
+
+              {convertibleProjects.length > 6 ? (
+                <div className="flex items-center gap-1.5">
+                  <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <Input
+                    size="sm"
+                    autoFocus
+                    placeholder={gt`Search projects to move…`}
+                    value={moveQuery}
+                    onChange={(event) => setMoveQuery(event.target.value)}
+                  />
+                </div>
+              ) : null}
+
+              <div className="grid max-h-64 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                {visibleConvertible.map((project) => {
+                  const busy = convertingProjectId === project.id;
+                  const threadCount = threads.filter(
+                    (thread) =>
+                      thread.environmentId === project.environmentId &&
+                      thread.projectId === project.id,
+                  ).length;
+                  return (
+                    <button
+                      key={`${project.environmentId}:${project.id}`}
+                      type="button"
+                      disabled={convertingProjectId !== null}
+                      onClick={() => void handleConvertProject(project.environmentId, project.id)}
+                      className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/60 px-3 py-2 text-left transition-colors hover:border-border hover:bg-secondary/50 disabled:opacity-50"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <ProjectFavicon project={project} className="size-4 shrink-0" />
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-medium text-foreground">
+                            {project.title}
+                          </span>
+                          <span className="block truncate text-3xs text-muted-foreground">
+                            {threadCount > 0 ? (
+                              <T>
+                                <Var>{threadCount}</Var> existing threads
+                              </T>
+                            ) : (
+                              project.workspaceRoot
+                            )}
+                          </span>
+                        </span>
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1 text-2xs font-medium text-muted-foreground">
+                        {busy ? <T>Moving…</T> : <ArrowRightIcon className="size-3.5" />}
+                      </span>
+                    </button>
+                  );
+                })}
+                {visibleConvertible.length === 0 ? (
+                  <p className="col-span-full py-4 text-center text-xs text-muted-foreground">
+                    <T>No matching projects.</T>
+                  </p>
+                ) : null}
+              </div>
+            </section>
+          ) : null}
 
           {/* Clean inline Studio creator */}
           {composerOpen ? (
@@ -428,7 +648,26 @@ export function StudiosHomePage() {
                           <T>Context</T>
                         </TooltipTrigger>
                         <TooltipPopup side="top">
-                          <T>Edit instructions, files, and linked projects</T>
+                          <T>Edit name, icon, instructions, files, and linked projects</T>
+                        </TooltipPopup>
+                      </Tooltip>
+
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="ghost"
+                              onClick={() => convertBackToProject(studio.environmentId, studio.id)}
+                            />
+                          }
+                        >
+                          <Undo2Icon className="size-3.5" />
+                          <T>To project</T>
+                        </TooltipTrigger>
+                        <TooltipPopup side="top">
+                          <T>Convert back to a regular project (keeps all threads)</T>
                         </TooltipPopup>
                       </Tooltip>
 
@@ -450,6 +689,31 @@ export function StudiosHomePage() {
                         </TooltipTrigger>
                         <TooltipPopup side="top">
                           <T>Archive Studio</T>
+                        </TooltipPopup>
+                      </Tooltip>
+
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant="ghost"
+                              aria-label={gt`Delete ${{ title: studio.title }}`}
+                              onClick={() =>
+                                void handleDeleteStudio(
+                                  studio.environmentId,
+                                  studio.id,
+                                  studio.title,
+                                )
+                              }
+                            />
+                          }
+                        >
+                          <Trash2Icon className="size-3.5 text-destructive" />
+                        </TooltipTrigger>
+                        <TooltipPopup side="top">
+                          <T>Delete Studio</T>
                         </TooltipPopup>
                       </Tooltip>
                     </div>
@@ -489,15 +753,28 @@ export function StudiosHomePage() {
                       className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-card/60 px-3 py-2"
                     >
                       <span className="truncate text-xs text-muted-foreground">{studio.title}</span>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() => setStudioArchived(studio.environmentId, studio.id, false)}
-                      >
-                        <ArchiveRestoreIcon className="size-3.5" />
-                        <T>Restore</T>
-                      </Button>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() => setStudioArchived(studio.environmentId, studio.id, false)}
+                        >
+                          <ArchiveRestoreIcon className="size-3.5" />
+                          <T>Restore</T>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="destructive-outline"
+                          onClick={() =>
+                            void handleDeleteStudio(studio.environmentId, studio.id, studio.title)
+                          }
+                        >
+                          <Trash2Icon className="size-3.5" />
+                          <T>Delete</T>
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>
