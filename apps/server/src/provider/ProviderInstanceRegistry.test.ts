@@ -602,6 +602,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             fetchedAtMs: 1000,
             utilization: {
               five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" },
+              seven_day: null,
               limits: [],
             },
           },
@@ -632,7 +633,10 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           "    return;",
           "  }",
           '  if (subtype === "get_usage") {',
-          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { session: {}, subscription_type: "pro", rate_limits_available: true, rate_limits: { five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" } } } } }) + "\\n");',
+          '    const { recentUsage } = JSON.parse(fs.readFileSync(statePath, "utf8"));',
+          '    const usage = { five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" }, seven_day: null };',
+          "    if (recentUsage) Object.assign(usage, { limits: [], model_scoped: [] });",
+          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { session: {}, subscription_type: "pro", rate_limits_available: true, rate_limits: usage } } }) + "\\n");',
           "    return;",
           "  }",
           '  if (subtype === "get_settings") {',
@@ -646,6 +650,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       );
       yield* fs.chmod(fakeClaudePath, 0o755);
       const setProbeState = (state: {
+        readonly recentUsage?: boolean;
         readonly fail: boolean;
         readonly command: string;
         readonly email: string;
@@ -654,11 +659,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         Effect.map((content) => content.trim().split("\n").filter(Boolean).length),
         Effect.orElseSucceed(() => 0),
       );
-      yield* setProbeState({
-        fail: false,
-        command: "last-good",
-        email: "account-a@example.com",
-      });
+      const accountA = { fail: false, command: "last-good", email: "account-a@example.com" };
+      yield* setProbeState({ ...accountA, recentUsage: true });
       yield* TestClock.adjust("2 seconds");
       const claudeId = ProviderInstanceId.make("claude_probe_recovery");
 
@@ -694,6 +696,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         windows: [{ ...first.usageLimits!.windows[0]!, usedPercent: 99 }],
       });
       yield* TestClock.adjust("1 second");
+      yield* setProbeState(accountA);
       yield* claude!.snapshot.refreshUsage!();
       expect((yield* claude!.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent).toBe(99);
 

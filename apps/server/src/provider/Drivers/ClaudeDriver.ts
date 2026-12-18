@@ -88,6 +88,19 @@ const decodeCachedUsage = Schema.decodeUnknownOption(
   }),
 );
 
+function matchesCachedUsage(saved: Readonly<Record<string, unknown>>, reported: object) {
+  if (NodeUtil.isDeepStrictEqual(reported, saved)) return true;
+  // Claude Code drops limits on a fallback read. For a recent cache hit it can
+  // keep limits and add an empty model_scoped array.
+  const { limits, ...rest } = saved;
+  if (!Array.isArray(limits)) return false;
+  if (!("limits" in reported)) return NodeUtil.isDeepStrictEqual(reported, rest);
+  return (
+    saved.model_scoped == null &&
+    NodeUtil.isDeepStrictEqual(reported, { ...saved, model_scoped: [] })
+  );
+}
+
 const withoutUsage = (capabilities: ClaudeCapabilitiesProbe): ClaudeCapabilitiesProbe => {
   const result = { ...capabilities };
   delete result.usage;
@@ -272,22 +285,20 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           }
 
           // get_usage can succeed with a saved reading. Giving it the probe time would
-          // let it replace newer streamed windows. The SDK can omit the CLI's limits array.
+          // let it replace newer streamed windows.
           const saved = Option.getOrUndefined(decodeCachedUsage(cachedUsage));
           if (
             !saved ||
             saved.accountUuid !== account.accountUuid ||
-            saved.fetchedAtMs >= Date.parse(probe.usageCheckedAt)
+            saved.fetchedAtMs >= Date.parse(probe.usageCheckedAt) ||
+            !matchesCachedUsage(saved.utilization, limits)
           ) {
             return result;
           }
-          const { limits: _limits, ...rest } = saved.utilization;
-          return NodeUtil.isDeepStrictEqual(limits, "limits" in limits ? saved.utilization : rest)
-            ? {
-                ...result,
-                usageCheckedAt: DateTime.formatIso(DateTime.makeUnsafe(saved.fetchedAtMs)),
-              }
-            : result;
+          return {
+            ...result,
+            usageCheckedAt: DateTime.formatIso(DateTime.makeUnsafe(saved.fetchedAtMs)),
+          };
         }),
       );
 
