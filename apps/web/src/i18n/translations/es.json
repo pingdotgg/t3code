@@ -2,7 +2,7 @@
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",
   "86e2b95d33827ca8": "Ajustes de voz",
   "fb3692e31c480e22": "Grabar audio",
-  "e5b62c3f63ffccc9": "Adjunta la grabación sin transcribirla cuando el modelo admita audio.",
+  "907e5f97dd2796bf": "Adjunta audio si el modelo lo admite. Si hace falta, el transcriptor elegido puede ayudar a nombrar el hilo y la rama.",
   "50b334d6f70f8d11": "Audio original",
   "58340a699c9ec941": "Chat lateral",
   "80b5e637e4e2b99b": "Los comentarios deben estar vinculados a una línea dentro del diff.",

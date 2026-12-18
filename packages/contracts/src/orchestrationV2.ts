@@ -3889,6 +3889,7 @@ export const OrchestrationV2Command = Schema.Union([
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),
+    voiceNaming: Schema.optionalKey(Schema.Literal(true)),
     modelSelection: Schema.optional(ModelSelection),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
@@ -4453,6 +4454,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
+  voiceNaming: "orchestration.voiceNaming",
   subscribeShell: "orchestration.subscribeShell",
   subscribeThread: "orchestration.subscribeThread",
   subscribeCommandOutput: "orchestration.subscribeCommandOutput",
@@ -4520,7 +4522,18 @@ export const OrchestrationV2ArchivedShellSnapshot = withCompactShellWire(
 );
 export type OrchestrationV2ArchivedShellSnapshot = typeof OrchestrationV2ArchivedShellSnapshot.Type;
 
+export const VoiceNamingMessage = Schema.Struct({ threadId: ThreadId, messageId: MessageId });
+export type VoiceNamingMessage = typeof VoiceNamingMessage.Type;
+
+export const VoiceNamingRequest = Schema.Struct({
+  ...VoiceNamingMessage.fields,
+  // Omitted asks whether a naming job needs speech. Empty finishes an unsuccessful attempt.
+  transcript: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(8_000))),
+});
+export type VoiceNamingRequest = typeof VoiceNamingRequest.Type;
+
 export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
+  voiceNaming: Schema.optionalKey(Schema.Literal(true)),
   commandId: CommandId,
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   threadId: Schema.optional(ThreadId),
@@ -4553,6 +4566,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
 export type OrchestrationV2ThreadLaunchInput = typeof OrchestrationV2ThreadLaunchInput.Type;
 
 export const OrchestrationV2ThreadLaunchResult = Schema.Struct({
+  voiceNaming: Schema.optionalKey(Schema.Literal(true)),
   threadId: ThreadId,
   projection: OrchestrationV2ThreadProjection,
   resumed: Schema.Boolean,
@@ -4562,6 +4576,7 @@ export const OrchestrationV2ThreadLaunchResult = Schema.Struct({
 export type OrchestrationV2ThreadLaunchResult = typeof OrchestrationV2ThreadLaunchResult.Type;
 
 export const OrchestrationV2DispatchCommandResult = Schema.Struct({
+  voiceNaming: Schema.optionalKey(Schema.Literal(true)),
   sequence: NonNegativeInt,
 });
 export type OrchestrationV2DispatchCommandResult = typeof OrchestrationV2DispatchCommandResult.Type;
@@ -5324,6 +5339,7 @@ export const OrchestrationV2RpcSchemas = {
     input: OrchestrationV2GetTurnItemInput,
     output: OrchestrationV2GetTurnItemResult,
   },
+  voiceNaming: { input: VoiceNamingRequest, output: Schema.Boolean },
   launchThread: {
     input: OrchestrationV2ThreadLaunchInput,
     output: OrchestrationV2ThreadLaunchResult,

@@ -51,9 +51,11 @@ import {
   getInitialServerConfig,
   isLostTransportCause,
   request,
+  requestGuarded,
   requestInSession,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { pendingVoiceRecordings } from "../voice-input/naming.ts";
 import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";
 
 interface CommandMetadata {
@@ -891,6 +893,35 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     input.message.attachments,
     attachments,
   );
+  const recordings = pendingVoiceRecordings(attachments);
+  const voice = recordings.length > 0 ? { voiceNaming: true as const } : {};
+  const afterSend = (result: { readonly voiceNaming?: true }) => {
+    if (!recordings.length) return Effect.void;
+    const message = { threadId: input.threadId, messageId: input.message.messageId };
+    return Effect.gen(function* () {
+      if (
+        !result.voiceNaming ||
+        !(yield* requestGuarded(ORCHESTRATION_V2_WS_METHODS.voiceNaming, message))
+      )
+        return;
+      const texts = yield* Effect.forEach(recordings, (recording) =>
+        Effect.promise((signal) => recording.transcribe(signal).catch(() => "")),
+      ).pipe(
+        Effect.timeout("12 seconds"),
+        Effect.orElseSucceed(() => []),
+      );
+      yield* requestGuarded(ORCHESTRATION_V2_WS_METHODS.voiceNaming, {
+        ...message,
+        transcript: texts.join("\n").trim().slice(0, 8_000),
+      });
+    }).pipe(
+      Effect.timeout("30 seconds"),
+      Effect.ignore,
+      Effect.ensuring(Effect.sync(() => recordings.forEach((recording) => recording.release()))),
+      Effect.forkDetach,
+      Effect.asVoid,
+    );
+  };
   const resend = input.resendAfterSocketLoss ?? true;
   const maxResends = input.resendUntilAnswered ? Infinity : undefined;
   const bootstrap = input.bootstrap?.createThread;
@@ -933,6 +964,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
                 : { branch: bootstrap.branch }),
             };
     const launch = request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+      ...voice,
       commandId,
       creationSource: input.creationSource ?? "web",
       threadId: input.threadId,
@@ -952,13 +984,16 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         attachments,
       },
     });
-    return yield* resend ? resendAfterSocketLoss(launch, maxResends) : launch;
+    return yield* (resend ? resendAfterSocketLoss(launch, maxResends) : launch).pipe(
+      Effect.tap(afterSend),
+    );
   }
 
   const requestedMode = input.dispatchMode ?? "auto";
   if (requestedMode === "start") {
     return yield* dispatchMessage(
       {
+        ...voice,
         type: "message.dispatch",
         commandId,
         createdBy: "user",
@@ -989,7 +1024,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       },
       resend,
       maxResends,
-    );
+    ).pipe(Effect.tap(afterSend));
   }
 
   const dispatchMode =
@@ -998,6 +1033,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       : ({ type: "start_immediately" } as const);
   return yield* dispatchMessage(
     {
+      ...voice,
       type: "message.dispatch",
       commandId,
       createdBy: "user",
@@ -1021,7 +1057,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     },
     resend,
     maxResends,
-  );
+  ).pipe(Effect.tap(afterSend));
 });
 
 export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThreadTurn")(function* (

@@ -1,6 +1,6 @@
 {
   "50b334d6f70f8d11": "Raw audio",
-  "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",
+  "907e5f97dd2796bf": "Attach audio for supported models. If needed, your selected transcriber can help name the thread and branch.",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
   "20bcb51b72f81d18": "Load anyway",

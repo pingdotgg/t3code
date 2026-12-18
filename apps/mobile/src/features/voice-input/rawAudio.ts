@@ -66,6 +66,7 @@ export async function attachVoiceRecording(input: {
         ),
       });
     }
+    return { name, sizeBytes: contents.byteLength };
   } finally {
     operation.finish();
   }

@@ -1,4 +1,4 @@
-import { useMessages } from "gt-react-native";
+import { getNativeLocales, useMessages } from "gt-react-native";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
@@ -6,7 +6,7 @@ import { File } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useCallback, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { makeMutable } from "react-native-reanimated";
 
@@ -118,6 +118,25 @@ export const voiceInputAvailableAtom = Atom.make((get) => {
   return transcriber !== null && transcriber !== "checking";
 });
 
+type NamingRoute = { readonly transcriber: VoiceTranscriber; readonly locales?: string };
+
+const namingRouteAtom = Atom.make((get): NamingRoute | null => {
+  if (get(rawAudioChoiceAtom) !== true || !get(voiceInputAvailableAtom)) return null;
+  const route = get(voiceRouteAtom);
+  if (route) return route.transcriber && { transcriber: route.transcriber };
+  const transcriber = get(localVoiceTranscriberAtom);
+  if (!transcriber || transcriber === "checking") return null;
+
+  // Foreground probes rebuild native wrappers. Keep the same route only while the
+  // device stays available with the same language preferences.
+  const locales = JSON.stringify([
+    getNativeLocales(),
+    Intl.DateTimeFormat().resolvedOptions().locale,
+  ]);
+  const previous = Option.getOrNull(get.self<NamingRoute | null>());
+  return previous?.locales === locales ? previous : { transcriber, locales };
+});
+
 /**
  * The app has one microphone and one dictation at a time, so the session
  * lives for the registry's lifetime rather than any screen's.
@@ -126,6 +145,7 @@ export const voiceInputAtom = Atom.make((get) => {
   const registry = get.registry;
   // Mounted so the recorder can read known microphones synchronously.
   get.mount(mobilePreferencesAtom);
+  get.mount(namingRouteAtom);
   const audioLevels = makeMutable<ReadonlyArray<number>>(
     Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0),
   );
@@ -166,15 +186,24 @@ export const voiceInputAtom = Atom.make((get) => {
       return preferredMicrophoneInput(inputs, order);
     },
   });
+  const getTranscriber = () => {
+    const route = registry.get(voiceRouteAtom);
+    if (route) return route.transcriber;
+    const transcriber = registry.get(localVoiceTranscriberAtom);
+    return transcriber === "checking" ? null : transcriber;
+  };
   const session: VoiceInputSession = new VoiceInputSession({
     recorder,
     canStart: (rawAudio) =>
       rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
-    getTranscriber: () => {
-      const route = registry.get(voiceRouteAtom);
-      if (route) return route.transcriber;
-      const transcriber = registry.get(localVoiceTranscriberAtom);
-      return transcriber === "checking" ? null : transcriber;
+    getTranscriber,
+    getNamingTranscriber: () => {
+      const route = registry.get(namingRouteAtom);
+      if (!route) return null;
+      return {
+        transcriber: route.transcriber,
+        canSend: () => registry.get(namingRouteAtom) === route,
+      };
     },
     requestPermission: permission.requestPermission,
     configureRecording: async () => {

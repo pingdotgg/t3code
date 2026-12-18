@@ -5,6 +5,7 @@ import type {
   ProjectId,
   PullRequestReviewGuide,
   TextGenerationError,
+  VoiceNamingMessage,
 } from "@t3tools/contracts";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
@@ -53,6 +54,7 @@ export interface BranchNameGenerationInput {
   naming?: BranchNamingOptions | undefined;
   cwd: string;
   message: string;
+  voiceNaming?: VoiceNamingMessage;
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
@@ -68,6 +70,7 @@ export interface ThreadTitleGenerationInput {
   linkedContext?: string | undefined;
   cwd: string;
   message: string;
+  voiceNaming?: VoiceNamingMessage;
   projectTitle?: string | undefined;
   previousTitle?: string | undefined;
   forkSource?: ThreadTitleForkSource | undefined;

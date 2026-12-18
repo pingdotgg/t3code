@@ -1,3 +1,4 @@
+import { retainVoiceRecording, type VoiceRecording, type VoiceNamingSource } from "./naming.ts";
 import {
   messageFromError,
   resolveMarkedText,
@@ -111,11 +112,12 @@ export interface VoiceRecorder {
 export type VoiceRecordingHandler = (
   uri: string,
   options: { readonly signal: AbortSignal },
-) => Promise<void | "cancelled">;
+) => Promise<void | "cancelled" | VoiceRecording>;
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
-  /** Chosen once per recording. A file attachment bypasses all transcription services. */
+  /** Capture the grant now, but prepare speech only if a sent recording needs a name. */
+  readonly getNamingTranscriber?: () => VoiceNamingSource | null;
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
   readonly canStart?: () => boolean;
   readonly getTranscriber: () => VoiceTranscriber | null;
@@ -383,12 +385,14 @@ export class VoiceInputController {
   private sessionToken: VoiceInputSession | null = null;
   private transcription: PreparedVoiceTranscription | null = null;
   private recordingHandler: VoiceRecordingHandler | null = null;
+  private namingTranscriber: VoiceNamingSource | null = null;
   private liveTranscription: Promise<{ text: string | null } | { error: unknown }> | null = null;
   private transcriptionAbortController: AbortController | null = null;
   private postProcessingAbortController: AbortController | null = null;
   private skipPostProcessingRequested = false;
   private capturedDraft: VoiceDraftSnapshot | null = null;
   private recordingUri: string | null = null;
+  private uriBeforePrepare: string | null | undefined;
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
   private finishing = false;
@@ -440,6 +444,14 @@ export class VoiceInputController {
       this.transcriptionAbortController = abortController;
 
       this.recordingHandler = this.dependencies.getRecordingHandler?.() ?? null;
+      if (this.recordingHandler) {
+        try {
+          this.namingTranscriber = this.dependencies.getNamingTranscriber?.() ?? null;
+        } catch {
+          // A missing transcription destination must never prevent recording.
+          this.namingTranscriber = null;
+        }
+      }
       if (
         this.retryRecording &&
         (this.recordingHandler || this.retryRecording.ownerKey !== initiatingDraft.ownerKey)
@@ -487,6 +499,7 @@ export class VoiceInputController {
       await this.dependencies.configureRecording();
       this.recordingConfigured = true;
       if (!this.isCurrent(operationToken)) return;
+      this.uriBeforePrepare = this.dependencies.recorder.uri;
       await this.dependencies.recorder.prepareToRecordAsync(abortController.signal);
       if (!this.isCurrent(operationToken)) return;
       if (this.dependencies.canStart?.() === false) return this.cancel();
@@ -644,6 +657,7 @@ export class VoiceInputController {
     if (this.finishing || (this.state.phase !== "recording" && this.state.phase !== "preparing"))
       return;
     this.finishing = true;
+    let retainedUri: string | undefined;
     const operationToken = this.operationToken;
     this.setState({ phase: "transcribing", error: null, errorAction: null });
 
@@ -664,7 +678,18 @@ export class VoiceInputController {
           signal: this.transcriptionAbortController.signal,
         });
         if (!this.isCurrent(operationToken)) return;
-        if (result !== "cancelled") this.dependencies.onDraftCommitted?.();
+        if (result !== "cancelled") {
+          if (result && this.namingTranscriber) {
+            retainVoiceRecording(
+              result,
+              recordingUri,
+              this.namingTranscriber,
+              this.dependencies.deleteRecording,
+            );
+            retainedUri = recordingUri;
+          }
+          this.dependencies.onDraftCommitted?.();
+        }
         this.setState(IDLE_STATE);
         return;
       }
@@ -786,7 +811,7 @@ export class VoiceInputController {
       }
     } finally {
       this.finishing = false;
-      await this.releaseResources();
+      await this.releaseResources(retainedUri);
     }
   }
 
@@ -797,14 +822,19 @@ export class VoiceInputController {
     await this.releaseResources();
   }
 
-  private async releaseResources(): Promise<void> {
+  private async releaseResources(retainedUri?: string): Promise<void> {
     if (this.sessionToken) this.sessionToken.abandoned = true;
     this.transcriptionAbortController?.abort();
     this.postProcessingAbortController?.abort();
     this.rememberRecordingUri(this.recordingUri);
-    try {
-      this.rememberRecordingUri(this.dependencies.recorder.uri);
-    } catch {}
+    // A cancelled or failed start can still expose the previous draft's recording.
+    if (this.uriBeforePrepare !== undefined) {
+      try {
+        const uri = this.dependencies.recorder.uri;
+        if (uri !== this.uriBeforePrepare) this.rememberRecordingUri(uri);
+      } catch {}
+      this.uriBeforePrepare = undefined;
+    }
     if (this.recordingConfigured) {
       try {
         await this.dependencies.recorder.stop();
@@ -813,6 +843,7 @@ export class VoiceInputController {
     await this.liveTranscription;
     this.liveTranscription = null;
     this.recordingUri = null;
+    if (retainedUri) this.ownedRecordingUris.delete(retainedUri);
     this.deleteOwnedRecordings();
     await this.releaseAudioSession();
     releaseSession(this.sessionToken);
@@ -820,6 +851,7 @@ export class VoiceInputController {
     this.capturedDraft = null;
     this.transcription = null;
     this.recordingHandler = null;
+    this.namingTranscriber = null;
     this.transcriptionAbortController = null;
     this.postProcessingAbortController = null;
     this.skipPostProcessingRequested = false;

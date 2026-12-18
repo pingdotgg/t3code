@@ -1,6 +1,6 @@
 {
   "50b334d6f70f8d11": "Áudio original",
-  "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
+  "907e5f97dd2796bf": "Anexe áudio se o modelo for compatível. Se necessário, o serviço de transcrição escolhido pode ajudar a nomear a conversa e a branch.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",
   "20bcb51b72f81d18": "Carregar mesmo assim",
