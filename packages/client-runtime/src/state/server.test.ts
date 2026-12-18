@@ -27,14 +27,16 @@ import {
   matchesServerUpdateReadyEvent,
   mergeIncrementalDiagnosticsBuckets,
   nudgeReconnectDuringUpdateRestart,
-  recordFetchedWorkspaceSnapshot,
-  resolveServerConfigValue,
   resolveServerUpdateProgressResult,
   serverUpdateStateAtom,
   validateServerUpdateReadyEvent,
   waitForDesktopUpdateTarget,
-  withFetchedWorkspaceSnapshots,
 } from "./server.ts";
+import {
+  recordFetchedWorkspaceSnapshot,
+  resolveServerConfigValue,
+  withFetchedWorkspaceSnapshots,
+} from "./environmentServers.ts";
 
 const CONFIG = {
   availableEditors: [],
