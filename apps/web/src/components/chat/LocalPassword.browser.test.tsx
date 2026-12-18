@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import type { DesktopPasswordResult } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopPasswordResult } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -180,12 +180,13 @@ it("starts once for a live card, then stops the same check on settlement", async
   ]);
 });
 
-function renderPassword(
-  invoke: (input: never) => Promise<DesktopPasswordResult>,
-  owner: Window | null,
-) {
+it("shows instructions in a pop-out and only invokes 1Password in the main window", async () => {
+  const invoke = vi.fn<NonNullable<DesktopBridge["localPassword"]>>().mockResolvedValue({
+    type: "unavailable",
+  });
   const registry = AtomRegistry.make();
-  const screen = render(
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const view = (owner: Window | null) => (
     <RegistryContext.Provider value={registry}>
       <OwnerWindowContext value={owner}>
         <LocalPassword
@@ -196,29 +197,10 @@ function renderPassword(
           onSend={() => {}}
         />
       </OwnerWindowContext>
-    </RegistryContext.Provider>,
-    { router: false },
+    </RegistryContext.Provider>
   );
-  return { registry, screen };
-}
-
-it("keeps native password actions in the main window", async () => {
-  const invoke = vi.fn(async () => ({ type: "unavailable" }) as DesktopPasswordResult);
-  const mounted = renderPassword(invoke, null);
-  using _registry = { [Symbol.dispose]: () => mounted.registry.dispose() };
-  await using screen = await mounted.screen;
-  expect(invoke).toHaveBeenCalledTimes(1);
-  expect(invoke.mock.calls[0]?.[0]).toMatchObject({ action: { type: "status" } });
-  expect(screen.container.textContent).not.toContain("Return to the main window");
-  expect(screen.container.textContent).toContain("Link 1Password on this Mac");
-});
-
-it("shows a main-window instruction in a pop-out and does not invoke", async () => {
-  const invoke = vi.fn(async () => ({ type: "unavailable" }) as DesktopPasswordResult);
-  const syntheticPopout = { kind: "synthetic-pop-out" } as Window;
-  const mounted = renderPassword(invoke, syntheticPopout);
-  using _registry = { [Symbol.dispose]: () => mounted.registry.dispose() };
-  await using screen = await mounted.screen;
+  const popout = { name: "thread-popout" } as Window;
+  await using screen = await render(view(popout), { router: false });
   expect(screen.container.textContent).toContain(
     "Return to the main window to use 1Password for this request.",
   );
@@ -228,4 +210,10 @@ it("shows a main-window instruction in a pop-out and does not invoke", async () 
     window.dispatchEvent(new Event("focus"));
   });
   expect(invoke).not.toHaveBeenCalled();
+
+  await screen.rerender(view(null));
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ action: { type: "status" } }),
+  );
+  expect(screen.container.textContent).toContain("Link 1Password on this Mac");
 });

@@ -58,7 +58,13 @@ export function LocalPassword({
       ? localPasswordDestination(item, current.connection, current.session, shell)
       : null;
   if (!current || !destination) return null;
-  if (!inMainWindow) return <LocalPasswordMainWindowNotice />;
+  if (!inMainWindow) {
+    return (
+      <p className="border-t border-border px-1 pt-2 text-xs text-foreground">
+        <T>Return to the main window to use 1Password for this request.</T>
+      </p>
+    );
+  }
   return (
     <LoginChoice
       key={JSON.stringify([current.generation, destination.key])}
@@ -79,14 +85,6 @@ export function LocalPassword({
         onSend(password, live.generation);
       }}
     />
-  );
-}
-
-function LocalPasswordMainWindowNotice() {
-  return (
-    <p className="border-t border-border px-1 pt-2 text-xs text-foreground">
-      <T>Return to the main window to use 1Password for this request.</T>
-    </p>
   );
 }
 
