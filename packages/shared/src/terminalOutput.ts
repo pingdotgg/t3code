@@ -627,7 +627,8 @@ class Terminal {
   }
 
   moveTo(row: number, col: number): void {
-    this.row = Math.max(0, Math.min(this.lines.length - 1, row));
+    this.row = Math.max(0, Math.min(LIVE_LINES - 1, row));
+    while (this.lines.length <= this.row) this.lines.push([]);
     // A huge column (ESC[999999999C) would otherwise pad a line past any string limit.
     this.col = Math.max(0, Math.min(2 * TERMINAL_OUTPUT_TAIL_CHARS, col));
   }
