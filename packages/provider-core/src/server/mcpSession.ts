@@ -38,7 +38,7 @@ export function parseMcpToolExposureMode(
 export interface McpProviderSessionTools {
   /** Enabled servers with secrets materialized, sorted by name. */
   readonly servers: ReadonlyArray<ResolvedMcpServer>;
-  /** A gateway bearer rotates with the process. Bind tool approvals to the configured upstream instead. */
+  /** Bind approvals to the original server when the gateway replaces its transport or strips a secret. */
   readonly upstreamFingerprints?: ReadonlyMap<string, string>;
   /** Skill names hidden from the agent, sorted. */
   readonly disabledSkills: ReadonlyArray<string>;

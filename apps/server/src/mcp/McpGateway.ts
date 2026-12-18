@@ -163,13 +163,11 @@ const make = Effect.gen(function* () {
     const servers: Array<ResolvedMcpServer> = [];
     for (const server of input.tools.servers) {
       const upstream = asUpstream(server);
-      if (upstream === undefined) {
-        servers.push(withoutConfiguredSecret(server));
-        continue;
-      }
-      candidates.set(server.name, upstream);
-      if (!(yield* oauth.holdsToken(server))) {
-        servers.push(withoutConfiguredSecret(server));
+      if (upstream !== undefined) candidates.set(server.name, upstream);
+      if (upstream === undefined || !(yield* oauth.holdsToken(server))) {
+        const direct = withoutConfiguredSecret(server);
+        if (direct !== server) upstreamFingerprints.set(server.name, hashToolInput(server));
+        servers.push(direct);
         continue;
       }
       routed.add(server.name);
