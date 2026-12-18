@@ -217,6 +217,17 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.selectionText()).toBe("end");
   });
 
+  it("reports the current selection range across repeated queries", async () => {
+    const core = await createCore();
+    core.write("abc\r\ndef");
+    core.setSelection({ x: 0, y: 0 }, { x: 2, y: 0 });
+    expect(core.selectionRange()).toMatchObject({ start: { x: 0, y: 0 }, end: { x: 2, y: 0 } });
+    core.setSelection({ x: 1, y: 1 }, { x: 2, y: 1 });
+    expect(core.selectionRange()).toMatchObject({ start: { x: 1, y: 1 }, end: { x: 2, y: 1 } });
+    core.clearSelection();
+    expect(core.selectionRange()).toBeNull();
+  });
+
   it("maps points between viewport and screen across repeated conversions", async () => {
     const core = await createCore();
     core.write("a\r\nb\r\nc\r\nd\r\ne");
