@@ -42,14 +42,17 @@ function justRanOut(thread: LimitSwitchCandidate, nowMs: number) {
     thread.pendingRuntimeRequest === null &&
     nowMs - DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt) <
       ACCOUNT_SWITCH_WINDOW_MS &&
-    (thread.usageLimitResetAt == null || Date.parse(thread.usageLimitResetAt) > nowMs) &&
-    (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs)
+    (thread.usageLimitResetAt == null || Date.parse(thread.usageLimitResetAt) > nowMs)
   );
 }
 
 function canSwitchAccount(thread: LimitSwitchCandidate, nowMs: number) {
   // A model picked since the failure is no longer the run being continued.
-  return thread.latestRunModel === thread.modelSelection.model && justRanOut(thread, nowMs);
+  return (
+    thread.latestRunModel === thread.modelSelection.model &&
+    (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs) &&
+    justRanOut(thread, nowMs)
+  );
 }
 
 /** Continues a thread that just hit a usage limit on another account with usage left. */

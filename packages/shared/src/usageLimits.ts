@@ -156,10 +156,6 @@ export function exhaustedUsageWindow(
 /** The windows that meter `model` on this account, to compare headroom between accounts. */
 function modelUsageWindows(provider: ServerProvider, model: string) {
   const windows = planUsageWindows(provider.driver, provider.usageLimits?.windows ?? []);
-  // Without both detailed pools, Cursor reports only its total.
-  const hasCursorPools =
-    windows.some((window) => window.id === "apiPercentUsed") &&
-    windows.some((window) => window.id === "autoPercentUsed");
   const hasClaudePlanWindows =
     provider.driver === "claudeAgent" &&
     windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
@@ -171,12 +167,6 @@ function modelUsageWindows(provider: ServerProvider, model: string) {
         return (
           !(hasClaudePlanWindows && window.id === "monthly_spend") &&
           windowLimitsModel(window, model)
-        );
-      case "cursor":
-        if (!hasCursorPools) return window.id === "totalPercentUsed";
-        return (
-          window.id === "apiPercentUsed" ||
-          (/^(auto|default|grok|composer)/.test(model) && window.id === "autoPercentUsed")
         );
       case "antigravity": {
         // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
@@ -298,9 +288,7 @@ function automaticFallbackSelections(
     const left = windows.map((window) =>
       window.resetsAt && Date.parse(window.resetsAt) <= now ? 100 : remainingPercent(window),
     );
-    return entry.driver === "cursor" && /^(auto|default|grok|composer)/.test(model)
-      ? Math.max(...left)
-      : Math.min(...left);
+    return Math.min(...left);
   };
   const sourceModel =
     exhausted.models.find(
