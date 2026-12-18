@@ -36,6 +36,7 @@ const Host = Html.component({ name: "Host", model: Schema.Null, message: HostMsg
                     environmentId,
                     label: "Build box",
                     canForceStop: false,
+                    reportsMoveBlockers: false,
                     pressure: {
                       memory: "severe",
                       cpu: "none",

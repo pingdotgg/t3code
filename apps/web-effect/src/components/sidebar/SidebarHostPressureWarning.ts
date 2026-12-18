@@ -1,6 +1,7 @@
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { hostReportsMoveBlockers } from "@t3tools/client-runtime/state/peerLinks";
 import {
   type HostPressureDismissals,
   canHideHostPressureUntilClear,
@@ -96,9 +97,13 @@ export const environmentHostPressures = Stream.unwrap(
                   Stream.map((config) => ({
                     pressure: config.hostPressure,
                     canForceStop: config.environment.capabilities.threadForceStop === true,
+                    reportsMoveBlockers: hostReportsMoveBlockers(config),
                   })),
                   Stream.changesWith(
-                    (a, b) => a.pressure === b.pressure && a.canForceStop === b.canForceStop,
+                    (a, b) =>
+                      a.pressure === b.pressure &&
+                      a.canForceStop === b.canForceStop &&
+                      a.reportsMoveBlockers === b.reportsMoveBlockers,
                   ),
                   Stream.map((next) => ({ environmentId, label, ...next })),
                   Stream.catchCause(() => Stream.empty),
@@ -108,10 +113,17 @@ export const environmentHostPressures = Stream.unwrap(
             ).pipe(
               Stream.mapAccum(
                 () => new Map<EnvironmentId, HostPressureEntry>(),
-                (byId, { environmentId, label, pressure, canForceStop }) => {
+                (byId, { environmentId, label, pressure, canForceStop, reportsMoveBlockers }) => {
                   const next = new Map(byId);
                   if (pressure === undefined) next.delete(environmentId);
-                  else next.set(environmentId, { environmentId, label, pressure, canForceStop });
+                  else
+                    next.set(environmentId, {
+                      environmentId,
+                      label,
+                      pressure,
+                      canForceStop,
+                      reportsMoveBlockers,
+                    });
                   return [next, [connected.flatMap(({ environmentId: id }) => next.get(id) ?? [])]];
                 },
               ),
@@ -125,7 +137,8 @@ export const environmentHostPressures = Stream.unwrap(
               entry.environmentId === b[i]!.environmentId &&
               entry.label === b[i]!.label &&
               entry.pressure === b[i]!.pressure &&
-              entry.canForceStop === b[i]!.canForceStop,
+              entry.canForceStop === b[i]!.canForceStop &&
+              entry.reportsMoveBlockers === b[i]!.reportsMoveBlockers,
           ),
       ),
     );
@@ -141,6 +154,7 @@ const WarningMessage = UiSchema.TaggedEnum({
   /** The click time, not the minute tick, so an hour is a full hour. */
   ReadHideTime: { choice: HostPressureHide, nowMs: Schema.Number },
   PressedAgent: { thread: ScopedThreadRef },
+  PressedMove: { thread: ScopedThreadRef },
   PressedForceStop: { thread: ScopedThreadRef },
   CompletedForceStop: {
     /** A toast to show: what Force stop did, or why it failed; null when there is nothing to say. */
@@ -158,6 +172,7 @@ type H = Html.H<WarningMessage>;
 
 export const SidebarHostPressureWarningEvents = UiSchema.TaggedEnum({
   SelectedThread: { thread: ScopedThreadRef },
+  RequestedMove: { thread: ScopedThreadRef },
 });
 
 class ReadHideTime extends Command.Service<ReadHideTime>()("sidebar/ReadHostPressureHideTime", {
@@ -259,6 +274,8 @@ export const SidebarHostPressureWarning = Html.component({
     entries: Schema.Array(HostPressureEntry),
     /** Titles of the heaviest agents' threads, by `threadKey`. */
     threadTitles: Schema.Record(Schema.String, Schema.String),
+    /** The heaviest agents' threads this session may move to another machine now, by `threadKey`. */
+    movableThreads: Schema.optional(Schema.Array(Schema.String)),
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
@@ -289,6 +306,8 @@ export const SidebarHostPressureWarning = Html.component({
       },
       PressedAgent: ($, { thread }) =>
         $.evolve({ open: false }).emit(SidebarHostPressureWarningEvents.SelectedThread({ thread })),
+      PressedMove: ($, { thread }) =>
+        $.evolve({ open: false }).emit(SidebarHostPressureWarningEvents.RequestedMove({ thread })),
       PressedForceStop: ($, { thread }) =>
         $.model.stopping !== null
           ? $.model
@@ -316,7 +335,11 @@ export const SidebarHostPressureWarning = Html.component({
       const fullTitle =
         only === null ? machinesTitle(m, strained) : kindTitle(m, only.kinds[0]!, only.label);
       const canHideUntilClear = canHideHostPressureUntilClear(strained);
-      const rows: AgentRows = { titles: h.props.threadTitles, stopping: model.stopping };
+      const rows: AgentRows = {
+        titles: h.props.threadTitles,
+        movable: h.props.movableThreads ?? [],
+        stopping: model.stopping,
+      };
       const hideChoice = (
         choice: "untilClear" | "hour" | "tomorrow",
         icon: IconNode,
@@ -393,6 +416,7 @@ type PopoverParts = Popover.PopoverParts;
 
 interface AgentRows {
   readonly titles: Readonly<Record<string, string>>;
+  readonly movable: ReadonlyArray<string>;
   readonly stopping: string | null;
 }
 
@@ -499,6 +523,13 @@ function agentRow(
         .class("shrink-0 text-muted-foreground tabular-nums")
         .children(hostPressureAgentUsage(m, agent, rankedBy)),
       thread !== null &&
+        entry.reportsMoveBlockers &&
+        rows.movable.includes(key!) &&
+        InlineButton(h, {
+          tone: "muted",
+          onPress: WarningMessage.PressedMove({ thread }),
+        }).children(m(msg("Move"))),
+      thread !== null &&
         entry.canForceStop &&
         InlineButton(h, {
           tone: "muted",
@@ -506,6 +537,36 @@ function agentRow(
           onPress: WarningMessage.PressedForceStop({ thread }),
         }).children(stopping ? m(msg("Force stopping...")) : m(msg("Force stop"))),
     );
+}
+
+/**
+ * The heaviest agents' threads that can move now, by `threadKey`: apps/web's canMoveThreadsAtom
+ * (`movingEnvironments`) and client-runtime threadCanMoveNow.
+ */
+export function hostPressureMovableThreads(
+  entries: ReadonlyArray<HostPressureEntry>,
+  threads: ReadonlyArray<{
+    readonly ref: ScopedThreadRef;
+    readonly canMoveNow?: boolean | undefined;
+  }>,
+  movingEnvironments: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const wanted = new Set(
+    entries.flatMap((entry) =>
+      !entry.reportsMoveBlockers || !movingEnvironments.includes(entry.environmentId)
+        ? []
+        : entry.pressure.heaviestAgents.flatMap((agent) =>
+            agent.threadId === null
+              ? []
+              : [threadKey({ environmentId: entry.environmentId, threadId: agent.threadId })],
+          ),
+    ),
+  );
+  if (wanted.size === 0) return [];
+  return threads.flatMap((thread) => {
+    const key = threadKey(thread.ref);
+    return thread.canMoveNow === true && wanted.has(key) ? [key] : [];
+  });
 }
 
 /** The heaviest agents' thread titles the sidebar knows, for the notice's agent rows. */

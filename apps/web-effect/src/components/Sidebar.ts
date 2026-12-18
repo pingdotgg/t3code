@@ -77,6 +77,7 @@ import { SidebarUpdatePill } from "./desktop/updates/SidebarUpdatePill.ts";
 import { SidebarProviderUpdatePill } from "./sidebar/SidebarProviderUpdatePill.ts";
 import {
   environmentHostPressures,
+  hostPressureMovableThreads,
   hostPressureThreadTitles,
   SidebarHostPressureWarning,
 } from "./sidebar/SidebarHostPressureWarning.ts";
@@ -1239,6 +1240,8 @@ export const SidebarNoDeps = SidebarDef.make({
       $.evolve({ projectFilterOpen: false }).emit(SidebarEvents.RequestedCreateThread({ project })),
     PressedTogglePinThread: ($, { thread, pinned }) => $.combine(togglePin(thread, pinned)),
     PressedSettleThread: ($, { thread }) => $.combine(settleThreads([thread])),
+    PressedHostPressureMove: ($, { thread }) =>
+      $.emit(SidebarEvents.RequestedThreadHandoff({ thread })),
     PressedUnsettleThread: ($, { thread }) =>
       $.emit(SidebarEvents.RequestedUnsettleThread({ thread })),
     PressedArchiveThread: ($, { thread }) => $.combine(archiveThread(thread)),
@@ -2631,14 +2634,24 @@ export const SidebarNoDeps = SidebarDef.make({
                             model.hostPressures,
                             h.props.threads,
                           ),
+                          movableThreads: hostPressureMovableThreads(
+                            model.hostPressures,
+                            h.props.threads,
+                            ctx.linkEnvironments.filter(
+                              (environmentId) =>
+                                !model.readOnlyEnvironments.includes(environmentId),
+                            ),
+                          ),
                         },
                         onEmit: (event) =>
-                          SidebarMessage.ClickedThread({
-                            thread: event.thread,
-                            meta: false,
-                            ctrl: false,
-                            shift: false,
-                          }),
+                          event._tag === "RequestedMove"
+                            ? SidebarMessage.PressedHostPressureMove({ thread: event.thread })
+                            : SidebarMessage.ClickedThread({
+                                thread: event.thread,
+                                meta: false,
+                                ctrl: false,
+                                shift: false,
+                              }),
                       }),
                   ),
             }),

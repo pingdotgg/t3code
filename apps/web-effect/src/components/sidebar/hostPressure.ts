@@ -29,6 +29,8 @@ export const HostPressureEntry = Schema.Struct({
   pressure: HostPressure,
   /** The server serves Force stop (`threadForceStop`); it still checks the session's scope. */
   canForceStop: Schema.Boolean,
+  /** client-runtime hostReportsMoveBlockers: the host's `canMoveNow` can be trusted. */
+  reportsMoveBlockers: Schema.Boolean,
 });
 export type HostPressureEntry = typeof HostPressureEntry.Type;
 

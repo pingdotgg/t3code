@@ -501,6 +501,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   LeftThreadRow: { row: Schema.String },
   MovedFocusedThread: { shelf: Schema.String },
   DoubleClickedThread: { thread: ScopedThreadRef },
+  /** Move on a host-pressure agent row: the "Continue on another machine" dialog. */
+  PressedHostPressureMove: { thread: ScopedThreadRef },
   /** F2 after a click on the open thread's row, which gave focus back to the thread. */
   PressedReentryRename: {},
   DisarmedReentryRename: {},

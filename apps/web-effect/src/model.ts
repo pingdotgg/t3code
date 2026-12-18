@@ -43,6 +43,7 @@ import {
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   threadAwaitsAdoption,
+  threadCanMoveNow,
   threadCanStartHandoff,
 } from "@t3tools/client-runtime/state/peerLinks";
 import * as DateTime from "effect/DateTime";
@@ -188,6 +189,8 @@ export const ThreadItem = Schema.Struct({
   worktreePath: Schema.optional(Schema.NullOr(Schema.String)),
   /** A move to another machine is under way, so the thread stays where it is meanwhile. */
   handoffActive: Schema.optional(Schema.Boolean),
+  /** client-runtime threadCanMoveNow: the host would accept a move started now. */
+  canMoveNow: Schema.optional(Schema.Boolean),
   /** The thread's move to a linked machine, for its composer's notice; absent without one. */
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
   /** A task a linked environment delegated here; it opens from under its parent there. */
@@ -708,6 +711,7 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   autoSettleDisabled: thread.autoSettleDisabledAt != null,
   worktreePath: thread.worktreePath,
   ...(threadCanStartHandoff(thread.handoff) ? {} : { handoffActive: true }),
+  ...(shellThreadCanMoveNow(thread) ? { canMoveNow: true } : {}),
   ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
   ...(thread.delegatedFrom == null
     ? {}
@@ -757,6 +761,23 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
  * apps/web's shellRuntime and list status: a run parked on awaited background work, or one
  * blocked on another thread, is waiting rather than done or working.
  */
+/** client-runtime threadCanMoveNow, read from the wire shell; only the run status is consulted. */
+const shellThreadCanMoveNow = (thread: ShellThread) =>
+  threadCanMoveNow({
+    archivedAt: thread.archivedAt === null ? null : formatIso(thread.archivedAt),
+    handoff: thread.handoff ?? null,
+    pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],
+    source: thread,
+    runtime: {
+      status: thread.status,
+      activeRunId: null,
+      providerInstanceId: thread.modelSelection.instanceId,
+      providerName: null,
+      lastError: null,
+      updatedAt: "",
+    },
+  });
+
 const shellStatus = (thread: ShellThread): string => {
   if (
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&

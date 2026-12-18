@@ -1,5 +1,6 @@
 import { EnvironmentId, type HostPressure, ThreadId } from "@t3tools/contracts";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
@@ -11,7 +12,10 @@ import {
   threadHostPressureNote,
 } from "./hostPressure.ts";
 import { SidebarClock } from "./sidebarClock.ts";
-import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning.ts";
+import {
+  hostPressureMovableThreads,
+  SidebarHostPressureWarning,
+} from "./SidebarHostPressureWarning.ts";
 
 const NOW = "2026-12-02T10:00:00.000Z";
 const SINCE = Date.parse("2026-12-02T09:30:00.000Z");
@@ -33,7 +37,15 @@ const pressure = (overrides: Partial<HostPressure> = {}): HostPressure => ({
 });
 
 const props = (value: HostPressure) => ({
-  entries: [{ environmentId, label: "Build box", pressure: value, canForceStop: true }],
+  entries: [
+    {
+      environmentId,
+      label: "Build box",
+      pressure: value,
+      canForceStop: true,
+      reportsMoveBlockers: false,
+    },
+  ],
   threadTitles: { [`${environmentId}:${heavyThread}`]: "Port the sidebar" },
 });
 
@@ -103,6 +115,36 @@ describe("SidebarHostPressureWarning", () => {
     assert.isNull(threadHostPressureNote(pressure(), ThreadId.make("thread-light"), true, m));
     assert.isNull(threadHostPressureNote(pressure({ memory: "elevated" }), heavyThread, true, m));
     assert.isNull(threadHostPressureNote(undefined, heavyThread, true, m));
+  });
+
+  // apps/web offers Move only where links allow moves, for a thread the host would let go now,
+  // and only when the host reports what blocks a move.
+  it("offers Move only for a heavy thread the host would let go now", () => {
+    const entry = (reportsMoveBlockers: boolean) => ({
+      environmentId,
+      label: "Build box",
+      pressure: pressure(),
+      canForceStop: true,
+      reportsMoveBlockers,
+    });
+    const heavy = { environmentId, threadId: heavyThread };
+    const light = { environmentId, threadId: ThreadId.make("thread-light") };
+    const threads = [
+      { ref: heavy, canMoveNow: true },
+      { ref: light, canMoveNow: true },
+    ];
+    assert.deepStrictEqual(hostPressureMovableThreads([entry(true)], threads, [environmentId]), [
+      threadKey(heavy),
+    ]);
+    assert.deepStrictEqual(
+      hostPressureMovableThreads([entry(false)], threads, [environmentId]),
+      [],
+    );
+    assert.deepStrictEqual(hostPressureMovableThreads([entry(true)], threads, []), []);
+    assert.deepStrictEqual(
+      hostPressureMovableThreads([entry(true)], [{ ref: heavy }], [environmentId]),
+      [],
+    );
   });
 
   it("explains a macOS memory warning by the local agents' memory, as apps/web", () => {
