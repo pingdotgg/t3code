@@ -272,9 +272,7 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
     if (Option.isNone(config)) continue;
     const codexHome = variable(instance, "CODEX_HOME");
     const settings =
-      config.value.homePath.trim().length === 0 &&
-      config.value.shadowHomePath.trim().length === 0 &&
-      codexHome.length > 0
+      config.value.homePath.trim().length === 0 && codexHome.length > 0
         ? { ...config.value, homePath: codexHome }
         : config.value;
     // A shadow home links the shared home's config.toml.

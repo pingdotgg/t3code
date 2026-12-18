@@ -226,3 +226,52 @@ it.effect("reads each enabled provider instance's own home, not the default one"
     ),
   ),
 );
+
+it.effect("reads CODEX_HOME's config for a shadow home with no home path, as Codex does", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped();
+    const codexHome = path.join(home, "data-codex");
+    yield* fs.makeDirectory(codexHome);
+    yield* fs.writeFileString(
+      path.join(codexHome, "config.toml"),
+      '[mcp_servers.from-codex-home]\ncommand = "echo"\n',
+    );
+    yield* fs.makeDirectory(path.join(home, ".codex"));
+    yield* fs.writeFileString(
+      path.join(home, ".codex", "config.toml"),
+      '[mcp_servers.from-default-home]\ncommand = "echo"\n',
+    );
+    const agentServers = yield* AgentMcpServers.AgentMcpServers;
+    const { servers } = yield* agentServers.list.pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
+      Effect.provideService(HostProcess.Environment, { CODEX_HOME: codexHome }),
+    );
+    assert.deepStrictEqual(
+      servers.map(({ name }) => name),
+      ["from-codex-home"],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      AgentMcpServers.layer.pipe(
+        Layer.provideMerge(
+          ServerSettings.ServerSettingsService.layerTest({
+            providerInstances: {
+              [ProviderInstanceId.make("claudeAgent")]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                enabled: false,
+              },
+              [ProviderInstanceId.make("codex")]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: { setupMode: "existing", shadowHomePath: "~/.codex-work" },
+              },
+            },
+          }),
+        ),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
+);
