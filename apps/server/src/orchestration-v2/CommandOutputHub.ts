@@ -171,6 +171,8 @@ export const make = Effect.gen(function* () {
     }
   >();
   const hints = new Map<string, CompiledCommandProgressHint>();
+  /** The snapshot output last fed to a tail, for providers that never append. */
+  const snapshotFed = new Map<string, string>();
 
   const progressOf = (key: string, now: number) => {
     const entry = progress.get(key);
@@ -381,6 +383,39 @@ export const make = Effect.gen(function* () {
         );
 
         if (subscriber.progressOnly) {
+          // Snapshot-only providers (ACP, Pi) never append, so their running item's output feeds
+          // the tail instead; a command that streams has a tail of its own and is left alone.
+          const feedSnapshot = (next: OrchestrationV2TurnItem) => {
+            if (
+              next.type !== "command_execution" ||
+              !isOrchestrationV2WorkActive(next.status) ||
+              next.output === undefined
+            ) {
+              return Effect.void;
+            }
+            const fed = snapshotFed.get(key);
+            if (next.output === fed || (fed === undefined && tails.has(key))) return Effect.void;
+            setBounded(snapshotFed, key, next.output, MAX_LIVE_COMMANDS);
+            return append({ ...target, chunk: next.output, replace: true });
+          };
+          const fromSequence = yield* eventSink.latestSequence({ threadId: target.threadId });
+          yield* eventSink
+            .stream({
+              threadId: target.threadId,
+              afterSequence: fromSequence,
+              eventType: "turn-item.updated",
+            })
+            .pipe(
+              Stream.runForEach((stored) =>
+                stored.event.type === "turn-item.updated" &&
+                stored.event.payload.id === target.itemId
+                  ? feedSnapshot(stored.event.payload)
+                  : Effect.void,
+              ),
+              // Best effort: a lost stream only stops snapshot progress.
+              Effect.ignoreCause,
+              Effect.forkScoped,
+            );
           const item = yield* projections.getTurnItem(target);
           if (item === null || item.type !== "command_execution") {
             return yield* new OrchestrationV2CommandOutputError({
@@ -388,6 +423,7 @@ export const make = Effect.gen(function* () {
               message: "No such command.",
             });
           }
+          yield* feedSnapshot(item);
           // Runs until the client drops it: background work outlives its row's settlement.
           let sentTail: TerminalOutputScreenState | undefined;
           let sentHint: CompiledCommandProgressHint | undefined;

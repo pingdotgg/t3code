@@ -340,6 +340,13 @@ layer("CommandOutputHub", (it) => {
         truncated: false,
         running: true,
       });
+
+      // A collapsed row's progress reads the same snapshots, which never arrive as appends.
+      const progress = yield* subscribeFrames(threadId, "progress");
+      assert.equal((yield* takeFrame(progress)).progress?.lastLine, "step 2");
+      yield* writeCommandItem(threadId, { status: "running", output: "step 1\nstep 2\nstep 3\n" });
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* takeFrame(progress)).progress?.lastLine, "step 3");
     }),
   );
 
