@@ -214,7 +214,10 @@ function itemSummary({
     }
 
     if (!item.executable && auth.status === "unauthenticated") {
-      return (
+      const authDetail = optionLabel(auth.detail);
+      return authDetail ? (
+        <span>{authDetail}</span>
+      ) : (
         <span>
           <T>
             Available. <Var>{installHint}</Var>
