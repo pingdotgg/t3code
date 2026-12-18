@@ -179,14 +179,10 @@ export function BackgroundWorkDetailsTrigger(props: BackgroundWorkCommonProps) {
   const gt = useGT();
   const { open, setOpen, panelId } = useThreadNowDisclosure();
   const streamsOutput = useCommandOutputStreaming(props.environmentId);
-  const sections = buildBackgroundSections(
-    props.tasks,
-    props.turnItems,
-    streamsOutput,
-    props.lineLabel,
-    gt,
-  );
-  const [only] = props.tasks.length === 1 ? sections : [];
+  const only =
+    props.tasks.length === 1
+      ? buildBackgroundSections(props.tasks, props.turnItems, streamsOutput, props.lineLabel, gt)[0]
+      : undefined;
   const [outputSeenFor, setOutputSeenFor] = useState<TurnItemId | null>(null);
   // Only the output says whether a running command has printed anything, so watch it until the
   // first text arrives, then stop. A silent command sends nothing after the first frame.
