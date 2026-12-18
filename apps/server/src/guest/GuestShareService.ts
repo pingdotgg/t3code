@@ -322,7 +322,9 @@ const make = Effect.gen(function* () {
   const connectHostname: Effect.Effect<string | null> = Effect.uninterruptibleMask((restore) => {
     if (inFlightHostname !== null) {
       // The leading request was interrupted: inspect again rather than fail this one.
-      return restore(Deferred.await(inFlightHostname)).pipe(Effect.catch(() => connectHostname));
+      return restore(Deferred.await(inFlightHostname)).pipe(
+        Effect.catch(() => restore(connectHostname)),
+      );
     }
     const deferred = Deferred.makeUnsafe<string | null, "retry">();
     inFlightHostname = deferred;
