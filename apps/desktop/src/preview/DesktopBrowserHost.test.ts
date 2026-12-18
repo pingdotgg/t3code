@@ -340,41 +340,45 @@ describe("DesktopBrowserHost", () => {
       }),
   );
 
-  it.effect("bounds diagnostics while the backend stalls and keeps the following navigation", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const guest = makeDebuggee();
-      host.attach(key, guest.tab);
-      const resume = yield* Deferred.make<void>();
-      const reader = yield* host.events.pipe(
-        Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
-        Stream.tap((event) => (event.type === "attached" ? Deferred.await(resume) : Effect.void)),
-        Stream.takeUntil((event) => event.type === "detached"),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      yield* Effect.yieldNow;
-      yield* host.handleCommandLine(
-        encodeJson({
-          type: "cdp",
-          ...key,
-          message: encodeJson({ id: 1, method: "Target.setAutoAttach" }),
-        }),
-      );
-      yield* settle;
-      for (let i = 0; i < 200; i++) guest.emit("Runtime.exceptionThrown", {});
-      guest.emit("Page.frameNavigated", { frame: { id: "F" } });
-      host.detach(key);
-      yield* Deferred.succeed(resume, undefined);
+  it.effect(
+    "bounds diagnostics while the backend stalls and detaches a page that throws in a loop",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const guest = makeDebuggee();
+        host.attach(key, guest.tab);
+        const resume = yield* Deferred.make<void>();
+        const reader = yield* host.events.pipe(
+          Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
+          Stream.tap((event) => (event.type === "attached" ? Deferred.await(resume) : Effect.void)),
+          Stream.takeUntil((event) => event.type === "detached"),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        yield* host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id: 1, method: "Target.setAutoAttach" }),
+          }),
+        );
+        yield* settle;
+        for (let i = 0; i < 200; i++) guest.emit("Runtime.exceptionThrown", {});
+        guest.emit("Page.frameNavigated", { frame: { id: "F" } });
+        // A page throwing in a loop detaches the tab and stops the debugger reporting it.
+        for (let i = 0; i < 2_001; i++) guest.emit("Runtime.exceptionThrown", {});
+        expect(guest.methods).toContain("Runtime.disable");
+        yield* Deferred.succeed(resume, undefined);
 
-      const events = yield* Fiber.join(reader);
-      const messages = events.flatMap((event) =>
-        event.type === "cdp" ? [decodeCdpMessage(event.message)] : [],
-      );
-      expect(messages).toHaveLength(65);
-      expect(messages.at(-2)?.method).toBe("Runtime.exceptionThrown");
-      expect(messages.at(-1)?.method).toBe("Page.frameNavigated");
-    }),
+        const events = yield* Fiber.join(reader);
+        const messages = events.flatMap((event) =>
+          event.type === "cdp" ? [decodeCdpMessage(event.message)] : [],
+        );
+        expect(messages).toHaveLength(65);
+        expect(messages.at(-2)?.method).toBe("Runtime.exceptionThrown");
+        expect(messages.at(-1)?.method).toBe("Page.frameNavigated");
+      }),
   );
 
   it.effect("drops replies from a relay the server released", () =>

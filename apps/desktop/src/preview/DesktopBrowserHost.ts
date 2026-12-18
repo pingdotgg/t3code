@@ -792,6 +792,9 @@ export const make = Effect.gen(function* () {
             flatten: true,
           })
           .catch(() => {});
+        // The shared debugger would keep delivering a looping page's exceptions to this process.
+        void debuggee.sendCommand("Runtime.disable").catch(() => {});
+        void debuggee.sendCommand("Log.disable").catch(() => {});
         if (tab.screencasts.size > 0) {
           void debuggee.sendCommand("Page.stopScreencast").catch(() => {});
         }

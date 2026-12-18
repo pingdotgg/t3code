@@ -122,9 +122,11 @@ describe("CDP relay", () => {
   it("bounds diagnostic floods across sessions without delaying control traffic", async () => {
     using now = vi.spyOn(performance, "now").mockReturnValue(0);
     const written: Array<Record<string, unknown>> = [];
-    const relay = makeRelay(
+    const close = vi.fn();
+    const relay = createCdpRelayConnection(
       makeTarget(async () => ({})),
       (raw) => written.push(JSON.parse(raw)),
+      close,
     );
     relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach" }));
     await settle();
@@ -132,7 +134,7 @@ describe("CDP relay", () => {
 
     const sessionId = "t3-preview-page";
     const exception = { exceptionDetails: { text: "Uncaught (in promise)" } };
-    for (let i = 0; i < 9_000; i++) {
+    for (let i = 0; i < 1_000; i++) {
       relay.event("Runtime.exceptionThrown", exception, "");
       relay.event("Runtime.consoleAPICalled", { args: [] }, "worker");
     }
@@ -163,6 +165,10 @@ describe("CDP relay", () => {
       params: exception,
       sessionId,
     });
+
+    // A page throwing in a loop closes the relay so the host can turn its Runtime domain off.
+    for (let i = 0; i < 2_000; i++) relay.event("Runtime.exceptionThrown", exception, "");
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it("delivers page events after the frame-tree snapshot only once Playwright has its reply", async () => {

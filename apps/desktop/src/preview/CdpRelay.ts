@@ -51,6 +51,9 @@ const DIAGNOSTIC_EVENTS = new Set([
 ]);
 const DIAGNOSTICS_PER_SECOND = 200;
 const DIAGNOSTIC_SIZE_PER_SECOND = 1024 * 1024;
+// A page throwing in a loop makes Chromium queue far more in the main process than any
+// listener drains; only closing the relay, which turns the tab's Runtime domain off, stops it.
+const DIAGNOSTIC_FLOOD_PER_SECOND = 2_000;
 
 interface CdpCommand {
   readonly id: number;
@@ -131,17 +134,12 @@ export function createCdpRelayConnection(
   let diagnosticWindowEnd = 0;
   let diagnosticsLeft = 0;
   let diagnosticSizeLeft = 0;
+  let diagnosticsSeen = 0;
   const send = (message: Record<string, unknown>) => {
     if (closed) return false;
     const method = message["method"];
     const diagnostic = typeof method === "string" && DIAGNOSTIC_EVENTS.has(method);
     if (diagnostic) {
-      const now = performance.now();
-      if (now >= diagnosticWindowEnd) {
-        diagnosticWindowEnd = now + 1_000;
-        diagnosticsLeft = DIAGNOSTICS_PER_SECOND;
-        diagnosticSizeLeft = DIAGNOSTIC_SIZE_PER_SECOND;
-      }
       if (diagnosticsLeft === 0 || diagnosticSizeLeft <= 0 || target.isBacklogged()) return false;
       diagnosticsLeft--;
     }
@@ -442,7 +440,20 @@ export function createCdpRelayConnection(
       );
     },
     event: (method, params, sessionId) => {
-      if (!attached) return;
+      if (!attached || closed) return;
+      if (DIAGNOSTIC_EVENTS.has(method)) {
+        const now = performance.now();
+        if (now >= diagnosticWindowEnd) {
+          diagnosticWindowEnd = now + 1_000;
+          diagnosticsLeft = DIAGNOSTICS_PER_SECOND;
+          diagnosticSizeLeft = DIAGNOSTIC_SIZE_PER_SECOND;
+          diagnosticsSeen = 0;
+        }
+        if (++diagnosticsSeen > DIAGNOSTIC_FLOOD_PER_SECOND) {
+          closeRelay();
+          return;
+        }
+      }
       if (method.startsWith("Page.download")) method = method.replace("Page.", "Browser.");
       // Download events are the browser's; Playwright listens on its root session.
       if (method.startsWith("Browser.download")) {
