@@ -304,7 +304,7 @@ function followHandedOffServers(servers: ReadonlyArray<HandedOffServer>): void {
   if (servers.length === 0) return;
   setUpdateEverythingRun(() => ({
     localVersion: null,
-    phase: "servers",
+    phase: "updating",
     restartAt: null,
     machines: servers.map((server) => ({
       environmentId: server.environmentId,

@@ -149,10 +149,18 @@ export function useUpdateEverything(
       const localVersion = installLocal ? localUpdateVersion : null;
       setUpdateEverythingRun(() => ({
         localVersion,
-        phase: "providers",
+        phase: "updating",
         restartAt: null,
         machines: Array.from(machinesById.values()),
       }));
+      const providerMachineIds = providers.machines.map(({ environmentId }) => environmentId);
+      const providerMachineIdSet = new Set(providerMachineIds);
+      const stageableServers = servers.filter(
+        (server) =>
+          providerMachineIdSet.has(server.environmentId) &&
+          machines.find((machine) => machine.environmentId === server.environmentId)?.serverConfig
+            ?.environment.capabilities.serverUpdateStaging === true,
+      );
       const providerResults = new Map<
         UpdateRunMachine["environmentId"],
         { outcomes: ProviderUpdateRunOutcome[]; failure: string | null }
@@ -161,7 +169,8 @@ export function useUpdateEverything(
       try {
         const outcome = await runUpdateEverything({
           ...(downloadLocal ? { downloadLocal: () => downloadLocal(reportLocalError) } : {}),
-          updateProviders: async () => {
+          providerMachineIds,
+          updateProviders: async (notifyMachineFinished) => {
             await providers.updateAll({
               quiet: true,
               onMachineFinished(environmentId, completed) {
@@ -179,67 +188,57 @@ export function useUpdateEverything(
                       ),
                     },
                 );
+                notifyMachineFinished(environmentId);
               },
             });
-            const serversStartedAt = Date.now();
-            setUpdateEverythingRun(
-              (run) =>
-                run && {
-                  ...run,
-                  phase: "servers",
-                  machines: run.machines.map((machine) =>
-                    machine.server === null ? machine : { ...machine, startedAt: serversStartedAt },
-                  ),
-                },
-            );
             return providers.machines.flatMap(
               ({ environmentId }) => providerResults.get(environmentId)?.outcomes ?? [],
             );
           },
-          ...(providers.machines.length > 0
+          ...(stageableServers.length > 0
             ? {
                 stageServers: () =>
                   new Map(
-                    servers
-                      .filter(
-                        (server) =>
-                          machines.find((machine) => machine.environmentId === server.environmentId)
-                            ?.serverConfig?.environment.capabilities.serverUpdateStaging === true,
-                      )
-                      .map((server) => [
-                        server.environmentId,
-                        stageServerUpdate({
-                          environmentId: server.environmentId,
-                          input: { targetVersion: server.targetVersion, stageOnly: true },
-                        }),
-                      ]),
+                    stageableServers.map((server) => [
+                      server.environmentId,
+                      stageServerUpdate({
+                        environmentId: server.environmentId,
+                        input: { targetVersion: server.targetVersion, stageOnly: true },
+                      }),
+                    ]),
                   ),
               }
             : {}),
-          updateServers: async (staged) => {
-            const runs = servers.map(async (server) => {
-              await staged.get(server.environmentId);
-              const serverOutcome = await updateServer(server, { quiet: true });
-              const providerFailure = providerResults.get(server.environmentId)?.failure ?? null;
-              settleUpdateRunMachine(
-                server.environmentId,
-                serverOutcome.status === "failed" ? serverOutcome.message : providerFailure,
-                {
-                  serverUpdated: serverOutcome.status !== "failed",
-                  providerFailure,
+          servers,
+          updateServer: async (server) => {
+            const serverStartedAt = Date.now();
+            setUpdateEverythingRun(
+              (run) =>
+                run && {
+                  ...run,
+                  machines: run.machines.map((machine) =>
+                    machine.environmentId === server.environmentId
+                      ? { ...machine, startedAt: serverStartedAt }
+                      : machine,
+                  ),
                 },
-              );
-              const finished = { label: server.serverLabel, outcome: serverOutcome };
-              finishedServers.push(finished);
-              return finished;
-            });
-            await Promise.all(
-              servers.map((server, index) =>
-                waitForServerUpdateHandoff(server.environmentId, runs[index]!),
-              ),
             );
-            return runs;
+            const serverOutcome = await updateServer(server, { quiet: true });
+            const providerFailure = providerResults.get(server.environmentId)?.failure ?? null;
+            settleUpdateRunMachine(
+              server.environmentId,
+              serverOutcome.status === "failed" ? serverOutcome.message : providerFailure,
+              {
+                serverUpdated: serverOutcome.status !== "failed",
+                providerFailure,
+              },
+            );
+            const finished = { label: server.serverLabel, outcome: serverOutcome };
+            finishedServers.push(finished);
+            return finished;
           },
+          waitForServerHandoff: (server, finished) =>
+            waitForServerUpdateHandoff(server.environmentId, finished),
         });
         const result = (finished: ReadonlyArray<{ label: string; outcome: ServerUpdateOutcome }>) =>
           collectUpdateEverythingResult({
@@ -265,7 +264,7 @@ export function useUpdateEverything(
             run &&
             closeFinishedUpdateRun({
               ...run,
-              phase: "servers",
+              phase: "updating",
               restartAt: null,
               localVersion: null,
             }),
