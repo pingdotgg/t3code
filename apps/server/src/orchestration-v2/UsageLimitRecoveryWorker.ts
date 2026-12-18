@@ -32,10 +32,9 @@ type LimitSwitchCandidate = ProjectionStore.ProjectionLimitRecoveryCandidate & {
   readonly latestRunModel: string;
 };
 
-function canSwitchAccount(thread: LimitSwitchCandidate, nowMs: number) {
+/** A recent failure proves the thread's account ran out, whatever model it picks now. */
+function justRanOut(thread: LimitSwitchCandidate, nowMs: number) {
   return (
-    // A model picked since the failure is no longer the run being continued.
-    thread.latestRunModel === thread.modelSelection.model &&
     thread.status === "failed" &&
     thread.lastErrorClass === "usage_limit" &&
     thread.archivedAt === null &&
@@ -46,6 +45,11 @@ function canSwitchAccount(thread: LimitSwitchCandidate, nowMs: number) {
     (thread.usageLimitResetAt == null || Date.parse(thread.usageLimitResetAt) > nowMs) &&
     (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs)
   );
+}
+
+function canSwitchAccount(thread: LimitSwitchCandidate, nowMs: number) {
+  // A model picked since the failure is no longer the run being continued.
+  return thread.latestRunModel === thread.modelSelection.model && justRanOut(thread, nowMs);
 }
 
 /** Continues a thread that just hit a usage limit on another account with usage left. */
@@ -141,7 +145,7 @@ const makeSweep = Effect.gen(function* () {
     const excludedInstances = new Set(limited.keys());
     // Another candidate's account just ran out too, even if the snapshot has not caught up.
     for (const thread of switchAccounts ? candidates : []) {
-      if (canSwitchAccount(thread, nowMs)) excludedInstances.add(thread.modelSelection.instanceId);
+      if (justRanOut(thread, nowMs)) excludedInstances.add(thread.modelSelection.instanceId);
     }
     let acted = false;
     for (const thread of candidates) {

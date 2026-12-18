@@ -114,10 +114,11 @@ export function exhaustedUsageWindow(
     case "cursor": {
       const api = exhausted.find((window) => window.id === "apiPercentUsed");
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      // Without both detailed pools, Cursor reports only its total.
+      // Without both detailed pools, Cursor's total decides when it reports one.
       if (
-        !windows.some(({ id }) => id === "apiPercentUsed") ||
-        !windows.some(({ id }) => id === "autoPercentUsed")
+        windows.some(({ id }) => id === "totalPercentUsed") &&
+        (!windows.some(({ id }) => id === "apiPercentUsed") ||
+          !windows.some(({ id }) => id === "autoPercentUsed"))
       )
         return exhausted.find((window) => window.id === "totalPercentUsed");
       return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;

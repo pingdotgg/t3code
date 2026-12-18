@@ -548,6 +548,14 @@ describe("limitSwitchCommand", () => {
         providers: [work, { ...providers[1]!, models: [sonnet] }],
       }),
     );
+    // Where both accounts resolve the alias to the same model, the alias is kept.
+    assert.deepInclude(
+      UsageLimitRecoveryWorker.limitSwitchCommand(viaDefault, {
+        ...input,
+        providers: [work, { ...providers[1]!, models: [opus] }],
+      })?.modelSelection,
+      { instanceId: ProviderInstanceId.make("claude_personal"), model: "default" },
+    );
   });
 
   it("leaves a due auto-resume on its original account", () => {
@@ -572,7 +580,7 @@ describe("limitSwitchCommand", () => {
   it.effect("retries a burst and a missing target before snoozing", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(nowMs);
-      const dispatched = yield* Queue.unbounded<string>();
+      const dispatched = yield* Queue.unbounded<readonly [string, string]>();
       const armed = yield* Queue.unbounded<string>();
       const first = failedThread(60_000, -30_000);
       const second = {
@@ -580,12 +588,16 @@ describe("limitSwitchCommand", () => {
         id: ThreadId.make("thread:second"),
         latestRunId: RunId.make("run:second"),
       };
-      // A model picked since the failure skips the switch, not the usual recovery.
+      // A model picked since the failure skips the switch, not the usual recovery,
+      // and its account still counts as spent.
+      const personal = ProviderInstanceId.make("claude_personal");
       const changed = {
         ...failedThread(60_000, -30_000),
         id: ThreadId.make("thread:changed"),
-        latestRunModel: "sonnet",
+        providerInstanceId: personal,
+        modelSelection: { instanceId: personal, model: "sonnet" },
       };
+      const spare = ProviderInstanceId.make("claude_spare");
       const runtime = ProviderReplayHarness.layerWithRegistry(
         { name: "account-recovery" },
         ProviderAdapterRegistry.layerFromAdapters([]),
@@ -609,12 +621,15 @@ describe("limitSwitchCommand", () => {
           ...threads,
           dispatch: (command) =>
             command.type === "message.dispatch"
-              ? Queue.offer(dispatched, command.threadId).pipe(Effect.as({} as never))
+              ? Queue.offer(dispatched, [
+                  command.threadId,
+                  command.modelSelection!.instanceId,
+                ] as const).pipe(Effect.as({} as never))
               : Effect.die("Expected an account-switch message dispatch"),
         })),
         Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
           ...registry,
-          getProviders: Effect.succeed(providers),
+          getProviders: Effect.succeed([...providers, claude(spare, 30)]),
         })),
         Layer.provideMerge(
           Layer.mergeAll(
@@ -623,6 +638,10 @@ describe("limitSwitchCommand", () => {
             ProviderRegistry.layerEmpty,
             ServerSettings.layerTest({
               ...settings,
+              providerInstances: {
+                ...settings.providerInstances,
+                [spare]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+              },
               snoozeLimitedThreads: true,
               autoResumeLimitedThreads: true,
             }),
@@ -630,10 +649,10 @@ describe("limitSwitchCommand", () => {
         ),
       );
       yield* Effect.gen(function* () {
-        assert.equal(yield* Queue.take(dispatched), first.id);
+        assert.deepEqual(yield* Queue.take(dispatched), [first.id, spare]);
         yield* TestClock.adjust("5 seconds");
         assert.deepEqual(yield* Queue.takeAll(armed), [changed.id]);
-        assert.deepEqual(yield* Queue.takeAll(dispatched), [second.id]);
+        assert.deepEqual(yield* Queue.takeAll(dispatched), [[second.id, personal]]);
       }).pipe(Effect.provide(layer));
     }),
   );
