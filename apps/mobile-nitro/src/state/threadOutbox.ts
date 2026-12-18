@@ -573,6 +573,7 @@ async function deliverExistingMessage(message: QueuedThreadMessage) {
   if (inFlightMessageThreads.has(threadKey)) return;
   inFlightMessageThreads.add(threadKey);
   toggle(inFlightMessageIdsAtom, message.messageId, true);
+  let shouldRedrain = false;
   try {
     // If dispatch already succeeded earlier and only local removal failed, finish cleanup
     // without re-sending or rotating commandId.
@@ -586,6 +587,7 @@ async function deliverExistingMessage(message: QueuedThreadMessage) {
         releaseExistingFamily(message.messageId);
         discardAttachmentFiles(message.attachments);
         releaseSavedModelPick(message, message.modelSelection);
+        shouldRedrain = true;
       } catch {
         scheduleMessageRetry(message);
       }
@@ -651,6 +653,7 @@ async function deliverExistingMessage(message: QueuedThreadMessage) {
         );
         discardAttachmentFiles(message.attachments);
         releaseSavedModelPick(message, message.modelSelection);
+        shouldRedrain = true;
       } catch {
         scheduleMessageRetry(message);
       }
@@ -740,6 +743,7 @@ async function deliverExistingMessage(message: QueuedThreadMessage) {
         acceptedExistingPendingCleanup.delete(message.messageId);
         discardAttachmentFiles(message.attachments);
         releaseSavedModelPick(message, message.modelSelection);
+        shouldRedrain = true;
       } catch {
         acceptedExistingPendingCleanup.add(message.messageId);
         scheduleMessageRetry(message);
@@ -756,10 +760,12 @@ async function deliverExistingMessage(message: QueuedThreadMessage) {
   } finally {
     toggle(inFlightMessageIdsAtom, message.messageId, false);
     inFlightMessageThreads.delete(threadKey);
-    // Restart drain after releasing the thread so the next FIFO message on the same thread starts immediately.
-    queueMicrotask(() => {
-      drainExisting(appAtomRegistry.get(existingReadyAtom));
-    });
+    // Restart drain only when this message finished and left the queue so waiting messages do not spin.
+    if (shouldRedrain) {
+      queueMicrotask(() => {
+        drainExisting(appAtomRegistry.get(existingReadyAtom));
+      });
+    }
   }
 }
 

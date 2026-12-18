@@ -6621,6 +6621,8 @@
   "b4166372ce095fd6": "Se agotó el tiempo de espera para volver atrás en el hilo.",
   "2913733011424704": [["reason"], " Inicia un hilo nuevo para usar este modelo."],
   "34fd3a406e968395": ["Revisión: ", ["label"]],
+  "0294011f719614c2": "Queued message was removed",
+  "3fbab892c32d79b8": "Your edited text was kept in the composer.",
   "696b026b87e24dcc": "El cuadro de mensaje no está listo",
   "01988d83c978dcb0": "Prueba a citar la selección cuando se resuelva la conexión o la entrada pendiente.",
   "b10f802fa3f8a882": "Prueba a responder cuando se resuelva la conexión o la entrada pendiente.",

@@ -7356,6 +7356,8 @@
   "b4166372ce095fd6": "Upłynął limit czasu oczekiwania na cofnięcie wątku.",
   "2913733011424704": [["reason"], " Rozpocznij nowy wątek, aby użyć tego modelu."],
   "34fd3a406e968395": ["Przegląd: ", ["label"]],
+  "0294011f719614c2": "Queued message was removed",
+  "3fbab892c32d79b8": "Your edited text was kept in the composer.",
   "696b026b87e24dcc": "Kompozytor nie jest gotowy",
   "01988d83c978dcb0": "Spróbuj zacytować zaznaczenie po rozwiązaniu problemu z połączeniem lub oczekującymi danymi.",
   "b10f802fa3f8a882": "Spróbuj odpowiedzieć po rozwiązaniu problemu z połączeniem lub oczekującymi danymi.",

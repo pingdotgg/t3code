@@ -386,7 +386,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       })}
       {offlineMessages.map((entry) => {
         const sending = inFlightMessages[entry.messageId] === true;
-        const text = queuedDisplayText(entry.text);
+        const baseText = queuedDisplayText(entry.text);
+        const attachmentSummary =
+          entry.attachments.length > 0
+            ? entry.attachments.map((attachment) => attachment.name).join(", ")
+            : "";
+        const text =
+          baseText && attachmentSummary
+            ? `${baseText} (${attachmentSummary})`
+            : baseText || attachmentSummary;
         return (
           <View key={`offline:${entry.messageId}`} layout={{ gap: 10 }}>
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>

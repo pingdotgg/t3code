@@ -13,6 +13,7 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
+  resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
@@ -1173,15 +1174,36 @@ export const Composer = memo(function Composer(props: {
     ) {
       if (enqueueingRef.current) return;
       enqueueingRef.current = true;
+      const draftSnapshot = readComposerDraft(draftKey);
       const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
       const reviewComments = takeReviewComments(props.threadRef, text, sendingReviewCommentIds);
       const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
       const freshContext = freshSession && local.offersFreshSession;
       const compactBeforeSend =
         !freshContext && followUp === undefined && compaction.compactsOnSend(reviewComments.text);
-      const threadInteractionMode = appAtomRegistry.get(
+      const threadDetail = appAtomRegistry.get(
         environmentThreadDetails.threadAtom(props.threadRef),
-      )?.projection?.thread.interactionMode;
+      );
+      const threadInteractionMode = threadDetail?.projection?.thread.interactionMode;
+      const threadRunning =
+        threadDetail?.projection?.runs.some(
+          (run) =>
+            run.status === "preparing" ||
+            run.status === "queued" ||
+            run.status === "starting" ||
+            run.status === "running" ||
+            run.status === "waiting",
+        ) ?? false;
+      const resolvedDispatchMode = compactBeforeSend
+        ? ("queue" as const)
+        : threadRunning && followUp !== undefined
+          ? followUp
+          : resolveComposerDispatchMode({
+              running: threadRunning,
+              alternateModifier: false,
+              activeTurnDefault: followUpBehavior,
+              ...(controls ? { canSteer: controls.canSteer } : {}),
+            });
       try {
         const queued = await enqueueExistingThreadMessage({
           environmentId,
@@ -1194,7 +1216,7 @@ export const Composer = memo(function Composer(props: {
           modelSelection: picks.selection,
           runtimeMode: picks.runtimeMode,
           ...(threadInteractionMode ? { interactionMode: threadInteractionMode } : {}),
-          ...(followUp ? { dispatchMode: followUp } : {}),
+          dispatchMode: resolvedDispatchMode,
           ...(compactBeforeSend ? { compactBeforeSend: true } : {}),
           ...(freshContext ? { freshContext: true } : {}),
           createdAt: new Date().toISOString(),
@@ -1211,10 +1233,18 @@ export const Composer = memo(function Composer(props: {
         setKeepFullHistory(composerKey, false);
         const liveDraft = readComposerDraft(draftKey);
         const draftUnchanged =
-          liveDraft.text === typed &&
-          liveDraft.records.length === records.length &&
-          liveDraft.records.every((entry, idx) => entry.contextId === records[idx]?.contextId);
-        if (draftUnchanged) clearDraft();
+          liveDraft.text === draftSnapshot.text &&
+          liveDraft.records.length === draftSnapshot.records.length &&
+          liveDraft.records.every(
+            (entry, idx) => entry.contextId === draftSnapshot.records[idx]?.contextId,
+          );
+        if (draftUnchanged) {
+          if (shownDraftKey.current === draftKey) {
+            clearDraft();
+          } else {
+            clearComposerDraft(draftKey);
+          }
+        }
         return;
       } finally {
         enqueueingRef.current = false;

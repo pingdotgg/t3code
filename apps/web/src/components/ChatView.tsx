@@ -734,6 +734,7 @@ export default function ChatView(props: ChatViewProps) {
       // If leaving this thread or unmounting while this edit session is still active, restore its saved draft.
       if (offlineEditSessionRef.current === offlineEditSession) {
         offlineEditSessionRef.current = null;
+        setOfflineEditSession(null);
         useComposerDraftStore
           .getState()
           .setPrompt(offlineEditSession.draftTarget, offlineEditSession.savedPrompt);
@@ -782,11 +783,19 @@ export default function ChatView(props: ChatViewProps) {
   }) => {
     const session = offlineEditSession;
     if (session === null || session.threadKey !== routeThreadKey) return;
-    await saveEditedWebOutboxMessage(session.messageId, update);
+    const saved = await saveEditedWebOutboxMessage(session.messageId, update);
     // Do not clobber a replacement edit or another thread if the user navigated away while saving.
     if (offlineEditSessionRef.current !== session) return;
     offlineEditSessionRef.current = null;
     setOfflineEditSession(null);
+    if (saved === null) {
+      toastManager.add({
+        type: "warning",
+        title: messages(msg("Queued message was removed")),
+        description: messages(msg("Your edited text was kept in the composer.")),
+      });
+      return;
+    }
     useComposerDraftStore.getState().setPrompt(session.draftTarget, session.savedPrompt);
     if (currentRouteThreadKeyRef.current === session.threadKey) {
       promptRef.current = session.savedPrompt;

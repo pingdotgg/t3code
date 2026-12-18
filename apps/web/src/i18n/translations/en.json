@@ -6492,6 +6492,8 @@
   "b4166372ce095fd6": "Timed out waiting for the thread to rewind.",
   "2913733011424704": [["reason"], " Start a new thread to use this model."],
   "34fd3a406e968395": ["Review: ", ["label"]],
+  "0294011f719614c2": "Queued message was removed",
+  "3fbab892c32d79b8": "Your edited text was kept in the composer.",
   "696b026b87e24dcc": "The composer is not ready",
   "01988d83c978dcb0": "Try citing the selection after the connection or pending input is resolved.",
   "b10f802fa3f8a882": "Try replying after the connection or pending input is resolved.",

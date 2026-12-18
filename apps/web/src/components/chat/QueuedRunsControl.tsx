@@ -286,6 +286,7 @@ export function QueuedRunsControl({
         !latest ||
         latest.context?.guest !== undefined ||
         props.editingRunId !== null ||
+        props.editingOfflineMessageId != null ||
         props.editBlockedReason !== null ||
         busyRunId !== null
       ) {

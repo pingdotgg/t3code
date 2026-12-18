@@ -2462,6 +2462,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentUnavailable !== null &&
     routeKind !== "draft" &&
     canOperateThread &&
+    !isEditingQueuedMessage &&
     !activePendingProgress &&
     !noProviderAvailable &&
     !projectSelectionRequired &&

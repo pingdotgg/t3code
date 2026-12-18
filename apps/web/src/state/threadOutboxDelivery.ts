@@ -218,6 +218,7 @@ function createDefaultRuntime(): WebOutboxDeliveryRuntime {
             ...(item.type === "image" && item.imageSource ? { source: item.imageSource } : {}),
             ...(item.type === "file" && item.fileSource ? { source: item.fileSource } : {}),
           });
+          idMap.set(item.id, item.uploadedAttachmentId);
           continue;
         }
         const blob = item.blobKey ? await readWebOutboxBlob(item.blobKey) : null;
@@ -320,6 +321,42 @@ function createDefaultRuntime(): WebOutboxDeliveryRuntime {
       const thread = appAtomRegistry
         .get(environmentThreadShells.environmentThreadsAtom(message.environmentId))
         .find((candidate) => candidate.id === message.threadId);
+      if (thread && message.runtimeMode !== thread.runtimeMode) {
+        const runtimeResult = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.setRuntimeMode,
+          {
+            environmentId: message.environmentId,
+            input: {
+              threadId: message.threadId,
+              runtimeMode: message.runtimeMode,
+              createdAt: message.createdAt,
+            },
+          },
+          { reportFailure: false },
+        );
+        if (runtimeResult._tag === "Failure") {
+          throw squashAtomCommandFailure(runtimeResult);
+        }
+      }
+      if (thread && message.interactionMode !== thread.interactionMode) {
+        const interactionResult = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.setInteractionMode,
+          {
+            environmentId: message.environmentId,
+            input: {
+              threadId: message.threadId,
+              interactionMode: message.interactionMode,
+              createdAt: message.createdAt,
+            },
+          },
+          { reportFailure: false },
+        );
+        if (interactionResult._tag === "Failure") {
+          throw squashAtomCommandFailure(interactionResult);
+        }
+      }
       const wb = message.worktreeBootstrap;
       const bootstrap =
         wb !== undefined && (thread?.worktreePath ?? null) === null
@@ -521,6 +558,11 @@ export function createWebThreadOutboxDelivery(runtime: WebOutboxDeliveryRuntime)
               }
               if (claimed.compactBeforeSend && runtime.sendCompact) {
                 await runtime.sendCompact(claimed);
+                // Persist compaction completion so a transient retry of startTurn never compacts twice.
+                await updateWebOutboxMessage(claimed.messageId, (current) => ({
+                  ...current,
+                  compactBeforeSend: false,
+                }));
               }
               await runtime.startTurn(claimed, attachments, context);
               dispatched = true;

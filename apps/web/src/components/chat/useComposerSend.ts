@@ -471,7 +471,9 @@ export function useComposerSend(input: ComposerSendInput) {
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const enqueueInFlightRef = useRef(false);
   const deferredSendAfterInFlightRef = useRef<{
-    readonly prompt: string;
+    readonly rawPrompt: string;
+    readonly replyToId: string | null;
+    readonly attachmentIds: ReadonlyArray<string>;
     readonly dispatchMode: ComposerDispatchMode;
     readonly submissionIntent: ComposerSubmissionIntent;
   } | null>(null);
@@ -1284,16 +1286,39 @@ export function useComposerSend(input: ComposerSendInput) {
     if (canQueueOffline && multipleModelSelections === null) {
       // Wait for outbox hydration before deciding direct delivery vs FIFO queueing behind
       // persisted messages from an earlier session.
+      const draftBeforeHydration = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      const attachmentIdsBeforeHydration = [
+        ...(draftBeforeHydration?.images ?? []),
+        ...(draftBeforeHydration?.files ?? []),
+      ].map((item) => item.id);
       await loadWebThreadOutbox();
       if (!activeEnvironmentUnavailable && sendInFlightRef.current) {
         // Keep the second send pending in the composer until the in-flight send settles;
         // if the earlier send fails, this draft stays intact instead of draining ahead of it.
         deferredSendAfterInFlightRef.current = {
-          prompt: promptForSend,
+          rawPrompt: promptAtSend,
+          replyToId: replyTo?.contextId ?? null,
+          attachmentIds: composerAttachmentsSnapshot.map((item) => item.id),
           dispatchMode,
           submissionIntent,
         };
         return;
+      }
+      if (!activeEnvironmentUnavailable && !hasWebOutboxBacklog(environmentId, threadIdForSend)) {
+        const draftAfterHydration = useComposerDraftStore
+          .getState()
+          .getComposerDraft(composerDraftTarget);
+        const attachmentIdsAfterHydration = [
+          ...(draftAfterHydration?.images ?? []),
+          ...(draftAfterHydration?.files ?? []),
+        ].map((item) => item.id);
+        const hydrationDraftChanged =
+          (draftAfterHydration?.prompt ?? "") !== (draftBeforeHydration?.prompt ?? "") ||
+          attachmentIdsAfterHydration.length !== attachmentIdsBeforeHydration.length ||
+          attachmentIdsAfterHydration.some((id, idx) => id !== attachmentIdsBeforeHydration[idx]);
+        if (hydrationDraftChanged) return;
       }
       if (activeEnvironmentUnavailable || hasWebOutboxBacklog(environmentId, threadIdForSend)) {
         if (enqueueInFlightRef.current) return;
@@ -2181,9 +2206,22 @@ export function useComposerSend(input: ComposerSendInput) {
       turnStartSucceeded &&
       deferredSend !== null &&
       currentRouteThreadKeyRef.current === routeThreadKey &&
-      promptRef.current === deferredSend.prompt
+      promptRef.current === deferredSend.rawPrompt
     ) {
-      triggerDeferredSendRef.current?.(deferredSend.dispatchMode, deferredSend.submissionIntent);
+      const liveDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+      const liveAttachmentIds = [...(liveDraft?.images ?? []), ...(liveDraft?.files ?? [])].map(
+        (item) => item.id,
+      );
+      const liveReplyToId = liveDraft?.replyTo?.contextId ?? null;
+      const deferredDraftUnchanged =
+        liveReplyToId === deferredSend.replyToId &&
+        liveAttachmentIds.length === deferredSend.attachmentIds.length &&
+        liveAttachmentIds.every((id, idx) => id === deferredSend.attachmentIds[idx]);
+      if (deferredDraftUnchanged) {
+        triggerDeferredSendRef.current?.(deferredSend.dispatchMode, deferredSend.submissionIntent);
+      } else {
+        triggerWebThreadOutboxDrain(routeThreadKey);
+      }
     } else if (turnStartSucceeded) {
       triggerWebThreadOutboxDrain(routeThreadKey);
     }
