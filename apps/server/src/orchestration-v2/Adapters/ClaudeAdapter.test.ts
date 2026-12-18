@@ -1008,6 +1008,25 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     );
   });
 
+  it.effect("counts a symlinked spelling of the checkout as the checkout", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-auto-checkout-" });
+      const repo = path.join(base, "repo");
+      yield* fileSystem.makeDirectory(path.join(repo, "src"), { recursive: true });
+      yield* fileSystem.symlink(repo, path.join(base, "link"));
+      const outside = path.join(base, "memory", "note.md");
+      for (const [checkout, target, inside] of [
+        [path.join(base, "link"), path.join(repo, "src", "a.ts"), true],
+        [repo, path.join(base, "link", "src", "new", "b.ts"), true],
+        [path.join(base, "link"), outside, false],
+      ] as const) {
+        assert.equal(yield* ClaudeAdapter.claudeEditInCheckout(checkout, target), inside, target);
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it("refuses file edits in an Auto thread until it moves to a worktree, and lets reads through", async () => {
     const preToolUse = (input: { readonly autoWorktree: boolean; readonly mcp: boolean }) =>
       ClaudeAdapter.makeClaudeQueryOptions({
@@ -1024,7 +1043,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         ...(input.autoWorktree
           ? {
               autoWorktree: {
-                inCheckout: (filePath: string) =>
+                inCheckout: async (filePath: string) =>
                   filePath === "." || filePath === "src/a.ts" || filePath.startsWith("/workspace/"),
               },
             }

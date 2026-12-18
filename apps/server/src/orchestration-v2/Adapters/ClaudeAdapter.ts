@@ -2715,6 +2715,35 @@ const editTarget = (toolInput: unknown) =>
   text(field(toolInput, "file_path")) ?? text(field(toolInput, "notebook_path"));
 
 /**
+ * Whether an edit's path is in the checkout, by filesystem identity, so a symlinked spelling of
+ * the checkout or of a path in it counts. A new file resolves through its nearest existing folder.
+ */
+export const claudeEditInCheckout = Effect.fnUntraced(function* (
+  checkout: string | null,
+  filePath: string,
+) {
+  if (checkout === null) return true;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const realPathOf = Effect.fnUntraced(function* (target: string) {
+    let existing = target;
+    const rest: Array<string> = [];
+    for (;;) {
+      const real = yield* fileSystem.realPath(existing).pipe(Effect.option);
+      if (Option.isSome(real)) return path.join(real.value, ...rest.toReversed());
+      const parent = path.dirname(existing);
+      if (parent === existing) return target;
+      rest.push(path.basename(existing));
+      existing = parent;
+    }
+  });
+  const root = path.resolve(checkout);
+  const target = path.resolve(root, filePath);
+  if (isWithinRoot(path, target, root)) return true;
+  return isWithinRoot(path, yield* realPathOf(target), yield* realPathOf(root));
+});
+
+/**
  * Refuses file edits in the project checkout while an Auto thread has not moved to a worktree yet.
  * Edits elsewhere, such as Claude's auto-memory or plan files, go through. A hook, unlike
  * canUseTool, also runs in bypassPermissions and for native subagents.
@@ -15131,31 +15160,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return newest?.path;
         });
 
-        // Compared by filesystem identity, so a symlinked spelling of the checkout or of a path in
-        // it counts as the checkout. A new file resolves through its nearest existing folder.
-        const realPathOf = Effect.fnUntraced(function* (target: string) {
-          let existing = target;
-          const rest: Array<string> = [];
-          for (;;) {
-            const real = yield* fileSystem.realPath(existing).pipe(Effect.option);
-            if (Option.isSome(real)) return path.join(real.value, ...rest.toReversed());
-            const parent = path.dirname(existing);
-            if (parent === existing) return target;
-            rest.push(path.basename(existing));
-            existing = parent;
-          }
-        });
-        const editInCheckout = Effect.fnUntraced(function* (
-          checkout: string | null,
-          filePath: string,
-        ) {
-          if (checkout === null) return true;
-          const root = path.resolve(checkout);
-          const target = path.resolve(root, filePath);
-          if (isWithinRoot(path, target, root)) return true;
-          return isWithinRoot(path, yield* realPathOf(target), yield* realPathOf(root));
-        });
-
         // Auto-memory lives outside the workspace and is read by every later session, so the
         // notes removed turns wrote would outlive the rewind; undo the ones nobody changed since.
         const undoRemovedAutoMemoryWrites = Effect.fn("ClaudeAdapter.undoRemovedAutoMemoryWrites")(
@@ -15644,7 +15648,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {
                   autoWorktree: {
                     inCheckout: (filePath: string) =>
-                      runPromise(editInCheckout(turnInput.runtimePolicy.cwd, filePath)),
+                      runPromise(
+                        claudeEditInCheckout(turnInput.runtimePolicy.cwd, filePath).pipe(
+                          Effect.provideService(FileSystem.FileSystem, fileSystem),
+                          Effect.provideService(Path.Path, path),
+                        ),
+                      ),
                   },
                 }
               : {}),
